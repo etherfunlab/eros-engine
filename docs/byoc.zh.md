@@ -146,13 +146,13 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
 
 ## 记录什么
 
-不开服装管家时，引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items` 都没有。配置了服装管家时，引擎还会回读图片审计行，读的是不属于卡片的字段（见下）。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
+不开服装管家时，引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items` 都没有。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时（配了它的提示词，且配置了图片合成器），引擎还会回读图片审计行，读的是不属于卡片的字段（见下）。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
 
 - 对话产生的内容与任何一轮一样照常存储，即使其中引用了卡片：回复正文、记忆、insight、PDE 判定、亲密度。
 - 审计表和日志对 BYOC 请求的记录与任何其他请求一样。不开服装管家时，它们是引擎从不回读来驱动生成的备份。
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
   - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定和衣柜清单，即 `inputs.wardrobe.brief` 和 `inputs.wardrobe.items`。
-- 不开服装管家时，审计表从不参与生成。配置了 [`[tasks.pde_wardrobe]`](model-config.zh.md#taskspde_wardrobe--服装管家opt-in) 时，引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源和它的时间；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
+- 不开服装管家时，审计表从不参与生成。开启服装管家时，引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源和它的时间；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
 
 ## 安全
 

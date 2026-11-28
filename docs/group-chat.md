@@ -212,8 +212,8 @@ plan and `TurnNudges` rolled from that member's affinity. Clothing comes from
 the director's entry; with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
 on, the director's `clothing` is not used, and the speaker's outfit line
-carries what the steward put on her in a picture of the last 45 minutes, as on
-1:1. `chat_companion` keeps its tier routing, retry chain,
+carries what the steward put on her in her newest picture of the last 45
+minutes, when the steward dressed that picture, as on 1:1. `chat_companion` keeps its tier routing, retry chain,
 fallback phrase, output filter and multi-bubble chaining. Every assistant row
 a speaker writes carries `speaker_session_id`.
 
@@ -272,7 +272,7 @@ after the first frame.
 | `meta` | gains `speaker_session_id` on group turns; omitted on 1:1 turns, whose frames are unchanged |
 | `delta` / `done` / `image_request` | unchanged, keyed by `message_id`; `image_request` gains `companion` on a picture of two |
 | `speaker_error` | `{speaker_session_id, code, message}`; non-terminal. A new frame rather than an `error` variant, because clients treat `error` as the end of the turn |
-| `final` | the 1:1 shape; counters are summed over speakers, `filtered` / `prompt_injected` are true if any speaker's was, and `llm_attempts` / `gateway_errors` collect the failed attempts of the director, every speaker and any image composer |
+| `final` | the 1:1 shape; counters are summed over speakers, `filtered` / `prompt_injected` are true if any speaker's was, and `llm_attempts` / `gateway_errors` collect the failed attempts of the director, every speaker, any image composer and any wardrobe steward |
 
 The engine only emits frames. Whether reasoning is shown in full, collapsed or
 as a "thinking" indicator is the client's decision.

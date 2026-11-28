@@ -207,8 +207,10 @@ and the usual `system_error` row is written. Resend with a fresh
 Without the wardrobe steward, no row the engine reads back to drive a request
 holds any part of the card: not `chat_messages`, `chat_turn_queue` (`params`
 and `last_error` included), `persona_instances` or `persona_instance_items`.
-With the steward configured, the engine also reads back the image audit rows,
-for fields that are not the card's (below). The card exists only in the
+With the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+on (its prompt set and the image composer configured), the engine also reads
+back the image audit rows, for fields that are not the card's (below). The card exists only in the
 memory of the request that carries it, including the work that runs after the
 reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
@@ -227,9 +229,8 @@ nothing else of the character.
     was called for a picture, the row also keeps the card's `clothing` brief
     and the wardrobe list, as `inputs.wardrobe.brief` and
     `inputs.wardrobe.items`.
-- Without the wardrobe steward, audit tables never feed generation. With
-  [`[tasks.pde_wardrobe]`](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-  configured, the engine reads back from `engine.chat_images_events` a
+- Without the wardrobe steward, audit tables never feed generation. With it
+  on, the engine reads back from `engine.chat_images_events` a
   picture's clothing slot, its source and its time; these are the engine's own
   output or the caller's input, and no field of the card is read back.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt

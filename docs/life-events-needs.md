@@ -1353,7 +1353,7 @@ places is in its kind's group: the shower or bath of her `bathe_together` is nat
 | her reply `emotional` (when the tone is on) | no | yes | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | yes |
 | reaches the story director | yes, but `using_toilet_together`, `asleep_together` and `custom_together` | no | yes | no |
-| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, a hot spring and a sauna; otherwise the judge's | 什么都没穿 | the judge's | 什么都没穿, or what the act says |
+| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, a hot spring and a sauna; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿 | the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says |
 
 Water decides the rest. Her period rolls `sex_together` and every together action in water
 ([above](#showering-bathing-and-the-sauna-together)). While the foreground is a kind in water or
@@ -1542,7 +1542,9 @@ for a compatible pair.
   that turn only.
 - **Only the composer's slot.** Her reply's clothing line, the judge's `clothing` and her
   wardrobe are not touched, and the composer's audit row carries the clothing as sent in
-  `inputs.clothing`. No other kind is covered: her own `showering` and `bathing`, and every other
+  `inputs.clothing`. With the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  on, that picture is then her newest with clothing, so later replies carry no outfit from before
+  it. No other kind is covered: her own `showering` and `bathing`, and every other
   together kind, read as "the state wins".
 
 ### When chemistry falls, the intimate event ends

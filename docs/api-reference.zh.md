@@ -550,7 +550,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 路由），engine 不检查它在不在衣柜里。trim 后 1–64 字，不能含换行或控制字符（否则
 `422`）；空白视为没带。带了 outfit，本轮回复和本轮的图都穿这件，不管判官怎么定；
 不带时由判官给她搭配，优先从衣柜里挑。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，图里由服装管家代替判官给她定穿着，
-她的回复穿的是 45 分钟内的图里服装管家给她定的那身。
+她的回复穿的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着。
 
 **可选：图片输入（vision）。** 请求体可附加 `image_url` —— 绝对 `http(s)`
 URL，需带 host、不含空白、≤ 2048 字符。带图时引擎先跑一段 vision *describe*
@@ -862,7 +862,7 @@ data: {"type":"final","filtered":false,"prompt_injected":[],"tier":null,"retries
 - **`done`**：行落库之后才发。除聊天流的字段外，还带 `sent_at`（行的）和 `occasion`
   （与 JSON 里 `greeting` / `message` 对象的相同）。`truncated` 恒为 `false`。
 - **`image_request`**：事件带她的照片时，在 `done` 之后，与聊天轮相同。
-- **`final`**：与聊天轮相同；`retries_chat` 是实际出字的那个模型在链上的序号。
+- **`final`**：与聊天轮相同；`retries_chat` 是实际出字的那个模型在链上的序号。`llm_attempts` / `gateway_errors` 只带她回复的失败尝试：事件图的合成器和服装管家失败的尝试记在这张图的审计行上（[LLM audit](llm-audit.zh.md#enginechat_images_events)）。
 - **`error`**：聊天流的帧，另加一个专属的 code `superseded`（永不可重试）：她正说着，别的东西先落了库
   （一条更新的消息、另一个事件、同一个 key 的并发调用），她这条消息没有保存。
 
@@ -967,7 +967,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `kinds` | 选填。不带或 `null`：全部种类。数组：只抽列出的种类（`[]`：什么都不抽）。对象 `{"allow": […], "disallow": […]}`：`allow` 允许的种类（不带或 `null`：全部；`[]`：一种都没有）去掉 `disallow` 列出的种类；两边都列了的种类不抽，`{}` 等于全部种类。对象里出现未知的键，或出现未知种类，返回 `422`；写了 `taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、`custom_together` 或其余一起做的动作写入的二十四种之一，同样返回 `422`：它们由 engine 自己写入，从不抽取 |
 | `user_timezone`、`user_country`、`user_region`、`tier`、`prompt_traits`、`memory_scope`、`affinity_scope`、`audit` | 与 `/open` 相同，用于生成这条消息 |
 | `image` | 选填：`{"style", "aspect_ratio", "prompt_variant"}`，各字段与聊天回合的 `image` 相同（没有 `force`；不支持的 `aspect_ratio` 返回 `422`）。表示调用方能处理图：部署配了 `[tasks.chat_image_prompt_compose]` 时，`taking_selfie` 或 `strip` 的消息会带上她的图（见下）。不带、或没配 composer：只有文字。其他种类忽略它 |
-| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是 45 分钟内的图里服装管家给她定的那身 |
+| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着 |
 
 种类分四个类别（`category`）。`short` 与 `mid` 是插曲；`body` 与 `trip` 是持续数天的背景，背景进行期间插曲照样会发生。
 `period` 与 `period_scare` 进行期间两者都不算：它们是她的周期，与两者并行（见[她的周期](life-events-needs.zh.md#她的周期)）。
@@ -2225,7 +2225,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 `archived_sessions` 只算**这一次调用**翻掉的 session 数，所以重复调用返回 `200` 加 `0`。所有 channel 一起归档，语音和约会的子会话也在内 —— 单位是这段关系，不是某一个客户端看到的那部分。进行中的约会随之结束，还没结算的约会从此不再结算。
 
-**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`）仍然指得到可读的东西。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
+**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`）仍然指得到可读的东西。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，已归档会话里一张图的穿着，在它剩下的 45 分钟里仍会进同一实例新对话里服装管家的 `[上次穿着]`，那张图由服装管家定穿着时也进回复的穿着一行，因为它在 `chat_images_events` 里的那一行留着。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
 
 调用之后这些 session 在各处都不可见：history、affinity、session 列表、chat 与语音 turn 路由要么 404 要么直接不返回，`POST /comp/chat/start` 会新建 session 而不是恢复已归档的那个。
 

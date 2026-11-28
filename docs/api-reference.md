@@ -670,7 +670,8 @@ reply and any picture this turn wear it whatever the judge decides; without
 one, the judge dresses her, preferring her wardrobe. With the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
 on, the steward dresses her in a picture in place of the judge, and her reply
-wears what it put on her in a picture of the last 45 minutes.
+wears what it put on her in her newest picture of the last 45 minutes, when the
+steward dressed that picture.
 
 **Optional: image input (vision).** The body may include `image_url` — an
 absolute `http(s)` URL with a host, no embedded whitespace, ≤ 2048 chars. When
@@ -1072,7 +1073,10 @@ data: {"type":"final","filtered":false,"prompt_injected":[],"tier":null,"retries
 - **`image_request`**: on an event that carries her picture, after `done`,
   as on a chat turn.
 - **`final`**: as on a chat turn; `retries_chat` is the index of the model
-  that served.
+  that served. `llm_attempts` / `gateway_errors` hold her reply's failed
+  attempts only: those of an event picture's composer and wardrobe steward are
+  on the picture's audit row
+  ([LLM audit](llm-audit.md#enginechat_images_events)).
 - **`error`**: the chat stream's frame, plus one code of its own,
   `superseded` (never retryable): she was speaking when something else
   landed first (a newer message, another event, a concurrent call that won
@@ -1233,7 +1237,7 @@ How the draw works and how events and the persona's needs fit together is in
 | `kinds` | optional. Absent or `null`: every kind. An array allows the listed kinds (`[]`: nothing is drawn). An object `{"allow": […], "disallow": […]}` allows what `allow` lists (absent or `null`: every kind; `[]`: none) minus what `disallow` lists; a kind in both is not drawn, and `{}` allows every kind. An unknown key in the object or an unknown kind is a `422`, and so is `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, `custom_together` or any of the thirty-eight kinds the other together actions place: the engine places those itself and never draws them |
 | `user_timezone`, `user_country`, `user_region`, `tier`, `prompt_traits`, `memory_scope`, `affinity_scope`, `audit` | as on `/open`, for generating the message |
 | `image` | optional: `{"style", "aspect_ratio", "prompt_variant"}`, each as on a chat turn's `image` (no `force`; an unsupported `aspect_ratio` is a `422`). The caller handles images: a `taking_selfie` or `strip` message then carries her picture, when `[tasks.chat_image_prompt_compose]` is configured (below). Absent, or no composer: words only. Every other kind ignores it |
-| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene; with the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward dresses her picture, and her prompt carries what it put on her in a picture of the last 45 minutes |
+| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene; with the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward dresses her picture, and her prompt carries what it put on her in her newest picture of the last 45 minutes, when the steward dressed that picture |
 
 Kinds fall into four categories. `short` and `mid` are incidents; `body` and
 `trip` are backgrounds that last days, during which incidents still happen.
@@ -2828,7 +2832,7 @@ Soft-delete every session this user holds with one persona instance. The instanc
 
 `archived_sessions` counts the sessions flipped by *this* call, so a repeat call returns `200` with `0`. Every channel is archived, voice and a date's sub-sessions included — the unit is the relationship, not one client's view of it. A date under way ends with it, and a date not settled yet is never settled.
 
-**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`) still point at something readable. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
+**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`) still point at something readable. With the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the clothing of a picture from the archived session still reaches the steward's `[上次穿着]` and, when the steward dressed it, the reply's outfit line in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
 
 Afterwards the sessions are invisible everywhere: history, affinity, the session list, the chat and voice turn routes all return 404 or omit them, and `POST /comp/chat/start` creates a new session rather than resuming an archived one.
 

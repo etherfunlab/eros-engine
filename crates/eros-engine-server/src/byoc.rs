@@ -2,7 +2,7 @@
 //! Bring-your-own-character (spec
 //! docs/superpowers/specs/2026-10-16-byoc-design.md): admission, the init
 //! ticket, and opening a sealed `eros-character` card
-//! (docs/eros-character-v1.md).
+//! (docs/eros-character-v1.3.md).
 //!
 //! No error built here quotes the sealed string, the key or any card text.
 

@@ -166,7 +166,7 @@ POST /v2/comp/group/{gid}/message/stream
 自己的键构建：好感度与感受分句、关系层与 profile 层记忆召回、insights、世界与故事上下文、
 物品与衣柜、当地时间与节日、按档位过滤的 `prompt_traits`、1:1 的回复计划，以及按该成员好感度
 掷出的 `TurnNudges`。穿着来自导演给这位成员的条目；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时不使用导演的 `clothing`，
-发言人的穿着一行带的是 45 分钟内的图里服装管家给她定的穿着，和 1:1 相同。`chat_companion` 的档位路由、重试链、
+发言人的穿着一行带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着，和 1:1 相同。`chat_companion` 的档位路由、重试链、
 兜底话术、输出过滤和多气泡串联都不变。发言者写入的每条 assistant 行都带 `speaker_session_id`。
 
 **`[群聊]` 块**追加在每位发言者的 system prompt 后面：
@@ -215,7 +215,7 @@ final
 | `meta` | 群聊轮次多一个 `speaker_session_id`；1:1 轮次省略，帧不变 |
 | `delta` / `done` / `image_request` | 不变，以 `message_id` 为键；双人图的 `image_request` 多一个 `companion` |
 | `speaker_error` | `{speaker_session_id, code, message}`；非终止。它是新帧而不是 `error` 的变体，因为客户端把 `error` 当作轮次结束 |
-| `final` | 与 1:1 形状相同；计数在各发言者之间求和，`filtered` / `prompt_injected` 只要有一位发言者为真就为真，`llm_attempts` / `gateway_errors` 汇总导演、每位发言者和图片合成器失败的尝试 |
+| `final` | 与 1:1 形状相同；计数在各发言者之间求和，`filtered` / `prompt_injected` 只要有一位发言者为真就为真，`llm_attempts` / `gateway_errors` 汇总导演、每位发言者、图片合成器和服装管家失败的尝试 |
 
 引擎只负责发帧。推理是完整展示、折叠还是只显示"思考中"，由客户端决定。
 
