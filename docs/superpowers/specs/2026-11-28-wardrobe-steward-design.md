@@ -141,9 +141,9 @@ the variant shapes stay the composer's.
 
 - **On** when the block is present, its `filter_prompt` is not blank, and
   `[tasks.chat_image_prompt_compose]` is configured. Its answer has no
-  reader without the composer: a `pde_wardrobe` block without the
-  composer is ignored with a boot WARN, as `chat_product_qa` is without
-  the LLM judge.
+  reader without the composer: a `pde_wardrobe` block with a prompt and
+  no composer is ignored with a boot WARN, as `chat_product_qa` is
+  without the LLM judge. A block with no prompt is off without a word.
 - **The call.** System message: the `filter_prompt`. User message: the
   payload of §5.2. One attempt per model down the chain, each under the
   same per-attempt limit the composer's attempts run under
@@ -213,7 +213,7 @@ line (§6).
 
 - **The turn's moment** is the `sent_at` of the user message the turn
   answers, or the present on a turn that answers none (an event message,
-  an opening).
+  an opening) or whose message row is gone.
 - **The window** is the 45 minutes before the turn's moment: one
   constant.
 - **The read**: from `engine.chat_images_events`, the newest row of this
@@ -354,8 +354,10 @@ changed. Its answer is `inputs.clothing`. The steward writes nothing to
 the raw-prompt disk log, which stays the main reply's.
 
 The steward's failed attempts join the picture's failures, so they reach
-the row's `llm_attempts` and `gateway_errors` and the turn's `final`
-frame beside the composer's, under the task name `pde_wardrobe`.
+the row's `llm_attempts` and `gateway_errors` and, on a 1:1 turn and a
+group turn, the turn's `final` frame beside the composer's, under the
+task name `pde_wardrobe`. An event message's `final` frame carries her
+reply's failures only, as it does for the composer's.
 
 The carried line is part of the reply prompt and is in the main reply's
 prompt log with it.
