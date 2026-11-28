@@ -270,9 +270,10 @@ the plan's clothing fills today, is filled by the first of:
 - The line has the wording and the place it has today. It says nothing
   of the picture or of the time.
 - It applies to every reply prompt that renders the outfit line today:
-  a 1:1 reply, a group member's reply, an event message. The text reply
-  sent with an edited picture does not carry it. The judge's and the
-  director's contexts do not carry it.
+  a 1:1 reply, a group member's reply, and the messages she sends on her
+  own (an opening, an event message, a life choice, a cold-war message).
+  The text reply sent with an edited picture does not carry it. The
+  judge's and the director's contexts do not carry it.
 - The carried clothing is **not** written into the plan's clothing. It
   joins only where the reply prompt is built. The plan's clothing is
   what the picture entrance reads as "already dressed" (§5.1); a carried
