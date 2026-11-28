@@ -157,9 +157,10 @@ text this turn, including a bubble that was later superseded and fell open to
 the original.
 
 **`final.llm_attempts` / `final.gateway_errors` — the non-fatal failure
-channel.** Every LLM attempt that failed this turn, across the five chains
+channel.** Every LLM attempt that failed this turn, across the six chains
 whose failure changes what you received: the chat model chain, the input
-filter, the output filter, the PDE judge, and the image prompt composer. Both
+filter, the output filter, the PDE judge, the image prompt composer, and the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in). Both
 keys are omitted entirely when there were none, so a clean turn is byte-identical
 to what you receive today. The element shapes are documented in
 [llm-audit.md](llm-audit.md#failed-attempts-llm_attempts--gateway_errors) — the
@@ -666,7 +667,11 @@ typically an entry of her wardrobe (see the items routes below); it is not
 checked against it. 1–64 chars after trim, no line-break or control
 characters (`422` otherwise); blank reads as absent. With an outfit, the
 reply and any picture this turn wear it whatever the judge decides; without
-one, the judge dresses her, preferring her wardrobe.
+one, the judge dresses her, preferring her wardrobe. With the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+on, the steward dresses her in a picture in place of the judge, and her reply
+wears what it put on her in her newest picture of the last 45 minutes, when the
+steward dressed that picture.
 
 **Optional: image input (vision).** The body may include `image_url` — an
 absolute `http(s)` URL with a host, no embedded whitespace, ≤ 2048 chars. When
@@ -912,7 +917,10 @@ consumer draws it, exactly as for a chat image turn.
   picture, chat-shaped, after the same `output_regex` strip as a chat reply
   (see [model-config.md](model-config.md)). A failed or blank text half degrades the turn to
   `reply_image` — the picture is the turn's substance — and the row's failure
-  columns keep the evidence.
+  columns keep the evidence. The text half has no outfit line, and the edit
+  neither asks the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  nor changes the outfit later replies carry, since an edited picture records
+  no clothing.
 - `tier` / `prompt_traits` — the text half's, with the chat path's meaning
   exactly: `tier` selects the `[tasks.chat_companion.tiers.<tier>]` model and
   `allow_traits`, and `prompt_traits` are injected after that gating (see
@@ -1065,7 +1073,10 @@ data: {"type":"final","filtered":false,"prompt_injected":[],"tier":null,"retries
 - **`image_request`**: on an event that carries her picture, after `done`,
   as on a chat turn.
 - **`final`**: as on a chat turn; `retries_chat` is the index of the model
-  that served.
+  that served. `llm_attempts` / `gateway_errors` hold her reply's failed
+  attempts only: those of an event picture's composer and wardrobe steward are
+  on the picture's audit row
+  ([LLM audit](llm-audit.md#enginechat_images_events)).
 - **`error`**: the chat stream's frame, plus one code of its own,
   `superseded` (never retryable): she was speaking when something else
   landed first (a newer message, another event, a concurrent call that won
@@ -1226,7 +1237,7 @@ How the draw works and how events and the persona's needs fit together is in
 | `kinds` | optional. Absent or `null`: every kind. An array allows the listed kinds (`[]`: nothing is drawn). An object `{"allow": […], "disallow": […]}` allows what `allow` lists (absent or `null`: every kind; `[]`: none) minus what `disallow` lists; a kind in both is not drawn, and `{}` allows every kind. An unknown key in the object or an unknown kind is a `422`, and so is `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, `custom_together` or any of the thirty-eight kinds the other together actions place: the engine places those itself and never draws them |
 | `user_timezone`, `user_country`, `user_region`, `tier`, `prompt_traits`, `memory_scope`, `affinity_scope`, `audit` | as on `/open`, for generating the message |
 | `image` | optional: `{"style", "aspect_ratio", "prompt_variant"}`, each as on a chat turn's `image` (no `force`; an unsupported `aspect_ratio` is a `422`). The caller handles images: a `taking_selfie` or `strip` message then carries her picture, when `[tasks.chat_image_prompt_compose]` is configured (below). Absent, or no composer: words only. Every other kind ignores it |
-| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene |
+| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene; with the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward dresses her picture, and her prompt carries what it put on her in her newest picture of the last 45 minutes, when the steward dressed that picture |
 
 Kinds fall into four categories. `short` and `mid` are incidents; `body` and
 `trip` are backgrounds that last days, during which incidents still happen.
@@ -2359,7 +2370,7 @@ bearer token and `X-Byoc-Caller-Secret`, which must match the deployment's
 `BYOC_CALLER_SECRET`. Their refusals use the pre-stream body
 `{code, message, user_message}`. The flow, the sealing format and what is
 stored are in [byoc.md](byoc.md); the card format is in
-[eros-character-v1.2.md](eros-character-v1.2.md).
+[eros-character-v1.3.md](eros-character-v1.3.md).
 
 ### `POST /v2/comp/byoc/init`
 
@@ -2821,7 +2832,7 @@ Soft-delete every session this user holds with one persona instance. The instanc
 
 `archived_sessions` counts the sessions flipped by *this* call, so a repeat call returns `200` with `0`. Every channel is archived, voice and a date's sub-sessions included — the unit is the relationship, not one client's view of it. A date under way ends with it, and a date not settled yet is never settled.
 
-**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`) still point at something readable. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
+**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`) still point at something readable. With the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the clothing of a picture from the archived session still reaches the steward's `[上次穿着]` and, when the steward dressed it, the reply's outfit line in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
 
 Afterwards the sessions are invisible everywhere: history, affinity, the session list, the chat and voice turn routes all return 404 or omit them, and `POST /comp/chat/start` creates a new session rather than resuming an archived one.
 
@@ -3431,7 +3442,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-Create a persona genome from an [eros-character](eros-character-v1.2.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
+Create a persona genome from an [eros-character](eros-character-v1.3.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -3439,14 +3450,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.2",
+          "spec_version": "1.3",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"` or `"1.2"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
+`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"`, `"1.2"` or `"1.3"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
 
 | Status | Body | When |
 |---|---|---|
@@ -3463,7 +3474,7 @@ Overwrite a persona genome from a card. Requires `x-genome-write-secret: <GENOME
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.2", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.3", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 

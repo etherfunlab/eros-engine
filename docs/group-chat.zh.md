@@ -165,7 +165,8 @@ POST /v2/comp/group/{gid}/message/stream
 **发言者依次运行。** 每位说完、行落库之后，下一位才开始。每个请求都是 1:1 的回复请求，用该成员
 自己的键构建：好感度与感受分句、关系层与 profile 层记忆召回、insights、世界与故事上下文、
 物品与衣柜、当地时间与节日、按档位过滤的 `prompt_traits`、1:1 的回复计划，以及按该成员好感度
-掷出的 `TurnNudges`。穿着来自导演给这位成员的条目。`chat_companion` 的档位路由、重试链、
+掷出的 `TurnNudges`。穿着来自导演给这位成员的条目；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时不使用导演的 `clothing`，
+发言人的穿着一行带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着，和 1:1 相同。`chat_companion` 的档位路由、重试链、
 兜底话术、输出过滤和多气泡串联都不变。发言者写入的每条 assistant 行都带 `speaker_session_id`。
 
 **`[群聊]` 块**追加在每位发言者的 system prompt 后面：
@@ -214,7 +215,7 @@ final
 | `meta` | 群聊轮次多一个 `speaker_session_id`；1:1 轮次省略，帧不变 |
 | `delta` / `done` / `image_request` | 不变，以 `message_id` 为键；双人图的 `image_request` 多一个 `companion` |
 | `speaker_error` | `{speaker_session_id, code, message}`；非终止。它是新帧而不是 `error` 的变体，因为客户端把 `error` 当作轮次结束 |
-| `final` | 与 1:1 形状相同；计数在各发言者之间求和，`filtered` / `prompt_injected` 只要有一位发言者为真就为真，`llm_attempts` / `gateway_errors` 汇总导演、每位发言者和图片合成器失败的尝试 |
+| `final` | 与 1:1 形状相同；计数在各发言者之间求和，`filtered` / `prompt_injected` 只要有一位发言者为真就为真，`llm_attempts` / `gateway_errors` 汇总导演、每位发言者、图片合成器和服装管家失败的尝试 |
 
 引擎只负责发帧。推理是完整展示、折叠还是只显示"思考中"，由客户端决定。
 
@@ -292,7 +293,7 @@ params = { reasoning = { effort = "medium" } }
 ```
 
 `member` 是当前存在的句柄上的枚举。`action` 是 `reply_text`、`reply_image` 或 `reply_text_image`。
-`inner_state`、`reply_mode`、`clothing` 可选，语义与 1:1 判官相同。`with` 是和发言人同框的那一位成员的句柄，
+`inner_state`、`reply_mode`、`clothing` 可选，语义与 1:1 判官相同；开启服装管家时不使用 `clothing`。`with` 是和发言人同框的那一位成员的句柄，
 没有则为 `null`：一张群聊图最多两个人，发言人加一位同框成员。
 
 **规整**（纯函数，在 `eros-engine-core`）：未知或未入座的句柄丢弃；重复的句柄保留第一次出现；
@@ -302,7 +303,7 @@ params = { reasoning = { effort = "medium" } }
 **双人图。** 有同框成员时，发言人的 composer payload 在 `[此刻穿着]` 之后多一段 `[同框人物]`：
 同框成员的名字、外貌与性格，以及一句 `这张图里有两个人：{发言人} 和 {同框成员}。`；内建的 composer
 提示词认得这一段。发言人有事件在进行时，图的 payload 还在 `[身体状态]` 之后带一段 `[此刻状态]`：写的是发言人自己的状态，
-从不写同框成员的（见 [life-events-needs.zh.md](life-events-needs.zh.md#持续期间)）。这个状态是天然组种类、性、游泳、温泉或桑拿时，engine 按发言人自己的性别、这次发送里她的 `member_scopes` 和她那个座位的 chemistry 来写发言人的 `[此刻穿着]`（见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)）；性在群聊里读作 什么都没穿，没有 `[亲密]` 这一段。随后 `image_request` 帧和
+从不写同框成员的（见 [life-events-needs.zh.md](life-events-needs.zh.md#持续期间)）。这个状态是天然组种类、性、游泳、温泉或桑拿时，engine 按发言人自己的性别、这次发送里她的 `member_scopes` 和她那个座位的 chemistry 来写发言人的 `[此刻穿着]`（见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)）；性在群聊里读作 什么都没穿，没有 `[亲密]` 这一段。除此之外，开启服装管家时由服装管家给发言人定穿着，同框成员不在它的载荷里。随后 `image_request` 帧和
 [`GET …/image-request`](api-reference.zh.md#get-compchatsession_idmessagesmessage_idimage-request)
 都带 `companion: {member_session_id, instance_id}`，客户端据此再取一张脸的参考图，两张一起画。
 composer 链路耗尽、wire prompt 退回发言人单人肖像时，不发 `companion`；compose 审计行仍记录当时要的是谁。
