@@ -12,7 +12,7 @@ An imported card always starts a new character: a new instance with no history
 from any other instance. The engine does not know where a card came from.
 
 Design: [BYOC design](superpowers/specs/2026-10-16-byoc-design.md). Card
-format: [Eros character card v1.2](eros-character-v1.2.md).
+format: [Eros character card v1.3](eros-character-v1.3.md).
 
 ## Turning it on
 
@@ -128,7 +128,7 @@ After create, open sessions with `POST /comp/chat/start` and the new
 ## Sealing a card
 
 The plaintext is the UTF-8 JSON of an
-[Eros character card v1.2](eros-character-v1.2.md), at most 64 KiB. Third-party
+[Eros character card v1.3](eros-character-v1.3.md), at most 64 KiB. Third-party
 formats are converted by the downstream before sealing.
 
 ```
@@ -204,27 +204,37 @@ and the usual `system_error` row is written. Resend with a fresh
 
 ## What is stored
 
-No row the engine reads back to drive a request holds any part of the card:
-not `chat_messages`, `chat_turn_queue` (`params` and `last_error` included),
-`persona_instances` or `persona_instance_items`. The card exists only in the
+Without the wardrobe steward, no row the engine reads back to drive a request
+holds any part of the card: not `chat_messages`, `chat_turn_queue` (`params`
+and `last_error` included), `persona_instances` or `persona_instance_items`.
+With the steward configured, the engine also reads back the image audit rows,
+for fields that are not the card's (below). The card exists only in the
 memory of the request that carries it, including the work that runs after the
 reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
 
 - What the conversation produces is stored as on any turn, even where it quotes
   the card: reply text, memories, insights, PDE verdicts, affinity.
-- Audit tables and logs record a BYOC request as they record any other. They
-  are backups the engine never reads back to drive generation.
+- Audit tables and logs record a BYOC request as they record any other.
+  Without the wardrobe steward they are backups the engine never reads back to
+  drive generation.
   - The prompt log (`PROMPT_LOG_DIR`, off unless set) writes a BYOC turn's full
     entry, the card included.
   - `engine.chat_images_events` keeps the final image prompt in
     `composed_prompt` — the style preset, the card's `appearance` verbatim and
     the composer's subject — and `appearance` again in its `inputs` snapshot,
-    for the stream, compose and image-edit routes.
-- Audit tables never feed generation. `GET …/image-request` reads
-  `chat_images_events` only to hand a stored prompt back to its caller
-  verbatim. A feature that wants a character's `appearance` to drive generation
-  takes it from the request's card, never from this table.
+    for the stream, compose and image-edit routes. When the wardrobe steward
+    was called for a picture, the row also keeps the card's `clothing` brief
+    and the wardrobe list, as `inputs.wardrobe.brief` and
+    `inputs.wardrobe.items`.
+- Without the wardrobe steward, audit tables never feed generation. With
+  [`[tasks.pde_wardrobe]`](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  configured, the engine reads back from `engine.chat_images_events` a
+  picture's clothing slot, its source and its time; these are the engine's own
+  output or the caller's input, and no field of the card is read back.
+  `GET …/image-request` reads `chat_images_events` only to hand a stored prompt
+  back to its caller verbatim. A feature that wants a character's `appearance`
+  to drive generation takes it from the request's card, never from this table.
 
 ## Security
 
@@ -234,7 +244,9 @@ nothing else of the character.
   that lets a request carry a card, so an end user who calls the engine
   directly cannot.
 - The key is stored as is. A reader of the database finds keys, and of the
-  cards only the `appearance` the image audit keeps.
+  cards only what the image audit keeps: the `appearance`, and, for a picture
+  the wardrobe steward was called for, the `clothing` brief and the wardrobe
+  list.
 - A BYOC turn sends the whole reply prompt, the card included, to the model
   provider, as it does for any persona.
 - Where cards come from, who may bring one and what content is acceptable are

@@ -1520,7 +1520,8 @@ A male persona of a romance-compatible pair:
 
 A pair that is not romance-compatible: `plain one-piece swimsuit` for a female persona and
 `board shorts` for a male one, at any chemistry. Any other `gender`, or none: a swim writes
-nothing and the composer reads the judge's clothing; a hot spring wears the sauna's towel, loose
+nothing and the composer reads the judge's clothing, or the
+[wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) when it is on; a hot spring wears the sauna's towel, loose
 for a compatible pair.
 
 - **The tier** is the chemistry score's, cut as every chemistry label is; 0.95 is a line inside

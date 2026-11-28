@@ -144,8 +144,8 @@ data: {"type":"meta","message_id":"01K...","action_type":"reply"}
 都会是 `true`。
 
 **`final.llm_attempts` / `final.gateway_errors` —— 非致命的失败通道。**
-记录本轮所有失败的 LLM 尝试，覆盖五条「失败会改变你收到什么」的链：对话模型链、
-输入过滤器、输出过滤器、PDE 判官、图片 prompt 合成器。一个都没有时两个字段
+记录本轮所有失败的 LLM 尝试，覆盖六条「失败会改变你收到什么」的链：对话模型链、
+输入过滤器、输出过滤器、PDE 判官、图片 prompt 合成器、[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)。一个都没有时两个字段
 整个省略，所以干净的一轮与今天收到的逐字节一致。元素形状见
 [llm-audit.zh.md](llm-audit.zh.md#失败的尝试llm_attempts--gateway_errors)——
 这一帧序列化的就是审计列里那同一份结构。
@@ -549,7 +549,8 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 **可选：outfit。** `outfit` 指定角色这一轮穿什么，通常取自她的衣柜（见下方 items
 路由），engine 不检查它在不在衣柜里。trim 后 1–64 字，不能含换行或控制字符（否则
 `422`）；空白视为没带。带了 outfit，本轮回复和本轮的图都穿这件，不管判官怎么定；
-不带时由判官给她搭配，优先从衣柜里挑。
+不带时由判官给她搭配，优先从衣柜里挑。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，图里由服装管家代替判官给她定穿着，
+她的回复穿的是 45 分钟内的图里服装管家给她定的那身。
 
 **可选：图片输入（vision）。** 请求体可附加 `image_url` —— 绝对 `http(s)`
 URL，需带 host、不含空白、≤ 2048 字符。带图时引擎先跑一段 vision *describe*
@@ -739,7 +740,8 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
   和图片落在同一条 assistant 行里，与聊天路径同形，落库前过一遍与聊天回复相同的
   `output_regex`（见 [model-config.zh.md](model-config.zh.md)）。文本调用失败或回了空文本
   就降级成 `reply_image` —— 图才是这一轮的主体 —— 失败证据留在该行的
-  失败列里。
+  失败列里。文本半边没有穿着一行，这次编辑既不问[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，
+  也不改变之后各轮回复带入的穿着，因为改好的图不记穿着。
 - `tier` / `prompt_traits` —— 给文本半边用，语义与聊天路径完全一致：`tier` 选
   `[tasks.chat_companion.tiers.<tier>]` 的模型和 `allow_traits`，`prompt_traits`
   过了这层门才注入（见 [prompt-traits.zh.md](prompt-traits.zh.md)）。
@@ -965,7 +967,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `kinds` | 选填。不带或 `null`：全部种类。数组：只抽列出的种类（`[]`：什么都不抽）。对象 `{"allow": […], "disallow": […]}`：`allow` 允许的种类（不带或 `null`：全部；`[]`：一种都没有）去掉 `disallow` 列出的种类；两边都列了的种类不抽，`{}` 等于全部种类。对象里出现未知的键，或出现未知种类，返回 `422`；写了 `taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、`custom_together` 或其余一起做的动作写入的二十四种之一，同样返回 `422`：它们由 engine 自己写入，从不抽取 |
 | `user_timezone`、`user_country`、`user_region`、`tier`、`prompt_traits`、`memory_scope`、`affinity_scope`、`audit` | 与 `/open` 相同，用于生成这条消息 |
 | `image` | 选填：`{"style", "aspect_ratio", "prompt_variant"}`，各字段与聊天回合的 `image` 相同（没有 `force`；不支持的 `aspect_ratio` 返回 `422`）。表示调用方能处理图：部署配了 `[tasks.chat_image_prompt_compose]` 时，`taking_selfie` 或 `strip` 的消息会带上她的图（见下）。不带、或没配 composer：只有文字。其他种类忽略它 |
-| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿 |
+| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是 45 分钟内的图里服装管家给她定的那身 |
 
 种类分四个类别（`category`）。`short` 与 `mid` 是插曲；`body` 与 `trip` 是持续数天的背景，背景进行期间插曲照样会发生。
 `period` 与 `period_scare` 进行期间两者都不算：它们是她的周期，与两者并行（见[她的周期](life-events-needs.zh.md#她的周期)）。
@@ -1802,7 +1804,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 
 ## 自带角色（BYOC）
 
-BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.2.md](eros-character-v1.2.md)。
+BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.3.md](eros-character-v1.3.md)。
 
 ### `POST /v2/comp/byoc/init`
 
@@ -2754,7 +2756,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-用一张 [eros-character](eros-character-v1.2.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
+用一张 [eros-character](eros-character-v1.3.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -2762,14 +2764,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.2",
+          "spec_version": "1.3",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"` 或 `"1.2"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
+`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"` 或 `"1.3"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
 
 | 状态码 | 响应体 | 何时 |
 |---|---|---|
@@ -2786,7 +2788,7 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.2", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.3", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 

@@ -157,9 +157,10 @@ text this turn, including a bubble that was later superseded and fell open to
 the original.
 
 **`final.llm_attempts` / `final.gateway_errors` — the non-fatal failure
-channel.** Every LLM attempt that failed this turn, across the five chains
+channel.** Every LLM attempt that failed this turn, across the six chains
 whose failure changes what you received: the chat model chain, the input
-filter, the output filter, the PDE judge, and the image prompt composer. Both
+filter, the output filter, the PDE judge, the image prompt composer, and the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in). Both
 keys are omitted entirely when there were none, so a clean turn is byte-identical
 to what you receive today. The element shapes are documented in
 [llm-audit.md](llm-audit.md#failed-attempts-llm_attempts--gateway_errors) — the
@@ -666,7 +667,10 @@ typically an entry of her wardrobe (see the items routes below); it is not
 checked against it. 1–64 chars after trim, no line-break or control
 characters (`422` otherwise); blank reads as absent. With an outfit, the
 reply and any picture this turn wear it whatever the judge decides; without
-one, the judge dresses her, preferring her wardrobe.
+one, the judge dresses her, preferring her wardrobe. With the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+on, the steward dresses her in a picture in place of the judge, and her reply
+wears what it put on her in a picture of the last 45 minutes.
 
 **Optional: image input (vision).** The body may include `image_url` — an
 absolute `http(s)` URL with a host, no embedded whitespace, ≤ 2048 chars. When
@@ -912,7 +916,10 @@ consumer draws it, exactly as for a chat image turn.
   picture, chat-shaped, after the same `output_regex` strip as a chat reply
   (see [model-config.md](model-config.md)). A failed or blank text half degrades the turn to
   `reply_image` — the picture is the turn's substance — and the row's failure
-  columns keep the evidence.
+  columns keep the evidence. The text half has no outfit line, and the edit
+  neither asks the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  nor changes the outfit later replies carry, since an edited picture records
+  no clothing.
 - `tier` / `prompt_traits` — the text half's, with the chat path's meaning
   exactly: `tier` selects the `[tasks.chat_companion.tiers.<tier>]` model and
   `allow_traits`, and `prompt_traits` are injected after that gating (see
@@ -1226,7 +1233,7 @@ How the draw works and how events and the persona's needs fit together is in
 | `kinds` | optional. Absent or `null`: every kind. An array allows the listed kinds (`[]`: nothing is drawn). An object `{"allow": […], "disallow": […]}` allows what `allow` lists (absent or `null`: every kind; `[]`: none) minus what `disallow` lists; a kind in both is not drawn, and `{}` allows every kind. An unknown key in the object or an unknown kind is a `422`, and so is `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, `custom_together` or any of the thirty-eight kinds the other together actions place: the engine places those itself and never draws them |
 | `user_timezone`, `user_country`, `user_region`, `tier`, `prompt_traits`, `memory_scope`, `affinity_scope`, `audit` | as on `/open`, for generating the message |
 | `image` | optional: `{"style", "aspect_ratio", "prompt_variant"}`, each as on a chat turn's `image` (no `force`; an unsupported `aspect_ratio` is a `422`). The caller handles images: a `taking_selfie` or `strip` message then carries her picture, when `[tasks.chat_image_prompt_compose]` is configured (below). Absent, or no composer: words only. Every other kind ignores it |
-| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene |
+| `outfit` | optional: what she wears, as on a chat turn — typically one of her wardrobe entries, not checked against it; 1–64 characters after trim, blank reads as absent, longer is a `422`. Her words follow it, and so does her picture. On a `strip` she has just taken it off: 刚把「{outfit}」脱了, or 刚把衣服脱了 without one. Absent: no outfit in her prompt, and the composer dresses her from the scene; with the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward dresses her picture, and her prompt carries what it put on her in a picture of the last 45 minutes |
 
 Kinds fall into four categories. `short` and `mid` are incidents; `body` and
 `trip` are backgrounds that last days, during which incidents still happen.
@@ -2359,7 +2366,7 @@ bearer token and `X-Byoc-Caller-Secret`, which must match the deployment's
 `BYOC_CALLER_SECRET`. Their refusals use the pre-stream body
 `{code, message, user_message}`. The flow, the sealing format and what is
 stored are in [byoc.md](byoc.md); the card format is in
-[eros-character-v1.2.md](eros-character-v1.2.md).
+[eros-character-v1.3.md](eros-character-v1.3.md).
 
 ### `POST /v2/comp/byoc/init`
 
@@ -3431,7 +3438,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-Create a persona genome from an [eros-character](eros-character-v1.2.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
+Create a persona genome from an [eros-character](eros-character-v1.3.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -3439,14 +3446,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.2",
+          "spec_version": "1.3",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"` or `"1.2"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
+`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"`, `"1.2"` or `"1.3"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
 
 | Status | Body | When |
 |---|---|---|
@@ -3463,7 +3470,7 @@ Overwrite a persona genome from a card. Requires `x-genome-write-secret: <GENOME
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.2", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.3", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 

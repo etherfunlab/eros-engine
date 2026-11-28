@@ -6,7 +6,7 @@
 
 导入的卡片永远是一个新角色：一个新实例，不带任何其他实例的历史。引擎不知道卡片从哪里来。
 
-设计文档：[BYOC design](superpowers/specs/2026-10-16-byoc-design.md)。卡片格式：[Eros 角色卡 v1.2](eros-character-v1.2.md)。
+设计文档：[BYOC design](superpowers/specs/2026-10-16-byoc-design.md)。卡片格式：[Eros 角色卡 v1.3](eros-character-v1.3.md)。
 
 ## 开启方式
 
@@ -83,7 +83,7 @@ create 之后，用 `POST /comp/chat/start` 加上新的 `instance_id` 开会话
 
 ## 封装卡片
 
-明文是 [Eros 角色卡 v1.2](eros-character-v1.2.md) 的 UTF-8 JSON，最多 64 KiB。第三方格式由下游在封装之前转换。
+明文是 [Eros 角色卡 v1.3](eros-character-v1.3.md) 的 UTF-8 JSON，最多 64 KiB。第三方格式由下游在封装之前转换。
 
 ```
 character = base64url( nonce[12] ‖ AES-256-GCM(key, nonce, plaintext) ‖ tag[16] )
@@ -146,18 +146,18 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
 
 ## 记录什么
 
-引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items` 都没有。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
+不开服装管家时，引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items` 都没有。配置了服装管家时，引擎还会回读图片审计行，读的是不属于卡片的字段（见下）。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
 
 - 对话产生的内容与任何一轮一样照常存储，即使其中引用了卡片：回复正文、记忆、insight、PDE 判定、亲密度。
-- 审计表和日志对 BYOC 请求的记录与任何其他请求一样。它们是引擎从不回读来驱动生成的备份。
+- 审计表和日志对 BYOC 请求的记录与任何其他请求一样。不开服装管家时，它们是引擎从不回读来驱动生成的备份。
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
-  - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。
-- 审计表从不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
+  - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定和衣柜清单，即 `inputs.wardrobe.brief` 和 `inputs.wardrobe.items`。
+- 不开服装管家时，审计表从不参与生成。配置了 [`[tasks.pde_wardrobe]`](model-config.zh.md#taskspde_wardrobe--服装管家opt-in) 时，引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源和它的时间；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
 
 ## 安全
 
 - init 只依赖 TLS。key 就在它的响应里传递；卡片的加密保护的是 create 之后发送的卡片，不保护 key 的送达。
 - caller secret 绝不离开下游的服务器。只有它能让请求带上卡片，所以直接调用引擎的终端用户做不到。
-- key 按原样存储。能读数据库的人会读到 key，而卡片只会读到图片审计保留的 `appearance`。
+- key 按原样存储。能读数据库的人会读到 key，而卡片只会读到图片审计保留的内容：`appearance`，以及调用过服装管家的图上的 `clothing` 穿搭设定和衣柜清单。
 - BYOC 轮次会把完整的回复 prompt（包括卡片）发给模型提供方，与任何角色一样。
 - 卡片从哪里来、谁可以带来卡片、什么内容可以接受，都由下游决定。

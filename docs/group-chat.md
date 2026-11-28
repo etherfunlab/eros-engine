@@ -209,7 +209,11 @@ member's own keys: affinity and feeling clause, relationship and profile
 memory recall, insights, world and stories context, items and wardrobe, the
 local time and holiday, `prompt_traits` filtered by the tier, the 1:1 reply
 plan and `TurnNudges` rolled from that member's affinity. Clothing comes from
-the director's entry. `chat_companion` keeps its tier routing, retry chain,
+the director's entry; with the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+on, the director's `clothing` is not used, and the speaker's outfit line
+carries what the steward put on her in a picture of the last 45 minutes, as on
+1:1. `chat_companion` keeps its tier routing, retry chain,
 fallback phrase, output filter and multi-bubble chaining. Every assistant row
 a speaker writes carries `speaker_session_id`.
 
@@ -360,7 +364,8 @@ with `\n`.
 
 `member` is an enum over the handles present. `action` is `reply_text`,
 `reply_image` or `reply_text_image`. `inner_state`, `reply_mode` and `clothing`
-are optional, with the 1:1 judge's semantics. `with` is the handle of the one
+are optional, with the 1:1 judge's semantics; with the wardrobe steward on,
+`clothing` is not used. `with` is the handle of the one
 member who is in the picture with the speaker, or `null`: a group picture
 holds at most two people, the speaker and one companion.
 
@@ -381,7 +386,8 @@ speaker has an event live: the speaker's own state, never the companion's
 naturism kind, sex, a swim, a hot spring or a sauna together, the engine writes the speaker's
 `[此刻穿着]` by the speaker's own gender, her `member_scopes` from the send and her seat's chemistry
 ([life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water)); sex there reads
-什么都没穿, with no `[亲密]` section. The `image_request` frame and
+什么都没穿, with no `[亲密]` section. Otherwise, with the wardrobe steward on, the
+steward dresses the speaker; the companion is not in its payload. The `image_request` frame and
 [`GET …/image-request`](api-reference.md#get-compchatsession_idmessagesmessage_idimage-request)
 then carry `companion: {member_session_id, instance_id}`, so the client
 fetches a second face reference and draws with both. When the composer chain

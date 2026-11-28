@@ -137,7 +137,7 @@ fn non_blank<'a>(data: &'a serde_json::Map<String, Value>, field: &str) -> Optio
         .filter(|s| !s.trim().is_empty())
 }
 
-/// Validate a card (docs/eros-character-v1.2.md; `spec_version` `"1"`,
+/// Validate a card (docs/eros-character-v1.3.md; `spec_version` `"1"`,
 /// `"1.1"`, `"1.2"` or `"1.3"`, read the same) on a `serde_json::Value`.
 /// serde's own error text quotes the input, so it is never surfaced: every
 /// `Err` is one of the fixed messages below.

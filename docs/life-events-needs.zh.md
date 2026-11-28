@@ -1152,7 +1152,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 | 第 5 档，0.95 以下 | `swim briefs` |
 | 0.95 及以上 | 什么都没穿 |
 
-性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，不看 chemistry。其他 `gender` 或没写：游泳时什么都不写，合成器读判官的穿着；
+性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，不看 chemistry。其他 `gender` 或没写：游泳时什么都不写，合成器读判官的穿着，开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时读服装管家的；
 泡温泉时裹桑拿那条浴巾，性向相容的一对裹得松松的。
 
 - **档位**按 chemistry 分数算，切法和每个 chemistry 标签一样；0.95 是第 5 档里的一条线。分数取图的那条路径合成时手上的那个：聊天回合是衰减之后、

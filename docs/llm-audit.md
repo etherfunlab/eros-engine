@@ -157,7 +157,7 @@ exclude `model LIKE '%@byok'` (see [byok.md](byok.md#what-is-recorded)).
 call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,
 `chat_input_filter`, `chat_output_filter`, `chat_vision`,
 `chat_image_prompt_compose`, `chat_image_edit_compose`, `pde_decision`,
-`group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `insight_extraction`,
+`pde_wardrobe`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `insight_extraction`,
 `profile_rebuild`, `character_insight_extraction`,
 `character_insight_structuring`, `user_insight_extraction`,
 `user_insight_structuring`, `dreaming_scan`, `arc_rewrite`, `world_director`,
@@ -373,7 +373,8 @@ as shown above.
   character chain and on `engine.user_insights_events` for each call of the
   experimental user chain (§"Character and user insights" below), on
   `companion_decision_events` for each `pde_decision` judge run, on
-  `chat_images_events` for every image-composer call, and on
+  `chat_images_events` for every image-composer call (the wardrobe steward's
+  in that row's `inputs.wardrobe.generation_id`), and on
   `chat_vision_events` for every `chat_vision` describe — see
   [Image-path event tables](#image-path-event-tables) below;
   `chat_messages.metadata.image` keeps its existing `compose_*` keys plus a
@@ -406,7 +407,7 @@ including attempts a fallback recovered from, which leave no other trace:
 |---|---|
 | `engine.chat_messages` | the chat model chain, the output filter, the input filter |
 | `engine.chat_vision_events` | `chat_vision` describe |
-| `engine.chat_images_events` | image-prompt composer |
+| `engine.chat_images_events` | image-prompt composer, wardrobe steward |
 | `engine.companion_decision_events` | PDE judge, group director |
 | `engine.companion_affinity_events` | affinity eval, the activity judge |
 
@@ -567,6 +568,7 @@ strictly finer than one would have been: it separates `chat_companion` from
 | `chat_vision` | `chat_vision_events` | — |
 | `chat_image_prompt_compose` / `chat_image_edit_compose` | `chat_images_events` | — |
 | `pde_decision` | `companion_decision_events` | — |
+| `pde_wardrobe` | `chat_images_events` | the row of the picture it was asked about |
 | `group_director` | `companion_decision_events` | — |
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | the date's `activity` row |
@@ -748,7 +750,7 @@ delegated image prompt, the standalone `POST
 | `instance_id` | `UUID?` | Persona instance; NULL when the caller has none in scope. |
 | `session_id` | `UUID?` | Chat session; NULL on the standalone endpoint (no session). |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`. |
-| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, or her side of a passion act, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
+| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, or her side of a passion act, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the director's `clothing`) or `steward`; it is written with the steward on or off, and absent when the slot was `（无）`. `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`. `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when none did; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
 | `subject` | `TEXT?` | The composer's own `prompt` field. NULL unless `status = "ok"`. |
 | `caption` | `TEXT?` | NULL when the composer produced none, including the non-JSON fallback reply, where the whole reply becomes `subject` instead. |
 | `composed_prompt` | `TEXT?` | The assembled wire string — style preset + persona appearance + subject, i.e. exactly what the downstream consumer is handed. Stored on **every** row that produced one, including `exhausted` and `not_configured` on the chat path (the portrait fallback still assembles a wire prompt, and this column is then the only record anywhere of what was drawn). NULL only on the standalone endpoint's `exhausted` rows and the `image_edit` endpoint's `exhausted` rows — both fail without assembling anything (the edit endpoint has no portrait fallback either). |
@@ -756,8 +758,8 @@ delegated image prompt, the standalone `POST
 | `generation_id` | `TEXT?` | The join key into `engine.llm_generations` — the model that answered and its usage live there, reached through this column. It is also the whole audit trail this row keeps of its own call. Populated on success, and on `exhausted` whenever the LAST attempt got a response back at all: `empty`/`empty_prompt` on the chat path and the non-stream endpoint (both walk `run_image_prompt_compose`'s shared chain), and on the standalone endpoint's streaming mode also a candidate that streamed metadata and then broke — that evidence is retained because the provider answered and may have been billed. NULL when no response ever came back on any path: a break or timeout that captured nothing at all, or `not_configured` (no call was made). **Since v1.4.0 the "did the provider answer?" test lives here** and `last_failure` no longer doubles as a coarser copy of it, which is why the two labels that used to encode it (`stream_open_failed` / `stream_died_midway`) are gone. One caveat since the `model` column went away: a provider that answers *without* an `id` now reads the same as one that never answered, because `model` used to fall back to the attempted model id and no longer exists to catch it. `attempts` and `last_failure` still separate the two. |
 | `attempts` | `SMALLINT` | Models actually called off `[primary, ...fallback]`; `0` for `not_configured`. |
 | `last_failure` | `TEXT?` | Why the last attempt failed; NULL when `status = "ok"` or `"not_configured"` (no attempt was made, so there is nothing to have failed). Values: `empty` \| `empty_prompt` \| `upstream_error` \| `gateway_error`. A free column, not a CHECK — the vocabulary grows as new failure modes get labeled. The first two are **content verdicts**: the call succeeded and was billed, its output was just unusable. The last two are **pointer values** naming which of the two columns below holds the per-hop detail; since v1.4.0 they replace `model_error` / `timeout` and the streaming mode's `stream_open_failed` / `stream_died_midway` — each of those covered a provider status AND a local timeout under one label, so all four are retired and the column now reads the same whichever endpoint wrote the row (see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors)). **`empty` is also reachable in streaming mode**, not just the chain-walk paths — a candidate that never opens (no content chunk) but whose stream ends normally reports `empty`, same label as the chain-walk's content-level blank-reply arm, because both mean the same thing: the provider answered and may have been billed. |
-| `llm_attempts` | `JSONB?` | Every hop where the provider answered with a failure. `task = "chat_image_prompt_compose"` on every row except `source = "image_edit"`, where it is `"chat_image_edit_compose"` — even when the edit ran on the compose task's fallback chain, see [Model config → image-EDIT composer](model-config.md#taskschat_image_edit_compose--image-edit-composer-optional). NULL when there were none — see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors). |
-| `gateway_errors` | `JSONB?` | Every hop where our path to the provider broke. NULL when there were none. |
+| `llm_attempts` | `JSONB?` | Every hop where the provider answered with a failure. The composer's carry `task = "chat_image_prompt_compose"` on every row except `source = "image_edit"`, where it is `"chat_image_edit_compose"` — even when the edit ran on the compose task's fallback chain, see [Model config → image-EDIT composer](model-config.md#taskschat_image_edit_compose--image-edit-composer-optional). The wardrobe steward's carry `task = "pde_wardrobe"` and come before the composer's. NULL when there were none — see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors). |
+| `gateway_errors` | `JSONB?` | Every hop where our path to the provider broke, the steward's first, as above. NULL when there were none. |
 | `created_at` | `TIMESTAMPTZ` | |
 
 - `image_edit` — `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`.
@@ -767,6 +769,24 @@ delegated image prompt, the standalone `POST
   `engine.chat_images_events WHERE source = 'image_edit'` grouped by `status`
   is the reading for how often edits are asked for and how often the composer
   refuses.
+
+**The wardrobe steward's call** is recorded on the row of the picture it was
+asked about, in `inputs.wardrobe`, and its failed attempts join the row's
+`llm_attempts` / `gateway_errors`. Where else they go depends on the picture:
+on a 1:1 or group turn's picture they also reach the turn's `final` frame,
+beside the composer's; on an event message's picture they reach this row
+only, as the composer's do there — the message's `final` frame, when the
+message is streamed, carries her reply's failures alone.
+
+**Read back by the wardrobe steward.** With `[tasks.pde_wardrobe]` on, the
+engine reads this table back to drive a request: three things of a persona
+instance's newest row whose `inputs.clothing` is not empty, inside the 45
+minutes before the turn's moment — `inputs.clothing`,
+`inputs.clothing_source` and `created_at` — for the steward's `[上次穿着]` and
+the outfit later reply prompts carry
+([Model config → the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
+The rows of the standalone endpoint and the image-edit endpoint hold no
+clothing and are never read.
 
 `status` is deliberately three values: `exhausted` means "no usable compose
 result from this call" for every reason including a mid-stream death on the

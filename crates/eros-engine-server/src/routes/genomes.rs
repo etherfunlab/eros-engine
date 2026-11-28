@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Genome write routes (`/svc/v1/genomes`): create and update a persona genome
-//! from an `eros-character` card (docs/eros-character-v1.2.md).
+//! from an `eros-character` card (docs/eros-character-v1.3.md).
 //!
 //! Admitted by the shared secret header `x-genome-write-secret`, never by a
 //! user token, and mounted only when the deployment sets

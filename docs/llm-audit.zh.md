@@ -139,7 +139,7 @@ completed` tracing——落库是额外加的，不是取代那行日志。
 现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、
 `chat_input_filter`、`chat_output_filter`、`chat_vision`、
 `chat_image_prompt_compose`、`chat_image_edit_compose`、`pde_decision`、
-`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`insight_extraction`、
+`pde_wardrobe`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`insight_extraction`、
 `profile_rebuild`、`character_insight_extraction`、
 `character_insight_structuring`、`user_insight_extraction`、
 `user_insight_structuring`、`dreaming_scan`、`arc_rewrite`、`world_director`、
@@ -317,7 +317,7 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
   `engine.character_insights_events`，实验性用户链的每次调用落在
   `engine.user_insights_events`（见下文"角色画像与用户画像"一节），每次 `pde_decision` judge 运行落在
   `companion_decision_events`，每次图片合成器调用落在
-  `chat_images_events`，每次 `chat_vision` describe 调用落在
+  `chat_images_events`（服装管家的落在那一行的 `inputs.wardrobe.generation_id`），每次 `chat_vision` describe 调用落在
   `chat_vision_events`——详见下面的[图片链路事件表](#图片链路事件表)；
   `chat_messages.metadata.image` 仍保留现有的 `compose_*` 键，只是多加了一个
   指向 `chat_images_events` 的 `compose_event_id` 指针）——参见上面 `usage`
@@ -344,7 +344,7 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
 |---|---|
 | `engine.chat_messages` | 对话模型链、输出过滤器、输入过滤器 |
 | `engine.chat_vision_events` | `chat_vision` describe |
-| `engine.chat_images_events` | 图片 prompt 合成器 |
+| `engine.chat_images_events` | 图片 prompt 合成器、服装管家 |
 | `engine.companion_decision_events` | PDE 判官、群聊导演 |
 | `engine.companion_affinity_events` | 好感度评估、约会判官 |
 
@@ -485,6 +485,7 @@ Venice 用 `429 MODEL_OVERLOADED` 和 `503 MODEL_AT_CAPACITY`，下一家又会�
 | `chat_vision` | `chat_vision_events` | — |
 | `chat_image_prompt_compose` / `chat_image_edit_compose` | `chat_images_events` | — |
 | `pde_decision` | `companion_decision_events` | — |
+| `pde_wardrobe` | `chat_images_events` | 问它的那张图的那一行 |
 | `group_director` | `companion_decision_events` | — |
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | 约会的 `activity` 行 |
@@ -638,7 +639,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | `instance_id` | `UUID?` | 角色实例；caller 没有实例上下文时为 NULL。 |
 | `session_id` | `UUID?` | 聊天 session；独立端点没有 session，恒为 NULL。 |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`。 |
-| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾，或激情组里她那一方的穿着，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
+| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾，或激情组里她那一方的穿着，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或导演的 `clothing`）或 `steward`；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的，一次都没有时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
 | `subject` | `TEXT?` | 合成器自己的 `prompt` 字段。`status = "ok"` 之外恒为 NULL。 |
 | `caption` | `TEXT?` | 合成器没写 caption 时为 NULL，包括非 JSON 回退的情形——此时整段回复变成 `subject`。 |
 | `composed_prompt` | `TEXT?` | 拼装出的线上 wire 字符串——style 预设 + 角色外观 + subject，也就是下游消费方实际拿到的那个字符串。**每一行只要产出过它就会保存**，包括聊天路径上的 `exhausted` 和 `not_configured`（肖像回退仍会拼出一个 wire prompt，这一列就是唯一记录了当时画的到底是什么的地方）；只有独立端点的 `exhausted` 行和 `image_edit` 端点的 `exhausted` 行是 NULL——两者失败时都没拼装任何东西（编辑端点同样没有肖像回退）。 |
@@ -646,8 +647,8 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | `generation_id` | `TEXT?` | join 进 `engine.llm_generations` 的 key——应答的模型和它的 usage 都在那张表里，从这一列 join 过去拿。它也是这一行为自己那次调用留下的全部审计线索。成功时有值；`exhausted` 时只要最后一次尝试确实拿到过应答也有值：聊天路径和非流式端点共用的 `empty`/`empty_prompt`（都走 `run_image_prompt_compose` 那一套共享的链路遍历），以及独立端点流式模式下先流出 metadata、之后才断掉的候选——那份证据会被保留，因为 provider 应答了，可能已经计费。只有在任意路径上完全没有应答回来时才是 NULL：什么都没捕获到就断掉或超时，或者 `not_configured`（压根没发起调用）。**自 v1.4.0 起，「provider 到底有没有应答」这条判据落在这一列上**，`last_failure` 不再兼任它的粗粒度副本，这也正是当初用来编码它的两个标签（`stream_open_failed` / `stream_died_midway`）被取消的原因。有一处要留意：`model` 列删掉之后，一个应答了但不回 `id` 的 provider，读起来跟压根没应答一样——以前 `model` 会退回到那次尝试的模型 id，现在这一列已经不存在了。区分这两种情况要看 `attempts` 和 `last_failure`。 |
 | `attempts` | `SMALLINT` | 实际调用了 `[primary, ...fallback]` 里多少个模型；`not_configured` 时为 `0`。 |
 | `last_failure` | `TEXT?` | 最后一次尝试为什么失败；`status = "ok"` 或 `"not_configured"`（压根没发起尝试，也就无所谓失败）时为 NULL。取值：`empty` \| `empty_prompt` \| `upstream_error` \| `gateway_error`。自由文本列，不是 CHECK——这个词表会随新失败模式的出现而增长。前两个是**内容裁决**：调用成功了也计费了，只是产出不可用。后两个是**指针值**，指明下面两列中哪一列存着逐 hop 的细节；自 v1.4.0 起它们取代了 `model_error` / `timeout` 以及流式模式的 `stream_open_failed` / `stream_died_midway`——那四个标签里每一个都同时覆盖了 provider 状态和本地超时，所以一并退役，这一列现在无论由哪个端点写入读起来都一样（见[失败的尝试](#失败的尝试llm_attempts--gateway_errors)）。**`empty` 在流式模式下也能出现**，不止链路遍历那两条路径——一个候选压根没开流（没有内容块），但流本身正常结束，也记 `empty`，跟链路遍历里内容层面「空回复」那一支同名，因为两者说的是同一件事：provider 应答了，可能已经计费。 |
-| `llm_attempts` | `JSONB?` | provider 应答了但报了失败的每一个 hop。除 `source = "image_edit"` 外都是 `task = "chat_image_prompt_compose"`；`image_edit` 行恒为 `"chat_image_edit_compose"`——即便这次编辑实际走的是合成任务的回退链，见[模型配置 → 图片-EDIT 合成器](model-config.zh.md#taskschat_image_edit_compose--图片-edit-合成器可选)。一个都没有时为 NULL——见[失败的尝试](#失败的尝试llm_attempts--gateway_errors)。 |
-| `gateway_errors` | `JSONB?` | 我们通往 provider 的路断掉的每一个 hop。一个都没有时为 NULL。 |
+| `llm_attempts` | `JSONB?` | provider 应答了但报了失败的每一个 hop。合成器的条目除 `source = "image_edit"` 外都是 `task = "chat_image_prompt_compose"`；`image_edit` 行恒为 `"chat_image_edit_compose"`——即便这次编辑实际走的是合成任务的回退链，见[模型配置 → 图片-EDIT 合成器](model-config.zh.md#taskschat_image_edit_compose--图片-edit-合成器可选)。服装管家的条目是 `task = "pde_wardrobe"`，排在合成器的前面。一个都没有时为 NULL——见[失败的尝试](#失败的尝试llm_attempts--gateway_errors)。 |
+| `gateway_errors` | `JSONB?` | 我们通往 provider 的路断掉的每一个 hop，服装管家的在前，同上。一个都没有时为 NULL。 |
 | `created_at` | `TIMESTAMPTZ` | |
 
 - `image_edit` —— `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`。
@@ -656,6 +657,17 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
   看 `source` 就知道该按哪种形状读。按 `status` 分组查
   `engine.chat_images_events WHERE source = 'image_edit'`，就是「编辑被用得多不多、
   合成器多久拒一次」的读数。
+
+**服装管家的调用**记在问它的那张图的那一行上，写在 `inputs.wardrobe` 里，它失败的尝试并入这一行的
+`llm_attempts` / `gateway_errors`。此外还去哪里，要看是哪种图：1:1 回合和群聊回合的图上，它们也和合成器的一起
+进这一轮的 `final` 帧；事件消息的图上，它们和合成器的一样只在这一行里——那条消息以流式返回时，它的 `final`
+帧只带她回复的失败。
+
+**服装管家会回读这张表。** 开启 `[tasks.pde_wardrobe]` 时，engine 会回读这张表来驱动请求：取一个角色实例在这一轮
+时刻之前 45 分钟以内、`inputs.clothing` 不为空的最新一行，读其中三样——`inputs.clothing`、
+`inputs.clothing_source` 和 `created_at`——供服装管家的 `[上次穿着]` 和之后各轮 reply prompt 带入的穿着使用
+（见[模型配置 → 服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。独立端点和改图端点的行不带穿着，
+从不会被读到。
 
 `status` 刻意只有三个值：`exhausted` 表示「这次调用没产出可用的合成结果」，
 涵盖包括流式端点中途死掉在内的所有原因，具体区分交给 `last_failure`。
