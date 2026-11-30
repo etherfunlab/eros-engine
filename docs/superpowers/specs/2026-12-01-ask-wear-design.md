@@ -264,7 +264,7 @@ more section in its payload, after `[上次穿着]`:
 
 | Section | Body |
 |---|---|
-| `[对方想让她换上]` | The style's words (§4), a custom name quoted; `她自己挑的一身` without a style; for `topless`, `上空：上身什么都不穿，下半身保持 [上次穿着] 的样子`. Absent on any picture that is not an accepted `ask_wear`'s. |
+| `[对方想让她换上]` | The style's words (§4), a custom name quoted; `她自己挑的一身` without a style; for `favorite`, `她最喜欢的那身衣服` (the §4 words address her, and the steward is the one reading this section); for `topless`, `上空：上身什么都不穿，下半身保持 [上次穿着] 的样子`. Absent on any picture that is not an accepted `ask_wear`'s. |
 
 A steward chain that ends without an answer falls back to the steward-off
 column, where `favorite` and no style are `（无）`: with the steward on
@@ -441,6 +441,7 @@ Owner's rulings:
   dive, a surf, a hot spring and a sauna; a bathrobe through a hot spring
   and a sauna.
 - The picture's audit row is where what she changed into is read from.
+- In the steward's section, `favorite` reads `她最喜欢的那身衣服`.
 
 Engine's calls, open to reversal:
 
