@@ -72,8 +72,9 @@ pub const LOVER_ACCEPT: f64 = 2.0 / 3.0;
 
 /// The card key an action reads in the taste roll: `dance` for an
 /// `ask_dancing` or a `dance_together`, `naturism` for a naturism-group
-/// together action (the naked dance included), `risky` for a thrill-group
-/// together action and a `bet`. `None` for every other action.
+/// together action (the naked dance included) or an `ask_wear` of the group,
+/// `risky` for a thrill-group together action, an `ask_wear` of the group and
+/// a `bet`. `None` for every other action.
 fn taste_of(
     action: &UserAction,
     persona: &crate::events::PersonaTraits,
@@ -82,7 +83,7 @@ fn taste_of(
     match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
         UserAction::Bet => Some(persona.risky),
-        a => match a.together_group()? {
+        a => match a.group()? {
             ActionGroup::Nude => Some(persona.naturism),
             ActionGroup::Thrill => Some(persona.risky),
             _ => None,
@@ -118,9 +119,10 @@ pub fn taste_roll(
 
 /// Whether this turn's gesture is ruled out before the judge for romance:
 /// a `strip` (spec 2026-11-08-strip-and-world-setting-design.md §2.1), an
-/// `ask_strip` (spec 2026-11-28-ask-strip-design.md §4) or a
+/// `ask_strip` (spec 2026-11-28-ask-strip-design.md §4), a
 /// gesture with the passion attribute (spec 2026-11-28-dance-massage-and-
-/// passion-actions-design.md §6.1) from a pair whose scopes are not
+/// passion-actions-design.md §6.1) or an `ask_wear` of the passion group
+/// (spec 2026-12-01-ask-wear-design.md §5) from a pair whose scopes are not
 /// romance-compatible. Not a roll, and no bypass: such a pair always refuses.
 pub fn romance_ruled_out(event: &Event) -> bool {
     match event {
@@ -128,7 +130,14 @@ pub fn romance_ruled_out(event: &Event) -> bool {
             action: Some(a),
             affinity_scope,
             ..
-        } if matches!(a, UserAction::Strip | UserAction::AskStrip) || a.is_passion() => {
+        } if matches!(a, UserAction::Strip | UserAction::AskStrip)
+            || a.is_passion()
+            || matches!(
+                a,
+                UserAction::AskWear { style: Some(s), .. }
+                    if s.group() == crate::events::ActionGroup::Sex
+            ) =>
+        {
             !crate::scope::romance_compatible(*affinity_scope)
         }
         _ => false,
@@ -1946,5 +1955,76 @@ mod tests {
             taste_roll(&action_msg(UserAction::AskStrip), &lover, 0.0),
             None
         );
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §5: an `ask_wear` reads the taste
+    /// key of its style's group, and no other.
+    #[test]
+    fn ask_wear_reads_its_groups_taste_key() {
+        use crate::events::{PersonaTraits, Taste};
+        use crate::types::WearStyle;
+        let ask = |style| UserAction::AskWear { style, name: None };
+        let keyed = [WearStyle::Underwear, WearStyle::Towel, WearStyle::Topless];
+        let unkeyed = [Some(WearStyle::Lingerie), Some(WearStyle::Maid), None];
+        let lover = PersonaTraits {
+            dance: Taste::Love,
+            naturism: Taste::Love,
+            risky: Taste::Love,
+            ..Default::default()
+        };
+        let hater = PersonaTraits {
+            dance: Taste::Dislike,
+            naturism: Taste::Dislike,
+            risky: Taste::Dislike,
+            ..Default::default()
+        };
+        for s in keyed {
+            assert_eq!(
+                taste_roll(&action_msg(ask(Some(s))), &lover, 0.0),
+                Some(ActionResponse::Accept),
+                "{s:?}"
+            );
+            assert_eq!(
+                taste_roll(&action_msg(ask(Some(s))), &hater, 0.9),
+                Some(ActionResponse::Refuse),
+                "{s:?}"
+            );
+        }
+        for style in unkeyed {
+            assert_eq!(taste_roll(&action_msg(ask(style)), &lover, 0.0), None);
+            assert_eq!(taste_roll(&action_msg(ask(style)), &hater, 0.9), None);
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §5: `lingerie` is refused before
+    /// the judge for a pair that is not romance-compatible, with no bypass;
+    /// no other style is, and a together gate does not read it.
+    #[test]
+    fn lingerie_needs_a_compatible_pair() {
+        use crate::scope::AffinityScope;
+        use crate::types::WearStyle;
+        let event = |style, scope| {
+            let mut e = action_msg(UserAction::AskWear { style, name: None });
+            if let Event::UserMessage { affinity_scope, .. } = &mut e {
+                *affinity_scope = scope;
+            }
+            e
+        };
+        let styles = WearStyle::ALL.map(Some).into_iter().chain([None]);
+        for style in styles {
+            assert_eq!(
+                romance_ruled_out(&event(style, AffinityScope::default())),
+                style == Some(WearStyle::Lingerie),
+                "{style:?}"
+            );
+            assert!(
+                !romance_ruled_out(&event(style, AffinityScope::full())),
+                "{style:?}"
+            );
+            assert!(
+                !together_ruled_out(&event(style, AffinityScope::default()), false),
+                "{style:?}"
+            );
+        }
     }
 }

@@ -160,6 +160,18 @@ pub enum UserAction {
     /// every rule of `strip`; accepted, how far she goes is set by the pair's
     /// chemistry tier (spec 2026-11-28-ask-strip-design.md).
     AskStrip,
+    /// The user asks her to change into an outfit; accepted, the turn shows
+    /// her picture in it (spec 2026-12-01-ask-wear-design.md §6). The client
+    /// may say which: a `style`, with a `name` when the style is `custom`.
+    /// Without a style she changes into whatever she likes, and it
+    /// serialises as `{"type":"ask_wear"}`. It places no event; its group is
+    /// its style's (`group`).
+    AskWear {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<WearStyle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// The user asks to shower, take a bath or take a sauna with her (spec
     /// 2026-11-20-together-actions-state-in-picture-and-genome-routes-
     /// design.md §5). Accepted, she is in the event `together_kind` names,
@@ -441,24 +453,23 @@ impl UserAction {
     /// 2026-11-12-emotional-action-replies-design.md §2): every naturism and
     /// passion together action (spec 2026-11-27-together-action-groups-
     /// design.md §5.1; spec 2026-11-27-passion-group-design.md §4) and the
-    /// gestures and status asks below.
+    /// gestures and status asks below, and an `ask_wear` of the naturism or
+    /// passion group (spec 2026-12-01-ask-wear-design.md §5).
     pub fn speaks_emotionally(&self) -> bool {
-        matches!(
-            self.together_group(),
-            Some(ActionGroup::Nude | ActionGroup::Sex)
-        ) || matches!(
-            self,
-            UserAction::FrenchKiss
-                | UserAction::Tease
-                | UserAction::HugFromBehind
-                | UserAction::Touch
-                | UserAction::Strip
-                | UserAction::AskStrip
-                | UserAction::Propose
-                | UserAction::BreakUp
-                | UserAction::Threaten
-                | UserAction::Tip { .. }
-        )
+        matches!(self.group(), Some(ActionGroup::Nude | ActionGroup::Sex))
+            || matches!(
+                self,
+                UserAction::FrenchKiss
+                    | UserAction::Tease
+                    | UserAction::HugFromBehind
+                    | UserAction::Touch
+                    | UserAction::Strip
+                    | UserAction::AskStrip
+                    | UserAction::Propose
+                    | UserAction::BreakUp
+                    | UserAction::Threaten
+                    | UserAction::Tip { .. }
+            )
     }
 
     /// Whether this gesture carries the passion attribute (spec
@@ -478,9 +489,24 @@ impl UserAction {
     }
 
     /// The group of the kind this together action places (spec 2026-11-27
-    /// §4.1); `None` for every other action.
+    /// §4.1); `None` for every other action, an `ask_wear` included: it places
+    /// no kind, so the `erotic` fixed moment, which reads this, takes no
+    /// accepted `lingerie` for one (spec 2026-12-01-ask-wear-design.md §5).
+    /// The rules that read an action's own group read `group`.
     pub fn together_group(&self) -> Option<ActionGroup> {
         self.together_kind().and_then(EventKind::together_group)
+    }
+
+    /// The group of this action (spec 2026-12-01-ask-wear-design.md §5): the
+    /// together kind's when it places one, an `ask_wear`'s style's (general
+    /// without a style); `None` for every other action.
+    pub fn group(&self) -> Option<ActionGroup> {
+        match self {
+            UserAction::AskWear { style, .. } => {
+                Some(style.map_or(ActionGroup::General, WearStyle::group))
+            }
+            _ => self.together_group(),
+        }
     }
 
     /// The status ask this action puts to her (spec 2026-11-23-affinity-50-
@@ -573,6 +599,23 @@ impl UserAction {
         }
     }
 
+    /// The `ask_wear` without a style.
+    pub const fn ask_wear() -> Self {
+        UserAction::AskWear {
+            style: None,
+            name: None,
+        }
+    }
+
+    /// The style and the name of an `ask_wear` (spec
+    /// 2026-12-01-ask-wear-design.md §6); `None` for every other action.
+    pub fn wear(&self) -> Option<(Option<WearStyle>, Option<&str>)> {
+        match self {
+            UserAction::AskWear { style, name } => Some((*style, name.as_deref())),
+            _ => None,
+        }
+    }
+
     /// The three dance actions without a style: what each was before a style
     /// could be named.
     pub const fn ask_dancing() -> Self {
@@ -618,10 +661,13 @@ impl UserAction {
     /// which she may turn down only for not caring for the outdoors. Both
     /// lines: the naturism counterpart of one of those outdoor five (a
     /// streak, a naked hike, a naked ride), and a `sex_together` that names
-    /// its act (spec 2026-11-27-passion-group-design.md §6). Romance
-    /// (`chemistry`): every other physical gesture. None: a tip (spec 2026-10-11 §6), seeing through a bluff, a
-    /// threat or a trick (spec 2026-11-08 §2.2), turning down a date, a
-    /// proposal, a break-up, a challenge or a bet.
+    /// its act (spec 2026-11-27-passion-group-design.md §6). An `ask_wear`
+    /// is turned down on the line of its group: bond in the thrill group
+    /// (`topless`), chemistry otherwise (spec 2026-12-01-ask-wear-design.md
+    /// §5). Romance (`chemistry`): every other physical gesture. None: a tip
+    /// (spec 2026-10-11 §6), seeing through a bluff, a threat or a trick
+    /// (spec 2026-11-08 §2.2), turning down a date, a proposal, a break-up, a
+    /// challenge or a bet.
     pub fn refusal_lines(&self) -> &'static [AffinityLine] {
         use AffinityLine::{Bond, Chemistry};
         match self {
@@ -637,9 +683,9 @@ impl UserAction {
             UserAction::Give { .. } | UserAction::Gift { .. } => &[Bond],
             // A named passion act (spec 2026-11-27-passion-group-design.md §6).
             UserAction::SexTogether { name: Some(_), .. } => &[Bond, Chemistry],
+            a if a.group() == Some(ActionGroup::Thrill) => &[Bond],
             a if OUTDOOR_ACTIONS.contains(a) => &[Bond],
             a => match a.together_kind() {
-                Some(k) if k.together_group() == Some(ActionGroup::Thrill) => &[Bond],
                 Some(k)
                     if k.clothed_counterpart().is_some_and(|c| {
                         OUTDOOR_ACTIONS.iter().any(|o| o.together_kind() == Some(c))
@@ -790,6 +836,175 @@ pub fn dance_words(style: DanceStyle, name: Option<&str>) -> String {
         (Some(words), _) => words.to_string(),
         (None, Some(name)) => format!("「{name}」"),
         (None, None) => "舞".to_string(),
+    }
+}
+
+/// Which outfit an `ask_wear` names (spec 2026-12-01-ask-wear-design.md §4).
+/// The style sets the action's group and, for three of them, whether she keeps
+/// it into the water (`kept_in`). `Custom` is an outfit in the user's own
+/// words, carried in the action's `name`. Stored in the user row's
+/// `metadata.action`, so the serde names are a persisted contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WearStyle {
+    Home,
+    Casual,
+    Sportswear,
+    WorkUniform,
+    Underwear,
+    Lingerie,
+    Swimsuit,
+    Formal,
+    Gown,
+    Military,
+    Favorite,
+    Folk,
+    Summer,
+    Winter,
+    Maid,
+    Kimono,
+    Qipao,
+    Hawaiian,
+    Towel,
+    Bathrobe,
+    Topless,
+    Custom,
+}
+
+impl WearStyle {
+    /// Every style, `Custom` last.
+    pub const ALL: [WearStyle; 22] = [
+        WearStyle::Home,
+        WearStyle::Casual,
+        WearStyle::Sportswear,
+        WearStyle::WorkUniform,
+        WearStyle::Underwear,
+        WearStyle::Lingerie,
+        WearStyle::Swimsuit,
+        WearStyle::Formal,
+        WearStyle::Gown,
+        WearStyle::Military,
+        WearStyle::Favorite,
+        WearStyle::Folk,
+        WearStyle::Summer,
+        WearStyle::Winter,
+        WearStyle::Maid,
+        WearStyle::Kimono,
+        WearStyle::Qipao,
+        WearStyle::Hawaiian,
+        WearStyle::Towel,
+        WearStyle::Bathrobe,
+        WearStyle::Topless,
+        WearStyle::Custom,
+    ];
+
+    /// The stored and wire value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WearStyle::Home => "home",
+            WearStyle::Casual => "casual",
+            WearStyle::Sportswear => "sportswear",
+            WearStyle::WorkUniform => "work_uniform",
+            WearStyle::Underwear => "underwear",
+            WearStyle::Lingerie => "lingerie",
+            WearStyle::Swimsuit => "swimsuit",
+            WearStyle::Formal => "formal",
+            WearStyle::Gown => "gown",
+            WearStyle::Military => "military",
+            WearStyle::Favorite => "favorite",
+            WearStyle::Folk => "folk",
+            WearStyle::Summer => "summer",
+            WearStyle::Winter => "winter",
+            WearStyle::Maid => "maid",
+            WearStyle::Kimono => "kimono",
+            WearStyle::Qipao => "qipao",
+            WearStyle::Hawaiian => "hawaiian",
+            WearStyle::Towel => "towel",
+            WearStyle::Bathrobe => "bathrobe",
+            WearStyle::Topless => "topless",
+            WearStyle::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.as_str() == s)
+    }
+
+    /// What the prompts call the outfit; `None` for `Custom`, which is called
+    /// by its name.
+    pub fn zh(self) -> Option<&'static str> {
+        Some(match self {
+            WearStyle::Home => "家居服",
+            WearStyle::Casual => "休闲服",
+            WearStyle::Sportswear => "运动服",
+            WearStyle::WorkUniform => "工作制服",
+            WearStyle::Underwear => "内衣",
+            WearStyle::Lingerie => "性感内衣",
+            WearStyle::Swimsuit => "泳衣",
+            WearStyle::Formal => "正装",
+            WearStyle::Gown => "礼服",
+            WearStyle::Military => "军服",
+            WearStyle::Favorite => "你最喜欢的那身衣服",
+            WearStyle::Folk => "民族服装",
+            WearStyle::Summer => "夏装（热裤、短裤这类）",
+            WearStyle::Winter => "冬装",
+            WearStyle::Maid => "女仆装",
+            WearStyle::Kimono => "和服",
+            WearStyle::Qipao => "旗袍",
+            WearStyle::Hawaiian => "夏威夷衫",
+            WearStyle::Towel => "浴巾",
+            WearStyle::Bathrobe => "浴袍",
+            WearStyle::Topless => "上空",
+            WearStyle::Custom => return None,
+        })
+    }
+
+    /// The group of an `ask_wear` of this style (spec
+    /// 2026-12-01-ask-wear-design.md §4): `underwear` and `towel` naturism,
+    /// `lingerie` passion, `topless` thrill, every other style, `custom`
+    /// included, general.
+    pub fn group(self) -> ActionGroup {
+        match self {
+            WearStyle::Underwear | WearStyle::Towel => ActionGroup::Nude,
+            WearStyle::Lingerie => ActionGroup::Sex,
+            WearStyle::Topless => ActionGroup::Thrill,
+            _ => ActionGroup::General,
+        }
+    }
+
+    /// Whether she keeps this outfit into an event of `kind` instead of the
+    /// engine dressing her for it (spec 2026-12-01-ask-wear-design.md §10): a
+    /// swimsuit or a towel into any of the five general wet kinds, a bathrobe
+    /// into the hot spring and the sauna.
+    pub fn kept_in(self, kind: EventKind) -> bool {
+        use EventKind::{
+            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
+            SwimmingTogether,
+        };
+        match self {
+            WearStyle::Swimsuit | WearStyle::Towel => matches!(
+                kind,
+                SwimmingTogether
+                    | ScubaDivingTogether
+                    | SurfingTogether
+                    | HotSpringTogether
+                    | SaunaTogether
+            ),
+            WearStyle::Bathrobe => matches!(kind, HotSpringTogether | SaunaTogether),
+            _ => false,
+        }
+    }
+}
+
+/// The words of the outfit an `ask_wear` names (spec
+/// 2026-12-01-ask-wear-design.md §7): the style's own, or the user's `name`
+/// quoted with 「」 so that it reads as data. A `Custom` without a name names
+/// no outfit, and reads as an ask without a style.
+pub fn wear_words(style: WearStyle, name: Option<&str>) -> Option<String> {
+    match (style.zh(), name) {
+        (Some(words), _) => Some(words.to_string()),
+        (None, Some(name)) => Some(format!("「{name}」")),
+        (None, None) => None,
     }
 }
 
@@ -1661,6 +1876,7 @@ mod tests {
             Trick,
             Strip,
             AskStrip,
+            UserAction::ask_wear(),
             ShowerTogether,
             BathTogether,
             SaunaTogether,
@@ -2629,5 +2845,208 @@ mod tests {
         assert_eq!(ask.is_passion(), strip.is_passion());
         assert!(!ask.is_passion());
         assert_eq!(ask.consumed(), None);
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §4.
+    #[test]
+    fn wear_styles_have_their_wire_names_words_and_groups() {
+        use crate::events::ActionGroup::{General, Nude, Sex, Thrill};
+        let table = [
+            (WearStyle::Home, "home", Some("家居服"), General),
+            (WearStyle::Casual, "casual", Some("休闲服"), General),
+            (WearStyle::Sportswear, "sportswear", Some("运动服"), General),
+            (
+                WearStyle::WorkUniform,
+                "work_uniform",
+                Some("工作制服"),
+                General,
+            ),
+            (WearStyle::Underwear, "underwear", Some("内衣"), Nude),
+            (WearStyle::Lingerie, "lingerie", Some("性感内衣"), Sex),
+            (WearStyle::Swimsuit, "swimsuit", Some("泳衣"), General),
+            (WearStyle::Formal, "formal", Some("正装"), General),
+            (WearStyle::Gown, "gown", Some("礼服"), General),
+            (WearStyle::Military, "military", Some("军服"), General),
+            (
+                WearStyle::Favorite,
+                "favorite",
+                Some("你最喜欢的那身衣服"),
+                General,
+            ),
+            (WearStyle::Folk, "folk", Some("民族服装"), General),
+            (
+                WearStyle::Summer,
+                "summer",
+                Some("夏装（热裤、短裤这类）"),
+                General,
+            ),
+            (WearStyle::Winter, "winter", Some("冬装"), General),
+            (WearStyle::Maid, "maid", Some("女仆装"), General),
+            (WearStyle::Kimono, "kimono", Some("和服"), General),
+            (WearStyle::Qipao, "qipao", Some("旗袍"), General),
+            (WearStyle::Hawaiian, "hawaiian", Some("夏威夷衫"), General),
+            (WearStyle::Towel, "towel", Some("浴巾"), Nude),
+            (WearStyle::Bathrobe, "bathrobe", Some("浴袍"), General),
+            (WearStyle::Topless, "topless", Some("上空"), Thrill),
+            (WearStyle::Custom, "custom", None, General),
+        ];
+        assert_eq!(
+            WearStyle::ALL.to_vec(),
+            table.iter().map(|r| r.0).collect::<Vec<_>>()
+        );
+        for (style, wire, zh, group) in table {
+            assert_eq!(style.as_str(), wire);
+            assert_eq!(WearStyle::parse(wire), Some(style));
+            assert_eq!(
+                serde_json::to_value(style).unwrap(),
+                serde_json::json!(wire)
+            );
+            assert_eq!(style.zh(), zh, "{style:?}");
+            assert_eq!(style.group(), group, "{style:?}");
+        }
+        assert_eq!(WearStyle::parse("tango"), None);
+    }
+
+    #[test]
+    fn ask_wear_serialises_with_and_without_a_style() {
+        for (action, json) in [
+            (
+                UserAction::ask_wear(),
+                serde_json::json!({"type": "ask_wear"}),
+            ),
+            (
+                UserAction::AskWear {
+                    style: Some(WearStyle::Maid),
+                    name: None,
+                },
+                serde_json::json!({"type": "ask_wear", "style": "maid"}),
+            ),
+            (
+                UserAction::AskWear {
+                    style: Some(WearStyle::Custom),
+                    name: Some("白衬衫配百褶裙".into()),
+                },
+                serde_json::json!({
+                    "type": "ask_wear", "style": "custom", "name": "白衬衫配百褶裙"
+                }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&action).unwrap(), json, "{action:?}");
+            assert_eq!(
+                serde_json::from_value::<UserAction>(json).unwrap(),
+                action,
+                "{action:?}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §5: an action's group is its
+    /// together kind's, or an `ask_wear`'s style's; `together_group` stays the
+    /// kind's alone.
+    #[test]
+    fn the_group_of_an_action_is_its_kinds_or_its_wear_styles() {
+        for a in all_actions() {
+            if a.together_kind().is_some() {
+                assert_eq!(a.group(), a.together_group(), "{a:?}");
+            }
+        }
+        assert_eq!(UserAction::ask_wear().group(), Some(ActionGroup::General));
+        for s in WearStyle::ALL {
+            let a = UserAction::AskWear {
+                style: Some(s),
+                name: None,
+            };
+            assert_eq!(a.group(), Some(s.group()), "{a:?}");
+            assert_eq!(a.together_group(), None, "{a:?}");
+        }
+        for a in [UserAction::Kiss, UserAction::AskStrip, UserAction::Bet] {
+            assert_eq!(a.group(), None, "{a:?}");
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §5: an `ask_wear` follows its
+    /// group, and is nothing else.
+    #[test]
+    fn ask_wear_follows_its_group() {
+        use AffinityLine::{Bond, Chemistry};
+        let ask = |style| UserAction::AskWear { style, name: None };
+        for s in [WearStyle::Underwear, WearStyle::Towel, WearStyle::Lingerie] {
+            assert!(ask(Some(s)).speaks_emotionally(), "{s:?}");
+        }
+        for style in [Some(WearStyle::Topless), Some(WearStyle::Maid), None] {
+            assert!(!ask(style).speaks_emotionally(), "{style:?}");
+        }
+        for s in WearStyle::ALL {
+            let want: &[AffinityLine] = if s == WearStyle::Topless {
+                &[Bond]
+            } else {
+                &[Chemistry]
+            };
+            assert_eq!(ask(Some(s)).refusal_lines(), want, "{s:?}");
+        }
+        assert_eq!(UserAction::ask_wear().refusal_lines(), [Chemistry]);
+        assert_eq!(UserAction::ask_wear().wear(), Some((None, None)));
+        assert_eq!(
+            UserAction::AskWear {
+                style: Some(WearStyle::Custom),
+                name: Some("x".into()),
+            }
+            .wear(),
+            Some((Some(WearStyle::Custom), Some("x")))
+        );
+        assert_eq!(UserAction::AskStrip.wear(), None);
+        for s in WearStyle::ALL {
+            let a = ask(Some(s));
+            assert!(!a.is_passion(), "{a:?}");
+            assert_eq!(a.together_kind(), None, "{a:?}");
+            assert_eq!(a.consumed(), None, "{a:?}");
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §10: the three garments kept into
+    /// the water, and into which events.
+    #[test]
+    fn wear_styles_kept_in_the_water() {
+        use EventKind::*;
+        let wet5 = [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            SaunaTogether,
+        ];
+        let kinds = [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            SaunaTogether,
+            SkinnyDippingTogether,
+            NakedHotSpringTogether,
+            JoggingTogether,
+        ];
+        for s in WearStyle::ALL {
+            for k in kinds {
+                let want = match s {
+                    WearStyle::Swimsuit | WearStyle::Towel => wet5.contains(&k),
+                    WearStyle::Bathrobe => matches!(k, HotSpringTogether | SaunaTogether),
+                    _ => false,
+                };
+                assert_eq!(s.kept_in(k), want, "{s:?} in {k:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wear_words_quotes_a_custom_name() {
+        assert_eq!(
+            wear_words(WearStyle::Custom, Some("x")).as_deref(),
+            Some("「x」")
+        );
+        assert_eq!(wear_words(WearStyle::Custom, None), None);
+        assert_eq!(
+            wear_words(WearStyle::Maid, Some("x")).as_deref(),
+            Some("女仆装")
+        );
     }
 }

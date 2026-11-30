@@ -33,7 +33,9 @@ use eros_engine_core::scope::{romance_compatible, AffinityScope};
 use eros_engine_core::types::PromptTrait;
 use eros_engine_core::types::QuotedMessage;
 use eros_engine_core::types::ReplyMode;
-use eros_engine_core::types::{ActionResponse, GivenItem, ItemKind, UserAction};
+use eros_engine_core::types::{
+    wear_words, ActionResponse, GivenItem, ItemKind, UserAction, WearStyle,
+};
 use rand::Rng;
 
 /// Re-exported: `TurnNudges` moved to `eros_engine_core::types` (Task 1), but
@@ -882,6 +884,16 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::Trick => "想捉弄你".into(),
         UserAction::Strip => "伸手想脱你的衣服".into(),
         UserAction::AskStrip => "想让你把衣服脱了".into(),
+        // Spec 2026-12-01-ask-wear-design.md §7: the outfit's words quoted for a
+        // custom one; a `custom` without a name reads as an ask without a style.
+        UserAction::AskWear { style, name } => match style {
+            Some(WearStyle::Topless) => "想让你把上身的衣服脱了".into(),
+            Some(style) => match wear_words(*style, name.as_deref()) {
+                Some(words) => format!("想让你换上{words}"),
+                None => "想让你换身衣服".into(),
+            },
+            None => "想让你换身衣服".into(),
+        },
         UserAction::ShowerTogether => "想和你一起淋浴".into(),
         UserAction::BathTogether => "想和你一起泡澡".into(),
         UserAction::SaunaTogether => "想和你一起蒸桑拿".into(),
@@ -8021,6 +8033,7 @@ mod tests {
             UserAction::Threaten,
             UserAction::Trick,
             UserAction::Strip,
+            UserAction::ask_wear(),
             UserAction::ShowerTogether,
             UserAction::BathTogether,
             UserAction::SaunaTogether,
@@ -8069,6 +8082,7 @@ mod tests {
                 "威胁你",
                 "想捉弄你",
                 "伸手想脱你的衣服",
+                "想让你换身衣服",
                 "想和你一起淋浴",
                 "想和你一起泡澡",
                 "想和你一起蒸桑拿",
@@ -8088,6 +8102,45 @@ mod tests {
                 "捏了捏你的脸",
             ]
         );
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §7.
+    #[test]
+    fn ask_wear_phrases() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let ask = |style, name: Option<&str>| UserAction::AskWear {
+            style,
+            name: name.map(Into::into),
+        };
+        assert_eq!(action_phrase(&ask(None, None)), "想让你换身衣服");
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Maid), None)),
+            "想让你换上女仆装"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Favorite), None)),
+            "想让你换上你最喜欢的那身衣服"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Topless), None)),
+            "想让你把上身的衣服脱了"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Custom), Some("白衬衫配百褶裙"))),
+            "想让你换上「白衬衫配百褶裙」"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Custom), None)),
+            "想让你换身衣服"
+        );
+        for s in WearStyle::ALL {
+            if !matches!(s, WearStyle::Topless | WearStyle::Custom) {
+                assert_eq!(
+                    action_phrase(&ask(Some(s), None)),
+                    format!("想让你换上{}", s.zh().unwrap())
+                );
+            }
+        }
     }
 
     /// Spec 2026-11-23-hot-spring-fight-challenge-bet-design.md §4, §5.
