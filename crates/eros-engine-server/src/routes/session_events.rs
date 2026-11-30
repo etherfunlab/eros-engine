@@ -706,8 +706,9 @@ async fn respond(
 }
 
 /// [`respond`]'s parts: the event, the row that told it, her picture. A
-/// `custom_together`'s, a dance's or a user-placed `having_sex_together`'s
-/// `message_id` is the user's message that asked, never hers
+/// `custom_together`'s, a dance's, a general wet together kind's or a
+/// user-placed `having_sex_together`'s `message_id` is the user's message
+/// that asked, never hers
 /// ([`eros_engine_store::events::points_at_the_user`]): it returns no message.
 async fn stored(
     state: &AppState,

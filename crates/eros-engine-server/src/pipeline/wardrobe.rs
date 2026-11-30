@@ -52,13 +52,15 @@ pub(crate) struct Dressed {
     pub failures: Vec<AttemptFailure>,
 }
 
-/// The clothing of her last picture inside [`WINDOW_MINUTES`] before the
-/// turn's moment. A failed read is warned and reads as none.
+/// Her last picture inside [`WINDOW_MINUTES`] before the turn's moment. `now`
+/// stands in for the moment when the turn answers no message; `None` is no
+/// fallback to the present (spec 2026-12-01-ask-wear-design.md §10). A failed
+/// read is warned and reads as none.
 pub(crate) async fn last_worn(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     driving_message: Option<Uuid>,
-    now: DateTime<Utc>,
+    now: Option<DateTime<Utc>>,
 ) -> Option<LastWorn> {
     let repo = ImageComposeEventRepo { pool };
     match repo
@@ -96,7 +98,7 @@ pub(crate) fn steward_payload(
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
         brief = brief(persona).unwrap_or(NONE),
         items = items(persona).as_deref().unwrap_or(NONE),
-        last_worn = worn.map(worn_line).as_deref().unwrap_or(NONE),
+        last_worn = worn.and_then(worn_line).as_deref().unwrap_or(NONE),
         now = persona_local_time(persona, now),
         scene = verbatim(recent_scene),
         latest = verbatim(latest_user_msg),
@@ -118,7 +120,7 @@ fn steward_audit(
         "status": status,
         "brief": brief(persona).unwrap_or(""),
         "items": items(persona).unwrap_or_default(),
-        "last_worn": worn.map(worn_line).unwrap_or_default(),
+        "last_worn": worn.and_then(worn_line).unwrap_or_default(),
         "now": persona_local_time(persona, now),
     });
     if let Some(id) = generation_id {
@@ -138,9 +140,11 @@ fn items(persona: &CompanionPersona) -> Option<String> {
     item_list(persona, ItemKind::Clothing)
 }
 
-/// `[上次穿着]`: 「{clothing}（{n} 分钟前）」.
-fn worn_line(w: &LastWorn) -> String {
-    format!("{}（{} 分钟前）", w.clothing, w.minutes)
+/// `[上次穿着]`: 「{clothing}（{n} 分钟前）」; `None` for a picture whose
+/// clothing slot was empty (an accepted ask that left the choice to the
+/// composer), which reads as `（无）` (spec 2026-12-01-ask-wear-design.md §9).
+fn worn_line(w: &LastWorn) -> Option<String> {
+    (!w.clothing.is_empty()).then(|| format!("{}（{} 分钟前）", w.clothing, w.minutes))
 }
 
 /// Ask the steward what she is wearing. One attempt per model down
@@ -165,7 +169,7 @@ pub(crate) async fn dress(
         &state.pool,
         persona.instance.id,
         turn.driving_message,
-        turn.now.now,
+        Some(turn.now.now),
     )
     .await;
     let payload = steward_payload(
@@ -257,7 +261,7 @@ pub(crate) async fn carried_clothing(
     if !state.model_config.wardrobe_enabled() {
         return None;
     }
-    last_worn(&state.pool, instance_id, driving_message, now)
+    last_worn(&state.pool, instance_id, driving_message, Some(now))
         .await
         .filter(|w| w.source.as_deref() == Some(BY_STEWARD))
         .map(|w| w.clothing)
@@ -333,6 +337,7 @@ mod tests {
         let worn = LastWorn {
             clothing: "米色开衫".into(),
             source: Some("steward".into()),
+            wear: None,
             minutes: 10,
         };
         let s = steward_payload(
@@ -406,6 +411,7 @@ mod tests {
         let worn = LastWorn {
             clothing: "毛衣".into(),
             source: None,
+            wear: None,
             minutes: 10,
         };
         let now = taipei_evening();
@@ -434,6 +440,23 @@ mod tests {
                 "{label}: {s}"
             );
         }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §9: a last picture whose clothing
+    /// slot was empty reads as `（无）` in the payload and `""` in the audit.
+    #[test]
+    fn a_last_picture_with_an_empty_slot_reads_as_none() {
+        let p = test_persona_with_meta(&[]);
+        let worn = LastWorn {
+            clothing: String::new(),
+            source: None,
+            wear: Some("favorite".into()),
+            minutes: 10,
+        };
+        let s = steward_payload(&p, Some(&worn), None, &NowContext::default(), "S", "L");
+        assert!(s.contains("[上次穿着]\n（无）\n\n"), "{s}");
+        let a = steward_audit(&p, Some(&worn), &taipei_evening(), "ok", None);
+        assert_eq!(a["last_worn"], "");
     }
 
     #[test]

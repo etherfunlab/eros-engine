@@ -14,8 +14,11 @@ use crate::life_choices::pending_for_instance_on;
 /// One event. `session_id` is where it was drawn and told, `message_id` the
 /// message that told it; either is `None` once its row is gone, and
 /// `message_id` is `None` for an event that is never told. On a
-/// `custom_together`, or a `having_sex_together` a user's action placed,
-/// `message_id` is the user's message that asked ([`points_at_the_user`]).
+/// `custom_together`, a dance, a general wet together kind, or a
+/// `having_sex_together` a user's action placed, `message_id` is the user's
+/// message that asked ([`points_at_the_user`]); a wet together event's
+/// pictures read the last picture before that message (spec
+/// 2026-12-01-ask-wear-design.md §10).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventRecord {
     pub id: Uuid,
@@ -157,7 +160,9 @@ pub struct EventRepo<'a> {
 /// `sex_together`'s act and a dance's style ride on it (spec 2026-11-26-more-
 /// together-actions-bath-outfit-chemistry-drop-and-custom-together-design.md
 /// §8.3; spec 2026-11-27-passion-group-design.md §5.3; spec
-/// 2026-11-28-dance-styles-design.md §6). Every other placed row points at no
+/// 2026-11-28-dance-styles-design.md §6), and the five general wet together
+/// kinds are dressed from the picture before that message (spec
+/// 2026-12-01-ask-wear-design.md §10). Every other placed row points at no
 /// message.
 pub fn points_at_the_user(kind: EventKind) -> bool {
     matches!(
@@ -166,6 +171,11 @@ pub fn points_at_the_user(kind: EventKind) -> bool {
             | EventKind::HavingSexTogether
             | EventKind::DancingTogether
             | EventKind::NakedDancingTogether
+            | EventKind::SwimmingTogether
+            | EventKind::ScubaDivingTogether
+            | EventKind::SurfingTogether
+            | EventKind::HotSpringTogether
+            | EventKind::SaunaTogether
     )
 }
 
@@ -368,8 +378,10 @@ impl EventRepo<'_> {
     /// commits.
     ///
     /// `user_message_id` is the user's message that asked. A row of a kind
-    /// [`points_at_the_user`] names points at it (`message_id`); a row of any
-    /// other kind points at no message. One message places at most one row, so
+    /// [`points_at_the_user`] names points at it (`message_id`), so a wet
+    /// together row's pictures can read the one before that message (spec
+    /// 2026-12-01-ask-wear-design.md §10); a row of any other kind points at
+    /// no message. One message places at most one row, so
     /// `persona_events_message_uidx` holds.
     pub async fn place_together_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1595,6 +1607,74 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(repo.action_of(plain).await.unwrap(), None);
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §10: the row of each of the five
+    /// general wet together kinds that a user's action places points at the
+    /// message that asked; a kind outside them (and a naturism kind) points
+    /// at none.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_users_wet_together_row_points_at_the_message(pool: PgPool) {
+        for kind in [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            SaunaTogether,
+        ] {
+            assert!(points_at_the_user(kind), "{kind:?}");
+        }
+        for kind in [
+            SkinnyDippingTogether,
+            NakedHotSpringTogether,
+            JoggingTogether,
+        ] {
+            assert!(!points_at_the_user(kind), "{kind:?}");
+        }
+
+        for (kind, want_pointing) in [
+            (SwimmingTogether, true),
+            (ScubaDivingTogether, true),
+            (SurfingTogether, true),
+            (HotSpringTogether, true),
+            (SaunaTogether, true),
+            (JoggingTogether, false),
+        ] {
+            let (_, i, s) = instance_and_session(&pool).await;
+            let asked: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'user', '', '{}'::jsonb, '2026-10-01T10:00:00Z') RETURNING id",
+            )
+            .bind(s)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let key = format!("action:{asked}:{}", kind.as_str());
+            let mut tx = pool.begin().await.unwrap();
+            EventRepo::place_together_in_tx(
+                &mut tx,
+                &ev(
+                    i,
+                    s,
+                    &key,
+                    kind,
+                    "2026-10-01T10:00:00Z",
+                    "2026-10-01T11:00:00Z",
+                ),
+                asked,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let e = EventRepo { pool: &pool }
+                .current(i, None, t("2026-10-01T10:30:00Z"), None)
+                .await
+                .unwrap()
+                .foreground
+                .expect("under way");
+            assert_eq!(e.kind, kind);
+            assert_eq!(e.message_id, want_pointing.then_some(asked), "{kind:?}");
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
