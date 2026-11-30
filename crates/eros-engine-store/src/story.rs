@@ -133,7 +133,8 @@ pub struct StoryEventInsert {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoryLifeEvent {
     pub event: EventRecord,
-    /// The narration; `None` when untold, the message is gone, or its session is archived.
+    /// The narration; `None` when untold, the message is gone, its session is
+    /// archived, or the row points at a user's message.
     pub told: Option<String>,
 }
 
@@ -400,8 +401,9 @@ impl<'a> StoryRepo<'a> {
     /// `asleep_together`, `custom_together` and `on_a_date`: a romantic
     /// choice's or action's outcome lives in the conversation only (spec
     /// 2026-10-30 §4.7, 2026-11-23 §4.3), and a date in its own sub-session.
-    /// The narration is dropped when its session is archived; the event
-    /// stays, as her own life.
+    /// The narration is dropped when its session is archived, or when the
+    /// row points at a user's message ([`crate::events::points_at_the_user`]):
+    /// that message is not her telling. The event stays, as her own life.
     pub async fn life_events(
         &self,
         instance_id: Uuid,
@@ -416,6 +418,15 @@ impl<'a> StoryRepo<'a> {
         let scares: Vec<&str> = EventKind::ALL
             .into_iter()
             .filter(|k| k.is_false_alarm())
+            .map(EventKind::as_str)
+            .collect();
+        // A row a user's action places points at the user's message, which
+        // is not her telling: its `told` is dropped, the event stays (spec
+        // 2026-12-01-ask-wear-design.md §10).
+        let user_pointing: Vec<&str> = EventKind::ALL
+            .into_iter()
+            .chain(EventKind::SPECIAL)
+            .filter(|k| crate::events::points_at_the_user(*k))
             .map(EventKind::as_str)
             .collect();
         // Every nude kind and the private together kinds stay in the
@@ -453,7 +464,8 @@ impl<'a> StoryRepo<'a> {
         )> = sqlx::query_as(
             "WITH e AS ( \
                  SELECT p.id, p.kind, p.session_id, p.started_at, p.ends_at, p.message_id, \
-                        CASE WHEN ms.archived THEN NULL ELSE m.content END AS told, \
+                        CASE WHEN ms.archived OR p.kind = ANY($8) THEN NULL \
+                             ELSE m.content END AS told, \
                         row_number() OVER (ORDER BY p.started_at DESC, p.id DESC) AS rn \
                    FROM engine.persona_events p \
                    LEFT JOIN engine.chat_sessions es ON es.id = p.session_id \
@@ -477,6 +489,7 @@ impl<'a> StoryRepo<'a> {
         .bind(&special)
         .bind(&scares)
         .bind(&kept_out)
+        .bind(&user_pointing)
         .fetch_all(self.pool)
         .await?;
         Ok(rows
@@ -1859,6 +1872,75 @@ mod tests {
             .unwrap();
         let kinds: Vec<EventKind> = got.iter().map(|e| e.event.kind).collect();
         assert_eq!(kinds, vec![EventKind::SingingTogether]);
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §10: a row that points at the
+    /// user's message (a dance, a general wet together kind) stays in her
+    /// story, but that message is not her telling; a row she told keeps hers.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn life_events_do_not_read_a_users_message_as_her_telling(pool: PgPool) {
+        let repo = StoryRepo { pool: &pool };
+        let owner = Uuid::new_v4();
+        let inst = seed_instance(&pool, owner, "A", "active").await;
+        let s = seed_session(&pool, owner, inst).await;
+        let now = Utc::now();
+        let kinds = [
+            EventKind::SwimmingTogether,
+            EventKind::SaunaTogether,
+            EventKind::DancingTogether,
+            EventKind::Gaming,
+        ];
+        for (i, k) in kinds.iter().enumerate() {
+            // A user's message for the rows a user's action places; the
+            // other row is one she told. One message places at most one row.
+            let message = if crate::events::points_at_the_user(*k) {
+                sqlx::query_scalar(
+                    "INSERT INTO engine.chat_messages (session_id, role, content) \
+                     VALUES ($1, 'user', '我们一起去吧') RETURNING id",
+                )
+                .bind(s)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            } else {
+                seed_told(&pool, s, "我遇到一只猫").await
+            };
+            let from = now - chrono::Duration::hours(2 * (i as i64 + 1));
+            seed_event(
+                &pool,
+                inst,
+                Some(s),
+                k.as_str(),
+                k.as_str(),
+                from,
+                from + chrono::Duration::hours(1),
+                Some(message),
+            )
+            .await;
+        }
+        let got = repo
+            .life_events(inst, now - chrono::Duration::days(7), now, 30)
+            .await
+            .unwrap();
+        let got: Vec<(&str, bool, Option<&str>)> = got
+            .iter()
+            .map(|e| {
+                (
+                    e.event.kind.as_str(),
+                    e.event.message_id.is_some(),
+                    e.told.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("swimming_together", true, None),
+                ("sauna_together", true, None),
+                ("dancing_together", true, None),
+                ("gaming", true, Some("我遇到一只猫")),
+            ]
+        );
     }
 
     /// A date is its own sub-session's affair: it never reaches her story,

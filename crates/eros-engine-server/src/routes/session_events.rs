@@ -61,9 +61,11 @@ const MAX_EVENT_KEY_CHARS: usize = 128;
 /// `naked_hiking_together`, `naked_hot_spring_together` and
 /// `custom_together` are placed by the
 /// engine, never drawn: they appear in responses only, and a `kinds` filter
-/// that lists one is rejected. A `custom_together`'s `message_id`, and a
-/// `having_sex_together`'s a user's action placed, is the user's message
-/// that asked, not hers.
+/// that lists one is rejected. The `message_id` of a `custom_together`, a
+/// dance, a `having_sex_together` a user's action placed, and a
+/// `swimming_together`, `scuba_diving_together`, `surfing_together`,
+/// `hot_spring_together` or `sauna_together` a user's action placed, is the
+/// user's message that asked, not hers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKindDto {
@@ -472,8 +474,10 @@ impl From<eros_engine_core::events::EventCategory> for EventCategoryDto {
 
 /// A life event: what happened, when it started and ends, whether it keeps
 /// the persona offline while it lasts, and the message that told it (`null`
-/// for an event that is not told). On a `custom_together`, and on a
-/// `having_sex_together` a user's action placed, `message_id` is the user's
+/// for an event that is not told). On a `custom_together`, a dance, a
+/// `having_sex_together` a user's action placed, and a `swimming_together`,
+/// `scuba_diving_together`, `surfing_together`, `hot_spring_together` or
+/// `sauna_together` a user's action placed, `message_id` is the user's
 /// message that asked, not hers.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct EventView {

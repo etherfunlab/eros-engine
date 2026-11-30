@@ -1176,7 +1176,8 @@ impl<'a> ChatRepo<'a> {
     /// design.md §5), written in the same transaction by
     /// [`crate::events::EventRepo::place_together_in_tx`]: once per
     /// `event_key`, and never while a date of the instance is on. A refusal
-    /// places nothing. A `custom_together`'s row points at `user_message_id`.
+    /// places nothing. A row of a kind
+    /// [`crate::events::points_at_the_user`] names points at `user_message_id`.
     ///
     /// `relationship` is the affinity session and the status ask the action
     /// puts (spec 2026-11-23-affinity-50-design.md §8): the answer settles
