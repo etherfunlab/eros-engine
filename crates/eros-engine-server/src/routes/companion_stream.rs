@@ -169,6 +169,7 @@ pub enum UserActionKind {
     Trick,
     Strip,
     AskStrip,
+    AskWear,
     ShowerTogether,
     BathTogether,
     SaunaTogether,
@@ -503,17 +504,26 @@ pub struct UserActionDto {
     /// optional, the act in plain text, 1–100 chars (or `name_base64`).
     /// `ask_dancing`, `dance_together`, `dance_naked_together`: required
     /// with `style: "custom"` and refused otherwise, the dance in the user's
-    /// own words, 1–32 chars.
+    /// own words, 1–32 chars. `ask_wear`: required with `style: "custom"` and
+    /// refused otherwise, the outfit in the user's own words, 1–32 chars.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 100)]
     pub name: Option<String>,
-    /// `ask_dancing`, `dance_together` and `dance_naked_together` only,
-    /// optional: which dance. One of `ballroom`, `courtly`, `sexy`, `tiktok`,
+    /// `ask_dancing`, `dance_together`, `dance_naked_together` and
+    /// `ask_wear` only, optional: which dance, or which outfit.
+    /// On a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,
     /// `house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,
     /// `ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,
     /// `indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,
     /// `geisha`, or `custom` with `name`. Wording only: it names the dance to
     /// her and in the picture, and changes no rule.
+    /// On `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,
+    /// `underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,
+    /// `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,
+    /// `hawaiian`, `towel`, `bathrobe`, `topless`, or `custom` with `name`.
+    /// It names the outfit to her and in the picture; `underwear`, `towel`,
+    /// `lingerie` and `topless` also put the ask under the rules of their
+    /// group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     /// `sex_together` only: the act as base64 (STANDARD) of UTF-8 text,
@@ -609,16 +619,40 @@ impl UserActionDto {
                 (style, None) => Ok((style, None)),
             }
         }
+        /// The style of an `ask_wear` and, for `custom`, its name (spec
+        /// 2026-12-01-ask-wear-design.md §6).
+        fn wear(
+            dto: &UserActionDto,
+        ) -> Result<(Option<eros_engine_core::types::WearStyle>, Option<String>), String> {
+            use eros_engine_core::types::WearStyle;
+            let style = match dto.style.as_deref() {
+                None => None,
+                Some(s) => Some(
+                    WearStyle::parse(s)
+                        .ok_or_else(|| format!("action.style is not a wear style: {s:?}"))?,
+                ),
+            };
+            let name = free_text(dto.name.as_deref(), "name", MAX_ACTION_NAME_CHARS)?;
+            match (style, name) {
+                (Some(WearStyle::Custom), None) => {
+                    Err("action.name is required with style \"custom\"".into())
+                }
+                (Some(WearStyle::Custom), name) => Ok((style, name)),
+                (_, Some(_)) => Err("action.name goes with style \"custom\" only".into()),
+                (style, None) => Ok((style, None)),
+            }
+        }
         if self.style.is_some()
             && !matches!(
                 self.kind,
                 UserActionKind::AskDancing
                     | UserActionKind::DanceTogether
                     | UserActionKind::DanceNakedTogether
+                    | UserActionKind::AskWear
             )
         {
             return Err(
-                "action.style is only for ask_dancing, dance_together and dance_naked_together"
+                "action.style is only for ask_dancing, dance_together, dance_naked_together and ask_wear"
                     .into(),
             );
         }
@@ -656,6 +690,10 @@ impl UserActionDto {
             UserActionKind::Trick => UserAction::Trick,
             UserActionKind::Strip => UserAction::Strip,
             UserActionKind::AskStrip => UserAction::AskStrip,
+            UserActionKind::AskWear => {
+                let (style, name) = wear(self)?;
+                UserAction::AskWear { style, name }
+            }
             UserActionKind::ShowerTogether => UserAction::ShowerTogether,
             UserActionKind::BathTogether => UserAction::BathTogether,
             UserActionKind::SaunaTogether => UserAction::SaunaTogether,
@@ -1018,6 +1056,22 @@ pub(crate) fn validate_payload(req: &StreamSendRequest) -> Result<(), AppError> 
             code: "unprocessable",
             message,
             user_message: "穿着无效".into(),
+            original_user_message_id: None,
+        }));
+    }
+    // An `ask_wear` dresses her by itself; a named outfit would be a second
+    // dresser. A blank outfit reads as absent (spec 2026-12-01-ask-wear-
+    // design.md §6).
+    if matches!(
+        req.action.as_ref().map(|a| a.kind),
+        Some(UserActionKind::AskWear)
+    ) && matches!(validated_outfit(req.outfit.as_deref()), Ok(Some(_)))
+    {
+        return Err(AppError::StreamPre(StreamPreError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "unprocessable",
+            message: "action ask_wear takes no outfit".into(),
+            user_message: "动作无效".into(),
             original_user_message_id: None,
         }));
     }
@@ -6404,5 +6458,115 @@ mod validate_payload_tests {
             serde_json::from_value(serde_json::json!({"type": "ask_strip", "style": "tango"}))
                 .unwrap();
         assert!(styled.to_core().is_err());
+    }
+
+    // ── `ask_wear` (spec 2026-12-01-ask-wear-design.md §6) ──
+
+    fn wear_dto(style: Option<&str>, name: Option<&str>) -> UserActionDto {
+        let mut v = serde_json::json!({ "type": "ask_wear" });
+        if let Some(s) = style {
+            v["style"] = serde_json::json!(s);
+        }
+        if let Some(n) = name {
+            v["name"] = serde_json::json!(n);
+        }
+        serde_json::from_value(v).expect("the request shape parses")
+    }
+
+    #[test]
+    fn an_ask_wear_takes_a_style() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        assert_eq!(
+            wear_dto(Some("maid"), None).to_core().unwrap(),
+            UserAction::AskWear {
+                style: Some(WearStyle::Maid),
+                name: None
+            }
+        );
+        assert_eq!(
+            wear_dto(Some("custom"), Some("  白衬衫配百褶裙 "))
+                .to_core()
+                .unwrap(),
+            UserAction::AskWear {
+                style: Some(WearStyle::Custom),
+                name: Some("白衬衫配百褶裙".into())
+            },
+            "the name is trimmed"
+        );
+        assert_eq!(
+            wear_dto(None, None).to_core().unwrap(),
+            UserAction::ask_wear()
+        );
+        for style in WearStyle::ALL {
+            if style == WearStyle::Custom {
+                continue;
+            }
+            assert!(
+                wear_dto(Some(style.as_str()), None).to_core().is_ok(),
+                "{style:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ask_wear_style_is_checked() {
+        for (why, dto) in [
+            ("a dance style", wear_dto(Some("tango"), None)),
+            ("custom without a name", wear_dto(Some("custom"), None)),
+            (
+                "a name with another style",
+                wear_dto(Some("maid"), Some("x")),
+            ),
+            ("a name without a style", wear_dto(None, Some("x"))),
+            (
+                "a name too long",
+                wear_dto(Some("custom"), Some(&"裙".repeat(33))),
+            ),
+            (
+                "a name with a line break",
+                wear_dto(Some("custom"), Some("白衬衫\n百褶裙")),
+            ),
+            ("a blank name", wear_dto(Some("custom"), Some("   "))),
+            (
+                "a wear style on a dance",
+                dance_dto("dance_together", Some("maid"), None),
+            ),
+        ] {
+            assert!(dto.to_core().is_err(), "{why}");
+        }
+        assert!(
+            wear_dto(Some("custom"), Some(&"裙".repeat(32)))
+                .to_core()
+                .is_ok(),
+            "32 characters fit"
+        );
+        let on_a_kiss: UserActionDto =
+            serde_json::from_value(serde_json::json!({"type": "kiss", "style": "maid"})).unwrap();
+        assert!(on_a_kiss.to_core().is_err(), "a style on a gesture");
+    }
+
+    /// One of the two dresses her: an `ask_wear` and a named outfit together
+    /// are refused, a blank outfit reads as absent (spec
+    /// 2026-12-01-ask-wear-design.md §6).
+    #[test]
+    fn ask_wear_with_an_outfit_is_refused() {
+        let mut r = base();
+        r.action = Some(wear_dto(Some("maid"), None));
+        r.outfit = Some("红色旗袍".into());
+        let Err(AppError::StreamPre(e)) = validate_payload(&r) else {
+            panic!("an ask_wear with an outfit is refused");
+        };
+        assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(e.message, "action ask_wear takes no outfit");
+        assert_eq!(e.user_message, "动作无效");
+        r.outfit = Some("  ".into());
+        assert!(validate_payload(&r).is_ok(), "a blank outfit is absent");
+        r.outfit = None;
+        assert!(validate_payload(&r).is_ok());
+        let mut kiss = base();
+        kiss.action =
+            Some(serde_json::from_value(serde_json::json!({"type": "kiss"})).expect("parses"));
+        kiss.outfit = Some("红色旗袍".into());
+        assert!(validate_payload(&kiss).is_ok(), "any other action keeps it");
     }
 }

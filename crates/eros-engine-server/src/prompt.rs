@@ -1776,6 +1776,21 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
     (strip_rung(chem_tier, wearer), "不脱")
 }
 
+/// What `accept` and `refuse` mean on an `ask_wear` (spec
+/// 2026-12-01-ask-wear-design.md §7): 换上 and 不换, and for `topless` how far
+/// a yes goes. `None` for every other action.
+pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'static str)> {
+    use eros_engine_core::types::WearStyle;
+    match a {
+        UserAction::AskWear {
+            style: Some(WearStyle::Topless),
+            ..
+        } => Some(("上身脱光，下身不动", "不脱")),
+        UserAction::AskWear { .. } => Some(("换上", "不换")),
+        _ => None,
+    }
+}
+
 /// Her clothing on a turn whose `strip` she accepted (spec 2026-11-08-strip-
 /// and-world-setting-design.md §2.2): 「衣服被对方脱掉了」, or
 /// 「「{outfit}」被对方脱掉了」 over a named outfit.
@@ -8141,6 +8156,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What the judge reads an `ask_wear`'s answers as (spec
+    /// 2026-12-01-ask-wear-design.md §7).
+    #[test]
+    fn ask_wear_outcomes_by_style() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let ask = |style| UserAction::AskWear { style, name: None };
+        assert_eq!(
+            ask_wear_outcomes(&ask(Some(WearStyle::Maid))),
+            Some(("换上", "不换"))
+        );
+        assert_eq!(ask_wear_outcomes(&ask(None)), Some(("换上", "不换")));
+        assert_eq!(
+            ask_wear_outcomes(&ask(Some(WearStyle::Topless))),
+            Some(("上身脱光，下身不动", "不脱"))
+        );
+        assert_eq!(ask_wear_outcomes(&UserAction::AskStrip), None);
     }
 
     /// Spec 2026-11-23-hot-spring-fight-challenge-bet-design.md §4, §5.

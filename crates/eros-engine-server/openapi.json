@@ -8948,7 +8948,7 @@
               "string",
               "null"
             ],
-            "description": "`give`: optional, a short name for what is handed over, 1–32 chars.\n`gift`: required, what is given, 1–64 chars. `sex_together`:\noptional, the act in plain text, 1–100 chars (or `name_base64`).\n`ask_dancing`, `dance_together`, `dance_naked_together`: required\nwith `style: \"custom\"` and refused otherwise, the dance in the user's\nown words, 1–32 chars.",
+            "description": "`give`: optional, a short name for what is handed over, 1–32 chars.\n`gift`: required, what is given, 1–64 chars. `sex_together`:\noptional, the act in plain text, 1–100 chars (or `name_base64`).\n`ask_dancing`, `dance_together`, `dance_naked_together`: required\nwith `style: \"custom\"` and refused otherwise, the dance in the user's\nown words, 1–32 chars. `ask_wear`: required with `style: \"custom\"` and\nrefused otherwise, the outfit in the user's own words, 1–32 chars.",
             "maxLength": 100
           },
           "name_base64": {
@@ -8992,7 +8992,7 @@
               "string",
               "null"
             ],
-            "description": "`ask_dancing`, `dance_together` and `dance_naked_together` only,\noptional: which dance. One of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule."
+            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, or `custom` with `name`.\nIt names the outfit to her and in the picture; `underwear`, `towel`,\n`lingerie` and `topless` also put the ask under the rules of their\ngroup."
           },
           "text": {
             "type": [
@@ -9030,6 +9030,7 @@
           "trick",
           "strip",
           "ask_strip",
+          "ask_wear",
           "shower_together",
           "bath_together",
           "sauna_together",

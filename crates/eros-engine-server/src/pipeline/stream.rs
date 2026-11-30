@@ -2919,9 +2919,10 @@ fn render_product_qa_pairs(pairs: &[(String, String)]) -> String {
 }
 
 /// Whether an accepted `action` shows her picture: a `photo`, a `strip`, an
-/// `ask_dancing`, or a together action (spec 2026-11-20-together-actions-
-/// state-in-picture-and-genome-routes-design.md §5, 2026-11-23-twelve-
-/// together-actions-and-propose-design.md §4).
+/// `ask_dancing`, an `ask_wear`, or a together action (spec 2026-11-20-
+/// together-actions-state-in-picture-and-genome-routes-design.md §5,
+/// 2026-11-23-twelve-together-actions-and-propose-design.md §4,
+/// 2026-12-01-ask-wear-design.md §8).
 fn is_picture_action(action: &eros_engine_core::types::UserAction) -> bool {
     use eros_engine_core::types::UserAction;
     matches!(
@@ -2930,13 +2931,15 @@ fn is_picture_action(action: &eros_engine_core::types::UserAction) -> bool {
             | UserAction::Strip
             | UserAction::AskStrip
             | UserAction::AskDancing { .. }
+            | UserAction::AskWear { .. }
     ) || action.together_kind().is_some()
 }
 
-/// The action type a `photo`, `strip`, `ask_dancing` or together action turn
-/// changes to, or `None` when the plan stands (spec 2026-11-08-five-actions-
-/// two-items-gluttony-card-1-1-design.md §2.3, 2026-11-08-strip-and-world-
-/// setting-design.md §2.2, 2026-11-19-vehicles-actions-species-design.md §4,
+/// The action type a `photo`, `strip`, `ask_dancing`, `ask_wear` or together
+/// action turn changes to, or `None` when the plan stands (spec
+/// 2026-11-08-five-actions-two-items-gluttony-card-1-1-design.md §2.3,
+/// 2026-11-08-strip-and-world-setting-design.md §2.2,
+/// 2026-11-19-vehicles-actions-species-design.md §4,
 /// 2026-11-20-together-actions-state-in-picture-and-genome-routes-design.md
 /// §5): an accepted one with an image executor shows her picture after her
 /// words, always of her face; any other is text only, even when the judge
@@ -3242,7 +3245,8 @@ fn build_pde_ctx_decided(
     // together-actions-and-propose-design.md §4.1, §5; a sex_together from an
     // incompatible pair that does not ignore orientation, spec 2026-11-27-
     // passion-group-design.md §4 — no naturism action is ruled out for
-    // compatibility;
+    // compatibility; an `ask_wear` of `lingerie` from an incompatible pair,
+    // spec 2026-12-01-ask-wear-design.md §5;
     // sex or water her period's roll refused, spec 2026-11-24-period-cycle-
     // design.md §8; a date the gate turns down, spec 2026-11-12-activity-sub-
     // session-design.md §4.3; a proposal or break-up the status does not
@@ -3265,6 +3269,9 @@ fn build_pde_ctx_decided(
                         )
                     })
                 })
+                // An `ask_wear` says what a yes puts on (spec 2026-12-01-ask-wear-
+                // design.md §7).
+                .or_else(|| crate::prompt::ask_wear_outcomes(a))
                 .map(|(yes, no)| format!("（accept：{yes}；refuse：{no}）"))
                 .unwrap_or_default(),
             match (decided, a) {
@@ -3275,6 +3282,7 @@ fn build_pde_ctx_decided(
                     _,
                     eros_engine_core::types::UserAction::AskDancing { .. }
                     | eros_engine_core::types::UserAction::AskStrip
+                    | eros_engine_core::types::UserAction::AskWear { .. }
                     | eros_engine_core::types::UserAction::Bet
                     | eros_engine_core::types::UserAction::Date { .. }
                     | eros_engine_core::types::UserAction::Propose
@@ -22557,6 +22565,22 @@ data: [DONE]\n\n";
             ),
             (UserAction::ask_dancing(), Refuse, ReplyText, true, None),
             (
+                UserAction::ask_wear(),
+                Accept,
+                ReplyText,
+                true,
+                Some(ReplyTextImage),
+            ),
+            (UserAction::ask_wear(), Accept, ReplyText, false, None),
+            (
+                UserAction::ask_wear(),
+                Refuse,
+                ReplyTextImage,
+                true,
+                Some(ReplyText),
+            ),
+            (UserAction::ask_wear(), Refuse, ReplyText, true, None),
+            (
                 date_of(DateDuration::Short),
                 Accept,
                 ReplyImage,
@@ -32687,6 +32711,133 @@ data: [DONE]\n\n"
         let judge = judge_request(&mock.received_requests().await.unwrap());
         assert!(judge.contains("对方想让你把衣服脱了"), "{judge}");
         assert!(judge.contains("，这次你不会答应"), "{judge}");
+    }
+
+    // ── `ask_wear` (spec 2026-12-01-ask-wear-design.md §5, §7, §8) ──
+
+    fn ask_wear_of(
+        style: eros_engine_core::types::WearStyle,
+    ) -> eros_engine_core::types::UserAction {
+        eros_engine_core::types::UserAction::AskWear {
+            style: Some(style),
+            name: None,
+        }
+    }
+
+    #[test]
+    fn the_judge_line_of_an_ask_wear_says_what_an_accept_means() {
+        use eros_engine_core::types::{ActionResponse, Event, UserAction, WearStyle};
+        let t = JudgeTranscript::default();
+        for (style, line) in [
+            (
+                WearStyle::Maid,
+                "[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）\n",
+            ),
+            (
+                WearStyle::Topless,
+                "[用户动作] 对方想让你把上身的衣服脱了（accept：上身脱光，下身不动；refuse：不脱）\n",
+            ),
+        ] {
+            let mut input = fixture_decision_input();
+            if let Event::UserMessage { action, .. } = &mut input.event {
+                *action = Some(ask_wear_of(style));
+            }
+            let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+            assert!(open.contains(line), "{style:?}: {open}");
+            let refused = build_pde_ctx_decided(
+                &t,
+                &input,
+                false,
+                None,
+                None,
+                None,
+                None,
+                Some(ActionResponse::Refuse),
+            );
+            assert!(refused.contains("，这次你不会答应\n"), "{refused}");
+            assert!(!refused.contains("这次你不会收下"), "{refused}");
+        }
+        let mut input = fixture_decision_input();
+        if let Event::UserMessage { action, .. } = &mut input.event {
+            *action = Some(UserAction::ask_wear());
+        }
+        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        assert!(
+            open.contains("[用户动作] 对方想让你换身衣服（accept：换上；refuse：不换）\n"),
+            "{open}"
+        );
+    }
+
+    /// An accepted `ask_wear` shows her picture, as an accepted
+    /// `ask_dancing` does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_draws(pool: PgPool) {
+        let (frames, _, _) = run_together_turn(
+            &pool,
+            ask_wear_of(eros_engine_core::types::WearStyle::Maid),
+            Some("accept"),
+            true,
+            &[],
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+    }
+
+    /// A refused `ask_wear` draws nothing and drops chemistry, as a refused
+    /// `ask_dancing` does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_ask_wear_draws_nothing_and_drops_chemistry(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            ask_wear_of(eros_engine_core::types::WearStyle::Maid),
+            Some("refuse"),
+            true,
+            &[],
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(image_requests(&frames), 0);
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert_eq!(context["tier_drop"], "chemistry", "{context}");
+    }
+
+    /// `topless` is a thrill action: its refusal drops bond.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_topless_drops_bond(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            ask_wear_of(eros_engine_core::types::WearStyle::Topless),
+            Some("refuse"),
+            true,
+            &[],
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert_eq!(context["tier_drop"], "bond", "{context}");
+    }
+
+    /// `lingerie` is in the passion group: an incompatible pair is refused
+    /// before the judge, whatever it answers, and chemistry drops.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn lingerie_is_refused_before_the_judge_for_an_incompatible_pair(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            ask_wear_of(eros_engine_core::types::WearStyle::Lingerie),
+            Some("accept"),
+            false,
+            &[],
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(image_requests(&frames), 0);
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert_eq!(context["tier_drop"], "chemistry", "{context}");
     }
 
     // ─── The wardrobe steward at the picture entrance (spec 2026-11-28-
