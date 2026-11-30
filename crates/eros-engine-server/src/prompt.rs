@@ -1930,11 +1930,11 @@ pub(crate) fn water_clothing(
     wear: &WaterWear,
 ) -> Option<&'static str> {
     use eros_engine_core::events::{
+        ActionGroup,
         EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
             SwimmingTogether,
         },
-        TogetherGroup,
     };
     let towel = || {
         Some(if wear.romance_compatible {
@@ -1944,7 +1944,7 @@ pub(crate) fn water_clothing(
         })
     };
     match foreground? {
-        k if k.together_group() == Some(TogetherGroup::Nude) => Some("什么都没穿"),
+        k if k.together_group() == Some(ActionGroup::Nude) => Some("什么都没穿"),
         // Sex left the naturism group (spec 2026-11-27-passion-group-design.md
         // §7): nothing on unless a 1:1 picture's action says otherwise.
         eros_engine_core::events::EventKind::HavingSexTogether => Some("什么都没穿"),

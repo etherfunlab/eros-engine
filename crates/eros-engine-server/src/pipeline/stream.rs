@@ -6105,7 +6105,7 @@ pub(crate) fn run_stream_with(
         let sex_accepted = plan.action_response
             == Some(eros_engine_core::types::ActionResponse::Accept)
             && user_msg.action.as_ref().is_some_and(|a| {
-                a.together_group() == Some(eros_engine_core::events::TogetherGroup::Sex)
+                a.together_group() == Some(eros_engine_core::events::ActionGroup::Sex)
                     || a.is_passion()
             });
         let erotic_p = if !plan.action_type.bears_text() {

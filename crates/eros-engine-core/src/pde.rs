@@ -78,13 +78,13 @@ fn taste_of(
     action: &UserAction,
     persona: &crate::events::PersonaTraits,
 ) -> Option<crate::events::Taste> {
-    use crate::events::TogetherGroup;
+    use crate::events::ActionGroup;
     match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
         UserAction::Bet => Some(persona.risky),
         a => match a.together_group()? {
-            TogetherGroup::Nude => Some(persona.naturism),
-            TogetherGroup::Thrill => Some(persona.risky),
+            ActionGroup::Nude => Some(persona.naturism),
+            ActionGroup::Thrill => Some(persona.risky),
             _ => None,
         },
     }

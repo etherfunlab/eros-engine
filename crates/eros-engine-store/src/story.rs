@@ -7,7 +7,7 @@
 //! `persona_story_memories` its 1:1 embedded recall mirror.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use eros_engine_core::events::{EventKind, TogetherGroup};
+use eros_engine_core::events::{ActionGroup, EventKind};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -430,7 +430,7 @@ impl<'a> StoryRepo<'a> {
             .filter(|k| {
                 matches!(
                     k.together_group(),
-                    Some(TogetherGroup::Nude | TogetherGroup::Sex)
+                    Some(ActionGroup::Nude | ActionGroup::Sex)
                 )
             })
             .chain([

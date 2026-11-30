@@ -6,7 +6,7 @@
 //! `drowsy` tones are spec
 //! 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-design.md §6–§8).
 
-use crate::events::{Employment, EventKind, TogetherGroup};
+use crate::events::{ActionGroup, Employment, EventKind};
 use crate::needs::{NeedLevel, Needs};
 
 /// How a turn's reply is written.
@@ -202,7 +202,7 @@ fn everyday_foreground_allows(foreground: Option<EventKind>) -> bool {
         ) => true,
         Some(k) => matches!(
             k.together_group(),
-            Some(TogetherGroup::Nude | TogetherGroup::Sex)
+            Some(ActionGroup::Nude | ActionGroup::Sex)
         ),
     }
 }

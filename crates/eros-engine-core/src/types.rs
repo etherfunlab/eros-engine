@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::affinity::{Affinity, AffinityDeltas, AffinityLine};
-use crate::events::{EventKind, TogetherGroup};
+use crate::events::{ActionGroup, EventKind};
 use crate::persona::CompanionPersona;
 use crate::relationship::StatusAsk;
 use crate::scope::{AffinityScope, MemoryScope};
@@ -445,7 +445,7 @@ impl UserAction {
     pub fn speaks_emotionally(&self) -> bool {
         matches!(
             self.together_group(),
-            Some(TogetherGroup::Nude | TogetherGroup::Sex)
+            Some(ActionGroup::Nude | ActionGroup::Sex)
         ) || matches!(
             self,
             UserAction::FrenchKiss
@@ -479,7 +479,7 @@ impl UserAction {
 
     /// The group of the kind this together action places (spec 2026-11-27
     /// §4.1); `None` for every other action.
-    pub fn together_group(&self) -> Option<TogetherGroup> {
+    pub fn together_group(&self) -> Option<ActionGroup> {
         self.together_kind().and_then(EventKind::together_group)
     }
 
@@ -639,7 +639,7 @@ impl UserAction {
             UserAction::SexTogether { name: Some(_), .. } => &[Bond, Chemistry],
             a if OUTDOOR_ACTIONS.contains(a) => &[Bond],
             a => match a.together_kind() {
-                Some(k) if k.together_group() == Some(TogetherGroup::Thrill) => &[Bond],
+                Some(k) if k.together_group() == Some(ActionGroup::Thrill) => &[Bond],
                 Some(k)
                     if k.clothed_counterpart().is_some_and(|c| {
                         OUTDOOR_ACTIONS.iter().any(|o| o.together_kind() == Some(c))
@@ -1391,7 +1391,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<UserAction>(v).unwrap(), a);
         assert_eq!(a.together_kind(), Some(EventKind::CustomTogether));
         assert_eq!(a.together_text().as_deref(), Some("去海边放烟花"));
-        assert_eq!(a.together_group(), Some(TogetherGroup::General));
+        assert_eq!(a.together_group(), Some(ActionGroup::General));
         assert!(!a.speaks_emotionally());
         assert_eq!(a.refusal_lines(), [AffinityLine::Chemistry]);
         assert_eq!(a.consumed(), None);
@@ -1512,7 +1512,7 @@ mod tests {
         assert_eq!(a.status_ask(), None);
         assert_eq!(a.together_text(), None);
         assert!(!a.speaks_emotionally());
-        assert_eq!(a.together_group(), Some(TogetherGroup::General));
+        assert_eq!(a.together_group(), Some(ActionGroup::General));
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6.2.
@@ -1523,7 +1523,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&a).unwrap(), v);
         assert_eq!(serde_json::from_value::<UserAction>(v).unwrap(), a);
         assert_eq!(a.together_kind(), Some(EventKind::NakedHorseRidingTogether));
-        assert_eq!(a.together_group(), Some(TogetherGroup::Nude));
+        assert_eq!(a.together_group(), Some(ActionGroup::Nude));
         assert!(a.speaks_emotionally());
         assert_eq!(
             a.refusal_lines(),
@@ -1585,7 +1585,7 @@ mod tests {
     #[test]
     fn sex_together_is_the_passion_group() {
         let plain = UserAction::sex_together();
-        assert_eq!(plain.together_group(), Some(TogetherGroup::Sex));
+        assert_eq!(plain.together_group(), Some(ActionGroup::Sex));
         assert_eq!(plain.together_kind(), Some(EventKind::HavingSexTogether));
         assert!(plain.speaks_emotionally());
         assert_eq!(plain.refusal_lines(), [AffinityLine::Chemistry]);
@@ -1734,7 +1734,7 @@ mod tests {
             .filter(|a| {
                 matches!(
                     a.together_group(),
-                    Some(TogetherGroup::Nude | TogetherGroup::Sex)
+                    Some(ActionGroup::Nude | ActionGroup::Sex)
                 )
             })
             .filter_map(|a| a.together_kind())
@@ -1773,14 +1773,14 @@ mod tests {
     fn every_together_action_has_its_group() {
         for a in all_actions() {
             let want = if NUDE_ACTIONS.contains(&a) {
-                Some(TogetherGroup::Nude)
+                Some(ActionGroup::Nude)
             } else if matches!(a, UserAction::SexTogether { .. }) {
                 // Spec 2026-11-27-passion-group-design.md §4.
-                Some(TogetherGroup::Sex)
+                Some(ActionGroup::Sex)
             } else if THRILL_ACTIONS.contains(&a) {
-                Some(TogetherGroup::Thrill)
+                Some(ActionGroup::Thrill)
             } else if a.together_kind().is_some() {
-                Some(TogetherGroup::General)
+                Some(ActionGroup::General)
             } else {
                 None
             };
@@ -1791,7 +1791,7 @@ mod tests {
             UserAction::SwimTogether,
             UserAction::HotSpringTogether,
         ] {
-            assert_eq!(a.together_group(), Some(TogetherGroup::General), "{a:?}");
+            assert_eq!(a.together_group(), Some(ActionGroup::General), "{a:?}");
         }
     }
 
@@ -1807,7 +1807,7 @@ mod tests {
                 a.speaks_emotionally(),
                 matches!(
                     a.together_group(),
-                    Some(TogetherGroup::Nude | TogetherGroup::Sex)
+                    Some(ActionGroup::Nude | ActionGroup::Sex)
                 ),
                 "{a:?}"
             );
@@ -2346,21 +2346,21 @@ mod tests {
                 UserAction::dance_naked_together(),
                 "dance_naked_together",
                 NakedDancingTogether,
-                TogetherGroup::Nude,
+                ActionGroup::Nude,
                 true,
             ),
             (
                 UserAction::MassageTogether,
                 "massage_together",
                 MassagingTogether,
-                TogetherGroup::General,
+                ActionGroup::General,
                 false,
             ),
             (
                 UserAction::MassageNakedTogether,
                 "massage_naked_together",
                 NakedMassagingTogether,
-                TogetherGroup::Nude,
+                ActionGroup::Nude,
                 true,
             ),
         ] {
