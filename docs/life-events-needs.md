@@ -415,7 +415,7 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice: how fast `indulgence` comes back ([drift](#drift-between-ratings)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `salty` and `spicy` are the key of no item), or the user's ask to smoke, smoke weed or drink with her (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed` |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine` or `dessert` takes the habit roll (below), whatever her other keys say. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action, and a thrill together action or a bet ([what she loves and dislikes](#what-she-loves-and-dislikes)). They reach no prompt, and no life event reads them |
+| `dance`, `naturism`, `risky` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or `ask_wear`, and a thrill together action or `ask_wear` or a bet ([what she loves and dislikes](#what-she-loves-and-dislikes)). They reach no prompt, and no life event reads them |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
 flight attendant with both `true` travels often, works her trips as before, and spends her
@@ -1105,8 +1105,8 @@ Three card keys say how she takes a kind of action: `dance`, `naturism` and `ris
 | key | the actions it reads |
 |---|---|
 | `dance` | `ask_dancing`, `dance_together`, with or without a style |
-| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included |
-| `risky` | every thrill together action, and `bet` |
+| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, and an `ask_wear` of `underwear` or `towel` ([asking her to change](#asking-her-to-change)) |
+| `risky` | every thrill together action, an `ask_wear` of `topless`, and `bet` |
 
 On a 1:1 turn whose action a key reads, the engine rolls once before the judge runs, unless a
 rule that refuses before the judge already refused the action (her world, her period, a pair's
@@ -1150,6 +1150,103 @@ The judge reads what a yes means for this pair: its line is
 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）` at tier 2. Nothing but the
 tier sets the rung: `is_virgin`, the bond line and her needs are not read. The next turn she is
 dressed as the plan says.
+
+### Asking her to change
+
+`ask_wear` asks her to change clothes ([the send route](api-reference.md#post-compchatsession_idmessagestream)).
+Its optional `style` is one of twenty-one fixed styles, or `custom` with a `name` in the user's own
+words (1 to 32 characters); without a style she changes into whatever she likes. It places no
+event, and no style is ruled out by her world, her species or her gender.
+
+| `style` | words | group |
+|---|---|---|
+| `home` | 家居服 | general |
+| `casual` | 休闲服 | general |
+| `sportswear` | 运动服 | general |
+| `work_uniform` | 工作制服 | general |
+| `underwear` | 内衣 | naturism |
+| `lingerie` | 性感内衣 | passion |
+| `swimsuit` | 泳衣 | general |
+| `formal` | 正装 | general |
+| `gown` | 礼服 | general |
+| `military` | 军服 | general |
+| `favorite` | 你最喜欢的那身衣服 | general |
+| `folk` | 民族服装 | general |
+| `summer` | 夏装（热裤、短裤这类） | general |
+| `winter` | 冬装 | general |
+| `maid` | 女仆装 | general |
+| `kimono` | 和服 | general |
+| `qipao` | 旗袍 | general |
+| `hawaiian` | 夏威夷衫 | general |
+| `towel` | 浴巾 | naturism |
+| `bathrobe` | 浴袍 | general |
+| `topless` | 上空 | thrill |
+| `custom` | 「{name}」 | general |
+
+An `ask_wear` without a style is general. The group is the one the together actions have
+([together-action groups](#together-action-groups)), and the rules that read an action's group
+read it for `ask_wear` as for a together action:
+
+| group | on `ask_wear` |
+|---|---|
+| general | the judge decides |
+| naturism | no romance gate; the [`naturism` key](#what-she-loves-and-dislikes) rolls before the judge; her reply is `emotional` while that tone is on, accepted or refused |
+| thrill | the `risky` key rolls before the judge |
+| passion | refused before the judge for a pair that is not romance-compatible, as `strip` is, whatever the judge answers and with or without the LLM judge; nothing takes it past the gate (`ignore_orientation` is `sex_together`'s alone); her reply is `emotional` while that tone is on |
+
+A refusal, the gate's included, drops one tier of one line: bond for `topless`, as a refused
+thrill action does, and chemistry for every other style, as a refused `ask_dancing` does.
+`topless` has no romance gate and no `emotional` tone. An accepted `ask_wear`, `lingerie`
+included, is no fixed moment of the `erotic` tone, and the `dance` key does not read it. Her
+period rolls nothing for it, and the rules that read an event's kind (the chemistry-drop end, the
+asks she holds back, the story director) do not concern it: it places no kind.
+
+The ask reads the same in the judge's `[用户动作]` line, her reply's action context and the
+composer's user line:
+
+| the ask | words |
+|---|---|
+| no style | 想让你换身衣服 |
+| a style | 想让你换上{words}, e.g. 想让你换上女仆装 |
+| `favorite` | 想让你换上你最喜欢的那身衣服 |
+| `topless` | 想让你把上身的衣服脱了 |
+| `custom` | 想让你换上「{name}」 |
+
+The judge's line says what each answer means:
+`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, and for `topless`
+`（accept：上身脱光，下身不动；refuse：不脱）`. A rule that decided before the judge ends it with
+`，这次你不会答应` or `，这次你会答应`.
+
+**The picture.** Accepted, on a turn whose request carries `image` in a deployment with the
+composer, it is a picture turn, as an accepted `ask_dancing` is: her words, then one
+`image_request`. Without them it is a text reply and changes nothing after it. Her
+`[此刻穿着]` in that picture is the ask's, over any event under way (naked in a bath, the swim
+ladder in a swim, her side of sex), for that one picture:
+
+| style | wardrobe steward on | wardrobe steward off |
+|---|---|---|
+| `swimsuit` | the [swim ladder's](#what-she-wears-in-the-water) line for her `gender`, the pair, her virginity and the chemistry tier, without its 什么都没穿: from chemistry 0.95 it stays on tier 5's suit. The steward is not asked | the same |
+| `swimsuit`, a persona whose `gender` is neither `female` nor `male` | the steward's answer | 泳衣 |
+| `towel` | the sauna's towel: 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
+| `topless` | the steward's answer; it reads what she had on in `[上次穿着]` | 上身什么都没穿，下半身还是原来的：{her last picture's clothing}; over a last picture that was itself `topless`, that picture's line; with no last picture, or one whose slot was empty, 上身什么都没穿 |
+| `favorite`, or no style | the steward's answer | the judge's `clothing`, else `（无）` |
+| any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
+
+Her last picture is the one the steward's `[上次穿着]` reads: her newest picture of the 45 minutes
+before the turn, whatever dressed it ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
+So after a maid outfit, `topless` keeps the maid outfit's lower half; the line is the same for every
+gender. A steward chain that gives no answer falls back to the right-hand column, except that
+`favorite` and no style are `（无）`: with the steward on the judge's `clothing` is not used.
+
+**Afterwards.** The picture's audit row names the style she changed into (`inputs.wear`,
+[LLM audit](llm-audit.md#enginechat_images_events)), and that row is what she is wearing. For the
+45 minutes after it, until a newer picture, a reply without clothing of its own this turn carries
+its clothing as her outfit line, with the wardrobe steward on or off
+([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)). With the
+steward on, the next picture's steward reads it in `[上次穿着]` and decides whether she still has
+it on. A picture whose slot the ask left empty (`favorite` or no style, with nothing to dress
+her) carries nothing and ends the outfit before it. A swimsuit, a towel or a bathrobe is also kept
+into the water ([when she changed first](#when-she-changed-first)).
 
 ### She undresses for you
 
@@ -1252,6 +1349,9 @@ but `fighting_together` and `cycling_together` ([her world](#her-world)). While 
 incident under way, so `正在经历`, the judge and the picture composer read it like any incident.
 The naturism kinds, `having_sex_together`, `using_toilet_together` and `asleep_together` stay out
 of the story director's events, as the outcome of her sleep ask does; the other twenty-five reach it.
+A row that points at the user's message that asked (a `dancing_together`, and a
+`swimming_together`, `scuba_diving_together`, `surfing_together`, `hot_spring_together` or
+`sauna_together`) reaches it without a narration: that message is not her telling.
 
 `dance_together`, `adventure_together`, `play_with_fire_together`, `sing_together`,
 `skinny_dip_together` and `commit_crime_together` ask her to dance, go adventuring, play with
@@ -1319,7 +1419,9 @@ Every together action, and the kind it places, is in one of four groups:
 
 Naturism is the pair being naked together, doing something the general group does clothed or
 something done naked by nature, a shower or a bath; it is not a romantic act. Passion is sex. In
-the code the two are `TogetherGroup::Nude` and `TogetherGroup::Sex`. A row her own accepted ask
+the code the group is `ActionGroup`, and the two are `ActionGroup::Nude` and `ActionGroup::Sex`.
+It is an action's group: a together action's, by the kind it places, and an `ask_wear`'s, by its
+style ([asking her to change](#asking-her-to-change)). A row her own accepted ask
 places is in its kind's group: the shower or bath of her `bathe_together` is naturism, the
 `having_sex_together` of her `sleep_together` passion.
 
@@ -1353,7 +1455,11 @@ places is in its kind's group: the shower or bath of her `bathe_together` is nat
 | her reply `emotional` (when the tone is on) | no | yes | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | yes |
 | reaches the story director | yes, but `using_toilet_together`, `asleep_together` and `custom_together` | no | yes | no |
-| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, a hot spring and a sauna; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿 | the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says |
+| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿 | the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says |
+
+The first two rows, the taste keys and [what a refusal costs](#what-a-refusal-costs) read an
+action's group, so they hold for an `ask_wear` too, except that its passion gate has no
+`ignore_orientation`. The other rows read the kind of an event, and an `ask_wear` places none.
 
 Water decides the rest. Her period rolls `sex_together` and every together action in water
 ([above](#showering-bathing-and-the-sauna-together)). While the foreground is a kind in water or
@@ -1362,16 +1468,16 @@ Water decides the rest. Her period rolls `sex_together` and every together actio
 
 #### What a refusal costs
 
-A refused together action drops one or two lines, each by the one-tier drop of any refused
-action ([affinity-model.md](affinity-model.md#refused-actions)):
+A refused together action or `ask_wear` drops one or two lines, each by the one-tier drop of any
+refused action ([affinity-model.md](affinity-model.md#refused-actions)):
 
 | refused | lines |
 |---|---|
 | `jog_together`, `hike_together`, `ski_together`, `fish_together`, `cycle_together`, `ride_horse_together` | bond: she may simply not care for the outdoors |
-| a thrill action | bond |
+| a thrill action, an `ask_wear` of `topless` included | bond |
 | `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together`: the naturism counterparts of four of those outdoor six | bond and chemistry |
 | a `sex_together` that names its act | bond and chemistry |
-| any other, `custom_together` and the habit actions included | chemistry |
+| any other, `custom_together`, the habit actions and every other `ask_wear` included | chemistry |
 
 The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
 period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
@@ -1542,10 +1648,44 @@ for a compatible pair.
   that turn only.
 - **Only the composer's slot.** Her reply's clothing line, the judge's `clothing` and her
   wardrobe are not touched, and the composer's audit row carries the clothing as sent in
-  `inputs.clothing`. With the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-  on, that picture is then her newest with clothing, so later replies carry no outfit from before
-  it. No other kind is covered: her own `showering` and `bathing`, and every other
-  together kind, read as "the state wins".
+  `inputs.clothing`. That picture is then her newest with clothing, so later replies carry no
+  outfit from before it ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)),
+  unless it kept what she changed into (below). No other kind is covered: her own `showering` and
+  `bathing`, and every other together kind, read as "the state wins".
+
+#### When she changed first
+
+When she changed for an accepted [`ask_wear`](#asking-her-to-change) just before, a general wet
+together event keeps what she changed into, in place of the engine's line above:
+
+| she changed into (`inputs.wear`) | `swimming_together`, `scuba_diving_together`, `surfing_together` | `hot_spring_together`, `sauna_together` |
+|---|---|---|
+| `swimsuit` | kept | kept |
+| `towel` | kept | kept |
+| `bathrobe` | the line above | kept |
+| any other style, `topless` included | the line above | the line above |
+
+- **The read.** Each picture of the event reads her newest picture in the 45 minutes before the
+  user's message that placed the event: the turn's own message on the turn that places it, the
+  row's `message_id` afterwards. It is the read behind the
+  [wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  `[上次穿着]`, made at that message. When that picture's `inputs.wear` is one the table keeps for
+  this kind and its slot is not empty, `[此刻穿着]` is that picture's clothing, verbatim, with the
+  steward on or off. Otherwise the event is dressed as above.
+- **The whole event.** Every picture of the event reads from the same message and gets the same
+  picture, so the outfit holds however long the event lasts. A picture taken between the change and
+  the together action is the newest at that message, and without a kept `wear` the event is
+  dressed as above. An `ask_wear` accepted during the event dresses its own picture and not the
+  event's later ones. `topless` is not kept: a swimsuit, then `topless`, then a swim is dressed by
+  the ladder.
+- **Which pictures.** The ones the table above covers for these kinds, a group speaker's included.
+  An event message's picture is never one: the event it tells is its own kind.
+- **The row.** An inherited picture's audit row records the clothing as sent, `clothing_source`
+  `engine` and the same `wear`. So later replies carry it, and a second wet event started within
+  45 minutes of it keeps it in turn.
+- **No message, no keep.** These five kinds' rows point at the user's message that asked. A row
+  that points at none, or whose message is gone, is dressed as above: the read does not fall back
+  to the present. A failed read is logged as a warning and reads as no picture.
 
 ### When chemistry falls, the intimate event ends
 
@@ -1730,9 +1870,11 @@ offline kind or a date is under way.
 - `engine.persona_events` holds one row per event: `instance_id` (cascades with the instance),
   `session_id` (where it was drawn and told; set to NULL if the session goes), `event_key`
   (unique within the session), `kind`, `started_at`, `ends_at` and `message_id` (the message
-  that tells it, or on a `custom_together` and on a `having_sex_together` the user's
-  `sex_together` placed, the user's message that asked; NULL for an offline kind
-  she does not announce, and set to NULL if the message goes). Category and
+  that tells it, or on a `custom_together`, a dance, a `having_sex_together` the user's
+  `sex_together` placed, and a `swimming_together`, `scuba_diving_together`, `surfing_together`,
+  `hot_spring_together` or `sauna_together` the user's action placed, the user's message that
+  asked; NULL for an offline kind she does not announce and for every other together kind, and
+  set to NULL if the message goes). Category and
   background-ness derive from the kind and are not stored. A row whose kind the build does not
   know is skipped on read. Her periods after the first have no row
   ([her cycle](#her-cycle)); a partial index, `persona_events_cycle_idx`, finds an instance's
@@ -2254,6 +2396,7 @@ choice's session with the two wordings in
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
 | The life choices and the cold war | unchanged: the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
 | Together actions | the rules before the judge still refuse (the passion gate, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's naturism action included |
+| `ask_wear` | the passion gate of `lingerie` and the taste roll still decide before the judge; past them the rule engine accepts |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
 
 ## Code pointers
@@ -2262,14 +2405,18 @@ choice's session with the two wordings in
   `after_give` (the give's move).
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
-  the passion gate and a machine's toilet; `romance_ruled_out`, the gate of `strip` and of the
-  passion attribute.
+  the passion gate and a machine's toilet; `romance_ruled_out`, the gate of `strip`, of the
+  passion attribute and of an `ask_wear` of `lingerie`.
 - `crates/eros-engine-core/src/events.rs`: categories and kinds, per-kind rules, gates, the
   needs and persona factors, `is_offline` and `is_told`, `slot`, `draw`, `lookback`; the
   together-action properties `together_group`, `is_wet` and `clothed_counterpart`, and the
   lists `ENDS_ON_CHEMISTRY_DROP` and `HOLDS_BACK_INTIMATE_ASKS` derived from them.
 - `crates/eros-engine-core/src/types.rs`: `UserAction::together_kind`, `together_group`,
-  `is_passion`, `refusal_lines` and `speaks_emotionally`.
+  `group`, `is_passion`, `refusal_lines` and `speaks_emotionally`; `WearStyle` and `wear_words`,
+  the `ask_wear` styles, their words, their groups and what is kept into the water (`kept_in`).
+- `crates/eros-engine-server/src/pipeline/wardrobe.rs`: `asked_wear`, how an accepted `ask_wear`
+  dresses its picture; `inherited`, what she keeps on into a wet together event;
+  `carried_clothing`, the outfit a reply carries.
 - `crates/eros-engine-core/src/cycle.rs`: her cycle, `state`, `next_period_start` and the
   constants.
 - `crates/eros-engine-server/src/routes/session_events.rs`: the events route, the draw's

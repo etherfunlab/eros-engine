@@ -264,7 +264,7 @@ roll can refuse whatever the judge says
 - **Refused:** each line the action touches drops one tier, landing at the same relative
   position inside the lower tier; a tier-1 line goes to `0`. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
-  `fight_together`) and the outdoor `jog_together`, `hike_together`, `ski_together`, `fish_together`,
+  `fight_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `ski_together`, `fish_together`,
   `cycle_together` and `ride_horse_together` touch Bond; their naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
   `sex_together` that names its act, touch both lines; every other physical action touches
@@ -285,7 +285,9 @@ roll can refuse whatever the judge says
   physical action. So is a `sex_together` from such a pair, unless it says
   `ignore_orientation`, and it drops the lines a refused `sex_together` drops; so is a
   `french_kiss`, `tease`, `lick`, `touch` or `ask_massage` from such a pair
-  ([the passion attribute](life-events-needs.md#the-passion-attribute)), dropping Chemistry; so is a
+  ([the passion attribute](life-events-needs.md#the-passion-attribute)), an `ask_strip` from such a
+  pair, and an `ask_wear` of `lingerie` from such a pair
+  ([asking her to change](life-events-needs.md#asking-her-to-change)), each dropping Chemistry; so is a
   `toilet_together` to a machine persona. A
   `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together` to one
   whose `setting` is, are refused the same way and drop no line. The other together actions,

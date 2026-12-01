@@ -213,7 +213,9 @@ the director's entry; with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
 on, the director's `clothing` is not used, and the speaker's outfit line
 carries what the steward put on her in her newest picture of the last 45
-minutes, when the steward dressed that picture, as on 1:1. `chat_companion` keeps its tier routing, retry chain,
+minutes, when the steward dressed that picture, as on 1:1. With the steward on
+or off, a speaker without clothing of her own also carries what she changed
+into for an accepted `ask_wear` in that newest picture. `chat_companion` keeps its tier routing, retry chain,
 fallback phrase, output filter and multi-bubble chaining. Every assistant row
 a speaker writes carries `speaker_session_id`.
 
@@ -386,7 +388,9 @@ speaker has an event live: the speaker's own state, never the companion's
 naturism kind, sex, a swim, a hot spring or a sauna together, the engine writes the speaker's
 `[此刻穿着]` by the speaker's own gender, her `member_scopes` from the send and her seat's chemistry
 ([life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water)); sex there reads
-什么都没穿, with no `[亲密]` section. Otherwise, with the wardrobe steward on, the
+什么都没穿, with no `[亲密]` section. A swim, scuba dive, surf, hot spring or sauna together the
+user placed on 1:1 right after she changed keeps what she changed into, as on 1:1
+([when she changed first](life-events-needs.md#when-she-changed-first)). Otherwise, with the wardrobe steward on, the
 steward dresses the speaker; the companion is not in its payload. The `image_request` frame and
 [`GET …/image-request`](api-reference.md#get-compchatsession_idmessagesmessage_idimage-request)
 then carry `companion: {member_session_id, instance_id}`, so the client

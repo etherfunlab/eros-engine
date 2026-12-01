@@ -166,7 +166,8 @@ POST /v2/comp/group/{gid}/message/stream
 自己的键构建：好感度与感受分句、关系层与 profile 层记忆召回、insights、世界与故事上下文、
 物品与衣柜、当地时间与节日、按档位过滤的 `prompt_traits`、1:1 的回复计划，以及按该成员好感度
 掷出的 `TurnNudges`。穿着来自导演给这位成员的条目；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时不使用导演的 `clothing`，
-发言人的穿着一行带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着，和 1:1 相同。`chat_companion` 的档位路由、重试链、
+发言人的穿着一行带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着，和 1:1 相同。不论开不开服装管家，
+自己没有穿着的发言人，还会带上她在那张最新的图里为被接受的 `ask_wear` 换上的那一身。`chat_companion` 的档位路由、重试链、
 兜底话术、输出过滤和多气泡串联都不变。发言者写入的每条 assistant 行都带 `speaker_session_id`。
 
 **`[群聊]` 块**追加在每位发言者的 system prompt 后面：
@@ -303,7 +304,7 @@ params = { reasoning = { effort = "medium" } }
 **双人图。** 有同框成员时，发言人的 composer payload 在 `[此刻穿着]` 之后多一段 `[同框人物]`：
 同框成员的名字、外貌与性格，以及一句 `这张图里有两个人：{发言人} 和 {同框成员}。`；内建的 composer
 提示词认得这一段。发言人有事件在进行时，图的 payload 还在 `[身体状态]` 之后带一段 `[此刻状态]`：写的是发言人自己的状态，
-从不写同框成员的（见 [life-events-needs.zh.md](life-events-needs.zh.md#持续期间)）。这个状态是天然组种类、性、游泳、温泉或桑拿时，engine 按发言人自己的性别、这次发送里她的 `member_scopes` 和她那个座位的 chemistry 来写发言人的 `[此刻穿着]`（见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)）；性在群聊里读作 什么都没穿，没有 `[亲密]` 这一段。除此之外，开启服装管家时由服装管家给发言人定穿着，同框成员不在它的载荷里。随后 `image_request` 帧和
+从不写同框成员的（见 [life-events-needs.zh.md](life-events-needs.zh.md#持续期间)）。这个状态是天然组种类、性、游泳、温泉或桑拿时，engine 按发言人自己的性别、这次发送里她的 `member_scopes` 和她那个座位的 chemistry 来写发言人的 `[此刻穿着]`（见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)）；性在群聊里读作 什么都没穿，没有 `[亲密]` 这一段。她刚换过衣服，用户随后在 1:1 里开始的一起游泳、水肺潜水、冲浪、泡温泉或蒸桑拿，会留着她换上的那一身，和 1:1 相同（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。除此之外，开启服装管家时由服装管家给发言人定穿着，同框成员不在它的载荷里。随后 `image_request` 帧和
 [`GET …/image-request`](api-reference.zh.md#get-compchatsession_idmessagesmessage_idimage-request)
 都带 `companion: {member_session_id, instance_id}`，客户端据此再取一张脸的参考图，两张一起画。
 composer 链路耗尽、wire prompt 退回发言人单人肖像时，不发 `companion`；compose 审计行仍记录当时要的是谁。
