@@ -2,8 +2,8 @@
 //! The wardrobe steward (`[tasks.pde_wardrobe]`): a task beside the judge
 //! whose one answer is what she is wearing in the picture about to be drawn.
 //! [`dress`] asks it and returns that line for the composer's `[此刻穿着]`;
-//! [`carried_clothing`] reads a steward-dressed picture back for the reply
-//! prompts of the [`WINDOW_MINUTES`] after it. [`asked_wear`] says how the
+//! [`carried_clothing`] reads a steward-dressed or asked picture back for the
+//! reply prompts of the [`WINDOW_MINUTES`] after it. [`asked_wear`] says how the
 //! picture of an accepted `ask_wear` is dressed.
 
 use chrono::{DateTime, Utc};
@@ -344,23 +344,25 @@ pub(crate) async fn dress(
     }
 }
 
-/// The steward's outfit a reply prompt carries: the clothing of her last
-/// picture inside [`WINDOW_MINUTES`], when the steward dressed that picture.
-/// `None` with the steward off, past the window, or when the newest picture
-/// in it was dressed by anything else.
+/// The outfit a reply prompt carries: the clothing of her last picture inside
+/// [`WINDOW_MINUTES`], read with the steward on or off. It is carried when
+/// that picture has `wear` (an accepted `ask_wear`, whoever dressed it), or,
+/// with the steward on, when the steward dressed it. `None` past the window,
+/// when the newest picture in it is neither, and when its clothing is empty
+/// (a `wear` row whose slot was left to the composer carries nothing and ends
+/// the outfit before it); spec 2026-12-01-ask-wear-design.md §9.
 pub(crate) async fn carried_clothing(
     state: &AppState,
     instance_id: Uuid,
     driving_message: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Option<String> {
-    if !state.model_config.wardrobe_enabled() {
-        return None;
-    }
+    let steward = state.model_config.wardrobe_enabled();
     last_worn(&state.pool, instance_id, driving_message, Some(now))
         .await
-        .filter(|w| w.source.as_deref() == Some(BY_STEWARD))
+        .filter(|w| w.wear.is_some() || (steward && w.source.as_deref() == Some(BY_STEWARD)))
         .map(|w| w.clothing)
+        .filter(|c| !c.is_empty())
 }
 
 /// A trimmed, non-blank string, else `None`.

@@ -1350,9 +1350,9 @@ pub(crate) async fn build_reply_request_with(
     };
 
     // Her outfit line: this turn's clothing, else, with `carry_outfit`, the
-    // steward's from an earlier picture (spec
-    // 2026-11-28-wardrobe-steward-design.md §6). The carried outfit never
-    // joins the plan.
+    // steward's or an asked outfit from an earlier picture (spec
+    // 2026-11-28-wardrobe-steward-design.md §6, 2026-12-01-ask-wear-design.md
+    // §9). The carried outfit never joins the plan.
     let outfit = match &plan.clothing {
         Some(c) => Some(c.clone()),
         None if carry_outfit => {
@@ -4673,6 +4673,16 @@ mod tests {
     /// (after it when negative), its `inputs.clothing_source` `source` when
     /// given.
     async fn outfit_turn(pool: &PgPool, pictures: &[(i64, &str, Option<&str>)]) -> OutfitTurn {
+        let worn: Vec<_> = pictures.iter().map(|&(m, c, s)| (m, c, s, None)).collect();
+        outfit_turn_worn(pool, &worn).await
+    }
+
+    /// [`outfit_turn`] with a fourth element per picture: its `inputs.wear`
+    /// when given.
+    async fn outfit_turn_worn(
+        pool: &PgPool,
+        pictures: &[(i64, &str, Option<&str>, Option<&str>)],
+    ) -> OutfitTurn {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(pool, owner).await;
         let session_id = make_session(pool, owner, Some(instance_id)).await;
@@ -4685,10 +4695,13 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap();
-        for &(minutes, clothing, source) in pictures {
+        for &(minutes, clothing, source, wear) in pictures {
             let mut inputs = serde_json::json!({ "clothing": clothing });
             if let Some(source) = source {
                 inputs["clothing_source"] = source.into();
+            }
+            if let Some(wear) = wear {
+                inputs["wear"] = wear.into();
             }
             sqlx::query(
                 "INSERT INTO engine.chat_images_events \
@@ -4815,6 +4828,82 @@ mod tests {
         let turn = outfit_turn(&pool, &[(10, "毛衣", Some("steward"))]).await;
         let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
         assert!(!p.contains("此刻的穿着"), "{p}");
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §9: a picture with `wear` is carried
+    /// whoever dressed it, with the steward on or off.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_worn_ask_is_carried_with_the_steward_on_and_off(pool: PgPool) {
+        let turn = outfit_turn_worn(&pool, &[(10, "女仆装", Some("engine"), Some("maid"))]).await;
+        for steward in [true, false] {
+            let state = outfit_state(pool.clone(), steward);
+            let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
+            assert!(p.contains(&outfit_line("女仆装")), "steward {steward}: {p}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_worn_ask_lapses(pool: PgPool) {
+        let state = outfit_state(pool.clone(), false);
+        let turn = outfit_turn_worn(&pool, &[(46, "女仆装", Some("engine"), Some("maid"))]).await;
+        let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
+        assert!(!p.contains("此刻的穿着"), "{p}");
+    }
+
+    /// A newer picture without `wear`, dressed by the engine, replaces the
+    /// asked outfit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_newer_picture_without_wear_ends_it(pool: PgPool) {
+        let turn = outfit_turn_worn(
+            &pool,
+            &[
+                (20, "女仆装", Some("engine"), Some("maid")),
+                (5, "Halter bikini", Some("engine"), None),
+            ],
+        )
+        .await;
+        for steward in [true, false] {
+            let state = outfit_state(pool.clone(), steward);
+            let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
+            assert!(!p.contains("此刻的穿着"), "steward {steward}: {p}");
+        }
+    }
+
+    /// A `wear` row whose slot was empty is the last picture: it carries
+    /// nothing and ends the outfit before it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_wear_row_ends_the_outfit_before_it(pool: PgPool) {
+        let turn = outfit_turn_worn(
+            &pool,
+            &[
+                (20, "女仆装", Some("engine"), Some("maid")),
+                (5, "", None, Some("favorite")),
+            ],
+        )
+        .await;
+        for steward in [true, false] {
+            let state = outfit_state(pool.clone(), steward);
+            let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
+            assert!(!p.contains("此刻的穿着"), "steward {steward}: {p}");
+        }
+    }
+
+    /// The empty slot is the carry's own answer, not only a line the prompt
+    /// leaves out: nothing is read as an outfit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_wear_row_is_carried_as_nothing(pool: PgPool) {
+        let turn = outfit_turn_worn(&pool, &[(5, "", None, Some("favorite"))]).await;
+        for steward in [true, false] {
+            let state = outfit_state(pool.clone(), steward);
+            let carried = crate::pipeline::wardrobe::carried_clothing(
+                &state,
+                turn.instance_id,
+                Some(turn.user_message_id),
+                outfit_moment(),
+            )
+            .await;
+            assert_eq!(carried, None, "steward {steward}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
