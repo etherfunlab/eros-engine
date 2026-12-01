@@ -874,7 +874,7 @@ async fn store(
             None,
             None,
             "event",
-            shown.clothing_override,
+            shown.clothing_override.as_deref(),
             None,
             // No user message asked for it: the steward counts back from
             // the request's moment (spec 2026-11-28-wardrobe-steward-
@@ -882,6 +882,7 @@ async fn store(
             &crate::pipeline::wardrobe::PictureTurn {
                 now: g.now.clone(),
                 driving_message: None,
+                inherited: shown.wear.clone(),
                 ..Default::default()
             },
         )

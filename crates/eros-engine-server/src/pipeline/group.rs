@@ -531,6 +531,12 @@ pub(crate) fn run_group_turn(
             } else {
                 Default::default()
             };
+            // The speaker's picture, with the `wear` of the outfit she keeps
+            // into the water (spec 2026-12-01-ask-wear-design.md §10).
+            let speaker_picture = crate::pipeline::wardrobe::PictureTurn {
+                inherited: picture.wear.clone(),
+                ..picture_of_turn.clone()
+            };
 
             // Image only: compose, persist an image row, emit meta/done/image_request.
             if plan.action_type == ActionType::ReplyImage {
@@ -546,9 +552,9 @@ pub(crate) fn run_group_turn(
                     None,
                     picture.state.as_deref(),
                     companion_ctx.as_ref(),
-                    picture.clothing_override,
+                    picture.clothing_override.as_deref(),
                     None,
-                    &picture_of_turn,
+                    &speaker_picture,
                 )
                 .await;
                 turn_failures.extend(img.failures.iter().cloned());
@@ -639,8 +645,8 @@ pub(crate) fn run_group_turn(
                     companion_ctx.clone(),
                 );
                 let (uid, gid) = (turn.user_id, turn.group_session_id);
-                let clothing_override = picture.clothing_override;
-                let turn_c = picture_of_turn.clone();
+                let clothing_override = picture.clothing_override.clone();
+                let turn_c = speaker_picture.clone();
                 AbortOnDrop(Some(tokio::spawn(async move {
                     build_delegated_image_prompt_with(
                         &st,
@@ -654,7 +660,7 @@ pub(crate) fn run_group_turn(
                         None,
                         state_c.as_deref(),
                         ctx_c.as_ref(),
-                        clothing_override,
+                        clothing_override.as_deref(),
                         None,
                         &turn_c,
                     )
@@ -810,9 +816,9 @@ pub(crate) fn run_group_turn(
                                 None,
                                 picture.state.as_deref(),
                                 companion_ctx.as_ref(),
-                                picture.clothing_override,
+                                picture.clothing_override.as_deref(),
                                 None,
-                                &picture_of_turn,
+                                &speaker_picture,
                             )
                             .await
                         }

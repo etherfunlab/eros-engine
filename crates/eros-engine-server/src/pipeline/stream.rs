@@ -4609,12 +4609,24 @@ pub(crate) fn partner_gender_of(
     gender.filter(|_| shared).map(|g| g.zh())
 }
 
-/// What a picture's events give the composer: `[此刻状态]`, and the
-/// `[此刻穿着]` the engine writes over the plan's clothing, if any.
+/// What a picture's events give the composer: `[此刻状态]`, the
+/// `[此刻穿着]` the engine writes over the plan's clothing, if any, and the
+/// `wear` of an outfit she keeps into the water, the row's `inputs.wear`
+/// (spec 2026-12-01-ask-wear-design.md §10).
 #[derive(Default)]
 pub(crate) struct PictureState {
     pub state: Option<String>,
-    pub clothing_override: Option<&'static str>,
+    pub clothing_override: Option<String>,
+    pub wear: Option<String>,
+}
+
+/// What she wears in the water or naked: the engine's line, and the `wear` of
+/// the outfit she kept into a wet together event, `None` for the engine's own
+/// line (spec 2026-12-01-ask-wear-design.md §10).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WaterDress {
+    pub clothing: String,
+    pub wear: Option<String>,
 }
 
 /// The passion act a 1:1 picture composes from, when its foreground is
@@ -4664,18 +4676,36 @@ pub(crate) async fn passion_scene(
     Some((intimacy, name))
 }
 
-/// [`crate::prompt::water_clothing`] for the persona `instance_id`, her card
-/// virginity narrowed by [`narrow_virginity`] when that can change the line.
+/// What the persona `instance_id` wears for the event `foreground`: what she
+/// changed into before the user message `placing` that placed it, when she
+/// keeps it into the water ([`crate::pipeline::wardrobe::inherited`], spec
+/// 2026-12-01-ask-wear-design.md §10); else [`crate::prompt::water_clothing`],
+/// her card virginity narrowed by [`narrow_virginity`] when that can change
+/// the line. Without `placing` the event is dressed by the engine's line.
 pub(crate) async fn water_clothing_for(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     foreground: Option<eros_engine_core::events::EventKind>,
+    placing: Option<Uuid>,
     mut wear: crate::prompt::WaterWear,
-) -> Option<&'static str> {
+) -> Option<WaterDress> {
+    if let (Some(kind), Some(placing)) = (foreground, placing) {
+        if let Some(kept) =
+            crate::pipeline::wardrobe::inherited(pool, instance_id, kind, placing).await
+        {
+            return Some(WaterDress {
+                clothing: kept.clothing,
+                wear: kept.wear,
+            });
+        }
+    }
     if wear.virginity_matters(foreground) {
         narrow_virginity(pool, instance_id, &mut wear).await;
     }
-    crate::prompt::water_clothing(foreground, &wear)
+    crate::prompt::water_clothing(foreground, &wear).map(|line| WaterDress {
+        clothing: line.into(),
+        wear: None,
+    })
 }
 
 /// The card virginity in `wear` narrowed by the persona's sex history: a row
@@ -4704,8 +4734,11 @@ async fn narrow_virginity(
 /// built from the caller's resolved scopes and chemistry (spec 2026-11-26-
 /// more-together-actions-bath-outfit-chemistry-drop-and-custom-together-
 /// design.md §5; spec 2026-11-27 §4, §5). `period` is the persona's
-/// `PersonaTraits::cycle_health`. Fail-open: a failed read is warned and reads
-/// as no events under way (`starting` still counts), never blocks the picture.
+/// `PersonaTraits::cycle_health`. The water reads the outfit she kept from
+/// the user message that placed the stored foreground (spec 2026-12-01-ask-
+/// wear-design.md §10); a `starting` that takes the foreground slot was
+/// placed by no user message. Fail-open: a failed read is warned and reads as
+/// no events under way (`starting` still counts), never blocks the picture.
 pub(crate) async fn state_for_picture(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -4723,15 +4756,22 @@ pub(crate) async fn state_for_picture(
             eros_engine_store::events::CurrentEvents::none(now)
         });
     let (background, cycle, foreground) = picture_kinds(&current, starting.map(|k| (k, None)));
+    let placing = match starting {
+        Some(kind) if kind.slot() == eros_engine_core::events::Slot::Foreground => None,
+        _ => current.foreground.as_ref().and_then(|e| e.message_id),
+    };
+    let dress = water_clothing_for(
+        pool,
+        instance_id,
+        foreground.map(|(kind, _)| kind),
+        placing,
+        wear,
+    )
+    .await;
     PictureState {
         state: crate::prompt::current_state(background, cycle, foreground),
-        clothing_override: water_clothing_for(
-            pool,
-            instance_id,
-            foreground.map(|(kind, _)| kind),
-            wear,
-        )
-        .await,
+        wear: dress.as_ref().and_then(|d| d.wear.clone()),
+        clothing_override: dress.map(|d| d.clothing),
     }
 }
 
@@ -6812,31 +6852,44 @@ pub(crate) fn run_stream_with(
                 // does: a text reply has no slot to fill. An accepted
                 // `ask_wear` comes first: the engine's line, else with the
                 // steward off the style's words (spec 2026-12-01-ask-wear-
-                // design.md §8).
-                let clothing_override: Option<String> = if let Some(a) = &asked {
-                    a.engine.clone().or_else(|| {
-                        a.fallback
-                            .clone()
-                            .filter(|_| !state.model_config.wardrobe_enabled())
-                    })
-                } else if let Some((i, _)) = &passion {
-                    Some(i.her_clothing.clone())
-                } else if draws {
-                    water_clothing_for(
-                        &state.pool,
-                        user_msg.instance_id,
-                        picture_kinds(&current, doing).2.map(|(kind, _)| kind),
-                        crate::prompt::WaterWear::of(
-                            &input.persona,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                            input.affinity.chemistry_score(),
-                        ),
-                    )
-                    .await
-                    .map(str::to_string)
-                } else {
-                    None
-                };
+                // design.md §8). In the water she keeps what she changed into
+                // before the user message that placed the event: this turn's
+                // when it places it, else the one the stored row points at
+                // (§10); `inherited` is that outfit's `wear`.
+                let (clothing_override, inherited): (Option<String>, Option<String>) =
+                    if let Some(a) = &asked {
+                        let clothing = a.engine.clone().or_else(|| {
+                            a.fallback
+                                .clone()
+                                .filter(|_| !state.model_config.wardrobe_enabled())
+                        });
+                        (clothing, None)
+                    } else if let Some((i, _)) = &passion {
+                        (Some(i.her_clothing.clone()), None)
+                    } else if draws {
+                        let placing = if placed.is_some() {
+                            Some(user_msg.user_message_id)
+                        } else {
+                            current.foreground.as_ref().and_then(|e| e.message_id)
+                        };
+                        water_clothing_for(
+                            &state.pool,
+                            user_msg.instance_id,
+                            picture_kinds(&current, doing).2.map(|(kind, _)| kind),
+                            placing,
+                            crate::prompt::WaterWear::of(
+                                &input.persona,
+                                eros_engine_core::scope::romance_compatible(
+                                    user_msg.affinity_scope,
+                                ),
+                                input.affinity.chemistry_score(),
+                            ),
+                        )
+                        .await
+                        .map_or((None, None), |d| (Some(d.clothing), d.wear))
+                    } else {
+                        (None, None)
+                    };
                 let mut image_only_done = false;
                 let mut image_only_produced: Vec<crate::pipeline::post_process::ProducedMessage> =
                     Vec::new();
@@ -6847,8 +6900,9 @@ pub(crate) fn run_stream_with(
                     Vec::new();
                 // The picture's `[now]` as the wardrobe steward reads it, with
                 // the user message the turn answers (spec
-                // 2026-11-28-wardrobe-steward-design.md §5.2, §5.3), and the
-                // accepted `ask_wear` it answers.
+                // 2026-11-28-wardrobe-steward-design.md §5.2, §5.3), the
+                // accepted `ask_wear` it answers and the `wear` of the outfit
+                // it keeps into the water.
                 let picture_of_turn = crate::pipeline::wardrobe::PictureTurn {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -6856,7 +6910,7 @@ pub(crate) fn run_stream_with(
                     ),
                     driving_message: Some(user_msg.user_message_id),
                     asked,
-                    ..Default::default()
+                    inherited,
                 };
 
                 if matches!(plan.action_type, ActionType::ReplyImage) {
@@ -13134,12 +13188,18 @@ data: [DONE]\n\n";
             )
         };
         let picture = read(romance_compatible(AffinityScope::default())).await;
-        assert_eq!(picture.clothing_override, Some("身上只裹着一条浴巾"));
+        assert_eq!(
+            picture.clothing_override.as_deref(),
+            Some("身上只裹着一条浴巾")
+        );
         assert_eq!(picture.state.as_deref(), Some("和对方一起蒸桑拿"));
         let picture = read(romance_compatible(AffinityScope::full())).await;
         // A loose towel for a compatible pair (spec 2026-11-27-together-
         // action-groups-design.md §7).
-        assert_eq!(picture.clothing_override, Some("身上只松松地裹着一条浴巾"));
+        assert_eq!(
+            picture.clothing_override.as_deref(),
+            Some("身上只松松地裹着一条浴巾")
+        );
     }
 
     /// Spec 2026-11-27-together-action-groups-design.md §7: a bath her own
@@ -13172,7 +13232,7 @@ data: [DONE]\n\n";
             },
         )
         .await;
-        assert_eq!(picture.clothing_override, Some("什么都没穿"));
+        assert_eq!(picture.clothing_override.as_deref(), Some("什么都没穿"));
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4: a
@@ -13206,8 +13266,345 @@ data: [DONE]\n\n";
             },
         )
         .await;
-        assert_eq!(picture.clothing_override, Some("Halter bikini"));
+        assert_eq!(picture.clothing_override.as_deref(), Some("Halter bikini"));
         assert_eq!(picture.state.as_deref(), Some("和对方一起游泳"));
+    }
+
+    // ─── Into the water (spec 2026-12-01-ask-wear-design.md §10) ───
+
+    /// The moment the water pictures are read at.
+    fn water_moment() -> chrono::DateTime<chrono::Utc> {
+        "2026-12-01T12:00:00Z".parse().unwrap()
+    }
+
+    /// `minutes` before [`water_moment`].
+    fn before_water(minutes: i64) -> chrono::DateTime<chrono::Utc> {
+        water_moment() - chrono::Duration::minutes(minutes)
+    }
+
+    /// A picture row's `inputs`: an outfit she changed into, of `wear`.
+    fn changed_into(wear: &str) -> serde_json::Value {
+        serde_json::json!({"clothing": "红色连体泳衣", "clothing_source": "engine", "wear": wear})
+    }
+
+    /// A wet together event of `kind` placed by a user message of
+    /// `session_id` sent at `placed_at`: the row points at that message,
+    /// starts then and ends an hour later. Each `(at, inputs)` of `pictures`
+    /// is a picture of hers at `at`. Returns the message's id.
+    async fn seed_placed_wet_event(
+        pool: &PgPool,
+        user_id: Uuid,
+        instance_id: Uuid,
+        session_id: Uuid,
+        kind: &str,
+        placed_at: chrono::DateTime<chrono::Utc>,
+        pictures: &[(chrono::DateTime<chrono::Utc>, serde_json::Value)],
+    ) -> Uuid {
+        let message_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '一起去吧', $2) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(placed_at)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(instance_id)
+        .bind(session_id)
+        .bind(format!("placed-{message_id}"))
+        .bind(kind)
+        .bind(placed_at)
+        .bind(placed_at + chrono::Duration::hours(1))
+        .bind(message_id)
+        .execute(pool)
+        .await
+        .unwrap();
+        for (at, inputs) in pictures {
+            sqlx::query(
+                "INSERT INTO engine.chat_images_events \
+                   (source, user_id, instance_id, session_id, status, inputs, attempts, created_at) \
+                 VALUES ('chat_reply_image', $1, $2, $3, 'ok', $4, 1, $5)",
+            )
+            .bind(user_id)
+            .bind(instance_id)
+            .bind(session_id)
+            .bind(inputs)
+            .bind(at)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        message_id
+    }
+
+    /// [`state_for_picture`] at [`water_moment`], for a persona the swim
+    /// ladder does not dress and a pair that is not romance-compatible.
+    async fn water_picture(pool: &PgPool, instance_id: Uuid) -> PictureState {
+        state_for_picture(
+            pool,
+            instance_id,
+            None,
+            water_moment(),
+            None,
+            None,
+            crate::prompt::WaterWear {
+                romance_compatible: false,
+                wearer: crate::prompt::Wearer::Other,
+                virgin: false,
+                chemistry: 0.0,
+                coin: true,
+            },
+        )
+        .await
+    }
+
+    /// The engine's own line for `kind` in [`water_picture`]: no swimsuit,
+    /// the sauna's towel at a hot spring and in a sauna.
+    fn todays_water_line(kind: &str) -> Option<&'static str> {
+        match kind {
+            "hot_spring_together" | "sauna_together" => Some("身上只裹着一条浴巾"),
+            _ => None,
+        }
+    }
+
+    /// Each cell of §10's table: a swimsuit and a towel are kept into all
+    /// five kinds, a bathrobe into the hot spring and the sauna; any other
+    /// `wear`, `topless` and a style this build does not know included, leaves
+    /// the event dressed as today (Review Focus 2).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_wet_event_keeps_what_she_changed_into(pool: PgPool) {
+        // (wear, kept into the three swims, kept into the hot spring and the sauna)
+        let table = [
+            ("swimsuit", true, true),
+            ("towel", true, true),
+            ("bathrobe", false, true),
+            ("maid", false, false),
+            ("topless", false, false),
+            ("not_a_style", false, false),
+        ];
+        for (wear, in_swims, in_heat) in table {
+            for (kind, kept) in [
+                ("swimming_together", in_swims),
+                ("scuba_diving_together", in_swims),
+                ("surfing_together", in_swims),
+                ("hot_spring_together", in_heat),
+                ("sauna_together", in_heat),
+            ] {
+                let user_id = Uuid::new_v4();
+                let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+                seed_placed_wet_event(
+                    &pool,
+                    user_id,
+                    instance_id,
+                    session_id,
+                    kind,
+                    before_water(5),
+                    &[(before_water(15), changed_into(wear))],
+                )
+                .await;
+                let picture = water_picture(&pool, instance_id).await;
+                if kept {
+                    assert_eq!(
+                        picture.clothing_override.as_deref(),
+                        Some("红色连体泳衣"),
+                        "{wear} into {kind}"
+                    );
+                    assert_eq!(picture.wear.as_deref(), Some(wear), "{wear} into {kind}");
+                } else {
+                    assert_eq!(
+                        picture.clothing_override.as_deref(),
+                        todays_water_line(kind),
+                        "{wear} into {kind}"
+                    );
+                    assert_eq!(picture.wear, None, "{wear} into {kind}");
+                }
+            }
+        }
+    }
+
+    /// A picture of the event more than 45 minutes after the change still
+    /// wears it: the read is made at the message that placed the event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_whole_event_keeps_it(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "swimming_together",
+            before_water(50),
+            &[(before_water(60), changed_into("swimsuit"))],
+        )
+        .await;
+        let picture = water_picture(&pool, instance_id).await;
+        assert_eq!(picture.clothing_override.as_deref(), Some("红色连体泳衣"));
+        assert_eq!(picture.wear.as_deref(), Some("swimsuit"));
+    }
+
+    /// A picture between the change and the together action is the newest:
+    /// without `wear`, the swim is dressed as today.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_between_ends_it(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "swimming_together",
+            before_water(5),
+            &[
+                (before_water(25), changed_into("swimsuit")),
+                (
+                    before_water(10),
+                    serde_json::json!({"clothing": "毛衣", "clothing_source": "steward"}),
+                ),
+            ],
+        )
+        .await;
+        let picture = water_picture(&pool, instance_id).await;
+        assert_eq!(picture.clothing_override, None);
+        assert_eq!(picture.wear, None);
+    }
+
+    /// An `ask_wear` accepted during the event dresses its own picture only:
+    /// the event's later pictures read from the message that placed it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ask_during_the_event_does_not_dress_the_next_picture(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "swimming_together",
+            before_water(10),
+            &[
+                (before_water(15), changed_into("swimsuit")),
+                (
+                    before_water(5),
+                    serde_json::json!({"clothing": "女仆装", "clothing_source": "engine", "wear": "maid"}),
+                ),
+            ],
+        )
+        .await;
+        let picture = water_picture(&pool, instance_id).await;
+        assert_eq!(picture.clothing_override.as_deref(), Some("红色连体泳衣"));
+        assert_eq!(picture.wear.as_deref(), Some("swimsuit"));
+    }
+
+    /// An inherited picture records the same `wear`, so a sauna placed
+    /// within 45 minutes of it inherits in turn, after the change itself
+    /// has left the window.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_inherited_picture_passes_it_on(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "swimming_together",
+            before_water(70),
+            &[
+                (before_water(75), changed_into("swimsuit")),
+                (before_water(30), changed_into("swimsuit")),
+            ],
+        )
+        .await;
+        seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "sauna_together",
+            before_water(5),
+            &[],
+        )
+        .await;
+        let picture = water_picture(&pool, instance_id).await;
+        assert_eq!(picture.state.as_deref(), Some("和对方一起蒸桑拿"));
+        assert_eq!(picture.clothing_override.as_deref(), Some("红色连体泳衣"));
+        assert_eq!(picture.wear.as_deref(), Some("swimsuit"));
+    }
+
+    /// A row that points at no message, or whose message is gone, is dressed
+    /// as today: the read has no fallback to the present.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_without_its_message_is_dressed_as_today(pool: PgPool) {
+        for unlink in [
+            "UPDATE engine.persona_events SET message_id = NULL WHERE message_id = $1",
+            "DELETE FROM engine.chat_messages WHERE id = $1",
+        ] {
+            let user_id = Uuid::new_v4();
+            let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+            let message_id = seed_placed_wet_event(
+                &pool,
+                user_id,
+                instance_id,
+                session_id,
+                "sauna_together",
+                before_water(5),
+                &[(before_water(15), changed_into("swimsuit"))],
+            )
+            .await;
+            sqlx::query(unlink)
+                .bind(message_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let picture = water_picture(&pool, instance_id).await;
+            assert_eq!(
+                picture.clothing_override.as_deref(),
+                Some("身上只裹着一条浴巾"),
+                "{unlink}"
+            );
+            assert_eq!(picture.wear, None, "{unlink}");
+        }
+    }
+
+    /// A `wear` row with an empty slot is the last picture and gives nothing
+    /// to inherit: on its own, and after an outfit it ends (spec 2026-12-01-
+    /// ask-wear-design.md §9).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_wear_row_with_an_empty_slot_is_not_kept(pool: PgPool) {
+        for pictures in [
+            vec![(before_water(15), serde_json::json!({"wear": "bathrobe"}))],
+            vec![
+                (before_water(20), changed_into("swimsuit")),
+                (before_water(15), serde_json::json!({"wear": "favorite"})),
+            ],
+        ] {
+            let user_id = Uuid::new_v4();
+            let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+            seed_placed_wet_event(
+                &pool,
+                user_id,
+                instance_id,
+                session_id,
+                "sauna_together",
+                before_water(5),
+                &pictures,
+            )
+            .await;
+            let picture = water_picture(&pool, instance_id).await;
+            assert_eq!(
+                picture.clothing_override.as_deref(),
+                Some("身上只裹着一条浴巾"),
+                "{pictures:?}"
+            );
+            assert_eq!(picture.wear, None, "{pictures:?}");
+        }
     }
 
     /// `(event_key, session_id, started_at, ends_at)` of every event of `kind`.
@@ -34016,5 +34413,39 @@ data: [DONE]\n\n"
             assert_eq!(inputs["clothing_source"], "engine", "{kind}: {inputs}");
             assert_eq!(inputs["wear"], "maid", "{kind}: {inputs}");
         }
+    }
+
+    /// A swim this turn places keeps the swimsuit she changed into before
+    /// its message, and the row records it as an inherited picture (spec
+    /// 2026-12-01-ask-wear-design.md §10).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_swim_placed_after_a_swimsuit_ask_keeps_it(pool: PgPool) {
+        let (frames, mock, session) = steward_turn_seeded(
+            &pool,
+            "",
+            vec![("primary", primary_replies())],
+            Some(ask_accepted()),
+            None,
+            &[(
+                10,
+                serde_json::json!({"clothing": "红色连体泳衣", "clothing_source": "engine", "wear": "swimsuit"}),
+            )],
+            |m| {
+                m.image = Some(Default::default());
+                m.action = Some(eros_engine_core::types::UserAction::SwimTogether);
+            },
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        assert!(
+            composer[0].contains("[此刻穿着]\n红色连体泳衣\n"),
+            "{}",
+            composer[0]
+        );
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["wear"], "swimsuit", "{inputs}");
+        assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
     }
 }

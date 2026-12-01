@@ -4,7 +4,8 @@
 //! [`dress`] asks it and returns that line for the composer's `[此刻穿着]`;
 //! [`carried_clothing`] reads a steward-dressed or asked picture back for the
 //! reply prompts of the [`WINDOW_MINUTES`] after it. [`asked_wear`] says how the
-//! picture of an accepted `ask_wear` is dressed.
+//! picture of an accepted `ask_wear` is dressed; [`inherited`], what she keeps
+//! on into a wet together event.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -149,6 +150,34 @@ pub(crate) async fn last_worn(
             None
         }
     }
+}
+
+/// What she changed into before the general wet together event `kind` that
+/// the user message `placing` placed, and keeps through it (spec
+/// 2026-12-01-ask-wear-design.md §10): her last picture inside
+/// [`WINDOW_MINUTES`] before that message, when its `wear` is a style kept
+/// into `kind` and its slot is not empty. Every picture of the event reads
+/// from the same message, so gets the same row. No read for any other kind;
+/// a message that is gone reads nothing, with no fallback to the present.
+pub(crate) async fn inherited(
+    pool: &sqlx::PgPool,
+    instance_id: Uuid,
+    kind: eros_engine_core::events::EventKind,
+    placing: Uuid,
+) -> Option<LastWorn> {
+    use eros_engine_core::events::ActionGroup;
+    if !(kind.is_wet() && kind.together_group() == Some(ActionGroup::General)) {
+        return None;
+    }
+    last_worn(pool, instance_id, Some(placing), None)
+        .await
+        .filter(|w| {
+            !w.clothing.is_empty()
+                && w.wear
+                    .as_deref()
+                    .and_then(WearStyle::parse)
+                    .is_some_and(|style| style.kept_in(kind))
+        })
 }
 
 /// The steward's user message: each section as the composer's payload writes
