@@ -63,7 +63,8 @@ pub(crate) struct QueuedTurnParams {
     pub user_gender: Option<crate::routes::companion_stream::UserGender>,
     #[serde(default)]
     pub action: Option<crate::routes::companion_stream::UserActionDto>,
-    /// The validated outfit (spec 2026-10-12 §6.2).
+    /// The validated outfit (spec 2026-10-12 §6.2). Refused (422) together
+    /// with an `ask_wear` action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outfit: Option<String>,
     /// That the turn asked for BYOK, and what to do when it cannot be

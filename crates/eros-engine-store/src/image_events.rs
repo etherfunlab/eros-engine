@@ -48,24 +48,32 @@ pub struct ImageComposeEventRepo<'a> {
 }
 
 /// What a persona instance wore in her last picture inside a window: the
-/// clothing slot as the composer was sent it, who dressed her
-/// (`inputs.clothing_source`; `None` on a row that predates the key), and the
-/// whole minutes between that picture and the turn's moment.
+/// clothing slot as the composer was sent it (empty for a `wear` row whose
+/// slot was left to the composer), who dressed her (`inputs.clothing_source`;
+/// `None` on a row that predates the key), the style she changed into
+/// (`inputs.wear`; `None` on a picture without one), and the whole minutes
+/// between that picture and the turn's moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LastWorn {
     pub clothing: String,
     pub source: Option<String>,
+    pub wear: Option<String>,
     pub minutes: i32,
 }
 
 impl ImageComposeEventRepo<'_> {
-    /// The clothing of the newest picture of `instance_id`, in any session and
-    /// of any source, taken inside the `window_minutes` before the turn's
-    /// moment and strictly before it, whose `inputs.clothing` is not empty.
+    /// The newest picture of `instance_id`, in any session and of any source,
+    /// taken inside the `window_minutes` before the turn's moment and
+    /// strictly before it, whose `inputs.clothing` is not empty or which
+    /// carries `inputs.wear`. A `wear` row whose clothing slot is empty is the
+    /// last picture and reads as `clothing: ""` (spec 2026-12-01-ask-wear-
+    /// design.md §9).
     ///
     /// The turn's moment is the `sent_at` of `driving_message`, the user
     /// message the turn answers; `now` stands in when the turn answers none or
-    /// the id matches no row. The strict upper bound keeps the read to earlier
+    /// the id matches no row. With `now` `None` there is no such fallback:
+    /// a missing message gives no moment and so no row (spec 2026-12-01-ask-
+    /// wear-design.md §10). The strict upper bound keeps the read to earlier
     /// turns: a turn never reads its own picture, and a later message the
     /// queue ran first does not leak into an earlier turn. The lower edge is
     /// inclusive.
@@ -73,21 +81,23 @@ impl ImageComposeEventRepo<'_> {
         &self,
         instance_id: Uuid,
         driving_message: Option<Uuid>,
-        now: chrono::DateTime<chrono::Utc>,
+        now: Option<chrono::DateTime<chrono::Utc>>,
         window_minutes: i32,
     ) -> Result<Option<LastWorn>, sqlx::Error> {
-        let row = sqlx::query_as::<_, (String, Option<String>, i32)>(
+        let row = sqlx::query_as::<_, (String, Option<String>, Option<String>, i32)>(
             "WITH m AS ( \
                SELECT COALESCE((SELECT sent_at FROM engine.chat_messages WHERE id = $2), $3) AS t \
              ) \
-             SELECT e.inputs->>'clothing', \
+             SELECT COALESCE(e.inputs->>'clothing', ''), \
                     e.inputs->>'clothing_source', \
+                    e.inputs->>'wear', \
                     floor(extract(epoch FROM (m.t - e.created_at)) / 60)::int \
              FROM engine.chat_images_events e, m \
              WHERE e.instance_id = $1 \
                AND e.created_at < m.t \
                AND e.created_at >= m.t - make_interval(mins => $4) \
-               AND COALESCE(e.inputs->>'clothing', '') <> '' \
+               AND (COALESCE(e.inputs->>'clothing', '') <> '' \
+                    OR e.inputs->>'wear' IS NOT NULL) \
              ORDER BY e.created_at DESC \
              LIMIT 1",
         )
@@ -97,9 +107,10 @@ impl ImageComposeEventRepo<'_> {
         .bind(window_minutes)
         .fetch_optional(self.pool)
         .await?;
-        Ok(row.map(|(clothing, source, minutes)| LastWorn {
+        Ok(row.map(|(clothing, source, wear, minutes)| LastWorn {
             clothing,
             source,
+            wear,
             minutes,
         }))
     }
@@ -597,7 +608,7 @@ mod tests {
         .await;
 
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, None, noon(), 45)
+            .last_worn(instance, None, Some(noon()), 45)
             .await
             .unwrap();
         assert_eq!(
@@ -605,6 +616,7 @@ mod tests {
             Some(LastWorn {
                 clothing: "米色开衫".to_string(),
                 source: Some("steward".to_string()),
+                wear: None,
                 minutes: 10,
             })
         );
@@ -626,7 +638,9 @@ mod tests {
         )
         .await;
         assert_eq!(
-            repo.last_worn(instance, None, noon(), 45).await.unwrap(),
+            repo.last_worn(instance, None, Some(noon()), 45)
+                .await
+                .unwrap(),
             None
         );
 
@@ -638,10 +652,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            repo.last_worn(instance, None, noon(), 45).await.unwrap(),
+            repo.last_worn(instance, None, Some(noon()), 45)
+                .await
+                .unwrap(),
             Some(LastWorn {
                 clothing: "毛衣".to_string(),
                 source: Some("steward".to_string()),
+                wear: None,
                 minutes: 45,
             })
         );
@@ -672,7 +689,7 @@ mod tests {
         .await;
 
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, None, noon(), 45)
+            .last_worn(instance, None, Some(noon()), 45)
             .await
             .unwrap();
         assert_eq!(got, None);
@@ -703,7 +720,7 @@ mod tests {
         .await;
 
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, None, noon(), 45)
+            .last_worn(instance, None, Some(noon()), 45)
             .await
             .unwrap();
         assert_eq!(
@@ -711,6 +728,7 @@ mod tests {
             Some(LastWorn {
                 clothing: "毛衣".to_string(),
                 source: Some("steward".to_string()),
+                wear: None,
                 minutes: 20,
             })
         );
@@ -754,7 +772,7 @@ mod tests {
         .await;
 
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, Some(message), noon(), 45)
+            .last_worn(instance, Some(message), Some(noon()), 45)
             .await
             .unwrap();
         assert_eq!(
@@ -762,6 +780,7 @@ mod tests {
             Some(LastWorn {
                 clothing: "毛衣".to_string(),
                 source: Some("steward".to_string()),
+                wear: None,
                 minutes: 20,
             })
         );
@@ -783,7 +802,7 @@ mod tests {
         .await;
 
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, None, noon(), 45)
+            .last_worn(instance, None, Some(noon()), 45)
             .await
             .unwrap();
         assert_eq!(
@@ -791,6 +810,7 @@ mod tests {
             Some(LastWorn {
                 clothing: "毛衣".to_string(),
                 source: None,
+                wear: None,
                 minutes: 10,
             })
         );
@@ -822,7 +842,7 @@ mod tests {
         // message, not the clock.
         let now = noon() + chrono::Duration::minutes(90);
         let got = ImageComposeEventRepo { pool: &pool }
-            .last_worn(instance, Some(message), now, 45)
+            .last_worn(instance, Some(message), Some(now), 45)
             .await
             .unwrap();
         assert_eq!(
@@ -830,6 +850,7 @@ mod tests {
             Some(LastWorn {
                 clothing: "毛衣".to_string(),
                 source: Some("steward".to_string()),
+                wear: None,
                 minutes: 10,
             })
         );
@@ -854,18 +875,155 @@ mod tests {
         let want = Some(LastWorn {
             clothing: "毛衣".to_string(),
             source: Some("steward".to_string()),
+            wear: None,
             minutes: 10,
         });
         // A message id that matches no row reads as no message.
         assert_eq!(
-            repo.last_worn(instance, Some(Uuid::nil()), noon(), 45)
+            repo.last_worn(instance, Some(Uuid::nil()), Some(noon()), 45)
                 .await
                 .unwrap(),
             want
         );
         assert_eq!(
-            repo.last_worn(instance, None, noon(), 45).await.unwrap(),
+            repo.last_worn(instance, None, Some(noon()), 45)
+                .await
+                .unwrap(),
             want
+        );
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §9: the row's `wear` comes back with
+    /// its clothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_worn_returns_wear(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_chat_session(&pool, user).await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(10),
+            serde_json::json!({
+                "clothing": "女仆装",
+                "clothing_source": "engine",
+                "wear": "maid",
+            }),
+        )
+        .await;
+
+        let got = ImageComposeEventRepo { pool: &pool }
+            .last_worn(instance, None, Some(noon()), 45)
+            .await
+            .unwrap()
+            .expect("the row is in the window");
+        assert_eq!(got.wear.as_deref(), Some("maid"));
+        assert_eq!(got.clothing, "女仆装");
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §9: a `wear` row whose clothing slot
+    /// is empty is the last picture, not skipped for the row before it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_worn_reads_a_wear_row_with_an_empty_slot(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_chat_session(&pool, user).await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(30),
+            worn("毛衣", "steward"),
+        )
+        .await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(10),
+            serde_json::json!({ "clothing": "", "wear": "favorite" }),
+        )
+        .await;
+
+        let got = ImageComposeEventRepo { pool: &pool }
+            .last_worn(instance, None, Some(noon()), 45)
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            Some(LastWorn {
+                clothing: String::new(),
+                source: None,
+                wear: Some("favorite".to_string()),
+                minutes: 10,
+            })
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_worn_still_skips_an_empty_row_without_wear(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_chat_session(&pool, user).await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(30),
+            worn("毛衣", "steward"),
+        )
+        .await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(10),
+            serde_json::json!({ "clothing": "" }),
+        )
+        .await;
+
+        let got = ImageComposeEventRepo { pool: &pool }
+            .last_worn(instance, None, Some(noon()), 45)
+            .await
+            .unwrap()
+            .expect("the older row is in the window");
+        assert_eq!((got.clothing.as_str(), got.minutes), ("毛衣", 30));
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §10: with no `now`, a turn whose
+    /// message is gone or absent has no moment and so reads no row; the read
+    /// never falls back to the present.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_worn_without_a_fallback_reads_nothing_for_a_missing_message(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_chat_session(&pool, user).await;
+        seed_picture(
+            &pool,
+            user,
+            instance,
+            session,
+            minutes_before(10),
+            worn("毛衣", "steward"),
+        )
+        .await;
+
+        let repo = ImageComposeEventRepo { pool: &pool };
+        assert_eq!(
+            repo.last_worn(instance, Some(Uuid::new_v4()), None, 45)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            repo.last_worn(instance, None, None, 45).await.unwrap(),
+            None
         );
     }
 }

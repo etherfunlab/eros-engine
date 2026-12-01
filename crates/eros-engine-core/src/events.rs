@@ -58,11 +58,12 @@ fn category_rule(category: EventCategory) -> CategoryRule {
     }
 }
 
-/// The group a together action and the kind it places belong to (spec
-/// 2026-11-27-together-action-groups-design.md §4.1): what the engine does
-/// with it follows from the group and from whether it is wet.
+/// The group of an action (spec 2026-11-27-together-action-groups-design.md §4.1;
+/// spec 2026-12-01-ask-wear-design.md §5): a together action's, by the kind it
+/// places, and an `ask_wear`'s, by its style. What the engine does with the
+/// action follows from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TogetherGroup {
+pub enum ActionGroup {
     General,
     Nude,
     Thrill,
@@ -779,10 +780,10 @@ impl EventKind {
     /// The group of a kind a together action places (spec 2026-11-27-
     /// together-action-groups-design.md §4.1). `None` for every kind no
     /// together action places.
-    pub fn together_group(self) -> Option<TogetherGroup> {
+    pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {
-            HavingSexTogether => Some(TogetherGroup::Sex),
+            HavingSexTogether => Some(ActionGroup::Sex),
             ShoweringTogether
             | BathingTogether
             | StreakingTogether
@@ -795,18 +796,18 @@ impl EventKind {
             | NakedSkiingTogether
             | NakedHotSpringTogether
             | NakedDancingTogether
-            | NakedMassagingTogether => Some(TogetherGroup::Nude),
+            | NakedMassagingTogether => Some(ActionGroup::Nude),
             AdventuringTogether
             | CommittingCrimeTogether
             | PlayingWithFireTogether
-            | FightingTogether => Some(TogetherGroup::Thrill),
+            | FightingTogether => Some(ActionGroup::Thrill),
             WalkingTogether | JoggingTogether | YogaTogether | StargazingTogether
             | HorseRidingTogether | DrinkingTogether | SmokingTogether | SmokingWeedTogether
             | UsingToiletTogether | AsleepTogether | WorkingOutTogether | SwimmingTogether
             | ScubaDivingTogether | SurfingTogether | CyclingTogether | HikingTogether
             | SkiingTogether | FishingTogether | DancingTogether | SingingTogether
             | HotSpringTogether | SaunaTogether | MassagingTogether | CustomTogether => {
-                Some(TogetherGroup::General)
+                Some(ActionGroup::General)
             }
             _ => None,
         }
@@ -4139,7 +4140,7 @@ mod tests {
                 .filter(|k| {
                     matches!(
                         k.together_group(),
-                        Some(TogetherGroup::Nude | TogetherGroup::Sex)
+                        Some(ActionGroup::Nude | ActionGroup::Sex)
                     )
                 })
                 .collect())
@@ -4192,12 +4193,12 @@ mod tests {
         }
         assert_eq!(
             HavingSexTogether.together_group(),
-            Some(TogetherGroup::Sex),
+            Some(ActionGroup::Sex),
             "spec 2026-11-27-passion-group-design.md §4"
         );
         for (nude, clothed) in pairs {
-            assert_eq!(nude.together_group(), Some(TogetherGroup::Nude));
-            assert_eq!(clothed.together_group(), Some(TogetherGroup::General));
+            assert_eq!(nude.together_group(), Some(ActionGroup::Nude));
+            assert_eq!(clothed.together_group(), Some(ActionGroup::General));
         }
         for k in [Bathing, Showering, TravelingTogether, OnADate] {
             assert_eq!(k.together_group(), None, "{k:?}");
@@ -5315,7 +5316,7 @@ mod tests {
         );
         for clothed in [ScubaDivingTogether, SurfingTogether, SkiingTogether] {
             assert_eq!(clothed.clothed_counterpart(), None);
-            assert_eq!(clothed.together_group(), Some(TogetherGroup::General));
+            assert_eq!(clothed.together_group(), Some(ActionGroup::General));
         }
     }
 }

@@ -33,7 +33,9 @@ use eros_engine_core::scope::{romance_compatible, AffinityScope};
 use eros_engine_core::types::PromptTrait;
 use eros_engine_core::types::QuotedMessage;
 use eros_engine_core::types::ReplyMode;
-use eros_engine_core::types::{ActionResponse, GivenItem, ItemKind, UserAction};
+use eros_engine_core::types::{
+    wear_words, ActionResponse, GivenItem, ItemKind, UserAction, WearStyle,
+};
 use rand::Rng;
 
 /// Re-exported: `TurnNudges` moved to `eros_engine_core::types` (Task 1), but
@@ -882,6 +884,16 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::Trick => "想捉弄你".into(),
         UserAction::Strip => "伸手想脱你的衣服".into(),
         UserAction::AskStrip => "想让你把衣服脱了".into(),
+        // Spec 2026-12-01-ask-wear-design.md §7: the outfit's words quoted for a
+        // custom one; a `custom` without a name reads as an ask without a style.
+        UserAction::AskWear { style, name } => match style {
+            Some(WearStyle::Topless) => "想让你把上身的衣服脱了".into(),
+            Some(style) => match wear_words(*style, name.as_deref()) {
+                Some(words) => format!("想让你换上{words}"),
+                None => "想让你换身衣服".into(),
+            },
+            None => "想让你换身衣服".into(),
+        },
         UserAction::ShowerTogether => "想和你一起淋浴".into(),
         UserAction::BathTogether => "想和你一起泡澡".into(),
         UserAction::SaunaTogether => "想和你一起蒸桑拿".into(),
@@ -1764,6 +1776,21 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
     (strip_rung(chem_tier, wearer), "不脱")
 }
 
+/// What `accept` and `refuse` mean on an `ask_wear` (spec
+/// 2026-12-01-ask-wear-design.md §7): 换上 and 不换, and for `topless` how far
+/// a yes goes. `None` for every other action.
+pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'static str)> {
+    use eros_engine_core::types::WearStyle;
+    match a {
+        UserAction::AskWear {
+            style: Some(WearStyle::Topless),
+            ..
+        } => Some(("上身脱光，下身不动", "不脱")),
+        UserAction::AskWear { .. } => Some(("换上", "不换")),
+        _ => None,
+    }
+}
+
 /// Her clothing on a turn whose `strip` she accepted (spec 2026-11-08-strip-
 /// and-world-setting-design.md §2.2): 「衣服被对方脱掉了」, or
 /// 「「{outfit}」被对方脱掉了」 over a named outfit.
@@ -1896,8 +1923,7 @@ impl WaterWear {
     }
 
     /// Whether her sex history can change the line: a swim or a hot spring,
-    /// a female persona, a romance-compatible pair, the card saying virgin, and tier 3
-    /// or below.
+    /// and [`Self::could_be_virgin`].
     pub(crate) fn virginity_matters(
         &self,
         foreground: Option<eros_engine_core::events::EventKind>,
@@ -1910,7 +1936,13 @@ impl WaterWear {
                     | eros_engine_core::events::EventKind::SurfingTogether
                     | eros_engine_core::events::EventKind::HotSpringTogether
             )
-        ) && self.wearer == Wearer::Female
+        ) && self.could_be_virgin()
+    }
+
+    /// Whether her sex history can change the swimsuit: a female persona, a
+    /// romance-compatible pair, the card saying virgin, and tier 3 or below.
+    pub(crate) fn could_be_virgin(&self) -> bool {
+        self.wearer == Wearer::Female
             && self.romance_compatible
             && self.virgin
             && eros_engine_core::affinity::tier_index(self.chemistry) <= 3
@@ -1930,36 +1962,43 @@ pub(crate) fn water_clothing(
     wear: &WaterWear,
 ) -> Option<&'static str> {
     use eros_engine_core::events::{
+        ActionGroup,
         EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
             SwimmingTogether,
         },
-        TogetherGroup,
     };
-    let towel = || {
-        Some(if wear.romance_compatible {
-            "身上只松松地裹着一条浴巾"
-        } else {
-            "身上只裹着一条浴巾"
-        })
-    };
+    let towel = || Some(towel_line(wear.romance_compatible));
     match foreground? {
-        k if k.together_group() == Some(TogetherGroup::Nude) => Some("什么都没穿"),
+        k if k.together_group() == Some(ActionGroup::Nude) => Some("什么都没穿"),
         // Sex left the naturism group (spec 2026-11-27-passion-group-design.md
         // §7): nothing on unless a 1:1 picture's action says otherwise.
         eros_engine_core::events::EventKind::HavingSexTogether => Some("什么都没穿"),
-        SwimmingTogether => swimsuit(wear),
-        ScubaDivingTogether => swimsuit(wear),
-        SurfingTogether => swimsuit(wear),
-        HotSpringTogether => swimsuit(wear).or_else(towel),
+        SwimmingTogether => swimsuit(wear, true),
+        ScubaDivingTogether => swimsuit(wear, true),
+        SurfingTogether => swimsuit(wear, true),
+        HotSpringTogether => swimsuit(wear, true).or_else(towel),
         SaunaTogether => towel(),
         _ => None,
     }
 }
 
-fn swimsuit(wear: &WaterWear) -> Option<&'static str> {
+/// The sauna's towel: loose for a romance-compatible pair.
+pub(crate) fn towel_line(romance_compatible: bool) -> &'static str {
+    if romance_compatible {
+        "身上只松松地裹着一条浴巾"
+    } else {
+        "身上只裹着一条浴巾"
+    }
+}
+
+/// The swim ladder's line for `wear`; `None` for a gender it does not dress.
+/// Without `naked_top` it never answers 什么都没穿: at and above
+/// [`SWIM_NAKED_CHEMISTRY`] it stays on tier 5's suit, as an ask to put a
+/// swimsuit on reads it (spec 2026-12-01-ask-wear-design.md §8).
+pub(crate) fn swimsuit(wear: &WaterWear, naked_top: bool) -> Option<&'static str> {
     let tier = eros_engine_core::affinity::tier_index(wear.chemistry);
-    let naked = wear.chemistry >= SWIM_NAKED_CHEMISTRY;
+    let naked = naked_top && wear.chemistry >= SWIM_NAKED_CHEMISTRY;
     match (wear.wearer, wear.romance_compatible) {
         (Wearer::Other, _) => None,
         (Wearer::Female, false) => Some("plain one-piece swimsuit"),
@@ -6493,6 +6532,19 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-01-ask-wear-design.md §8: an ask to put a swimsuit on has
+    /// no naked rung; at and above it, tier 5's suit.
+    #[test]
+    fn swimsuit_without_the_naked_top() {
+        use Wearer::Female;
+        let w = wear(true, Female, false, 0.97, true);
+        assert_eq!(swimsuit(&w, true), Some("什么都没穿"));
+        assert_eq!(swimsuit(&w, false), Some("String bikini"));
+        let w = wear(true, Female, false, 0.5, true);
+        assert_eq!(swimsuit(&w, true), swimsuit(&w, false));
+        assert_eq!(swimsuit(&w, false), Some("Bandeau bikini"));
+    }
+
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4: the
     /// sex-history read is made only when its answer can change the line.
     #[test]
@@ -8021,6 +8073,7 @@ mod tests {
             UserAction::Threaten,
             UserAction::Trick,
             UserAction::Strip,
+            UserAction::ask_wear(),
             UserAction::ShowerTogether,
             UserAction::BathTogether,
             UserAction::SaunaTogether,
@@ -8069,6 +8122,7 @@ mod tests {
                 "威胁你",
                 "想捉弄你",
                 "伸手想脱你的衣服",
+                "想让你换身衣服",
                 "想和你一起淋浴",
                 "想和你一起泡澡",
                 "想和你一起蒸桑拿",
@@ -8088,6 +8142,63 @@ mod tests {
                 "捏了捏你的脸",
             ]
         );
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §7.
+    #[test]
+    fn ask_wear_phrases() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let ask = |style, name: Option<&str>| UserAction::AskWear {
+            style,
+            name: name.map(Into::into),
+        };
+        assert_eq!(action_phrase(&ask(None, None)), "想让你换身衣服");
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Maid), None)),
+            "想让你换上女仆装"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Favorite), None)),
+            "想让你换上你最喜欢的那身衣服"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Topless), None)),
+            "想让你把上身的衣服脱了"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Custom), Some("白衬衫配百褶裙"))),
+            "想让你换上「白衬衫配百褶裙」"
+        );
+        assert_eq!(
+            action_phrase(&ask(Some(WearStyle::Custom), None)),
+            "想让你换身衣服"
+        );
+        for s in WearStyle::ALL {
+            if !matches!(s, WearStyle::Topless | WearStyle::Custom) {
+                assert_eq!(
+                    action_phrase(&ask(Some(s), None)),
+                    format!("想让你换上{}", s.zh().unwrap())
+                );
+            }
+        }
+    }
+
+    /// What the judge reads an `ask_wear`'s answers as (spec
+    /// 2026-12-01-ask-wear-design.md §7).
+    #[test]
+    fn ask_wear_outcomes_by_style() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let ask = |style| UserAction::AskWear { style, name: None };
+        assert_eq!(
+            ask_wear_outcomes(&ask(Some(WearStyle::Maid))),
+            Some(("换上", "不换"))
+        );
+        assert_eq!(ask_wear_outcomes(&ask(None)), Some(("换上", "不换")));
+        assert_eq!(
+            ask_wear_outcomes(&ask(Some(WearStyle::Topless))),
+            Some(("上身脱光，下身不动", "不脱"))
+        );
+        assert_eq!(ask_wear_outcomes(&UserAction::AskStrip), None);
     }
 
     /// Spec 2026-11-23-hot-spring-fight-challenge-bet-design.md §4, §5.
