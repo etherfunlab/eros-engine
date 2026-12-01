@@ -200,8 +200,10 @@ no bypass of the passion gate; no `erotic` moment.)*
 - `ask_wear` with the request's `outfit` is refused (422): one of them
   dresses her.
 - `style` stays refused on every action but `ask_wear` and the three dance
-  actions; a dance style on `ask_wear`, or a wear style on a dance, is an
-  unknown style.
+  actions; a style is checked against the action's own list, so a style
+  name that is only a dance style is an unknown style on `ask_wear`, and
+  one that is only a wear style is an unknown style on a dance; `folk` and
+  `custom` are on both lists.
 
 The action is stored on the user row as it was sent, so the history routes
 return `style` and `name` with it. The name is plain text in and out.

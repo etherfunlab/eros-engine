@@ -177,7 +177,8 @@ model_name_display_override = true
 #   free_dive_together, surf_naked_together, ride_horse_naked_together,
 #   yoga_naked_together, hike_naked_together, ski_naked_together,
 #   hot_spring_naked_together, dance_naked_together, massage_naked_together,
-#   sex_together, propose, break_up, threaten or tip, accepted or refused, and
+#   sex_together, an ask_wear of underwear, towel or lingerie, propose,
+#   break_up, threaten or tip, accepted or refused, and
 #   the start message of sixteen life-event kinds, are ALWAYS emotional,
 #   whatever the value (see docs/model-config.md, "tones").
 # An emotional reply is written without the chat history, the user profile or
@@ -404,7 +405,11 @@ model_name_display_override = true
 # a hot spring for a persona whose gender is neither female nor male, and a
 # sauna, a towel (身上只松松地裹着一条浴巾 for a romance-compatible pair,
 # 身上只裹着一条浴巾 otherwise); sex, 什么都没穿 unless a 1:1 picture's act
-# says otherwise (below).
+# says otherwise (below). A swimsuit, a towel or (in a hot spring or a sauna)
+# a bathrobe she changed into for an accepted ask_wear before the user placed
+# a swim, scuba dive, surf, hot spring or sauna together is kept instead. The
+# picture of an accepted ask_wear is itself dressed for the ask, over any event
+# under way (see docs/model-config.md, "the wardrobe steward").
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.

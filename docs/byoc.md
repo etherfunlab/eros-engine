@@ -204,22 +204,21 @@ and the usual `system_error` row is written. Resend with a fresh
 
 ## What is stored
 
-Without the wardrobe steward, no row the engine reads back to drive a request
-holds any part of the card: not `chat_messages`, `chat_turn_queue` (`params`
-and `last_error` included), `persona_instances` or `persona_instance_items`.
-With the
+No row the engine reads back to drive a request holds any part of the card:
+not `chat_messages`, `chat_turn_queue` (`params` and `last_error` included),
+`persona_instances` or `persona_instance_items`. The engine also reads back
+the image audit rows, for fields that are not the card's (below), with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-on (its prompt set and the image composer configured), the engine also reads
-back the image audit rows, for fields that are not the card's (below). The card exists only in the
+on or off. The card exists only in the
 memory of the request that carries it, including the work that runs after the
 reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
 
 - What the conversation produces is stored as on any turn, even where it quotes
   the card: reply text, memories, insights, PDE verdicts, affinity.
-- Audit tables and logs record a BYOC request as they record any other.
-  Without the wardrobe steward they are backups the engine never reads back to
-  drive generation.
+- Audit tables and logs record a BYOC request as they record any other. Apart
+  from the image audit fields below, they are backups the engine never reads
+  back to drive generation.
   - The prompt log (`PROMPT_LOG_DIR`, off unless set) writes a BYOC turn's full
     entry, the card included.
   - `engine.chat_images_events` keeps the final image prompt in
@@ -229,10 +228,13 @@ nothing else of the character.
     was called for a picture, the row also keeps the card's `clothing` brief
     and the wardrobe list, as `inputs.wardrobe.brief` and
     `inputs.wardrobe.items`.
-- Without the wardrobe steward, audit tables never feed generation. With it
-  on, the engine reads back from `engine.chat_images_events` a
-  picture's clothing slot, its source and its time; these are the engine's own
-  output or the caller's input, and no field of the card is read back.
+- The engine reads back from `engine.chat_images_events` a picture's clothing
+  slot, its source, the outfit style an `ask_wear` named and its time, for the
+  wardrobe steward's last picture, the outfit later replies carry, the
+  `topless` line of an accepted `ask_wear` (its lower half comes from her last
+  picture) and what a wet together event keeps on her; these are the engine's own output or the
+  caller's input, and no field of the card is read back. No other audit field
+  feeds generation.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt
   back to its caller verbatim. A feature that wants a character's `appearance`
   to drive generation takes it from the request's card, never from this table.
