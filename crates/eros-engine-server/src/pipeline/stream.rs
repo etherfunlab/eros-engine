@@ -33384,6 +33384,24 @@ data: [DONE]\n\n"
         pictures: &[(i64, serde_json::Value)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        steward_turn_placed(pool, config, models, verdict, art, pictures, &[], tweak).await
+    }
+
+    /// [`steward_turn_seeded`] with each `(kind, minutes)` of `placed` an
+    /// event of `kind` placed by an earlier user message of the session sent
+    /// `minutes` before the turn's: the row points at that message, starts
+    /// then and ends an hour later.
+    #[allow(clippy::too_many_arguments)]
+    async fn steward_turn_placed(
+        pool: &PgPool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        verdict: Option<serde_json::Value>,
+        art: Option<serde_json::Value>,
+        pictures: &[(i64, serde_json::Value)],
+        placed: &[(&str, i64)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -33496,6 +33514,33 @@ data: [DONE]\n\n"
                 .execute(pool)
                 .await
                 .unwrap();
+        }
+        for (kind, mins) in placed {
+            let at = moment - chrono::Duration::minutes(*mins);
+            let placing: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', '一起去吧', $2) RETURNING id",
+            )
+            .bind(session_id)
+            .bind(at)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(instance_id)
+            .bind(session_id)
+            .bind(format!("placed-{placing}"))
+            .bind(kind)
+            .bind(at)
+            .bind(at + chrono::Duration::hours(1))
+            .bind(placing)
+            .execute(pool)
+            .await
+            .unwrap();
         }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
@@ -34305,6 +34350,12 @@ data: [DONE]\n\n"
                 "泳衣",
             ),
         ] {
+            // The judge names a garment for `favorite`; with the steward on
+            // it is not carried.
+            let mut verdict = ask_accepted();
+            if style == Favorite {
+                verdict["clothing"] = "运动背心".into();
+            }
             let (frames, mock, session) = steward_turn_seeded(
                 &pool,
                 STEWARD_WITH_FALLBACK,
@@ -34313,7 +34364,7 @@ data: [DONE]\n\n"
                     ("steward2", wiremock::ResponseTemplate::new(500)),
                     ("primary", primary_replies()),
                 ],
-                Some(ask_accepted()),
+                Some(verdict),
                 art,
                 &[],
                 asking(Some(style), None),
@@ -34326,6 +34377,9 @@ data: [DONE]\n\n"
             assert_eq!(inputs["wardrobe"]["status"], "exhausted", "{style:?}");
             assert_eq!(inputs["wear"], style.as_str(), "{style:?}: {inputs}");
             if style == Favorite {
+                for payload in payloads_to(&mock, "composer").await {
+                    assert!(!payload.contains("运动背心"), "{payload}");
+                }
                 assert!(inputs.get("clothing_source").is_none(), "{inputs}");
             } else {
                 assert_eq!(inputs["clothing_source"], "engine", "{style:?}: {inputs}");
@@ -34441,6 +34495,43 @@ data: [DONE]\n\n"
         let composer = payloads_to(&mock, "composer").await;
         assert!(
             composer[0].contains("[此刻穿着]\n红色连体泳衣\n"),
+            "{}",
+            composer[0]
+        );
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["wear"], "swimsuit", "{inputs}");
+        assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
+    }
+
+    /// A later picture of a swim under way reads from the message the
+    /// stored row points at: the swimsuit 10 minutes before it is kept,
+    /// though it is 50 minutes before this turn (spec 2026-12-01-ask-wear-
+    /// design.md §10).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_picture_of_the_swim_keeps_it(pool: PgPool) {
+        let (frames, mock, session) = steward_turn_placed(
+            &pool,
+            "",
+            vec![],
+            None,
+            None,
+            &[(
+                50,
+                serde_json::json!({"clothing": "红色连体泳衣", "clothing_source": "engine", "wear": "swimsuit"}),
+            )],
+            &[("swimming_together", 40)],
+            |_| {},
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        assert!(
+            composer[0].contains("[此刻穿着]\n红色连体泳衣\n"),
+            "{}",
+            composer[0]
+        );
+        assert!(
+            composer[0].contains("[此刻状态]\n和对方一起游泳\n"),
             "{}",
             composer[0]
         );

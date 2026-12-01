@@ -9,7 +9,7 @@
   returned none (§10).
   Audit, additive: one key in `chat_images_events.inputs` (`wear`). Crate
   API: `TogetherGroup` is renamed and shared (§5). Behaviour change for a
-  live user: none until a client sends the action. No new route, frame,
+  deployment that never sends the action: §11. No new route, frame,
   event kind, config key or card key.
 - **Owner:** enriquephl (sole dev)
 - **Builds on:** `2026-11-28-wardrobe-steward-design.md` (who dresses her
@@ -355,9 +355,14 @@ versions are not concerned.)*
 
 ## 11. What changes for a live user
 
-Nothing until a client sends `ask_wear`. A deployment with the steward on
-should add the `[对方想让她换上]` line to its steward prompt; without it
-the steward still receives the section.
+Until a client sends `ask_wear`, three things change:
+
+- The event routes return a `message_id` (the user's message that asked) for `swimming_together`, `scuba_diving_together`, `surfing_together`, `hot_spring_together` and `sauna_together` rows placed from this release on.
+- The story director no longer reads the message a user-pointing event row points at as her telling: the five kinds above, and `dancing_together`, whose rows already pointed at the user.
+- With the wardrobe steward off, each reply prompt reads the last picture once, where it read nothing; a failed read is warned and carries nothing.
+
+A deployment with the steward on should add the `[对方想让她换上]` line
+to its steward prompt; without it the steward still receives the section.
 
 ## 12. Tests
 

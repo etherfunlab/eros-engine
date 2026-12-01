@@ -26,10 +26,14 @@ use crate::state::AppState;
 /// steward's `[上次穿着]`, and the outfit later reply prompts carry.
 pub(crate) const WINDOW_MINUTES: i32 = 45;
 
-/// The values of a picture row's `inputs.clothing_source`: who dressed her,
-/// in the order the picture entrance takes them (spec 2026-11-28-wardrobe-
-/// steward-design.md §5.1, §9): the engine's own clothing (the water,
-/// naturism, sex), the plan's clothing, the steward's answer.
+/// The values of a picture row's `inputs.clothing_source`: who dressed her.
+/// The picture entrance takes four sources in order (spec 2026-11-28-
+/// wardrobe-steward-design.md §5.1, §9; spec 2026-12-01-ask-wear-design.md
+/// §8): the engine's own clothing, the plan's clothing, the steward's answer,
+/// and an accepted ask's fallback. `engine` is the first and the last: the
+/// water (an outfit kept into it included, §10), naturism and sex, and an
+/// accepted `ask_wear`'s towel or swimsuit line, its words and the `topless`
+/// line.
 pub(crate) const BY_ENGINE: &str = "engine";
 pub(crate) const BY_PLAN: &str = "plan";
 pub(crate) const BY_STEWARD: &str = "steward";

@@ -974,7 +974,8 @@ pub struct StreamSendRequest {
     /// The outfit the persona wears this turn, typically one of her wardrobe
     /// entries (`GET /v2/comp/instance/{instance_id}/items`); not checked
     /// against it. 1–64 chars after trim; blank reads as absent. Absent ⇒ the
-    /// judge picks from the wardrobe.
+    /// judge picks from the wardrobe. Refused (422) together with an
+    /// `ask_wear` action.
     #[serde(default)]
     #[schema(max_length = 64)]
     pub outfit: Option<String>,

@@ -1677,6 +1677,23 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-01-ask-wear-design.md §10: every kind some outfit is kept
+    /// into points at the user's message, so the inheritance always has the
+    /// message that placed the event to read from.
+    #[test]
+    fn every_kind_an_outfit_is_kept_into_points_at_the_user() {
+        use eros_engine_core::types::WearStyle;
+        let kept_into: Vec<EventKind> = EventKind::ALL
+            .into_iter()
+            .chain(EventKind::SPECIAL)
+            .filter(|&kind| WearStyle::ALL.into_iter().any(|s| s.kept_in(kind)))
+            .collect();
+        assert!(!kept_into.is_empty());
+        for kind in kept_into {
+            assert!(points_at_the_user(kind), "{kind:?}");
+        }
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn recent_reads_the_instances_events_since_and_skips_unknown_kinds(pool: PgPool) {
         let (owner, i, s1) = instance_and_session(&pool).await;

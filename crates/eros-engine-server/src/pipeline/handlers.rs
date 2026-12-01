@@ -1099,9 +1099,10 @@ pub(crate) async fn build_reply_request_with(
     group: Option<&crate::pipeline::group::GroupSpeakerView>,
     tone: eros_engine_core::tone::Tone,
     // Whether her outfit line, when the plan has no clothing, carries the
-    // steward's outfit from an earlier picture (spec
-    // 2026-11-28-wardrobe-steward-design.md §6). The image-edit endpoint's
-    // text reply passes false: its outfit is the plan's clothing only.
+    // steward's outfit, or an outfit she was asked into, from an earlier
+    // picture (spec 2026-11-28-wardrobe-steward-design.md §6,
+    // 2026-12-01-ask-wear-design.md §9). The image-edit endpoint's text
+    // reply passes false: its outfit is the plan's clothing only.
     carry_outfit: bool,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     let focused = tone.on_focused_template();
