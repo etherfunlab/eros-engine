@@ -312,7 +312,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣：决定 `indulgence` 回来得多快（见[漂移](#两次评定之间的漂移)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`salty`、`spicy` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻或喝酒（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed` |
 | `diet` | `true`、`false`、不写（默认） | `true`：她在节食，递来的 `food`、`cuisine` 或 `dessert` 要过习惯那一掷（见下），不管其他键怎么写。它不是习惯：不影响 `indulgence`，也不会被点名 |
-| `dance`、`naturism`、`risky` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `ask_wear`、刺激组的一起做的动作或 `ask_wear`，以及打赌（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它们不进任何 prompt，生活事件也不读 |
+| `dance`、`naturism`、`risky` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`、`towel` 的 `ask_wear`，以及刺激组的一起做的动作、`topless` 的 `ask_wear` 或打赌（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它们不进任何 prompt，生活事件也不读 |
 
 `prefer_trip` 管她动不动，`homesick` 管她动起来往哪去。两者都为 `true` 的空姐角色经常出行、照常出差，
 放假回家而不是去别处。

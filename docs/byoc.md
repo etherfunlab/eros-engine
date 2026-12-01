@@ -230,8 +230,9 @@ nothing else of the character.
     `inputs.wardrobe.items`.
 - The engine reads back from `engine.chat_images_events` a picture's clothing
   slot, its source, the outfit style an `ask_wear` named and its time, for the
-  wardrobe steward's last picture, the outfit later replies carry and what a
-  wet together event keeps on her; these are the engine's own output or the
+  wardrobe steward's last picture, the outfit later replies carry, the
+  `topless` line of an accepted `ask_wear` (its lower half comes from her last
+  picture) and what a wet together event keeps on her; these are the engine's own output or the
   caller's input, and no field of the card is read back. No other audit field
   feeds generation.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt

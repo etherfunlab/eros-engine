@@ -152,7 +152,7 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
 - 审计表和日志对 BYOC 请求的记录与任何其他请求一样。除了下面那几个图片审计字段，它们是引擎从不回读来驱动生成的备份。
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
   - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定和衣柜清单，即 `inputs.wardrobe.brief` 和 `inputs.wardrobe.items`。
-- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供服装管家的上一张图、之后各轮回复带入的穿着，以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
+- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供服装管家的上一张图、之后各轮回复带入的穿着、被接受的 `ask_wear` 的 `topless` 那一句（它的下半身取自她的上一张图），以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
 
 ## 安全
 

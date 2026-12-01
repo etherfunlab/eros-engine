@@ -53,7 +53,11 @@
 # a hot spring for a persona whose gender is neither female nor male, and a
 # sauna, a towel (身上只松松地裹着一条浴巾 for a romance-compatible pair,
 # 身上只裹着一条浴巾 otherwise); sex, 什么都没穿 unless a 1:1 picture's act
-# says otherwise (below).
+# says otherwise (below). A swimsuit, a towel or (in a hot spring or a sauna)
+# a bathrobe she changed into for an accepted ask_wear before the user placed
+# a swim, scuba dive, surf, hot spring or sauna together is kept instead. The
+# picture of an accepted ask_wear is itself dressed for the ask, over any event
+# under way (see docs/model-config.md, "the wardrobe steward").
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.
