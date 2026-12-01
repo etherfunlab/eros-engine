@@ -3,19 +3,22 @@
 //! whose one answer is what she is wearing in the picture about to be drawn.
 //! [`dress`] asks it and returns that line for the composer's `[此刻穿着]`;
 //! [`carried_clothing`] reads a steward-dressed picture back for the reply
-//! prompts of the [`WINDOW_MINUTES`] after it.
+//! prompts of the [`WINDOW_MINUTES`] after it. [`asked_wear`] says how the
+//! picture of an accepted `ask_wear` is dressed.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use eros_engine_core::persona::CompanionPersona;
-use eros_engine_core::types::ItemKind;
+use eros_engine_core::types::{wear_words, ItemKind, WearStyle};
 use eros_engine_llm::failure::AttemptFailure;
 use eros_engine_llm::model_config::{ResolvedWardrobe, WARDROBE_TASK};
 use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 
 use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
-use crate::prompt::{item_list, meta_str, persona_local_time, NowContext};
+use crate::prompt::{
+    item_list, meta_str, persona_local_time, swimsuit, towel_line, NowContext, WaterWear,
+};
 use crate::state::AppState;
 
 /// How long after a picture its clothing counts as what she last wore: the
@@ -36,11 +39,84 @@ const NONE: &str = "（无）";
 /// The turn a picture is drawn in: its `[now]` context, and the user message
 /// it answers (`None` for a turn that answers none, such as an event
 /// message). The last-picture read is bounded above by that message's
-/// `sent_at`, else by `now.now`.
+/// `sent_at`, else by `now.now`. `asked` is the accepted `ask_wear` the
+/// picture answers (spec 2026-12-01-ask-wear-design.md §8); `inherited` the
+/// `wear` of the outfit an inherited picture keeps (§10). Either one is the
+/// row's `inputs.wear`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PictureTurn {
     pub now: NowContext,
     pub driving_message: Option<Uuid>,
+    pub asked: Option<AskedWear>,
+    pub inherited: Option<String>,
+}
+
+/// How an accepted `ask_wear` dresses its picture (spec
+/// 2026-12-01-ask-wear-design.md §8).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AskedWear {
+    /// `inputs.wear`: the style's wire name, `none` without one.
+    pub wear: &'static str,
+    /// The engine's line, over the steward: the swim ladder, the towel.
+    pub engine: Option<String>,
+    /// The body of the steward's `[对方想让她换上]`.
+    pub asked: String,
+    /// The slot when no steward answers; `None` for `favorite` and an ask
+    /// without a style, which leave her to the judge's clothing or the
+    /// composer.
+    pub fallback: Option<String>,
+}
+
+/// The bare half of the `topless` line.
+const TOPLESS: &str = "上身什么都没穿";
+
+/// How an accepted `ask_wear` of `style` (with `name` for `custom`) dresses
+/// its picture, by the table of spec 2026-12-01-ask-wear-design.md §8: a
+/// swimsuit by the swim ladder without its naked rung, 泳衣 for a gender it
+/// does not dress; a towel by the sauna's lines; `topless` over `last`, the
+/// turn's last picture; the style's words, a custom name quoted. A `custom`
+/// without a name reads as an ask without a style. Pure.
+pub(crate) fn asked_wear(
+    style: Option<WearStyle>,
+    name: Option<&str>,
+    water: &WaterWear,
+    last: Option<&LastWorn>,
+) -> AskedWear {
+    let engine = match style {
+        Some(WearStyle::Swimsuit) => swimsuit(water, false),
+        Some(WearStyle::Towel) => Some(towel_line(water.romance_compatible)),
+        _ => None,
+    }
+    .map(String::from);
+    let (asked, words) = match style {
+        Some(WearStyle::Topless) => (
+            "上空：上身什么都不穿，下半身保持 [上次穿着] 的样子".to_string(),
+            Some(topless_line(last)),
+        ),
+        // The §4 words address her; the steward reads this section.
+        Some(WearStyle::Favorite) => ("她最喜欢的那身衣服".to_string(), None),
+        _ => match style.and_then(|s| wear_words(s, name)) {
+            Some(words) => (words.clone(), Some(words)),
+            None => ("她自己挑的一身".to_string(), None),
+        },
+    };
+    AskedWear {
+        wear: style.map_or("none", WearStyle::as_str),
+        fallback: engine.clone().or(words),
+        engine,
+        asked,
+    }
+}
+
+/// `topless` over the last picture: its lower half kept, nothing above; a
+/// `topless` picture's line as it is; bare above the waist without a last
+/// picture or over one whose slot was empty.
+fn topless_line(last: Option<&LastWorn>) -> String {
+    match last.filter(|w| !w.clothing.is_empty()) {
+        None => TOPLESS.to_string(),
+        Some(w) if w.wear.as_deref() == Some(WearStyle::Topless.as_str()) => w.clothing.clone(),
+        Some(w) => format!("{TOPLESS}，下半身还是原来的：{}", w.clothing),
+    }
 }
 
 /// What [`dress`] concluded: the line for `[此刻穿着]` (`None` when the chain
@@ -79,21 +155,27 @@ pub(crate) async fn last_worn(
 /// its own (`[label]`, a newline, the body, a blank line), `（无）` for an
 /// empty body. `[此刻状态]`, `[最近场景]` and `[对方最新消息]` are the
 /// composer's own sections, verbatim; `[此刻状态]` is absent when the
-/// composer's is. Pure.
+/// composer's is. `[对方想让她换上]`, after `[上次穿着]`, is `asked`, and
+/// absent without an accepted `ask_wear` (spec 2026-12-01-ask-wear-design.md
+/// §8). Pure.
 pub(crate) fn steward_payload(
     persona: &CompanionPersona,
     worn: Option<&LastWorn>,
+    asked: Option<&str>,
     current_state: Option<&str>,
     now: &NowContext,
     recent_scene: &str,
     latest_user_msg: &str,
 ) -> String {
+    let asked = asked
+        .map(|a| format!("[对方想让她换上]\n{a}\n\n"))
+        .unwrap_or_default();
     let state = present(current_state)
         .map(|s| format!("[此刻状态]\n{s}\n\n"))
         .unwrap_or_default();
     format!(
         "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n[衣柜]\n{items}\n\n\
-         [上次穿着]\n{last_worn}\n\n{state}[此刻时间]\n{now}\n\n\
+         [上次穿着]\n{last_worn}\n\n{asked}{state}[此刻时间]\n{now}\n\n\
          [最近场景]\n{scene}\n\n[对方最新消息]\n{latest}",
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
         brief = brief(persona).unwrap_or(NONE),
@@ -108,10 +190,12 @@ pub(crate) fn steward_payload(
 /// The `inputs.wardrobe` audit object: `status`, `generation_id` when an
 /// attempt answered, and the payload sections the picture's row does not
 /// already hold, each as sent, the empty string where the payload wrote
-/// `（无）`. Pure.
+/// `（无）`; `asked` only when the payload has `[对方想让她换上]` (spec
+/// 2026-12-01-ask-wear-design.md §8). Pure.
 fn steward_audit(
     persona: &CompanionPersona,
     worn: Option<&LastWorn>,
+    asked: Option<&str>,
     now: &NowContext,
     status: &str,
     generation_id: Option<&str>,
@@ -123,6 +207,9 @@ fn steward_audit(
         "last_worn": worn.and_then(worn_line).unwrap_or_default(),
         "now": persona_local_time(persona, now),
     });
+    if let Some(asked) = asked {
+        v["asked"] = asked.into();
+    }
     if let Some(id) = generation_id {
         v["generation_id"] = id.into();
     }
@@ -172,16 +259,25 @@ pub(crate) async fn dress(
         Some(turn.now.now),
     )
     .await;
+    let asked = turn.asked.as_ref().map(|a| a.asked.as_str());
     let payload = steward_payload(
         persona,
         worn.as_ref(),
+        asked,
         current_state,
         &turn.now,
         recent_scene,
         latest_user_msg,
     );
     let audit = |status, generation_id: Option<&str>| {
-        steward_audit(persona, worn.as_ref(), &turn.now, status, generation_id)
+        steward_audit(
+            persona,
+            worn.as_ref(),
+            asked,
+            &turn.now,
+            status,
+            generation_id,
+        )
     };
     let mut failures = Vec::new();
     // The generation id of the last attempt that answered.
@@ -285,6 +381,7 @@ fn verbatim(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prompt::Wearer;
     use eros_engine_core::persona::{PersonaGenome, PersonaInstance, PersonaItem};
 
     /// A persona whose `art_metadata` is `art`.
@@ -343,23 +440,25 @@ mod tests {
         let s = steward_payload(
             &p,
             Some(&worn),
+            None,
             Some("短途旅游；在坐火车"),
             &taipei_evening(),
             "SCENE",
             "LATEST",
         );
-        assert_eq!(
-            s,
-            "[人物外观]\nauburn hair\n\n[穿搭设定]\n平时穿白衬衫配百褶裙\n\n[衣柜]\n（无）\n\n\
-             [上次穿着]\n米色开衫（10 分钟前）\n\n[此刻状态]\n短途旅游；在坐火车\n\n\
-             [此刻时间]\n2026-11-28（周六）21:05，傍晚\n\n[最近场景]\nSCENE\n\n[对方最新消息]\nLATEST"
-        );
+        assert_eq!(s, EVERY_SECTION);
     }
+
+    /// The payload [`payload_has_every_section_in_order`] builds.
+    const EVERY_SECTION: &str =
+        "[人物外观]\nauburn hair\n\n[穿搭设定]\n平时穿白衬衫配百褶裙\n\n[衣柜]\n（无）\n\n\
+         [上次穿着]\n米色开衫（10 分钟前）\n\n[此刻状态]\n短途旅游；在坐火车\n\n\
+         [此刻时间]\n2026-11-28（周六）21:05，傍晚\n\n[最近场景]\nSCENE\n\n[对方最新消息]\nLATEST";
 
     #[test]
     fn payload_writes_none_for_empty_sections_and_drops_the_state() {
         let p = test_persona_with_meta(&[]);
-        let s = steward_payload(&p, None, None, &NowContext::default(), "  ", "");
+        let s = steward_payload(&p, None, None, None, &NowContext::default(), "  ", "");
         for label in [
             "人物外观",
             "穿搭设定",
@@ -376,7 +475,7 @@ mod tests {
     #[test]
     fn payload_reads_a_wrong_shaped_brief_as_absent() {
         let p = test_persona_with_art(serde_json::json!({ "clothing": ["a", "b"] }));
-        let s = steward_payload(&p, None, None, &NowContext::default(), "S", "L");
+        let s = steward_payload(&p, None, None, None, &NowContext::default(), "S", "L");
         assert!(s.contains("[穿搭设定]\n（无）"));
     }
 
@@ -395,7 +494,7 @@ mod tests {
                 gifted: false,
             },
         ];
-        let s = steward_payload(&p, None, None, &NowContext::default(), "S", "L");
+        let s = steward_payload(&p, None, None, None, &NowContext::default(), "S", "L");
         assert!(s.contains("[衣柜]\n「红色旗袍」（对方送的）\n\n"), "{s}");
     }
 
@@ -415,7 +514,7 @@ mod tests {
             minutes: 10,
         };
         let now = taipei_evening();
-        let a = steward_audit(&p, Some(&worn), &now, "ok", Some("gen_1"));
+        let a = steward_audit(&p, Some(&worn), None, &now, "ok", Some("gen_1"));
         assert_eq!(
             a,
             serde_json::json!({
@@ -427,7 +526,7 @@ mod tests {
                 "now": "2026-11-28（周六）21:05，傍晚",
             })
         );
-        let s = steward_payload(&p, Some(&worn), None, &now, "S", "L");
+        let s = steward_payload(&p, Some(&worn), None, None, &now, "S", "L");
         for (label, key) in [
             ("穿搭设定", "brief"),
             ("衣柜", "items"),
@@ -453,16 +552,215 @@ mod tests {
             wear: Some("favorite".into()),
             minutes: 10,
         };
-        let s = steward_payload(&p, Some(&worn), None, &NowContext::default(), "S", "L");
+        let s = steward_payload(
+            &p,
+            Some(&worn),
+            None,
+            None,
+            &NowContext::default(),
+            "S",
+            "L",
+        );
         assert!(s.contains("[上次穿着]\n（无）\n\n"), "{s}");
-        let a = steward_audit(&p, Some(&worn), &taipei_evening(), "ok", None);
+        let a = steward_audit(&p, Some(&worn), None, &taipei_evening(), "ok", None);
         assert_eq!(a["last_worn"], "");
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §8: with the steward on the payload
+    /// gains `[对方想让她换上]` right after `[上次穿着]`; without an ask it is
+    /// the payload [`payload_has_every_section_in_order`] pins.
+    #[test]
+    fn payload_carries_the_ask_after_the_last_picture() {
+        let p = test_persona_with_meta(&[]);
+        let s = steward_payload(
+            &p,
+            None,
+            Some("女仆装"),
+            None,
+            &NowContext::default(),
+            "S",
+            "L",
+        );
+        assert!(
+            s.contains("[上次穿着]\n（无）\n\n[对方想让她换上]\n女仆装\n\n"),
+            "{s}"
+        );
+        let p = test_persona_with_meta(&[
+            ("appearance", "auburn hair"),
+            ("clothing", "平时穿白衬衫配百褶裙"),
+            ("timezone", "Asia/Taipei"),
+        ]);
+        let worn = LastWorn {
+            clothing: "米色开衫".into(),
+            source: Some("steward".into()),
+            wear: None,
+            minutes: 10,
+        };
+        let s = steward_payload(
+            &p,
+            Some(&worn),
+            None,
+            Some("短途旅游；在坐火车"),
+            &taipei_evening(),
+            "SCENE",
+            "LATEST",
+        );
+        assert_eq!(s, EVERY_SECTION);
+        assert!(!s.contains("对方想让她换上"), "{s}");
+    }
+
+    /// The audit records the ask as sent, and only when there is one.
+    #[test]
+    fn audit_records_the_ask() {
+        let p = test_persona_with_meta(&[]);
+        let now = taipei_evening();
+        let a = steward_audit(&p, None, Some("女仆装"), &now, "ok", None);
+        assert_eq!(a["asked"], "女仆装", "{a}");
+        let a = steward_audit(&p, None, None, &now, "ok", None);
+        assert!(a.get("asked").is_none(), "{a}");
+    }
+
+    /// A persona of `wearer`, a romance-compatible pair or not, at
+    /// `chemistry`, not a virgin.
+    fn water(wearer: Wearer, compatible: bool, chemistry: f64) -> WaterWear {
+        WaterWear {
+            romance_compatible: compatible,
+            wearer,
+            virgin: false,
+            chemistry,
+            coin: true,
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §8, the table.
+    #[test]
+    fn asked_wear_by_style() {
+        use WearStyle::*;
+        let her = water(Wearer::Female, true, 0.97);
+        let ask = |style, name, w: &WaterWear| asked_wear(style, name, w, None);
+
+        // A swimsuit: the ladder without its naked rung.
+        let a = ask(Some(Swimsuit), None, &her);
+        assert_eq!(a.engine.as_deref(), Some("String bikini"));
+        assert_eq!(a.fallback.as_deref(), Some("String bikini"));
+        assert_eq!((a.asked.as_str(), a.wear), ("泳衣", "swimsuit"));
+        let a = ask(Some(Swimsuit), None, &water(Wearer::Male, true, 0.97));
+        assert_eq!(a.engine.as_deref(), Some("swim briefs"));
+        let a = ask(Some(Swimsuit), None, &water(Wearer::Female, false, 0.97));
+        assert_eq!(a.engine.as_deref(), Some("plain one-piece swimsuit"));
+        // A gender the ladder does not dress: the steward's, else 泳衣.
+        let a = ask(Some(Swimsuit), None, &water(Wearer::Other, true, 0.97));
+        assert_eq!(a.engine, None);
+        assert_eq!(a.fallback.as_deref(), Some("泳衣"));
+        assert_eq!(a.asked, "泳衣");
+
+        // A towel: the sauna's two lines.
+        let a = ask(Some(Towel), None, &her);
+        assert_eq!(a.engine.as_deref(), Some("身上只松松地裹着一条浴巾"));
+        assert_eq!(a.fallback, a.engine);
+        assert_eq!((a.asked.as_str(), a.wear), ("浴巾", "towel"));
+        let a = ask(Some(Towel), None, &water(Wearer::Female, false, 0.97));
+        assert_eq!(a.engine.as_deref(), Some("身上只裹着一条浴巾"));
+        assert_eq!(a.fallback, a.engine);
+
+        assert_eq!(
+            ask(Some(Maid), None, &her),
+            AskedWear {
+                wear: "maid",
+                engine: None,
+                asked: "女仆装".into(),
+                fallback: Some("女仆装".into()),
+            }
+        );
+        // `favorite` names no garment: the steward's, else the judge's.
+        let a = ask(Some(Favorite), None, &her);
+        assert_eq!(
+            (a.engine, a.asked.as_str(), a.fallback, a.wear),
+            (None, "她最喜欢的那身衣服", None, "favorite")
+        );
+        let a = ask(None, None, &her);
+        assert_eq!(
+            (a.engine, a.asked.as_str(), a.fallback, a.wear),
+            (None, "她自己挑的一身", None, "none")
+        );
+        let a = ask(Some(Custom), Some("白衬衫配百褶裙"), &her);
+        assert_eq!(
+            (a.engine, a.asked.as_str(), a.fallback.as_deref(), a.wear),
+            (
+                None,
+                "「白衬衫配百褶裙」",
+                Some("「白衬衫配百褶裙」"),
+                "custom"
+            )
+        );
+        // A custom without a name reads as an ask without a style (Review
+        // Focus 1).
+        let a = ask(Some(Custom), None, &her);
+        assert_eq!(
+            (a.engine, a.asked.as_str(), a.fallback, a.wear),
+            (None, "她自己挑的一身", None, "custom")
+        );
+
+        for style in WearStyle::ALL {
+            if matches!(style, Swimsuit | Towel | Topless | Favorite | Custom) {
+                continue;
+            }
+            let a = ask(Some(style), None, &her);
+            let zh = style.zh().unwrap();
+            assert_eq!(a.engine, None, "{style:?}");
+            assert_eq!(a.asked, zh, "{style:?}");
+            assert_eq!(a.fallback.as_deref(), Some(zh), "{style:?}");
+            assert_eq!(a.wear, style.as_str(), "{style:?}");
+        }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §8: `topless` over the last
+    /// picture, for any gender; a `wear` row with an empty slot reads as no
+    /// last picture (Review Focus 3).
+    #[test]
+    fn topless_over_the_last_picture() {
+        let last = |clothing: &str, wear: &str| LastWorn {
+            clothing: clothing.into(),
+            source: Some("engine".into()),
+            wear: Some(wear.into()),
+            minutes: 10,
+        };
+        const WRAPPED: &str = "上身什么都没穿，下半身还是原来的：女仆装";
+        for wearer in [Wearer::Female, Wearer::Male, Wearer::Other] {
+            let w = water(wearer, true, 0.97);
+            let topless = |l: Option<&LastWorn>| {
+                let a = asked_wear(Some(WearStyle::Topless), None, &w, l);
+                assert_eq!(a.engine, None);
+                assert_eq!(a.wear, "topless");
+                assert_eq!(
+                    a.asked,
+                    "上空：上身什么都不穿，下半身保持 [上次穿着] 的样子"
+                );
+                a.fallback
+            };
+            assert_eq!(topless(None).as_deref(), Some("上身什么都没穿"));
+            assert_eq!(
+                topless(Some(&last("女仆装", "maid"))).as_deref(),
+                Some(WRAPPED),
+                "{wearer:?}"
+            );
+            assert_eq!(
+                topless(Some(&last(WRAPPED, "topless"))).as_deref(),
+                Some(WRAPPED),
+                "{wearer:?}"
+            );
+            assert_eq!(
+                topless(Some(&last("", "favorite"))).as_deref(),
+                Some("上身什么都没穿"),
+                "{wearer:?}"
+            );
+        }
     }
 
     #[test]
     fn audit_writes_the_empty_string_for_none_and_no_generation_id_when_none_answered() {
         let p = test_persona_with_meta(&[]);
-        let a = steward_audit(&p, None, &taipei_evening(), "exhausted", None);
+        let a = steward_audit(&p, None, None, &taipei_evening(), "exhausted", None);
         assert_eq!(a["status"], "exhausted");
         assert!(a.get("generation_id").is_none(), "{a}");
         for key in ["brief", "items", "last_worn"] {

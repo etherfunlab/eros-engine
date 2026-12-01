@@ -442,6 +442,7 @@ pub(crate) fn run_group_turn(
         let picture_of_turn = crate::pipeline::wardrobe::PictureTurn {
             now: now_ctx.clone(),
             driving_message: Some(turn.user_message_id),
+            ..Default::default()
         };
         let latest = crate::prompt::composer_user_text(None, None, &turn.content);
         let mut spoken: Vec<GroupSpoken> = Vec::new();

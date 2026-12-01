@@ -882,6 +882,7 @@ async fn store(
             &crate::pipeline::wardrobe::PictureTurn {
                 now: g.now.clone(),
                 driving_message: None,
+                ..Default::default()
             },
         )
         .await;

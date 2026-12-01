@@ -1923,8 +1923,7 @@ impl WaterWear {
     }
 
     /// Whether her sex history can change the line: a swim or a hot spring,
-    /// a female persona, a romance-compatible pair, the card saying virgin, and tier 3
-    /// or below.
+    /// and [`Self::could_be_virgin`].
     pub(crate) fn virginity_matters(
         &self,
         foreground: Option<eros_engine_core::events::EventKind>,
@@ -1937,7 +1936,13 @@ impl WaterWear {
                     | eros_engine_core::events::EventKind::SurfingTogether
                     | eros_engine_core::events::EventKind::HotSpringTogether
             )
-        ) && self.wearer == Wearer::Female
+        ) && self.could_be_virgin()
+    }
+
+    /// Whether her sex history can change the swimsuit: a female persona, a
+    /// romance-compatible pair, the card saying virgin, and tier 3 or below.
+    pub(crate) fn could_be_virgin(&self) -> bool {
+        self.wearer == Wearer::Female
             && self.romance_compatible
             && self.virgin
             && eros_engine_core::affinity::tier_index(self.chemistry) <= 3
@@ -1963,30 +1968,37 @@ pub(crate) fn water_clothing(
             SwimmingTogether,
         },
     };
-    let towel = || {
-        Some(if wear.romance_compatible {
-            "身上只松松地裹着一条浴巾"
-        } else {
-            "身上只裹着一条浴巾"
-        })
-    };
+    let towel = || Some(towel_line(wear.romance_compatible));
     match foreground? {
         k if k.together_group() == Some(ActionGroup::Nude) => Some("什么都没穿"),
         // Sex left the naturism group (spec 2026-11-27-passion-group-design.md
         // §7): nothing on unless a 1:1 picture's action says otherwise.
         eros_engine_core::events::EventKind::HavingSexTogether => Some("什么都没穿"),
-        SwimmingTogether => swimsuit(wear),
-        ScubaDivingTogether => swimsuit(wear),
-        SurfingTogether => swimsuit(wear),
-        HotSpringTogether => swimsuit(wear).or_else(towel),
+        SwimmingTogether => swimsuit(wear, true),
+        ScubaDivingTogether => swimsuit(wear, true),
+        SurfingTogether => swimsuit(wear, true),
+        HotSpringTogether => swimsuit(wear, true).or_else(towel),
         SaunaTogether => towel(),
         _ => None,
     }
 }
 
-fn swimsuit(wear: &WaterWear) -> Option<&'static str> {
+/// The sauna's towel: loose for a romance-compatible pair.
+pub(crate) fn towel_line(romance_compatible: bool) -> &'static str {
+    if romance_compatible {
+        "身上只松松地裹着一条浴巾"
+    } else {
+        "身上只裹着一条浴巾"
+    }
+}
+
+/// The swim ladder's line for `wear`; `None` for a gender it does not dress.
+/// Without `naked_top` it never answers 什么都没穿: at and above
+/// [`SWIM_NAKED_CHEMISTRY`] it stays on tier 5's suit, as an ask to put a
+/// swimsuit on reads it (spec 2026-12-01-ask-wear-design.md §8).
+pub(crate) fn swimsuit(wear: &WaterWear, naked_top: bool) -> Option<&'static str> {
     let tier = eros_engine_core::affinity::tier_index(wear.chemistry);
-    let naked = wear.chemistry >= SWIM_NAKED_CHEMISTRY;
+    let naked = naked_top && wear.chemistry >= SWIM_NAKED_CHEMISTRY;
     match (wear.wearer, wear.romance_compatible) {
         (Wearer::Other, _) => None,
         (Wearer::Female, false) => Some("plain one-piece swimsuit"),
@@ -6518,6 +6530,19 @@ mod tests {
                 Some(TOWEL)
             );
         }
+    }
+
+    /// Spec 2026-12-01-ask-wear-design.md §8: an ask to put a swimsuit on has
+    /// no naked rung; at and above it, tier 5's suit.
+    #[test]
+    fn swimsuit_without_the_naked_top() {
+        use Wearer::Female;
+        let w = wear(true, Female, false, 0.97, true);
+        assert_eq!(swimsuit(&w, true), Some("什么都没穿"));
+        assert_eq!(swimsuit(&w, false), Some("String bikini"));
+        let w = wear(true, Female, false, 0.5, true);
+        assert_eq!(swimsuit(&w, true), swimsuit(&w, false));
+        assert_eq!(swimsuit(&w, false), Some("Bandeau bikini"));
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4: the
