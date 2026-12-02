@@ -17,6 +17,21 @@ fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
 temperature = 0.3
 max_tokens = 400
 
+# ── 场景秘书 (scene_extraction) ────────────────────────────────────────────
+# OPT-IN。配了 filter_prompt 就在每个 1:1 聊天轮结束后记下角色此刻在哪,
+# 供下一轮的场景主管读取。
+#[tasks.scene_extraction]
+#model       = "anthropic/claude-haiku-4.5"
+#temperature = 0.2
+#max_tokens  = 120
+#filter_prompt = """
+#你是角色的"场景秘书"。读这一轮开始前她所在的地方、这一轮的场景、对方的消息和她的回复,
+#记下这一轮结束后她人在哪、在做什么。只输出一句话:纯描述,不写理由,不写方括号小节名。
+#  她的回复里说了去哪、到哪、在做什么,以她说的为准;
+#  这一轮没有提到地点变化,就沿用 [本轮场景];[本轮场景] 写着（无）就沿用 [上次所在];
+#  都没有就按对话能确定的写,确定不了就写"不确定"。
+#"""
+
 # Activity judge: settles a date (docs/activities.md) in one call after it
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:

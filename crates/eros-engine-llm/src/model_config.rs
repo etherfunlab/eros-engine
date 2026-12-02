@@ -1407,6 +1407,21 @@ pub struct ResolvedWardrobe {
     pub sampling: Sampling,
 }
 
+/// Resolved scene task (`pde_scene` director / `scene_extraction` secretary;
+/// spec 2026-12-03-scene-director-and-secretary-design.md §4.1, §6.1): the
+/// configured `filter_prompt` is the system instruction; the engine builds the
+/// user payload. `fallback_model` is already truncated to `retry_depth`.
+#[derive(Debug, Clone)]
+pub struct ResolvedScene {
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub prompt: String,
+    pub retry_depth: u32,
+    pub sampling: Sampling,
+}
+
 /// Resolved extraction task (`insight_extraction` facts stage / `dreaming_scan`).
 /// The configured `filter_prompt` is the system instruction; the server assembles
 /// the conversation as a separate user message. Model selection mirrors the generic
@@ -2252,6 +2267,63 @@ impl ModelConfig {
             temperature: m.temperature,
             max_tokens: m.max_tokens,
             steward_prompt,
+            retry_depth,
+            sampling: m.sampling,
+        })
+    }
+
+    /// Side-effect-free: true iff `[tasks.pde_scene]` is present with a
+    /// non-blank plain `filter_prompt`. The scene director depends on no other
+    /// task (spec 2026-12-03-scene-director-and-secretary-design.md §4.1); it
+    /// never calls `resolve()`, which advances the round-robin cursor.
+    pub fn scene_director_enabled(&self) -> bool {
+        self.scene_prompt_set(SCENE_DIRECTOR_TASK)
+    }
+
+    /// Side-effect-free: true iff `[tasks.scene_extraction]` is present with a
+    /// non-blank plain `filter_prompt`. Independent of the director and of
+    /// every other task (spec 2026-12-03-scene-director-and-secretary-design.md
+    /// §6.1).
+    pub fn scene_secretary_enabled(&self) -> bool {
+        self.scene_prompt_set(SCENE_SECRETARY_TASK)
+    }
+
+    /// Resolve the scene director task. `None` unless `scene_director_enabled()`.
+    /// Task-level only (no tier override), like `pde_decision`.
+    pub fn resolve_scene_director(&self) -> Option<ResolvedScene> {
+        self.resolve_scene(SCENE_DIRECTOR_TASK)
+    }
+
+    /// Resolve the scene secretary task. `None` unless
+    /// `scene_secretary_enabled()`. Task-level only (no tier override).
+    pub fn resolve_scene_secretary(&self) -> Option<ResolvedScene> {
+        self.resolve_scene(SCENE_SECRETARY_TASK)
+    }
+
+    fn scene_prompt_set(&self, task: &str) -> bool {
+        self.tasks
+            .get(task)
+            .and_then(|t| t.filter_prompt.as_ref())
+            .and_then(PromptSpec::as_plain)
+            .is_some_and(|p| !p.trim().is_empty())
+    }
+
+    fn resolve_scene(&self, task: &str) -> Option<ResolvedScene> {
+        if !self.scene_prompt_set(task) {
+            return None;
+        }
+        let task_cfg = self.tasks.get(task)?;
+        let prompt = plain_or_empty(task_cfg.filter_prompt.as_ref());
+        let retry_depth = task_cfg.retry_depth.unwrap_or(1);
+        let m = self.resolve(task, None);
+        let mut fallback_model = m.fallback_model;
+        fallback_model.truncate(retry_depth as usize);
+        Some(ResolvedScene {
+            model: m.model,
+            fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            prompt,
             retry_depth,
             sampling: m.sampling,
         })
@@ -3156,6 +3228,14 @@ pub const ACTIVITY_JUDGE_TASK: &str = "activity_judge";
 /// The prompt is the block's plain `filter_prompt`.
 pub const WARDROBE_TASK: &str = "pde_wardrobe";
 
+/// The scene director, which decides where a character is this turn. The
+/// prompt is the block's plain `filter_prompt`.
+pub const SCENE_DIRECTOR_TASK: &str = "pde_scene";
+
+/// The scene secretary, which notes where a character is after a turn. The
+/// prompt is the block's plain `filter_prompt`.
+pub const SCENE_SECRETARY_TASK: &str = "scene_extraction";
+
 /// The least `max_tokens` the activity judge is given: its reply carries an
 /// episode and moments on top of the per-turn verdict, and a truncated reply
 /// parses as nothing.
@@ -3186,6 +3266,8 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     "chat_product_qa",
     "pde_decision",
     WARDROBE_TASK,
+    SCENE_DIRECTOR_TASK,
+    SCENE_SECRETARY_TASK,
     "insight_extraction",
     DREAMING_SCAN_TASK,
     ARC_REWRITE_TASK,
@@ -6357,6 +6439,63 @@ filter_prompt = "只根据产品资料作答。"
     #[test]
     fn wardrobe_is_a_known_chat_task() {
         assert!(KNOWN_CHAT_TASKS.contains(&WARDROBE_TASK));
+    }
+
+    #[test]
+    fn scene_tasks_are_on_with_a_prompt_alone() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\", \"d3\"]\nretry_depth = 1\nfilter_prompt = \"place her\"\n\
+             [tasks.scene_extraction]\nmodel = \"s\"\nfilter_prompt = \"note it\"\n",
+        )
+        .unwrap();
+        assert!(cfg.scene_director_enabled() && cfg.scene_secretary_enabled());
+        let d = cfg.resolve_scene_director().unwrap();
+        assert_eq!(
+            (
+                d.model.as_str(),
+                d.fallback_model.clone(),
+                d.prompt.as_str()
+            ),
+            ("d", vec!["d2".to_string()], "place her")
+        );
+        let s = cfg.resolve_scene_secretary().unwrap();
+        assert_eq!(
+            (s.model.as_str(), s.fallback_model.len(), s.prompt.as_str()),
+            ("s", 0, "note it")
+        );
+    }
+
+    #[test]
+    fn scene_tasks_are_off_without_a_prompt_and_independent() {
+        for toml in [
+            "",
+            "[tasks.pde_scene]\nmodel = \"d\"\n",
+            "[tasks.pde_scene]\nmodel = \"d\"\nfilter_prompt = \"  \"\n",
+        ] {
+            let cfg = ModelConfig::from_toml_str(toml).unwrap();
+            assert!(
+                !cfg.scene_director_enabled() && cfg.resolve_scene_director().is_none(),
+                "{toml}"
+            );
+        }
+        // Each is on without the other, the judge or the composer.
+        let only_secretary = ModelConfig::from_toml_str(
+            "[tasks.scene_extraction]\nmodel = \"s\"\nfilter_prompt = \"x\"\n",
+        )
+        .unwrap();
+        assert!(
+            only_secretary.scene_secretary_enabled() && !only_secretary.scene_director_enabled()
+        );
+        let only_director =
+            ModelConfig::from_toml_str("[tasks.pde_scene]\nmodel = \"d\"\nfilter_prompt = \"x\"\n")
+                .unwrap();
+        assert!(only_director.scene_director_enabled() && !only_director.scene_secretary_enabled());
+    }
+
+    #[test]
+    fn scene_tasks_are_known_chat_tasks() {
+        assert!(KNOWN_CHAT_TASKS.contains(&SCENE_DIRECTOR_TASK));
+        assert!(KNOWN_CHAT_TASKS.contains(&SCENE_SECRETARY_TASK));
     }
 
     #[test]
