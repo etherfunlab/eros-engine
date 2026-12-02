@@ -4007,6 +4007,7 @@ pub(crate) fn compose_user_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -4017,7 +4018,9 @@ pub(crate) fn compose_user_payload(
 /// state-in-picture-and-genome-routes-design.md §7), and the `[对方]` section
 /// right after it when `partner_gender` names the user's gender (spec
 /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
-/// §7.2); byte-identical without.
+/// §7.2); byte-identical without. `[此刻所在]` sits between `[此刻状态]` and
+/// `[对方]` when `place` names where she is (spec 2026-12-03-scene-director-and-
+/// secretary-design.md §5).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_user_payload_with(
     appearance: &str,
@@ -4028,6 +4031,7 @@ pub(crate) fn compose_user_payload_with(
     aspect_ratio: &str,
     body_state: &str,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4036,6 +4040,11 @@ pub(crate) fn compose_user_payload_with(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("[此刻状态]\n{s}\n\n"))
+        .unwrap_or_default();
+    let place = place
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("[此刻所在]\n{s}\n\n"))
         .unwrap_or_default();
     let partner = partner_gender
         .map(str::trim)
@@ -4068,7 +4077,7 @@ pub(crate) fn compose_user_payload_with(
         })
         .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
+        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
     )
 }
 
@@ -4099,13 +4108,14 @@ pub(crate) fn compose_inputs_json(
         None,
         None,
         None,
+        None,
     )
 }
 
 /// [`compose_inputs_json`] with the state she was shown in (`current_state`,
-/// the empty string when none), the partner's gender it was shown
-/// (`partner_gender`, the empty string when none) and the second person the
-/// composer was shown.
+/// the empty string when none), the place (`place`, likewise), the partner's
+/// gender it was shown (`partner_gender`, the empty string when none) and the
+/// second person the composer was shown.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_inputs_json_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4116,6 +4126,7 @@ pub(crate) fn compose_inputs_json_with(
     aspect_ratio: Option<&str>,
     body_state: Option<&str>,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4127,6 +4138,7 @@ pub(crate) fn compose_inputs_json_with(
         "clothing": clothing.map(str::trim).unwrap_or(""),
         "body_state": body_state.map(str::trim).unwrap_or(""),
         "current_state": current_state.map(str::trim).unwrap_or(""),
+        "place": place.map(str::trim).unwrap_or(""),
         "partner_gender": partner_gender.map(str::trim).unwrap_or(""),
         "intimacy": intimacy.map(str::trim).unwrap_or(""),
         "recent_scene": recent_scene.trim(),
@@ -4266,11 +4278,12 @@ pub(crate) fn render_compose_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
-/// [`render_compose_payload`] with what she is doing, the user's gender and
-/// the second person of a group picture.
+/// [`render_compose_payload`] with what she is doing, where she is, the
+/// user's gender and the second person of a group picture.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_compose_payload_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4281,6 +4294,7 @@ pub(crate) fn render_compose_payload_with(
     style: &str,
     body_state: Option<&str>,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4317,6 +4331,7 @@ pub(crate) fn render_compose_payload_with(
         ar,
         body_state,
         current_state,
+        place,
         partner_gender,
         companion,
         intimacy,
@@ -4991,6 +5006,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     &style_str,
                     body_state,
                     current_state,
+                    turn.scene.as_deref(),
                     partner_gender,
                     companion,
                     intimacy,
@@ -5081,6 +5097,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
         inputs.aspect_ratio.as_deref(),
         body_state,
         current_state,
+        turn.scene.as_deref(),
         partner_gender,
         companion,
         intimacy,
@@ -7016,6 +7033,7 @@ pub(crate) fn run_stream_with(
                     driving_message: Some(user_msg.user_message_id),
                     asked,
                     inherited,
+                    scene: turn_scene.clone(),
                 };
 
                 if matches!(plan.action_type, ActionType::ReplyImage) {
@@ -25726,6 +25744,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25746,12 +25765,79 @@ data: [DONE]\n\n"
             "（无）",
             None,
             None,
+            None,
             Some(&ctx),
             None,
         );
         assert_eq!(
             with,
             "[人物外观]\nfreckled\n\n[此刻穿着]\n（无）\n\n[同框人物]\n阿哲：短发，高个；（无）\n这张图里有两个人：小美 和 阿哲。\n\n[身体状态]\n（无）\n\n[最近场景]\n（无）\n\n[对方最新消息]\n（无）\n\n[风格]\nrealistic\n\n[画幅]\n3:4"
+        );
+    }
+
+    /// Spec 2026-12-03-scene-director-and-secretary-design.md §5: `[此刻所在]`
+    /// takes the `[此刻状态]` slot's place when there is no state, and sits
+    /// before `[对方]`.
+    #[test]
+    fn compose_payload_places_the_scene_after_the_state() {
+        let payload = |state: Option<&str>, place: Option<&str>, partner: Option<&str>| {
+            compose_user_payload_with(
+                "freckled",
+                "（无）",
+                "（无）",
+                "（无）",
+                "realistic",
+                "3:4",
+                "（无）",
+                state,
+                place,
+                partner,
+                None,
+                None,
+            )
+        };
+        let with = payload(Some("短途旅游"), Some("在火车上"), None);
+        assert!(
+            with.contains("[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[最近场景]"),
+            "{with}"
+        );
+        assert_eq!(with.matches("[此刻所在]").count(), 1, "{with}");
+
+        let stateless = payload(None, Some("在火车上"), None);
+        assert!(
+            stateless.contains("[身体状态]\n（无）\n\n[此刻所在]\n在火车上\n\n[最近场景]"),
+            "{stateless}"
+        );
+
+        let partnered = payload(Some("短途旅游"), Some("在火车上"), Some("男性"));
+        assert!(
+            partnered.contains(
+                "[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[对方]\n男性\n\n[最近场景]"
+            ),
+            "{partnered}"
+        );
+
+        // Absent, empty or blank: the payload without it, which is what
+        // the wrapper writes.
+        let bare = compose_user_payload(
+            "freckled",
+            "（无）",
+            "（无）",
+            "（无）",
+            "realistic",
+            "3:4",
+            "（无）",
+        );
+        assert_eq!(payload(None, None, None), bare);
+        assert_eq!(payload(None, Some(""), None), bare);
+        assert_eq!(payload(None, Some("  "), None), bare);
+        assert_eq!(
+            with.replace("[此刻所在]\n在火车上\n\n", ""),
+            payload(Some("短途旅游"), None, None)
+        );
+        assert_eq!(
+            payload(None, Some(" 在火车上 "), None),
+            payload(None, Some("在火车上"), None)
         );
     }
 
@@ -25778,6 +25864,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25799,6 +25886,7 @@ data: [DONE]\n\n"
                 Some("  "),
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25816,6 +25904,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             None,
             None,
@@ -25839,6 +25928,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 state,
+                None,
                 partner,
                 None,
                 None,
@@ -25938,6 +26028,7 @@ data: [DONE]\n\n"
             None,
             None,
             Some("和对方一起慢跑"),
+            None,
             Some("女性"),
             None,
             None,
@@ -25945,7 +26036,7 @@ data: [DONE]\n\n"
         assert_eq!(with["partner_gender"], "女性");
         assert_eq!(with["current_state"], "和对方一起慢跑");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
         );
         assert_eq!(without["partner_gender"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -25964,6 +26055,7 @@ data: [DONE]\n\n"
             "anime",
             None,
             Some("和对方一起慢跑"),
+            None,
             Some("男性"),
             None,
             None,
@@ -25993,6 +26085,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             Some(&ctx),
             None,
@@ -26185,6 +26278,7 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             out.contains(
@@ -26194,6 +26288,59 @@ data: [DONE]\n\n"
         );
         let bare = render_compose_payload(&persona, None, "在天台", "拍张照", None, "anime", None);
         assert!(!bare.contains("[此刻状态]"), "{bare}");
+    }
+
+    #[test]
+    fn render_compose_payload_with_carries_the_place() {
+        let persona = test_persona_with_appearance("freckled");
+        let render = |place: Option<&str>| {
+            render_compose_payload_with(
+                &persona,
+                None,
+                "在天台",
+                "拍张照",
+                None,
+                "anime",
+                None,
+                Some("短途旅游"),
+                place,
+                None,
+                None,
+                None,
+            )
+        };
+        let with = render(Some("在火车上"));
+        assert!(
+            with.contains("[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[最近场景]\n在天台"),
+            "{with}"
+        );
+        assert!(!render(None).contains("[此刻所在]"));
+    }
+
+    #[test]
+    fn compose_inputs_record_the_place() {
+        let persona = test_persona_with_appearance("freckled");
+        let with = compose_inputs_json_with(
+            &persona,
+            None,
+            "s",
+            "m",
+            "anime",
+            None,
+            None,
+            None,
+            Some(" 在火车上 "),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(with["place"], "在火车上");
+        let without = compose_inputs_json_with(
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
+        );
+        assert_eq!(without["place"], "");
+        let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
+        assert_eq!(wrapper["place"], "");
     }
 
     #[test]
@@ -26211,10 +26358,11 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert_eq!(with["current_state"], "洗澡中");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
         );
         assert_eq!(without["current_state"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -35200,6 +35348,90 @@ data: [DONE]\n\n"
         assert!(!reply[0].contains("此刻所在"), "{}", reply[0]);
         assert!(!reply[0].contains("刚才所在"), "{}", reply[0]);
         assert!(payloads_to(&mock, "director").await.is_empty());
+    }
+
+    /// The composer and the wardrobe steward of the scene pictures.
+    const PICTURE_ON: &str = "[tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+         filter_prompt = \"COMPOSE\"\n[tasks.pde_wardrobe]\nmodel = \"steward\"\n\
+         filter_prompt = \"DRESS\"\n";
+
+    /// A forced picture of a 1:1 turn, the director answering the office and
+    /// `config` after the composer and the steward: the frames, the mock and
+    /// the session.
+    async fn scene_picture_turn(
+        pool: &PgPool,
+        config: &str,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let (frames, mock, umid, _) = scene_turn(
+            pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{config}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        let session = session_of(pool, umid).await;
+        (frames, mock, session)
+    }
+
+    /// The director's scene is the `[此刻所在]` of both the composer's and the
+    /// steward's payload, and the picture row's `inputs.place` (spec
+    /// 2026-12-03-scene-director-and-secretary-design.md §5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_scene_reaches_the_composer_and_the_steward(pool: PgPool) {
+        let (frames, mock, session) = scene_picture_turn(&pool, DIRECTOR_ON).await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        assert_eq!(composer.len(), 1);
+        assert!(
+            composer[0].contains("[此刻所在]\n在公司加班\n\n"),
+            "{}",
+            composer[0]
+        );
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!(steward.len(), 1);
+        assert!(
+            steward[0].contains("[此刻所在]\n在公司加班\n\n"),
+            "{}",
+            steward[0]
+        );
+        assert!(
+            steward[0].contains("[上次穿着]\n（无）\n\n[此刻所在]\n在公司加班\n\n[此刻时间]"),
+            "{}",
+            steward[0]
+        );
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["place"], "在公司加班", "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_the_director_the_picture_is_unchanged(pool: PgPool) {
+        let (frames, mock, session) = scene_picture_turn(&pool, "").await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!((composer.len(), steward.len()), (1, 1));
+        assert!(!composer[0].contains("[此刻所在]"), "{}", composer[0]);
+        assert!(!steward[0].contains("[此刻所在]"), "{}", steward[0]);
+        assert!(payloads_to(&mock, "director").await.is_empty());
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["place"], "", "{inputs}");
     }
 
     /// A date's turn calls no director and carries no note, the director on
