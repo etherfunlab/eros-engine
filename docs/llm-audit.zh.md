@@ -139,7 +139,7 @@ completed` tracing——落库是额外加的，不是取代那行日志。
 现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、
 `chat_input_filter`、`chat_output_filter`、`chat_vision`、
 `chat_image_prompt_compose`、`chat_image_edit_compose`、`pde_decision`、
-`pde_wardrobe`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`insight_extraction`、
+`pde_wardrobe`、`pde_scene`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`scene_extraction`、`insight_extraction`、
 `profile_rebuild`、`character_insight_extraction`、
 `character_insight_structuring`、`user_insight_extraction`、
 `user_insight_structuring`、`dreaming_scan`、`arc_rewrite`、`world_director`、
@@ -230,6 +230,8 @@ provider 响应——所以一次降级的父行写入，连同这一轮客户�
 `chat_images_events`、`chat_vision_events`、`character_insights_events`、
 `user_insights_events`——每一列都引用这张表**，一律 `ON DELETE SET NULL`，
 每一列都有索引。迁移 `0060` 加的，同一个文件里还做了历史数据回填。
+`chat_scene_events.generation_id`（[见下文](#场景主管与场景秘书)）也以同样的方式引用这张表、
+带索引，从迁移 `0092` 建表时就有。
 
 外键没法跟写入路径同一个 release 上线：`fly.toml` 在流量切到新机器之前就跑
 `migrate`，约束一加，仍在服务真实流量的旧机器写子行时就会撞上它。所以拆成了
@@ -238,7 +240,7 @@ provider 响应——所以一次降级的父行写入，连同这一轮客户�
 这些约束是 **validated** 的，不是 `NOT VALID`——回溯保证成立，指向一次从未被
 记录过的 generation 的行不可能存在。
 
-**`chat_messages.f_generation_id` 是例外：它没有外键，以后也不会加。** 这是第九个带 `generation_id` 的列——过滤生成
+**`chat_messages.f_generation_id` 是例外：它没有外键，以后也不会加。** 这是另一个带 `generation_id` 的列——过滤生成
 id，跟上面的 `chat_messages.generation_id` 是两回事——由另一条 `mark_filtered`
 `UPDATE` 路径写入，加约束就得给这条路径单独配一条降级分支，而生产环境里这一列
 非空值只有一个。这是一个永久性决定（设计 spec §7.2），不是疏漏。
@@ -317,7 +319,8 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
   `engine.character_insights_events`，实验性用户链的每次调用落在
   `engine.user_insights_events`（见下文"角色画像与用户画像"一节），每次 `pde_decision` judge 运行落在
   `companion_decision_events`，每次图片合成器调用落在
-  `chat_images_events`（服装管家的落在那一行的 `inputs.wardrobe.generation_id`），每次 `chat_vision` describe 调用落在
+  `chat_images_events`（服装管家的落在那一行的 `inputs.wardrobe.generation_id`），写了行的每次
+  `pde_scene` 与 `scene_extraction` 调用落在 `chat_scene_events`（[见下文](#场景主管与场景秘书)），每次 `chat_vision` describe 调用落在
   `chat_vision_events`——详见下面的[图片链路事件表](#图片链路事件表)；
   `chat_messages.metadata.image` 仍保留现有的 `compose_*` 键，只是多加了一个
   指向 `chat_images_events` 的 `compose_event_id` 指针）——参见上面 `usage`
@@ -336,9 +339,9 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
 
 ## 失败的尝试：`llm_attempts` / `gateway_errors`
 
-自 **v1.4.0**（store migration `0050`）起，五张表都带同样两列可空 `JSONB`，
-记录每一次**失败的** LLM 尝试——包括被 fallback 救回来的那些，
-它们本来不会留下任何痕迹：
+六张表都带同样两列可空 `JSONB`——其中五张自 **v1.4.0**（store migration `0050`）起，
+`chat_scene_events` 从 `0092` 建表时就有——记录每一次**失败的** LLM 尝试，
+包括被 fallback 救回来的那些，它们本来不会留下任何痕迹：
 
 | 表 | 承载的调用点 |
 |---|---|
@@ -347,8 +350,9 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
 | `engine.chat_images_events` | 图片 prompt 合成器、服装管家 |
 | `engine.companion_decision_events` | PDE 判官、群聊导演 |
 | `engine.companion_affinity_events` | 好感度评估、约会判官 |
+| `engine.chat_scene_events` | 场景主管、场景秘书 |
 
-五张表形状完全一致，全量错误视图一个 `UNION ALL` 就够。列是新增的、可空的，
+六张表形状完全一致，全量错误视图一个 `UNION ALL` 就够。列是新增的、可空的，
 不回填、不建索引。**`NULL` 表示「没什么可记的」**——空数组永远不会写入，
 所以「没有失败」只有一种表达。设计见
 [LLM error audit spec](superpowers/specs/2026-08-18-llm-error-audit-design.md)；
@@ -486,9 +490,11 @@ Venice 用 `429 MODEL_OVERLOADED` 和 `503 MODEL_AT_CAPACITY`，下一家又会�
 | `chat_image_prompt_compose` / `chat_image_edit_compose` | `chat_images_events` | — |
 | `pde_decision` | `companion_decision_events` | — |
 | `pde_wardrobe` | `chat_images_events` | 问它的那张图的那一行 |
+| `pde_scene` | `chat_scene_events` | 这一轮的 `director` 行 |
 | `group_director` | `companion_decision_events` | — |
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | 约会的 `activity` 行 |
+| `scene_extraction` | `chat_scene_events` | 这一轮的 `secretary` 行 |
 | `chat_speech` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
 
 输入过滤器是 v1.4.0 之前**完全没有任何失败记录**的那个调用点。它的失败落在
@@ -514,7 +520,8 @@ Venice 用 `429 MODEL_OVERLOADED` 和 `503 MODEL_AT_CAPACITY`，下一家又会�
 序列化器，不是两个。`final` 帧上的 `llm_attempts` / `gateway_errors`
 **不是致命错误**，见
 [api-reference.zh.md](api-reference.zh.md#post-compchatsession_idmessagestream)。
-好感度评估与 `chat_vision` 的失败只写进各自的表，按设计永不上协议。
+好感度评估与 `chat_vision` 的失败只写进各自的表，按设计永不上协议；场景秘书在这一轮结束之后才跑，它的失败也一样。
+场景主管的失败会进汇合了它的那一轮的 `final` 帧，排在判官的之后。
 
 ## 角色画像与用户画像（实验特性）
 
@@ -639,7 +646,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | `instance_id` | `UUID?` | 角色实例；caller 没有实例上下文时为 NULL。 |
 | `session_id` | `UUID?` | 聊天 session；独立端点没有 session，恒为 NULL。 |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`。 |
-| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或导演的 `clothing`）或 `steward`；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
+| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`place` 是 `[此刻所在]` 那一段写的内容，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)给这一轮定的场景，这一段不存在时为 `""`，关闭场景主管时、独立端点、群聊回合和事件消息上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或群聊导演的 `clothing`）或 `steward`；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`place`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
 | `subject` | `TEXT?` | 合成器自己的 `prompt` 字段。`status = "ok"` 之外恒为 NULL。 |
 | `caption` | `TEXT?` | 合成器没写 caption 时为 NULL，包括非 JSON 回退的情形——此时整段回复变成 `subject`。 |
 | `composed_prompt` | `TEXT?` | 拼装出的线上 wire 字符串——style 预设 + 角色外观 + subject，也就是下游消费方实际拿到的那个字符串。**每一行只要产出过它就会保存**，包括聊天路径上的 `exhausted` 和 `not_configured`（肖像回退仍会拼出一个 wire prompt，这一列就是唯一记录了当时画的到底是什么的地方）；只有独立端点的 `exhausted` 行和 `image_edit` 端点的 `exhausted` 行是 NULL——两者失败时都没拼装任何东西（编辑端点同样没有肖像回退）。 |
@@ -756,6 +763,35 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 解析出的裁决在判官给出需求时带 `"needs"`。`inputs` 里有 `"needs"`：`[需求]` 行展示给判官的档位，没有时为 `null`。
 
 调用回退到别的模型时，每次尝试的推理都会保留，按顺序拼接。判官只流出推理、没有内容时，本轮回退到规则引擎；该行状态为 `empty`，payload 为 `{"reasoning": "…"}`。推理是调判官 `filter_prompt` 时的回放语料。
+
+## 场景主管与场景秘书
+
+迁移 `0092` 新建 `engine.chat_scene_events`，[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)（`pde_scene`）或[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)（`scene_extraction`）的每次调用一行。它是尽力而为的遥测，写法与图片链路的两张表相同：受 `AUDIT_WRITE_TIMEOUT` 约束，写失败或卡住只打一条 `warn!` 然后丢掉这一行，绝不影响这一轮。场景秘书的行同时也是「她在哪」的唯一记录：engine 会把它们读回来当作记录（见下）。两个任务都关闭时，这张表一直是空的。
+
+| 列 | 类型 | 含义 |
+|---|---|---|
+| `id` | `UUID` | |
+| `instance_id` | `UUID` | 角色实例。没有外键：这一行就靠它归属。 |
+| `session_id` | `UUID?` | 聊天 session；`ON DELETE SET NULL`。 |
+| `message_id` | `UUID?` | 这一轮回应的那条用户消息，两种 role 都是；`ON DELETE SET NULL`。 |
+| `role` | `TEXT` | `director` \| `secretary`。 |
+| `status` | `TEXT` | `ok`；整条链（或场景主管的时限）没给出答案时为 `exhausted`。 |
+| `scene` | `TEXT?` | director 行是这一轮用上的场景；secretary 行是这一轮之后她所在的地方。没有答案时为 NULL。 |
+| `payload` | `JSONB?` | 请求里发出去的各段，各放在自己的键下，提示词里显示 `（无）` 或没有这一段时记为 `""`。director 行：`{role, last_scene, current_state, just_now, time, action, transcript, latest}`，场景主管给出了答案时再加 `now`、`after`（答案里没有时为 `""`）和 `used`（`"now"` 或 `"after"`）。secretary 行：`{role, last_scene, scene, current_state, time, user, reply}`。 |
+| `generation_id` | `TEXT?` | 给出答案的那次尝试的，或最后一次有回应的尝试的；引用 `engine.llm_generations`，`ON DELETE SET NULL`。没有一次尝试有回应时为 NULL。 |
+| `llm_attempts` | `JSONB?` | 这次调用里 provider 应答了但报了失败的尝试，`task = "pde_scene"` 或 `"scene_extraction"`。一个都没有时为 NULL——见[失败的尝试](#失败的尝试llm_attempts--gateway_errors)。 |
+| `gateway_errors` | `JSONB?` | 通往 provider 的路径断掉的地方，超时也算。一个都没有时为 NULL。 |
+| `created_at` | `TIMESTAMPTZ` | |
+
+索引：`(instance_id, created_at DESC)`；同一个键上的部分索引 `idx_chat_scene_events_notes`，只覆盖算作记录的那些行；`session_id`、`message_id`、`generation_id` 各一个。开了行级安全、没有任何 policy，所以在 Supabase 上只有 owner 和 `service_role` 能碰到它。
+
+- **director 行**：一轮汇合了的每次调用写一行，即走到了回复或图片的 1:1 聊天回合。它的 `payload` 加上 `filter_prompt` 就是整个请求，可以拿另一份提示词重放。一轮没有回复也没有图片就结束时（ghost、产品问答、出错），调用被取消，不写行，所以 `engine.llm_generations` 里一行 `pde_scene` 旁边可以没有场景行。场景主管失败的尝试也会进这一轮的 `final` 帧，排在判官的之后。
+- **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。没有答案的行让之前的记录仍是最新的。它失败的尝试只留在这一行上。
+- **这一轮的图**：场景主管定了场景的那一轮，它的图在 `chat_images_events` 里的那一行以 `inputs.place` 记下场景。
+
+**读回来当作记录。** engine 只读回一样东西：一个角色实例最新的、`role = 'secretary'`、`status = 'ok'`、`scene` 非空的行，不限 session（已归档的也算），创建时间严格早于这一轮的时刻——即这一轮回应的那条用户消息的 `sent_at`，她自己发出的消息则取当下。没有下界。它供两个任务的 `[上次所在]`，开着场景主管时，记录不超过 45 分钟的话，还供 reply prompt 里的 `刚才所在` 那一行。这次读取走那个部分索引，`WHERE` 里重复了它的谓词。director 行、`exhausted` 行和被抹除清空的行都不算记录。
+
+**删除与抹除。** 删掉一个 session 或一条消息只会把指针置空，行留着。抹除路由清空该用户各角色实例下每一行的 `scene` 和 `payload`，保留行和失败列（[Insights → 抹除](insights.zh.md#抹除)）。这张表没有配套的清理策略。
 
 ## 群聊导演
 

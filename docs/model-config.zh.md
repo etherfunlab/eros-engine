@@ -664,6 +664,8 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | `chat_output_filter` | `pipeline::stream`，通过 `resolve_output_filter()`（交付前对 chat 回复进行可选的二次改写） | live |
 | `pde_decision` | `pipeline::stream`（通过 `run_pde_decision` 实现的 opt-in LLM 判断器，由 `run_stream` 调用；缺少 `filter_prompt` 或 LLM 调用失败时使用规则引擎） | live（opt-in） |
 | `pde_wardrobe` | `pipeline::wardrobe::dress`，由 `pipeline::stream::build_delegated_image_prompt_for` 经 `resolve_wardrobe()` 调用（服装管家：聊天流水线里还没有别的来源给她定穿着的图，她穿什么——1:1 回合的图、群聊回合的图、事件消息的图；任务块缺失或 `filter_prompt` 为空白时关闭，没配 `[tasks.chat_image_prompt_compose]` 时不起作用并在启动时打一条 WARN。见[下文](#taskspde_wardrobe--服装管家opt-in)） | live（opt-in） |
+| `pde_scene` | `pipeline::scene::direct`，由 `pipeline::stream::run_stream_with` 经 `resolve_scene_director()` 发起（场景主管：约会之外的 1:1 聊天回合里她在哪，与判官同时调用；答案进这一轮的 reply prompt、composer 和服装管家；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskspde_scene--场景主管opt-in)） | live（opt-in） |
+| `scene_extraction` | `pipeline::scene::note`，由 `pipeline::post_process::run_with` 经 `resolve_scene_secretary()` 调用（场景秘书：约会之外的 1:1 聊天回合结束后，记下她此刻在哪，供下一轮的场景主管读；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#tasksscene_extraction--场景秘书opt-in)） | live（opt-in） |
 | `chat_image_prompt_compose` | `pipeline::stream`，以及生活事件的图走 `pipeline::proactive`（出图 prompt 合成器；**图片轮次必需** —— PDE judge 不再写种子，未配置该任务时引擎报 可发图=否 并把图片动作降级为纯文本。它从当轮上下文生成 prompt，返回 JSON `{prompt, caption}`；`caption` 落到 `metadata.image.caption`，是聊天历史与 judge transcript 实际读取的字段） | live（图片必需） |
 | `chat_image_edit_compose` | `routes::image_edit`，通过 `resolve_image_edit_compose()`（`POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` 的图片-EDIT 合成器；根据一条指令改写角色已发过的图。**即便对该端点本身也是可选的**——块缺失时端点走 `[tasks.chat_image_prompt_compose]` 的模型链与参数，配上引擎内置的编辑 prompt；两块都缺失时端点回 501） | live（可选） |
 | `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
@@ -692,9 +694,9 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 - `crates/eros-engine-server/src/pipeline/group.rs` → `group_director`，通过 `resolve_group_director()`（群聊导演，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`，每位发言者各一次
 - `crates/eros-engine-server/src/pipeline/handlers.rs` → `chat_companion`
-- `crates/eros-engine-server/src/pipeline/post_process.rs` → `insight_extraction`、`affinity_evaluation`、`affinity_summary`、`character_insight_extraction`、`character_insight_structuring`、`user_insight_extraction`、`user_insight_structuring`
+- `crates/eros-engine-server/src/pipeline/post_process.rs` → `insight_extraction`、`affinity_evaluation`、`affinity_summary`、`character_insight_extraction`、`character_insight_structuring`、`user_insight_extraction`、`user_insight_structuring`；`scene_extraction`，通过 `resolve_scene_secretary()`（场景秘书，opt-in，只在 1:1 聊天回合）
 - `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` → `profile_rebuild`，通过 `resolve_profile_rebuild()`（按计划的画像重建）
-- `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision`，通过 `run_stream` 内的 `run_pde_decision`（仅当设置了 `filter_prompt`）；`chat_image_prompt_compose`，通过 `resolve_image_prompt_compose()`（出图 prompt 合成器，图片轮次必需，仅在图片轮次按需解析）；`pde_wardrobe`，通过 `build_delegated_image_prompt_for` 里的 `resolve_wardrobe()`（服装管家，opt-in，只为还没有别的来源定穿着的图解析）；`chat_vision`，通过 `resolve_vision()`（视觉预处理阶段，opt-in）；`chat_product_qa`，通过 `resolve_product_qa()`（产品问答执行器，opt-in）；`chat_input_filter`，通过 `resolve_input_filter()`（输入改写，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`
+- `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision`，通过 `run_stream` 内的 `run_pde_decision`（仅当设置了 `filter_prompt`）；`pde_scene`，通过 `resolve_scene_director()`（场景主管，opt-in，约会之外的每个 1:1 聊天回合都解析）；`chat_image_prompt_compose`，通过 `resolve_image_prompt_compose()`（出图 prompt 合成器，图片轮次必需，仅在图片轮次按需解析）；`pde_wardrobe`，通过 `build_delegated_image_prompt_for` 里的 `resolve_wardrobe()`（服装管家，opt-in，只为还没有别的来源定穿着的图解析）；`chat_vision`，通过 `resolve_vision()`（视觉预处理阶段，opt-in）；`chat_product_qa`，通过 `resolve_product_qa()`（产品问答执行器，opt-in）；`chat_input_filter`，通过 `resolve_input_filter()`（输入改写，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech`，通过 `resolve_speech()`
 - `crates/eros-engine-server/src/pipeline/world.rs`、`story.rs`、`world_town.rs` → `world_director`、`world_stories_director`、`world_comment`、`world_reply`（world 各 sweeper，opt-in）
@@ -897,6 +899,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | `[上次穿着]` | 窗口内她上一张图的穿着和距今的分钟数，写作 `{穿着}（{n} 分钟前）`；那张图穿着一格为空时为 `（无）` |
 | `[对方想让她换上]` | 只在被接受的 `ask_wear` 的图上出现：款式的措辞，自定义的名字带引号「{name}」；`favorite` 是 `她最喜欢的那身衣服`；不带款式是 `她自己挑的一身`；`topless` 是 `上空：上身什么都不穿，下半身保持 [上次穿着] 的样子`。其余的图都没有这一段 |
 | `[此刻状态]` | composer 自己的那一段，原样照发；composer 没有这一段时这里也没有 |
+| `[此刻所在]` | composer 自己的那一段，原样照发：[场景主管](#taskspde_scene--场景主管opt-in)给这一轮定的她所在的地方；composer 没有这一段时这里也没有 |
 | `[此刻时间]` | 她当地的日期、星期和时间，用 `[now]` 给她用的那个时钟：`2026-11-28（周六）21:05，傍晚` |
 | `[最近场景]` | composer 自己的那一段，原样照发 |
 | `[对方最新消息]` | composer 自己的那一段，原样照发 |
@@ -915,9 +918,83 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 示例配置块以注释形式放在 `examples/model_config.d/decision.toml` 和 `examples/model_config.toml` 里，排在 `pde_decision` 和 `chat_product_qa` 之后。调用点：`crates/eros-engine-server/src/pipeline/wardrobe.rs::dress`，由 `pipeline/stream.rs` 里的 `build_delegated_image_prompt_for` 调用。
 
+### `[tasks.pde_scene]` — 场景主管（opt-in）
+
+场景主管是判官旁边的一个任务，它只回答一件事：这一轮角色人在哪。被调用的那一轮，它的答案进 reply prompt、画图 composer 和服装管家，让她说的话和她的图对地点说法一致。[场景秘书](#tasksscene_extraction--场景秘书opt-in)在每一轮之后记下她最后在哪，场景主管读它最新的一条记录。不配场景主管时，engine 自己不持有她的地点：各个读者各自从进行中的事件和对话里去猜。
+
+- **开启条件**：块存在、`filter_prompt` 是非空白的纯字符串。没有内置提示词：`filter_prompt` 缺省或空白时场景主管关闭，不打警告。它不依赖任何别的任务，判官、composer 和场景秘书都不需要；没有场景秘书时它读不到上次所在，只凭对话判断。
+- **字段**与服装管家相同：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数、`filter_prompt`。不支持 tier，也不读 `timeout_secs`。
+- **调用。** system 消息是 `filter_prompt`，user 消息是下面的载荷。沿 `[model] + fallback` 每个模型试一次；模型报错，或答案解析不出来，都转到下一个模型。从调用开始算，一个 15 秒的时限管住读上次所在和整条链；到时限这条链就结束。
+- **答案**是一个带两个字符串字段的 JSON 对象，前后夹着散文也能宽松地读出来：`now`，这一轮开始时她在哪、在做什么；`after`，用户的动作被接受后她在哪，只在接受会让她换地方时才写。两者的清洗方式都与判官的 `inner_state` 相同。`now` 为空的答案不算答案，转到下一个模型；`after` 为空或缺省就是没有。
+- **这一轮的场景**：这一轮动作生效的回应是 `accept` 且 `after` 不为空时取 `after`，否则取 `now`。判官之前由规则定下的拒绝已经写在载荷里（见下面的 `[用户动作]`），所以那时 `after` 通常为空。
+- **Fail-open。** 整条链没给出答案，或到了时限，这一轮就没有场景：回复改带场景秘书的记录（前提是它还在窗口内，见下），composer 和服装管家拿不到 `[此刻所在]`。这一轮从不被挡下。
+
+**什么时候调用。** 回应一条用户消息的 1:1 聊天回合，约会会话之外，流式和异步两条发送路由都一样。群聊回合、语音回合、她主动发的消息、改图端点和独立的 compose 端点都不调用。这一轮动作中由规则决定的结果（嗜好掷骰、各条规则排除、喜好掷骰）一确定它就开始，与判官同时跑；这一轮的计划定下之后、构建 reply prompt 或开始画图之前汇合。关闭判官时它在同一个点开始，回复等它，最多等到它的时限。没有回复也没有图就结束的回合（ghost、产品问答的回答、出错）丢掉这次调用，调用随之取消，也不为它写行。
+
+**它读什么。** user 消息按下面的顺序排列各段，每段的写法与 composer 载荷相同（`[标签]`、换行、正文、空一行）：
+
+| 段 | 正文 |
+|---|---|
+| `[角色]` | 她的名字、性别和年龄，写法与判官 `[角色人格]` 的首行相同，后面接她的世界：`{名字}，{性别}，{年龄}岁；世界：现代`（或 `世界：奇幻`）。卡片缺的部分略去；只有 `art_metadata.setting` 为 `modern` 或 `fantasy` 时才写世界 |
+| `[上次所在]` | 场景秘书最新的一条记录（见下）和它距今多久：不到一小时按整分钟写 `{场景}（{n} 分钟前）`，48 小时以内按整小时四舍五入写 `（{n} 小时前）`，再往后按整天四舍五入写 `（{n} 天前）`；没有记录时为 `（无）`。这里不设截止：旧的记录就读作旧的 |
+| `[此刻状态]` | 这一轮开始时进行中的事件，写法与 composer 的 `[此刻状态]` 相同；没有时不出现这一段 |
+| `[刚才]` | reply prompt 里 `刚才` 那一行的内容；回复没有这一行时不出现这一段 |
+| `[此刻时间]` | 她当地的日期、星期和时间，与服装管家的 `[此刻时间]` 相同 |
+| `[用户动作]` | 判官 `[用户动作]` 那一行的内容，带上规则已经定下的结果（`，这次你会答应`；拒绝时是 `，这次你不会答应`，`strip` 是 `，这次你不会让对方这样做`，give 是 `，这次你不会收下`）；没有动作的回合不出现这一段 |
+| `[最近对话]` | 最近的对话，也就是判官和 composer 的 `[最近场景]` 读的那份对话记录；为空时为 `（无）` |
+| `[用户最新消息]` | 用户的消息；为空时为 `（无）` |
+
+**这一轮的场景去哪里。** 只进被调用的那一轮：
+
+- **reply prompt**：`[now]` 下的 `- 此刻所在：{场景}`，排在各条事件行的最前面、`正在经历` 之前，任何语气都有。事件行照旧保留；场景主管看过这些事件，它写的这一行本应与之一致。只发图的回合没有 reply prompt。
+- **[画图 composer](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)**：`[此刻所在]` 这一段。
+- **服装管家**：同一段（见[上文](#taskspde_wardrobe--服装管家opt-in)）。
+
+除此之外只进场景秘书的 `[本轮场景]` 和场景主管自己的那一行：判官、输入和输出 filter、好感度评估、各条 insight 链都不进。场景秘书的记录也一样。
+
+**带入的那一行。** 开启场景主管时，没有场景主管给出场景的 reply prompt 改带场景秘书最新的那条记录，写作 `- 刚才所在：{场景}`，位置相同，前提是在这一轮的时刻这条记录不超过 45 分钟（正好 45 分钟也算）。它说的是她刚才在哪，不是她此刻在哪；回复自己把它和之后发生的事接上。适用于她主动发的每一条消息（开场白、事件消息、生活选择、冷战消息、`check_in`），以及场景主管没给出答案的 1:1 聊天回合。群聊发言人的回复、约会回合、随改好的图一起发的那句文字回复两行都不带，这条记录也不进 composer 和服装管家。窗口就是服装管家的 45 分钟，不可配置。事件抽取不读这条记录：记录说她在公司时抽到的事件，讲这件事时旁边带着 `刚才所在`，下一轮的场景主管再把场景定下来。
+
+**那条记录。** 两个任务的 `[上次所在]` 和带入的那一行共用同一个查询，都按这一轮的时刻查：从 `engine.chat_scene_events` 取这个角色实例最新的一行，由场景秘书写入、`status = 'ok'`、`scene` 不为空，不分会话（已归档的也算），创建时间严格早于这一轮的时刻。这一轮的时刻是这一轮所回应的那条用户消息的 `sent_at`；她主动发的消息取当前时间。场景主管的行、没有答案的行、被抹除清空的行都不算记录。上一轮的场景秘书还没写完、下一轮就开始时，那一轮读的是再前一条记录。读取失败时记一条警告，按没有记录处理。
+
+**`[character_state]`。** 开启场景主管时，`[character_state]` 不再带从 `character_insights` 读来、说她在哪的两行：`现在的状况`（`current_situation`）和 `人在哪`（`location`）。所有 reply prompt 都是这样——任何语气下的 1:1 回合、群聊发言人、约会回合、她主动发的每一条消息、随改好的图一起发的那句文字回复——不调用场景主管的回合也一样：这是部署的开关，不是每一轮的。`在做的工作` 和 `提过的人` 照旧。角色 insight 链照样写这两列，insight 路由照样返回它们，[历史窗口](deploying.zh.md#運維注意事項)照样把它们算进这一行的填充程度。关闭场景主管时，四行都照常出现；设置了 `CHAT_NOISE_CANCELLATION_DISABLED` 时则不论开没开，四行都不出现。
+
+**费用与延迟。** 约会之外的每个 1:1 聊天回合一次调用，某次尝试失败、链转到下一个模型时每个模型再多一次，没有回复就结束、调用被取消的回合也算在内。开启判官时，只有它比判官慢才会增加延迟。
+
+**审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `pde_scene`；某次尝试已经回答、之后调用被丢掉时，留下这一行，没有场景行。回合汇合的每次调用都在 `engine.chat_scene_events` 里记一行，`role = 'director'`：请求的各段、`now`、`after`、用了其中哪一个，以及这次调用失败的尝试（见 [LLM audit](llm-audit.zh.md#场景主管与场景秘书)）。失败的尝试还会进这一轮的 `final` 帧，`task = "pde_scene"`，排在判官的之后。图在 `chat_images_events` 里的那一行以 `inputs.place` 记下 composer 的 `[此刻所在]`。场景主管不写原始提示词日志；reply prompt 里的那一行随 reply prompt 一起记录。这个任务名在 engine 已知的任务名之列。
+
+示例配置块以注释形式放在 `examples/model_config.d/decision.toml` 和 `examples/model_config.toml` 里，排在 `pde_wardrobe` 之后。调用点：`crates/eros-engine-server/src/pipeline/scene.rs::direct`，由 `pipeline/stream.rs` 里的 `run_stream_with` 发起。
+
+### `[tasks.scene_extraction]` — 场景秘书（opt-in）
+
+场景秘书是好感度评估旁边的一个任务，在回复之后运行：它记下这一轮结束时角色人在哪。它的行是她在哪的唯一记录。[场景主管](#taskspde_scene--场景主管opt-in)把最新的一条读作 `[上次所在]`，没有场景主管给出场景的 reply prompt 把它带作 `刚才所在`。
+
+- **开启条件**：块存在、`filter_prompt` 是非空白的纯字符串；没有内置提示词。它不依赖场景主管：单独开启时它照样写行，只有它自己的下一次调用把它们读作 `[上次所在]`，没有 reply prompt 读它们，所以部署可以先开它，看看它写了什么。
+- **字段**与场景主管相同：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数、`filter_prompt`。不支持 tier，也不读 `timeout_secs`。
+- **什么时候调用。** 在聊天回合的 post-process 里，与好感度评估和各条 insight 链并列，在约会会话之外、产出了回复或图的 1:1 聊天回合之后运行。群聊回合、她主动发的消息、改图端点的回合之后都不运行。和 post-process 的其余部分一样，会话已归档或用户已被抹除时它不开始；它的行也只在会话仍然有效时才写入：链跑着的时候会话被归档、或用户被抹除，就不留记录。
+- **调用。** system 消息是 `filter_prompt`，user 消息是下面的载荷。沿 `[model] + fallback` 每个模型试一次，每次限 30 秒，与好感度评估的时限相同；模型报错、超时，或答案清洗后为空，都转到下一个模型。
+- **答案**是纯文本：一句话说她在哪、在做什么，不是 JSON，清洗方式与判官的 `inner_state` 相同。整条链没给出答案时照样写一行，只是没有场景，之前那条记录仍是最新的。
+
+**它读什么。** 写法与场景主管的相同：
+
+| 段 | 正文 |
+|---|---|
+| `[角色]` | 与场景主管的相同 |
+| `[上次所在]` | 与场景主管的相同，在同一个时刻读取：这一轮开始时她在哪 |
+| `[本轮场景]` | 场景主管给这一轮定的场景；场景主管关闭或没给出时为 `（无）` |
+| `[此刻状态]` | 这一轮之后进行中的事件，这一轮写入的那个也算；没有时不出现这一段 |
+| `[此刻时间]` | 她当地的日期、星期和时间，与场景主管的相同 |
+| `[用户消息]` | 用户的消息带上动作标记，与好感度评估读的相同 |
+| `[她的回复]` | 她的回复，多条消息用换行连接；只发图的回合是这张图的 caption |
+
+**费用。** 每个这样的回合一次调用，某次尝试失败时每个模型再多一次，不在回复路径上。
+
+**审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `scene_extraction`。每次调用在 `engine.chat_scene_events` 里记一行，`role = 'secretary'`，在链结束、会话仍然有效时写入（见 [LLM audit](llm-audit.zh.md#场景主管与场景秘书)）；它失败的尝试只记在这一行上，不进任何帧，因为这一轮已经结束。这个任务名在 engine 已知的任务名之列。
+
+示例配置块以注释形式放在 `examples/model_config.d/affinity.toml` 和 `examples/model_config.toml` 里，排在 `affinity_evaluation` 之后。调用点：`crates/eros-engine-server/src/pipeline/scene.rs::note`，由 `pipeline::post_process::run_with` 调用。
+
 ### `[tasks.chat_image_prompt_compose]` — 出图 prompt 合成器（图片轮次必需）
 
-PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_state`，以及（图片动作时）参考图/宽高比这类输入。真正产出图片 prompt 完全是这个任务的工作：图片动作一旦决定，引擎会在**决定之后、生成之前**跑一次合成器，把人格外观、此刻穿着、身体状态、有事件进行时她此刻在做什么、她和对方一起做时对方的性别、最近场景、对方最新消息、所选 style、目标宽高比交给它。合成器**从这份上下文生成** prompt——它不再扩写种子，因为种子已经不存在了。
+PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_state`，以及（图片动作时）参考图/宽高比这类输入。真正产出图片 prompt 完全是这个任务的工作：图片动作一旦决定，引擎会在**决定之后、生成之前**跑一次合成器，把人格外观、此刻穿着、身体状态、有事件进行时她此刻在做什么、场景主管定下的她此刻所在、她和对方一起做时对方的性别、最近场景、对方最新消息、所选 style、目标宽高比交给它。合成器**从这份上下文生成** prompt——它不再扩写种子，因为种子已经不存在了。
 
 **这个任务现在是图片轮次的必需项。** 不配置 `[tasks.chat_image_prompt_compose]`，引擎就没有任何办法产出图片 prompt：它会向判断器报告 `本轮可发图=否`（图片能力为假），并把任何 `reply_image` / `reply_text_image` 提案降级为 `reply_text`。要让图片轮次可用，必须配置这个块。
 
@@ -947,9 +1024,11 @@ PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_s
 
 `[此刻状态]` 是有事件进行时她此刻在做什么：依次是背景、她的经期或月经推迟、进行中的插曲的标签（每种事件一个固定的中文名），用 `；` 连接，如 `短途旅游；在坐火车`；`custom_together` 读作 和对方一起：「{用户的话}」。它排在 `[身体状态]` 之后、`[最近场景]` 之前，出现在聊天流水线画的每一张图里：聊天回合的图（判官选的、强制的，或被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、一起做的动作所出的图）、事件消息自己的图，以及群聊回合的图（写发言人自己的状态）。正在开始的事件即使还没落库也算进行中，所以事件消息的图，以及被接受的一起做的动作的图，画的就是它们开始的那个事件。约会中被接受的一起做的动作不开始事件，它的种类只作为那一张图里她的状态。没有进行中的事件时载荷里没有这一段。独立的 compose 端点和改图端点不发这一段。在这些种类之外引擎不改写 `[此刻穿着]`：内置提示词点出这一段，要求图里必须画出它，并说明状态与她的穿着冲突时以状态为准。自定义的 `filter_prompt` 应补一句相应的话；不补的话，模型仍会读到这一段，却没人告诉它怎么用。审计行的 `inputs` 以 `current_state` 记录它（[LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。穿着要看这一对时，按请求自己的 scope 读（这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`；没带就按性向不相容读），审计行的 `inputs.clothing` 记下发出去的穿着（[规则](life-events-needs.zh.md#她在水里穿什么)）。
 
-`[对方]` 是用户的性别，`男性` 或 `女性`，紧跟在 `[此刻状态]` 之后。聊天请求带了 `user_gender`（`"male"` 或 `"female"`，见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)），且 `[此刻状态]` 写到的种类里有一种是她和用户一起做的：`traveling_together`、`on_a_date`，或任何 `…_together` 种类（这一轮被接受的一起做的动作写入的那种也算），才有这一段；否则载荷里没有它。它说的是用户是什么性别，不是说用户在画面里：用户出不出现，仍由合成器读 `[此刻状态]`、场景和最新消息来定，所以一起旅行时她拍的自拍，照样可以只有她一个人。两条聊天发送路由之外画的图（事件消息的图、群聊回合的图）不带这一段，独立的 compose 端点和改图端点也不带。内置提示词点出这一段：有这一段、而对方出现在画面里时，按这个性别画对方。自定义的 `filter_prompt` 应补一句这样的话；不补的话，模型仍会看到这一段。审计行的 `inputs` 以 `partner_gender` 记录它，没有这一段时为空字符串。
+`[此刻所在]` 是[场景主管](#taskspde_scene--场景主管opt-in)给这一轮定的她所在的地方，紧跟在 `[此刻状态]` 之后，没有 `[此刻状态]` 时紧跟在 `[身体状态]` 之后。只有场景主管给出了答案的 1:1 聊天回合的图才带这一段；群聊回合和事件消息的图、独立的 compose 端点和改图端点都不带，关闭场景主管时载荷与原来一样。内置提示词没有点出这一段；自定义的 `filter_prompt` 可以补一句「图里的场景设在这里」，不补的话，模型仍会读到这一段。审计行的 `inputs` 以 `place` 记录它，没有这一段时为空字符串。
 
-`[亲密]` 出现在前景是 `having_sex_together` 的 1:1 聊天的图里（包括被接受这一轮自己的图），紧跟在 `[对方]` 之后，没有 `[对方]` 时紧跟在 `[此刻状态]` 之后（见[激情组](life-events-needs.zh.md#激情组)）。它有两行：`主动的一方：角色` 或 `主动的一方：对方`，即谁主动，取自动作的 `active`，没写时看这一轮的 `user_gender` 和角色的性别；`对方穿着：…`，即动作的 `remain_clothing` 里用户那一方（`什么都没穿`、`半裸`、自定义的文字，`true` 时是 `穿着衣服`），她那一方写在 `[此刻穿着]`。同一事件里之后的图，从事件指向的那条用户消息里读动作；她自己的请求写下的事件，或消息已经没了的事件，按默认值读（两人全裸，主动的一方按默认规则）。写明了做什么时，`[此刻状态]` 也读作 `和对方上床：「{name}」`。群聊的图、事件消息的图、独立的 compose 端点和改图端点都不带这一段。内置提示词点出这一段：角色穿 `[此刻穿着]` 写的，对方穿 `[亲密]` 写的，盖过 `[此刻状态]` 字面上的意思，构图跟着谁主动走。自定义的 `filter_prompt` 若写了「状态与穿着冲突时以状态为准」，应补一句这样的话；不补的话，模型仍会看到这一段。审计行的 `inputs` 以 `intimacy` 记录它，即发出去的这一段，没有时为空字符串。
+`[对方]` 是用户的性别，`男性` 或 `女性`，紧跟在 `[此刻状态]` 之后，有 `[此刻所在]` 时紧跟在它之后。聊天请求带了 `user_gender`（`"male"` 或 `"female"`，见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)），且 `[此刻状态]` 写到的种类里有一种是她和用户一起做的：`traveling_together`、`on_a_date`，或任何 `…_together` 种类（这一轮被接受的一起做的动作写入的那种也算），才有这一段；否则载荷里没有它。它说的是用户是什么性别，不是说用户在画面里：用户出不出现，仍由合成器读 `[此刻状态]`、场景和最新消息来定，所以一起旅行时她拍的自拍，照样可以只有她一个人。两条聊天发送路由之外画的图（事件消息的图、群聊回合的图）不带这一段，独立的 compose 端点和改图端点也不带。内置提示词点出这一段：有这一段、而对方出现在画面里时，按这个性别画对方。自定义的 `filter_prompt` 应补一句这样的话；不补的话，模型仍会看到这一段。审计行的 `inputs` 以 `partner_gender` 记录它，没有这一段时为空字符串。
+
+`[亲密]` 出现在前景是 `having_sex_together` 的 1:1 聊天的图里（包括被接受这一轮自己的图），紧跟在 `[对方]` 之后，没有 `[对方]` 时紧跟在 `[此刻所在]` 之后，两段都没有时紧跟在 `[此刻状态]` 之后（见[激情组](life-events-needs.zh.md#激情组)）。它有两行：`主动的一方：角色` 或 `主动的一方：对方`，即谁主动，取自动作的 `active`，没写时看这一轮的 `user_gender` 和角色的性别；`对方穿着：…`，即动作的 `remain_clothing` 里用户那一方（`什么都没穿`、`半裸`、自定义的文字，`true` 时是 `穿着衣服`），她那一方写在 `[此刻穿着]`。同一事件里之后的图，从事件指向的那条用户消息里读动作；她自己的请求写下的事件，或消息已经没了的事件，按默认值读（两人全裸，主动的一方按默认规则）。写明了做什么时，`[此刻状态]` 也读作 `和对方上床：「{name}」`。群聊的图、事件消息的图、独立的 compose 端点和改图端点都不带这一段。内置提示词点出这一段：角色穿 `[此刻穿着]` 写的，对方穿 `[亲密]` 写的，盖过 `[此刻状态]` 字面上的意思，构图跟着谁主动走。自定义的 `filter_prompt` 若写了「状态与穿着冲突时以状态为准」，应补一句这样的话；不补的话，模型仍会看到这一段。审计行的 `inputs` 以 `intimacy` 记录它，即发出去的这一段，没有时为空字符串。
 
 ```toml
 [tasks.chat_image_prompt_compose]
@@ -1361,7 +1440,7 @@ model = { "x-ai/grok-4.20" = 0.8, "z-ai/glm-4.7-flash" = 0.2 }  # weighted rando
 
 去重之后，链会被截断到 `retry_depth` 条——每次调用先试 primary，再最多试 `retry_depth` 个 fallback，截断点之后的条目永远不会被尝试。`retry_depth` 可在任务级设置，在两个 tier 感知任务上还可按 tier 覆盖（tier > 任务默认块）。
 
-默认值按任务不同。通用 `resolve()` 用 `2`（primary + 2 个 fallback——所以 `chat_companion` 每轮流式聊天 burst 最多试 3 个模型）；单一用途任务（`chat_output_filter`、`chat_input_filter`、`chat_vision`、`pde_decision`、`pde_wardrobe`、`group_director`、`chat_product_qa`、`chat_image_prompt_compose`、`chat_image_edit_compose`）用 `1`（primary + 第一个 fallback）。
+默认值按任务不同。通用 `resolve()` 用 `2`（primary + 2 个 fallback——所以 `chat_companion` 每轮流式聊天 burst 最多试 3 个模型）；单一用途任务（`chat_output_filter`、`chat_input_filter`、`chat_vision`、`pde_decision`、`pde_wardrobe`、`pde_scene`、`scene_extraction`、`group_director`、`chat_product_qa`、`chat_image_prompt_compose`、`chat_image_edit_compose`）用 `1`（primary + 第一个 fallback）。
 
 ## 稳定性承诺
 

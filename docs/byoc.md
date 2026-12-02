@@ -209,7 +209,7 @@ not `chat_messages`, `chat_turn_queue` (`params` and `last_error` included),
 `persona_instances` or `persona_instance_items`. The engine also reads back
 the image audit rows, for fields that are not the card's (below), with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-on or off. The card exists only in the
+on or off, and the scene rows' notes, which are not the card's either. The card exists only in the
 memory of the request that carries it, including the work that runs after the
 reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
@@ -217,8 +217,8 @@ nothing else of the character.
 - What the conversation produces is stored as on any turn, even where it quotes
   the card: reply text, memories, insights, PDE verdicts, affinity.
 - Audit tables and logs record a BYOC request as they record any other. Apart
-  from the image audit fields below, they are backups the engine never reads
-  back to drive generation.
+  from the image audit fields and the scene notes below, they are backups the
+  engine never reads back to drive generation.
   - The prompt log (`PROMPT_LOG_DIR`, off unless set) writes a BYOC turn's full
     entry, the card included.
   - `engine.chat_images_events` keeps the final image prompt in
@@ -228,6 +228,10 @@ nothing else of the character.
     was called for a picture, the row also keeps the card's `clothing` brief
     and the wardrobe list, as `inputs.wardrobe.brief` and
     `inputs.wardrobe.items`.
+  - `engine.chat_scene_events` keeps, in each row's `payload.role`, the card's
+    name, gender, age and world setting, as the
+    [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
+    and the scene secretary were shown them.
 - The engine reads back from `engine.chat_images_events` a picture's clothing
   slot, its source, the outfit style an `ask_wear` named and its time, for the
   wardrobe steward's last picture, the outfit later replies carry, the
@@ -238,6 +242,10 @@ nothing else of the character.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt
   back to its caller verbatim. A feature that wants a character's `appearance`
   to drive generation takes it from the request's card, never from this table.
+- The engine reads back from `engine.chat_scene_events` the scene secretary's
+  `scene` and its time, for both scene tasks' `[上次所在]` and the reply
+  prompt's `刚才所在` line. The scene is model output; the row's `payload` is
+  never read back.
 
 ## Security
 
@@ -249,7 +257,7 @@ nothing else of the character.
 - The key is stored as is. A reader of the database finds keys, and of the
   cards only what the image audit keeps: the `appearance`, and, for a picture
   the wardrobe steward was called for, the `clothing` brief and the wardrobe
-  list.
+  list; and what the scene rows keep: the name, gender, age and world setting.
 - A BYOC turn sends the whole reply prompt, the card included, to the model
   provider, as it does for any persona.
 - Where cards come from, who may bring one and what content is acceptable are

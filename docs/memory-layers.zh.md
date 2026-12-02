@@ -99,7 +99,7 @@ pub async fn embed_document(&self, text: &str) -> Result<Vec<f32>, LlmError>; //
 
 **群聊轮次**走同一个写入方，用户消息只 embed 一次。画像层写一行；关系层为每一位入座成员各写一行，不论它有没有开口，因为每位成员都在场。角色实例未激活的成员这一轮不入座。群聊来源的行 `session_id` 是群，内容带 `（群聊）用户：` 前缀，之后的 1:1 召回因此知道这句话是在哪里说的。详见 [group-chat.zh.md](group-chat.zh.md#进入-11-的内容)。
 
-**不 embed 的东西。** `engine.chat_messages` 以纯文本保存完整的对话记录，从不 embed；它是「说过什么」的真相来源。insight 各条流水线只写自己的表，不往这里写：`insight_extraction` 维护事实账本（`human_facts`），按计划的重建从账本派生出 `human_insights`（[insights.zh.md](insights.zh.md)）；实验性的按关系链 UPSERT `character_insights` 和 `user_insights`（见 [api-reference.zh.md](api-reference.zh.md#get-v2compinstanceinstance_idinsightcharacter)）。其中只有 `human_insights`（基础画像 bullets）和 `character_insights` 的四个字段（`[character_state]` 块，见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）会进入 prompt。
+**不 embed 的东西。** `engine.chat_messages` 以纯文本保存完整的对话记录，从不 embed；它是「说过什么」的真相来源。insight 各条流水线只写自己的表，不往这里写：`insight_extraction` 维护事实账本（`human_facts`），按计划的重建从账本派生出 `human_insights`（[insights.zh.md](insights.zh.md)）；实验性的按关系链 UPSERT `character_insights` 和 `user_insights`（见 [api-reference.zh.md](api-reference.zh.md#get-v2compinstanceinstance_idinsightcharacter)）。其中只有 `human_insights`（基础画像 bullets）和 `character_insights` 的四个字段（`[character_state]` 块，见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）会进入 prompt；开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时，四个里有两个（`location`、`current_situation`）不进。
 
 ## 关系记忆
 

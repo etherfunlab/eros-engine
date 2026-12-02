@@ -154,7 +154,9 @@ the experimental per-relationship chains UPSERT `character_insights` and
 `user_insights` (see [api-reference.md](api-reference.md#get-v2compinstanceinstance_idinsightcharacter)).
 Of these, only `human_insights` (the 基础画像 bullets) and four fields of
 `character_insights` (the `[character_state]` block, see
-[deploying.md](deploying.md#operational-notes)) reach a prompt.
+[deploying.md](deploying.md#operational-notes)) reach a prompt; while the
+[scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
+is on, two of the four (`location`, `current_situation`) do not.
 
 ## Relationship memory
 

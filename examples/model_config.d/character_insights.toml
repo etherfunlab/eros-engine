@@ -1,7 +1,8 @@
 # ─── Character insights (EXPERIMENTAL, v1.3.0) ──────────────────────────────
 # Builds a profile of the AI CHARACTER from the conversation, the mirror of
 # insight_extraction's profile of the human. Four of its fields render the chat
-# prompt's [character_state] block, and how completely the row is filled sizes
+# prompt's [character_state] block (two of them, location and current_situation,
+# not while [tasks.pde_scene] is on), and how completely the row is filled sizes
 # the injected history window (docs/deploying.md -> Operational notes).
 # Downstream also reads the row at GET /comp/instance/{instance_id}/profile.
 #

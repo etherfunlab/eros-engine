@@ -646,7 +646,10 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   ```
 
   This works with or without the LLM judge. `/open` greetings and event messages carry the same
-  line. The reply prompts of voice calls, group turns and image edits read no events.
+  line. The reply prompts of voice calls, group turns and image edits read no events. While the
+  [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on, a
+  `- 此刻所在：` line (the turn's scene) or a `- 刚才所在：` line (the scene secretary's last note)
+  sits between the anniversary lines and `正在经历`; the event draw reads neither.
 - **The image composer** gets one `[此刻状态]` section, after `[身体状态]`, with the labels of the
   background, her cycle and then the incident, joined by `；`:
 
@@ -1529,7 +1532,7 @@ turn's own included:
 
 - `[此刻穿着]` is her side: 什么都没穿 for full naked, 半裸 for half naked, the text for custom,
   and 穿着衣服 for `remain_clothing: true`;
-- a `[亲密]` section follows `[对方]`, or `[此刻状态]` when there is no `[对方]`:
+- a `[亲密]` section follows `[对方]`, or `[此刻所在]` when there is no `[对方]`, or `[此刻状态]` when there is neither:
 
   ```
   [亲密]

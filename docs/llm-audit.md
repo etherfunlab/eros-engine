@@ -157,7 +157,7 @@ exclude `model LIKE '%@byok'` (see [byok.md](byok.md#what-is-recorded)).
 call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,
 `chat_input_filter`, `chat_output_filter`, `chat_vision`,
 `chat_image_prompt_compose`, `chat_image_edit_compose`, `pde_decision`,
-`pde_wardrobe`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `insight_extraction`,
+`pde_wardrobe`, `pde_scene`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `scene_extraction`, `insight_extraction`,
 `profile_rebuild`, `character_insight_extraction`,
 `character_insight_structuring`, `user_insight_extraction`,
 `user_insight_structuring`, `dreaming_scan`, `arc_rewrite`, `world_director`,
@@ -270,7 +270,9 @@ salvaged-garble fallback and for direct providers that omit it.
 `character_insights_events`, `user_insights_events` — each reference this
 table**, `ON DELETE SET NULL`, and each is indexed. Migration `0060` added
 them, together with a backfill of every pre-existing row and an index on each
-column.
+column. `chat_scene_events.generation_id`
+([below](#scene-director-and-secretary)) references it the same way, indexed,
+from the table's creation in migration `0092`.
 
 They could not ship with the write path itself: `fly.toml` runs the migration
 before traffic moves to the new machines, so a foreign key added in the same
@@ -282,7 +284,7 @@ guarantee holds, so a row pointing at a generation that was never recorded
 cannot exist.
 
 **`chat_messages.f_generation_id` is the exception: it has no foreign key,
-and will not get one.** It is a ninth `generation_id`-bearing
+and will not get one.** It is another `generation_id`-bearing
 column — the filter generation, distinct from `chat_messages.generation_id`
 above — written by a separate `mark_filtered` `UPDATE` path that would need
 its own degrade branch, and production carries exactly one non-null value in
@@ -374,7 +376,9 @@ as shown above.
   experimental user chain (§"Character and user insights" below), on
   `companion_decision_events` for each `pde_decision` judge run, on
   `chat_images_events` for every image-composer call (the wardrobe steward's
-  in that row's `inputs.wardrobe.generation_id`), and on
+  in that row's `inputs.wardrobe.generation_id`), on `chat_scene_events` for
+  each `pde_scene` and `scene_extraction` call that writes a row
+  ([below](#scene-director-and-secretary)), and on
   `chat_vision_events` for every `chat_vision` describe — see
   [Image-path event tables](#image-path-event-tables) below;
   `chat_messages.metadata.image` keeps its existing `compose_*` keys plus a
@@ -399,9 +403,10 @@ as shown above.
 
 ## Failed attempts: `llm_attempts` / `gateway_errors`
 
-Since **v1.4.0** (store migration `0050`) five tables carry the same two
-nullable `JSONB` columns, recording every LLM attempt that **failed** —
-including attempts a fallback recovered from, which leave no other trace:
+Six tables carry the same two nullable `JSONB` columns — five since
+**v1.4.0** (store migration `0050`), `chat_scene_events` since its creation in
+`0092` — recording every LLM attempt that **failed**, including attempts a
+fallback recovered from, which leave no other trace:
 
 | Table | Call sites it hosts |
 |---|---|
@@ -410,8 +415,9 @@ including attempts a fallback recovered from, which leave no other trace:
 | `engine.chat_images_events` | image-prompt composer, wardrobe steward |
 | `engine.companion_decision_events` | PDE judge, group director |
 | `engine.companion_affinity_events` | affinity eval, the activity judge |
+| `engine.chat_scene_events` | scene director, scene secretary |
 
-Identical shape on all five, so a fleet-wide error view is one `UNION ALL`.
+Identical shape on all six, so a fleet-wide error view is one `UNION ALL`.
 Additive, nullable, no backfill, no index. **`NULL` means "nothing to
 record"** — an empty array is never written, so there is exactly one way to
 say "no failure". Design:
@@ -569,9 +575,11 @@ strictly finer than one would have been: it separates `chat_companion` from
 | `chat_image_prompt_compose` / `chat_image_edit_compose` | `chat_images_events` | — |
 | `pde_decision` | `companion_decision_events` | — |
 | `pde_wardrobe` | `chat_images_events` | the row of the picture it was asked about |
+| `pde_scene` | `chat_scene_events` | the turn's `director` row |
 | `group_director` | `companion_decision_events` | — |
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | the date's `activity` row |
+| `scene_extraction` | `chat_scene_events` | the turn's `secretary` row |
 | `chat_speech` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
 
 The input filter is the one call site that had **no failure record of any
@@ -602,7 +610,9 @@ Rust types — one serializer, not two. `llm_attempts` / `gateway_errors` on the
 `final` frame are **non-fatal**: see
 [api-reference.md](api-reference.md#post-compchatsession_idmessagestream).
 Affinity-eval and `chat_vision` failures are written to their tables but never
-surface on the wire, by design.
+surface on the wire, by design, and neither do the scene secretary's, which
+runs after the turn. The scene director's reach the `final` frame of a turn
+that joined it, after the judge's.
 
 ## Character and user insights (experimental)
 
@@ -750,7 +760,7 @@ delegated image prompt, the standalone `POST
 | `instance_id` | `UUID?` | Persona instance; NULL when the caller has none in scope. |
 | `session_id` | `UUID?` | Chat session; NULL on the standalone endpoint (no session). |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`. |
-| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her. `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the director's `clothing`) or `steward`; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, and the kept style on a picture that kept her outfit into the water; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`. `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
+| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `place` is what the `[此刻所在]` section said, the turn's scene from the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in), and `""` when it was absent, as it always is with the director off, on the standalone endpoint, a group turn and an event message. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her. `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the group director's `clothing`) or `steward`; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, and the kept style on a picture that kept her outfit into the water; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`. `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `place`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
 | `subject` | `TEXT?` | The composer's own `prompt` field. NULL unless `status = "ok"`. |
 | `caption` | `TEXT?` | NULL when the composer produced none, including the non-JSON fallback reply, where the whole reply becomes `subject` instead. |
 | `composed_prompt` | `TEXT?` | The assembled wire string — style preset + persona appearance + subject, i.e. exactly what the downstream consumer is handed. Stored on **every** row that produced one, including `exhausted` and `not_configured` on the chat path (the portrait fallback still assembles a wire prompt, and this column is then the only record anywhere of what was drawn). NULL only on the standalone endpoint's `exhausted` rows and the `image_edit` endpoint's `exhausted` rows — both fail without assembling anything (the edit endpoint has no portrait fallback either). |
@@ -891,6 +901,68 @@ describe ran and failed on every chain model" (`exhausted`).
 A parsed verdict includes `"needs"` when the judge rated them. `inputs` carries `"needs"`: the levels the `[需求]` line showed, or `null`.
 
 When the call falls back to another model, the reasoning of every attempt is kept, concatenated. A judge that streams reasoning but no content falls back to the rule engine; its row has status `empty` and `{"reasoning": "…"}`. The reasoning is the replay corpus for tuning the judge's `filter_prompt`.
+
+## Scene director and secretary
+
+Migration `0092` adds `engine.chat_scene_events`, one row per call of the
+[scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
+(`pde_scene`) or the
+[scene secretary](model-config.md#tasksscene_extraction--the-scene-secretary-opt-in)
+(`scene_extraction`). It is best-effort telemetry, written as the image-path
+tables are: bounded by `AUDIT_WRITE_TIMEOUT`, a failed or stalled write is
+`warn!`ed and dropped, never the turn. The secretary's rows are also the only
+record of where she is: the engine reads them back as its notes (below). With
+both tasks off the table stays empty.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | `UUID` | |
+| `instance_id` | `UUID` | The persona instance. No foreign key: it is what the row is attributed by. |
+| `session_id` | `UUID?` | The chat session; `ON DELETE SET NULL`. |
+| `message_id` | `UUID?` | The user message the turn answers, for either role; `ON DELETE SET NULL`. |
+| `role` | `TEXT` | `director` \| `secretary`. |
+| `status` | `TEXT` | `ok`, or `exhausted` when the chain, or the director's deadline, gave no answer. |
+| `scene` | `TEXT?` | A director row's scene for the turn, the one the turn used; a secretary row's place after the turn. NULL without an answer. |
+| `payload` | `JSONB?` | The request's sections as sent, each under its own key, `""` where the prompt shows `（无）` or drops the section. A director row: `{role, last_scene, current_state, just_now, time, action, transcript, latest}`, plus `now`, `after` (`""` when the answer had none) and `used` (`"now"` or `"after"`) when the director answered. A secretary row: `{role, last_scene, scene, current_state, time, user, reply}`. |
+| `generation_id` | `TEXT?` | The answering attempt's, or the last attempt that answered; references `engine.llm_generations`, `ON DELETE SET NULL`. NULL when no attempt answered. |
+| `llm_attempts` | `JSONB?` | The call's failed attempts where the provider answered, `task = "pde_scene"` or `"scene_extraction"`. NULL when there were none — see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors). |
+| `gateway_errors` | `JSONB?` | Where the path to the provider broke, a timeout included. NULL when there were none. |
+| `created_at` | `TIMESTAMPTZ` | |
+
+Indexes: `(instance_id, created_at DESC)`, the same key as a partial index over
+the rows that are notes (`idx_chat_scene_events_notes`), and one on each of
+`session_id`, `message_id` and `generation_id`. Row-level security is on with
+no policy, so on Supabase only the owner and `service_role` reach it.
+
+- **A director row** is written for each call a turn joins: a 1:1 chat turn
+  that went on to a reply or a picture. Its `payload` together with the
+  `filter_prompt` is the whole request, so a call can be replayed against
+  another prompt. A turn that ended without a reply or a picture (a ghost, a
+  product-QA answer, an error) cancels the call and writes no row, so a
+  `pde_scene` row in `engine.llm_generations` can have no scene row beside it.
+  The director's failed attempts also reach the turn's `final` frame, after
+  the judge's.
+- **A secretary row** is written when its chain ends, and only while the
+  session is live: a session archived, or a user erased, while the chain ran
+  gets no row. A row with no answer leaves the earlier note the newest. Its
+  failed attempts are on this row only.
+- **The picture** of a turn the director placed records the scene in its
+  `chat_images_events` row, as `inputs.place`.
+
+**Read back as notes.** The engine reads one thing back: the newest row of a
+persona instance with `role = 'secretary'`, `status = 'ok'` and a non-empty
+`scene`, in any session, an archived one included, created strictly before
+the turn's moment — the `sent_at` of the user message the turn answers, or the
+present for a message she sends on her own. There is no lower bound. It feeds
+both tasks' `[上次所在]` and, while the director is on, the reply prompt's
+`刚才所在` line when the note is at most 45 minutes old. The read runs over the
+partial index, whose predicate it repeats. A director row, an `exhausted` row
+and a row an erasure blanked are never notes.
+
+**Deleting and erasing.** Deleting a session or a message blanks the pointer
+and keeps the row. The erase route blanks `scene` and `payload` of every row
+of the user's persona instances and keeps the row with its failure columns
+([Insights → Erasure](insights.md#erasure)). The table has no pruning policy.
 
 ## Group director
 

@@ -144,8 +144,8 @@ data: {"type":"meta","message_id":"01K...","action_type":"reply"}
 都会是 `true`。
 
 **`final.llm_attempts` / `final.gateway_errors` —— 非致命的失败通道。**
-记录本轮所有失败的 LLM 尝试，覆盖六条「失败会改变你收到什么」的链：对话模型链、
-输入过滤器、输出过滤器、PDE 判官、图片 prompt 合成器、[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)。一个都没有时两个字段
+记录本轮所有失败的 LLM 尝试，覆盖七条「失败会改变你收到什么」的链：对话模型链、
+输入过滤器、输出过滤器、PDE 判官、[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)、图片 prompt 合成器、[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)。一个都没有时两个字段
 整个省略，所以干净的一轮与今天收到的逐字节一致。元素形状见
 [llm-audit.zh.md](llm-audit.zh.md#失败的尝试llm_attempts--gateway_errors)——
 这一帧序列化的就是审计列里那同一份结构。
@@ -746,7 +746,8 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
   `output_regex`（见 [model-config.zh.md](model-config.zh.md)）。文本调用失败或回了空文本
   就降级成 `reply_image` —— 图才是这一轮的主体 —— 失败证据留在该行的
   失败列里。文本半边没有穿着一行，这次编辑既不问[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，
-  也不改变之后各轮回复带入的穿着，因为改好的图不记穿着。
+  也不改变之后各轮回复带入的穿着，因为改好的图不记穿着。文本半边也没有所在地点那一行：
+  这次编辑既不问[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)，也不问场景秘书。
 - `tier` / `prompt_traits` —— 给文本半边用，语义与聊天路径完全一致：`tier` 选
   `[tasks.chat_companion.tiers.<tier>]` 的模型和 `allow_traits`，`prompt_traits`
   过了这层门才注入（见 [prompt-traits.zh.md](prompt-traits.zh.md)）。
@@ -2149,7 +2150,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 }
 ```
 
-`updated_at` 为 `null` 表示这个 instance 还没有 `character_insights` 行——角色抽取链还没跑出结果——这时其余字段也都是 `null`/`[]`，和上面人类画像同一套约定。其中四个字段——`current_situation`、`occupation`、`location`、`relationships`——会作为 `[character_state]` 块读回 chat prompt，十个字段的填充程度还决定注入的历史窗口大小（见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）；其余六个只落库。
+`updated_at` 为 `null` 表示这个 instance 还没有 `character_insights` 行——角色抽取链还没跑出结果——这时其余字段也都是 `null`/`[]`，和上面人类画像同一套约定。其中四个字段——`current_situation`、`occupation`、`location`、`relationships`——会作为 `[character_state]` 块读回 chat prompt，但开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时 `location` 和 `current_situation` 不读回（这条路由和它的 v2 对应路由照样返回它们，填充程度也照样算上它们），十个字段的填充程度还决定注入的历史窗口大小（见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）；其余六个只落库。
 
 这条路由是 v1，冻结不动——它会继续可用，不会被移除。v2 的对应端点、同一套
 字段、v2 路径形状，是下面的 `GET /v2/comp/instance/{instance_id}/insight/character`。
@@ -2230,7 +2231,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 `archived_sessions` 只算**这一次调用**翻掉的 session 数，所以重复调用返回 `200` 加 `0`。所有 channel 一起归档，语音和约会的子会话也在内 —— 单位是这段关系，不是某一个客户端看到的那部分。进行中的约会随之结束，还没结算的约会从此不再结算。
 
-**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`）仍然指得到可读的东西。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：开启服装管家时它的穿着进服装管家的 `[上次穿着]`；那张图由服装管家定穿着、或回应的是 `ask_wear` 时，进回复的穿着一行；要留着她换上那一身的一起下水的事件也读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
+**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。已归档会话里场景秘书的记录也留着，并且跨会话读取：在同一实例的新对话里，它最新的那条记录仍是两个任务的 `[上次所在]`；开着场景主管时，在它剩下的 45 分钟里，没有自己场景的 reply prompt 会把它带作 `刚才所在`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：开启服装管家时它的穿着进服装管家的 `[上次穿着]`；那张图由服装管家定穿着、或回应的是 `ask_wear` 时，进回复的穿着一行；要留着她换上那一身的一起下水的事件也读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
 
 调用之后这些 session 在各处都不可见：history、affinity、session 列表、chat 与语音 turn 路由要么 404 要么直接不返回，`POST /comp/chat/start` 会新建 session 而不是恢复已归档的那个。
 
