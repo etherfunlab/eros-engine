@@ -1522,6 +1522,13 @@ pub(crate) fn events_reply_text(c: &eros_engine_store::events::CurrentEvents) ->
 /// and-scares-design.md §6).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EventLines {
+    /// `此刻所在`: where the scene director places her in this turn (spec
+    /// 2026-12-03-scene-director-and-secretary-design.md §5).
+    pub scene: Option<String>,
+    /// `刚才所在`: the scene secretary's note a reply without a director's
+    /// scene carries (spec 2026-12-03-scene-director-and-secretary-design.md
+    /// §8).
+    pub last_scene: Option<String>,
     /// `正在经历`: the background, her cycle and the foreground under way,
     /// rendered by `events_reply_text`.
     pub under_way: Option<String>,
@@ -2731,15 +2738,18 @@ fn render_prompt(
         .map(|l| format!("\n{l}"))
         .unwrap_or_default();
     let anniversaries: String = anniversaries.iter().map(|l| format!("\n{l}")).collect();
-    // The events she is in, then what she has not yet said about an offline
-    // stretch or a false alarm, then the date she is on. They are drawn facts
-    // of this moment, so they sit under `[now]`, outside `[character_state]`,
-    // whose header defers to the blocks above it: a story digest written
-    // before an event started must not override it.
+    // Where she is (the director's place, or else the note carried from
+    // before), the events she is in, then what she has not yet said about an
+    // offline stretch or a false alarm, then the date she is on. They are
+    // drawn facts of this moment, so they sit under `[now]`, outside
+    // `[character_state]`, whose header defers to the blocks above it: a
+    // story digest written before an event started must not override it.
     let events: String = event
         .into_iter()
         .flat_map(|ev| {
             [
+                ("此刻所在", ev.scene.as_deref()),
+                ("刚才所在", ev.last_scene.as_deref()),
                 ("正在经历", ev.under_way.as_deref()),
                 ("刚才", ev.just_now.as_deref()),
                 ("约会", ev.date.as_deref()),
@@ -7051,6 +7061,7 @@ mod tests {
             under_way: Some("出差（约 1 天后结束）".into()),
             just_now: Some("有段时间没看手机，对方那时发来的消息你现在才看到".into()),
             date: None,
+            ..Default::default()
         };
         let p = build_prompt(
             &fixture_persona(),
@@ -7117,6 +7128,7 @@ mod tests {
             under_way: Some("和对方约会（约 50 分钟后结束）".into()),
             just_now: Some("有段时间没看手机，对方那时发来的消息你现在才看到".into()),
             date: Some(date_line("海边", "看海")),
+            ..Default::default()
         };
         let p = build_prompt(
             &fixture_persona(),
@@ -7146,6 +7158,49 @@ mod tests {
                 "- 正在经历：和对方约会（约 50 分钟后结束）\n\
                  - 刚才：有段时间没看手机，对方那时发来的消息你现在才看到\n\
                  - 约会：地点「海边」；安排「看海」"
+            ),
+            "{p}"
+        );
+    }
+
+    /// The director's place and the carried note lead the event lines under
+    /// `[now]` (spec 2026-12-03-scene-director-and-secretary-design.md §5, §8).
+    #[test]
+    fn place_lines_lead_the_event_lines() {
+        let lines = EventLines {
+            scene: Some("在公司加班".into()),
+            last_scene: Some("在地铁上".into()),
+            under_way: Some("短途旅游".into()),
+            just_now: Some("X".into()),
+            ..Default::default()
+        };
+        let p = build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::full(),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            Some(&lines),
+            None,
+            &[],
+        );
+        let now = &p[p.find("[now]").expect(&p)..];
+        assert!(
+            now.contains(
+                "\n- 此刻所在：在公司加班\n- 刚才所在：在地铁上\n- 正在经历：短途旅游\n- 刚才：X"
             ),
             "{p}"
         );
