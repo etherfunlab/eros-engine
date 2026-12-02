@@ -35318,7 +35318,8 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_ghost_waits_for_no_director(pool: PgPool) {
         use futures_util::StreamExt;
-        let delay = std::time::Duration::from_secs(2);
+        let delay = std::time::Duration::from_secs(5);
+        let margin = std::time::Duration::from_secs(1);
         let (state, msg, _mock, _, instance) = prepare_scene_turn(
             &pool,
             12,
@@ -35349,8 +35350,12 @@ data: [DONE]\n\n"
                 None => panic!("the turn sent no meta frame"),
             }
         }
-        assert!(started.elapsed() < delay, "{:?}", started.elapsed());
-        tokio::time::sleep(delay + std::time::Duration::from_secs(1)).await;
+        assert!(
+            started.elapsed() < delay - margin,
+            "{:?}",
+            started.elapsed()
+        );
+        tokio::time::sleep(delay + margin).await;
         let _: Vec<ProtocolFrame> = stream.collect().await;
         let generations: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM engine.llm_generations \
