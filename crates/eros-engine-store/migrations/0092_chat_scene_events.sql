@@ -20,6 +20,11 @@ CREATE TABLE engine.chat_scene_events (
 
 CREATE INDEX idx_chat_scene_events_instance_time
     ON engine.chat_scene_events (instance_id, created_at DESC);
+-- The rows that are notes (spec §7.2), so the note read does not walk the
+-- instance's other rows. The read repeats this predicate.
+CREATE INDEX idx_chat_scene_events_notes
+    ON engine.chat_scene_events (instance_id, created_at DESC)
+    WHERE role = 'secretary' AND status = 'ok' AND scene IS NOT NULL AND scene <> '';
 CREATE INDEX idx_chat_scene_events_session ON engine.chat_scene_events (session_id);
 CREATE INDEX idx_chat_scene_events_message ON engine.chat_scene_events (message_id);
 CREATE INDEX idx_chat_scene_events_generation ON engine.chat_scene_events (generation_id);

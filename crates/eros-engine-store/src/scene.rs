@@ -85,7 +85,8 @@ impl SceneEventRepo<'_> {
     /// in any session, created strictly before the turn's moment, with no lower
     /// bound (spec 2026-12-03-scene-director-and-secretary-design.md §7.2).
     /// Director rows, `exhausted` rows and rows whose scene was blanked by an
-    /// erasure are not notes.
+    /// erasure are not notes. The `WHERE` repeats the predicate of the partial
+    /// index `idx_chat_scene_events_notes`, which the read runs over.
     ///
     /// The turn's moment is the `sent_at` of `driving_message`, the user
     /// message the turn answers; `now` stands in when the turn answers none or

@@ -347,8 +347,10 @@ an end:
 | `llm_attempts`, `gateway_errors` | `jsonb`: the call's failed attempts, as `chat_images_events` and `companion_decision_events` keep theirs; `NULL` when none failed |
 | `created_at` | `timestamptz NOT NULL DEFAULT now()` |
 
-Indexes: `(instance_id, created_at DESC)` for the read; `session_id`,
-`message_id` and `generation_id` for their foreign keys.
+Indexes: `(instance_id, created_at DESC)` for the instance's rows;
+the same key, partial to the rows that are notes (`role = 'secretary'`,
+`status = 'ok'`, a non-empty `scene`), for the read of §7.2;
+`session_id`, `message_id` and `generation_id` for their foreign keys.
 
 The table has no `user_id`: the engine adds no column of outside
 identity, and the instance attributes the row.
