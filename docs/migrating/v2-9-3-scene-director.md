@@ -17,7 +17,7 @@ The scene director is a task beside the judge whose one answer is where she is i
 
 ## What users will notice
 
-- **Nothing, until the deployment turns a task on.** The secretary alone writes its notes and no prompt reads them.
+- **Nothing, until the deployment turns a task on.** The secretary alone writes its notes, and only its own next call reads them.
 - **With the director on, she is somewhere in each 1:1 chat turn, and her reply and her picture agree on where.** The director decides it from her last place, the events under way, the time and the conversation; when the user's action is accepted and takes her elsewhere, the turn is set where the action takes her.
 - **With the secretary on as well, the place carries over.** The next turn starts from where the last one left her, in a new conversation on the same instance too. Her own messages (an opening, an event message, a life choice, a cold-war message, a check-in) say where she just was when the note is no more than 45 minutes old.
 - **The place no longer comes from the character-insight chain.** With the director on, her reply prompts stop carrying the `现在的状况` and `人在哪` lines the chain wrote, on every turn.
@@ -42,13 +42,13 @@ The scene director is a task beside the judge whose one answer is where she is i
 
 Configure `[tasks.scene_extraction]`, `[tasks.pde_scene]`, or both, each with a `filter_prompt` of your own; there is no built-in prompt, and an absent or blank `filter_prompt` leaves the task off without a warning. The shipped example blocks are commented out: the director's in `examples/model_config.d/decision.toml` and `examples/model_config.toml`, after `pde_wardrobe`; the secretary's in `examples/model_config.d/affinity.toml` and `examples/model_config.toml`, after `affinity_evaluation`.
 
-- **Neither needs the other, the judge or the composer.** Turning the secretary on first lets you read its notes in `engine.chat_scene_events` before any prompt uses them. The director without the secretary has no last place and works from the conversation alone.
+- **Neither needs the other, the judge or the composer.** Turning the secretary on first lets you read its notes in `engine.chat_scene_events` before any reply prompt or the director uses them. The director without the secretary has no last place and works from the conversation alone.
 - **The director's answer** is a JSON object `{"now": "…", "after": "…"}`: `now`, where she is as the turn begins; `after`, where an accepted action takes her, empty otherwise. Its payload sections are `[角色]` `[上次所在]` `[此刻状态]` `[刚才]` `[此刻时间]` `[用户动作]` `[最近对话]` `[用户最新消息]`; the secretary's are `[角色]` `[上次所在]` `[本轮场景]` `[此刻状态]` `[此刻时间]` `[用户消息]` `[她的回复]`, and its answer is one line of plain text.
 - **The composer and the steward receive `[此刻所在]`** on a 1:1 chat turn's picture the director placed, right after `[此刻状态]`. Neither the built-in composer prompt nor the shipped steward example names it: add a line to your own `filter_prompt`s if you want the picture set there explicitly. Without one the model still receives the section.
 - **The reply prompt** gets `- 此刻所在：{scene}` under `[now]`, before `正在经历`, on a turn the director answered, and `- 刚才所在：{scene}` on her own messages and on a 1:1 turn the director did not answer, when the newest note is within 45 minutes. The judge, the filters and the evaluations never see the scene.
 - **`[character_state]` drops two lines while the director is on.** `现在的状况` and `人在哪` leave every reply prompt, the director's turns or not, a group speaker's, a date's and her own messages included; `在做的工作` and `提过的人` stay, and the history window still counts the full row.
 - **Not on dates, groups, voice or image edits.** Neither task runs on a date's turn, a group turn, a voice turn or the image-edit endpoint; the director does not run for the messages she sends on her own either.
-- **Cost and latency.** The director makes one call on every 1:1 chat turn outside a date, including the turns that end without a reply, where the call is cancelled; the secretary one call per such turn that produced a reply or a picture, off the reply path. Each adds one more per model when an attempt fails and the chain moves on. The director has one 15-second budget for its note read and its whole chain; the secretary 30 seconds per attempt. Each answered attempt is recorded in `engine.llm_generations` under `pde_scene` or `scene_extraction`.
+- **Cost and latency.** The director makes one call on every 1:1 chat turn outside a date, including the turns that end without a reply, where the call is cancelled; the secretary one call per such turn that produced a reply or a picture, off the reply path. Each adds one more per model when an attempt fails and the chain moves on. The director has one 15-second budget from its start: its note read takes from it, and at the deadline its chain ends. The secretary has 30 seconds per attempt. Each answered attempt is recorded in `engine.llm_generations` under `pde_scene` or `scene_extraction`.
 
 ### Reading the audit
 
@@ -62,7 +62,7 @@ With either task on, the scene rows' `payload.role` keeps the card's name, gende
 
 ### Rollback
 
-**The feature:** remove the two `filter_prompt`s (or the two blocks) and deploy the config. The table can stay; nothing reads it while the director is off, and the reply prompts carry `现在的状况` and `人在哪` again.
+**The feature:** remove the two `filter_prompt`s (or the two blocks) and deploy the config. The table can stay; nothing reads it once both tasks are off, and the reply prompts carry `现在的状况` and `人在哪` again.
 
 **The image:** roll back without running the previous image's `migrate`, which refuses a database that has `0092` applied (an applied migration it does not know). The table can stay. The previous image ignores both blocks, writes no scene rows and reads none, and does not blank the table on an erase: a user erased while it runs keeps their scene rows' `scene` and `payload` until the erase is called again on this release or later. The `place` key stays on the picture rows the new image wrote.
 
