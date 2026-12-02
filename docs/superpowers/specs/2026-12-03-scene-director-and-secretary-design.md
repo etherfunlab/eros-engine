@@ -356,8 +356,11 @@ The table has no `user_id`: the engine adds no column of outside
 identity, and the instance attributes the row.
 
 The director's row is written once the turn's scene is chosen, spawned
-and not awaited. The secretary's row is written when its chain ends.
-Both writes are fail-open: a failed insert is warned.
+and not awaited. The secretary's row is written when its chain ends,
+and only while the turn's session is still live, checked in the same
+transaction as the insert: a session archived, or a user erased, while
+the chain ran gets no fresh note. Both writes are fail-open: a failed
+insert is warned.
 
 **Erasure.** The table joins the rows an erasure blanks, by instance:
 `scene` and `payload` are cleared, the row stays, and the two failure
