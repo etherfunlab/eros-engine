@@ -473,6 +473,7 @@ pub(crate) fn settle(
     tokio::spawn(async move {
         write_row(
             &pool,
+            None,
             SceneEventInsert {
                 instance_id,
                 session_id: Some(session_id),
@@ -507,7 +508,9 @@ pub(crate) struct SecretaryTurn {
 /// is the director's scene for the turn, `user` the user's message with its
 /// action marker, `reply` her reply (a picture's caption on a turn that sent
 /// only a picture), and `now` the turn's moment. A chain without an answer
-/// writes its row with no scene, which leaves the earlier note the newest.
+/// writes its row with no scene, which leaves the earlier note the newest. The
+/// row is written only while the session is live: an archive or an erasure
+/// that lands during the chain drops it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn note(
     state: &AppState,
@@ -546,6 +549,7 @@ pub(crate) async fn note(
     let (llm_attempts, gateway_errors) = split_failures(&chain.failures);
     write_row(
         &state.pool,
+        Some(session_id),
         SceneEventInsert {
             instance_id,
             session_id: Some(session_id),
@@ -653,16 +657,22 @@ fn status_of(answered: bool) -> &'static str {
 }
 
 /// Fail-open row write, bounded by `AUDIT_WRITE_TIMEOUT` as every audit write
-/// is: a failed or stalled insert is warned and dropped.
-async fn write_row(pool: &sqlx::PgPool, row: SceneEventInsert<'_>) {
+/// is: a failed or stalled insert is warned and dropped. With `live_session`
+/// the row is written only while that session is live
+/// (`SceneEventRepo::record_if_live`); a refused write is dropped at debug.
+async fn write_row(pool: &sqlx::PgPool, live_session: Option<Uuid>, row: SceneEventInsert<'_>) {
     let role = row.role;
-    match tokio::time::timeout(
-        super::AUDIT_WRITE_TIMEOUT,
-        (SceneEventRepo { pool }).record(row),
-    )
-    .await
-    {
-        Ok(Ok(_)) => {}
+    let repo = SceneEventRepo { pool };
+    let written = tokio::time::timeout(super::AUDIT_WRITE_TIMEOUT, async {
+        match live_session {
+            Some(session) => repo.record_if_live(session, row).await,
+            None => repo.record(row).await.map(Some),
+        }
+    })
+    .await;
+    match written {
+        Ok(Ok(Some(_))) => {}
+        Ok(Ok(None)) => tracing::debug!(role, "scene: row dropped, its session is not live"),
         Ok(Err(e)) => tracing::warn!(role, error = %e, "scene: row write failed"),
         Err(_) => tracing::warn!(role, "scene: row write timed out"),
     }
@@ -1440,6 +1450,40 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(generation.as_deref(), Some("gen_s"));
+    }
+
+    /// The erasure can land after the post-process's entry check and before
+    /// the secretary's row: the row is then dropped, not written.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretary_writes_nothing_after_an_erasure(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "s", answers("gen_s", "在山顶看风景")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+        sqlx::query(
+            "INSERT INTO engine.user_erasures (user_id, erased_at) \
+             SELECT user_id, now() FROM engine.chat_sessions WHERE id = $1",
+        )
+        .bind(turn.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        note_with(&state, &turn).await;
+
+        assert_eq!(
+            payloads_to(&mock, "s").await.len(),
+            1,
+            "the model answered a scene"
+        );
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM engine.chat_scene_events WHERE instance_id = $1",
+        )
+        .bind(turn.instance_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0, "no row follows the erasure");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
