@@ -117,7 +117,9 @@ impl SceneEventRepo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{seed_chat_message, seed_chat_session, seed_generation, seed_session};
+    use crate::testutil::{
+        seed_chat_message, seed_chat_session, seed_generation, seed_persona_instance, seed_session,
+    };
     use chrono::TimeZone;
     use sqlx::PgPool;
 
@@ -307,6 +309,120 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn a_note_exactly_at_the_moment_is_not_read(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (instance, session, message) = seed_turn(&pool, user).await;
+        // Created at the message's `sent_at`: the bound is strict.
+        seed_row(
+            &pool,
+            instance,
+            Some(session),
+            ROLE_SECRETARY,
+            "ok",
+            Some("在家"),
+            noon(),
+        )
+        .await;
+
+        let got = SceneEventRepo { pool: &pool }
+            .last_note(instance, Some(message), noon())
+            .await
+            .unwrap();
+        assert_eq!(got, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_note_is_per_instance(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (instance, session, message) = seed_turn(&pool, user).await;
+        let other_instance = seed_persona_instance(&pool, user).await;
+        let other_session = seed_session(&pool, user, other_instance, false).await;
+        seed_row(
+            &pool,
+            instance,
+            Some(session),
+            ROLE_SECRETARY,
+            "ok",
+            Some("在公司"),
+            minutes_before(30),
+        )
+        .await;
+        // Another instance's note is newer and is not read.
+        seed_row(
+            &pool,
+            other_instance,
+            Some(other_session),
+            ROLE_SECRETARY,
+            "ok",
+            Some("在地铁上"),
+            minutes_before(5),
+        )
+        .await;
+
+        let got = SceneEventRepo { pool: &pool }
+            .last_note(instance, Some(message), noon())
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            Some(LastNote {
+                scene: "在公司".to_string(),
+                seconds_ago: 1800,
+            })
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_newer_exhausted_row_or_empty_scene_is_not_a_note(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (instance, session, message) = seed_turn(&pool, user).await;
+        seed_row(
+            &pool,
+            instance,
+            Some(session),
+            ROLE_SECRETARY,
+            "ok",
+            Some("在公司"),
+            minutes_before(20),
+        )
+        .await;
+        // `status` alone excludes this row: it carries a scene.
+        seed_row(
+            &pool,
+            instance,
+            Some(session),
+            ROLE_SECRETARY,
+            "exhausted",
+            Some("在咖啡馆"),
+            minutes_before(5),
+        )
+        .await;
+        // `scene <> ''` alone excludes this one: its status is `ok`.
+        seed_row(
+            &pool,
+            instance,
+            Some(session),
+            ROLE_SECRETARY,
+            "ok",
+            Some(""),
+            minutes_before(3),
+        )
+        .await;
+
+        let got = SceneEventRepo { pool: &pool }
+            .last_note(instance, Some(message), noon())
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            Some(LastNote {
+                scene: "在公司".to_string(),
+                seconds_ago: 1200,
+            })
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn the_moment_falls_back_to_now(pool: PgPool) {
         let user = Uuid::new_v4();
         let (instance, session, _message) = seed_turn(&pool, user).await;
@@ -360,7 +476,6 @@ mod tests {
         generation_id: Option<String>,
         llm_attempts: Option<serde_json::Value>,
         gateway_errors: Option<serde_json::Value>,
-        created_at: DateTime<Utc>,
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -387,7 +502,7 @@ mod tests {
 
         let row: StoredRow = sqlx::query_as(
             "SELECT instance_id, session_id, message_id, role, status, scene, payload, \
-                    generation_id, llm_attempts, gateway_errors, created_at \
+                    generation_id, llm_attempts, gateway_errors \
              FROM engine.chat_scene_events WHERE id = $1",
         )
         .bind(id)
@@ -413,6 +528,5 @@ mod tests {
             row.gateway_errors,
             Some(serde_json::json!([{ "code": 502 }]))
         );
-        assert!(row.created_at <= Utc::now(), "created_at defaults to now()");
     }
 }
