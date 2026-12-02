@@ -19,6 +19,7 @@ use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::ActionResponse;
 use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind};
 use eros_engine_llm::model_config::{ResolvedScene, SCENE_DIRECTOR_TASK, SCENE_SECRETARY_TASK};
+use eros_engine_store::character_insight::CharacterInsightsRow;
 use eros_engine_store::scene::{
     LastNote, SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY,
 };
@@ -609,6 +610,18 @@ pub(crate) async fn carried_note(
         .map(|n| n.scene)
 }
 
+/// The `character_insights` row without the two place fields, `location` and
+/// `current_situation`: the row a reply prompt renders `[character_state]`
+/// from while the director is on, so no prompt holds a place the director does
+/// not own (spec 2026-12-03-scene-director-and-secretary-design.md §9).
+pub(crate) fn placeless(row: &CharacterInsightsRow) -> CharacterInsightsRow {
+    CharacterInsightsRow {
+        location: None,
+        current_situation: None,
+        ..row.clone()
+    }
+}
+
 /// The secretary's newest note of the instance before the turn's moment (spec
 /// 2026-12-03-scene-director-and-secretary-design.md §7.2). A failed read is
 /// warned and reads as none.
@@ -713,6 +726,35 @@ mod tests {
         assert_eq!(
             role_line(&persona_with_art(json!({"setting": "modern", "age": "30"}))),
             "TestPersona，30岁；世界：现代"
+        );
+    }
+
+    #[test]
+    fn placeless_blanks_the_two_place_fields_only() {
+        let row = CharacterInsightsRow {
+            instance_id: Uuid::new_v4(),
+            location: Some("公司".into()),
+            occupation: Some("策展人".into()),
+            current_situation: Some("连轴转了两周".into()),
+            desires: Some("想去海边".into()),
+            vulnerabilities: Some("怕被丢下".into()),
+            habits: Some("凌晨才睡".into()),
+            personal_values: Some("看重守约".into()),
+            likes: vec!["下雨天".into()],
+            dislikes: vec!["被当小孩哄".into()],
+            relationships: vec!["妹妹在读高三".into()],
+            updated_at: noon(),
+        };
+        let got = placeless(&row);
+        assert_eq!((&got.location, &got.current_situation), (&None, &None));
+        let unchanged = CharacterInsightsRow {
+            location: None,
+            current_situation: None,
+            ..row
+        };
+        assert_eq!(
+            serde_json::to_value(&got).unwrap(),
+            serde_json::to_value(&unchanged).unwrap()
         );
     }
 
