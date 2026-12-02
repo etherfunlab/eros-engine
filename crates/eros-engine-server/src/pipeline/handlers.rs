@@ -1339,6 +1339,14 @@ pub(crate) async fn build_reply_request_with(
         .map(|c| crate::anniversary::anniversary_lines(&c.recurring, today))
         .unwrap_or_default();
 
+    // With the scene director on, the prompt's [character_state] leaves her
+    // place to it (spec 2026-12-03-scene-director-and-secretary-design.md §9);
+    // the history window below still counts the row as loaded.
+    let placeless_state = character_state
+        .as_ref()
+        .filter(|_| state.model_config.scene_director_enabled())
+        .map(crate::pipeline::scene::placeless);
+
     // CHAT_NOISE_CANCELLATION_DISABLED restores the pre-change prompt shape in
     // full: the insight lines were the [character_state] addition in that
     // change, so the flag suppresses them too, not just the strip and the
@@ -1347,7 +1355,7 @@ pub(crate) async fn build_reply_request_with(
     let character_state_for_prompt = if state.config.chat_noise_cancellation_disabled {
         None
     } else {
-        character_state.as_ref()
+        placeless_state.as_ref().or(character_state.as_ref())
     };
 
     // Her outfit line: this turn's clothing, else, with `carry_outfit`, the
@@ -1621,8 +1629,8 @@ pub(crate) async fn build_emotional_system_request(
     let world = fetch_world_context(state, user_id, instance_id, None).await;
     let stories = fetch_stories_context(state, user_id, instance_id, None).await;
 
-    // The insight lines follow CHAT_NOISE_CANCELLATION_DISABLED, as on the
-    // default path.
+    // The insight lines follow CHAT_NOISE_CANCELLATION_DISABLED and the scene
+    // director, as on the default path.
     let character_state = if state.config.chat_noise_cancellation_disabled {
         None
     } else {
@@ -1636,6 +1644,13 @@ pub(crate) async fn build_emotional_system_request(
                     "character_insights load failed; [character_state] omitted"
                 );
                 None
+            })
+            .map(|row| {
+                if state.model_config.scene_director_enabled() {
+                    crate::pipeline::scene::placeless(&row)
+                } else {
+                    row
+                }
             })
     };
 
@@ -6626,5 +6641,146 @@ mod tests {
         .expect("build_emotional_system_request succeeds");
         assert_eq!(system_only.messages.len(), 1, "{:?}", system_only.messages);
         assert_eq!(system_only.messages[0].content, full.messages[0].content);
+    }
+
+    // ─── [character_state] with the scene director on (spec
+    // 2026-12-03-scene-director-and-secretary-design.md §9) ───
+
+    /// A test state with the scene director configured when `director`.
+    fn director_state(pool: &PgPool, director: bool) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        if director {
+            state.model_config = std::sync::Arc::new(
+                eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                    "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n",
+                )
+                .unwrap(),
+            );
+        }
+        state
+    }
+
+    /// A `character_insights` row of seven filled fields, the history ladder's
+    /// full-enough mark, that carries the four `[character_state]` lines:
+    /// `现在的状况` 连轴转了两周, `在做的工作` 策展人, `人在哪` 公司,
+    /// `提过的人` 妹妹在读高三. Without its two place fields it would fall
+    /// below the mark.
+    async fn seed_character_state(pool: &PgPool, instance_id: Uuid) {
+        eros_engine_store::character_insight::CharacterInsightRepo { pool }
+            .apply_extraction(
+                instance_id,
+                &serde_json::json!({
+                    "location": "公司",
+                    "occupation": "策展人",
+                    "current_situation": "连轴转了两周",
+                    "desires": "想去海边",
+                    "vulnerabilities": "怕被丢下",
+                    "habits": "凌晨才睡",
+                    "relationships": ["妹妹在读高三"]
+                }),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The two lines the director owns are in `system` only without it; the
+    /// other two are there either way.
+    fn assert_character_state_lines(system: &str, director: bool) {
+        for (line, kept) in [
+            ("- 现在的状况：连轴转了两周", !director),
+            ("- 人在哪：公司", !director),
+            ("- 在做的工作：策展人", true),
+            ("- 提过的人：妹妹在读高三", true),
+        ] {
+            assert_eq!(
+                system.contains(line),
+                kept,
+                "{line} with the director {}: {system}",
+                if director { "on" } else { "off" }
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_director_drops_two_character_state_lines(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let mut driving = Uuid::nil();
+        for i in 0..6i64 {
+            emotional_row(
+                &pool,
+                session_id,
+                "assistant",
+                &format!("唔。这是第{i}轮回复，够长不会被吃空。"),
+                (2 * i) as f64,
+                None,
+            )
+            .await;
+            driving = emotional_row(
+                &pool,
+                session_id,
+                "user",
+                &format!("第{i}轮用户消息"),
+                (2 * i + 1) as f64,
+                None,
+            )
+            .await;
+        }
+        seed_character_state(&pool, instance_id).await;
+
+        let (plan, input) =
+            anchored_window_input(session_id, owner, instance_id, driving, "第5轮用户消息");
+        let mut windows = Vec::new();
+        for director in [true, false] {
+            let state = director_state(&pool, director);
+            let (req, _tags) = build_reply_request(
+                &state,
+                &input,
+                &plan,
+                session_id,
+                owner,
+                instance_id,
+                driving,
+                &crate::prompt::NowContext::default(),
+                false,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("build_reply_request succeeds");
+            assert_character_state_lines(&req.messages[0].content, director);
+            windows.push(req.messages.len());
+        }
+        // The window still counts the row as loaded: seven fields filled
+        // leave the system message, the current turn and the previous
+        // exchange, with the director on as off.
+        assert_eq!(windows, [4, 4]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_director_drops_them_on_the_erotic_path_too(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "想你了", 0.0, None).await;
+        seed_character_state(&pool, instance_id).await;
+
+        for director in [true, false] {
+            let state = director_state(&pool, director);
+            let req = erotic_reply_request(
+                &state,
+                session_id,
+                owner,
+                instance_id,
+                driving,
+                "想你了",
+                None,
+                true,
+            )
+            .await;
+            assert_character_state_lines(&req.messages[0].content, director);
+        }
     }
 }

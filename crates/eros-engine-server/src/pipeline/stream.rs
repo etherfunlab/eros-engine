@@ -3115,6 +3115,74 @@ fn build_pde_ctx(
     )
 }
 
+/// The body of the judge's `[用户动作]` line, which the scene director reads
+/// verbatim too (spec 2026-12-03-scene-director-and-secretary-design.md
+/// §4.3); `None` on a turn with no action. Pure.
+///
+/// A social action says what each answer means (spec 2026-11-08 §2.2). An
+/// action whose response `decided` holds, a rule having decided it before the
+/// judge, ends with the outcome (a give the habit roll refused, spec
+/// 2026-10-28-outing-indulgence-needs-and-habits-design.md §3.1; a strip an
+/// incompatible pair cannot have, spec 2026-11-08-strip-and-world-setting-
+/// design.md §2.1; a machine's toilet together, spec 2026-11-23-twelve-
+/// together-actions-and-propose-design.md §4.1, §5; a sex_together from an
+/// incompatible pair that does not ignore orientation, spec 2026-11-27-
+/// passion-group-design.md §4 — no naturism action is ruled out for
+/// compatibility; an `ask_wear` of `lingerie` from an incompatible pair, spec
+/// 2026-12-01-ask-wear-design.md §5; sex or water her period's roll refused,
+/// spec 2026-11-24-period-cycle-design.md §8; a date the gate turns down, spec
+/// 2026-11-12-activity-sub-session-design.md §4.3; a proposal or break-up the
+/// status does not allow, spec 2026-11-23-affinity-50-design.md §8): the
+/// outcome, not the reason.
+pub(crate) fn action_text(
+    input: &eros_engine_core::types::DecisionInput,
+    decided: Option<eros_engine_core::types::ActionResponse>,
+) -> Option<String> {
+    let eros_engine_core::types::Event::UserMessage {
+        action: Some(a), ..
+    } = &input.event
+    else {
+        return None;
+    };
+    Some(format!(
+        "{}{}{}",
+        crate::prompt::action_subject(a),
+        crate::prompt::social_outcomes(a)
+            .or_else(|| {
+                // An `ask_strip` reads how far a yes goes for this pair
+                // (spec 2026-11-28-ask-strip-design.md §6).
+                matches!(a, eros_engine_core::types::UserAction::AskStrip).then(|| {
+                    crate::prompt::ask_strip_outcomes(
+                        input.affinity.chem_tier(),
+                        crate::prompt::wearer(&input.persona),
+                    )
+                })
+            })
+            // An `ask_wear` says what a yes puts on (spec 2026-12-01-ask-wear-
+            // design.md §7).
+            .or_else(|| crate::prompt::ask_wear_outcomes(a))
+            .map(|(yes, no)| format!("（accept：{yes}；refuse：{no}）"))
+            .unwrap_or_default(),
+        match (decided, a) {
+            (None, _) => "",
+            (Some(eros_engine_core::types::ActionResponse::Accept), _) => "，这次你会答应",
+            (_, eros_engine_core::types::UserAction::Strip) => "，这次你不会让对方这样做",
+            (
+                _,
+                eros_engine_core::types::UserAction::AskDancing { .. }
+                | eros_engine_core::types::UserAction::AskStrip
+                | eros_engine_core::types::UserAction::AskWear { .. }
+                | eros_engine_core::types::UserAction::Bet
+                | eros_engine_core::types::UserAction::Date { .. }
+                | eros_engine_core::types::UserAction::Propose
+                | eros_engine_core::types::UserAction::BreakUp,
+            ) => "，这次你不会答应",
+            (_, a) if a.together_kind().is_some() || a.is_passion() => "，这次你不会答应",
+            (_, _) => "，这次你不会收下",
+        }
+    ))
+}
+
 /// [`build_pde_ctx`] with the response a rule decided before the judge, if
 /// any: the `[用户动作]` line ends with the outcome, so the judge writes for
 /// it (spec 2026-10-28 §3.1; a dance a lover takes, spec
@@ -3237,63 +3305,9 @@ fn build_pde_ctx_decided(
         .map(|s| format!("[身体状态] {s}\n"))
         .unwrap_or_default();
     // The action the judge decides on (spec 2026-10-05 §4.2); absent otherwise.
-    // A social action says what each answer means (spec 2026-11-08 §2.2). An
-    // action refused before the judge (a give the habit roll refused, spec
-    // 2026-10-28-outing-indulgence-needs-and-habits-design.md §3.1; a strip an
-    // incompatible pair cannot have, spec 2026-11-08-strip-and-world-setting-
-    // design.md §2.1; a machine's toilet together, spec 2026-11-23-twelve-
-    // together-actions-and-propose-design.md §4.1, §5; a sex_together from an
-    // incompatible pair that does not ignore orientation, spec 2026-11-27-
-    // passion-group-design.md §4 — no naturism action is ruled out for
-    // compatibility; an `ask_wear` of `lingerie` from an incompatible pair,
-    // spec 2026-12-01-ask-wear-design.md §5;
-    // sex or water her period's roll refused, spec 2026-11-24-period-cycle-
-    // design.md §8; a date the gate turns down, spec 2026-11-12-activity-sub-
-    // session-design.md §4.3; a proposal or break-up the status does not
-    // allow, spec 2026-11-23-affinity-50-design.md §8) states the outcome,
-    // not the reason.
-    let action_line = match &input.event {
-        eros_engine_core::types::Event::UserMessage {
-            action: Some(a), ..
-        } => format!(
-            "[用户动作] {}{}{}\n",
-            crate::prompt::action_subject(a),
-            crate::prompt::social_outcomes(a)
-                .or_else(|| {
-                    // An `ask_strip` reads how far a yes goes for this pair
-                    // (spec 2026-11-28-ask-strip-design.md §6).
-                    matches!(a, eros_engine_core::types::UserAction::AskStrip).then(|| {
-                        crate::prompt::ask_strip_outcomes(
-                            input.affinity.chem_tier(),
-                            crate::prompt::wearer(&input.persona),
-                        )
-                    })
-                })
-                // An `ask_wear` says what a yes puts on (spec 2026-12-01-ask-wear-
-                // design.md §7).
-                .or_else(|| crate::prompt::ask_wear_outcomes(a))
-                .map(|(yes, no)| format!("（accept：{yes}；refuse：{no}）"))
-                .unwrap_or_default(),
-            match (decided, a) {
-                (None, _) => "",
-                (Some(eros_engine_core::types::ActionResponse::Accept), _) => "，这次你会答应",
-                (_, eros_engine_core::types::UserAction::Strip) => "，这次你不会让对方这样做",
-                (
-                    _,
-                    eros_engine_core::types::UserAction::AskDancing { .. }
-                    | eros_engine_core::types::UserAction::AskStrip
-                    | eros_engine_core::types::UserAction::AskWear { .. }
-                    | eros_engine_core::types::UserAction::Bet
-                    | eros_engine_core::types::UserAction::Date { .. }
-                    | eros_engine_core::types::UserAction::Propose
-                    | eros_engine_core::types::UserAction::BreakUp,
-                ) => "，这次你不会答应",
-                (_, a) if a.together_kind().is_some() || a.is_passion() => "，这次你不会答应",
-                (_, _) => "，这次你不会收下",
-            }
-        ),
-        _ => String::new(),
-    };
+    let action_line = action_text(input, decided)
+        .map(|t| format!("[用户动作] {t}\n"))
+        .unwrap_or_default();
     // The outfit the caller named (spec 2026-10-12 §5.3); the plan wears it
     // whatever the judge writes in `clothing`.
     let outfit_line = match &input.event {
@@ -3993,6 +4007,7 @@ pub(crate) fn compose_user_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -4003,7 +4018,9 @@ pub(crate) fn compose_user_payload(
 /// state-in-picture-and-genome-routes-design.md §7), and the `[对方]` section
 /// right after it when `partner_gender` names the user's gender (spec
 /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
-/// §7.2); byte-identical without.
+/// §7.2); byte-identical without. `[此刻所在]` sits between `[此刻状态]` and
+/// `[对方]` when `place` names where she is (spec 2026-12-03-scene-director-and-
+/// secretary-design.md §5).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_user_payload_with(
     appearance: &str,
@@ -4014,6 +4031,7 @@ pub(crate) fn compose_user_payload_with(
     aspect_ratio: &str,
     body_state: &str,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4022,6 +4040,11 @@ pub(crate) fn compose_user_payload_with(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("[此刻状态]\n{s}\n\n"))
+        .unwrap_or_default();
+    let place = place
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("[此刻所在]\n{s}\n\n"))
         .unwrap_or_default();
     let partner = partner_gender
         .map(str::trim)
@@ -4054,7 +4077,7 @@ pub(crate) fn compose_user_payload_with(
         })
         .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
+        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
     )
 }
 
@@ -4085,13 +4108,14 @@ pub(crate) fn compose_inputs_json(
         None,
         None,
         None,
+        None,
     )
 }
 
 /// [`compose_inputs_json`] with the state she was shown in (`current_state`,
-/// the empty string when none), the partner's gender it was shown
-/// (`partner_gender`, the empty string when none) and the second person the
-/// composer was shown.
+/// the empty string when none), the place (`place`, likewise), the partner's
+/// gender it was shown (`partner_gender`, the empty string when none) and the
+/// second person the composer was shown.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_inputs_json_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4102,6 +4126,7 @@ pub(crate) fn compose_inputs_json_with(
     aspect_ratio: Option<&str>,
     body_state: Option<&str>,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4113,6 +4138,7 @@ pub(crate) fn compose_inputs_json_with(
         "clothing": clothing.map(str::trim).unwrap_or(""),
         "body_state": body_state.map(str::trim).unwrap_or(""),
         "current_state": current_state.map(str::trim).unwrap_or(""),
+        "place": place.map(str::trim).unwrap_or(""),
         "partner_gender": partner_gender.map(str::trim).unwrap_or(""),
         "intimacy": intimacy.map(str::trim).unwrap_or(""),
         "recent_scene": recent_scene.trim(),
@@ -4252,11 +4278,12 @@ pub(crate) fn render_compose_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
-/// [`render_compose_payload`] with what she is doing, the user's gender and
-/// the second person of a group picture.
+/// [`render_compose_payload`] with what she is doing, where she is, the
+/// user's gender and the second person of a group picture.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_compose_payload_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4267,6 +4294,7 @@ pub(crate) fn render_compose_payload_with(
     style: &str,
     body_state: Option<&str>,
     current_state: Option<&str>,
+    place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4303,6 +4331,7 @@ pub(crate) fn render_compose_payload_with(
         ar,
         body_state,
         current_state,
+        place,
         partner_gender,
         companion,
         intimacy,
@@ -4977,6 +5006,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     &style_str,
                     body_state,
                     current_state,
+                    turn.scene.as_deref(),
                     partner_gender,
                     companion,
                     intimacy,
@@ -5067,6 +5097,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
         inputs.aspect_ratio.as_deref(),
         body_state,
         current_state,
+        turn.scene.as_deref(),
         partner_gender,
         companion,
         intimacy,
@@ -5716,7 +5747,7 @@ pub(crate) fn run_stream_with(
             scare.as_ref(),
             date_back.as_ref(),
         );
-        let event_lines = crate::prompt::EventLines {
+        let mut event_lines = crate::prompt::EventLines {
             under_way: crate::prompt::events_reply_text(&current),
             just_now: crate::prompt::just_now_text(
                 offline.as_ref(),
@@ -5734,6 +5765,7 @@ pub(crate) fn run_stream_with(
                         == eros_engine_store::activity::ActivityStatus::Ongoing
                 })
                 .map(|a| crate::prompt::date_line(&a.place, &a.content)),
+            ..Default::default()
         };
         // ── PDE decision (judge-first) ────────────────────────────────────────
         // The judge runs before vision/input-filter/chat so a `ghost` verdict
@@ -5748,6 +5780,11 @@ pub(crate) fn run_stream_with(
         let image_executor_available =
             image_capability_available(req_image.is_some(), &state.model_config);
         let resolved_pde = state.model_config.resolve_pde();
+        // The scene director, on a turn outside a date's session (spec
+        // 2026-12-03-scene-director-and-secretary-design.md §4.2).
+        let scene_director = (!on_date)
+            .then(|| state.model_config.resolve_scene_director())
+            .flatten();
         // product_qa executor: hard-gated on the judge being live (spec §1.1).
         // `resolve_product_qa()` advances the chat_product_qa round-robin model
         // cursor as a side effect (like `resolve_pde()` above) — every judged
@@ -5772,15 +5809,17 @@ pub(crate) fn run_stream_with(
         let product_qa_recent: Option<String> =
             product_qa_available.then(|| render_product_qa_pairs(&product_qa_pairs));
         // Shared history transcript: built once, reused by the judge here, the
-        // input filter below (which previously fetched its own), AND the image
-        // composer's `[最近场景]`. Fetched whenever any of them can need it this
-        // turn: a judge turn (`resolved_pde` — already None on tips), or a
-        // forced image turn. The composer generates from the recent scene now
-        // that no seed exists, so a forced image with the judge disabled must
-        // not lose that context; rule-based `pde::decide` never picks image
-        // actions, so `force_image` and the picture of a photo, strip,
-        // ask_dancing or together action turn (spec 2026-11-08 §2.3) are the
-        // judge-less image paths.
+        // input filter below (which previously fetched its own), the scene
+        // director's `[最近对话]` AND the image composer's `[最近场景]`.
+        // Fetched whenever any of them can need it this turn: a judge turn
+        // (`resolved_pde` — already None on tips), a forced image turn, or a
+        // turn the scene director runs (spec 2026-12-03-scene-director-and-
+        // secretary-design.md §4.2). The composer generates from the recent
+        // scene now that no seed exists, so a forced image with the judge
+        // disabled must not lose that context; rule-based `pde::decide` never
+        // picks image actions, so `force_image` and the picture of a photo,
+        // strip, ask_dancing or together action turn (spec 2026-11-08 §2.3)
+        // are the judge-less image paths.
         let picture_turn = image_executor_available
             && matches!(
                 &input.event,
@@ -5792,6 +5831,7 @@ pub(crate) fn run_stream_with(
         let pde_transcript: JudgeTranscript = if resolved_pde.is_some()
             || force_image
             || picture_turn
+            || scene_director.is_some()
         {
             build_input_filter_transcript(&chat_repo, user_msg.session_id, user_msg.user_message_id).await
         } else {
@@ -5894,6 +5934,44 @@ pub(crate) fn run_stream_with(
         } else {
             taste_roll
         };
+        // The scene director, started once the rule-decided outcomes are
+        // known and run while the judge runs, the whole chain under one
+        // `FILTER_TIMEOUT` (spec 2026-12-03-scene-director-and-secretary-
+        // design.md §4.2, §4.3). Joined in the reply arm; a turn that ends
+        // before it drops the guard, which aborts the call.
+        let mut director_call: AbortOnDrop<crate::pipeline::scene::Directed> =
+            match scene_director.clone() {
+                Some(c) => {
+                    let state_c = state.clone();
+                    let persona_c = input.persona.clone();
+                    let session_id = user_msg.session_id;
+                    let driving = user_msg.user_message_id;
+                    let ask = crate::pipeline::scene::DirectorAsk {
+                        current_state: picture_state_of(&current, None),
+                        just_now: event_lines.just_now.clone(),
+                        now: crate::prompt::NowContext::for_user(
+                            &user_msg.user_locale,
+                            chrono::Utc::now(),
+                        ),
+                        action: action_text(&input, decided_before_judge),
+                        transcript: pde_transcript.transcript.clone(),
+                        latest: user_msg.content.clone(),
+                    };
+                    AbortOnDrop(Some(tokio::spawn(async move {
+                        crate::pipeline::scene::direct(
+                            &state_c,
+                            &c,
+                            &persona_c,
+                            session_id,
+                            driving,
+                            ask,
+                            FILTER_TIMEOUT,
+                        )
+                        .await
+                    })))
+                }
+                None => AbortOnDrop(None),
+            };
         let (mut plan, pde_run): (eros_engine_core::types::ActionPlan, Option<PdeDecisionRun>) =
             match resolved_pde.as_ref() {
                 Some(p) => {
@@ -6299,6 +6377,14 @@ pub(crate) fn run_stream_with(
                     tracing::warn!("pde: decision-event audit write failed: {e}");
                 }
             });
+        }
+
+        // Only a reply joins the scene director; any other plan drops the
+        // guard here, before the turn's first frame, which aborts the call,
+        // and no row is written for it (spec
+        // 2026-12-03-scene-director-and-secretary-design.md §4.2).
+        if !plan.action_type.is_text_reply() {
+            director_call = AbortOnDrop(None);
         }
 
         // The response in effect for this turn's action (spec 2026-10-05
@@ -6738,6 +6824,43 @@ pub(crate) fn run_stream_with(
                 yield final_frame;
             }
             ActionType::ReplyText | ActionType::ReplyImage | ActionType::ReplyTextImage => {
+                // ── The turn's scene ──────────────────────────────────────────
+                // Joined once the plan is settled, before the reply prompt is
+                // built or the picture entrance is started: the director's
+                // answer by the verdict, its row spawned, its failed attempts
+                // after the judge's (spec 2026-12-03-scene-director-and-
+                // secretary-design.md §4.4, §4.5, §5). Without a scene from
+                // an enabled director the reply carries the secretary's note
+                // under the carried rule (§8).
+                let turn_scene: Option<String> = match director_call.join().await {
+                    Some(Ok(d)) => {
+                        let (scene, failures) = crate::pipeline::scene::settle(
+                            &state,
+                            user_msg.instance_id,
+                            user_msg.session_id,
+                            user_msg.user_message_id,
+                            d,
+                            plan.action_response,
+                        );
+                        pde_failures.extend(failures);
+                        scene
+                    }
+                    Some(Err(e)) => {
+                        tracing::warn!("stream: scene director join failed: {e}");
+                        None
+                    }
+                    None => None,
+                };
+                event_lines.scene = turn_scene.clone();
+                if scene_director.is_some() && turn_scene.is_none() {
+                    event_lines.last_scene = crate::pipeline::scene::carried_note(
+                        &state,
+                        user_msg.instance_id,
+                        Some(user_msg.user_message_id),
+                        chrono::Utc::now(),
+                    )
+                    .await;
+                }
                 // ── Image-reply wiring (delegate-only) ────────────────────────
                 // `resolved_image_gen` / `req_image` were resolved in the decision
                 // block above and are REUSED here. The chat stream never draws:
@@ -6911,6 +7034,7 @@ pub(crate) fn run_stream_with(
                     driving_message: Some(user_msg.user_message_id),
                     asked,
                     inherited,
+                    scene: turn_scene.clone(),
                 };
 
                 if matches!(plan.action_type, ActionType::ReplyImage) {
@@ -7052,8 +7176,12 @@ pub(crate) fn run_stream_with(
                     let persona_bg = input.persona.clone();
                     let produced = image_only_produced;
                     let locale_bg = user_msg.user_locale;
+                    let secretary_bg =
+                        (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
+                            scene: turn_scene.clone(),
+                        });
                     tokio::spawn(async move {
-                        crate::pipeline::post_process::run(
+                        crate::pipeline::post_process::run_with(
                             state_bg,
                             session_id_bg,
                             user_id_bg,
@@ -7063,6 +7191,7 @@ pub(crate) fn run_stream_with(
                             plan_bg,
                             produced,
                             locale_bg,
+                            secretary_bg,
                         )
                         .await;
                     });
@@ -7672,8 +7801,11 @@ pub(crate) fn run_stream_with(
                 let session_id_bg = user_msg.session_id;
                 let persona_bg = input.persona.clone();
                 let locale_bg = user_msg.user_locale;
+                let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
+                    scene: turn_scene.clone(),
+                });
                 tokio::spawn(async move {
-                    crate::pipeline::post_process::run(
+                    crate::pipeline::post_process::run_with(
                         state_bg,
                         session_id_bg,
                         user_id_bg,
@@ -7683,6 +7815,7 @@ pub(crate) fn run_stream_with(
                         plan_bg,
                         produced,
                         locale_bg,
+                        secretary_bg,
                     )
                     .await;
                 });
@@ -25621,6 +25754,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25641,12 +25775,79 @@ data: [DONE]\n\n"
             "（无）",
             None,
             None,
+            None,
             Some(&ctx),
             None,
         );
         assert_eq!(
             with,
             "[人物外观]\nfreckled\n\n[此刻穿着]\n（无）\n\n[同框人物]\n阿哲：短发，高个；（无）\n这张图里有两个人：小美 和 阿哲。\n\n[身体状态]\n（无）\n\n[最近场景]\n（无）\n\n[对方最新消息]\n（无）\n\n[风格]\nrealistic\n\n[画幅]\n3:4"
+        );
+    }
+
+    /// Spec 2026-12-03-scene-director-and-secretary-design.md §5: `[此刻所在]`
+    /// takes the `[此刻状态]` slot's place when there is no state, and sits
+    /// before `[对方]`.
+    #[test]
+    fn compose_payload_places_the_scene_after_the_state() {
+        let payload = |state: Option<&str>, place: Option<&str>, partner: Option<&str>| {
+            compose_user_payload_with(
+                "freckled",
+                "（无）",
+                "（无）",
+                "（无）",
+                "realistic",
+                "3:4",
+                "（无）",
+                state,
+                place,
+                partner,
+                None,
+                None,
+            )
+        };
+        let with = payload(Some("短途旅游"), Some("在火车上"), None);
+        assert!(
+            with.contains("[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[最近场景]"),
+            "{with}"
+        );
+        assert_eq!(with.matches("[此刻所在]").count(), 1, "{with}");
+
+        let stateless = payload(None, Some("在火车上"), None);
+        assert!(
+            stateless.contains("[身体状态]\n（无）\n\n[此刻所在]\n在火车上\n\n[最近场景]"),
+            "{stateless}"
+        );
+
+        let partnered = payload(Some("短途旅游"), Some("在火车上"), Some("男性"));
+        assert!(
+            partnered.contains(
+                "[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[对方]\n男性\n\n[最近场景]"
+            ),
+            "{partnered}"
+        );
+
+        // Absent, empty or blank: the payload without it, which is what
+        // the wrapper writes.
+        let bare = compose_user_payload(
+            "freckled",
+            "（无）",
+            "（无）",
+            "（无）",
+            "realistic",
+            "3:4",
+            "（无）",
+        );
+        assert_eq!(payload(None, None, None), bare);
+        assert_eq!(payload(None, Some(""), None), bare);
+        assert_eq!(payload(None, Some("  "), None), bare);
+        assert_eq!(
+            with.replace("[此刻所在]\n在火车上\n\n", ""),
+            payload(Some("短途旅游"), None, None)
+        );
+        assert_eq!(
+            payload(None, Some(" 在火车上 "), None),
+            payload(None, Some("在火车上"), None)
         );
     }
 
@@ -25673,6 +25874,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25694,6 +25896,7 @@ data: [DONE]\n\n"
                 Some("  "),
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25711,6 +25914,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             None,
             None,
@@ -25734,6 +25938,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 state,
+                None,
                 partner,
                 None,
                 None,
@@ -25833,6 +26038,7 @@ data: [DONE]\n\n"
             None,
             None,
             Some("和对方一起慢跑"),
+            None,
             Some("女性"),
             None,
             None,
@@ -25840,7 +26046,7 @@ data: [DONE]\n\n"
         assert_eq!(with["partner_gender"], "女性");
         assert_eq!(with["current_state"], "和对方一起慢跑");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
         );
         assert_eq!(without["partner_gender"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -25859,6 +26065,7 @@ data: [DONE]\n\n"
             "anime",
             None,
             Some("和对方一起慢跑"),
+            None,
             Some("男性"),
             None,
             None,
@@ -25888,6 +26095,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             Some(&ctx),
             None,
@@ -26080,6 +26288,7 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             out.contains(
@@ -26089,6 +26298,59 @@ data: [DONE]\n\n"
         );
         let bare = render_compose_payload(&persona, None, "在天台", "拍张照", None, "anime", None);
         assert!(!bare.contains("[此刻状态]"), "{bare}");
+    }
+
+    #[test]
+    fn render_compose_payload_with_carries_the_place() {
+        let persona = test_persona_with_appearance("freckled");
+        let render = |place: Option<&str>| {
+            render_compose_payload_with(
+                &persona,
+                None,
+                "在天台",
+                "拍张照",
+                None,
+                "anime",
+                None,
+                Some("短途旅游"),
+                place,
+                None,
+                None,
+                None,
+            )
+        };
+        let with = render(Some("在火车上"));
+        assert!(
+            with.contains("[此刻状态]\n短途旅游\n\n[此刻所在]\n在火车上\n\n[最近场景]\n在天台"),
+            "{with}"
+        );
+        assert!(!render(None).contains("[此刻所在]"));
+    }
+
+    #[test]
+    fn compose_inputs_record_the_place() {
+        let persona = test_persona_with_appearance("freckled");
+        let with = compose_inputs_json_with(
+            &persona,
+            None,
+            "s",
+            "m",
+            "anime",
+            None,
+            None,
+            None,
+            Some(" 在火车上 "),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(with["place"], "在火车上");
+        let without = compose_inputs_json_with(
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
+        );
+        assert_eq!(without["place"], "");
+        let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
+        assert_eq!(wrapper["place"], "");
     }
 
     #[test]
@@ -26106,10 +26368,11 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert_eq!(with["current_state"], "洗澡中");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
         );
         assert_eq!(without["current_state"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -33599,6 +33862,24 @@ data: [DONE]\n\n"
             .collect()
     }
 
+    /// The system message of each request sent to `model`.
+    async fn system_sent_to(mock: &wiremock::MockServer, model: &str) -> Vec<String> {
+        let needle = format!("\"model\":\"{model}\"");
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains(&needle))
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                body["messages"][0]["content"]
+                    .as_str()
+                    .expect("a system message")
+                    .to_string()
+            })
+            .collect()
+    }
+
     /// The `inputs` of the newest picture row of `session`.
     async fn newest_inputs(pool: &PgPool, session: Uuid) -> serde_json::Value {
         sqlx::query_scalar(
@@ -34538,5 +34819,797 @@ data: [DONE]\n\n"
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["wear"], "swimsuit", "{inputs}");
         assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
+    }
+
+    // ─── The scene director in the 1:1 turn (spec 2026-12-03-scene-
+    // director-and-secretary-design.md §4, §5, §8) ───
+
+    /// The `[tasks.pde_scene]` block of the scene tests.
+    const DIRECTOR_ON: &str =
+        "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n";
+
+    /// The `[tasks.scene_extraction]` block of the scene tests.
+    const SECRETARY_ON: &str =
+        "[tasks.scene_extraction]\nmodel = \"secretary\"\nfilter_prompt = \"NOTE\"\n";
+
+    /// The `sent_at` of a scene turn's user message.
+    fn scene_moment() -> chrono::DateTime<chrono::Utc> {
+        "2026-12-03T12:00:00Z".parse().unwrap()
+    }
+
+    /// One 1:1 turn for the scene tests: the user message `content` with
+    /// `action`, sent at `2026-12-03T12:00:00Z`; the judge answering
+    /// `verdict` when given; scopes romance-compatible when `compatible`;
+    /// `config` appended after `[tasks.chat_companion]` (model `deepseek/x`,
+    /// streaming `REPLY`); each `(model, response)` of `models` mounted by
+    /// model name; each `(minutes, scene)` of `notes` a secretary `ok` row of
+    /// the instance `minutes` before the message; `tweak` applied to the
+    /// message. Returns the frames, the mock, the user message id and the
+    /// instance id.
+    #[allow(clippy::too_many_arguments)]
+    async fn scene_turn(
+        pool: &PgPool,
+        content: &str,
+        action: Option<eros_engine_core::types::UserAction>,
+        verdict: Option<serde_json::Value>,
+        compatible: bool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        notes: &[(i64, &str)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+        use futures_util::StreamExt;
+        let (state, msg, mock, umid, instance) = prepare_scene_turn(
+            pool, 0, content, action, verdict, compatible, config, models, notes, tweak,
+        )
+        .await;
+        let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
+            .collect()
+            .await;
+        (frames, mock, umid, instance)
+    }
+
+    /// [`scene_turn`] up to the turn itself, after `prior` earlier user
+    /// messages of the session, a minute apart, the last a minute before the
+    /// message. Returns the state, the message with `tweak` applied, the mock,
+    /// the user message id and the instance id.
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_scene_turn(
+        pool: &PgPool,
+        prior: i64,
+        content: &str,
+        action: Option<eros_engine_core::types::UserAction>,
+        verdict: Option<serde_json::Value>,
+        compatible: bool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        notes: &[(i64, &str)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (
+        AppState,
+        PersistedUserMessage,
+        wiremock::MockServer,
+        Uuid,
+        Uuid,
+    ) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        for (model, response) in models {
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains(format!("\"model\":\"{model}\"")))
+                .respond_with(response)
+                .mount(&mock)
+                .await;
+        }
+        let judge = if let Some(verdict) = verdict {
+            let judge_body = serde_json::json!({
+                "id": "gj", "model": "pde/judge",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "choices": [{"message": {"content": verdict.to_string()}}],
+            });
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains("pde/judge"))
+                .respond_with(
+                    crate::pipeline::reasoning_call::test_support::sse_completion(judge_body),
+                )
+                .mount(&mock)
+                .await;
+            "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+        } else {
+            ""
+        };
+        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("deepseek/x"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(chat_body, "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+
+        let user_id = Uuid::new_v4();
+        let (_, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        let moment = scene_moment();
+        for i in 0..prior {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', $2, $3)",
+            )
+            .bind(session_id)
+            .bind(format!("prior {i}"))
+            .bind(moment - chrono::Duration::minutes(prior - i))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let meta = action
+            .as_ref()
+            .map(|a| serde_json::json!({"action": serde_json::to_value(a).unwrap()}));
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                content,
+                "01JSCENE000000000000000000",
+                "user",
+                meta.as_ref(),
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        sqlx::query("UPDATE engine.chat_messages SET sent_at = $2 WHERE id = $1")
+            .bind(umid)
+            .bind(moment)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (mins, scene) in notes {
+            let id = SceneEventRepo { pool }
+                .record(SceneEventInsert {
+                    instance_id,
+                    session_id: Some(session_id),
+                    message_id: None,
+                    role: ROLE_SECRETARY,
+                    status: "ok",
+                    scene: Some(scene),
+                    payload: serde_json::json!({}),
+                    generation_id: None,
+                    llm_attempts: None,
+                    gateway_errors: None,
+                })
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(moment - chrono::Duration::minutes(*mins))
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n{config}\n{judge}"
+            ))
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        // Embeddings go to the mock too, which mounts none: recall and the
+        // memory write fail at once instead of reaching a real endpoint.
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(
+                &eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                    "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+                     [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+                    mock.uri()
+                ))
+                .unwrap(),
+                |k| (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string()),
+            )
+            .unwrap(),
+        );
+        let (memory_scope, affinity_scope) = if compatible {
+            (
+                eros_engine_core::scope::MemoryScope::Full,
+                eros_engine_core::scope::AffinityScope::full(),
+            )
+        } else {
+            Default::default()
+        };
+        let mut msg = PersistedUserMessage {
+            user_message_id: umid,
+            session_id,
+            user_id,
+            instance_id,
+            content: content.into(),
+            prompt_traits: vec![],
+            audit: None,
+            tier: None,
+            memory_scope,
+            affinity_scope,
+            image_url: None,
+            image: None,
+            quote: Default::default(),
+            user_locale: Default::default(),
+            user_gender: None,
+            action,
+            outfit: None,
+        };
+        tweak(&mut msg);
+        (state, msg, mock, umid, instance_id)
+    }
+
+    /// The director row written for the user message `message`: its status,
+    /// scene and payload. The write is spawned, so this polls for up to 2 s.
+    async fn director_row(
+        pool: &PgPool,
+        message: Uuid,
+    ) -> (String, Option<String>, serde_json::Value) {
+        for _ in 0..100 {
+            let row = sqlx::query_as(
+                "SELECT status, scene, payload FROM engine.chat_scene_events \
+                 WHERE message_id = $1 AND role = 'director'",
+            )
+            .bind(message)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if let Some(row) = row {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the director row never landed");
+    }
+
+    /// The secretary row written for the user message `message`: its status
+    /// and scene. Post-process writes it after the turn, so this polls for up
+    /// to 3 s.
+    async fn secretary_row(pool: &PgPool, message: Uuid) -> (String, Option<String>) {
+        for _ in 0..150 {
+            let row = sqlx::query_as(
+                "SELECT status, scene FROM engine.chat_scene_events \
+                 WHERE message_id = $1 AND role = 'secretary'",
+            )
+            .bind(message)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if let Some(row) = row {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the secretary row never landed");
+    }
+
+    /// How many `chat_scene_events` rows `instance` has.
+    async fn scene_rows(pool: &PgPool, instance: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.chat_scene_events WHERE instance_id = $1")
+            .bind(instance)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The verdict of a judge answering `response` with a text reply.
+    fn reply_verdict(response: &str) -> serde_json::Value {
+        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": response})
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_director_places_a_text_turn(pool: PgPool) {
+        let (_, mock, umid, instance) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班","after":""}"#),
+            )],
+            &[],
+            |_| {},
+        )
+        .await;
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 此刻所在：在公司加班"), "{}", reply[0]);
+        let director = payloads_to(&mock, "director").await;
+        assert_eq!(director.len(), 1);
+        assert!(
+            director[0].contains("[上次所在]\n（无）"),
+            "{}",
+            director[0]
+        );
+        assert!(
+            director[0].contains("[用户最新消息]\nhi"),
+            "{}",
+            director[0]
+        );
+        let (status, scene, payload) = director_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("在公司加班"));
+        assert_eq!(payload["used"], "now", "{payload}");
+        assert_eq!(scene_rows(&pool, instance).await, 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_action_moves_her_to_after(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            Some(eros_engine_core::types::UserAction::HikeTogether),
+            Some(reply_verdict("accept")),
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班","after":"和对方在山上"}"#),
+            )],
+            &[(12, "在地铁上")],
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(
+            reply[0].contains("- 此刻所在：和对方在山上"),
+            "{}",
+            reply[0]
+        );
+        // The note in its window is not carried beside the director's scene
+        // (spec §8).
+        assert!(!reply[0].contains("刚才所在"), "{}", reply[0]);
+        let (_, _, payload) = director_row(&pool, umid).await;
+        assert_eq!(payload["used"], "after", "{payload}");
+        // The scene and the note reach no judge (spec §5).
+        let judge = judge_request(&mock.received_requests().await.unwrap());
+        assert!(!judge.contains("此刻所在"), "{judge}");
+        assert!(!judge.contains("上次所在"), "{judge}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_action_keeps_her_where_she_is(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            Some(eros_engine_core::types::UserAction::HikeTogether),
+            Some(reply_verdict("refuse")),
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班","after":"和对方在山上"}"#),
+            )],
+            &[],
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 此刻所在：在公司加班"), "{}", reply[0]);
+        let (_, _, payload) = director_row(&pool, umid).await;
+        assert_eq!(payload["used"], "now", "{payload}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_director_reads_the_rule_decided_outcome(pool: PgPool) {
+        let (_, mock, _, _) = scene_turn(
+            &pool,
+            "hi",
+            Some(ask_wear_of(eros_engine_core::types::WearStyle::Lingerie)),
+            None,
+            false,
+            DIRECTOR_ON,
+            vec![("director", answers("gen_d", r#"{"now":"在公司加班"}"#))],
+            &[],
+            |_| {},
+        )
+        .await;
+        let director = payloads_to(&mock, "director").await;
+        assert!(
+            section(&director[0], "用户动作").ends_with("，这次你不会答应"),
+            "{}",
+            director[0]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_note_reaches_the_director(pool: PgPool) {
+        let (_, mock, _, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            DIRECTOR_ON,
+            vec![("director", answers("gen_d", r#"{"now":"在公司加班"}"#))],
+            &[(12, "在地铁上")],
+            |_| {},
+        )
+        .await;
+        let director = payloads_to(&mock, "director").await;
+        assert!(
+            director[0].contains("[上次所在]\n在地铁上（12 分钟前）"),
+            "{}",
+            director[0]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_director_falls_back_to_the_carried_note(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            DIRECTOR_ON,
+            vec![("director", wiremock::ResponseTemplate::new(500))],
+            &[(10, "在地铁上")],
+            |_| {},
+        )
+        .await;
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 刚才所在：在地铁上"), "{}", reply[0]);
+        assert!(!reply[0].contains("此刻所在"), "{}", reply[0]);
+        let (status, scene, _) = director_row(&pool, umid).await;
+        assert_eq!(status, "exhausted");
+        assert_eq!(scene, None);
+        let (attempts, errors) = frames
+            .iter()
+            .find_map(|f| match f {
+                ProtocolFrame::Final {
+                    llm_attempts,
+                    gateway_errors,
+                    ..
+                } => Some((llm_attempts, gateway_errors)),
+                _ => None,
+            })
+            .expect("a final frame");
+        assert!(
+            attempts.iter().any(|a| a.task == "pde_scene")
+                || errors.iter().any(|e| e.task == "pde_scene"),
+            "the final frame's failures name pde_scene: {attempts:?} {errors:?}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_slow_director_is_still_awaited(pool: PgPool) {
+        let (_, mock, _, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班"}"#)
+                    .set_delay(std::time::Duration::from_secs(1)),
+            )],
+            &[],
+            |_| {},
+        )
+        .await;
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 此刻所在："), "{}", reply[0]);
+    }
+
+    /// A turn that ends before the reply drops the director unjoined, which
+    /// aborts it (spec §4.2): the ghost is sent without waiting for the
+    /// director, and with the stream held at that frame past the director's
+    /// answer, the aborted call records no generation and no row.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_ghost_waits_for_no_director(pool: PgPool) {
+        use futures_util::StreamExt;
+        let delay = std::time::Duration::from_secs(5);
+        let margin = std::time::Duration::from_secs(1);
+        let (state, msg, _mock, _, instance) = prepare_scene_turn(
+            &pool,
+            12,
+            "在吗",
+            None,
+            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班"}"#).set_delay(delay),
+            )],
+            &[],
+            |_| {},
+        )
+        .await;
+        let session = msg.session_id;
+        let started = std::time::Instant::now();
+        let stream = run_stream(std::sync::Arc::new(state), msg, None);
+        futures_util::pin_mut!(stream);
+        loop {
+            match stream.next().await {
+                Some(ProtocolFrame::Meta { action_type, .. }) => {
+                    assert_eq!(action_type, FrameActionType::Ghost);
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the turn sent no meta frame"),
+            }
+        }
+        assert!(
+            started.elapsed() < delay - margin,
+            "{:?}",
+            started.elapsed()
+        );
+        tokio::time::sleep(delay + margin).await;
+        let _: Vec<ProtocolFrame> = stream.collect().await;
+        let generations: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.llm_generations \
+             WHERE session_id = $1 AND task = 'pde_scene'",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(generations, 0, "the director's call ran on");
+        assert_eq!(scene_rows(&pool, instance).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_the_director_the_reply_prompt_is_unchanged(pool: PgPool) {
+        let (_, mock, _, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            "",
+            vec![("director", answers("gen_d", r#"{"now":"在公司加班"}"#))],
+            &[(10, "在地铁上")],
+            |_| {},
+        )
+        .await;
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(!reply[0].contains("此刻所在"), "{}", reply[0]);
+        assert!(!reply[0].contains("刚才所在"), "{}", reply[0]);
+        assert!(payloads_to(&mock, "director").await.is_empty());
+    }
+
+    /// The composer and the wardrobe steward of the scene pictures.
+    const PICTURE_ON: &str = "[tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+         filter_prompt = \"COMPOSE\"\n[tasks.pde_wardrobe]\nmodel = \"steward\"\n\
+         filter_prompt = \"DRESS\"\n";
+
+    /// A forced picture of a 1:1 turn, the director answering the office and
+    /// `config` after the composer and the steward: the frames, the mock and
+    /// the session.
+    async fn scene_picture_turn(
+        pool: &PgPool,
+        config: &str,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let (frames, mock, umid, _) = scene_turn(
+            pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{config}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        let session = session_of(pool, umid).await;
+        (frames, mock, session)
+    }
+
+    /// The director's scene is the `[此刻所在]` of both the composer's and the
+    /// steward's payload, and the picture row's `inputs.place` (spec
+    /// 2026-12-03-scene-director-and-secretary-design.md §5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_scene_reaches_the_composer_and_the_steward(pool: PgPool) {
+        let (frames, mock, session) = scene_picture_turn(&pool, DIRECTOR_ON).await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        assert_eq!(composer.len(), 1);
+        assert!(
+            composer[0].contains("[此刻所在]\n在公司加班\n\n"),
+            "{}",
+            composer[0]
+        );
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!(steward.len(), 1);
+        assert!(
+            steward[0].contains("[此刻所在]\n在公司加班\n\n"),
+            "{}",
+            steward[0]
+        );
+        assert!(
+            steward[0].contains("[上次穿着]\n（无）\n\n[此刻所在]\n在公司加班\n\n[此刻时间]"),
+            "{}",
+            steward[0]
+        );
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["place"], "在公司加班", "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_the_director_the_picture_is_unchanged(pool: PgPool) {
+        let (frames, mock, session) = scene_picture_turn(&pool, "").await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = payloads_to(&mock, "composer").await;
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!((composer.len(), steward.len()), (1, 1));
+        assert!(!composer[0].contains("[此刻所在]"), "{}", composer[0]);
+        assert!(!steward[0].contains("[此刻所在]"), "{}", steward[0]);
+        assert!(payloads_to(&mock, "director").await.is_empty());
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["place"], "", "{inputs}");
+    }
+
+    /// A date's turn calls no director and no secretary and carries no note,
+    /// both on and a note in its window (spec §4.2, §6, §8).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_scene_calls_on_a_date_turn(pool: PgPool) {
+        use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        let s = date_scene(
+            &pool,
+            reply_text_verdict(),
+            &format!("{DIRECTOR_ON}{SECRETARY_ON}"),
+        )
+        .await;
+        wiremock::Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"director\""))
+            .respond_with(answers("gen_d", r#"{"now":"在公司加班"}"#))
+            .mount(&s.mock)
+            .await;
+        wiremock::Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"secretary\""))
+            .respond_with(answers("gen_s", "在海边"))
+            .mount(&s.mock)
+            .await;
+        let note = SceneEventRepo { pool: &pool }
+            .record(SceneEventInsert {
+                instance_id: s.instance_id,
+                session_id: Some(s.parent),
+                message_id: None,
+                role: ROLE_SECRETARY,
+                status: "ok",
+                scene: Some("在地铁上"),
+                payload: serde_json::json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE engine.chat_scene_events SET created_at = now() - interval '10 minutes' \
+             WHERE id = $1",
+        )
+        .bind(note)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (_, umid) = s.send(1, serde_json::json!({"content": "到了！"})).await;
+        // Post-process runs after the turn; give a secretary call time to land.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+        let system = system_prompt_of(&companion_requests(&s.mock).await[0]);
+        assert!(!system.contains("此刻所在"), "{system}");
+        assert!(!system.contains("刚才所在"), "{system}");
+        assert!(payloads_to(&s.mock, "director").await.is_empty());
+        assert!(payloads_to(&s.mock, "secretary").await.is_empty());
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_scene_events WHERE message_id = $1",
+        )
+        .bind(umid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// A picture-only turn reaches the secretary too: the scene is hers, and
+    /// the picture's caption stands for her reply (spec §6.3).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_hands_its_scene_and_caption_to_the_secretary(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{DIRECTOR_ON}{SECRETARY_ON}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("secretary", answers("gen_s", "还在公司")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let (status, scene) = secretary_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("还在公司"));
+        let sent = payloads_to(&mock, "secretary").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[本轮场景]\n在公司加班\n\n"),
+            "{}",
+            sent[0]
+        );
+        assert!(sent[0].ends_with("[她的回复]\n转圈"), "{}", sent[0]);
+    }
+
+    /// The turn's scene is the secretary's `[本轮场景]`, and her answer is
+    /// the note the row keeps (spec §6).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_turn_hands_its_scene_to_the_secretary(pool: PgPool) {
+        let (_, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            &format!("{DIRECTOR_ON}{SECRETARY_ON}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                ("secretary", answers("gen_s", "还在公司")),
+            ],
+            &[],
+            |_| {},
+        )
+        .await;
+        let (status, scene) = secretary_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("还在公司"));
+        let sent = payloads_to(&mock, "secretary").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[本轮场景]\n在公司加班\n\n"),
+            "{}",
+            sent[0]
+        );
     }
 }

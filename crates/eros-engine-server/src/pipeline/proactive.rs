@@ -708,6 +708,11 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         .returned_from(g.session_id, g.now.now)
         .await?;
     let event_lines = crate::prompt::EventLines {
+        // Her own messages neither ask the director nor the secretary: they
+        // carry the secretary's last note (spec
+        // 2026-12-03-scene-director-and-secretary-design.md §8).
+        last_scene: crate::pipeline::scene::carried_note(state, g.instance_id, None, g.now.now)
+            .await,
         under_way: crate::prompt::events_reply_text(&current),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
@@ -716,6 +721,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             date_back.as_ref(),
         ),
         date: None,
+        ..Default::default()
     };
     // A listed event kind speaks in the `emotional` tone while the
     // deployment has the tone on (spec
@@ -2539,6 +2545,127 @@ mod stream_tests {
                     .unwrap();
                 assert!(payload.contains("[此刻穿着]\n米色开衫\n"), "{payload}");
             }
+        }
+    }
+
+    /// An event message for a fresh instance whose secretary last noted
+    /// `在公司加班` `mins` minutes before the message, under `scene_tasks`
+    /// beside `chat_companion`: the `primary` system prompt, and how many
+    /// requests reached the `director` and the `secretary`.
+    async fn event_message_with_note(
+        pool: &PgPool,
+        scene_tasks: &str,
+        mins: i64,
+    ) -> (String, usize) {
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["刚拍的，好看吗"]))).await;
+        for model in ["director", "secretary"] {
+            mount(
+                &mock,
+                model,
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "gen-x", "model": "served",
+                    "choices": [{"message": {"content": "在公司加班"}}],
+                })),
+            )
+            .await;
+        }
+        let mut state = state_for(pool.clone(), &mock.uri());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"primary\"\n{scene_tasks}"
+            ))
+            .unwrap(),
+        );
+        let g = Greeting {
+            occasion: Occasion::Event {
+                event_key: "k1".into(),
+                kind: EventKind::TakingSelfie,
+                lasts: chrono::Duration::minutes(30),
+                background: None,
+                on_period: false,
+                image: None,
+                outfit: None,
+            },
+            ..greeting(&state).await
+        };
+        let id = eros_engine_store::scene::SceneEventRepo { pool }
+            .record(eros_engine_store::scene::SceneEventInsert {
+                instance_id: g.instance_id,
+                session_id: Some(g.session_id),
+                message_id: None,
+                role: eros_engine_store::scene::ROLE_SECRETARY,
+                status: "ok",
+                scene: Some("在公司加班"),
+                payload: json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(g.now.now - chrono::Duration::minutes(mins))
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let frames = run(&state, g, None).await;
+        assert!(types(&frames).contains(&"done"), "{frames:?}");
+        let bodies: Vec<Value> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        let system = bodies
+            .iter()
+            .find(|b| b["model"] == "primary")
+            .expect("the reply was asked for")["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "system")
+            .map(|m| m["content"].as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let scene_calls = bodies
+            .iter()
+            .filter(|b| b["model"] == "director" || b["model"] == "secretary")
+            .count();
+        (system, scene_calls)
+    }
+
+    /// Spec 2026-12-03-scene-director-and-secretary-design.md §8: a message
+    /// she sends on her own carries the secretary's note as `刚才所在` while
+    /// the director is on and the note is within the window, and asks neither
+    /// the director nor the secretary.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_message_carries_the_note(pool: PgPool) {
+        const SECRETARY: &str = "[tasks.scene_extraction]\nmodel = \"secretary\"\n\
+                                 filter_prompt = \"NOTE\"\n";
+        let on = format!(
+            "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n{SECRETARY}"
+        );
+        for (tasks, mins, carried) in [
+            (on.as_str(), 10, true),
+            (on.as_str(), 46, false),
+            (SECRETARY, 10, false),
+        ] {
+            let (system, scene_calls) = event_message_with_note(&pool, tasks, mins).await;
+            let why = format!(
+                "{mins} minutes old, director {}: {system}",
+                tasks.contains("pde_scene")
+            );
+            if carried {
+                assert!(system.contains("- 刚才所在：在公司加班"), "{why}");
+            } else {
+                assert!(!system.contains("刚才所在"), "{why}");
+            }
+            assert!(!system.contains("此刻所在"), "{why}");
+            assert_eq!(scene_calls, 0, "{mins} minutes old");
         }
     }
 

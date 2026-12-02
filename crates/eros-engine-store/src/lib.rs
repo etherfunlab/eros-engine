@@ -29,6 +29,7 @@ pub mod profile_state;
 pub mod row_deletion;
 pub mod scan_event;
 pub mod scan_state;
+pub mod scene;
 pub mod session_archive;
 pub mod story;
 pub mod user_insight;
@@ -413,7 +414,7 @@ mod migration_tests {
     /// has that leads back to a person. An FK there either deletes the evidence
     /// or blanks the only handle anyone could find it by. That is every
     /// `user_id` / `owner_uid`, plus `instance_id` on the four insights tables
-    /// that carry neither.
+    /// and on `chat_scene_events`, which carry neither.
     ///
     /// `run_id` is excluded per table, not by name: on the four insight/decision
     /// event tables it is a correlation token tying the stages of one run
@@ -440,7 +441,8 @@ mod migration_tests {
                AND a.attname NOT IN ('user_id', 'owner_uid') \
                AND NOT (a.attname = 'instance_id' AND c.relname IN ( \
                      'character_insights_events', 'character_insights_snapshot', \
-                     'user_insights_events', 'user_insights_snapshot')) \
+                     'user_insights_events', 'user_insights_snapshot', \
+                     'chat_scene_events')) \
                AND NOT (a.attname = 'run_id' AND c.relname IN ( \
                      'human_insights_events', 'companion_decision_events', \
                      'character_insights_events', 'user_insights_events')) \

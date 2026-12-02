@@ -1719,7 +1719,7 @@ mod tests {
             );
         }
         assert_eq!(again["deleted"].as_object().unwrap().len(), 21);
-        assert_eq!(again["blanked"].as_object().unwrap().len(), 8);
+        assert_eq!(again["blanked"].as_object().unwrap().len(), 9);
         let parse = |v: &str| chrono::DateTime::parse_from_rfc3339(v).unwrap();
         assert!(
             parse(again["erased_at"].as_str().unwrap()) > parse(&erased_at),

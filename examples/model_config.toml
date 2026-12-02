@@ -951,6 +951,26 @@ max_tokens  = 400
 #  对话里刚说过换了什么、穿着什么,以对话为准。
 #"""
 
+# ── 场景主管 (pde_scene) ───────────────────────────────────────────────────
+# OPT-IN。配了 filter_prompt 就由它在每个 1:1 聊天轮决定角色此刻在哪，
+# 与判官同时调用；结论进本轮的聊天提示词和画图提示词。
+# 配了之后，[character_state] 不再带「现在的状况」「人在哪」两行。
+#[tasks.pde_scene]
+#model       = "anthropic/claude-haiku-4.5"
+#temperature = 0.3
+#max_tokens  = 200
+#filter_prompt = """
+#你是角色的"场景主管"。读她上次所在、此刻状态、时间、对方的动作和最近的对话,
+#裁决她这一轮人在哪、在做什么。只输出 JSON:{"now":"…","after":"…"}。
+#  now:这一轮开始时她所在的地方和正在做的事,一句话。
+#    [上次所在] 括号里是多久之前:刚不久就沿用,隔得久了按 [此刻时间] 和她的作息重新定;
+#    [此刻状态] 是正在发生的事,和 [上次所在] 对不上时,以正在发生的事为准,并把来龙去脉接上;
+#    对话里她刚说过自己在哪,以对话为准。
+#  after:只有 [用户动作] 存在、且答应之后她会换地方时才写——答应之后她在哪、在做什么;
+#    其余情况留空字符串。写着"这次你不会答应"时留空。
+#  纯描述,不写理由,不写对白,不写方括号小节名。
+#"""
+
 # Per-turn affinity evaluation (post-process, semantic axes).
 # Grades how a single chat turn moved trust/intrigue/intimacy/tension — an
 # integer bucket 0~4 plus a direction per axis — and reads warmth/patience as
@@ -969,6 +989,21 @@ model = "anthropic/claude-haiku-4.5"
 fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
 temperature = 0.3
 max_tokens = 400
+
+# ── 场景秘书 (scene_extraction) ────────────────────────────────────────────
+# OPT-IN。配了 filter_prompt 就在每个 1:1 聊天轮结束后记下角色此刻在哪,
+# 供下一轮的场景主管读取。
+#[tasks.scene_extraction]
+#model       = "anthropic/claude-haiku-4.5"
+#temperature = 0.2
+#max_tokens  = 120
+#filter_prompt = """
+#你是角色的"场景秘书"。读这一轮开始前她所在的地方、这一轮的场景、对方的消息和她的回复,
+#记下这一轮结束后她人在哪、在做什么。只输出一句话:纯描述,不写理由,不写方括号小节名。
+#  她的回复里说了去哪、到哪、在做什么,以她说的为准;
+#  这一轮没有提到地点变化,就沿用 [本轮场景];[本轮场景] 写着（无）就沿用 [上次所在];
+#  都没有就按对话能确定的写,确定不了就写"不确定"。
+#"""
 
 # Activity judge: settles a date (docs/activities.md) in one call after it
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn

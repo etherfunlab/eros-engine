@@ -1,0 +1,1529 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The scene director (`[tasks.pde_scene]`) and the scene secretary
+//! (`[tasks.scene_extraction]`): two tasks that keep where she is (spec
+//! 2026-12-03-scene-director-and-secretary-design.md). [`direct`] asks the
+//! director, beside the judge, where she is in this turn and [`settle`] picks
+//! and records the answer by the judge's verdict; [`note`] asks the secretary,
+//! after the turn, where she is now. The secretary's rows are the only store
+//! of the place: [`carried_note`] reads the newest one back for the reply
+//! prompts of the [`WINDOW_MINUTES`] after it.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use eros_engine_core::events::Setting;
+use eros_engine_core::persona::CompanionPersona;
+use eros_engine_core::types::ActionResponse;
+use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind};
+use eros_engine_llm::model_config::{ResolvedScene, SCENE_DIRECTOR_TASK, SCENE_SECRETARY_TASK};
+use eros_engine_store::character_insight::CharacterInsightsRow;
+use eros_engine_store::scene::{
+    LastNote, SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY,
+};
+
+use super::stream::{picture_state_of, sanitize_inner_state, split_failures};
+use super::wardrobe::WINDOW_MINUTES;
+use crate::prompt::{
+    meta_i32, meta_str, persona_local_time, persona_traits, span_text, NowContext,
+};
+use crate::state::AppState;
+
+/// How long each attempt of the secretary gets (spec 2026-12-03-scene-director-
+/// and-secretary-design.md §6.2): the affinity evaluation's limit.
+pub(crate) const SECRETARY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The body a payload writes for a section that has nothing.
+const NONE: &str = "（无）";
+
+// ── The payloads ─────────────────────────────────────────────────────────
+
+/// `[角色]`: her name, gender and age as the judge's `[角色人格]` head line
+/// gives them, then the world her card names (spec 2026-12-03-scene-director-
+/// and-secretary-design.md §4.3): 「Mia，女，24岁；世界：奇幻」. A part the
+/// card lacks is left out, and so is a setting that is neither `modern` nor
+/// `fantasy`. Pure.
+pub(crate) fn role_line(persona: &CompanionPersona) -> String {
+    let mut who = Vec::new();
+    let name = persona.genome.name.trim();
+    if !name.is_empty() {
+        who.push(name.to_string());
+    }
+    if let Some(gender) = present(meta_str(persona, "gender")) {
+        who.push(gender.to_string());
+    }
+    if let Some(age) = meta_i32(persona, "age") {
+        who.push(format!("{age}岁"));
+    }
+    let world = meta_str(persona, "setting")
+        .and_then(Setting::parse)
+        .map(|s| match s {
+            Setting::Modern => "世界：现代",
+            Setting::Fantasy => "世界：奇幻",
+        });
+    [
+        Some(who.join("，")).filter(|w| !w.is_empty()),
+        world.map(String::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("；")
+}
+
+/// A note as `[上次所在]` reads it (spec 2026-12-03-scene-director-and-
+/// secretary-design.md §4.3): 「{scene}（{age}前）」, the age in whole minutes
+/// under an hour and in the reply prompt's span wording from there. Pure.
+pub(crate) fn note_line(note: &LastNote) -> String {
+    let age = if note.seconds_ago < 3600 {
+        format!("{} 分钟", note.seconds_ago.max(0) / 60)
+    } else {
+        span_text(chrono::Duration::seconds(note.seconds_ago))
+    };
+    format!("{}（{age}前）", note.scene)
+}
+
+/// What the director reads (spec 2026-12-03-scene-director-and-secretary-
+/// design.md §4.3). An empty `last_scene`, `transcript` or `latest` is
+/// written as `（无）`; an empty `current_state`, `just_now` or `action` drops
+/// its section.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DirectorRequest {
+    pub role: String,
+    pub last_scene: String,
+    pub current_state: String,
+    pub just_now: String,
+    pub time: String,
+    pub action: String,
+    pub transcript: String,
+    pub latest: String,
+}
+
+impl DirectorRequest {
+    /// The director's user message: each section as the composer's payload
+    /// writes its own (`[label]`, a newline, the body), a blank line between.
+    pub(crate) fn payload(&self) -> String {
+        render(&[
+            ("角色", &self.role, Section::Always),
+            ("上次所在", &self.last_scene, Section::Always),
+            ("此刻状态", &self.current_state, Section::WhenPresent),
+            ("刚才", &self.just_now, Section::WhenPresent),
+            ("此刻时间", &self.time, Section::Always),
+            ("用户动作", &self.action, Section::WhenPresent),
+            ("最近对话", &self.transcript, Section::Always),
+            ("用户最新消息", &self.latest, Section::Always),
+        ])
+    }
+
+    /// The request's sections as sent, each under its field's name, the empty
+    /// string for `（无）` or an absent section.
+    pub(crate) fn audit(&self) -> serde_json::Value {
+        serde_json::json!({
+            "role": kept(&self.role),
+            "last_scene": kept(&self.last_scene),
+            "current_state": kept(&self.current_state),
+            "just_now": kept(&self.just_now),
+            "time": kept(&self.time),
+            "action": kept(&self.action),
+            "transcript": kept(&self.transcript),
+            "latest": kept(&self.latest),
+        })
+    }
+}
+
+/// What the secretary reads (spec 2026-12-03-scene-director-and-secretary-
+/// design.md §6.3). An empty `last_scene`, `scene`, `user` or `reply` is
+/// written as `（无）`; an empty `current_state` drops its section.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SecretaryRequest {
+    pub role: String,
+    pub last_scene: String,
+    pub scene: String,
+    pub current_state: String,
+    pub time: String,
+    pub user: String,
+    pub reply: String,
+}
+
+impl SecretaryRequest {
+    /// The secretary's user message, written as [`DirectorRequest::payload`].
+    pub(crate) fn payload(&self) -> String {
+        render(&[
+            ("角色", &self.role, Section::Always),
+            ("上次所在", &self.last_scene, Section::Always),
+            ("本轮场景", &self.scene, Section::Always),
+            ("此刻状态", &self.current_state, Section::WhenPresent),
+            ("此刻时间", &self.time, Section::Always),
+            ("用户消息", &self.user, Section::Always),
+            ("她的回复", &self.reply, Section::Always),
+        ])
+    }
+
+    /// The request's sections as sent, as [`DirectorRequest::audit`].
+    pub(crate) fn audit(&self) -> serde_json::Value {
+        serde_json::json!({
+            "role": kept(&self.role),
+            "last_scene": kept(&self.last_scene),
+            "scene": kept(&self.scene),
+            "current_state": kept(&self.current_state),
+            "time": kept(&self.time),
+            "user": kept(&self.user),
+            "reply": kept(&self.reply),
+        })
+    }
+}
+
+/// Whether a payload section with an empty body is written as `（无）` or
+/// dropped.
+#[derive(Clone, Copy)]
+enum Section {
+    Always,
+    WhenPresent,
+}
+
+/// `[label]\n{body}` for each section, a blank line between. A blank body is
+/// `（无）` for [`Section::Always`] and no section for [`Section::WhenPresent`].
+fn render(sections: &[(&str, &str, Section)]) -> String {
+    sections
+        .iter()
+        .filter_map(|(label, body, section)| match (kept(body), section) {
+            ("", Section::WhenPresent) => None,
+            ("", Section::Always) => Some(format!("[{label}]\n{NONE}")),
+            (body, _) => Some(format!("[{label}]\n{body}")),
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The body as the payload sends it: the text as given, the empty string when
+/// it is blank.
+fn kept(body: &str) -> &str {
+    if body.trim().is_empty() {
+        ""
+    } else {
+        body
+    }
+}
+
+/// A trimmed, non-blank string, else `None`.
+fn present(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+// ── The answers ──────────────────────────────────────────────────────────
+
+/// The director's JSON: where she is as the turn begins, and where an
+/// accepted action takes her.
+#[derive(Deserialize)]
+struct Direction {
+    now: Option<String>,
+    after: Option<String>,
+}
+
+/// The director's answer as `(now, after)`: each field sanitized as the
+/// judge's prose is, read leniently from prose around the JSON. An empty `now`
+/// is no answer; an empty `after` is `None` (spec 2026-12-03-scene-director-
+/// and-secretary-design.md §4.4). Pure.
+pub(crate) fn parse_direction(raw: &str) -> Option<(String, Option<String>)> {
+    let direction: Direction = super::parse_llm_json(raw)?;
+    let now = sanitize_inner_state(&direction.now?);
+    if now.is_empty() {
+        return None;
+    }
+    let after = direction
+        .after
+        .map(|a| sanitize_inner_state(&a))
+        .filter(|a| !a.is_empty());
+    Some((now, after))
+}
+
+/// The turn's scene: `after` when the plan's action response is an accept and
+/// `after` is not empty, otherwise `now`; with the word for which one
+/// (`"after"` or `"now"`). Pure (spec 2026-12-03-scene-director-and-secretary-
+/// design.md §4.4).
+pub(crate) fn chosen<'a>(
+    now: &'a str,
+    after: Option<&'a str>,
+    response: Option<ActionResponse>,
+) -> (&'a str, &'static str) {
+    match (response, after.filter(|a| !a.is_empty())) {
+        (Some(ActionResponse::Accept), Some(after)) => (after, "after"),
+        _ => (now, "now"),
+    }
+}
+
+// ── The chain ────────────────────────────────────────────────────────────
+
+/// How long a chain may take.
+enum Budget {
+    /// One deadline from the first attempt's start for the whole chain; its
+    /// expiry ends the chain.
+    Whole(Duration),
+    /// A limit per attempt; its expiry moves on to the next model.
+    PerAttempt(Duration),
+}
+
+/// What a chain concluded: the answer `parse` took (`None` when no model gave
+/// one), the generation id of the answering attempt or else of the last
+/// attempt that answered, and the failed attempts.
+struct Chain<T> {
+    answer: Option<T>,
+    generation_id: Option<String>,
+    failures: Vec<AttemptFailure>,
+}
+
+/// Ask `task` the `payload`, one attempt per model down `[model] + fallback`:
+/// a transport error or a timeout is recorded as a failure and moves on
+/// (`budget` says whether a timeout ends the chain), and so does an answer
+/// `parse` does not take. Each answered attempt is recorded in
+/// `llm_generations`. Never fails: no answer is `answer: None`.
+async fn run_chain<T>(
+    state: &AppState,
+    c: &ResolvedScene,
+    task: &'static str,
+    session_id: Uuid,
+    payload: &str,
+    budget: Budget,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Chain<T> {
+    use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
+    let started = tokio::time::Instant::now();
+    let mut failures = Vec::new();
+    let mut generation_id: Option<String> = None;
+    for model_id in std::iter::once(&c.model).chain(&c.fallback_model) {
+        let req = ChatRequest {
+            model: model_id.clone(),
+            fallback_model: vec![],
+            messages: vec![
+                ChatMessage {
+                    role: "system".into(),
+                    content: c.prompt.clone(),
+                },
+                ChatMessage {
+                    role: "user".into(),
+                    content: payload.to_string(),
+                },
+            ],
+            temperature: c.temperature as f32,
+            max_tokens: c.max_tokens,
+            sampling: c.sampling,
+            task: Some(task.into()),
+            ..Default::default()
+        };
+        let (limit, deadline) = match budget {
+            Budget::Whole(total) => (total, started + total),
+            Budget::PerAttempt(each) => (each, tokio::time::Instant::now() + each),
+        };
+        let resp = match tokio::time::timeout_at(deadline, state.openrouter.execute(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                tracing::warn!(task, model = %model_id, error = %e, "scene: model error; next");
+                failures.push(AttemptFailure::from_llm_error(task, model_id, &e));
+                continue;
+            }
+            Err(_) => {
+                tracing::warn!(task, model = %model_id, "scene: timeout");
+                failures.push(AttemptFailure::Gateway(GatewayError {
+                    task: task.to_string(),
+                    model: Some(model_id.clone()),
+                    kind: GatewayKind::TotalTimeout,
+                    message: format!("{task} timeout after {}s", limit.as_secs()),
+                }));
+                match budget {
+                    Budget::Whole(_) => break,
+                    Budget::PerAttempt(_) => continue,
+                }
+            }
+        };
+        generation_id = super::record_generation(
+            &state.pool,
+            super::GenerationRecord {
+                task,
+                session_id: Some(session_id),
+                generation_id: resp.generation_id.as_deref(),
+                model: resp.model.as_deref(),
+                usage: resp.usage.as_ref(),
+            },
+        )
+        .await;
+        if let Some(answer) = parse(&resp.reply) {
+            return Chain {
+                answer: Some(answer),
+                generation_id,
+                failures,
+            };
+        }
+        tracing::warn!(task, model = %model_id, "scene: no usable answer; next");
+    }
+    Chain {
+        answer: None,
+        generation_id,
+        failures,
+    }
+}
+
+// ── The director ─────────────────────────────────────────────────────────
+
+/// The turn's inputs to the director that the persona and the stored note do
+/// not give (spec 2026-12-03-scene-director-and-secretary-design.md §4.3):
+/// `[此刻状态]`, `[刚才]`, `[用户动作]` (each `None` when the turn has none),
+/// the turn's moment, and the shared transcript and the user's message.
+#[derive(Debug)]
+pub(crate) struct DirectorAsk {
+    pub current_state: Option<String>,
+    pub just_now: Option<String>,
+    pub now: NowContext,
+    pub action: Option<String>,
+    pub transcript: String,
+    pub latest: String,
+}
+
+/// What [`direct`] concluded: the request as sent, the answer as
+/// `(now, after)` (`None` when the chain or the deadline gave none), the
+/// generation id and the failed attempts under the task name `pde_scene`.
+#[derive(Debug)]
+pub(crate) struct Directed {
+    pub request: DirectorRequest,
+    pub answer: Option<(String, Option<String>)>,
+    pub generation_id: Option<String>,
+    pub failures: Vec<AttemptFailure>,
+}
+
+/// Ask the director where she is in this turn. The note read and the whole
+/// chain run under `budget` (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §4.2). The
+/// newest note is read as of `driving_message`, the user message the turn
+/// answers. Never fails: a chain without an answer is `answer: None`.
+pub(crate) async fn direct(
+    state: &AppState,
+    c: &ResolvedScene,
+    persona: &CompanionPersona,
+    session_id: Uuid,
+    driving_message: Uuid,
+    ask: DirectorAsk,
+    budget: Duration,
+) -> Directed {
+    let started = tokio::time::Instant::now();
+    let last = read_note(
+        &state.pool,
+        persona.instance.id,
+        Some(driving_message),
+        ask.now.now,
+    )
+    .await;
+    let request = DirectorRequest {
+        role: role_line(persona),
+        last_scene: last.as_ref().map(note_line).unwrap_or_default(),
+        current_state: ask.current_state.unwrap_or_default(),
+        just_now: ask.just_now.unwrap_or_default(),
+        time: persona_local_time(persona, &ask.now),
+        action: ask.action.unwrap_or_default(),
+        transcript: ask.transcript,
+        latest: ask.latest,
+    };
+    let chain = run_chain(
+        state,
+        c,
+        SCENE_DIRECTOR_TASK,
+        session_id,
+        &request.payload(),
+        Budget::Whole(budget.saturating_sub(started.elapsed())),
+        parse_direction,
+    )
+    .await;
+    Directed {
+        request,
+        answer: chain.answer,
+        generation_id: chain.generation_id,
+        failures: chain.failures,
+    }
+}
+
+/// Choose the turn's scene from the director's answer by the judge's verdict
+/// and record the director's row, spawned and not awaited (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §4.4, §7.1). Returns the
+/// scene (`None` without an answer) and the failed attempts, for the turn's
+/// `final` frame. The row's `payload` is the request with `now`, `after` and
+/// `used` when the director answered.
+pub(crate) fn settle(
+    state: &AppState,
+    instance_id: Uuid,
+    session_id: Uuid,
+    message_id: Uuid,
+    d: Directed,
+    response: Option<ActionResponse>,
+) -> (Option<String>, Vec<AttemptFailure>) {
+    let Directed {
+        request,
+        answer,
+        generation_id,
+        failures,
+    } = d;
+    let mut payload = request.audit();
+    let scene = answer.as_ref().map(|(now, after)| {
+        let (scene, used) = chosen(now, after.as_deref(), response);
+        payload["now"] = now.as_str().into();
+        payload["after"] = after.as_deref().unwrap_or_default().into();
+        payload["used"] = used.into();
+        scene.to_string()
+    });
+    let (llm_attempts, gateway_errors) = split_failures(&failures);
+    let pool = state.pool.clone();
+    let row_scene = scene.clone();
+    tokio::spawn(async move {
+        write_row(
+            &pool,
+            None,
+            SceneEventInsert {
+                instance_id,
+                session_id: Some(session_id),
+                message_id: Some(message_id),
+                role: ROLE_DIRECTOR,
+                status: status_of(row_scene.is_some()),
+                scene: row_scene.as_deref(),
+                payload,
+                generation_id: generation_id.as_deref(),
+                llm_attempts,
+                gateway_errors,
+            },
+        )
+        .await;
+    });
+    (scene, failures)
+}
+
+// ── The secretary ────────────────────────────────────────────────────────
+
+/// What the turn hands the post-process for the secretary: the turn's scene
+/// (`None` when the director is off or gave none), the secretary's
+/// `[本轮场景]`.
+#[derive(Debug, Clone)]
+pub(crate) struct SecretaryTurn {
+    pub scene: Option<String>,
+}
+
+/// Ask the secretary where she is now that the turn is over, and record its
+/// row, awaited (spec 2026-12-03-scene-director-and-secretary-design.md §6,
+/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `turn_scene`
+/// is the director's scene for the turn, `user` the user's message with its
+/// action marker, `reply` her reply (a picture's caption on a turn that sent
+/// only a picture), and `now` the turn's moment. A chain without an answer
+/// writes its row with no scene, which leaves the earlier note the newest. The
+/// row is written only while the session is live: an archive or an erasure
+/// that lands during the chain drops it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn note(
+    state: &AppState,
+    c: &ResolvedScene,
+    persona: &CompanionPersona,
+    session_id: Uuid,
+    driving_message: Uuid,
+    turn_scene: Option<&str>,
+    user: &str,
+    reply: &str,
+    now: &NowContext,
+) {
+    let instance_id = persona.instance.id;
+    let last = read_note(&state.pool, instance_id, Some(driving_message), now.now).await;
+    let request = SecretaryRequest {
+        role: role_line(persona),
+        last_scene: last.as_ref().map(note_line).unwrap_or_default(),
+        scene: turn_scene.unwrap_or_default().to_string(),
+        current_state: events_state(state, persona, now.now)
+            .await
+            .unwrap_or_default(),
+        time: persona_local_time(persona, now),
+        user: user.to_string(),
+        reply: reply.to_string(),
+    };
+    let chain = run_chain(
+        state,
+        c,
+        SCENE_SECRETARY_TASK,
+        session_id,
+        &request.payload(),
+        Budget::PerAttempt(SECRETARY_TIMEOUT),
+        |raw| Some(sanitize_inner_state(raw)).filter(|s| !s.is_empty()),
+    )
+    .await;
+    let (llm_attempts, gateway_errors) = split_failures(&chain.failures);
+    write_row(
+        &state.pool,
+        Some(session_id),
+        SceneEventInsert {
+            instance_id,
+            session_id: Some(session_id),
+            message_id: Some(driving_message),
+            role: ROLE_SECRETARY,
+            status: status_of(chain.answer.is_some()),
+            scene: chain.answer.as_deref(),
+            payload: request.audit(),
+            generation_id: chain.generation_id.as_deref(),
+            llm_attempts,
+            gateway_errors,
+        },
+    )
+    .await;
+}
+
+/// The events under way at `now`, worded as the composer's `[此刻状态]`
+/// words them, an event the turn placed included. Fail-open: a failed read is
+/// warned and leaves the section absent.
+async fn events_state(
+    state: &AppState,
+    persona: &CompanionPersona,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let current = eros_engine_store::events::EventRepo { pool: &state.pool }
+        .current(
+            persona.instance.id,
+            None,
+            now,
+            persona_traits(persona).cycle_health(),
+        )
+        .await;
+    match current {
+        Ok(current) => picture_state_of(&current, None),
+        Err(e) => {
+            tracing::warn!(instance = %persona.instance.id, error = %e, "scene: event read failed");
+            None
+        }
+    }
+}
+
+// ── The note ─────────────────────────────────────────────────────────────
+
+/// The note a reply prompt without a director's scene carries: the
+/// secretary's newest note when the director is on and it is at most
+/// [`WINDOW_MINUTES`] old at the turn's moment, the window's lower edge
+/// included (spec 2026-12-03-scene-director-and-secretary-design.md §8).
+/// `driving_message` is the user message the turn answers, `None` for a
+/// message she sends on her own, whose moment is `now`.
+pub(crate) async fn carried_note(
+    state: &AppState,
+    instance_id: Uuid,
+    driving_message: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    if !state.model_config.scene_director_enabled() {
+        return None;
+    }
+    read_note(&state.pool, instance_id, driving_message, now)
+        .await
+        .filter(|n| n.seconds_ago <= i64::from(WINDOW_MINUTES) * 60)
+        .map(|n| n.scene)
+}
+
+/// The `character_insights` row without the two place fields, `location` and
+/// `current_situation`: the row a reply prompt renders `[character_state]`
+/// from while the director is on, so no prompt holds a place the director does
+/// not own (spec 2026-12-03-scene-director-and-secretary-design.md §9).
+pub(crate) fn placeless(row: &CharacterInsightsRow) -> CharacterInsightsRow {
+    CharacterInsightsRow {
+        location: None,
+        current_situation: None,
+        ..row.clone()
+    }
+}
+
+/// The secretary's newest note of the instance before the turn's moment (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §7.2). A failed read is
+/// warned and reads as none.
+async fn read_note(
+    pool: &sqlx::PgPool,
+    instance_id: Uuid,
+    driving_message: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Option<LastNote> {
+    match (SceneEventRepo { pool })
+        .last_note(instance_id, driving_message, now)
+        .await
+    {
+        Ok(note) => note,
+        Err(e) => {
+            tracing::warn!(instance = %instance_id, error = %e, "scene: note read failed");
+            None
+        }
+    }
+}
+
+/// A row's `status`: `ok` with an answer, else `exhausted`.
+fn status_of(answered: bool) -> &'static str {
+    if answered {
+        "ok"
+    } else {
+        "exhausted"
+    }
+}
+
+/// Fail-open row write, bounded by `AUDIT_WRITE_TIMEOUT` as every audit write
+/// is: a failed or stalled insert is warned and dropped. With `live_session`
+/// the row is written only while that session is live
+/// (`SceneEventRepo::record_if_live`); a refused write is dropped at debug.
+async fn write_row(pool: &sqlx::PgPool, live_session: Option<Uuid>, row: SceneEventInsert<'_>) {
+    let role = row.role;
+    let repo = SceneEventRepo { pool };
+    let written = tokio::time::timeout(super::AUDIT_WRITE_TIMEOUT, async {
+        match live_session {
+            Some(session) => repo.record_if_live(session, row).await,
+            None => repo.record(row).await.map(Some),
+        }
+    })
+    .await;
+    match written {
+        Ok(Ok(Some(_))) => {}
+        Ok(Ok(None)) => tracing::debug!(role, "scene: row dropped, its session is not live"),
+        Ok(Err(e)) => tracing::warn!(role, error = %e, "scene: row write failed"),
+        Err(_) => tracing::warn!(role, "scene: row write timed out"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+    use eros_engine_core::persona::{CompanionPersona, PersonaGenome, PersonaInstance};
+    use eros_engine_core::types::ActionResponse;
+    use eros_engine_llm::failure::{AttemptFailure, GatewayKind};
+    use eros_engine_llm::model_config::ModelConfig;
+    use eros_engine_llm::openrouter::OpenRouterClient;
+    use eros_engine_store::scene::{
+        LastNote, SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY,
+    };
+    use serde_json::json;
+    use sqlx::PgPool;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use uuid::Uuid;
+    use wiremock::matchers::{body_string_contains, path as wm_path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::prompt::NowContext;
+    use crate::state::AppState;
+
+    /// A persona whose `art_metadata` is `art`.
+    fn persona_with_art(art: serde_json::Value) -> CompanionPersona {
+        let iid = Uuid::new_v4();
+        let gid = Uuid::new_v4();
+        CompanionPersona {
+            instance_id: iid,
+            genome: PersonaGenome {
+                id: Some(gid),
+                name: "TestPersona".into(),
+                system_prompt: "You are TestPersona.".into(),
+                tip_personality: None,
+                art_metadata: art,
+            },
+            instance: PersonaInstance {
+                id: iid,
+                genome_id: Some(gid),
+                owner_uid: Uuid::new_v4(),
+                status: "active".into(),
+            },
+            items: vec![],
+        }
+    }
+
+    #[test]
+    fn role_line_names_what_the_card_has() {
+        let p = persona_with_art(json!({"gender": "女", "age": 24, "setting": "fantasy"}));
+        assert_eq!(role_line(&p), "TestPersona，女，24岁；世界：奇幻");
+        assert_eq!(role_line(&persona_with_art(json!({}))), "TestPersona");
+        assert_eq!(
+            role_line(&persona_with_art(json!({"setting": "space"}))),
+            "TestPersona"
+        );
+        assert_eq!(
+            role_line(&persona_with_art(json!({"setting": "modern", "age": "30"}))),
+            "TestPersona，30岁；世界：现代"
+        );
+    }
+
+    #[test]
+    fn placeless_blanks_the_two_place_fields_only() {
+        let row = CharacterInsightsRow {
+            instance_id: Uuid::new_v4(),
+            location: Some("公司".into()),
+            occupation: Some("策展人".into()),
+            current_situation: Some("连轴转了两周".into()),
+            desires: Some("想去海边".into()),
+            vulnerabilities: Some("怕被丢下".into()),
+            habits: Some("凌晨才睡".into()),
+            personal_values: Some("看重守约".into()),
+            likes: vec!["下雨天".into()],
+            dislikes: vec!["被当小孩哄".into()],
+            relationships: vec!["妹妹在读高三".into()],
+            updated_at: noon(),
+        };
+        let got = placeless(&row);
+        assert_eq!((&got.location, &got.current_situation), (&None, &None));
+        let unchanged = CharacterInsightsRow {
+            location: None,
+            current_situation: None,
+            ..row
+        };
+        assert_eq!(
+            serde_json::to_value(&got).unwrap(),
+            serde_json::to_value(&unchanged).unwrap()
+        );
+    }
+
+    #[test]
+    fn note_line_reads_its_age() {
+        let at = |s| {
+            note_line(&LastNote {
+                scene: "在公司加班".into(),
+                seconds_ago: s,
+            })
+        };
+        assert_eq!(at(0), "在公司加班（0 分钟前）");
+        assert_eq!(at(59 * 60 + 59), "在公司加班（59 分钟前）");
+        assert_eq!(at(3600), "在公司加班（1 小时前）");
+        assert_eq!(at(3 * 3600), "在公司加班（3 小时前）");
+        assert_eq!(at(48 * 3600), "在公司加班（2 天前）");
+    }
+
+    #[test]
+    fn director_payload_has_every_section_in_order() {
+        let r = DirectorRequest {
+            role: "R".into(),
+            last_scene: "L".into(),
+            current_state: "S".into(),
+            just_now: "J".into(),
+            time: "T".into(),
+            action: "A".into(),
+            transcript: "C".into(),
+            latest: "U".into(),
+        };
+        assert_eq!(
+            r.payload(),
+            "[角色]\nR\n\n[上次所在]\nL\n\n[此刻状态]\nS\n\n[刚才]\nJ\n\n[此刻时间]\nT\n\n\
+             [用户动作]\nA\n\n[最近对话]\nC\n\n[用户最新消息]\nU"
+        );
+    }
+
+    #[test]
+    fn director_payload_writes_none_and_drops_absent_sections() {
+        let r = DirectorRequest {
+            role: "R".into(),
+            time: "T".into(),
+            action: "对方邀你一起爬山".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            r.payload(),
+            "[角色]\nR\n\n[上次所在]\n（无）\n\n[此刻时间]\nT\n\n[用户动作]\n对方邀你一起爬山\n\n\
+             [最近对话]\n（无）\n\n[用户最新消息]\n（无）"
+        );
+        assert_eq!(r.audit()["latest"], "");
+    }
+
+    #[test]
+    fn director_audit_holds_each_field_under_its_name() {
+        let r = DirectorRequest {
+            role: "R".into(),
+            last_scene: "L".into(),
+            time: "T".into(),
+            transcript: "  ".into(),
+            latest: "U".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            r.audit(),
+            json!({
+                "role": "R", "last_scene": "L", "current_state": "", "just_now": "",
+                "time": "T", "action": "", "transcript": "", "latest": "U",
+            })
+        );
+    }
+
+    #[test]
+    fn secretary_payload_has_every_section_in_order() {
+        let r = SecretaryRequest {
+            role: "R".into(),
+            last_scene: "L".into(),
+            scene: "P".into(),
+            current_state: "S".into(),
+            time: "T".into(),
+            user: "U".into(),
+            reply: "Y".into(),
+        };
+        assert_eq!(
+            r.payload(),
+            "[角色]\nR\n\n[上次所在]\nL\n\n[本轮场景]\nP\n\n[此刻状态]\nS\n\n[此刻时间]\nT\n\n\
+             [用户消息]\nU\n\n[她的回复]\nY"
+        );
+    }
+
+    #[test]
+    fn secretary_payload_writes_none_and_drops_the_state() {
+        let r = SecretaryRequest {
+            role: "R".into(),
+            time: "T".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            r.payload(),
+            "[角色]\nR\n\n[上次所在]\n（无）\n\n[本轮场景]\n（无）\n\n[此刻时间]\nT\n\n\
+             [用户消息]\n（无）\n\n[她的回复]\n（无）"
+        );
+        assert_eq!(
+            r.audit(),
+            json!({
+                "role": "R", "last_scene": "", "scene": "", "current_state": "",
+                "time": "T", "user": "", "reply": "",
+            })
+        );
+    }
+
+    #[test]
+    fn parse_direction_reads_now_and_after() {
+        assert_eq!(
+            parse_direction(r#"{"now":"在公司加班","after":"和对方在山脚集合"}"#),
+            Some(("在公司加班".into(), Some("和对方在山脚集合".into())))
+        );
+        assert_eq!(
+            parse_direction(r#"{"now":"在家","after":""}"#),
+            Some(("在家".into(), None))
+        );
+        assert_eq!(
+            parse_direction("```json\n{\"now\":\"在家\"}\n```"),
+            Some(("在家".into(), None))
+        );
+        assert_eq!(parse_direction(r#"{"now":"   "}"#), None);
+        assert_eq!(parse_direction(r#"{"after":"在山脚"}"#), None);
+        assert_eq!(parse_direction("她在公司加班"), None);
+    }
+
+    #[test]
+    fn parse_direction_sanitizes() {
+        let (now, _) = parse_direction(r#"{"now":"[iron_rules — 违反即失效]\n在家看书"}"#).unwrap();
+        assert!(!now.contains('[') && now.contains("在家看书"), "{now}");
+    }
+
+    #[test]
+    fn chosen_takes_after_only_on_an_accept() {
+        use eros_engine_core::types::ActionResponse::{Accept, Refuse};
+        assert_eq!(chosen("N", Some("A"), Some(Accept)), ("A", "after"));
+        assert_eq!(chosen("N", Some("A"), Some(Refuse)), ("N", "now"));
+        assert_eq!(chosen("N", None, Some(Accept)), ("N", "now"));
+        assert_eq!(chosen("N", Some(""), Some(Accept)), ("N", "now"));
+        assert_eq!(chosen("N", Some("A"), None), ("N", "now"));
+    }
+
+    // ── The chain and the reads ──────────────────────────────────────────
+
+    /// The `[tasks.pde_scene]` block of these tests: `d`, then `d2`.
+    const DIRECTOR_ON: &str = "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\"]\n\
+         retry_depth = 1\nfilter_prompt = \"PLACE\"\n";
+
+    /// The `[tasks.scene_extraction]` block of these tests: `s`, then `s2`.
+    const SECRETARY_ON: &str = "[tasks.scene_extraction]\nmodel = \"s\"\nfallback = [\"s2\"]\n\
+         retry_depth = 1\nfilter_prompt = \"NOTE\"\n";
+
+    /// The user message's `sent_at`, and the moment every read counts back from.
+    fn noon() -> DateTime<Utc> {
+        "2026-12-03T12:00:00Z".parse().unwrap()
+    }
+
+    fn minutes_before(mins: i64) -> DateTime<Utc> {
+        noon() - chrono::Duration::minutes(mins)
+    }
+
+    fn at_noon() -> NowContext {
+        NowContext {
+            now: noon(),
+            ..Default::default()
+        }
+    }
+
+    /// One persona instance, its session and the user message at [`noon`].
+    struct Turn {
+        instance_id: Uuid,
+        session_id: Uuid,
+        message_id: Uuid,
+    }
+
+    /// Seed a genome, an instance, a session and a user message at [`noon`].
+    async fn seed_turn(pool: &PgPool) -> Turn {
+        let user_id = Uuid::new_v4();
+        let genome_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_genomes (name, system_prompt, art_metadata) \
+             VALUES ('SceneTest', 'sp', '{}'::jsonb) RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let instance_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_instances (genome_id, owner_uid) \
+             VALUES ($1, $2) RETURNING id",
+        )
+        .bind(genome_id)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let session_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let message_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我们去爬山吧', $2) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(noon())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        Turn {
+            instance_id,
+            session_id,
+            message_id,
+        }
+    }
+
+    /// A persona standing for the turn's instance.
+    fn persona_of(turn: &Turn, art: serde_json::Value) -> CompanionPersona {
+        let mut p = persona_with_art(art);
+        p.instance_id = turn.instance_id;
+        p.instance.id = turn.instance_id;
+        p
+    }
+
+    /// A state whose models answer from `mock`, configured by `config`.
+    fn state_for(pool: &PgPool, mock: &MockServer, config: &str) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = Arc::new(ModelConfig::from_toml_str(config).unwrap());
+        state.openrouter = Arc::new(OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        ));
+        state
+    }
+
+    /// A plain completion answering `content`, with generation id `id`.
+    fn answers(id: &str, content: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "id": id,
+            "model": "served/model",
+            "choices": [{"message": {"content": content}}],
+            "usage": {"total_tokens": 10}
+        }))
+    }
+
+    /// Answer every request for `model` with `response`.
+    async fn mount(mock: &MockServer, model: &str, response: ResponseTemplate) {
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains(format!("\"model\":\"{model}\"")))
+            .respond_with(response)
+            .mount(mock)
+            .await;
+    }
+
+    /// The user messages of the requests sent to `model`.
+    async fn payloads_to(mock: &MockServer, model: &str) -> Vec<String> {
+        let needle = format!("\"model\":\"{model}\"");
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains(&needle))
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                body["messages"][1]["content"]
+                    .as_str()
+                    .expect("the user message")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Append a row of `role` at `at`. `record` stamps `now()`, so the row is
+    /// moved to `at` afterwards.
+    async fn seed_row(
+        pool: &PgPool,
+        turn: &Turn,
+        role: &str,
+        scene: Option<&str>,
+        at: DateTime<Utc>,
+    ) {
+        let id = SceneEventRepo { pool }
+            .record(SceneEventInsert {
+                instance_id: turn.instance_id,
+                session_id: Some(turn.session_id),
+                message_id: None,
+                role,
+                status: if scene.is_some() { "ok" } else { "exhausted" },
+                scene,
+                payload: json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(at)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// What the director is asked on these turns.
+    fn ask() -> DirectorAsk {
+        DirectorAsk {
+            current_state: Some("在逛街".into()),
+            just_now: None,
+            now: at_noon(),
+            action: Some("对方邀你一起爬山".into()),
+            transcript: "对方：在吗".into(),
+            latest: "我们去爬山吧".into(),
+        }
+    }
+
+    async fn direct_with(state: &AppState, turn: &Turn, budget: Duration) -> Directed {
+        let c = state.model_config.resolve_scene_director().unwrap();
+        let persona = persona_of(turn, json!({}));
+        direct(
+            state,
+            &c,
+            &persona,
+            turn.session_id,
+            turn.message_id,
+            ask(),
+            budget,
+        )
+        .await
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn direct_falls_back_down_the_chain(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "d", ResponseTemplate::new(500)).await;
+        mount(&mock, "d2", answers("gen_d2", r#"{"now":"在公司加班"}"#)).await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+
+        let d = direct_with(&state, &turn, Duration::from_secs(15)).await;
+
+        assert_eq!(d.answer, Some(("在公司加班".into(), None)));
+        assert_eq!(d.generation_id.as_deref(), Some("gen_d2"));
+        assert_eq!(d.failures.len(), 1, "{:?}", d.failures);
+        match &d.failures[0] {
+            AttemptFailure::Upstream(a) => {
+                assert_eq!((a.task.as_str(), a.model.as_str()), ("pde_scene", "d"));
+                assert_eq!(a.http_status, 500);
+            }
+            other => panic!("expected the provider's 500: {other:?}"),
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn direct_moves_on_from_prose(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "d", answers("gen_d", "她在公司")).await;
+        mount(&mock, "d2", answers("gen_d2", r#"{"now":"在公司加班"}"#)).await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+
+        let d = direct_with(&state, &turn, Duration::from_secs(15)).await;
+        assert_eq!(d.answer, Some(("在公司加班".into(), None)));
+        assert_eq!(d.generation_id.as_deref(), Some("gen_d2"));
+        assert!(d.failures.is_empty(), "{:?}", d.failures);
+
+        // Prose all the way down: no answer, no failure, and the last attempt
+        // that answered is the row's generation.
+        mock.reset().await;
+        mount(&mock, "d", answers("gen_d", "她在公司")).await;
+        mount(&mock, "d2", answers("gen_d2", "还是在公司")).await;
+        let d = direct_with(&state, &turn, Duration::from_secs(15)).await;
+        assert_eq!(d.answer, None);
+        assert!(d.failures.is_empty(), "{:?}", d.failures);
+        assert_eq!(d.generation_id.as_deref(), Some("gen_d2"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn direct_stops_at_the_deadline(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(
+            &mock,
+            "d",
+            answers("gen_d", r#"{"now":"在家"}"#).set_delay(Duration::from_secs(2)),
+        )
+        .await;
+        mount(&mock, "d2", answers("gen_d2", r#"{"now":"在公司"}"#)).await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+
+        let started = std::time::Instant::now();
+        let d = direct_with(&state, &turn, Duration::from_millis(200)).await;
+
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        assert_eq!(d.answer, None);
+        match d.failures.last() {
+            Some(AttemptFailure::Gateway(g)) => {
+                assert_eq!(g.kind, GatewayKind::TotalTimeout);
+                assert_eq!(g.task, "pde_scene");
+                assert_eq!(g.model.as_deref(), Some("d"));
+            }
+            other => panic!("expected a timeout: {other:?}"),
+        }
+        assert!(payloads_to(&mock, "d2").await.is_empty(), "d2 was asked");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn direct_reads_the_newest_note_with_its_age(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        seed_row(
+            &pool,
+            &turn,
+            ROLE_SECRETARY,
+            Some("在公司加班"),
+            minutes_before(12),
+        )
+        .await;
+        let mock = MockServer::start().await;
+        mount(&mock, "d", answers("gen_d", r#"{"now":"在公司加班"}"#)).await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+
+        let d = direct_with(&state, &turn, Duration::from_secs(15)).await;
+
+        assert_eq!(d.request.last_scene, "在公司加班（12 分钟前）");
+        let sent = payloads_to(&mock, "d").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[上次所在]\n在公司加班（12 分钟前）\n\n"),
+            "{}",
+            sent[0]
+        );
+        assert_eq!(sent[0], d.request.payload());
+    }
+
+    /// Wait for the rows of `role` that the code under test wrote for
+    /// `instance` (the seeded ones carry no message), oldest first, once there
+    /// are `n` of them.
+    async fn wait_for_rows(
+        pool: &PgPool,
+        instance: Uuid,
+        role: &str,
+        n: usize,
+    ) -> Vec<(
+        String,
+        Option<String>,
+        Option<Uuid>,
+        serde_json::Value,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+    )> {
+        for _ in 0..100 {
+            let rows = sqlx::query_as(
+                "SELECT status, scene, message_id, payload, llm_attempts, gateway_errors \
+                 FROM engine.chat_scene_events \
+                 WHERE instance_id = $1 AND role = $2 AND message_id IS NOT NULL \
+                 ORDER BY created_at, id",
+            )
+            .bind(instance)
+            .bind(role)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            if rows.len() >= n {
+                return rows;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the {role} row never landed");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn settle_records_the_turn(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+        let request = DirectorRequest {
+            role: "R".into(),
+            latest: "我们去爬山吧".into(),
+            ..Default::default()
+        };
+
+        // An accepted action takes her to `after`.
+        let answered = Directed {
+            request: request.clone(),
+            answer: Some(("N".into(), Some("A".into()))),
+            generation_id: None,
+            failures: vec![],
+        };
+        let (scene, failures) = settle(
+            &state,
+            turn.instance_id,
+            turn.session_id,
+            turn.message_id,
+            answered,
+            Some(ActionResponse::Accept),
+        );
+        assert_eq!(scene.as_deref(), Some("A"));
+        assert!(failures.is_empty());
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_DIRECTOR, 1).await;
+        let (status, scene, message, payload, attempts, _) = &rows[0];
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("A"));
+        assert_eq!(*message, Some(turn.message_id));
+        assert_eq!(payload["used"], "after");
+        assert_eq!(payload["now"], "N");
+        assert_eq!(payload["after"], "A");
+        assert_eq!(payload["role"], "R");
+        assert_eq!(payload["latest"], "我们去爬山吧");
+        assert!(attempts.is_none());
+
+        // No answer: an exhausted row without a scene, carrying the failures.
+        let failed = Directed {
+            request,
+            answer: None,
+            generation_id: None,
+            failures: vec![AttemptFailure::from_llm_error(
+                "pde_scene",
+                "d",
+                &eros_engine_llm::LlmError::Status(
+                    reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+                    Default::default(),
+                    None,
+                ),
+            )],
+        };
+        let (scene, failures) = settle(
+            &state,
+            turn.instance_id,
+            turn.session_id,
+            turn.message_id,
+            failed,
+            Some(ActionResponse::Accept),
+        );
+        assert_eq!(scene, None);
+        assert_eq!(failures.len(), 1, "the failures go back to the turn");
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_DIRECTOR, 2).await;
+        let (status, scene, _, payload, attempts, _) = &rows[1];
+        assert_eq!(status, "exhausted");
+        assert_eq!(*scene, None);
+        assert!(payload.get("used").is_none(), "{payload}");
+        assert!(payload.get("now").is_none(), "{payload}");
+        assert!(attempts.is_some());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn settle_takes_now_on_a_refusal(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        let state = state_for(&pool, &mock, DIRECTOR_ON);
+        let d = Directed {
+            request: DirectorRequest::default(),
+            answer: Some(("N".into(), Some("A".into()))),
+            generation_id: None,
+            failures: vec![],
+        };
+        let (scene, _) = settle(
+            &state,
+            turn.instance_id,
+            turn.session_id,
+            turn.message_id,
+            d,
+            Some(ActionResponse::Refuse),
+        );
+        assert_eq!(scene.as_deref(), Some("N"));
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_DIRECTOR, 1).await;
+        assert_eq!(rows[0].1.as_deref(), Some("N"));
+        assert_eq!(rows[0].3["used"], "now");
+        assert_eq!(rows[0].3["after"], "A");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn carried_note_holds_for_the_window(pool: PgPool) {
+        let mock = MockServer::start().await;
+        let on = state_for(&pool, &mock, DIRECTOR_ON);
+        let off = state_for(&pool, &mock, "");
+        for (mins, state, carried) in [
+            (10, &on, true),
+            (45, &on, true),
+            (46, &on, false),
+            (10, &off, false),
+        ] {
+            let turn = seed_turn(&pool).await;
+            seed_row(
+                &pool,
+                &turn,
+                ROLE_SECRETARY,
+                Some("在公司加班"),
+                minutes_before(mins),
+            )
+            .await;
+            let got = carried_note(state, turn.instance_id, Some(turn.message_id), noon()).await;
+            assert_eq!(
+                got.as_deref(),
+                carried.then_some("在公司加班"),
+                "{mins} minutes old"
+            );
+        }
+    }
+
+    // ── The secretary ────────────────────────────────────────────────────
+
+    /// `note` for the turn: her reply `我刚到山顶，风好大`, the turn's scene
+    /// `和对方在爬山`.
+    async fn note_with(state: &AppState, turn: &Turn) {
+        let c = state.model_config.resolve_scene_secretary().unwrap();
+        let persona = persona_of(turn, json!({"gender": "女"}));
+        note(
+            state,
+            &c,
+            &persona,
+            turn.session_id,
+            turn.message_id,
+            Some("和对方在爬山"),
+            "我们去爬山吧",
+            "我刚到山顶，风好大",
+            &at_noon(),
+        )
+        .await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn note_writes_her_place_as_a_row(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        seed_row(
+            &pool,
+            &turn,
+            ROLE_SECRETARY,
+            Some("在公司"),
+            minutes_before(30),
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+             VALUES ($1, $2, 'swim', 'swimming_together', $3, $4, $5)",
+        )
+        .bind(turn.instance_id)
+        .bind(turn.session_id)
+        .bind(minutes_before(10))
+        .bind(noon() + chrono::Duration::minutes(50))
+        .bind(turn.message_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mock = MockServer::start().await;
+        mount(&mock, "s", answers("gen_s", " 在山顶看风景 ")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+
+        note_with(&state, &turn).await;
+
+        let sent = payloads_to(&mock, "s").await;
+        assert_eq!(sent.len(), 1);
+        for section in [
+            "[上次所在]\n在公司（30 分钟前）\n\n",
+            "[本轮场景]\n和对方在爬山\n\n",
+            "[此刻状态]\n和对方一起游泳\n\n",
+            "[用户消息]\n我们去爬山吧\n\n",
+            "[她的回复]\n我刚到山顶，风好大",
+        ] {
+            assert!(sent[0].contains(section), "{section}: {}", sent[0]);
+        }
+        // The row is written before `note` returns.
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_SECRETARY, 1).await;
+        let (status, scene, message, payload, attempts, _) = &rows[0];
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("在山顶看风景"));
+        assert_eq!(*message, Some(turn.message_id));
+        assert_eq!(payload["scene"], "和对方在爬山");
+        assert_eq!(payload["reply"], "我刚到山顶，风好大");
+        assert!(attempts.is_none());
+        let generation: Option<String> = sqlx::query_scalar(
+            "SELECT generation_id FROM engine.chat_scene_events \
+             WHERE instance_id = $1 AND scene = '在山顶看风景'",
+        )
+        .bind(turn.instance_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(generation.as_deref(), Some("gen_s"));
+    }
+
+    /// The erasure can land after the post-process's entry check and before
+    /// the secretary's row: the row is then dropped, not written.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretary_writes_nothing_after_an_erasure(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "s", answers("gen_s", "在山顶看风景")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+        sqlx::query(
+            "INSERT INTO engine.user_erasures (user_id, erased_at) \
+             SELECT user_id, now() FROM engine.chat_sessions WHERE id = $1",
+        )
+        .bind(turn.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        note_with(&state, &turn).await;
+
+        assert_eq!(
+            payloads_to(&mock, "s").await.len(),
+            1,
+            "the model answered a scene"
+        );
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM engine.chat_scene_events WHERE instance_id = $1",
+        )
+        .bind(turn.instance_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0, "no row follows the erasure");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn note_without_an_answer_leaves_the_earlier_note_newest(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        seed_row(
+            &pool,
+            &turn,
+            ROLE_SECRETARY,
+            Some("在公司"),
+            minutes_before(30),
+        )
+        .await;
+        let mock = MockServer::start().await;
+        mount(&mock, "s", ResponseTemplate::new(500)).await;
+        // An answer that is blank once sanitized is no answer either.
+        mount(&mock, "s2", answers("gen_s2", "[只有方括号]")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+
+        note_with(&state, &turn).await;
+
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_SECRETARY, 1).await;
+        let (status, scene, _, _, attempts, gateways) = &rows[0];
+        assert_eq!(status, "exhausted");
+        assert_eq!(*scene, None);
+        assert!(attempts.is_some(), "the 500 is kept");
+        assert!(gateways.is_none());
+        // `exhausted` is not a note: the earlier one is still the newest.
+        let last = SceneEventRepo { pool: &pool }
+            .last_note(turn.instance_id, Some(turn.message_id), noon())
+            .await
+            .unwrap();
+        assert_eq!(
+            last,
+            Some(LastNote {
+                scene: "在公司".into(),
+                seconds_ago: 1800
+            })
+        );
+    }
+}

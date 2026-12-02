@@ -15,6 +15,7 @@ pub mod post_process;
 pub mod proactive;
 pub mod profile_rebuild;
 pub mod reasoning_call;
+pub(crate) mod scene;
 pub mod snapshot;
 pub mod speech;
 pub mod story;
