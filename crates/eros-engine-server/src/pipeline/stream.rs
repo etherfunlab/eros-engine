@@ -6380,10 +6380,7 @@ pub(crate) fn run_stream_with(
         // Only a reply joins the scene director; any other plan drops the
         // guard here, which aborts the call, and no row is written for it
         // (spec 2026-12-03-scene-director-and-secretary-design.md §4.2).
-        if !matches!(
-            plan.action_type,
-            ActionType::ReplyText | ActionType::ReplyImage | ActionType::ReplyTextImage
-        ) {
+        if !plan.action_type.is_text_reply() {
             director_call = AbortOnDrop(None);
         }
 
@@ -34699,16 +34696,23 @@ data: [DONE]\n\n"
         notes: &[(i64, &str)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
-        scene_turn_after(
+        use futures_util::StreamExt;
+        let (state, msg, mock, umid, instance) = prepare_scene_turn(
             pool, 0, content, action, verdict, compatible, config, models, notes, tweak,
         )
-        .await
+        .await;
+        let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
+            .collect()
+            .await;
+        (frames, mock, umid, instance)
     }
 
-    /// [`scene_turn`] after `prior` earlier user messages of the session, a
-    /// minute apart, the last a minute before the message.
+    /// [`scene_turn`] up to the turn itself, after `prior` earlier user
+    /// messages of the session, a minute apart, the last a minute before the
+    /// message. Returns the state, the message with `tweak` applied, the mock,
+    /// the user message id and the instance id.
     #[allow(clippy::too_many_arguments)]
-    async fn scene_turn_after(
+    async fn prepare_scene_turn(
         pool: &PgPool,
         prior: i64,
         content: &str,
@@ -34719,10 +34723,15 @@ data: [DONE]\n\n"
         models: Vec<(&str, wiremock::ResponseTemplate)>,
         notes: &[(i64, &str)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
-    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+    ) -> (
+        AppState,
+        PersistedUserMessage,
+        wiremock::MockServer,
+        Uuid,
+        Uuid,
+    ) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
-        use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -34879,10 +34888,7 @@ data: [DONE]\n\n"
             outfit: None,
         };
         tweak(&mut msg);
-        let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
-            .collect()
-            .await;
-        (frames, mock, umid, instance_id)
+        (state, msg, mock, umid, instance_id)
     }
 
     /// The director row written for the user message `message`: its status,
@@ -34984,6 +34990,9 @@ data: [DONE]\n\n"
             "{}",
             reply[0]
         );
+        // The note in its window is not carried beside the director's scene
+        // (spec §8).
+        assert!(!reply[0].contains("刚才所在"), "{}", reply[0]);
         let (_, _, payload) = director_row(&pool, umid).await;
         assert_eq!(payload["used"], "after", "{payload}");
         // The scene and the note reach no judge (spec §5).
@@ -35121,12 +35130,14 @@ data: [DONE]\n\n"
     }
 
     /// A turn that ends before the reply drops the director unjoined, which
-    /// aborts it: the turn waits for none of it and no row is written (spec
-    /// §4.2).
+    /// aborts it (spec §4.2): the ghost is sent without waiting for the
+    /// director, and with the stream held at that frame past the director's
+    /// answer, the aborted call records no generation and no row.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_ghost_waits_for_no_director(pool: PgPool) {
-        let started = std::time::Instant::now();
-        let (frames, _, _, instance) = scene_turn_after(
+        use futures_util::StreamExt;
+        let delay = std::time::Duration::from_secs(2);
+        let (state, msg, _mock, _, instance) = prepare_scene_turn(
             &pool,
             12,
             "在吗",
@@ -35136,20 +35147,38 @@ data: [DONE]\n\n"
             DIRECTOR_ON,
             vec![(
                 "director",
-                answers("gen_d", r#"{"now":"在公司加班"}"#)
-                    .set_delay(std::time::Duration::from_secs(10)),
+                answers("gen_d", r#"{"now":"在公司加班"}"#).set_delay(delay),
             )],
             &[],
             |_| {},
         )
         .await;
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(8),
-            "{:?}",
-            started.elapsed()
-        );
-        assert_eq!(meta_action_type(&frames), FrameActionType::Ghost);
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let session = msg.session_id;
+        let started = std::time::Instant::now();
+        let stream = run_stream(std::sync::Arc::new(state), msg, None);
+        futures_util::pin_mut!(stream);
+        loop {
+            match stream.next().await {
+                Some(ProtocolFrame::Meta { action_type, .. }) => {
+                    assert_eq!(action_type, FrameActionType::Ghost);
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the turn sent no meta frame"),
+            }
+        }
+        assert!(started.elapsed() < delay, "{:?}", started.elapsed());
+        tokio::time::sleep(delay + std::time::Duration::from_secs(1)).await;
+        let _: Vec<ProtocolFrame> = stream.collect().await;
+        let generations: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.llm_generations \
+             WHERE session_id = $1 AND task = 'pde_scene'",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(generations, 0, "the director's call ran on");
         assert_eq!(scene_rows(&pool, instance).await, 0);
     }
 
@@ -35171,5 +35200,49 @@ data: [DONE]\n\n"
         assert!(!reply[0].contains("此刻所在"), "{}", reply[0]);
         assert!(!reply[0].contains("刚才所在"), "{}", reply[0]);
         assert!(payloads_to(&mock, "director").await.is_empty());
+    }
+
+    /// A date's turn calls no director and carries no note, the director on
+    /// and a note in its window (spec §4.2, §8).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_date_turn_calls_no_director(pool: PgPool) {
+        use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        let s = date_scene(&pool, reply_text_verdict(), DIRECTOR_ON).await;
+        wiremock::Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"director\""))
+            .respond_with(answers("gen_d", r#"{"now":"在公司加班"}"#))
+            .mount(&s.mock)
+            .await;
+        let note = SceneEventRepo { pool: &pool }
+            .record(SceneEventInsert {
+                instance_id: s.instance_id,
+                session_id: Some(s.parent),
+                message_id: None,
+                role: ROLE_SECRETARY,
+                status: "ok",
+                scene: Some("在地铁上"),
+                payload: serde_json::json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE engine.chat_scene_events SET created_at = now() - interval '10 minutes' \
+             WHERE id = $1",
+        )
+        .bind(note)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        s.send(1, serde_json::json!({"content": "到了！"})).await;
+
+        let system = system_prompt_of(&companion_requests(&s.mock).await[0]);
+        assert!(!system.contains("此刻所在"), "{system}");
+        assert!(!system.contains("刚才所在"), "{system}");
+        assert!(payloads_to(&s.mock, "director").await.is_empty());
     }
 }
