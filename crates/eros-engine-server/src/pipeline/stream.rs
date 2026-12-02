@@ -6379,6 +6379,14 @@ pub(crate) fn run_stream_with(
             });
         }
 
+        // Only a reply joins the scene director; any other plan drops the
+        // guard here, before the turn's first frame, which aborts the call,
+        // and no row is written for it (spec
+        // 2026-12-03-scene-director-and-secretary-design.md §4.2).
+        if !plan.action_type.is_text_reply() {
+            director_call = AbortOnDrop(None);
+        }
+
         // The response in effect for this turn's action (spec 2026-10-05
         // §4.5), sent ahead of the reply. History and replay read it off the
         // row, so it is persisted only once the turn takes effect — where
@@ -6392,13 +6400,6 @@ pub(crate) fn run_stream_with(
         }
         if let Some(frame) = body_state_frame(user_msg.user_message_id, &given_effects, turn_needs) {
             yield frame;
-        }
-
-        // Only a reply joins the scene director; any other plan drops the
-        // guard here, which aborts the call, and no row is written for it
-        // (spec 2026-12-03-scene-director-and-secretary-design.md §4.2).
-        if !plan.action_type.is_text_reply() {
-            director_call = AbortOnDrop(None);
         }
 
         match plan.action_type {

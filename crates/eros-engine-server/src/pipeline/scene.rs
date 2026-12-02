@@ -391,8 +391,9 @@ pub(crate) struct Directed {
     pub failures: Vec<AttemptFailure>,
 }
 
-/// Ask the director where she is in this turn. The whole chain runs under
-/// `budget` (spec 2026-12-03-scene-director-and-secretary-design.md §4.2). The
+/// Ask the director where she is in this turn. The note read and the whole
+/// chain run under `budget` (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §4.2). The
 /// newest note is read as of `driving_message`, the user message the turn
 /// answers. Never fails: a chain without an answer is `answer: None`.
 pub(crate) async fn direct(
@@ -404,6 +405,7 @@ pub(crate) async fn direct(
     ask: DirectorAsk,
     budget: Duration,
 ) -> Directed {
+    let started = tokio::time::Instant::now();
     let last = read_note(
         &state.pool,
         persona.instance.id,
@@ -427,7 +429,7 @@ pub(crate) async fn direct(
         SCENE_DIRECTOR_TASK,
         session_id,
         &request.payload(),
-        Budget::Whole(budget),
+        Budget::Whole(budget.saturating_sub(started.elapsed())),
         parse_direction,
     )
     .await;
