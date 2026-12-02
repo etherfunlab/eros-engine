@@ -145,6 +145,12 @@ const BLANKS: &[Blank] = &[
         carries_content: "payload IS NOT NULL",
     },
     Blank {
+        table: "chat_scene_events",
+        clear: "scene = NULL, payload = NULL",
+        scope: BY_INSTANCE,
+        carries_content: "scene IS NOT NULL OR payload IS NOT NULL",
+    },
+    Blank {
         table: "companion_affinity",
         clear: "feeling_clause = NULL, feeling_clause_at = NULL",
         scope: BY_USER,
@@ -357,6 +363,11 @@ mod tests {
             "payload IS NOT NULL",
         ),
         (
+            "chat_scene_events",
+            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+            "scene IS NOT NULL OR payload IS NOT NULL",
+        ),
+        (
             "companion_affinity",
             "user_id = $1",
             "feeling_clause IS NOT NULL OR feeling_clause_at IS NOT NULL",
@@ -404,6 +415,8 @@ mod tests {
          SELECT gen_random_uuid(), p.i, 'extraction', 'ok', '{\"raw\":\"x\"}'",
         "INSERT INTO engine.character_insights_events (run_id, instance_id, stage, status, payload) \
          SELECT gen_random_uuid(), p.i, 'extraction', 'ok', '{\"raw\":\"x\"}'",
+        "INSERT INTO engine.chat_scene_events (instance_id, role, status, scene, payload) \
+         SELECT p.i, 'secretary', 'ok', 'at home', '{\"user\":\"x\"}'",
         "INSERT INTO engine.human_insights_events (run_id, user_id, stage, status, payload) \
          SELECT gen_random_uuid(), p.u, 'facts', 'ok', '{\"facts\":[\"x\"]}'",
         "INSERT INTO engine.companion_decision_events (run_id, user_id, status, payload) \
