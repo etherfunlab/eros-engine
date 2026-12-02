@@ -38,6 +38,7 @@ use eros_engine_store::user_insight::{
 };
 use eros_engine_store::{existing_keys, parse_error_payload};
 
+use super::scene::{self, SecretaryTurn};
 use crate::state::AppState;
 
 // ─── ProducedMessage ───────────────────────────────────────────────
@@ -88,6 +89,8 @@ async fn session_still_live(state: &AppState, session_id: Uuid) -> bool {
 /// persona by instance id: a BYOC instance's character lives only in the
 /// request's card. `user_locale` is the turn's: its timezone dates the
 /// journal rows the turn writes and is kept for the relationship's scans.
+/// A turn with no secretary to run (the image-edit endpoint's, a test's)
+/// goes through here; [`run_with`] is the chat turn's.
 #[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
 pub async fn run(
     state: AppState,
@@ -99,6 +102,39 @@ pub async fn run(
     plan: ActionPlan,
     produced: Vec<ProducedMessage>,
     user_locale: crate::holiday::UserLocale,
+) {
+    run_with(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        event,
+        plan,
+        produced,
+        user_locale,
+        None,
+    )
+    .await;
+}
+
+/// [`run`] for a 1:1 chat turn, which also asks the scene secretary where
+/// she is once the turn's reply or picture exists (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §6). `secretary` carries
+/// the turn's scene and is `None` for a turn with no secretary: a date, or a
+/// caller outside the chat turn.
+#[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
+pub async fn run_with(
+    state: AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    persona: CompanionPersona,
+    event: Event,
+    plan: ActionPlan,
+    produced: Vec<ProducedMessage>,
+    user_locale: crate::holiday::UserLocale,
+    secretary: Option<SecretaryTurn>,
 ) {
     // The archive endpoint can land between the turn and this detached task —
     // the entry check documented on `session_still_live`.
@@ -275,12 +311,41 @@ pub async fn run(
         }
     };
 
+    // The secretary's note is the next turn's `[上次所在]`. It joins the other
+    // futures and waits on none: `note` never fails the turn.
+    let fut_scene = async {
+        let (Some(s), Some(user_message_id)) = (&secretary, user_message_id) else {
+            return;
+        };
+        if on_date || produced.is_empty() {
+            return;
+        }
+        let Some(c) = state.model_config.resolve_scene_secretary() else {
+            return;
+        };
+        let reply = secretary_reply(&produced, plan.image_caption.as_deref());
+        let now = crate::prompt::NowContext::for_user(&user_locale, chrono::Utc::now());
+        scene::note(
+            &state,
+            &c,
+            &persona,
+            session_id,
+            user_message_id,
+            s.scene.as_deref(),
+            &user_msg,
+            &reply,
+            &now,
+        )
+        .await;
+    };
+
     tokio::join!(
         fut_insight,
         fut_memory,
         fut_affinity,
         fut_character_insight,
-        fut_user_insight
+        fut_user_insight,
+        fut_scene
     );
 
     // The relationship's scan may run here once enough turns wait; this task
@@ -289,6 +354,24 @@ pub async fn run(
         let produced_ids: Vec<Uuid> = produced.iter().map(|m| m.message_id).collect();
         super::dreaming::scan_if_due(&state, instance_id, bumped, user_message_id, &produced_ids)
             .await;
+    }
+}
+
+/// Her reply as the secretary reads it: the turn's non-blank messages joined
+/// by a newline, else the picture's caption on a turn that sent only a
+/// picture, else nothing (spec 2026-12-03-scene-director-and-secretary-
+/// design.md §6.3).
+fn secretary_reply(produced: &[ProducedMessage], image_caption: Option<&str>) -> String {
+    let text = produced
+        .iter()
+        .map(|m| m.full_text.as_str())
+        .filter(|t| !t.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.is_empty() {
+        image_caption.unwrap_or_default().to_string()
+    } else {
+        text
     }
 }
 
@@ -6267,5 +6350,500 @@ mod tests {
 
         assert_eq!(stored_tiers(&pool, session).await, (2, 3));
         assert_eq!(event_ends(&pool, bath).await, ends);
+    }
+
+    // ─── The scene secretary (spec 2026-12-03-scene-director-and-secretary-
+    // design.md §6) ───
+
+    /// The `[tasks.scene_extraction]` block of the secretary tests.
+    const SECRETARY_ON: &str =
+        "[tasks.scene_extraction]\nmodel = \"secretary\"\nfilter_prompt = \"NOTE\"\n";
+
+    /// The `sent_at` of a secretary test's user message.
+    const SECRETARY_NOON: &str = "2026-12-03T12:00:00Z";
+
+    /// One 1:1 turn of the secretary tests: a relationship's session, its
+    /// user message at [`SECRETARY_NOON`], and a persona standing for the
+    /// instance.
+    struct SecretaryScene {
+        owner: Uuid,
+        instance: Uuid,
+        session: Uuid,
+        umid: Uuid,
+        persona: CompanionPersona,
+    }
+
+    async fn secretary_scene(pool: &sqlx::PgPool) -> SecretaryScene {
+        let (owner, instance, session) = text_relationship(pool).await;
+        let umid = row_at(pool, session, "user", "我们去爬山吧", SECRETARY_NOON).await;
+        let mut persona = persona_named("Aria");
+        persona.instance_id = instance;
+        persona.instance.id = instance;
+        SecretaryScene {
+            owner,
+            instance,
+            session,
+            umid,
+            persona,
+        }
+    }
+
+    /// A state whose models answer from `mock` under [`SECRETARY_ON`].
+    /// Embeddings go to the mock too, which mounts none: the turn's memory
+    /// write fails at once instead of reaching a real endpoint.
+    fn secretary_state(pool: &sqlx::PgPool, mock: &wiremock::MockServer) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(ModelConfig::from_toml_str(SECRETARY_ON).unwrap());
+        state.openrouter = std::sync::Arc::new(OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        ));
+        let embed_cfg = ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            mock.uri()
+        ))
+        .unwrap();
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
+            })
+            .unwrap(),
+        );
+        state
+    }
+
+    /// Answer every request for the model `secretary` with `response`.
+    async fn mount_secretary(mock: &wiremock::MockServer, response: wiremock::ResponseTemplate) {
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"secretary\"",
+            ))
+            .respond_with(response)
+            .mount(mock)
+            .await;
+    }
+
+    /// A completion answering `content`.
+    fn secretary_answers(content: &str) -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "gen_s",
+            "model": "served/model",
+            "choices": [{"message": {"content": content}}],
+            "usage": {"total_tokens": 10}
+        }))
+    }
+
+    /// The user messages of the requests sent to the model `secretary`.
+    async fn secretary_payloads(mock: &wiremock::MockServer) -> Vec<String> {
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"secretary\""))
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                body["messages"][1]["content"]
+                    .as_str()
+                    .expect("the user message")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// A secretary `ok` note of the instance at `at`. `record` stamps
+    /// `now()`, so the row is moved to `at` afterwards.
+    async fn seed_note(
+        pool: &sqlx::PgPool,
+        s: &SecretaryScene,
+        scene: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) {
+        use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
+        let id = SceneEventRepo { pool }
+            .record(SceneEventInsert {
+                instance_id: s.instance,
+                session_id: Some(s.session),
+                message_id: None,
+                role: ROLE_SECRETARY,
+                status: "ok",
+                scene: Some(scene),
+                payload: serde_json::json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(at)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Assistant rows of the session, one per text, as the turn produced them.
+    async fn her_replies(
+        pool: &sqlx::PgPool,
+        s: &SecretaryScene,
+        texts: &[&str],
+    ) -> Vec<ProducedMessage> {
+        let mut out = Vec::new();
+        for text in texts {
+            out.push(ProducedMessage {
+                message_id: seed_assistant_message(pool, s.session).await,
+                full_text: (*text).into(),
+                action: ActionType::ReplyText,
+            });
+        }
+        out
+    }
+
+    fn on_the_mountain() -> Option<SecretaryTurn> {
+        Some(SecretaryTurn {
+            scene: Some("和对方在爬山".into()),
+        })
+    }
+
+    /// The turn through `run_with`: the user message `s.umid` answered by
+    /// `produced`.
+    async fn secretary_turn(
+        state: AppState,
+        s: &SecretaryScene,
+        plan: ActionPlan,
+        produced: Vec<ProducedMessage>,
+        secretary: Option<SecretaryTurn>,
+    ) {
+        run_with(
+            state,
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            user_turn("我们去爬山吧", s.umid),
+            plan,
+            produced,
+            Default::default(),
+            secretary,
+        )
+        .await;
+    }
+
+    /// The secretary rows written for the user message `s.umid`: status,
+    /// scene, message id and whether `llm_attempts` is set.
+    async fn secretary_rows(
+        pool: &sqlx::PgPool,
+        s: &SecretaryScene,
+    ) -> Vec<(String, Option<String>, Option<Uuid>, bool)> {
+        sqlx::query_as(
+            "SELECT status, scene, message_id, llm_attempts IS NOT NULL \
+               FROM engine.chat_scene_events \
+              WHERE instance_id = $1 AND role = 'secretary' AND message_id = $2",
+        )
+        .bind(s.instance)
+        .bind(s.umid)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretary_notes_where_she_is_after_a_turn(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        seed_note(
+            &pool,
+            &s,
+            "在公司",
+            at(SECRETARY_NOON) - chrono::Duration::minutes(30),
+        )
+        .await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            reply_plan(),
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        let sent = secretary_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        for section in [
+            "[上次所在]\n在公司（30 分钟前）\n\n",
+            "[本轮场景]\n和对方在爬山\n\n",
+            "[她的回复]\n我刚到山顶，风好大",
+        ] {
+            assert!(sent[0].contains(section), "{section}: {}", sent[0]);
+        }
+        assert_eq!(
+            secretary_rows(&pool, &s).await,
+            [(
+                "ok".to_string(),
+                Some("在山顶看风景".to_string()),
+                Some(s.umid),
+                false
+            )]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretary_sees_the_event_the_turn_placed(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        place_event(
+            &pool,
+            s.instance,
+            s.session,
+            "hiking_together",
+            minutes_ago(5),
+        )
+        .await;
+        let label = crate::prompt::current_state(
+            None,
+            None,
+            Some((eros_engine_core::events::EventKind::HikingTogether, None)),
+        )
+        .expect("a label for the hike");
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            reply_plan(),
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        let sent = secretary_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains(&format!("[此刻状态]\n{label}\n\n")),
+            "{}",
+            sent[0]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_only_turn_reports_its_caption(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let mut produced = her_replies(&pool, &s, &[""]).await;
+        produced[0].action = ActionType::ReplyImage;
+        let plan = ActionPlan {
+            action_type: ActionType::ReplyImage,
+            image_caption: Some("山顶自拍".into()),
+            ..reply_plan()
+        };
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            plan,
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        let sent = secretary_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].ends_with("[她的回复]\n山顶自拍"), "{}", sent[0]);
+    }
+
+    /// A blank message adds nothing to her reply; the rest join with a
+    /// newline.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_reply_leaves_out_blank_messages(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let produced = her_replies(&pool, &s, &["", "我刚到山顶", "  ", "风好大"]).await;
+        let plan = ActionPlan {
+            image_caption: Some("山顶自拍".into()),
+            ..reply_plan()
+        };
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            plan,
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        let sent = secretary_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].ends_with("[她的回复]\n我刚到山顶\n风好大"),
+            "{}",
+            sent[0]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_exhausted_secretary_keeps_the_last_note(pool: sqlx::PgPool) {
+        use eros_engine_store::scene::SceneEventRepo;
+        let s = secretary_scene(&pool).await;
+        seed_note(
+            &pool,
+            &s,
+            "在公司",
+            at(SECRETARY_NOON) - chrono::Duration::minutes(30),
+        )
+        .await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, wiremock::ResponseTemplate::new(500)).await;
+        let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            reply_plan(),
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        assert_eq!(
+            secretary_rows(&pool, &s).await,
+            [("exhausted".to_string(), None, Some(s.umid), true)]
+        );
+        // Read from a moment after the exhausted row, whatever the clock.
+        let note = SceneEventRepo { pool: &pool }
+            .last_note(s.instance, None, at("2030-01-01T00:00:00Z"))
+            .await
+            .unwrap()
+            .expect("the earlier note");
+        assert_eq!(note.scene, "在公司");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_without_a_secretary_turn_sends_nothing(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
+
+        run(
+            secretary_state(&pool, &mock),
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            user_turn("我们去爬山吧", s.umid),
+            reply_plan(),
+            produced,
+            Default::default(),
+        )
+        .await;
+
+        assert!(secretary_payloads(&mock).await.is_empty());
+        assert!(secretary_rows(&pool, &s).await.is_empty());
+    }
+
+    /// No reply and no picture leaves her nothing to report.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_that_produced_nothing_sends_nothing(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            reply_plan(),
+            Vec::new(),
+            on_the_mountain(),
+        )
+        .await;
+
+        assert!(secretary_payloads(&mock).await.is_empty());
+        assert!(secretary_rows(&pool, &s).await.is_empty());
+    }
+
+    /// The entry check: an erased user's turn runs nothing, the secretary
+    /// included.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_secretary_for_an_erased_user(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, now())")
+            .bind(s.owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
+        let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &s,
+            reply_plan(),
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        assert!(mock.received_requests().await.unwrap().is_empty());
+        assert!(secretary_rows(&pool, &s).await.is_empty());
+    }
+
+    /// A date's turn has no secretary, whatever its caller passes.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_secretary_on_a_date_turn(pool: sqlx::PgPool) {
+        use eros_engine_store::activity::{ActivityRepo, NewActivity};
+        let s = secretary_scene(&pool).await;
+        let date = ActivityRepo { pool: &pool }
+            .accept(
+                &NewActivity {
+                    session_id: s.session,
+                    user_id: s.owner,
+                    instance_id: s.instance,
+                    message_id: s.umid,
+                    duration: eros_engine_core::types::DateDuration::Short,
+                    place: "海边",
+                    content: "看海",
+                },
+                chrono::Utc::now(),
+            )
+            .await
+            .unwrap()
+            .expect("the date opened");
+        let umid = row_at(
+            &pool,
+            date.sub_session_id,
+            "user",
+            "到了！",
+            "2026-12-03T12:10:00Z",
+        )
+        .await;
+        let mock = wiremock::MockServer::start().await;
+        mount_secretary(&mock, secretary_answers("在海边")).await;
+        let reply = SecretaryScene {
+            session: date.sub_session_id,
+            umid,
+            ..s
+        };
+        let produced = her_replies(&pool, &reply, &["我也到了"]).await;
+
+        secretary_turn(
+            secretary_state(&pool, &mock),
+            &reply,
+            reply_plan(),
+            produced,
+            on_the_mountain(),
+        )
+        .await;
+
+        assert!(secretary_payloads(&mock).await.is_empty());
+        assert!(secretary_rows(&pool, &reply).await.is_empty());
     }
 }

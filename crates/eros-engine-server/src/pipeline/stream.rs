@@ -7175,8 +7175,12 @@ pub(crate) fn run_stream_with(
                     let persona_bg = input.persona.clone();
                     let produced = image_only_produced;
                     let locale_bg = user_msg.user_locale;
+                    let secretary_bg =
+                        (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
+                            scene: turn_scene.clone(),
+                        });
                     tokio::spawn(async move {
-                        crate::pipeline::post_process::run(
+                        crate::pipeline::post_process::run_with(
                             state_bg,
                             session_id_bg,
                             user_id_bg,
@@ -7186,6 +7190,7 @@ pub(crate) fn run_stream_with(
                             plan_bg,
                             produced,
                             locale_bg,
+                            secretary_bg,
                         )
                         .await;
                     });
@@ -7795,8 +7800,11 @@ pub(crate) fn run_stream_with(
                 let session_id_bg = user_msg.session_id;
                 let persona_bg = input.persona.clone();
                 let locale_bg = user_msg.user_locale;
+                let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
+                    scene: turn_scene.clone(),
+                });
                 tokio::spawn(async move {
-                    crate::pipeline::post_process::run(
+                    crate::pipeline::post_process::run_with(
                         state_bg,
                         session_id_bg,
                         user_id_bg,
@@ -7806,6 +7814,7 @@ pub(crate) fn run_stream_with(
                         plan_bg,
                         produced,
                         locale_bg,
+                        secretary_bg,
                     )
                     .await;
                 });
@@ -34818,6 +34827,10 @@ data: [DONE]\n\n"
     const DIRECTOR_ON: &str =
         "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n";
 
+    /// The `[tasks.scene_extraction]` block of the scene tests.
+    const SECRETARY_ON: &str =
+        "[tasks.scene_extraction]\nmodel = \"secretary\"\nfilter_prompt = \"NOTE\"\n";
+
     /// The `sent_at` of a scene turn's user message.
     fn scene_moment() -> chrono::DateTime<chrono::Utc> {
         "2026-12-03T12:00:00Z".parse().unwrap()
@@ -35060,6 +35073,27 @@ data: [DONE]\n\n"
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("the director row never landed");
+    }
+
+    /// The secretary row written for the user message `message`: its status
+    /// and scene. Post-process writes it after the turn, so this polls for up
+    /// to 3 s.
+    async fn secretary_row(pool: &PgPool, message: Uuid) -> (String, Option<String>) {
+        for _ in 0..150 {
+            let row = sqlx::query_as(
+                "SELECT status, scene FROM engine.chat_scene_events \
+                 WHERE message_id = $1 AND role = 'secretary'",
+            )
+            .bind(message)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if let Some(row) = row {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the secretary row never landed");
     }
 
     /// How many `chat_scene_events` rows `instance` has.
@@ -35434,16 +35468,26 @@ data: [DONE]\n\n"
         assert_eq!(inputs["place"], "", "{inputs}");
     }
 
-    /// A date's turn calls no director and carries no note, the director on
-    /// and a note in its window (spec §4.2, §8).
+    /// A date's turn calls no director and no secretary and carries no note,
+    /// both on and a note in its window (spec §4.2, §6, §8).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_date_turn_calls_no_director(pool: PgPool) {
+    async fn no_scene_calls_on_a_date_turn(pool: PgPool) {
         use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
         use wiremock::matchers::{body_string_contains, path as wm_path};
-        let s = date_scene(&pool, reply_text_verdict(), DIRECTOR_ON).await;
+        let s = date_scene(
+            &pool,
+            reply_text_verdict(),
+            &format!("{DIRECTOR_ON}{SECRETARY_ON}"),
+        )
+        .await;
         wiremock::Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("\"model\":\"director\""))
             .respond_with(answers("gen_d", r#"{"now":"在公司加班"}"#))
+            .mount(&s.mock)
+            .await;
+        wiremock::Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"secretary\""))
+            .respond_with(answers("gen_s", "在海边"))
             .mount(&s.mock)
             .await;
         let note = SceneEventRepo { pool: &pool }
@@ -35470,11 +35514,96 @@ data: [DONE]\n\n"
         .await
         .unwrap();
 
-        s.send(1, serde_json::json!({"content": "到了！"})).await;
+        let (_, umid) = s.send(1, serde_json::json!({"content": "到了！"})).await;
+        // Post-process runs after the turn; give a secretary call time to land.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         let system = system_prompt_of(&companion_requests(&s.mock).await[0]);
         assert!(!system.contains("此刻所在"), "{system}");
         assert!(!system.contains("刚才所在"), "{system}");
         assert!(payloads_to(&s.mock, "director").await.is_empty());
+        assert!(payloads_to(&s.mock, "secretary").await.is_empty());
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_scene_events WHERE message_id = $1",
+        )
+        .bind(umid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// A picture-only turn reaches the secretary too: the scene is hers, and
+    /// the picture's caption stands for her reply (spec §6.3).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_hands_its_scene_and_caption_to_the_secretary(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{DIRECTOR_ON}{SECRETARY_ON}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("secretary", answers("gen_s", "还在公司")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let (status, scene) = secretary_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("还在公司"));
+        let sent = payloads_to(&mock, "secretary").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[本轮场景]\n在公司加班\n\n"),
+            "{}",
+            sent[0]
+        );
+        assert!(sent[0].ends_with("[她的回复]\n转圈"), "{}", sent[0]);
+    }
+
+    /// The turn's scene is the secretary's `[本轮场景]`, and her answer is
+    /// the note the row keeps (spec §6).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_turn_hands_its_scene_to_the_secretary(pool: PgPool) {
+        let (_, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            None,
+            None,
+            false,
+            &format!("{DIRECTOR_ON}{SECRETARY_ON}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                ("secretary", answers("gen_s", "还在公司")),
+            ],
+            &[],
+            |_| {},
+        )
+        .await;
+        let (status, scene) = secretary_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some("还在公司"));
+        let sent = payloads_to(&mock, "secretary").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[本轮场景]\n在公司加班\n\n"),
+            "{}",
+            sent[0]
+        );
     }
 }
