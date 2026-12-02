@@ -43,7 +43,10 @@ PDE decide             eros_engine_core::pde::decide(&input) → ActionPlan
                         model returns reaches the client as `reasoning`
                         frames; verdict audited to
                         companion_decision_events — payload = what the model
-                        returned, inputs = the engine-computed state it saw)
+                        returned, inputs = the engine-computed state it saw;
+                        the opt-in scene director, [tasks.pde_scene], runs
+                        beside the judge and is joined before the reply path —
+                        where she is this turn, audited to chat_scene_events)
        │
        ▼
 action dispatch        inline `match plan.action_type` in run_stream:
@@ -72,9 +75,12 @@ spawn post_process     tokio::spawn — runs concurrent with response return:
                          scoped to this relationship → user_insights UPSERT,
                          experimental — NOT human_insights, not injected into
                          any prompt)
-                       (the five run concurrently via tokio::join!)
+                       - scene secretary (opt-in [tasks.scene_extraction]:
+                         LLM notes where she is now → chat_scene_events, read
+                         back by the scene director and later reply prompts)
+                       (the six run concurrently via tokio::join!)
                        - relationship scan: the turn counts toward its
-                         relationship before the five; once 20 turns wait,
+                         relationship before the six; once 20 turns wait,
                          the scan runs inline after them (dreaming)
 ```
 
@@ -136,6 +142,7 @@ eros-engine-server :8080
                        user_erasures
                        companion_decision_events
                        chat_images_events / chat_vision_events
+                       chat_scene_events
                        llm_generations (every LLM call, audit)
 ```
 

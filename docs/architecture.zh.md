@@ -42,7 +42,9 @@ PDE 決策                eros_engine_core::pde::decide(&input) → ActionPlan
                          失败时回退到规则引擎；判断器以流式调用，模型返回的
                          任何推理都会以 `reasoning` 帧到达客户端；判断结果
                          记录到 companion_decision_events——payload = 模型
-                         返回的，inputs = 引擎供给它看的状态）
+                         返回的，inputs = 引擎供给它看的状态；可选的场景主管
+                         [tasks.pde_scene] 与判断器并行，在回复路径之前汇合
+                         ——定这一轮她在哪，记录到 chat_scene_events）
        │
        ▼
 action 分派             run_stream 里的 inline `match plan.action_type`：
@@ -70,8 +72,11 @@ spawn post_process     tokio::spawn——跟返回響應並行：
                         - user insight（LLM 抽真人用户的事实，按这段关系分开
                           → user_insights UPSERT，实验特性——不是
                           human_insights，不会被注入任何 prompt）
-                        （五个 future 经 tokio::join! 并发执行）
-                        - 关系扫描：本轮先于这五个计入所在关系；待扫轮数到
+                        - 场景秘书（可选的 [tasks.scene_extraction]：LLM 记下
+                          她此刻在哪 → chat_scene_events，由场景主管和之后的
+                          reply prompt 读回）
+                        （六个 future 经 tokio::join! 并发执行）
+                        - 关系扫描：本轮先于这六个计入所在关系；待扫轮数到
                           20 时，在它们之后就地扫描（dreaming）
 ```
 
@@ -129,6 +134,7 @@ eros-engine-server :8080
                        user_erasures
                        companion_decision_events
                        chat_images_events / chat_vision_events
+                       chat_scene_events
                        llm_generations（每次 LLM 调用，审计）
 ```
 

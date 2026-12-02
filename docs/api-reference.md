@@ -157,9 +157,11 @@ text this turn, including a bubble that was later superseded and fell open to
 the original.
 
 **`final.llm_attempts` / `final.gateway_errors` — the non-fatal failure
-channel.** Every LLM attempt that failed this turn, across the six chains
+channel.** Every LLM attempt that failed this turn, across the seven chains
 whose failure changes what you received: the chat model chain, the input
-filter, the output filter, the PDE judge, the image prompt composer, and the
+filter, the output filter, the PDE judge, the
+[scene director](model-config.md#taskspde_scene--the-scene-director-opt-in),
+the image prompt composer, and the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in). Both
 keys are omitted entirely when there were none, so a clean turn is byte-identical
 to what you receive today. The element shapes are documented in
@@ -926,7 +928,9 @@ consumer draws it, exactly as for a chat image turn.
   columns keep the evidence. The text half has no outfit line, and the edit
   neither asks the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
   nor changes the outfit later replies carry, since an edited picture records
-  no clothing.
+  no clothing. Nor does the text half have a place line: the edit asks
+  neither the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
+  nor the scene secretary.
 - `tier` / `prompt_traits` — the text half's, with the chat path's meaning
   exactly: `tier` selects the `[tasks.chat_companion.tiers.<tier>]` model and
   `allow_traits`, and `prompt_traits` are injected after that gating (see
@@ -2745,7 +2749,7 @@ The flat, typed `character_insights` row for one relationship (`persona_instance
 }
 ```
 
-`updated_at: null` means this instance has no `character_insights` row yet — the character extraction chain has not produced a result — and every other field is `null`/`[]` in that response, same convention as the human profile above. Four of these fields — `current_situation`, `occupation`, `location`, `relationships` — are read back into the chat prompt as the `[character_state]` block, and the fill level of all ten sizes the injected history window (see [Deploying → Operational notes](deploying.md#operational-notes)); the other six are database-only.
+`updated_at: null` means this instance has no `character_insights` row yet — the character extraction chain has not produced a result — and every other field is `null`/`[]` in that response, same convention as the human profile above. Four of these fields — `current_situation`, `occupation`, `location`, `relationships` — are read back into the chat prompt as the `[character_state]` block, except that `location` and `current_situation` are not while the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on (this route and its v2 equivalent still return them, and they still count toward the fill level), and the fill level of all ten sizes the injected history window (see [Deploying → Operational notes](deploying.md#operational-notes)); the other six are database-only.
 
 This route is v1 and frozen — it keeps working and is not going away. The v2
 equivalent, with the same fields under the v2 path convention, is
@@ -2842,7 +2846,7 @@ Soft-delete every session this user holds with one persona instance. The instanc
 
 `archived_sessions` counts the sessions flipped by *this* call, so a repeat call returns `200` with `0`. Every channel is archived, voice and a date's sub-sessions included — the unit is the relationship, not one client's view of it. A date under way ends with it, and a date not settled yet is never settled.
 
-**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`) still point at something readable. A picture from the archived session still counts as her last picture ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)) in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept: its clothing reaches the steward's `[上次穿着]` when the steward is on, the reply's outfit line when the steward dressed it or it answered an `ask_wear`, and a wet together event that keeps what she changed into. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
+**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further; neither does a [scene secretary](model-config.md#tasksscene_extraction--the-scene-secretary-opt-in) whose chain is still running. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`, `chat_scene_events`) still point at something readable. The scene secretary's notes from the archived session stay too and are read across sessions: in a new conversation on the same instance its newest note is still both tasks' `[上次所在]`, and, while the director is on, a reply prompt without a scene of its own carries it as `刚才所在` for the rest of its 45 minutes. A picture from the archived session still counts as her last picture ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)) in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept: its clothing reaches the steward's `[上次穿着]` when the steward is on, the reply's outfit line when the steward dressed it or it answered an `ask_wear`, and a wet together event that keeps what she changed into. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
 
 Afterwards the sessions are invisible everywhere: history, affinity, the session list, the chat and voice turn routes all return 404 or omit them, and `POST /comp/chat/start` creates a new session rather than resuming an archived one.
 
