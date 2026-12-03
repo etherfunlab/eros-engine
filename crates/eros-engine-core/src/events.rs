@@ -78,7 +78,9 @@ pub enum ActionGroup {
 pub enum EventKind {
     PoliceEncounter,
     AnimalEncounter,
-    HitSomeone,
+    HitStranger,
+    HitSuperior,
+    HitClient,
     SuddenDesire,
     Showering,
     Bathing,
@@ -86,9 +88,13 @@ pub enum EventKind {
     PeriodScare,
     PregnancyScare,
     GotBumped,
-    Quarrel,
+    WantQuarrel,
+    WantQuarrelStranger,
+    WantQuarrelSuperior,
+    WantQuarrelClient,
+    ScoldedByStranger,
     ScoldedBySuperior,
-    ScoldedSuperior,
+    ScoldedByClient,
     SawBag,
     SawClothes,
     AdmiringScenery,
@@ -96,7 +102,9 @@ pub enum EventKind {
     TakingSelfie,
     TempWork,
     ExMessage,
-    GotHit,
+    GotHitByStranger,
+    GotHitBySuperior,
+    GotHitByClient,
     Breakup,
     WorkingOut,
     Reading,
@@ -315,10 +323,12 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 70] = [
+    pub const ALL: [EventKind; 78] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
-        EventKind::HitSomeone,
+        EventKind::HitStranger,
+        EventKind::HitSuperior,
+        EventKind::HitClient,
         EventKind::SuddenDesire,
         EventKind::Showering,
         EventKind::Bathing,
@@ -326,9 +336,13 @@ impl EventKind {
         EventKind::PeriodScare,
         EventKind::PregnancyScare,
         EventKind::GotBumped,
-        EventKind::Quarrel,
+        EventKind::WantQuarrel,
+        EventKind::WantQuarrelStranger,
+        EventKind::WantQuarrelSuperior,
+        EventKind::WantQuarrelClient,
+        EventKind::ScoldedByStranger,
         EventKind::ScoldedBySuperior,
-        EventKind::ScoldedSuperior,
+        EventKind::ScoldedByClient,
         EventKind::SawBag,
         EventKind::SawClothes,
         EventKind::AdmiringScenery,
@@ -336,7 +350,9 @@ impl EventKind {
         EventKind::TakingSelfie,
         EventKind::TempWork,
         EventKind::ExMessage,
-        EventKind::GotHit,
+        EventKind::GotHitByStranger,
+        EventKind::GotHitBySuperior,
+        EventKind::GotHitByClient,
         EventKind::Breakup,
         EventKind::WorkingOut,
         EventKind::Reading,
@@ -501,7 +517,9 @@ impl EventKind {
         match self {
             EventKind::PoliceEncounter => "police_encounter",
             EventKind::AnimalEncounter => "animal_encounter",
-            EventKind::HitSomeone => "hit_someone",
+            EventKind::HitStranger => "hit_stranger",
+            EventKind::HitSuperior => "hit_superior",
+            EventKind::HitClient => "hit_client",
             EventKind::SuddenDesire => "sudden_desire",
             EventKind::Showering => "showering",
             EventKind::Bathing => "bathing",
@@ -509,14 +527,20 @@ impl EventKind {
             EventKind::PeriodScare => "period_scare",
             EventKind::PregnancyScare => "pregnancy_scare",
             EventKind::GotBumped => "got_bumped",
-            EventKind::Quarrel => "quarrel",
+            EventKind::WantQuarrel => "want_quarrel",
+            EventKind::WantQuarrelStranger => "want_quarrel_stranger",
+            EventKind::WantQuarrelSuperior => "want_quarrel_superior",
+            EventKind::WantQuarrelClient => "want_quarrel_client",
+            EventKind::ScoldedByStranger => "scolded_by_stranger",
             EventKind::ScoldedBySuperior => "scolded_by_superior",
-            EventKind::ScoldedSuperior => "scolded_superior",
+            EventKind::ScoldedByClient => "scolded_by_client",
             EventKind::SawBag => "saw_bag",
             EventKind::SawClothes => "saw_clothes",
             EventKind::TempWork => "temp_work",
             EventKind::ExMessage => "ex_message",
-            EventKind::GotHit => "got_hit",
+            EventKind::GotHitByStranger => "got_hit_by_stranger",
+            EventKind::GotHitBySuperior => "got_hit_by_superior",
+            EventKind::GotHitByClient => "got_hit_by_client",
             EventKind::Breakup => "breakup",
             EventKind::WorkingOut => "working_out",
             EventKind::Reading => "reading",
@@ -630,7 +654,9 @@ impl EventKind {
         match self {
             PoliceEncounter
             | AnimalEncounter
-            | HitSomeone
+            | HitStranger
+            | HitSuperior
+            | HitClient
             | SuddenDesire
             | Showering
             | Bathing
@@ -638,9 +664,13 @@ impl EventKind {
             | PeriodScare
             | PregnancyScare
             | GotBumped
-            | Quarrel
+            | WantQuarrel
+            | WantQuarrelStranger
+            | WantQuarrelSuperior
+            | WantQuarrelClient
+            | ScoldedByStranger
             | ScoldedBySuperior
-            | ScoldedSuperior
+            | ScoldedByClient
             | SawBag
             | SawClothes
             | AdmiringScenery
@@ -700,11 +730,11 @@ impl EventKind {
             | CustomTogether => EventCategory::Short,
             AsleepTogether | FightingTogether | HikingTogether | SkiingTogether
             | AdventuringTogether | FishingTogether | NakedHikingTogether | NakedSkiingTogether
-            | TempWork | ExMessage | GotHit | Breakup | WorkingOut | Reading | Gaming
-            | AwayFromPhone | Unwell | Irritable | Busy | InBattle | Asleep | OutShopping
-            | BrosGathering | SisGathering | OnTheRoad | WatchingShow | HavingSex | WantToGoOut
-            | WantToGoHome | TakingSpace | FellOut | OnABoat | OnACruise | OnABus | OnATrain
-            | OnAPlane | Driving => EventCategory::Mid,
+            | TempWork | ExMessage | GotHitByStranger | GotHitBySuperior | GotHitByClient
+            | Breakup | WorkingOut | Reading | Gaming | AwayFromPhone | Unwell | Irritable
+            | Busy | InBattle | Asleep | OutShopping | BrosGathering | SisGathering | OnTheRoad
+            | WatchingShow | HavingSex | WantToGoOut | WantToGoHome | TakingSpace | FellOut
+            | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving => EventCategory::Mid,
             Sick | Period | Hospitalized | PostSurgery => EventCategory::Body,
             BusinessTrip | ShortTrip | LongTrip | HometownVisit | TravelingTogether => {
                 EventCategory::Trip
@@ -737,11 +767,15 @@ impl EventKind {
         match self {
             PoliceEncounter | AnimalEncounter | OnTheWay | GotBumped | AdmiringScenery
             | BirdEncounter | WantToSeeSea | WantHotSpring | GotLost | MissedRide | OnTheRoad
-            | WantToGoOut | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving => {
+            | WantToGoOut | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving
+            | WantQuarrelStranger | ScoldedByStranger | HitStranger | GotHitByStranger => {
                 Place::Outdoor
             }
-            Showering | Bathing | ScoldedBySuperior | ScoldedSuperior | AdmiringArt | WantSauna
-            | Reading | Gaming | WantToGoHome | UsingToilet => Place::Indoor,
+            Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
+            | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
+            | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient => {
+                Place::Indoor
+            }
             _ => Place::Neutral,
         }
     }
@@ -753,11 +787,20 @@ impl EventKind {
         use EventKind::*;
         matches!(
             self,
-            Quarrel
+            WantQuarrel
+                | WantQuarrelStranger
+                | WantQuarrelSuperior
+                | WantQuarrelClient
+                | ScoldedByStranger
                 | ScoldedBySuperior
-                | ScoldedSuperior
-                | GotHit
-                | HitSomeone
+                | ScoldedByClient
+                | HitStranger
+                | HitSuperior
+                | HitClient
+                | GotHitByStranger
+                | GotHitBySuperior
+                | GotHitByClient
+                | GotBumped
                 | PoliceEncounter
                 | ExWantsBack
                 | Irritable
@@ -916,7 +959,6 @@ impl EventKind {
                 | Hospitalized
                 | PostSurgery
                 | TempWork
-                | ScoldedSuperior
                 | OnACruise
                 | OnABus
                 | OnATrain
@@ -967,7 +1009,7 @@ fn rule(kind: EventKind) -> Rule {
     let (weight, cooldown_hours, lasts) = match kind {
         PoliceEncounter => (1.0, 48, Lasts::Minutes(30)),
         AnimalEncounter => (3.0, 12, Lasts::Hours(1, 1)),
-        HitSomeone => (0.5, 14 * DAY, Lasts::Hours(1, 1)),
+        HitStranger | HitSuperior | HitClient => (1.0 / 6.0, 14 * DAY, Lasts::Hours(1, 1)),
         SuddenDesire => (2.0, 24, Lasts::Hours(1, 1)),
         Showering => (2.0, 12, Lasts::Minutes(30)),
         Bathing => (1.0, 48, Lasts::Hours(1, 1)),
@@ -979,9 +1021,12 @@ fn rule(kind: EventKind) -> Rule {
         PeriodScare => (0.5, 0, Lasts::Hours(DAY, 6 * DAY)),
         PregnancyScare => (0.5, 60 * DAY, Lasts::Hours(1, 1)),
         GotBumped => (1.0, 72, Lasts::Minutes(30)),
-        Quarrel => (1.0, 48, Lasts::Hours(1, 1)),
-        ScoldedBySuperior => (1.0, 72, Lasts::Hours(1, 1)),
-        ScoldedSuperior => (0.5, 14 * DAY, Lasts::Hours(1, 1)),
+        WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior | WantQuarrelClient => {
+            (0.25, 48, Lasts::Hours(1, 1))
+        }
+        ScoldedByStranger | ScoldedBySuperior | ScoldedByClient => {
+            (1.0 / 3.0, 72, Lasts::Hours(1, 1))
+        }
         SawBag => (2.0, 48, Lasts::Hours(1, 1)),
         SawClothes => (2.0, 48, Lasts::Hours(1, 1)),
         AdmiringScenery => (2.0, 24, Lasts::Hours(1, 1)),
@@ -989,7 +1034,9 @@ fn rule(kind: EventKind) -> Rule {
         TakingSelfie => (2.0, 24, Lasts::Minutes(30)),
         TempWork => (3.0, 24, Lasts::Hours(4, 4)),
         ExMessage => (1.0, 72, Lasts::Hours(3, 3)),
-        GotHit => (0.5, 14 * DAY, Lasts::Hours(4, 4)),
+        GotHitByStranger | GotHitBySuperior | GotHitByClient => {
+            (1.0 / 6.0, 14 * DAY, Lasts::Hours(4, 4))
+        }
         Breakup => (0.5, 30 * DAY, Lasts::Hours(4, 4)),
         WorkingOut => (2.0, 24, Lasts::Hours(1, 2)),
         Reading => (2.0, 12, Lasts::Hours(1, 3)),
@@ -1328,7 +1375,12 @@ fn needs_factor(kind: EventKind, needs: Option<&Needs>) -> f64 {
     };
     match kind {
         ExMessage if n.emotional == NeedLevel::High => 3.0,
-        AnimalEncounter | Irritable | Quarrel if n.emotional == NeedLevel::High => 2.0,
+        AnimalEncounter | Irritable | WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior
+        | WantQuarrelClient
+            if n.emotional == NeedLevel::High =>
+        {
+            2.0
+        }
         WantToGoOut if n.outing == NeedLevel::High => 3.0,
         WantToSeeSea if n.outing == NeedLevel::High => 2.0,
         WantToGoHome if n.outing == NeedLevel::Low => 3.0,
@@ -1395,12 +1447,37 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
             | (HometownVisit, BrosGathering | SisGathering)
             | (Hospitalized | PostSurgery, Reading | Gaming)
             | (Period, Irritable | Unwell)
-            | (Breakup | Quarrel | ScoldedBySuperior | InBattle, Irritable)
-            | (GotHit | GotBumped, Unwell)
+            | (
+                Breakup
+                    | WantQuarrel
+                    | WantQuarrelStranger
+                    | WantQuarrelSuperior
+                    | WantQuarrelClient
+                    | ScoldedByStranger
+                    | ScoldedBySuperior
+                    | ScoldedByClient
+                    | InBattle,
+                Irritable
+            )
+            | (
+                GotHitByStranger | GotHitBySuperior | GotHitByClient | GotBumped,
+                Unwell
+            )
             | (WorkingOut, Showering | Bathing)
             | (ExMessage | Breakup, ExWantsBack)
-            | (ScoldedBySuperior | TempWork, WantToQuitJob)
-            | (Breakup | Quarrel | WantToQuitJob, PonderingLife)
+            | (
+                ScoldedBySuperior | ScoldedByClient | TempWork,
+                WantToQuitJob
+            )
+            | (
+                Breakup
+                    | WantQuarrel
+                    | WantQuarrelStranger
+                    | WantQuarrelSuperior
+                    | WantQuarrelClient
+                    | WantToQuitJob,
+                PonderingLife
+            )
             | (PonderingLife, WantToSeeSea)
     )
 }
@@ -1509,13 +1586,22 @@ fn hygienic_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
 /// likely for a persona with no job, three times for a full-time one.
 fn employed_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
-    match (kind, persona.employed) {
-        (TempWork | ScoldedBySuperior | ScoldedSuperior | BusinessTrip, Employment::Free) => {
-            1.0 / PREFERENCE_FACTOR
-        }
-        (TempWork | ScoldedBySuperior | ScoldedSuperior | BusinessTrip, Employment::FullTime) => {
-            PREFERENCE_FACTOR
-        }
+    let work = matches!(
+        kind,
+        TempWork
+            | BusinessTrip
+            | WantQuarrelSuperior
+            | WantQuarrelClient
+            | ScoldedBySuperior
+            | ScoldedByClient
+            | HitSuperior
+            | HitClient
+            | GotHitBySuperior
+            | GotHitByClient
+    );
+    match persona.employed {
+        Employment::Free if work => 1.0 / PREFERENCE_FACTOR,
+        Employment::FullTime if work => PREFERENCE_FACTOR,
         _ => 1.0,
     }
 }
@@ -1574,8 +1660,12 @@ fn rules_out(background: EventKind, kind: EventKind) -> bool {
             TempWork
                 | PoliceEncounter
                 | AnimalEncounter
-                | HitSomeone
-                | GotHit
+                | HitStranger
+                | HitSuperior
+                | HitClient
+                | GotHitByStranger
+                | GotHitBySuperior
+                | GotHitByClient
                 | WorkingOut
                 | OnTheWay
                 | InBattle
@@ -1883,6 +1973,27 @@ mod tests {
 
     const E: f64 = 1e-9;
 
+    /// The conflict kinds by family (spec
+    /// 2026-12-04-conflict-events-by-target-design.md §4.1).
+    const WANT_QUARREL: [EventKind; 4] = [
+        WantQuarrel,
+        WantQuarrelStranger,
+        WantQuarrelSuperior,
+        WantQuarrelClient,
+    ];
+    const SCOLDED_BY: [EventKind; 3] = [ScoldedByStranger, ScoldedBySuperior, ScoldedByClient];
+    const HIT: [EventKind; 3] = [HitStranger, HitSuperior, HitClient];
+    const GOT_HIT_BY: [EventKind; 3] = [GotHitByStranger, GotHitBySuperior, GotHitByClient];
+
+    /// All thirteen conflict kinds.
+    fn conflict() -> impl Iterator<Item = EventKind> {
+        WANT_QUARREL
+            .into_iter()
+            .chain(SCOLDED_BY)
+            .chain(HIT)
+            .chain(GOT_HIT_BY)
+    }
+
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap()
     }
@@ -2044,8 +2155,12 @@ mod tests {
             TempWork,
             PoliceEncounter,
             AnimalEncounter,
-            HitSomeone,
-            GotHit,
+            HitStranger,
+            HitSuperior,
+            HitClient,
+            GotHitByStranger,
+            GotHitBySuperior,
+            GotHitByClient,
             WorkingOut,
             GotBumped,
         ];
@@ -2059,9 +2174,13 @@ mod tests {
             for k in [
                 Showering,
                 Bathing,
-                Quarrel,
+                WantQuarrel,
+                WantQuarrelStranger,
+                WantQuarrelSuperior,
+                WantQuarrelClient,
+                ScoldedByStranger,
                 ScoldedBySuperior,
-                ScoldedSuperior,
+                ScoldedByClient,
             ] {
                 assert_eq!(pick(&h, &[k], rolls(0.0, 0.0)), Some(k), "{bg:?} {k:?}");
             }
@@ -2327,7 +2446,8 @@ mod tests {
 
     /// Every kind in `earlier()`, rung 3, a female persona, no needs:
     /// categories short 5, mid 4, body 0.5, trip 0.5 (10); within short
-    /// police 1, animal 3, hit 0.5, desire 2, showering 2, bathing 1 (9.5);
+    /// police 1, animal 3, the three hits 1/6 each, desire 2, showering 2,
+    /// bathing 1 (9.5);
     /// on_the_way needs a trip.
     #[test]
     fn the_stages_pick_by_cumulative_weight() {
@@ -2345,8 +2465,12 @@ mod tests {
         assert_eq!(at(0.0, b(1.0) - E), PoliceEncounter);
         assert_eq!(at(0.0, b(1.0) + E), AnimalEncounter);
         assert_eq!(at(0.0, b(4.0) - E), AnimalEncounter);
-        assert_eq!(at(0.0, b(4.0) + E), HitSomeone);
-        assert_eq!(at(0.0, b(4.5) - E), HitSomeone);
+        assert_eq!(at(0.0, b(4.0) + E), HitStranger);
+        assert_eq!(at(0.0, b(4.0 + 1.0 / 6.0) - E), HitStranger);
+        assert_eq!(at(0.0, b(4.0 + 1.0 / 6.0) + E), HitSuperior);
+        assert_eq!(at(0.0, b(4.0 + 2.0 / 6.0) - E), HitSuperior);
+        assert_eq!(at(0.0, b(4.0 + 2.0 / 6.0) + E), HitClient);
+        assert_eq!(at(0.0, b(4.5) - E), HitClient);
         assert_eq!(at(0.0, b(4.5) + E), SuddenDesire);
         assert_eq!(at(0.0, b(6.5) - E), SuddenDesire);
         assert_eq!(at(0.0, b(6.5) + E), Showering);
@@ -2414,7 +2538,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [35, 27, 4, 4],
+            [41, 29, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -2443,7 +2567,7 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 44] = [
+    const ADDED: [EventKind; 48] = [
         UsingToilet,
         OnABoat,
         OnACruise,
@@ -2472,9 +2596,13 @@ mod tests {
         InBattle,
         Asleep,
         GotBumped,
-        Quarrel,
+        WantQuarrel,
+        WantQuarrelStranger,
+        WantQuarrelSuperior,
+        WantQuarrelClient,
+        ScoldedByStranger,
         ScoldedBySuperior,
-        ScoldedSuperior,
+        ScoldedByClient,
         SawBag,
         SawClothes,
         OutShopping,
@@ -2839,7 +2967,7 @@ mod tests {
         assert!(!is_told(AwayFromPhone, 3, &none));
         assert!(is_told(Reading, 1, &none));
         assert!(is_told(PeriodScare, 2, &none));
-        for k in [GotBumped, Quarrel, ScoldedBySuperior, ScoldedSuperior] {
+        for k in conflict().chain([GotBumped]) {
             assert!(is_told(k, 0, &none), "{k:?}");
         }
     }
@@ -2877,12 +3005,17 @@ mod tests {
         assert_eq!(lasts(InBattle, 1.0), Duration::hours(4));
         assert_eq!(lasts(Asleep, 0.0), Duration::hours(1));
         assert_eq!(lasts(Asleep, 1.0), Duration::hours(4));
-        for (k, want) in [
-            (GotBumped, Duration::minutes(30)),
-            (Quarrel, Duration::hours(1)),
-            (ScoldedBySuperior, Duration::hours(1)),
-            (ScoldedSuperior, Duration::hours(1)),
-        ] {
+        for (k, want) in [(GotBumped, Duration::minutes(30))]
+            .into_iter()
+            .chain(
+                WANT_QUARREL
+                    .into_iter()
+                    .chain(SCOLDED_BY)
+                    .chain(HIT)
+                    .map(|k| (k, Duration::hours(1))),
+            )
+            .chain(GOT_HIT_BY.map(|k| (k, Duration::hours(4))))
+        {
             assert_eq!(lasts(k, 0.0), want, "{k:?}");
             assert_eq!(lasts(k, 1.0), want, "{k:?}");
         }
@@ -2891,7 +3024,7 @@ mod tests {
     #[test]
     fn the_run_ins_have_no_gate() {
         let none = PersonaTraits::default();
-        for k in [GotBumped, Quarrel, ScoldedBySuperior, ScoldedSuperior] {
+        for k in conflict().chain([GotBumped]) {
             assert_eq!(
                 pick_with(&none, None, 0, &[], &[k], rolls(0.0, 0.0)),
                 Some(k),
@@ -2902,12 +3035,15 @@ mod tests {
 
     #[test]
     fn a_quarrel_weighs_double_when_she_needs_to_be_cared_for() {
-        // police 1 : quarrel 1 — 0.4 × 2 = 0.8 lands on police; with
-        // emotional high, quarrel weighs 2: 0.4 × 3 = 1.2 lands on quarrel.
-        let r = rolls(0.0, 0.4);
-        let at = |n| pick_with(&female(), n, 3, &[], &[PoliceEncounter, Quarrel], r);
-        assert_eq!(at(None), Some(PoliceEncounter));
-        assert_eq!(at(needs(NeedLevel::High)), Some(Quarrel));
+        // police 1 : quarrel 0.25 — 0.75 × 1.25 = 0.94 lands on police; with
+        // emotional high, the quarrel weighs 0.5: 0.75 × 1.5 = 1.125 lands
+        // on the quarrel.
+        let r = rolls(0.0, 0.75);
+        for k in WANT_QUARREL {
+            let at = |n| pick_with(&female(), n, 3, &[], &[PoliceEncounter, k], r);
+            assert_eq!(at(None), Some(PoliceEncounter), "{k:?}");
+            assert_eq!(at(needs(NeedLevel::High)), Some(k), "{k:?}");
+        }
     }
 
     #[test]
@@ -2923,7 +3059,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 70);
+        assert_eq!(EventKind::ALL.len(), 78);
     }
 
     #[test]
@@ -2932,7 +3068,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 70);
+        assert_eq!(EventKind::ALL.len(), 78);
         assert_eq!(EventKind::SPECIAL.len(), 46);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -3144,13 +3280,22 @@ mod tests {
     }
 
     #[test]
-    fn sixteen_kinds_speak_emotionally() {
+    fn twenty_five_kinds_speak_emotionally() {
         let listed = [
-            Quarrel,
+            WantQuarrel,
+            WantQuarrelStranger,
+            WantQuarrelSuperior,
+            WantQuarrelClient,
+            ScoldedByStranger,
             ScoldedBySuperior,
-            ScoldedSuperior,
-            GotHit,
-            HitSomeone,
+            ScoldedByClient,
+            HitStranger,
+            HitSuperior,
+            HitClient,
+            GotHitByStranger,
+            GotHitBySuperior,
+            GotHitByClient,
+            GotBumped,
             PoliceEncounter,
             ExWantsBack,
             Irritable,
@@ -3163,7 +3308,7 @@ mod tests {
             SmokingWeed,
             JustHaveSex,
         ];
-        assert_eq!(listed.len(), 16);
+        assert_eq!(listed.len(), 25);
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             assert_eq!(k.speaks_emotionally(), listed.contains(&k), "{k:?}");
         }
@@ -3443,15 +3588,35 @@ mod tests {
             (Period, Irritable),
             (Period, Unwell),
             (Breakup, Irritable),
-            (Quarrel, Irritable),
-            (ScoldedBySuperior, Irritable),
             (InBattle, Irritable),
-            (GotHit, Unwell),
             (GotBumped, Unwell),
             (WorkingOut, Showering),
             (WorkingOut, Bathing),
         ] {
             assert!(follows(prior, kind), "{prior:?} -> {kind:?}");
+        }
+        // Spec 2026-12-04-conflict-events-by-target-design.md §4.3.
+        for k in WANT_QUARREL.into_iter().chain(SCOLDED_BY) {
+            assert!(follows(k, Irritable), "{k:?}");
+        }
+        for k in GOT_HIT_BY {
+            assert!(follows(k, Unwell), "{k:?}");
+        }
+        for k in [ScoldedBySuperior, ScoldedByClient] {
+            assert!(follows(k, WantToQuitJob), "{k:?}");
+        }
+        for k in WANT_QUARREL {
+            assert!(follows(k, PonderingLife), "{k:?}");
+        }
+        for k in [ScoldedByStranger, HitStranger, HitSuperior, HitClient] {
+            assert!(!follows(k, WantToQuitJob), "{k:?}");
+            assert!(!follows(k, PonderingLife), "{k:?}");
+        }
+        for k in HIT.into_iter().chain(GOT_HIT_BY) {
+            assert!(!follows(k, Irritable), "{k:?}");
+        }
+        for k in HIT {
+            assert!(!follows(k, Unwell), "{k:?}");
         }
         assert!(!follows(Reading, HavingSex));
         assert!(!follows(HavingSex, HavingSex));
@@ -4210,7 +4375,7 @@ mod tests {
     /// 2026-11-16-prune-life-events-design.md §4.3; spec
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6.
-    const MODERN_ONLY: [EventKind; 21] = [
+    const MODERN_ONLY: [EventKind; 20] = [
         OnACruise,
         OnABus,
         OnATrain,
@@ -4225,7 +4390,6 @@ mod tests {
         Hospitalized,
         PostSurgery,
         TempWork,
-        ScoldedSuperior,
         SawBag,
         SawClothes,
         OutShopping,
@@ -4450,9 +4614,13 @@ mod tests {
             (ExMessage, ExWantsBack),
             (Breakup, ExWantsBack),
             (ScoldedBySuperior, WantToQuitJob),
+            (ScoldedByClient, WantToQuitJob),
             (TempWork, WantToQuitJob),
             (Breakup, PonderingLife),
-            (Quarrel, PonderingLife),
+            (WantQuarrel, PonderingLife),
+            (WantQuarrelStranger, PonderingLife),
+            (WantQuarrelSuperior, PonderingLife),
+            (WantQuarrelClient, PonderingLife),
             (WantToQuitJob, PonderingLife),
             (PonderingLife, WantToSeeSea),
         ] {
@@ -4501,12 +4669,22 @@ mod tests {
             OnATrain,
             OnAPlane,
             Driving,
+            WantQuarrelStranger,
+            ScoldedByStranger,
+            HitStranger,
+            GotHitByStranger,
         ];
         let indoor = [
             Showering,
             Bathing,
+            WantQuarrelSuperior,
+            WantQuarrelClient,
             ScoldedBySuperior,
-            ScoldedSuperior,
+            ScoldedByClient,
+            HitSuperior,
+            HitClient,
+            GotHitBySuperior,
+            GotHitByClient,
             AdmiringArt,
             WantSauna,
             Reading,
@@ -4546,11 +4724,11 @@ mod tests {
         );
         assert_eq!(outdoorsy_factor(AnimalEncounter, &out), 3.0);
         assert_eq!(outdoorsy_factor(Reading, &out), 1.0 / 3.0);
-        assert_eq!(outdoorsy_factor(Quarrel, &out), 1.0);
+        assert_eq!(outdoorsy_factor(WantQuarrel, &out), 1.0);
         assert_eq!(outdoorsy_factor(AnimalEncounter, &ind), 1.0 / 3.0);
         assert_eq!(outdoorsy_factor(Reading, &ind), 3.0);
-        assert_eq!(outdoorsy_factor(Quarrel, &ind), 1.0);
-        for k in [AnimalEncounter, Reading, Quarrel] {
+        assert_eq!(outdoorsy_factor(WantQuarrel, &ind), 1.0);
+        for k in [AnimalEncounter, Reading, WantQuarrel] {
             assert_eq!(outdoorsy_factor(k, &neutral), 1.0, "{k:?}");
         }
         assert_eq!(Outdoorsy::default(), Outdoorsy::Neutral);
@@ -4609,35 +4787,74 @@ mod tests {
 
     #[test]
     fn employed_scales_the_work_kinds() {
-        for k in [TempWork, ScoldedBySuperior, ScoldedSuperior, BusinessTrip] {
+        for k in [
+            TempWork,
+            BusinessTrip,
+            WantQuarrelSuperior,
+            WantQuarrelClient,
+            ScoldedBySuperior,
+            ScoldedByClient,
+            HitSuperior,
+            HitClient,
+            GotHitBySuperior,
+            GotHitByClient,
+        ] {
             assert_eq!(
                 employed_factor(k, &with_employed(Employment::Free)),
-                1.0 / 3.0
+                1.0 / 3.0,
+                "{k:?}"
             );
             assert_eq!(
                 employed_factor(k, &with_employed(Employment::PartTime)),
-                1.0
+                1.0,
+                "{k:?}"
             );
             assert_eq!(
                 employed_factor(k, &with_employed(Employment::FullTime)),
-                3.0
+                3.0,
+                "{k:?}"
             );
         }
-        assert_eq!(
-            employed_factor(Reading, &with_employed(Employment::Free)),
-            1.0
-        );
-        // Draw order is `ALL` order: Quarrel, ScoldedBySuperior; both weigh 1.
-        let both = [Quarrel, ScoldedBySuperior];
+        for k in [
+            Reading,
+            WantQuarrel,
+            WantQuarrelStranger,
+            ScoldedByStranger,
+            HitStranger,
+            GotHitByStranger,
+        ] {
+            for e in [Employment::Free, Employment::PartTime, Employment::FullTime] {
+                assert_eq!(employed_factor(k, &with_employed(e)), 1.0, "{k:?} {e:?}");
+            }
+        }
+        // Draw order is `ALL` order: WantQuarrel (0.25), ScoldedBySuperior
+        // (1/3).
+        let both = [WantQuarrel, ScoldedBySuperior];
         let at = |p: &PersonaTraits, k| pick_ever(p, false, &both, rolls(0.0, k));
-        // full_time: 1, 3 — Quarrel below .25.
+        // full_time: 0.25, 1 — WantQuarrel below .2.
         let full = with_employed(Employment::FullTime);
-        assert_eq!(at(&full, 0.2), Some(Quarrel));
-        assert_eq!(at(&full, 0.3), Some(ScoldedBySuperior));
-        // free: 1, 1/3 — Quarrel below .75.
+        assert_eq!(at(&full, 0.15), Some(WantQuarrel));
+        assert_eq!(at(&full, 0.25), Some(ScoldedBySuperior));
+        // free: 0.25, 1/9 — WantQuarrel below .69.
         let free = with_employed(Employment::Free);
-        assert_eq!(at(&free, 0.7), Some(Quarrel));
-        assert_eq!(at(&free, 0.8), Some(ScoldedBySuperior));
+        assert_eq!(at(&free, 0.65), Some(WantQuarrel));
+        assert_eq!(at(&free, 0.75), Some(ScoldedBySuperior));
+    }
+
+    /// Spec 2026-12-04-conflict-events-by-target-design.md §4.3: `mid` kinds
+    /// only, so the three `got_hit_by_*` and not the three `hit_*`.
+    #[test]
+    fn prefer_events_reaches_the_got_hit_kinds_only() {
+        let fan = PersonaTraits {
+            prefer_events: GOT_HIT_BY.into_iter().chain(HIT).collect(),
+            ..Default::default()
+        };
+        for k in GOT_HIT_BY {
+            assert_eq!(preference_factor(k, &fan), PREFERENCE_FACTOR, "{k:?}");
+        }
+        for k in HIT {
+            assert_eq!(preference_factor(k, &fan), 1.0, "{k:?}");
+        }
     }
 
     #[test]
@@ -4804,7 +5021,109 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 70);
+        assert_eq!(EventKind::ALL.len(), 78);
+    }
+
+    /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
+    const REPLACED: [&str; 4] = ["quarrel", "scolded_superior", "hit_someone", "got_hit"];
+
+    #[test]
+    fn the_replaced_conflict_kinds_are_gone() {
+        for name in REPLACED {
+            assert_eq!(EventKind::parse(name), None, "{name}");
+        }
+    }
+
+    /// Spec 2026-12-04-conflict-events-by-target-design.md §4.1.
+    #[test]
+    fn the_conflict_kinds_take_their_rules() {
+        use EventCategory::{Mid, Short};
+        use Place::{Indoor, Neutral, Outdoor};
+        let q = 0.25;
+        let s = 1.0 / 3.0;
+        let h = 1.0 / 6.0;
+        for (k, name, category, weight, cooldown, place) in [
+            (WantQuarrel, "want_quarrel", Short, q, 48, Neutral),
+            (
+                WantQuarrelStranger,
+                "want_quarrel_stranger",
+                Short,
+                q,
+                48,
+                Outdoor,
+            ),
+            (
+                WantQuarrelSuperior,
+                "want_quarrel_superior",
+                Short,
+                q,
+                48,
+                Indoor,
+            ),
+            (
+                WantQuarrelClient,
+                "want_quarrel_client",
+                Short,
+                q,
+                48,
+                Indoor,
+            ),
+            (
+                ScoldedByStranger,
+                "scolded_by_stranger",
+                Short,
+                s,
+                72,
+                Outdoor,
+            ),
+            (
+                ScoldedBySuperior,
+                "scolded_by_superior",
+                Short,
+                s,
+                72,
+                Indoor,
+            ),
+            (ScoldedByClient, "scolded_by_client", Short, s, 72, Indoor),
+            (HitStranger, "hit_stranger", Short, h, 14 * DAY, Outdoor),
+            (HitSuperior, "hit_superior", Short, h, 14 * DAY, Indoor),
+            (HitClient, "hit_client", Short, h, 14 * DAY, Indoor),
+            (
+                GotHitByStranger,
+                "got_hit_by_stranger",
+                Mid,
+                h,
+                14 * DAY,
+                Outdoor,
+            ),
+            (
+                GotHitBySuperior,
+                "got_hit_by_superior",
+                Mid,
+                h,
+                14 * DAY,
+                Indoor,
+            ),
+            (
+                GotHitByClient,
+                "got_hit_by_client",
+                Mid,
+                h,
+                14 * DAY,
+                Indoor,
+            ),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert!(EventKind::ALL.contains(&k), "{k:?}");
+            assert_eq!(k.category(), category, "{k:?}");
+            assert!((rule(k).weight - weight).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, cooldown, "{k:?}");
+            assert_eq!(k.place(), place, "{k:?}");
+            assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
+        }
+        assert_eq!(conflict().count(), 13);
+        assert_eq!(EventKind::ALL.len(), 78);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.

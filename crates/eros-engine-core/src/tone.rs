@@ -250,8 +250,8 @@ pub fn won(p: f64, roll: f64) -> bool {
 mod tests {
     use super::*;
     use crate::events::EventKind::{
-        BusinessTrip, Busy, Drinking, JoggingTogether, OnADate, Reading, ScoldedBySuperior,
-        ScoldedSuperior, ShortTrip, TempWork, WantToQuitJob,
+        BusinessTrip, Busy, Drinking, JoggingTogether, OnADate, Reading, ScoldedByClient,
+        ScoldedBySuperior, ShortTrip, TempWork, WantToQuitJob,
     };
     use NeedLevel::{High, Low, Mid};
 
@@ -349,7 +349,7 @@ mod tests {
         assert!(at_work(Some(BusinessTrip), None));
         assert!(!at_work(Some(BusinessTrip), Some(Drinking)));
         assert!(!at_work(None, None));
-        for k in [ScoldedBySuperior, ScoldedSuperior, WantToQuitJob, Busy] {
+        for k in [ScoldedBySuperior, ScoldedByClient, WantToQuitJob, Busy] {
             assert!(!at_work(None, Some(k)), "{k:?}");
         }
         assert!(!at_work(Some(ShortTrip), None));
@@ -471,8 +471,8 @@ mod tests {
     #[test]
     fn the_everyday_probability_table() {
         use crate::events::EventKind::{
-            Bathing, HavingSexTogether, JustHaveSex, Masturbating, NakedYogaTogether, Quarrel,
-            Showering, ShoweringTogether, Sick, Streaking, Strip, SuddenDesire,
+            Bathing, HavingSexTogether, JustHaveSex, Masturbating, NakedYogaTogether, Showering,
+            ShoweringTogether, Sick, Streaking, Strip, SuddenDesire, WantQuarrel,
         };
         let p = |g: &EroticGate, addict, fg| everyday_erotic_probability(g, addict, fg);
         for key in [1e-12, 0.4, 1.0] {
@@ -519,7 +519,7 @@ mod tests {
             assert_eq!(p(&gate(3), Some(true), Some(fg)), Some(0.125), "{fg:?}");
         }
         for fg in [
-            Quarrel,
+            WantQuarrel,
             Sick,
             Showering,
             Bathing,
