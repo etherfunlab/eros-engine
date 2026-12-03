@@ -4908,24 +4908,26 @@ mod tests {
     fn moody_multiplies_with_employed_and_needs() {
         // police 1 : want_quarrel_superior 0.25 × employed 3 × needs 2 = 1.5 —
         // 0.3 × 2.5 = 0.75 lands on police; × moody 3 = 4.5 — 0.3 × 5.5 = 1.65
-        // lands on want_quarrel_superior.
+        // lands on want_quarrel_superior; 0.1 × 5.5 = 0.55 still lands on
+        // police, where moody applied twice (13.5) would not.
         let p = |moody| PersonaTraits {
             moody,
             employed: Employment::FullTime,
             ..female()
         };
-        let at = |p: &PersonaTraits| {
+        let at = |p: &PersonaTraits, roll| {
             pick_with(
                 p,
                 needs(NeedLevel::High),
                 3,
                 &[],
                 &[PoliceEncounter, WantQuarrelSuperior],
-                rolls(0.0, 0.3),
+                rolls(0.0, roll),
             )
         };
-        assert_eq!(at(&p(None)), Some(PoliceEncounter));
-        assert_eq!(at(&p(Some(true))), Some(WantQuarrelSuperior));
+        assert_eq!(at(&p(None), 0.3), Some(PoliceEncounter));
+        assert_eq!(at(&p(Some(true)), 0.3), Some(WantQuarrelSuperior));
+        assert_eq!(at(&p(Some(true)), 0.1), Some(PoliceEncounter));
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.3: `mid` kinds
