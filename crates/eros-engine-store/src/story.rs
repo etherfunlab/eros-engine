@@ -1434,7 +1434,7 @@ mod tests {
         for (key, kind, ago) in [
             ("k3", "gaming", 3),
             ("k4", "asleep", 2),
-            ("k5", "quarrel", 1),
+            ("k5", "want_quarrel", 1),
         ] {
             seed_event(
                 &pool,
@@ -1452,7 +1452,7 @@ mod tests {
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind.as_str()).collect();
         assert_eq!(
             kinds,
-            vec!["quarrel", "asleep", "long_trip"],
+            vec!["want_quarrel", "asleep", "long_trip"],
             "the cap keeps the newest; a row under way survives it"
         );
     }

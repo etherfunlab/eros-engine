@@ -1896,7 +1896,7 @@ mod tests {
                 instance_id: instance,
                 session_id: session,
                 event_key: "running",
-                kind: EventKind::Quarrel,
+                kind: EventKind::WantQuarrel,
                 started_at: at - Duration::minutes(20),
                 ends_at: at + Duration::minutes(40),
             })
@@ -1927,7 +1927,10 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(capped, at, "the incident ends where the falling-out starts");
-        assert_eq!(event_kinds(&pool, instance).await, ["quarrel", "fell_out"]);
+        assert_eq!(
+            event_kinds(&pool, instance).await,
+            ["want_quarrel", "fell_out"]
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1955,7 +1958,7 @@ mod tests {
                 instance_id: instance,
                 session_id: session,
                 event_key: "running",
-                kind: EventKind::Quarrel,
+                kind: EventKind::WantQuarrel,
                 started_at: at - Duration::minutes(20),
                 ends_at: ends,
             })
@@ -1968,7 +1971,7 @@ mod tests {
             .unwrap();
         assert!(written.is_some(), "the statements themselves succeeded");
         assert_eq!(status_of(&pool, choice.id).await, ("pending".into(), None));
-        assert_eq!(event_kinds(&pool, instance).await, ["quarrel"]);
+        assert_eq!(event_kinds(&pool, instance).await, ["want_quarrel"]);
         let still: DateTime<Utc> =
             sqlx::query_scalar("SELECT ends_at FROM engine.persona_events WHERE id = $1")
                 .bind(running.id)
