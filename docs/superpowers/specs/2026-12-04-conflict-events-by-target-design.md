@@ -38,7 +38,12 @@ A moody persona gets into conflicts more often.
     intimacy, no affinity change of its own, no link to the cold war. Her
     message opens it; the user's replies are judged like any other turn.
   - No change to how often conflict comes up for a persona with no `moody`
-    key: each family keeps its total weight (§4.3).
+    key and the default `employed` and `outdoorsy`: each family keeps its
+    total base weight (§4.1). `employed` reaches only the superior and client
+    targets and `outdoorsy` only the outdoor or indoor ones, so a card that
+    sets either sees a family's total move: a `full_time` card about doubles
+    hitting, being hit and wanting to quarrel (×2 to ×2.3), a `free` card
+    cuts them to between a half and two thirds.
   - No rewrite of stored rows.
 - **Anti-goal:** a second roll or a `target` column. The target is part of
   the kind.
@@ -124,7 +129,7 @@ Each new kind takes every rule of the kind it came from:
 | follow-on to `pondering_life` | `quarrel` | the four `want_quarrel*` |
 | follow-on to `want_to_quit_job` | `scolded_by_superior` | `scolded_by_superior`, `scolded_by_client` |
 | follow-on to `unwell` | `got_hit`, `got_bumped` | the three `got_hit_by_*`, `got_bumped` |
-| hospital rule-out | `hit_someone`, `got_hit` | the three `hit_*`, the three `got_hit_by_*` |
+| hospital rule-out | `hit_someone`, `got_hit` | the three `hit_*`, the three `got_hit_by_*`, `want_quarrel_stranger`, `scolded_by_stranger` |
 | `employed`: a third / 1 / 3 times | `scolded_by_superior`, `scolded_superior` | every `*_superior` and `*_client` kind |
 | `prefer_events` (`mid` only) | `got_hit` | the three `got_hit_by_*` |
 
