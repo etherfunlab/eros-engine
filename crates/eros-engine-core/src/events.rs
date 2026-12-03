@@ -1309,6 +1309,9 @@ pub struct PersonaTraits {
     /// `art_metadata.employed`: scales the work kinds; `Free` never wants to
     /// quit a job.
     pub employed: Employment,
+    /// `art_metadata.moody`: `true` or `false` scales the thirteen conflict
+    /// kinds; `None` leaves them be.
+    pub moody: Option<bool>,
     /// What she is hooked on (`smoking`, `alcoholic`, `drug`, …): the gates
     /// on `drinking`, `smoking` and `smoking_weed`.
     pub habits: Habits,
@@ -1606,6 +1609,33 @@ fn employed_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
+/// How `moody` scales the thirteen conflict kinds: three times for a moody
+/// persona, a third for an even one; every other kind is left be.
+fn moody_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    use EventKind::*;
+    let conflict = matches!(
+        kind,
+        WantQuarrel
+            | WantQuarrelStranger
+            | WantQuarrelSuperior
+            | WantQuarrelClient
+            | ScoldedByStranger
+            | ScoldedBySuperior
+            | ScoldedByClient
+            | HitStranger
+            | HitSuperior
+            | HitClient
+            | GotHitByStranger
+            | GotHitBySuperior
+            | GotHitByClient
+    );
+    match (conflict, persona.moody) {
+        (true, Some(true)) => PREFERENCE_FACTOR,
+        (true, Some(false)) => 1.0 / PREFERENCE_FACTOR,
+        _ => 1.0,
+    }
+}
+
 /// How `outdoorsy` scales a kind within its category by its place: three
 /// times her side's kinds, a third the other side's; neutral kinds and a
 /// neutral persona are left be.
@@ -1864,6 +1894,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * sex_addict_factor(k, input.persona)
                 * hygienic_factor(k, input.persona)
                 * employed_factor(k, input.persona)
+                * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
                 * sex_before_period_factor(k, input.history, window);
             (k, weight)
@@ -4839,6 +4870,60 @@ mod tests {
         let free = with_employed(Employment::Free);
         assert_eq!(at(&free, 0.65), Some(WantQuarrel));
         assert_eq!(at(&free, 0.75), Some(ScoldedBySuperior));
+    }
+
+    #[test]
+    fn moody_scales_the_conflict_kinds() {
+        let with = |moody| PersonaTraits {
+            moody,
+            ..Default::default()
+        };
+        for k in [
+            WantQuarrel,
+            WantQuarrelStranger,
+            WantQuarrelSuperior,
+            WantQuarrelClient,
+            ScoldedByStranger,
+            ScoldedBySuperior,
+            ScoldedByClient,
+            HitStranger,
+            HitSuperior,
+            HitClient,
+            GotHitByStranger,
+            GotHitBySuperior,
+            GotHitByClient,
+        ] {
+            assert_eq!(moody_factor(k, &with(Some(true))), 3.0, "{k:?}");
+            assert_eq!(moody_factor(k, &with(Some(false))), 1.0 / 3.0, "{k:?}");
+            assert_eq!(moody_factor(k, &with(None)), 1.0, "{k:?}");
+        }
+        for k in [GotBumped, Irritable, Reading] {
+            assert_eq!(moody_factor(k, &with(Some(true))), 1.0, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn moody_multiplies_with_employed_and_needs() {
+        // police 1 : want_quarrel_superior 0.25 × employed 3 × needs 2 = 1.5 —
+        // 0.3 × 2.5 = 0.75 lands on police; × moody 3 = 4.5 — 0.3 × 5.5 = 1.65
+        // lands on want_quarrel_superior.
+        let p = |moody| PersonaTraits {
+            moody,
+            employed: Employment::FullTime,
+            ..female()
+        };
+        let at = |p: &PersonaTraits| {
+            pick_with(
+                p,
+                needs(NeedLevel::High),
+                3,
+                &[],
+                &[PoliceEncounter, WantQuarrelSuperior],
+                rolls(0.0, 0.3),
+            )
+        };
+        assert_eq!(at(&p(None)), Some(PoliceEncounter));
+        assert_eq!(at(&p(Some(true))), Some(WantQuarrelSuperior));
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.3: `mid` kinds

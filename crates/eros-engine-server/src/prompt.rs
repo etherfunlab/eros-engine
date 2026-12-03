@@ -2111,6 +2111,7 @@ pub(crate) fn persona_traits(
         employed: meta_str(persona, "employed")
             .and_then(Employment::parse)
             .unwrap_or_default(),
+        moody: persona_moody(persona),
         habits: persona_habits(persona),
         outdoorsy: meta_str(persona, "outdoorsy")
             .and_then(Outdoorsy::parse)
@@ -2153,7 +2154,8 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
 
 /// Whether the persona is moody (spec
 /// 2026-11-12-chat-tone-emotional-design.md §3.3): `art_metadata.moody`; a
-/// value that is not a boolean reads as unset. Read by the tone draw alone.
+/// value that is not a boolean reads as unset. Read by the tone draw and the
+/// event draw.
 pub(crate) fn persona_moody(persona: &CompanionPersona) -> Option<bool> {
     persona
         .genome
@@ -6841,6 +6843,7 @@ mod tests {
                 setting: Default::default(),
                 hygienic: None,
                 employed: Default::default(),
+                moody: None,
                 habits: eros_engine_core::needs::Habits {
                     alcoholic: Some(true),
                     ..Default::default()
@@ -10181,6 +10184,19 @@ mod tests {
         assert_eq!(with(serde_json::json!({"moody": true})), Some(true));
         assert_eq!(with(serde_json::json!({"moody": false})), Some(false));
         assert_eq!(with(serde_json::json!({"moody": "true"})), None);
+    }
+
+    #[test]
+    fn persona_traits_read_moody() {
+        let with = |v: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = serde_json::json!({ "moody": v });
+            persona_traits(&p).moody
+        };
+        assert_eq!(with(serde_json::json!(true)), Some(true));
+        assert_eq!(with(serde_json::json!(false)), Some(false));
+        assert_eq!(with(serde_json::json!("true")), None);
+        assert_eq!(with(serde_json::json!(1)), None);
     }
 
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.
