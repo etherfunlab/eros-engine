@@ -1198,7 +1198,9 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
     match kind {
         PoliceEncounter => "被警察拦下问话",
         AnimalEncounter => "路上遇到小动物",
-        HitSomeone => "打人了",
+        HitStranger => "打了路人",
+        HitSuperior => "打了上级",
+        HitClient => "打了客户",
         SuddenDesire => "突然很想要",
         Showering => "洗澡中",
         Bathing => "泡澡中",
@@ -1206,9 +1208,13 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         PeriodScare => "月经没来",
         PregnancyScare => "验出怀孕",
         GotBumped => "被撞了",
-        Quarrel => "吵架了",
+        WantQuarrel => "想跟对方吵架",
+        WantQuarrelStranger => "想跟路人吵架",
+        WantQuarrelSuperior => "想跟上级吵架",
+        WantQuarrelClient => "想跟客户吵架",
+        ScoldedByStranger => "被路人骂了",
         ScoldedBySuperior => "被上级骂了",
-        ScoldedSuperior => "骂上级了",
+        ScoldedByClient => "被客户骂了",
         SawBag => "看中了一个包",
         SawClothes => "看中了一件衣服",
         AdmiringScenery => "在看风景",
@@ -1216,7 +1222,9 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         TakingSelfie => "刚拍了张自拍",
         TempWork => "临时接到工作",
         ExMessage => "前任发来消息",
-        GotHit => "被打了",
+        GotHitByStranger => "被路人打了",
+        GotHitBySuperior => "被上级打了",
+        GotHitByClient => "被客户打了",
         Breakup => "刚分手",
         WorkingOut => "在健身",
         Reading => "在看书",
@@ -2103,6 +2111,7 @@ pub(crate) fn persona_traits(
         employed: meta_str(persona, "employed")
             .and_then(Employment::parse)
             .unwrap_or_default(),
+        moody: persona_moody(persona),
         habits: persona_habits(persona),
         outdoorsy: meta_str(persona, "outdoorsy")
             .and_then(Outdoorsy::parse)
@@ -2145,7 +2154,8 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
 
 /// Whether the persona is moody (spec
 /// 2026-11-12-chat-tone-emotional-design.md §3.3): `art_metadata.moody`; a
-/// value that is not a boolean reads as unset. Read by the tone draw alone.
+/// value that is not a boolean reads as unset. Read by the tone draw and the
+/// event draw.
 pub(crate) fn persona_moody(persona: &CompanionPersona) -> Option<bool> {
     persona
         .genome
@@ -6731,7 +6741,9 @@ mod tests {
             [
                 "被警察拦下问话",
                 "路上遇到小动物",
-                "打人了",
+                "打了路人",
+                "打了上级",
+                "打了客户",
                 "突然很想要",
                 "洗澡中",
                 "泡澡中",
@@ -6739,9 +6751,13 @@ mod tests {
                 "月经没来",
                 "验出怀孕",
                 "被撞了",
-                "吵架了",
+                "想跟对方吵架",
+                "想跟路人吵架",
+                "想跟上级吵架",
+                "想跟客户吵架",
+                "被路人骂了",
                 "被上级骂了",
-                "骂上级了",
+                "被客户骂了",
                 "看中了一个包",
                 "看中了一件衣服",
                 "在看风景",
@@ -6749,7 +6765,9 @@ mod tests {
                 "刚拍了张自拍",
                 "临时接到工作",
                 "前任发来消息",
-                "被打了",
+                "被路人打了",
+                "被上级打了",
+                "被客户打了",
                 "刚分手",
                 "在健身",
                 "在看书",
@@ -6825,6 +6843,7 @@ mod tests {
                 setting: Default::default(),
                 hygienic: None,
                 employed: Default::default(),
+                moody: None,
                 habits: eros_engine_core::needs::Habits {
                     alcoholic: Some(true),
                     ..Default::default()
@@ -7020,9 +7039,12 @@ mod tests {
         use eros_engine_core::events::EventKind;
         let mut p = fixture_persona();
         p.genome.art_metadata = serde_json::json!({
-            "prefer_events": ["watching_match", "reading", "weather_change"]
+            "prefer_events": ["watching_match", "reading", "weather_change", "got_hit", "got_hit_by_client"]
         });
-        assert_eq!(persona_traits(&p).prefer_events, vec![EventKind::Reading]);
+        assert_eq!(
+            persona_traits(&p).prefer_events,
+            vec![EventKind::Reading, EventKind::GotHitByClient]
+        );
     }
 
     fn prompt_with_event(needs: Option<&str>, event: Option<&str>) -> String {
@@ -10162,6 +10184,19 @@ mod tests {
         assert_eq!(with(serde_json::json!({"moody": true})), Some(true));
         assert_eq!(with(serde_json::json!({"moody": false})), Some(false));
         assert_eq!(with(serde_json::json!({"moody": "true"})), None);
+    }
+
+    #[test]
+    fn persona_traits_read_moody() {
+        let with = |v: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = serde_json::json!({ "moody": v });
+            persona_traits(&p).moody
+        };
+        assert_eq!(with(serde_json::json!(true)), Some(true));
+        assert_eq!(with(serde_json::json!(false)), Some(false));
+        assert_eq!(with(serde_json::json!("true")), None);
+        assert_eq!(with(serde_json::json!(1)), None);
     }
 
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.

@@ -71,7 +71,9 @@ const MAX_EVENT_KEY_CHARS: usize = 128;
 pub enum EventKindDto {
     PoliceEncounter,
     AnimalEncounter,
-    HitSomeone,
+    HitStranger,
+    HitSuperior,
+    HitClient,
     SuddenDesire,
     Showering,
     Bathing,
@@ -79,9 +81,13 @@ pub enum EventKindDto {
     PeriodScare,
     PregnancyScare,
     GotBumped,
-    Quarrel,
+    WantQuarrel,
+    WantQuarrelStranger,
+    WantQuarrelSuperior,
+    WantQuarrelClient,
+    ScoldedByStranger,
     ScoldedBySuperior,
-    ScoldedSuperior,
+    ScoldedByClient,
     SawBag,
     SawClothes,
     AdmiringScenery,
@@ -89,7 +95,9 @@ pub enum EventKindDto {
     TakingSelfie,
     TempWork,
     ExMessage,
-    GotHit,
+    GotHitByStranger,
+    GotHitBySuperior,
+    GotHitByClient,
     Breakup,
     WorkingOut,
     Reading,
@@ -208,7 +216,9 @@ impl From<EventKindDto> for EventKind {
         match k {
             EventKindDto::PoliceEncounter => EventKind::PoliceEncounter,
             EventKindDto::AnimalEncounter => EventKind::AnimalEncounter,
-            EventKindDto::HitSomeone => EventKind::HitSomeone,
+            EventKindDto::HitStranger => EventKind::HitStranger,
+            EventKindDto::HitSuperior => EventKind::HitSuperior,
+            EventKindDto::HitClient => EventKind::HitClient,
             EventKindDto::SuddenDesire => EventKind::SuddenDesire,
             EventKindDto::Showering => EventKind::Showering,
             EventKindDto::Bathing => EventKind::Bathing,
@@ -216,14 +226,20 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::PeriodScare => EventKind::PeriodScare,
             EventKindDto::PregnancyScare => EventKind::PregnancyScare,
             EventKindDto::GotBumped => EventKind::GotBumped,
-            EventKindDto::Quarrel => EventKind::Quarrel,
+            EventKindDto::WantQuarrel => EventKind::WantQuarrel,
+            EventKindDto::WantQuarrelStranger => EventKind::WantQuarrelStranger,
+            EventKindDto::WantQuarrelSuperior => EventKind::WantQuarrelSuperior,
+            EventKindDto::WantQuarrelClient => EventKind::WantQuarrelClient,
+            EventKindDto::ScoldedByStranger => EventKind::ScoldedByStranger,
             EventKindDto::ScoldedBySuperior => EventKind::ScoldedBySuperior,
-            EventKindDto::ScoldedSuperior => EventKind::ScoldedSuperior,
+            EventKindDto::ScoldedByClient => EventKind::ScoldedByClient,
             EventKindDto::SawBag => EventKind::SawBag,
             EventKindDto::SawClothes => EventKind::SawClothes,
             EventKindDto::TempWork => EventKind::TempWork,
             EventKindDto::ExMessage => EventKind::ExMessage,
-            EventKindDto::GotHit => EventKind::GotHit,
+            EventKindDto::GotHitByStranger => EventKind::GotHitByStranger,
+            EventKindDto::GotHitBySuperior => EventKind::GotHitBySuperior,
+            EventKindDto::GotHitByClient => EventKind::GotHitByClient,
             EventKindDto::Breakup => EventKind::Breakup,
             EventKindDto::WorkingOut => EventKind::WorkingOut,
             EventKindDto::Reading => EventKind::Reading,
@@ -331,7 +347,9 @@ impl From<EventKind> for EventKindDto {
         match k {
             EventKind::PoliceEncounter => EventKindDto::PoliceEncounter,
             EventKind::AnimalEncounter => EventKindDto::AnimalEncounter,
-            EventKind::HitSomeone => EventKindDto::HitSomeone,
+            EventKind::HitStranger => EventKindDto::HitStranger,
+            EventKind::HitSuperior => EventKindDto::HitSuperior,
+            EventKind::HitClient => EventKindDto::HitClient,
             EventKind::SuddenDesire => EventKindDto::SuddenDesire,
             EventKind::Showering => EventKindDto::Showering,
             EventKind::Bathing => EventKindDto::Bathing,
@@ -339,14 +357,20 @@ impl From<EventKind> for EventKindDto {
             EventKind::PeriodScare => EventKindDto::PeriodScare,
             EventKind::PregnancyScare => EventKindDto::PregnancyScare,
             EventKind::GotBumped => EventKindDto::GotBumped,
-            EventKind::Quarrel => EventKindDto::Quarrel,
+            EventKind::WantQuarrel => EventKindDto::WantQuarrel,
+            EventKind::WantQuarrelStranger => EventKindDto::WantQuarrelStranger,
+            EventKind::WantQuarrelSuperior => EventKindDto::WantQuarrelSuperior,
+            EventKind::WantQuarrelClient => EventKindDto::WantQuarrelClient,
+            EventKind::ScoldedByStranger => EventKindDto::ScoldedByStranger,
             EventKind::ScoldedBySuperior => EventKindDto::ScoldedBySuperior,
-            EventKind::ScoldedSuperior => EventKindDto::ScoldedSuperior,
+            EventKind::ScoldedByClient => EventKindDto::ScoldedByClient,
             EventKind::SawBag => EventKindDto::SawBag,
             EventKind::SawClothes => EventKindDto::SawClothes,
             EventKind::TempWork => EventKindDto::TempWork,
             EventKind::ExMessage => EventKindDto::ExMessage,
-            EventKind::GotHit => EventKindDto::GotHit,
+            EventKind::GotHitByStranger => EventKindDto::GotHitByStranger,
+            EventKind::GotHitBySuperior => EventKindDto::GotHitBySuperior,
+            EventKind::GotHitByClient => EventKindDto::GotHitByClient,
             EventKind::Breakup => EventKindDto::Breakup,
             EventKind::WorkingOut => EventKindDto::WorkingOut,
             EventKind::Reading => EventKindDto::Reading,
@@ -1854,11 +1878,11 @@ mod tests {
         let user_id = Uuid::new_v4();
         let (_, session_id) = setup(&pool, user_id).await;
         let mock = MockServer::start().await;
-        mount_companion(&mock, "刚跟楼下邻居吵了一架").await;
+        mount_companion(&mock, "我现在有点憋着火").await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let request = DrawEventRequest {
             kinds: Some(KindsDto::Rules(KindRulesDto {
-                allow: Some(vec![EventKindDto::Quarrel, EventKindDto::Reading]),
+                allow: Some(vec![EventKindDto::WantQuarrel, EventKindDto::Reading]),
                 disallow: Some(vec![EventKindDto::Reading]),
             })),
             ..req("k1", None)
@@ -1874,12 +1898,15 @@ mod tests {
         .await
         .unwrap();
         let e = out.event.expect("an event");
-        assert_eq!(e.kind, EventKindDto::Quarrel);
+        assert_eq!(e.kind, EventKindDto::WantQuarrel);
         assert_eq!(e.category, EventCategoryDto::Short);
         assert_eq!((e.ends_at - e.started_at).num_minutes(), 60);
         let c = calls(&mock).await;
         let last = c[0]["messages"].as_array().unwrap().last().unwrap().clone();
-        assert_eq!(last["content"], json!("（你刚跟人吵了一架。）"));
+        assert_eq!(
+            last["content"],
+            json!("（你现在心里憋着火，很想跟对方吵一架。）")
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -2818,7 +2845,7 @@ mod tests {
 
     #[test]
     fn each_form_of_kinds_resolves_to_its_set() {
-        use EventKind::{Quarrel, Reading, SuddenDesire};
+        use EventKind::{Reading, SuddenDesire, WantQuarrel};
         let parse = |kinds: Option<serde_json::Value>| -> Vec<EventKind> {
             let mut body = json!({"event_key": "k"});
             if let Some(v) = kinds {
@@ -2832,16 +2859,19 @@ mod tests {
             (None, all.clone()),
             (Some(json!(null)), all.clone()),
             (Some(json!([])), vec![]),
-            (Some(json!(["reading", "quarrel"])), vec![Reading, Quarrel]),
+            (
+                Some(json!(["reading", "want_quarrel"])),
+                vec![Reading, WantQuarrel],
+            ),
             (Some(json!({})), all.clone()),
             (Some(json!({"allow": null, "disallow": []})), all.clone()),
             (Some(json!({"allow": []})), vec![]),
             (
-                Some(json!({"allow": ["reading", "quarrel"]})),
-                vec![Quarrel, Reading],
+                Some(json!({"allow": ["reading", "want_quarrel"]})),
+                vec![WantQuarrel, Reading],
             ),
             (
-                Some(json!({"allow": ["reading", "quarrel"], "disallow": ["quarrel"]})),
+                Some(json!({"allow": ["reading", "want_quarrel"], "disallow": ["want_quarrel"]})),
                 vec![Reading],
             ),
         ];
@@ -2878,7 +2908,15 @@ mod tests {
 
     #[test]
     fn a_deleted_kind_in_kinds_is_unknown() {
-        for name in ["grocery_shopping", "weather_change", "watching_match"] {
+        for name in [
+            "grocery_shopping",
+            "weather_change",
+            "watching_match",
+            "quarrel",
+            "hit_someone",
+            "got_hit",
+            "scolded_superior",
+        ] {
             for kinds in [
                 json!([name]),
                 json!({"allow": [name]}),
@@ -2912,6 +2950,20 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(EventKindDto::from(kind)).unwrap(),
                 json!(name)
+            );
+        }
+    }
+
+    /// Every kind maps to the DTO and back, and goes over the wire as its
+    /// stored name.
+    #[test]
+    fn every_kind_crosses_the_wire() {
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(EventKind::from(EventKindDto::from(k)), k, "{k:?}");
+            assert_eq!(
+                serde_json::to_value(EventKindDto::from(k)).unwrap(),
+                json!(k.as_str()),
+                "{k:?}"
             );
         }
     }
@@ -4068,7 +4120,7 @@ mod tests {
         let mock = MockServer::start().await;
         mount_companion(&mock, "气死我了").await;
         let state = with_tones(with_companion(test_state(pool.clone()), &mock.uri()));
-        draw_one(&state, session_id, user_id, EventKindDto::Quarrel).await;
+        draw_one(&state, session_id, user_id, EventKindDto::GotBumped).await;
 
         let msgs = companion_messages(&mock).await;
         assert_eq!(msgs.len(), 2, "system + the cue: {msgs:?}");
@@ -4106,7 +4158,7 @@ mod tests {
         let mock = MockServer::start().await;
         mount_companion(&mock, "气死我了").await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
-        draw_one(&state, session_id, user_id, EventKindDto::Quarrel).await;
+        draw_one(&state, session_id, user_id, EventKindDto::WantQuarrel).await;
 
         let msgs = companion_messages(&mock).await;
         assert!(msgs.len() > 2, "{msgs:?}");
@@ -4129,11 +4181,11 @@ mod tests {
             &state,
             session_id,
             user_id,
-            req("k", Some(vec![EventKindDto::Quarrel])),
+            req("k", Some(vec![EventKindDto::WantQuarrel])),
             0.1,
         )
         .await;
-        assert_eq!(frames[0]["event"]["kind"], "quarrel", "{frames:?}");
+        assert_eq!(frames[0]["event"]["kind"], "want_quarrel", "{frames:?}");
 
         let msgs = companion_messages(&mock).await;
         assert_eq!(msgs.len(), 2, "system + the cue: {msgs:?}");
@@ -4317,7 +4369,7 @@ mod tests {
             user_id,
             DrawEventRequest {
                 affinity_scope: Some(serde_json::from_value(serde_json::json!("full")).unwrap()),
-                ..req("k", Some(vec![EventKindDto::Quarrel]))
+                ..req("k", Some(vec![EventKindDto::WantQuarrel]))
             },
             Utc::now(),
             rolls(0.5),
