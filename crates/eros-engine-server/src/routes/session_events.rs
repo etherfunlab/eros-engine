@@ -1878,7 +1878,7 @@ mod tests {
         let user_id = Uuid::new_v4();
         let (_, session_id) = setup(&pool, user_id).await;
         let mock = MockServer::start().await;
-        mount_companion(&mock, "刚跟楼下邻居吵了一架").await;
+        mount_companion(&mock, "我现在有点憋着火").await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let request = DrawEventRequest {
             kinds: Some(KindsDto::Rules(KindRulesDto {
@@ -2950,6 +2950,20 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(EventKindDto::from(kind)).unwrap(),
                 json!(name)
+            );
+        }
+    }
+
+    /// Every kind maps to the DTO and back, and goes over the wire as its
+    /// stored name.
+    #[test]
+    fn every_kind_crosses_the_wire() {
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(EventKind::from(EventKindDto::from(k)), k, "{k:?}");
+            assert_eq!(
+                serde_json::to_value(EventKindDto::from(k)).unwrap(),
+                json!(k.as_str()),
+                "{k:?}"
             );
         }
     }

@@ -1609,8 +1609,8 @@ fn employed_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
-/// How `moody` scales the thirteen conflict kinds: three times for a moody
-/// persona, a third for an even one; every other kind is left be.
+/// How `moody` scales the thirteen conflict kinds within their category:
+/// three times or a third as likely.
 fn moody_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
     let conflict = matches!(
@@ -1690,6 +1690,8 @@ fn rules_out(background: EventKind, kind: EventKind) -> bool {
             TempWork
                 | PoliceEncounter
                 | AnimalEncounter
+                | WantQuarrelStranger
+                | ScoldedByStranger
                 | HitStranger
                 | HitSuperior
                 | HitClient
@@ -2192,6 +2194,8 @@ mod tests {
             GotHitByStranger,
             GotHitBySuperior,
             GotHitByClient,
+            WantQuarrelStranger,
+            ScoldedByStranger,
             WorkingOut,
             GotBumped,
         ];
@@ -2206,10 +2210,8 @@ mod tests {
                 Showering,
                 Bathing,
                 WantQuarrel,
-                WantQuarrelStranger,
                 WantQuarrelSuperior,
                 WantQuarrelClient,
-                ScoldedByStranger,
                 ScoldedBySuperior,
                 ScoldedByClient,
             ] {
