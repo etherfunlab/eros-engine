@@ -1331,7 +1331,7 @@ You receive the character's appearance, what the character is wearing right now,
 \n\
 Dress the character in what they are wearing right now unless the partner's latest message or the recent scene calls for something else; when that section is （无）, decide the clothing yourself.\n\
 \n\
-CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture. Describe the face, hair, body and build from the appearance section, and state the clothing exactly once, as decided above. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When [此刻穿着] says nothing is worn (什么都没穿), write that the character is completely naked and mention no garment at all. Only when [此刻穿着] is （无） may the appearance section's outfit be used.\n\
+CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used. Describe the face, hair, body and build from the appearance section, and state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\
 \n\
 When the bodily state section is not （无）, let it show in the character's expression, complexion and posture.\n\
 \n\
@@ -4011,19 +4011,19 @@ mod tests {
         ));
     }
 
-    /// The built-in composer prompt takes the clothing from `[此刻穿着]`: a
+    /// The built-in composer prompt states the character's clothing once: a
     /// garment only the appearance names is not written, and the appearance's
-    /// outfit is allowed only when the section is （无）.
+    /// outfit is allowed only when `[此刻穿着]` is （无）.
     #[test]
     fn the_built_in_compose_prompt_keeps_the_appearances_outfit_out() {
         assert!(DEFAULT_COMPOSE_PROMPT.contains(
-            "\n\nCLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture."
+            "\n\nCLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used."
         ));
         assert!(DEFAULT_COMPOSE_PROMPT.contains(
-            "Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions."
+            "state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions."
         ));
         assert!(DEFAULT_COMPOSE_PROMPT.contains(
-            "When [此刻穿着] says nothing is worn (什么都没穿), write that the character is completely naked and mention no garment at all. Only when [此刻穿着] is （无） may the appearance section's outfit be used.\n\n"
+            "When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\n"
         ));
     }
 
