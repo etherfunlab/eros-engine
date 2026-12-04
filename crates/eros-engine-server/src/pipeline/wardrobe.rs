@@ -23,9 +23,7 @@ use crate::prompt::{
 };
 use crate::state::AppState;
 
-/// How long after a picture its clothing counts as what she last wore: the
-/// steward's `[上次穿着]`, and the outfit later reply prompts carry.
-pub(crate) const WINDOW_MINUTES: i32 = 45;
+pub(crate) use super::turn::WINDOW_MINUTES;
 
 /// The values of a picture row's `inputs.clothing_source`: who dressed her.
 /// The picture entrance takes four sources in order (spec 2026-11-28-
