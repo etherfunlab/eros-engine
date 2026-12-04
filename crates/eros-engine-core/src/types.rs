@@ -491,7 +491,8 @@ impl UserAction {
     /// The group of the kind this together action places (spec 2026-11-27
     /// §4.1); `None` for every other action, an `ask_wear` included: it places
     /// no kind, so the `erotic` fixed moment, which reads this, takes no
-    /// accepted `lingerie` for one (spec 2026-12-01-ask-wear-design.md §5).
+    /// accepted passion-group outfit for one (spec 2026-12-01-ask-wear-design.md
+    /// §5).
     /// The rules that read an action's own group read `group`.
     pub fn together_group(&self) -> Option<ActionGroup> {
         self.together_kind().and_then(EventKind::together_group)
@@ -868,12 +869,20 @@ pub enum WearStyle {
     Towel,
     Bathrobe,
     Topless,
+    Pajamas,
+    SexyPajamas,
+    Hanfu,
+    CourtDress,
+    Yuppie,
+    Gentleman,
+    JkUniform,
+    Jersey,
     Custom,
 }
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 22] = [
+    pub const ALL: [WearStyle; 30] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -895,6 +904,14 @@ impl WearStyle {
         WearStyle::Towel,
         WearStyle::Bathrobe,
         WearStyle::Topless,
+        WearStyle::Pajamas,
+        WearStyle::SexyPajamas,
+        WearStyle::Hanfu,
+        WearStyle::CourtDress,
+        WearStyle::Yuppie,
+        WearStyle::Gentleman,
+        WearStyle::JkUniform,
+        WearStyle::Jersey,
         WearStyle::Custom,
     ];
 
@@ -922,6 +939,14 @@ impl WearStyle {
             WearStyle::Towel => "towel",
             WearStyle::Bathrobe => "bathrobe",
             WearStyle::Topless => "topless",
+            WearStyle::Pajamas => "pajamas",
+            WearStyle::SexyPajamas => "sexy_pajamas",
+            WearStyle::Hanfu => "hanfu",
+            WearStyle::CourtDress => "court_dress",
+            WearStyle::Yuppie => "yuppie",
+            WearStyle::Gentleman => "gentleman",
+            WearStyle::JkUniform => "jk_uniform",
+            WearStyle::Jersey => "jersey",
             WearStyle::Custom => "custom",
         }
     }
@@ -955,18 +980,27 @@ impl WearStyle {
             WearStyle::Towel => "浴巾",
             WearStyle::Bathrobe => "浴袍",
             WearStyle::Topless => "上空",
+            WearStyle::Pajamas => "睡衣",
+            WearStyle::SexyPajamas => "性感睡衣",
+            WearStyle::Hanfu => "汉服",
+            WearStyle::CourtDress => "西式宫廷服",
+            WearStyle::Yuppie => "雅痞装",
+            WearStyle::Gentleman => "绅士服",
+            WearStyle::JkUniform => "日式校服（JK 制服）",
+            WearStyle::Jersey => "球衣",
             WearStyle::Custom => return None,
         })
     }
 
     /// The group of an `ask_wear` of this style (spec
-    /// 2026-12-01-ask-wear-design.md §4): `underwear` and `towel` naturism,
-    /// `lingerie` passion, `topless` thrill, every other style, `custom`
+    /// 2026-12-01-ask-wear-design.md §4; spec 2026-12-04-ask-wear-more-styles-
+    /// design.md): `underwear` and `towel` naturism, `lingerie` and
+    /// `sexy_pajamas` passion, `topless` thrill, every other style, `custom`
     /// included, general.
     pub fn group(self) -> ActionGroup {
         match self {
             WearStyle::Underwear | WearStyle::Towel => ActionGroup::Nude,
-            WearStyle::Lingerie => ActionGroup::Sex,
+            WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
             _ => ActionGroup::General,
         }
@@ -2888,6 +2922,29 @@ mod tests {
             (WearStyle::Towel, "towel", Some("浴巾"), Nude),
             (WearStyle::Bathrobe, "bathrobe", Some("浴袍"), General),
             (WearStyle::Topless, "topless", Some("上空"), Thrill),
+            (WearStyle::Pajamas, "pajamas", Some("睡衣"), General),
+            (
+                WearStyle::SexyPajamas,
+                "sexy_pajamas",
+                Some("性感睡衣"),
+                Sex,
+            ),
+            (WearStyle::Hanfu, "hanfu", Some("汉服"), General),
+            (
+                WearStyle::CourtDress,
+                "court_dress",
+                Some("西式宫廷服"),
+                General,
+            ),
+            (WearStyle::Yuppie, "yuppie", Some("雅痞装"), General),
+            (WearStyle::Gentleman, "gentleman", Some("绅士服"), General),
+            (
+                WearStyle::JkUniform,
+                "jk_uniform",
+                Some("日式校服（JK 制服）"),
+                General,
+            ),
+            (WearStyle::Jersey, "jersey", Some("球衣"), General),
             (WearStyle::Custom, "custom", None, General),
         ];
         assert_eq!(

@@ -3128,7 +3128,8 @@ fn build_pde_ctx(
 /// together-actions-and-propose-design.md §4.1, §5; a sex_together from an
 /// incompatible pair that does not ignore orientation, spec 2026-11-27-
 /// passion-group-design.md §4 — no naturism action is ruled out for
-/// compatibility; an `ask_wear` of `lingerie` from an incompatible pair, spec
+/// compatibility; an `ask_wear` of `lingerie` or `sexy_pajamas` from an
+/// incompatible pair, spec
 /// 2026-12-01-ask-wear-design.md §5; sex or water her period's roll refused,
 /// spec 2026-11-24-period-cycle-design.md §8; a date the gate turns down, spec
 /// 2026-11-12-activity-sub-session-design.md §4.3; a proposal or break-up the

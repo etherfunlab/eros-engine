@@ -1965,7 +1965,13 @@ mod tests {
         use crate::types::WearStyle;
         let ask = |style| UserAction::AskWear { style, name: None };
         let keyed = [WearStyle::Underwear, WearStyle::Towel, WearStyle::Topless];
-        let unkeyed = [Some(WearStyle::Lingerie), Some(WearStyle::Maid), None];
+        let unkeyed = [
+            Some(WearStyle::Lingerie),
+            Some(WearStyle::SexyPajamas),
+            Some(WearStyle::Maid),
+            Some(WearStyle::Jersey),
+            None,
+        ];
         let lover = PersonaTraits {
             dance: Taste::Love,
             naturism: Taste::Love,
@@ -1996,9 +2002,10 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-01-ask-wear-design.md §5: `lingerie` is refused before
-    /// the judge for a pair that is not romance-compatible, with no bypass;
-    /// no other style is, and a together gate does not read it.
+    /// Spec 2026-12-01-ask-wear-design.md §5: `lingerie` and `sexy_pajamas`
+    /// are refused before the judge for a pair that is not romance-compatible,
+    /// with no bypass; no other style is, and a together gate does not read
+    /// them.
     #[test]
     fn lingerie_needs_a_compatible_pair() {
         use crate::scope::AffinityScope;
@@ -2014,7 +2021,7 @@ mod tests {
         for style in styles {
             assert_eq!(
                 romance_ruled_out(&event(style, AffinityScope::default())),
-                style == Some(WearStyle::Lingerie),
+                matches!(style, Some(WearStyle::Lingerie | WearStyle::SexyPajamas)),
                 "{style:?}"
             );
             assert!(
