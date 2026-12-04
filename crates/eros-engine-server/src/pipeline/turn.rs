@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The facts of one 1:1 chat turn, in one object that the reply prompt and the
-//! picture composer both render from (spec 2026-12-04-turn-facts-and-scene-
-//! state-design.md §4.1). It sits beside the judge's `ActionPlan` and never
-//! replaces it: the plan is the verdict, this is what is settled after it.
+//! The facts of one turn, in one object that the reply prompt and the picture
+//! composer both render from, built by every entrance that builds a reply or a
+//! picture; the 1:1 turn fills all of it (spec 2026-12-04-turn-facts-and-
+//! scene-state-design.md §4.1, §4.6). It sits beside the judge's `ActionPlan`
+//! and never replaces it: the plan is the verdict, this is what is settled
+//! after it.
 
 use uuid::Uuid;
 
@@ -82,22 +84,29 @@ pub(crate) struct TurnFacts {
     pub just_now: Option<String>,
     /// The reply's `约会`.
     pub date: Option<String>,
+    /// Her body state, read by the reply and the composer.
     pub body_state: Option<String>,
+    /// Her needs, read by the reply.
     pub needs: Option<String>,
+    /// The partner's gender, read by the composer.
     pub partner_gender: Option<&'static str>,
     /// The picture's passion section.
     pub intimacy: Option<String>,
     /// The engine's own clothing line (spec 2026-12-04-turn-facts-and-scene-
     /// state-design.md §4.5, step 1).
     pub engine_clothing: Option<String>,
-    /// The `wear` of the outfit an outfit kept into the water has.
+    /// The `wear` of the outfit she keeps into the water, the picture row's
+    /// `inputs.wear` when no ask sets it.
     pub inherited: Option<String>,
     /// The accepted `ask_wear`.
     pub asked: Option<AskedWear>,
     /// The user's text as the reply model reads it.
     pub user_text: String,
+    /// The picture the user sent, described or not.
     pub user_image: Option<UserImage>,
+    /// The user's action of the turn.
     pub action: Option<UserAction>,
+    /// Her answer to the user's action.
     pub action_response: Option<ActionResponse>,
 }
 

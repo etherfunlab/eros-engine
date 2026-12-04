@@ -410,15 +410,17 @@ model_name_display_override = true
 # should show it, and let it win over [此刻穿着] where the two disagree. The
 # section is absent when nothing is live. With the scene director on
 # ([tasks.pde_scene]), one more labeled section ([此刻所在]) says where she is
-# in this turn; when the director gave no answer this turn, [刚才所在] says
-# where she was a short while ago instead. A custom prompt should set the
-# picture there, and let [此刻状态] win where the two disagree. While the
-# state is one of these, the
-# engine writes [此刻穿着] itself: a naturism kind (a shower, a bath, a streak,
-# a skinny dip, the naked ride, yoga, hike, hot spring, dance or massage),
-# 什么都没穿; a swim or a hot spring, a swimsuit from a fixed ladder by the
-# persona's gender, romance compatibility, virginity and chemistry tier
-# (什么都没穿 from 0.95);
+# in this turn; a custom prompt should set the picture there, and let
+# [此刻状态] win where the two disagree. [刚才所在] says where she was a short
+# while ago: it appears when the director gave no scene this turn, and on an
+# event message's picture when its text carries the place. A custom prompt
+# should set the picture there unless [此刻状态] or the recent scene says she
+# has moved; both win over it, as the built-in prompt says.
+# While the state is one of these, the engine writes [此刻穿着] itself: a
+# naturism kind (a shower, a bath, a streak, a skinny dip, the naked ride,
+# yoga, hike, hot spring, dance or massage), 什么都没穿; a swim or a hot
+# spring, a swimsuit from a fixed ladder by the persona's gender, romance
+# compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
 # a hot spring for a persona whose gender is neither female nor male, and a
 # sauna, a towel (身上只松松地裹着一条浴巾 for a romance-compatible pair,
 # 身上只裹着一条浴巾 otherwise); sex, 什么都没穿 unless a 1:1 picture's act

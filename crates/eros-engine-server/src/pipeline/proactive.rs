@@ -2796,6 +2796,9 @@ mod stream_tests {
             .to_string();
         assert!(reply.contains("- 刚才所在：在地铁上"), "{reply}");
         assert!(composer.contains("[刚才所在]\n在地铁上"), "{composer}");
+        // The reply's `正在经历` reads the stored events only: the event the
+        // message starts is not in it as 「（刚开始）」 (§4.6).
+        assert!(!reply.contains("（刚开始）"), "{reply}");
     }
 
     #[test]

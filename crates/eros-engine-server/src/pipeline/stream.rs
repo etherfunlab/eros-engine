@@ -4928,9 +4928,9 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// The steward is asked only when `facts.needs_steward`; a set value that is
 /// blank wins and reads `（无）`. The audit `inputs` record which one dressed
 /// her as `clothing_source`, absent when the slot is `（无）`, the steward's
-/// call as `wardrobe` (§9), and the `wear` of `facts.asked`, else
-/// `facts.inherited`, as `wear`; its failed attempts lead the composer's in
-/// the row and in the returned `failures`.
+/// call as `wardrobe` (spec 2026-11-28-wardrobe-steward-design.md §9), and
+/// the `wear` of `facts.asked`, else `facts.inherited`, as `wear`; its failed
+/// attempts lead the composer's in the row and in the returned `failures`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_delegated_image_prompt_for(
     state: &AppState,
@@ -4958,7 +4958,8 @@ pub(crate) async fn build_delegated_image_prompt_for(
     let (clothing, dressed_by) = facts
         .worn(plan, dressed.as_ref().and_then(|d| d.clothing.as_deref()))
         .unzip();
-    // A blank winner is the slot's `（无）`, which names no source (§9).
+    // A blank winner is the slot's `（无）`, which names no source (spec
+    // 2026-11-28-wardrobe-steward-design.md §9).
     let clothing_source = dressed_by.filter(|_| clothing.is_some_and(|c| !c.trim().is_empty()));
     let latest_user_msg = facts.user_line();
     let inputs = resolve_image_turn_inputs(plan, req_image);
@@ -7247,14 +7248,13 @@ pub(crate) fn run_stream_with(
                     // The composer, the steward and the secretary read the
                     // sent picture as the reply does: described, or the
                     // placeholder (spec 2026-12-04-turn-facts-and-scene-
-                    // state-design.md §4.4).
+                    // state-design.md §4.4). The reply re-reads the
+                    // persisted row, so the picture follows the persisted
+                    // outcome: described only when the write succeeded.
                     use crate::pipeline::turn::UserImage;
-                    facts.user_image = Some(match run.outcome.as_ref() {
-                        Some(out) => UserImage::Described(out.vision.clone()),
-                        None => UserImage::Undescribed,
-                    });
+                    let mut user_image = UserImage::Undescribed;
                     if let Some(out) = run.outcome.as_ref() {
-                        if let Err(e) = chat_repo
+                        match chat_repo
                             .set_user_image_vision(
                                 user_msg.user_message_id,
                                 &out.vision,
@@ -7263,9 +7263,13 @@ pub(crate) fn run_stream_with(
                             )
                             .await
                         {
-                            tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+                            Ok(()) => user_image = UserImage::Described(out.vision.clone()),
+                            Err(e) => {
+                                tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+                            }
                         }
                     }
+                    facts.user_image = Some(user_image);
                     let repo = eros_engine_store::image_events::ChatVisionEventRepo {
                         pool: &state.pool,
                     };
@@ -34802,6 +34806,43 @@ data: [DONE]\n\n"
         }
     }
 
+    /// With the steward on, an accepted `ask_wear` dresses the reply by its
+    /// style: a named style in the style's words while the picture wears the
+    /// steward's answer; a towel in the engine's line, the picture's too
+    /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn steward_on_an_accepted_ask_wear_dresses_the_reply_by_style(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::{Maid, Towel};
+        for (style, line, slot) in [
+            (Maid, "女仆装", "黑白女仆装"),
+            (Towel, "身上只裹着一条浴巾", "身上只裹着一条浴巾"),
+        ] {
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("steward", answers("gen_w", "黑白女仆装")),
+                    ("primary", primary_replies()),
+                ],
+                Some(ask_accepted()),
+                Some(serde_json::json!({"gender": "female"})),
+                Some(("毛衣", Some("steward"))),
+                asking(Some(style), None),
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "{style:?}");
+            assert_eq!(image_requests(&frames), 1, "{style:?}");
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{line}"))
+                    && !reply.contains("黑白")
+                    && !reply.contains("毛衣"),
+                "{style:?}: {reply}"
+            );
+            assert_eq!(composer_slot(&mock).await, slot, "{style:?}");
+        }
+    }
+
     /// An accepted `ask_wear` whose outfit the reply cannot name (`favorite`,
     /// the steward on) writes no outfit line, and the outfit of an earlier
     /// picture is not carried (spec 2026-12-04-turn-facts-and-scene-state-
@@ -36004,6 +36045,58 @@ data: [DONE]\n\n"
         assert!(
             section(secretary, "用户消息").contains("[用户发送了一张图片，但内容无法识别]"),
             "{secretary}"
+        );
+    }
+
+    /// A description the message row did not take reaches the picture as the
+    /// placeholder, as the reply reads the row (spec 2026-12-04-turn-facts-
+    /// and-scene-state-design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_description_the_row_did_not_take_reaches_the_picture_as_the_placeholder(
+        pool: PgPool,
+    ) {
+        // Fails the write of `metadata.vision` onto the user row.
+        sqlx::query(
+            "CREATE FUNCTION engine.test_vision_write_fails() RETURNS trigger \
+             LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'vision write fails'; END $$",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER test_vision_write_fails BEFORE UPDATE ON engine.chat_messages \
+             FOR EACH ROW WHEN (NEW.metadata -> 'vision' IS NOT NULL) \
+             EXECUTE FUNCTION engine.test_vision_write_fails()",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (frames, mock, umid) = sent_picture_turn(
+            &pool,
+            answers(
+                "gv",
+                r#"{"description":"一只橘猫","ocr_text":"","people":"","scene":""}"#,
+            ),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let meta: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+                .bind(umid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(
+            meta.as_ref().and_then(|m| m.get("vision")).is_none(),
+            "{meta:?}"
+        );
+        let composer = &payloads_to(&mock, "composer").await[0];
+        let latest = section(composer, "对方最新消息");
+        assert!(
+            latest.starts_with("[用户发送了一张图片，但内容无法识别]")
+                && !latest.contains("一只橘猫"),
+            "{composer}"
         );
     }
 }

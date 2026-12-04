@@ -687,6 +687,10 @@ pub(crate) fn run_group_turn(
                 turn.user_message_id,
                 &now_ctx,
                 false,
+                // The group reply is built from empty facts, not the
+                // picture's `speaker_facts`: its outfit line stays the plan's
+                // clothing or the carried outfit (spec 2026-12-04-turn-facts-
+                // and-scene-state-design.md §4.6).
                 &crate::pipeline::turn::TurnFacts::default(),
                 Some(&view),
                 eros_engine_core::tone::Tone::Default,
