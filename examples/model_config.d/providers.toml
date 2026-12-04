@@ -67,21 +67,23 @@
 #params = { venice_parameters = { include_venice_system_prompt = false } }
 #
 # Reasoning control lives here too (same shape as OpenRouter's `reasoning`
-# object; `{ exclude = true }` keeps it generated but hidden). Companion
-# replies only render `content`, so the reasoning channel is wasted latency
-# and cost — off for chat_companion, and every tier inherits the rule.
-# Omit `tasks` to switch it off for every task on this provider.
+# object; `{ exclude = true }` keeps it generated but hidden). Several models
+# in this file reason unless told not to, and reasoning tokens count against
+# a task's `max_tokens`, so the small budgets below would be spent before the
+# answer starts. Off for every task on this provider; a later rule that names
+# a task replaces this one for that task, and every tier inherits its task's
+# rule.
 [[providers.openrouter.body]]
-tasks  = ["chat_companion"]
 params = { reasoning = { enabled = false } }
 #
 # The group director reasons before it casts a group turn; the reasoning
 # streams to the client as `reasoning` frames. Reasoning tokens count
 # against the task's `max_tokens`, so cap reasoning here (`effort` or
-# `reasoning.max_tokens`) rather than by lowering `max_tokens`.
+# `reasoning.max_tokens`) rather than by lowering `max_tokens`. Effort levels
+# differ per model; `low` is one both models in this task's chain accept.
 [[providers.openrouter.body]]
 tasks  = ["group_director"]
-params = { reasoning = { effort = "medium" } }
+params = { reasoning = { effort = "low" } }
 #
 # Covers chat_vision too, even though that stage builds its own body — the
 # lever for models that ignore `reasoning = { enabled = false }`, reason

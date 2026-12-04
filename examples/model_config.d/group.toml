@@ -6,8 +6,8 @@
 # [图片能力], [最近群聊], [用户点名], [用户最新消息]) and the JSON schema;
 # filter_prompt only sets the director's taste.
 [tasks.group_director]
-model       = "anthropic/claude-haiku-4.5"
-fallback    = ["deepseek/deepseek-v4-flash"]
+model       = "deepseek/deepseek-v4-flash-0731"
+fallback    = ["google/gemini-3.1-flash-lite"]
 temperature = 0.5
 max_tokens  = 4000
 #structured_output = true   # json_schema on the director (default true)

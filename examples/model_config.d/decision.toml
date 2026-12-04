@@ -13,8 +13,8 @@
 # the ENTIRE PDE path (LLM verdict, rule fallback, and the pure rule engine) —
 # the companion then never goes silent.
 [tasks.pde_decision]
-model       = "anthropic/claude-haiku-4.5"
-#fallback    = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 #retry_depth = 1
 temperature = 0.3
 max_tokens  = 400
@@ -68,7 +68,7 @@ max_tokens  = 400
 # 硬性前提：LLM PDE（[tasks.pde_decision].filter_prompt）已启用，否则本块被
 # 忽略（boot WARN）。filter_prompt REQUIRED：块存在而 prompt 空白 ⇒ 拒绝启动。
 #[tasks.chat_product_qa]
-#model        = "anthropic/claude-haiku-4.5"
+#model        = "deepseek/deepseek-v4-flash-0731"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.3
@@ -85,7 +85,7 @@ max_tokens  = 400
 # 只在要出图、且引擎和调用方都没有定穿着时调用。需要 chat_image_prompt_compose。
 # 它定的穿着在那张图之后的 45 分钟内进入聊天提示词，之后失效。
 #[tasks.pde_wardrobe]
-#model       = "anthropic/claude-haiku-4.5"
+#model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 120
 #filter_prompt = """
@@ -105,7 +105,7 @@ max_tokens  = 400
 # 与判官同时调用；结论进本轮的聊天提示词和画图提示词。
 # 配了之后，[character_state] 不再带「现在的状况」「人在哪」两行。
 #[tasks.pde_scene]
-#model       = "anthropic/claude-haiku-4.5"
+#model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 200
 #filter_prompt = """

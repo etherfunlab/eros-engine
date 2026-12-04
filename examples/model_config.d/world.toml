@@ -3,7 +3,7 @@
 # world seed and writes per-persona digests + script fragments.
 # Spec: docs/superpowers/specs/2026-07-21-world-memories-design.md
 [tasks.world_director]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world memories: per-owner world seed + daily scripts"
 temperature = 0.8
 max_tokens = 4096
@@ -27,7 +27,7 @@ filter_prompt = """
 # current_time each round so the director refreshes those expressions — keep
 # that convention in mind when hand-editing prompts or reading stored rows.
 [tasks.world_stories_director]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world stories: per-instance persona life rounds"
 temperature = 0.8
 max_tokens = 4096
@@ -46,7 +46,7 @@ life（生活进展：新兴趣、搬家、旅行、日常琐事等，可自由�
 # 缺任一 section 即关闭对应路径。Spec:
 # docs/superpowers/specs/2026-07-21-world-town-design.md
 [tasks.world_comment]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world town: hourly batched persona comment round"
 temperature = 0.9
 max_tokens = 2048
@@ -58,7 +58,7 @@ filter_prompt = """
 """
 
 [tasks.world_reply]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world town: post author replies to user comments"
 temperature = 0.9
 max_tokens = 1024

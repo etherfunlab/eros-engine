@@ -3,11 +3,11 @@
 # one episode summary, and 0-3 dated journal moments. The server sends the
 # segment transcript as a separate user message, one line per message prefixed
 # `[#序号 YYYY-MM-DD HH:MM]`.
-# claude-haiku-4.5 is a strong instruction-follower with reliable structured-JSON output;
-# deepseek-v4-flash + gemini-3.1-flash-lite fallback keep the scan alive if Anthropic is down.
-# The fallback model may produce no journal entries at all (measured), so a
-# deployment that wants the journal reliably drops the preset here and writes
-# `model` with `fallback = []`.
+# The preset's fallbacks keep the scan alive when the primary's provider is
+# down. Not every model writes the journal: one measured candidate produced no
+# journal entries at all, so a deployment that wants the journal reliably
+# drops the preset here and writes a `model` it has checked, with
+# `fallback = []`.
 [tasks.dreaming_scan]
 model_preset = "analysis"
 temperature = 0.2

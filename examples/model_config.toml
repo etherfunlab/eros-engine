@@ -67,21 +67,23 @@
 #params = { venice_parameters = { include_venice_system_prompt = false } }
 #
 # Reasoning control lives here too (same shape as OpenRouter's `reasoning`
-# object; `{ exclude = true }` keeps it generated but hidden). Companion
-# replies only render `content`, so the reasoning channel is wasted latency
-# and cost — off for chat_companion, and every tier inherits the rule.
-# Omit `tasks` to switch it off for every task on this provider.
+# object; `{ exclude = true }` keeps it generated but hidden). Several models
+# in this file reason unless told not to, and reasoning tokens count against
+# a task's `max_tokens`, so the small budgets below would be spent before the
+# answer starts. Off for every task on this provider; a later rule that names
+# a task replaces this one for that task, and every tier inherits its task's
+# rule.
 [[providers.openrouter.body]]
-tasks  = ["chat_companion"]
 params = { reasoning = { enabled = false } }
 #
 # The group director reasons before it casts a group turn; the reasoning
 # streams to the client as `reasoning` frames. Reasoning tokens count
 # against the task's `max_tokens`, so cap reasoning here (`effort` or
-# `reasoning.max_tokens`) rather than by lowering `max_tokens`.
+# `reasoning.max_tokens`) rather than by lowering `max_tokens`. Effort levels
+# differ per model; `low` is one both models in this task's chain accept.
 [[providers.openrouter.body]]
 tasks  = ["group_director"]
-params = { reasoning = { effort = "medium" } }
+params = { reasoning = { effort = "low" } }
 #
 # Covers chat_vision too, even though that stage builds its own body — the
 # lever for models that ignore `reasoning = { enabled = false }`, reason
@@ -124,11 +126,11 @@ params = { reasoning = { effort = "medium" } }
 # `model` / `fallback`, never both. A preset holds only those two keys;
 # temperature, max_tokens and the rest stay on the task.
 [model_presets.analysis]
-model    = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model    = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 
 [tasks.chat_companion]
-# Example chat primary. deepseek-v4-flash is a cheap, fast, permissive
+# Example chat primary. deepseek-v4-flash-0731 is a cheap, fast, permissive
 # default — swap in whatever suits your product. The first fallback (Cydonia)
 # is roleplay-tuned so a primary outage doesn't make the companion prudish;
 # glm-4.7-flash is a fast, reliable last resort.
@@ -142,7 +144,7 @@ fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
 # anything past the truncation point is never tried. The single-purpose tasks
 # below (output/input filter, vision, PDE, product QA, image compose) default
 # to retry_depth = 1 instead.
-model = "deepseek/deepseek-v4-flash"
+model = "deepseek/deepseek-v4-flash-0731"
 fallback = ["thedrummer/cydonia-24b-v4.1", "z-ai/glm-4.7-flash"]
 temperature = 0.8
 # Sampling knobs. Every task except `embedding` may set these; extraction /
@@ -165,7 +167,7 @@ max_tokens = 1600
 #   model_name_display_override = true                # send the real model id (this line)
 #   model_name_display_override = "Aria"              # always show "Aria"
 #   model_name_display_override = ["Aria", "Nova"]    # random per bubble
-#   model_name_display_override = { "deepseek/deepseek-v4-flash" = "Aria", default = "Companion" }
+#   model_name_display_override = { "deepseek/deepseek-v4-flash-0731" = "Aria", default = "Companion" }
 # Map keys must be quoted (ids contain "/" and "."); the bareword `default` key
 # is the fallback when the real id isn't listed (no default ⇒ omit). Task-level;
 # every tier inherits it.
@@ -256,8 +258,8 @@ model_name_display_override = true
 # Uses the Rust `regex` crate: NO lookaround/backreferences — anchor with $, ^,
 # \s*, char classes. An invalid pattern fails server boot.
 # output_regex = [
-#   # Strip L3.3-Euryale's self-narrated photo line on reply_text_image turns.
-#   { models = ["sao10k/l3.3-euryale-70b"],
+#   # Strip a model's self-narrated photo line on reply_text_image turns.
+#   { models = ["thedrummer/cydonia-24b-v4.1"],
 #     pattern = '\s*\[你的照片[：:][^\]]*\]\s*$' },
 #   # { models = ["x/y"], pattern = '...', replacement = "…" },  # replacement default "" = delete
 # ]
@@ -282,12 +284,12 @@ model_name_display_override = true
 # gate catches them and walks to the next model, so each refusal costs a wasted
 # hop.
 #
-# Recommended fallback: google/gemini-3.1-flash — high success rate; when it
-# does fail it surfaces a proper error response (non-200), letting the engine's
-# fail-open path kick in and emit the original reply.
+# Recommended fallback: google/gemini-3.1-flash-lite — a failure surfaces as a
+# proper error response (non-200), letting the engine's fail-open path kick in
+# and emit the original reply.
 #
-# Cost-saving fallback: zhipuai/zlm-4.7-flash — cheaper, similar fail-mode
-# profile to gemini-3.1-flash.
+# Cost-saving fallback: z-ai/glm-4.7-flash — cheaper, similar fail-mode
+# profile.
 #
 # DO NOT use anthropic/claude-haiku-4.5 for the filter — its input tolerance
 # for NSFW (great for extraction) does NOT extend to output; the safety
@@ -295,7 +297,7 @@ model_name_display_override = true
 # refuses to produce rewritten text at all.
 #[tasks.chat_output_filter]
 #model        = "openai/gpt-5.4-nano"
-#fallback     = ["google/gemini-3.1-flash", "zhipuai/zlm-4.7-flash"]
+#fallback     = ["google/gemini-3.1-flash-lite", "z-ai/glm-4.7-flash"]
 #retry_depth  = 1     # fallbacks to try on filter failure; default 1 (primary + first fallback)
 #temperature  = 0.3
 #max_tokens   = 400
@@ -336,10 +338,11 @@ model_name_display_override = true
 # carries a user action with blank content skips the filter.
 #
 # Pick a fast, cheap model — this runs on every user turn before generation.
-# Recommended: google/gemini-3.1-flash-lite or deepseek/deepseek-v4-flash.
+# Recommended: google/gemini-3.1-flash-lite or
+# deepseek/deepseek-v4-flash-0731.
 #[tasks.chat_input_filter]
 #model        = "google/gemini-3.1-flash-lite"
-#fallback     = ["deepseek/deepseek-v4-flash"]
+#fallback     = ["deepseek/deepseek-v4-flash-0731"]
 #retry_depth  = 1
 #temperature  = 0.3
 #max_tokens   = 400
@@ -369,7 +372,7 @@ model_name_display_override = true
 # Pick a vision-capable model.
 #[tasks.chat_vision]
 #model        = "google/gemini-3.1-flash-lite"
-#fallback     = ["openai/gpt-5.1-mini"]
+#fallback     = ["openai/gpt-5.4-mini"]
 #retry_depth  = 1
 #temperature  = 0.2
 #max_tokens   = 400
@@ -449,7 +452,7 @@ model_name_display_override = true
 # block — 501 without it, and on failure an HTTP error carrying the provider's
 # own status instead of the portrait fallback).
 #[tasks.chat_image_prompt_compose]
-#model        = "x-ai/grok-4"
+#model        = "x-ai/grok-4.20"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.7
@@ -518,7 +521,7 @@ model_name_display_override = true
 # worth doing once engine.chat_images_events (source = 'image_edit') shows how
 # often edits are asked for and how often the composer refuses.
 #[tasks.chat_image_edit_compose]
-#model        = "x-ai/grok-4"
+#model        = "x-ai/grok-4.20"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.7
@@ -764,11 +767,11 @@ max_tokens = 600
 # one episode summary, and 0-3 dated journal moments. The server sends the
 # segment transcript as a separate user message, one line per message prefixed
 # `[#序号 YYYY-MM-DD HH:MM]`.
-# claude-haiku-4.5 is a strong instruction-follower with reliable structured-JSON output;
-# deepseek-v4-flash + gemini-3.1-flash-lite fallback keep the scan alive if Anthropic is down.
-# The fallback model may produce no journal entries at all (measured), so a
-# deployment that wants the journal reliably drops the preset here and writes
-# `model` with `fallback = []`.
+# The preset's fallbacks keep the scan alive when the primary's provider is
+# down. Not every model writes the journal: one measured candidate produced no
+# journal entries at all, so a deployment that wants the journal reliably
+# drops the preset here and writes a `model` it has checked, with
+# `fallback = []`.
 [tasks.dreaming_scan]
 model_preset = "analysis"
 temperature = 0.2
@@ -870,8 +873,8 @@ max_tokens = 1500
 # the ENTIRE PDE path (LLM verdict, rule fallback, and the pure rule engine) —
 # the companion then never goes silent.
 [tasks.pde_decision]
-model       = "anthropic/claude-haiku-4.5"
-#fallback    = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 #retry_depth = 1
 temperature = 0.3
 max_tokens  = 400
@@ -925,7 +928,7 @@ max_tokens  = 400
 # 硬性前提：LLM PDE（[tasks.pde_decision].filter_prompt）已启用，否则本块被
 # 忽略（boot WARN）。filter_prompt REQUIRED：块存在而 prompt 空白 ⇒ 拒绝启动。
 #[tasks.chat_product_qa]
-#model        = "anthropic/claude-haiku-4.5"
+#model        = "deepseek/deepseek-v4-flash-0731"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.3
@@ -942,7 +945,7 @@ max_tokens  = 400
 # 只在要出图、且引擎和调用方都没有定穿着时调用。需要 chat_image_prompt_compose。
 # 它定的穿着在那张图之后的 45 分钟内进入聊天提示词，之后失效。
 #[tasks.pde_wardrobe]
-#model       = "anthropic/claude-haiku-4.5"
+#model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 120
 #filter_prompt = """
@@ -962,7 +965,7 @@ max_tokens  = 400
 # 与判官同时调用；结论进本轮的聊天提示词和画图提示词。
 # 配了之后，[character_state] 不再带「现在的状况」「人在哪」两行。
 #[tasks.pde_scene]
-#model       = "anthropic/claude-haiku-4.5"
+#model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 200
 #filter_prompt = """
@@ -982,9 +985,8 @@ max_tokens  = 400
 # integer bucket 0~4 plus a direction per axis — and reads warmth/patience as
 # absolute 1..3 levels; the engine owns every conversion (affinity 4.0). Runs
 # only on Reply turns, after the SSE stream — never blocks the chat response.
-# claude-haiku-4.5 leads here: fast, strong instruction-following, and unifies
-# the model chain with the extraction tasks above. deepseek-v4-flash +
-# gemini-3.1-flash-lite fallback keep it alive if Anthropic is down.
+# It shares the model chain of the extraction tasks above; the preset's
+# fallbacks keep it alive when the primary's provider is down.
 #
 # NOTE: this task takes NO filter_prompt. The evaluator's prompt is engine-owned
 # (it is written in the character's first-person voice and interpolates per-turn
@@ -999,7 +1001,7 @@ max_tokens = 400
 # OPT-IN。配了 filter_prompt 就在每个 1:1 聊天轮结束后记下角色此刻在哪,
 # 供下一轮的场景主管读取。
 #[tasks.scene_extraction]
-#model       = "anthropic/claude-haiku-4.5"
+#model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.2
 #max_tokens  = 120
 #filter_prompt = """
@@ -1049,8 +1051,8 @@ max_tokens = 200
 # [图片能力], [最近群聊], [用户点名], [用户最新消息]) and the JSON schema;
 # filter_prompt only sets the director's taste.
 [tasks.group_director]
-model       = "anthropic/claude-haiku-4.5"
-fallback    = ["deepseek/deepseek-v4-flash"]
+model       = "deepseek/deepseek-v4-flash-0731"
+fallback    = ["google/gemini-3.1-flash-lite"]
 temperature = 0.5
 max_tokens  = 4000
 #structured_output = true   # json_schema on the director (default true)
@@ -1074,7 +1076,7 @@ filter_prompt = """
 # world seed and writes per-persona digests + script fragments.
 # Spec: docs/superpowers/specs/2026-07-21-world-memories-design.md
 [tasks.world_director]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world memories: per-owner world seed + daily scripts"
 temperature = 0.8
 max_tokens = 4096
@@ -1098,7 +1100,7 @@ filter_prompt = """
 # current_time each round so the director refreshes those expressions — keep
 # that convention in mind when hand-editing prompts or reading stored rows.
 [tasks.world_stories_director]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world stories: per-instance persona life rounds"
 temperature = 0.8
 max_tokens = 4096
@@ -1117,7 +1119,7 @@ life（生活进展：新兴趣、搬家、旅行、日常琐事等，可自由�
 # 缺任一 section 即关闭对应路径。Spec:
 # docs/superpowers/specs/2026-07-21-world-town-design.md
 [tasks.world_comment]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world town: hourly batched persona comment round"
 temperature = 0.9
 max_tokens = 2048
@@ -1129,7 +1131,7 @@ filter_prompt = """
 """
 
 [tasks.world_reply]
-model = "anthropic/claude-haiku-4.5"
+model = "deepseek/deepseek-v4-flash-0731"
 description = "world town: post author replies to user comments"
 temperature = 0.9
 max_tokens = 1024

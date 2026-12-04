@@ -8,7 +8,7 @@
 # Pick a vision-capable model.
 #[tasks.chat_vision]
 #model        = "google/gemini-3.1-flash-lite"
-#fallback     = ["openai/gpt-5.1-mini"]
+#fallback     = ["openai/gpt-5.4-mini"]
 #retry_depth  = 1
 #temperature  = 0.2
 #max_tokens   = 400
@@ -88,7 +88,7 @@
 # block — 501 without it, and on failure an HTTP error carrying the provider's
 # own status instead of the portrait fallback).
 #[tasks.chat_image_prompt_compose]
-#model        = "x-ai/grok-4"
+#model        = "x-ai/grok-4.20"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.7
@@ -157,7 +157,7 @@
 # worth doing once engine.chat_images_events (source = 'image_edit') shows how
 # often edits are asked for and how often the composer refuses.
 #[tasks.chat_image_edit_compose]
-#model        = "x-ai/grok-4"
+#model        = "x-ai/grok-4.20"
 #fallback     = ["google/gemini-3.1-flash-lite"]
 #retry_depth  = 1
 #temperature  = 0.7
