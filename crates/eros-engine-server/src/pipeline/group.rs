@@ -215,6 +215,7 @@ impl GroupTurn {
             quote: None,
             action: None,
             outfit: None,
+            fkk: false,
         }
     }
 }

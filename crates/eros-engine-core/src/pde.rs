@@ -559,6 +559,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         }
     }
 
@@ -972,6 +973,7 @@ mod tests {
             quote: Default::default(),
             action: Some(action),
             outfit: None,
+            fkk: false,
         }
     }
 

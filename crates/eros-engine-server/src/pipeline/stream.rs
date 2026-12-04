@@ -5477,6 +5477,7 @@ impl PersistedUserMessage {
             quote: self.quote.clone(),
             action: self.action.clone(),
             outfit: self.outfit.clone(),
+            fkk: false,
         }
     }
 }
@@ -9378,6 +9379,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: pde_test_affinity(),
             persona: pde_test_persona(),
@@ -22772,6 +22774,7 @@ data: [DONE]\n\n";
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: test_affinity(),
             persona: test_persona(),
@@ -22858,6 +22861,7 @@ data: [DONE]\n\n";
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: test_affinity(),
             persona: p,
@@ -23135,6 +23139,7 @@ data: [DONE]\n\n";
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: test_affinity(),
             persona: p,
@@ -27422,6 +27427,7 @@ data: [DONE]\n\n"
             quote: None,
             action: Some(a),
             outfit: None,
+            fkk: false,
         };
         for (a, item) in [
             (give_of(GivenItem::Coffee), GivenItem::Coffee),

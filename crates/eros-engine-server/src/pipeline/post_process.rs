@@ -2596,6 +2596,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         // Only `user` is taken; session_id/metadata are ignored by design.
         assert_eq!(client_id_from_event(&event).as_deref(), Some("u_abc"));
@@ -2614,6 +2615,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         assert_eq!(client_id_from_event(&event), None);
     }
@@ -2868,6 +2870,7 @@ mod tests {
             quote: None,
             action,
             outfit: None,
+            fkk: false,
         };
         let plan = |r: Option<ActionResponse>| ActionPlan {
             action_type: ActionType::ReplyText,
@@ -2937,6 +2940,7 @@ mod tests {
             quote: None,
             action: Some(a),
             outfit: None,
+            fkk: false,
         };
         let refused = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3002,6 +3006,7 @@ mod tests {
             quote: None,
             action: Some(a),
             outfit: None,
+            fkk: false,
         };
         let refused = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3053,6 +3058,7 @@ mod tests {
             quote: None,
             action: Some(UserAction::sex_together()),
             outfit: None,
+            fkk: false,
         };
         let refused = |refusal_free: bool| ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3112,6 +3118,7 @@ mod tests {
             quote: None,
             action: Some(UserAction::Tip { amount_usd: 20.0 }),
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -4085,6 +4092,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
 
         // Mirrors what `pde::decide` would compute for a short user message
@@ -4253,6 +4261,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyImage,
@@ -4390,6 +4399,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyImage,
@@ -5065,6 +5075,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -5207,6 +5218,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -5740,6 +5752,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         }
     }
 

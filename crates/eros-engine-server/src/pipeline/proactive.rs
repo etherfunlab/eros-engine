@@ -672,6 +672,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             quote: None,
             action: None,
             outfit: None,
+            fkk: false,
         },
         affinity,
         persona: g.persona.clone(),

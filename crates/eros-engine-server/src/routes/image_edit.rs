@@ -316,6 +316,7 @@ fn edit_turn_event(
         quote,
         action: None,
         outfit: None,
+        fkk: false,
     }
 }
 

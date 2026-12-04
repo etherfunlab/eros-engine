@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::affinity::{Affinity, AffinityDeltas, AffinityLine};
-use crate::events::{ActionGroup, EventKind};
+use crate::events::{ActionGroup, EventKind, Undress};
 use crate::persona::CompanionPersona;
 use crate::relationship::StatusAsk;
 use crate::scope::{AffinityScope, MemoryScope};
@@ -82,6 +82,11 @@ pub enum Event {
         /// picks.
         #[serde(default)]
         outfit: Option<String>,
+        /// The user's `fkk` on this turn's together action, as validated
+        /// (spec 2026-12-05-fkk-and-thrill-moves-design.md §5). `false` on
+        /// every turn without it.
+        #[serde(default)]
+        fkk: bool,
     },
     ProactiveTrigger,
     AppOpen,
@@ -571,6 +576,14 @@ impl UserAction {
         }
     }
 
+    /// How far the user's `fkk` undresses the kind this action places (spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6); `None` for every other
+    /// action.
+    pub fn fkk_undress(&self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
+        self.together_kind()?
+            .undressed_by_fkk(fkk, romance_compatible)
+    }
+
     /// The user's own words of a `custom_together`, a `sex_together`'s act
     /// name, or the words of a dance together that names its style: what the
     /// event it places is about. `None` for every other action.
@@ -698,6 +711,26 @@ impl UserAction {
             },
         }
     }
+}
+
+/// The action as the user row's `metadata.action` stores it: its own JSON,
+/// with `"fkk": true` beside the fields when the user set `fkk` (spec
+/// 2026-12-05-fkk-and-thrill-moves-design.md §5.2). The key is never written
+/// false, and `UserAction` ignores it on parse, so the stored object still
+/// reads as the action.
+pub fn stored_action(action: &UserAction, fkk: bool) -> serde_json::Value {
+    let mut stored = serde_json::to_value(action).expect("UserAction serializes");
+    if fkk {
+        if let Some(object) = stored.as_object_mut() {
+            object.insert("fkk".into(), serde_json::Value::Bool(true));
+        }
+    }
+    stored
+}
+
+/// Whether a stored `metadata.action` carries `fkk: true`.
+pub fn stored_fkk(raw: &serde_json::Value) -> bool {
+    raw.get("fkk") == Some(&serde_json::Value::Bool(true))
 }
 
 /// Which dance a dance action names (spec 2026-11-28-dance-styles-design.md
@@ -3142,5 +3175,73 @@ mod tests {
             wear_words(WearStyle::Maid, Some("x")).as_deref(),
             Some("女仆装")
         );
+    }
+
+    #[test]
+    fn a_stored_fkk_action_parses_without_the_key() {
+        assert_eq!(
+            serde_json::from_value::<UserAction>(
+                serde_json::json!({"type":"jog_together","fkk":true})
+            )
+            .unwrap(),
+            UserAction::JogTogether
+        );
+        assert!(matches!(
+            serde_json::from_value::<UserAction>(
+                serde_json::json!({"type":"sex_together","remain_clothing":true,"fkk":true})
+            )
+            .unwrap(),
+            UserAction::SexTogether {
+                remain_clothing: RemainClothing::Flag(true),
+                ..
+            }
+        ));
+        assert!(serde_json::from_value::<UserAction>(
+            serde_json::json!({"type":"dance_together","style":"tango","fkk":true})
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn stored_action_puts_fkk_beside_the_fields() {
+        use serde_json::json;
+        assert_eq!(
+            stored_action(&UserAction::JogTogether, true),
+            json!({"type":"jog_together","fkk":true})
+        );
+        assert_eq!(
+            stored_action(&UserAction::JogTogether, false),
+            json!({"type":"jog_together"})
+        );
+        assert!(stored_fkk(
+            &json!({"type":"jog_together","fkk":true,"response":"accept"})
+        ));
+        assert!(!stored_fkk(&json!({"type":"jog_together"})));
+    }
+
+    #[test]
+    fn a_user_message_without_fkk_reads_false() {
+        let raw = r#"{"UserMessage":{"content":"hi","message_id":"00000000-0000-0000-0000-000000000001"}}"#;
+        let ev: Event = serde_json::from_str(raw).expect("legacy body deserialises");
+        match ev {
+            Event::UserMessage { fkk, .. } => assert!(!fkk, "missing field must default to false"),
+            _ => panic!("expected UserMessage"),
+        }
+    }
+
+    #[test]
+    fn fkk_undress_reads_the_kind_the_action_places() {
+        use crate::events::Undress;
+        assert_eq!(
+            UserAction::JogTogether.fkk_undress(true, true),
+            Some(Undress::Half)
+        );
+        assert_eq!(UserAction::JogTogether.fkk_undress(true, false), None);
+        assert_eq!(
+            UserAction::WalkTogether.fkk_undress(true, false),
+            Some(Undress::Naked)
+        );
+        assert_eq!(UserAction::WalkTogether.fkk_undress(false, true), None);
+        assert_eq!(UserAction::Kiss.fkk_undress(true, true), None);
     }
 }

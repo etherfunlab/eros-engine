@@ -71,6 +71,15 @@ pub enum ActionGroup {
     Sex,
 }
 
+/// How far the `fkk` flag undresses a together kind (spec 2026-12-05-fkk-and-
+/// thrill-moves-design.md §6): `Half` is the naturism counterpart's own
+/// half-and-half, `Naked` has both of them bare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undress {
+    Half,
+    Naked,
+}
+
 /// What happens to the persona.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -898,6 +907,31 @@ impl EventKind {
             NakedDancingTogether => Some(DancingTogether),
             NakedMassagingTogether => Some(MassagingTogether),
             _ => None,
+        }
+    }
+
+    /// Whether a naturism-group kind is the naked version of this one: the
+    /// kinds `clothed_counterpart` returns.
+    pub fn has_naturism_counterpart(self) -> bool {
+        EventKind::SPECIAL
+            .into_iter()
+            .any(|k| k.clothed_counterpart() == Some(self))
+    }
+
+    /// How far a user's `fkk` undresses this together kind (spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` without `fkk`,
+    /// for a kind no together action places and for the naturism and passion
+    /// groups, which are bare or intimate already. A kind with a naturism
+    /// counterpart goes half-and-half when the pair is romance-compatible and
+    /// stays clothed otherwise; every other kind has both of them bare.
+    pub fn undressed_by_fkk(self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
+        if !fkk {
+            return None;
+        }
+        match self.together_group()? {
+            ActionGroup::Nude | ActionGroup::Sex => None,
+            _ if self.has_naturism_counterpart() => romance_compatible.then_some(Undress::Half),
+            _ => Some(Undress::Naked),
         }
     }
 
@@ -5770,6 +5804,56 @@ mod tests {
         for clothed in [ScubaDivingTogether, SurfingTogether, SkiingTogether] {
             assert_eq!(clothed.clothed_counterpart(), None);
             assert_eq!(clothed.together_group(), Some(ActionGroup::Thrill));
+        }
+    }
+
+    #[test]
+    fn fkk_undresses_by_kind_and_pair() {
+        use Undress::*;
+        let cases = [
+            (JoggingTogether, true, Some(Half)),
+            (JoggingTogether, false, None),
+            (WalkingTogether, true, Some(Naked)),
+            (WalkingTogether, false, Some(Naked)),
+            (ScubaDivingTogether, true, Some(Half)),
+            (CommittingCrimeTogether, false, Some(Naked)),
+            (UsingToiletTogether, false, Some(Naked)),
+            (CustomTogether, false, Some(Naked)),
+            (SkinnyDippingTogether, true, None),
+            (HavingSexTogether, true, None),
+            (Reading, true, None),
+        ];
+        for (kind, compatible, want) in cases {
+            assert_eq!(
+                kind.undressed_by_fkk(true, compatible),
+                want,
+                "{kind:?} {compatible}"
+            );
+            assert_eq!(kind.undressed_by_fkk(false, compatible), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_naturism_counterparts_are_the_eleven() {
+        let have: Vec<_> = EventKind::SPECIAL
+            .into_iter()
+            .filter(|k| k.has_naturism_counterpart())
+            .collect();
+        assert_eq!(have.len(), 11);
+        for k in [
+            JoggingTogether,
+            HikingTogether,
+            SkiingTogether,
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            YogaTogether,
+            HorseRidingTogether,
+            DancingTogether,
+            MassagingTogether,
+        ] {
+            assert!(k.has_naturism_counterpart(), "{k:?}");
         }
     }
 }
