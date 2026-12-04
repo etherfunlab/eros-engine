@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wardrobe steward (`[tasks.pde_wardrobe]`): a task beside the judge
 //! whose one answer is what she is wearing in the picture about to be drawn.
-//! [`dress`] asks it and returns that line for the composer's `[此刻穿着]`;
-//! [`carried_clothing`] reads a steward-dressed or asked picture back for the
-//! reply prompts of the [`WINDOW_MINUTES`] after it. [`asked_wear`] says how the
-//! picture of an accepted `ask_wear` is dressed; [`inherited`], what she keeps
-//! on into a wet together event.
+//! [`dress`] asks it and returns that line for the composer's `[此刻穿着]`.
+//! [`asked_wear`] says how the picture of an accepted `ask_wear` is dressed;
+//! [`inherited`], what she keeps on into a wet together event.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -117,10 +115,13 @@ pub(crate) struct Dressed {
     pub failures: Vec<AttemptFailure>,
 }
 
-/// Her last picture inside [`WINDOW_MINUTES`] before the turn's moment. `now`
-/// stands in for the moment when the turn answers no message; `None` is no
-/// fallback to the present (spec 2026-12-01-ask-wear-design.md §10). A failed
-/// read is warned and reads as none.
+/// Her last picture inside [`WINDOW_MINUTES`] before the turn's moment, read
+/// from the picture rows by the two reads that name one particular picture:
+/// the lower half of a `topless` ask and the outfit kept into the water (spec
+/// 2026-12-04-turn-facts-and-scene-state-design.md §6.6). `now` stands in for
+/// the moment when the turn answers no message; `None` is no fallback to the
+/// present (spec 2026-12-01-ask-wear-design.md §10). A failed read is warned
+/// and reads as none.
 pub(crate) async fn last_worn(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -270,10 +271,10 @@ fn worn_line(w: &LastWorn) -> Option<String> {
 /// `clothing: None` with the audit status `exhausted`.
 ///
 /// The payload reads the turn's facts (spec 2026-12-04-turn-facts-and-scene-
-/// state-design.md §4.3): the moment and the driving message bound the
-/// last-picture read (by that message's `sent_at`, else by `facts.now.now`);
-/// the ask, the place, the carried place and what she is doing are its
-/// sections; `[对方最新消息]` is `facts.user_line()`.
+/// state-design.md §4.3, §6.4): `[上次穿着]` is the outfit the scene state
+/// held before the turn, inside the window, whoever dressed her; the ask, the
+/// place, the carried place and what she is doing are its sections;
+/// `[对方最新消息]` is `facts.user_line()`.
 pub(crate) async fn dress(
     state: &AppState,
     c: &ResolvedWardrobe,
@@ -283,13 +284,7 @@ pub(crate) async fn dress(
     recent_scene: &str,
 ) -> Dressed {
     use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
-    let worn = last_worn(
-        &state.pool,
-        persona.instance.id,
-        facts.driving_message,
-        Some(facts.now.now),
-    )
-    .await;
+    let worn = facts.last_worn();
     let asked = facts.asked.as_ref().map(|a| a.asked.as_str());
     let payload = steward_payload(
         persona,
@@ -375,27 +370,6 @@ pub(crate) async fn dress(
         audit: audit("exhausted", generation_id.as_deref()),
         failures,
     }
-}
-
-/// The outfit a reply prompt carries: the clothing of her last picture inside
-/// [`WINDOW_MINUTES`], read with the steward on or off. It is carried when
-/// that picture has `wear` (an accepted `ask_wear`, whoever dressed it), or,
-/// with the steward on, when the steward dressed it. `None` past the window,
-/// when the newest picture in it is neither, and when its clothing is empty
-/// (a `wear` row whose slot was left to the composer carries nothing and ends
-/// the outfit before it); spec 2026-12-01-ask-wear-design.md §9.
-pub(crate) async fn carried_clothing(
-    state: &AppState,
-    instance_id: Uuid,
-    driving_message: Option<Uuid>,
-    now: DateTime<Utc>,
-) -> Option<String> {
-    let steward = state.model_config.wardrobe_enabled();
-    last_worn(&state.pool, instance_id, driving_message, Some(now))
-        .await
-        .filter(|w| w.wear.is_some() || (steward && w.source.as_deref() == Some(BY_STEWARD)))
-        .map(|w| w.clothing)
-        .filter(|c| !c.is_empty())
 }
 
 /// A trimmed, non-blank string, else `None`.

@@ -107,8 +107,8 @@ impl<'a> SessionArchiveRepo<'a> {
     ///
     /// The instance's scene state (`chat_scene_state`: her place and her last
     /// outfit) goes too, keyed on `instance_id` alone for the same reason; a
-    /// place or outfit write in flight finds the session archived and writes
-    /// nothing.
+    /// place or outfit write in flight is deleted with the rest, and a later
+    /// one finds the session archived and writes nothing.
     ///
     /// A date under way ends now: its `on_a_date` event is cut at the
     /// archive's clock, or at its own start when that is stamped later.

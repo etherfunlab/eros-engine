@@ -2,9 +2,9 @@
 //! The rows of the scene director and the scene secretary
 //! (`engine.chat_scene_events`, spec 2026-12-03-scene-director-and-secretary-
 //! design.md §7). Both are best-effort telemetry, written fail-open by the
-//! server; the secretary's rows double as the notes of where she is.
+//! server; a secretary row with a place also writes it to the scene state
+//! (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
 
-use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -39,14 +39,6 @@ pub struct SceneEventInsert<'a> {
     pub llm_attempts: Option<serde_json::Value>,
     /// Gateway-layer failures for the same chain.
     pub gateway_errors: Option<serde_json::Value>,
-}
-
-/// Where a persona instance last said she was: the secretary's scene and the
-/// whole seconds between that note and the turn's moment.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LastNote {
-    pub scene: String,
-    pub seconds_ago: i64,
 }
 
 pub struct SceneEventRepo<'a> {
@@ -90,43 +82,6 @@ impl SceneEventRepo<'_> {
         tx.commit().await?;
         Ok(Some(id))
     }
-
-    /// The newest secretary note of `instance_id` that answered with a scene,
-    /// in any session, created strictly before the turn's moment, with no lower
-    /// bound (spec 2026-12-03-scene-director-and-secretary-design.md §7.2).
-    /// Director rows, `exhausted` rows and rows whose scene was blanked by an
-    /// erasure are not notes. The `WHERE` repeats the predicate of the partial
-    /// index `idx_chat_scene_events_notes`, which the read runs over.
-    ///
-    /// The turn's moment is the `sent_at` of `driving_message`, the user
-    /// message the turn answers; `now` stands in when the turn answers none or
-    /// the id matches no row. The strict upper bound keeps the read to earlier
-    /// turns: a later message the queue ran first does not leak into an earlier
-    /// turn.
-    pub async fn last_note(
-        &self,
-        instance_id: Uuid,
-        driving_message: Option<Uuid>,
-        now: DateTime<Utc>,
-    ) -> Result<Option<LastNote>, sqlx::Error> {
-        let row = sqlx::query_as::<_, (String, i64)>(
-            "WITH m AS ( \
-               SELECT COALESCE((SELECT sent_at FROM engine.chat_messages WHERE id = $2), $3) AS t \
-             ) \
-             SELECT e.scene, floor(extract(epoch FROM (m.t - e.created_at)))::bigint \
-             FROM engine.chat_scene_events e, m \
-             WHERE e.instance_id = $1 AND e.role = 'secretary' AND e.status = 'ok' \
-               AND e.scene IS NOT NULL AND e.scene <> '' AND e.created_at < m.t \
-             ORDER BY e.created_at DESC \
-             LIMIT 1",
-        )
-        .bind(instance_id)
-        .bind(driving_message)
-        .bind(now)
-        .fetch_optional(self.pool)
-        .await?;
-        Ok(row.map(|(scene, seconds_ago)| LastNote { scene, seconds_ago }))
-    }
 }
 
 /// The one INSERT behind [`SceneEventRepo::record`] and
@@ -163,16 +118,12 @@ mod tests {
     use crate::testutil::{
         seed_chat_message, seed_chat_session, seed_generation, seed_persona_instance, seed_session,
     };
-    use chrono::TimeZone;
+    use chrono::{DateTime, TimeZone, Utc};
     use sqlx::PgPool;
 
-    /// The user message's `sent_at`, and the moment the reads count back from.
+    /// The user message's `sent_at`.
     fn noon() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 3, 12, 0, 0).unwrap()
-    }
-
-    fn minutes_before(mins: i64) -> DateTime<Utc> {
-        noon() - chrono::Duration::minutes(mins)
     }
 
     /// A persona instance and the user message the turn answers, stamped
@@ -193,306 +144,6 @@ mod tests {
             .await
             .unwrap();
         (instance, session, message)
-    }
-
-    /// Append one row at `at` and return its id. `record` stamps `now()`, so
-    /// the row is moved to `at` afterwards.
-    async fn seed_row(
-        pool: &PgPool,
-        instance: Uuid,
-        session: Option<Uuid>,
-        role: &str,
-        status: &str,
-        scene: Option<&str>,
-        at: DateTime<Utc>,
-    ) -> Uuid {
-        let id = SceneEventRepo { pool }
-            .record(SceneEventInsert {
-                instance_id: instance,
-                session_id: session,
-                message_id: None,
-                role,
-                status,
-                scene,
-                payload: serde_json::json!({}),
-                generation_id: None,
-                llm_attempts: None,
-                gateway_errors: None,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(at)
-            .execute(pool)
-            .await
-            .unwrap();
-        id
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn last_note_reads_the_newest_secretary_note_in_any_session(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, _turn_session, message) = seed_turn(&pool, user).await;
-        let session_a = seed_session(&pool, user, instance, false).await;
-        let session_b = seed_session(&pool, user, instance, false).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session_a),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在公司"),
-            minutes_before(30),
-        )
-        .await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session_b),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在地铁上"),
-            minutes_before(12),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(
-            got,
-            Some(LastNote {
-                scene: "在地铁上".to_string(),
-                seconds_ago: 720,
-            })
-        );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn director_exhausted_and_blanked_rows_are_not_notes(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, message) = seed_turn(&pool, user).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_DIRECTOR,
-            "ok",
-            Some("在咖啡馆"),
-            minutes_before(1),
-        )
-        .await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "exhausted",
-            None,
-            minutes_before(2),
-        )
-        .await;
-        // An erased note: the row stays, its scene is gone.
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            None,
-            minutes_before(3),
-        )
-        .await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在家"),
-            minutes_before(50),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(
-            got,
-            Some(LastNote {
-                scene: "在家".to_string(),
-                seconds_ago: 3000,
-            })
-        );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_note_after_the_moment_is_not_read(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, message) = seed_turn(&pool, user).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在家"),
-            noon() + chrono::Duration::minutes(1),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(got, None);
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_note_exactly_at_the_moment_is_not_read(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, message) = seed_turn(&pool, user).await;
-        // Created at the message's `sent_at`: the bound is strict.
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在家"),
-            noon(),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(got, None);
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn last_note_is_per_instance(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, message) = seed_turn(&pool, user).await;
-        let other_instance = seed_persona_instance(&pool, user).await;
-        let other_session = seed_session(&pool, user, other_instance, false).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在公司"),
-            minutes_before(30),
-        )
-        .await;
-        // Another instance's note is newer and is not read.
-        seed_row(
-            &pool,
-            other_instance,
-            Some(other_session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在地铁上"),
-            minutes_before(5),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(
-            got,
-            Some(LastNote {
-                scene: "在公司".to_string(),
-                seconds_ago: 1800,
-            })
-        );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_newer_exhausted_row_or_empty_scene_is_not_a_note(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, message) = seed_turn(&pool, user).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在公司"),
-            minutes_before(20),
-        )
-        .await;
-        // `status` alone excludes this row: it carries a scene.
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "exhausted",
-            Some("在咖啡馆"),
-            minutes_before(5),
-        )
-        .await;
-        // `scene <> ''` alone excludes this one: its status is `ok`.
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some(""),
-            minutes_before(3),
-        )
-        .await;
-
-        let got = SceneEventRepo { pool: &pool }
-            .last_note(instance, Some(message), noon())
-            .await
-            .unwrap();
-        assert_eq!(
-            got,
-            Some(LastNote {
-                scene: "在公司".to_string(),
-                seconds_ago: 1200,
-            })
-        );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn the_moment_falls_back_to_now(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let (instance, session, _message) = seed_turn(&pool, user).await;
-        seed_row(
-            &pool,
-            instance,
-            Some(session),
-            ROLE_SECRETARY,
-            "ok",
-            Some("在家"),
-            minutes_before(5),
-        )
-        .await;
-
-        let repo = SceneEventRepo { pool: &pool };
-        let want = Some(LastNote {
-            scene: "在家".to_string(),
-            seconds_ago: 300,
-        });
-        assert_eq!(repo.last_note(instance, None, noon()).await.unwrap(), want);
-        // A message id that matches no row reads as no message.
-        assert_eq!(
-            repo.last_note(instance, Some(Uuid::nil()), noon())
-                .await
-                .unwrap(),
-            want
-        );
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -311,8 +311,10 @@ pub async fn run_with(
         }
     };
 
-    // The secretary's note is the next turn's `[上次所在]`. It joins the other
-    // futures and waits on none: `note` never fails the turn.
+    // The secretary's place, when it answers one, replaces the turn's own on
+    // the scene state and is the next turn's `[上次所在]` (spec 2026-12-04-
+    // turn-facts-and-scene-state-design.md §6.2). It joins the other futures
+    // and waits on none: `note` never fails the turn.
     let fut_scene = async {
         let (Some(s), Some(user_message_id)) = (&secretary, user_message_id) else {
             return;
@@ -335,6 +337,7 @@ pub async fn run_with(
             &persona,
             session_id,
             user_message_id,
+            s.last_place.as_ref(),
             s.scene.as_deref(),
             &user,
             &reply,
@@ -6455,38 +6458,6 @@ mod tests {
             .collect()
     }
 
-    /// A secretary `ok` note of the instance at `at`. `record` stamps
-    /// `now()`, so the row is moved to `at` afterwards.
-    async fn seed_note(
-        pool: &sqlx::PgPool,
-        s: &SecretaryScene,
-        scene: &str,
-        at: chrono::DateTime<chrono::Utc>,
-    ) {
-        use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_SECRETARY};
-        let id = SceneEventRepo { pool }
-            .record(SceneEventInsert {
-                instance_id: s.instance,
-                session_id: Some(s.session),
-                message_id: None,
-                role: ROLE_SECRETARY,
-                status: "ok",
-                scene: Some(scene),
-                payload: serde_json::json!({}),
-                generation_id: None,
-                llm_attempts: None,
-                gateway_errors: None,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(at)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
     /// Assistant rows of the session, one per text, as the turn produced them.
     async fn her_replies(
         pool: &sqlx::PgPool,
@@ -6508,6 +6479,7 @@ mod tests {
         Some(SecretaryTurn {
             scene: Some("和对方在爬山".into()),
             user_image: None,
+            last_place: None,
         })
     }
 
@@ -6555,14 +6527,8 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_secretary_notes_where_she_is_after_a_turn(pool: sqlx::PgPool) {
+        use eros_engine_store::scene_state::{SceneStateRepo, StoredPlace};
         let s = secretary_scene(&pool).await;
-        seed_note(
-            &pool,
-            &s,
-            "在公司",
-            at(SECRETARY_NOON) - chrono::Duration::minutes(30),
-        )
-        .await;
         let mock = wiremock::MockServer::start().await;
         mount_secretary(&mock, secretary_answers("在山顶看风景")).await;
         let produced = her_replies(&pool, &s, &["我刚到山顶，风好大"]).await;
@@ -6572,7 +6538,13 @@ mod tests {
             &s,
             reply_plan(),
             produced,
-            on_the_mountain(),
+            Some(SecretaryTurn {
+                last_place: Some(StoredPlace {
+                    place: "在公司".into(),
+                    seconds_ago: 1800,
+                }),
+                ..on_the_mountain().unwrap()
+            }),
         )
         .await;
 
@@ -6594,6 +6566,13 @@ mod tests {
                 false
             )]
         );
+        let place = SceneStateRepo { pool: &pool }
+            .before(s.instance, None, at("2030-01-01T00:00:00Z"))
+            .await
+            .unwrap()
+            .place
+            .expect("her place");
+        assert_eq!(place.place, "在山顶看风景");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -6694,12 +6673,12 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_exhausted_secretary_keeps_the_last_note(pool: sqlx::PgPool) {
-        use eros_engine_store::scene::SceneEventRepo;
+    async fn an_exhausted_secretary_keeps_the_last_place(pool: sqlx::PgPool) {
+        use eros_engine_store::scene_state::SceneStateRepo;
         let s = secretary_scene(&pool).await;
-        seed_note(
+        crate::pipeline::scene::test_support::seed_place(
             &pool,
-            &s,
+            s.instance,
             "在公司",
             at(SECRETARY_NOON) - chrono::Duration::minutes(30),
         )
@@ -6722,12 +6701,13 @@ mod tests {
             [("exhausted".to_string(), None, Some(s.umid), true)]
         );
         // Read from a moment after the exhausted row, whatever the clock.
-        let note = SceneEventRepo { pool: &pool }
-            .last_note(s.instance, None, at("2030-01-01T00:00:00Z"))
+        let place = SceneStateRepo { pool: &pool }
+            .before(s.instance, None, at("2030-01-01T00:00:00Z"))
             .await
             .unwrap()
-            .expect("the earlier note");
-        assert_eq!(note.scene, "在公司");
+            .place
+            .expect("the earlier place");
+        assert_eq!(place.place, "在公司");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

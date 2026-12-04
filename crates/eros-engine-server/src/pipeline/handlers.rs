@@ -1083,9 +1083,10 @@ pub(crate) async fn build_reply_request_with(
     tone: eros_engine_core::tone::Tone,
     // Whether her outfit line, when the plan has no clothing, carries the
     // steward's outfit, or an outfit she was asked into, from an earlier
-    // picture (spec 2026-11-28-wardrobe-steward-design.md §6,
-    // 2026-12-01-ask-wear-design.md §9). The image-edit endpoint's text
-    // reply passes false: its outfit is the plan's clothing only.
+    // picture, as `facts.before` holds it (spec 2026-11-28-wardrobe-steward-
+    // design.md §6, 2026-12-01-ask-wear-design.md §9, 2026-12-04-turn-facts-
+    // and-scene-state-design.md §6.4). The image-edit endpoint's text reply
+    // passes false: its outfit is the plan's clothing only.
     carry_outfit: bool,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     let focused = tone.on_focused_template();
@@ -1343,21 +1344,14 @@ pub(crate) async fn build_reply_request_with(
 
     // Her outfit line: this turn's clothing (the engine's, the plan's), else,
     // with `carry_outfit`, the steward's or an asked outfit from an earlier
-    // picture, read only when this turn has none and asks for none (spec
-    // 2026-12-04-turn-facts-and-scene-state-design.md §4.5,
+    // picture, when this turn has none and asks for none (spec
+    // 2026-12-04-turn-facts-and-scene-state-design.md §4.5, §6.4,
     // 2026-11-28-wardrobe-steward-design.md §6, 2026-12-01-ask-wear-design.md
     // §9). The carried outfit never joins the plan.
-    let carried = if carry_outfit && facts.worn(plan, None).is_none() && facts.asked.is_none() {
-        crate::pipeline::wardrobe::carried_clothing(
-            state,
-            instance_id,
-            (!user_message_id.is_nil()).then_some(user_message_id),
-            now.now,
-        )
-        .await
-    } else {
-        None
-    };
+    let carried = carry_outfit
+        .then(|| facts.carried_outfit(state.model_config.wardrobe_enabled()))
+        .flatten()
+        .map(str::to_string);
     let outfit = facts.reply_outfit(plan, carried);
     let event_lines = facts.event_lines();
 
@@ -1546,9 +1540,6 @@ pub(crate) async fn build_reply_request_with(
 /// §7.2): the same, plus the `[relationship]` block and the chemistry tier's
 /// line, read from `input.affinity` and the event's affinity scope. Any other
 /// `tone` is the `emotional` prompt.
-///
-/// `driving_message` is the user message the turn answers, `None` for an
-/// event message: the moment the steward's carried outfit is read at.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_emotional_system_request(
     state: &AppState,
@@ -1556,7 +1547,6 @@ pub(crate) async fn build_emotional_system_request(
     plan: &ActionPlan,
     user_id: Uuid,
     instance_id: Uuid,
-    driving_message: Option<Uuid>,
     now: &crate::prompt::NowContext,
     facts: &TurnFacts,
     tone: eros_engine_core::tone::Tone,
@@ -1638,14 +1628,11 @@ pub(crate) async fn build_emotional_system_request(
     };
 
     // Her outfit line, as on the default path, the carried outfit always
-    // read when this turn has none (spec 2026-12-04-turn-facts-and-scene-
-    // state-design.md §4.5, 2026-11-28-wardrobe-steward-design.md §6).
-    let carried = if facts.worn(plan, None).is_none() && facts.asked.is_none() {
-        crate::pipeline::wardrobe::carried_clothing(state, instance_id, driving_message, now.now)
-            .await
-    } else {
-        None
-    };
+    // taken when this turn has none (spec 2026-12-04-turn-facts-and-scene-
+    // state-design.md §4.5, §6.4, 2026-11-28-wardrobe-steward-design.md §6).
+    let carried = facts
+        .carried_outfit(state.model_config.wardrobe_enabled())
+        .map(str::to_string);
     let outfit = facts.reply_outfit(plan, carried);
     let event_lines = facts.event_lines();
 
@@ -1722,18 +1709,9 @@ pub(crate) async fn build_emotional_reply_request(
     facts: &TurnFacts,
     tone: eros_engine_core::tone::Tone,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
-    let (mut req, injected_tags) = build_emotional_system_request(
-        state,
-        input,
-        plan,
-        user_id,
-        instance_id,
-        Some(user_message_id),
-        now,
-        facts,
-        tone,
-    )
-    .await?;
+    let (mut req, injected_tags) =
+        build_emotional_system_request(state, input, plan, user_id, instance_id, now, facts, tone)
+            .await?;
     let (content, action) = match &input.event {
         Event::UserMessage {
             content, action, ..
@@ -4650,17 +4628,18 @@ mod tests {
     }
 
     /// A seeded instance and session, its user message `在干嘛` sent at
-    /// [`outfit_moment`], and a picture of hers for each `(minutes, clothing,
-    /// source)` of `pictures`: created that many minutes before the moment
-    /// (after it when negative), its `inputs.clothing_source` `source` when
-    /// given.
+    /// [`outfit_moment`], and, for each `(minutes, clothing, source)` of
+    /// `pictures`, what a picture of hers that many minutes before the moment
+    /// (after it when negative), dressed by `source` when given, leaves in the
+    /// scene state.
     async fn outfit_turn(pool: &PgPool, pictures: &[(i64, &str, Option<&str>)]) -> OutfitTurn {
         let worn: Vec<_> = pictures.iter().map(|&(m, c, s)| (m, c, s, None)).collect();
         outfit_turn_worn(pool, &worn).await
     }
 
-    /// [`outfit_turn`] with a fourth element per picture: its `inputs.wear`
-    /// when given.
+    /// [`outfit_turn`] with a fourth element per picture: its `wear` when
+    /// given. The pictures are applied oldest first, so the scene state ends
+    /// as they would have left it.
     async fn outfit_turn_worn(
         pool: &PgPool,
         pictures: &[(i64, &str, Option<&str>, Option<&str>)],
@@ -4677,27 +4656,18 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap();
-        for &(minutes, clothing, source, wear) in pictures {
-            let mut inputs = serde_json::json!({ "clothing": clothing });
-            if let Some(source) = source {
-                inputs["clothing_source"] = source.into();
-            }
-            if let Some(wear) = wear {
-                inputs["wear"] = wear.into();
-            }
-            sqlx::query(
-                "INSERT INTO engine.chat_images_events \
-                   (source, user_id, instance_id, session_id, status, inputs, attempts, created_at) \
-                 VALUES ('chat_reply_image', $1, $2, $3, 'ok', $4, 1, $5)",
+        let mut oldest_first = pictures.to_vec();
+        oldest_first.sort_by_key(|&(minutes, ..)| std::cmp::Reverse(minutes));
+        for (minutes, clothing, source, wear) in oldest_first {
+            crate::pipeline::scene::test_support::seed_picture(
+                pool,
+                instance_id,
+                clothing,
+                source,
+                wear,
+                outfit_moment() - chrono::Duration::minutes(minutes),
             )
-            .bind(owner)
-            .bind(instance_id)
-            .bind(session_id)
-            .bind(inputs)
-            .bind(outfit_moment() - chrono::Duration::minutes(minutes))
-            .execute(pool)
-            .await
-            .unwrap();
+            .await;
         }
         OutfitTurn {
             owner,
@@ -4718,7 +4688,25 @@ mod tests {
         outfit_prompt_with(state, turn, clothing, driving, &TurnFacts::default()).await
     }
 
-    /// [`outfit_prompt`] with the turn's `facts` passed through.
+    /// What the scene state held before `turn`, read as the turn's entrance
+    /// reads it, answering `driving` (none when nil) at [`outfit_moment`].
+    async fn outfit_before(
+        pool: &PgPool,
+        turn: &OutfitTurn,
+        driving: Uuid,
+    ) -> eros_engine_store::scene_state::SceneBefore {
+        eros_engine_store::scene_state::SceneStateRepo { pool }
+            .before(
+                turn.instance_id,
+                (!driving.is_nil()).then_some(driving),
+                outfit_moment(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// [`outfit_prompt`] with the turn's `facts` passed through, `before`
+    /// read from the scene state.
     async fn outfit_prompt_with(
         state: &AppState,
         turn: &OutfitTurn,
@@ -4726,6 +4714,10 @@ mod tests {
         driving: Uuid,
         facts: &TurnFacts,
     ) -> String {
+        let facts = &TurnFacts {
+            before: outfit_before(&state.pool, turn, driving).await,
+            ..facts.clone()
+        };
         let (mut plan, input) = anchored_window_input(
             turn.session_id,
             turn.owner,
@@ -4781,9 +4773,14 @@ mod tests {
         assert!(!p.contains("此刻的穿着"), "{p}");
     }
 
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2, §6.7: an
+    /// event picture the engine dressed sits over her outfit and does not end
+    /// it.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn only_the_newest_picture_is_carried(pool: PgPool) {
+    async fn an_event_picture_does_not_end_the_carried_outfit(pool: PgPool) {
         let state = outfit_state(pool.clone(), true);
+        // The row holds 毛衣 by the steward, 20 minutes old; an engine-dressed
+        // water picture 5 minutes ago wrote nothing.
         let turn = outfit_turn(
             &pool,
             &[
@@ -4793,7 +4790,7 @@ mod tests {
         )
         .await;
         let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
-        assert!(!p.contains("此刻的穿着"), "{p}");
+        assert!(p.contains("毛衣"), "{p}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -4841,10 +4838,11 @@ mod tests {
         assert!(!p.contains("此刻的穿着"), "{p}");
     }
 
-    /// A newer picture without `wear`, dressed by the engine, replaces the
-    /// asked outfit.
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2, §6.7: a
+    /// newer picture without `wear` that the engine dressed for an event does
+    /// not end the asked outfit.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_newer_picture_without_wear_ends_it(pool: PgPool) {
+    async fn an_event_picture_does_not_end_the_asked_outfit(pool: PgPool) {
         let turn = outfit_turn_worn(
             &pool,
             &[
@@ -4856,7 +4854,7 @@ mod tests {
         for steward in [true, false] {
             let state = outfit_state(pool.clone(), steward);
             let p = outfit_prompt(&state, &turn, None, turn.user_message_id).await;
-            assert!(!p.contains("此刻的穿着"), "steward {steward}: {p}");
+            assert!(p.contains(&outfit_line("女仆装")), "steward {steward}: {p}");
         }
     }
 
@@ -4884,16 +4882,13 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_empty_wear_row_is_carried_as_nothing(pool: PgPool) {
         let turn = outfit_turn_worn(&pool, &[(5, "", None, Some("favorite"))]).await;
+        let facts = TurnFacts {
+            before: outfit_before(&pool, &turn, turn.user_message_id).await,
+            ..Default::default()
+        };
+        assert!(facts.before.outfit.is_some(), "the wear row is stored");
         for steward in [true, false] {
-            let state = outfit_state(pool.clone(), steward);
-            let carried = crate::pipeline::wardrobe::carried_clothing(
-                &state,
-                turn.instance_id,
-                Some(turn.user_message_id),
-                outfit_moment(),
-            )
-            .await;
-            assert_eq!(carried, None, "steward {steward}");
+            assert_eq!(facts.carried_outfit(steward), None, "steward {steward}");
         }
     }
 
@@ -5877,7 +5872,15 @@ mod tests {
             instance_id,
             user_message_id,
             &crate::prompt::NowContext::default(),
-            &TurnFacts::default(),
+            // What the scene state held before the turn, as the turn's
+            // entrance reads it.
+            &TurnFacts {
+                before: eros_engine_store::scene_state::SceneStateRepo { pool: &state.pool }
+                    .before(instance_id, Some(user_message_id), chrono::Utc::now())
+                    .await
+                    .unwrap(),
+                ..Default::default()
+            },
             eros_engine_core::tone::Tone::Emotional,
         )
         .await
@@ -6189,7 +6192,6 @@ mod tests {
             &plan,
             owner,
             instance_id,
-            Some(driving),
             &crate::prompt::NowContext::default(),
             &TurnFacts::default(),
             eros_engine_core::tone::Tone::Emotional,
@@ -6615,7 +6617,6 @@ mod tests {
             &erotic_plan(None),
             owner,
             instance_id,
-            Some(driving),
             &crate::prompt::NowContext::default(),
             &TurnFacts::default(),
             eros_engine_core::tone::Tone::Erotic,
