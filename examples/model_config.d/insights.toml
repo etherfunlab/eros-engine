@@ -1,6 +1,5 @@
 [tasks.insight_extraction]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 1200
 # Remove this entire [tasks.insight_extraction] section to disable fact
@@ -81,7 +80,6 @@ content 表达规则：第三人称、以「用户」开头；保留原始信息
 # Delete this block and the rebuild runs on the extraction block's parameters,
 # never on the global default model.
 [tasks.profile_rebuild]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 1200

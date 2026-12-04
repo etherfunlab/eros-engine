@@ -22,8 +22,7 @@
 # structuring block, stage 2 falls back to this block's parameters — never to
 # the global default model.
 [tasks.character_insight_extraction]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 800
 # Stage-1 system instruction. The server sends the turn ("用户: …\nAI: …") as a
@@ -74,7 +73,6 @@ content 表达规则：第三人称、以「角色」开头；保留原始信息
 # [tasks.character_insight_extraction].filter_prompt above.
 # Delete this block and stage 2 runs on the extraction block's parameters.
 [tasks.character_insight_structuring]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 600

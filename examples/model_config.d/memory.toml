@@ -6,10 +6,10 @@
 # claude-haiku-4.5 is a strong instruction-follower with reliable structured-JSON output;
 # deepseek-v4-flash + gemini-3.1-flash-lite fallback keep the scan alive if Anthropic is down.
 # The fallback model may produce no journal entries at all (measured), so a
-# deployment that wants the journal reliably sets `fallback = []`.
+# deployment that wants the journal reliably drops the preset here and writes
+# `model` with `fallback = []`.
 [tasks.dreaming_scan]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 # 1024 is enough: 0 of 360 replayed scans exceeded 713 output tokens.
 max_tokens = 1024
@@ -90,7 +90,6 @@ journal 的铁律：
 # version, so max_tokens must sit well above that: a tight token limit
 # truncates the JSON instead of letting the engine guard decide.
 [tasks.arc_rewrite]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 1500
