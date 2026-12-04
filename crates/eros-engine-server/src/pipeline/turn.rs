@@ -15,7 +15,7 @@ use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
 use super::handlers::build_image_preamble;
 use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
-use crate::prompt::{composer_user_text, EventLines, NowContext};
+use crate::prompt::{composer_user_text, half_undressed, EventLines, NowContext};
 
 /// How long after a write a stored place or outfit counts for the prompts
 /// that read it: the steward's `[上次穿着]`, the outfit a reply carries, and
@@ -34,6 +34,9 @@ const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]
 
 /// The body a picture-only line carries in place of the user's text.
 const NO_TEXT: &str = "[用户未附文字]";
+
+/// The clothing line of her with nothing on.
+const NAKED: &str = "什么都没穿";
 
 /// What the turn knows of the picture the user sent (spec 2026-12-04-turn-
 /// facts-and-scene-state-design.md §4.4).
@@ -136,6 +139,13 @@ pub(crate) struct TurnFacts {
     pub action_undress: Option<Undress>,
     /// Her answer to the user's action.
     pub action_response: Option<ActionResponse>,
+    /// How far the user's `fkk` on the event under way undresses her this
+    /// turn, by the turn's compatibility: the foreground's, `None` on a turn
+    /// an accepted `ask_wear` or a passion act dresses. It shows over her
+    /// clothing in the picture and the reply ([`Self::shown_clothing`]); the
+    /// scene state keeps the clothing itself (spec 2026-12-05-fkk-and-thrill-
+    /// moves-design.md §6).
+    pub undress: Option<Undress>,
 }
 
 impl TurnFacts {
@@ -183,16 +193,33 @@ impl TurnFacts {
     /// winner writes no line and carries nothing; with no winner the carried
     /// outfit stands, except on a turn with an accepted `ask_wear`, whose old
     /// outfit is not carried (spec 2026-12-04-turn-facts-and-scene-state-
-    /// design.md §4.5).
+    /// design.md §4.5). Shown through [`Self::shown_clothing`].
     pub(crate) fn reply_outfit(
         &self,
         plan: &ActionPlan,
         carried: Option<String>,
     ) -> Option<String> {
-        match self.worn(plan, None) {
+        let line = match self.worn(plan, None) {
             Some((line, _)) => (!line.trim().is_empty()).then(|| line.to_string()),
             None if self.asked.is_some() => None,
             None => carried,
+        };
+        self.shown_clothing(line.as_deref())
+    }
+
+    /// What she is shown wearing for `line`, her clothing this turn: with a
+    /// half undress, `line` loosened and half hanging ([`half_undressed`]),
+    /// over 「衣服」 when `line` is blank or missing, and 「什么都没穿」 left as
+    /// it is; otherwise `line` unchanged (spec 2026-12-05-fkk-and-thrill-
+    /// moves-design.md §6, §8).
+    pub(crate) fn shown_clothing(&self, line: Option<&str>) -> Option<String> {
+        if self.undress != Some(Undress::Half) {
+            return line.map(str::to_string);
+        }
+        match line.map(str::trim).filter(|l| !l.is_empty()) {
+            Some(NAKED) => Some(NAKED.to_string()),
+            Some(l) => Some(half_undressed(l)),
+            None => Some(half_undressed("衣服")),
         }
     }
 
@@ -439,6 +466,58 @@ mod tests {
         assert_eq!(
             f.user_line(),
             format!("（想和你一起慢跑{FKK_HALF}）跑吧\n对方想和你一起慢跑{FKK_HALF}，你接受了。")
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half
+    /// undress goes over the line, or over 「衣服」 without one, and leaves
+    /// 「什么都没穿」 as it is; any other undress shows the line unchanged.
+    #[test]
+    fn shown_clothing_by_undress() {
+        let half = TurnFacts {
+            undress: Some(Undress::Half),
+            ..Default::default()
+        };
+        assert_eq!(
+            half.shown_clothing(Some("瑜伽服")).as_deref(),
+            Some(half_undressed("瑜伽服").as_str())
+        );
+        assert_eq!(
+            half.shown_clothing(Some("什么都没穿")).as_deref(),
+            Some("什么都没穿")
+        );
+        assert_eq!(
+            half.shown_clothing(None).as_deref(),
+            Some(half_undressed("衣服").as_str())
+        );
+        assert_eq!(
+            half.shown_clothing(Some(" ")).as_deref(),
+            Some(half_undressed("衣服").as_str())
+        );
+        for plain in [
+            TurnFacts::default(),
+            TurnFacts {
+                undress: Some(Undress::Naked),
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(
+                plain.shown_clothing(Some("瑜伽服")).as_deref(),
+                Some("瑜伽服")
+            );
+            assert_eq!(plain.shown_clothing(None), None);
+        }
+    }
+
+    #[test]
+    fn reply_outfit_half_undresses_the_carried_outfit() {
+        let f = TurnFacts {
+            undress: Some(Undress::Half),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("运动服".into())),
+            Some(half_undressed("运动服"))
         );
     }
 

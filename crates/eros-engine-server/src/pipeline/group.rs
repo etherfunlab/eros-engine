@@ -543,18 +543,20 @@ pub(crate) fn run_group_turn(
             } else {
                 Default::default()
             };
-            // The speaker's picture: what she is doing, the engine's clothing
-            // and the `wear` of the outfit she keeps into the water (spec
-            // 2026-12-01-ask-wear-design.md §10); the write of her outfit
-            // checks her own 1:1 session, which an archive of her
-            // relationship ends while the group stays live (spec 2026-12-04-
-            // turn-facts-and-scene-state-design.md §6.2).
+            // The speaker's picture: what she is doing, the engine's clothing,
+            // the `wear` of the outfit she keeps into the water (spec
+            // 2026-12-01-ask-wear-design.md §10) and how far the user's `fkk`
+            // undresses her (spec 2026-12-05-fkk-and-thrill-moves-design.md
+            // §6); the write of her outfit checks her own 1:1 session, which
+            // an archive of her relationship ends while the group stays live
+            // (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
             let speaker_facts = crate::pipeline::turn::TurnFacts {
                 home_session: Some(seat.member_session_id),
                 before: before.clone(),
                 doing: picture.state,
                 engine_clothing: picture.clothing_override,
                 inherited: picture.wear,
+                undress: picture.undress,
                 ..picture_of_turn.clone()
             };
 

@@ -1981,11 +1981,22 @@ pub(crate) fn leader(
     })
 }
 
+/// `base` still on her, loosened and half hanging: what an fkk act that
+/// remains clothed, or an fkk event of a kind with a naturism counterpart,
+/// shows over what she wears (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6, §8).
+pub(crate) fn half_undressed(base: &str) -> String {
+    format!("{base}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着")
+}
+
 /// The picture of the passion act `act` (none for her own ask's row: the
 /// defaults), for a user of `user` gender and a persona of `persona`'s (spec
-/// 2026-11-27 §7.2).
+/// 2026-11-27 §7.2). With `fkk`, `remain_clothing: true` dresses both sides
+/// [`half_undressed`] over 「衣服」, for any pair; every other shape reads as
+/// without it (spec 2026-12-05-fkk-and-thrill-moves-design.md §8).
 pub(crate) fn intimacy(
     act: Option<&UserAction>,
+    fkk: bool,
     user: Option<crate::routes::companion_stream::UserGender>,
     persona: Wearer,
 ) -> Intimacy {
@@ -2007,6 +2018,7 @@ pub(crate) fn intimacy(
     };
     let (leading, led) = match &remain {
         RemainClothing::Flag(false) => (NAKED.to_string(), NAKED.to_string()),
+        RemainClothing::Flag(true) if fkk => (half_undressed("衣服"), half_undressed("衣服")),
         RemainClothing::Flag(true) => ("穿着衣服".to_string(), "穿着衣服".to_string()),
         RemainClothing::Sides { active, passive } => {
             (side(active.as_ref()), side(passive.as_ref()))
@@ -6835,14 +6847,20 @@ mod tests {
             ignore_orientation: false,
         };
         // Defaults: male user, female persona → the user leads, both naked.
-        let i = intimacy(Some(&UserAction::sex_together()), Some(UM), Wearer::Female);
+        let i = intimacy(
+            Some(&UserAction::sex_together()),
+            false,
+            Some(UM),
+            Wearer::Female,
+        );
         assert_eq!(i.her_clothing, "什么都没穿");
         assert_eq!(i.section, "[亲密]\n主动的一方：对方\n对方穿着：什么都没穿");
         // Her own ask's row: no action, the same defaults.
-        assert_eq!(intimacy(None, Some(UM), Wearer::Female), i);
+        assert_eq!(intimacy(None, false, Some(UM), Wearer::Female), i);
         // `true`: both dressed.
         let i = intimacy(
             Some(&act(None, RemainClothing::Flag(true))),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6855,6 +6873,7 @@ mod tests {
         };
         let i = intimacy(
             Some(&act(Some(Party::Persona), sides.clone())),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6863,6 +6882,7 @@ mod tests {
         // The user leading: she wears the passive side; a missing side is naked.
         let i = intimacy(
             Some(&act(Some(Party::User), sides)),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6872,9 +6892,96 @@ mod tests {
             active: None,
             passive: Some(SideClothing::HalfNaked),
         };
-        let i = intimacy(Some(&act(Some(Party::User), one)), None, Wearer::Other);
+        let i = intimacy(
+            Some(&act(Some(Party::User), one)),
+            false,
+            None,
+            Wearer::Other,
+        );
         assert_eq!(i.her_clothing, "半裸");
         assert!(i.section.ends_with("对方穿着：什么都没穿"), "{}", i.section);
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8.
+    #[test]
+    fn half_undressed_wraps_the_base() {
+        assert_eq!(
+            half_undressed("Triangle bikini"),
+            "Triangle bikini还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8: only `fkk` with
+    /// `remain_clothing: true` changes the act's clothing, both sides, for
+    /// any pair.
+    #[test]
+    fn intimacy_half_undresses_only_with_fkk_and_remain_true() {
+        use eros_engine_core::types::{Party, RemainClothing, SideClothing, UserAction};
+        let half = half_undressed("衣服");
+        let act = |rc| UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: rc,
+            ignore_orientation: false,
+        };
+        let i = intimacy(
+            Some(&act(RemainClothing::Flag(true))),
+            true,
+            None,
+            Wearer::Female,
+        );
+        assert_eq!(i.her_clothing, half);
+        assert!(
+            i.section.ends_with(&format!("对方穿着：{half}")),
+            "{}",
+            i.section
+        );
+        assert_eq!(
+            intimacy(
+                Some(&act(RemainClothing::Flag(true))),
+                false,
+                None,
+                Wearer::Female
+            )
+            .her_clothing,
+            "穿着衣服"
+        );
+        assert_eq!(
+            intimacy(
+                Some(&act(RemainClothing::Flag(false))),
+                true,
+                None,
+                Wearer::Female
+            )
+            .her_clothing,
+            "什么都没穿"
+        );
+        // Sides with fkk: the sides as given, as without fkk.
+        let sided = UserAction::SexTogether {
+            name: None,
+            active: Some(Party::Persona),
+            remain_clothing: RemainClothing::Sides {
+                active: Some(SideClothing::HalfNaked),
+                passive: Some(SideClothing::Custom("只穿袜子".into())),
+            },
+            ignore_orientation: false,
+        };
+        assert_eq!(
+            intimacy(Some(&sided), true, None, Wearer::Female),
+            intimacy(Some(&sided), false, None, Wearer::Female)
+        );
+        // An act that ignores orientation, an incompatible pair's, is
+        // dressed the same.
+        let ignoring = UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: RemainClothing::Flag(true),
+            ignore_orientation: true,
+        };
+        assert_eq!(
+            intimacy(Some(&ignoring), true, None, Wearer::Female).her_clothing,
+            half
+        );
     }
 
     /// Spec 2026-11-27-passion-group-design.md §7.1.

@@ -4686,14 +4686,17 @@ pub(crate) fn partner_gender_of(
 }
 
 /// What a picture's events give the composer: `[此刻状态]`, the
-/// `[此刻穿着]` the engine writes over the plan's clothing, if any, and the
+/// `[此刻穿着]` the engine writes over the plan's clothing, if any, the
 /// `wear` of an outfit she keeps into the water, the row's `inputs.wear`
-/// (spec 2026-12-01-ask-wear-design.md §10).
+/// (spec 2026-12-01-ask-wear-design.md §10), and how far the user's `fkk`
+/// on the foreground undresses her, the picture's `TurnFacts::undress`
+/// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
 #[derive(Default)]
 pub(crate) struct PictureState {
     pub state: Option<String>,
     pub clothing_override: Option<String>,
     pub wear: Option<String>,
+    pub undress: Option<eros_engine_core::events::Undress>,
 }
 
 /// What she wears in the water or naked: the engine's line, and the `wear` of
@@ -4709,13 +4712,17 @@ pub(crate) struct WaterDress {
 /// `having_sex_together` (spec 2026-11-27-passion-group-design.md §7.2): the
 /// action in hand when this turn places it (`placed`), else the action on
 /// the user's message the row points at, else none (her own ask's row: the
-/// defaults). Returns the picture's [`crate::prompt::Intimacy`] and the act's
-/// name. Fail-open: a failed read is warned and reads as no act.
+/// defaults). The act placed this turn is asked with `fkk`, the turn's; a
+/// stored act with the `fkk` on the action it is read from (spec 2026-12-05-
+/// fkk-and-thrill-moves-design.md §8). Returns the picture's
+/// [`crate::prompt::Intimacy`] and the act's name. Fail-open: a failed read
+/// is warned and reads as no act.
 pub(crate) async fn passion_scene(
     pool: &sqlx::PgPool,
     current: &eros_engine_store::events::CurrentEvents,
     placed: Option<eros_engine_core::events::EventKind>,
     action: Option<&eros_engine_core::types::UserAction>,
+    fkk: bool,
     user_gender: Option<crate::routes::companion_stream::UserGender>,
     persona: &eros_engine_core::persona::CompanionPersona,
 ) -> Option<(crate::prompt::Intimacy, Option<String>)> {
@@ -4726,30 +4733,37 @@ pub(crate) async fn passion_scene(
     if foreground.map(|(kind, _, _)| kind) != Some(HavingSexTogether) {
         return None;
     }
-    let act: Option<UserAction> = if placed == Some(HavingSexTogether) {
-        action.cloned()
+    let (act, fkk): (Option<UserAction>, bool) = if placed == Some(HavingSexTogether) {
+        (action.cloned(), fkk)
     } else {
         match current.foreground.as_ref().and_then(|e| e.message_id) {
             Some(id) => match (eros_engine_store::events::EventRepo { pool })
                 .action_of(id)
                 .await
             {
-                Ok(v) => v.and_then(|v| serde_json::from_value(v).ok()),
+                Ok(v) => v.map_or((None, false), |v| {
+                    let fkk = eros_engine_core::types::stored_fkk(&v);
+                    (serde_json::from_value(v).ok(), fkk)
+                }),
                 Err(e) => {
                     tracing::warn!(message_id = %id, "image-compose: passion act read failed: {e}");
-                    None
+                    (None, false)
                 }
             },
-            None => None,
+            None => (None, false),
         }
-    }
-    .filter(|a| matches!(a, UserAction::SexTogether { .. }));
+    };
+    let act = act.filter(|a| matches!(a, UserAction::SexTogether { .. }));
     let name = act
         .as_ref()
         .and_then(UserAction::together_text)
         .map(|name| name.into_owned());
-    let intimacy =
-        crate::prompt::intimacy(act.as_ref(), user_gender, crate::prompt::wearer(persona));
+    let intimacy = crate::prompt::intimacy(
+        act.as_ref(),
+        fkk,
+        user_gender,
+        crate::prompt::wearer(persona),
+    );
     Some((intimacy, name))
 }
 
@@ -4761,14 +4775,25 @@ pub(crate) async fn passion_scene(
 /// the line. Without `placing` the event is dressed by the engine's line.
 /// The tier-1 swimsuit is the event's: `placing` picks it, so it is the same
 /// on every turn of the event (spec 2026-12-04-turn-facts-and-scene-state-
-/// design.md §4.5); without `placing` the coin in `wear` stands.
+/// design.md §4.5); without `placing` the coin in `wear` stands. An event
+/// the user's `fkk` leaves her bare in (`undress` naked) is dressed in
+/// nothing before either; a half undress is dressed as without it, the
+/// base its modifier is shown over (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6).
 pub(crate) async fn water_clothing_for(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     foreground: Option<eros_engine_core::events::EventKind>,
     placing: Option<Uuid>,
+    undress: Option<eros_engine_core::events::Undress>,
     mut wear: crate::prompt::WaterWear,
 ) -> Option<WaterDress> {
+    if undress == Some(eros_engine_core::events::Undress::Naked) {
+        return Some(WaterDress {
+            clothing: "什么都没穿".into(),
+            wear: None,
+        });
+    }
     if let Some(placing) = placing {
         wear.coin = placing.as_u128() & 1 == 1;
     }
@@ -4820,10 +4845,12 @@ async fn narrow_virginity(
 /// `PersonaTraits::cycle_health`. The water reads the outfit she kept from
 /// the user message that placed the stored foreground (spec 2026-12-01-ask-
 /// wear-design.md §10); a `starting` that takes the foreground slot was
-/// placed by no user message. `[此刻状态]` words a stored foreground's `fkk`
-/// by the compatibility in `wear` (spec 2026-12-05-fkk-and-thrill-moves-
-/// design.md §6). Fail-open: a failed read is warned and reads as no events
-/// under way (`starting` still counts), never blocks the picture.
+/// placed by no user message. A stored foreground's `fkk`, by the
+/// compatibility in `wear`, words `[此刻状态]`, dresses her and is returned
+/// as `undress`; a `starting` that takes the foreground slot carries none
+/// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). Fail-open: a failed
+/// read is warned and reads as no events under way (`starting` still
+/// counts), never blocks the picture.
 pub(crate) async fn state_for_picture(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -4849,11 +4876,13 @@ pub(crate) async fn state_for_picture(
         Some(kind) if kind.slot() == eros_engine_core::events::Slot::Foreground => None,
         _ => current.foreground.as_ref().and_then(|e| e.message_id),
     };
+    let undress = foreground.and_then(|(_, _, undress)| undress);
     let dress = water_clothing_for(
         pool,
         instance_id,
         foreground.map(|(kind, _, _)| kind),
         placing,
+        undress,
         wear,
     )
     .await;
@@ -4861,6 +4890,7 @@ pub(crate) async fn state_for_picture(
         state: crate::prompt::current_state(background, cycle, foreground),
         wear: dress.as_ref().and_then(|d| d.wear.clone()),
         clothing_override: dress.map(|d| d.clothing),
+        undress,
     }
 }
 
@@ -4955,13 +4985,16 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// `[此刻状态]`, `[此刻所在]`, `[刚才所在]`, the body state, the partner's
 /// gender (`[对方]`) and the passion section are its facts.
 ///
-/// Her `[此刻穿着]`, and the audit's `clothing`, is `facts.worn` with the
-/// wardrobe steward's answer (spec 2026-12-04-turn-facts-and-scene-state-
-/// design.md §4.5): the engine's own clothing; `plan.clothing`, which stays as
-/// it is; with `[tasks.pde_wardrobe]` on, the steward's answer; an accepted
-/// `ask_wear`'s words, the engine's (spec 2026-12-01-ask-wear-design.md §8).
-/// The steward is asked only when `facts.needs_steward`; a set value that is
-/// blank wins and reads `（无）`. The audit `inputs` record which one dressed
+/// The audit's `clothing` is `facts.worn` with the wardrobe steward's answer
+/// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5): the engine's
+/// own clothing; `plan.clothing`, which stays as it is; with
+/// `[tasks.pde_wardrobe]` on, the steward's answer; an accepted `ask_wear`'s
+/// words, the engine's (spec 2026-12-01-ask-wear-design.md §8). Her
+/// `[此刻穿着]` is that winner through `facts.shown_clothing`, half undressed
+/// during an fkk event that leaves her so (spec 2026-12-05-fkk-and-thrill-
+/// moves-design.md §6). The steward is asked only when
+/// `facts.needs_steward`; a set value that is blank wins and reads `（无）`
+/// unless shown half undressed. The audit `inputs` record which one dressed
 /// her as `clothing_source`, absent when the slot is `（无）`, the steward's
 /// call as `wardrobe` (spec 2026-11-28-wardrobe-steward-design.md §9), and
 /// the `wear` of `facts.asked`, else `facts.inherited`, as `wear`; its failed
@@ -5000,6 +5033,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // A blank winner is the slot's `（无）`, which names no source (spec
     // 2026-11-28-wardrobe-steward-design.md §9).
     let clothing_source = dressed_by.filter(|_| clothing.is_some_and(|c| !c.trim().is_empty()));
+    let shown = facts.shown_clothing(clothing);
     let latest_user_msg = facts.user_line();
     let inputs = resolve_image_turn_inputs(plan, req_image);
     let style_str = serde_json::to_value(inputs.style)
@@ -5017,7 +5051,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                 &c,
                 &render_compose_payload_with(
                     persona,
-                    clothing,
+                    shown.as_deref(),
                     pde_transcript,
                     &latest_user_msg,
                     inputs.aspect_ratio.as_deref(),
@@ -6959,6 +6993,13 @@ pub(crate) fn run_stream_with(
                     .as_ref()
                     .and_then(|a| a.fkk_undress(user_msg.fkk, compatible));
                 let doing = placed.map(|kind| (kind, doing_words.as_deref(), action_undress));
+                // The foreground this turn, the kind the action places
+                // counted as live, and how far the user's `fkk` undresses her
+                // in it: the placed kind's by this turn's `fkk`, else the
+                // stored foreground's (spec 2026-12-05-fkk-and-thrill-moves-
+                // design.md §6).
+                let foreground = picture_kinds(&current, doing, compatible).2;
+                let undress = foreground.and_then(|(_, _, undress)| undress);
                 // A passion act on a 1:1 turn: the picture's section, her
                 // clothing and, on a later turn, the stored act's name for the
                 // label (spec 2026-11-27-passion-group-design.md §7.2). Read
@@ -6970,6 +7011,7 @@ pub(crate) fn run_stream_with(
                     &current,
                     placed,
                     user_msg.action.as_ref(),
+                    user_msg.fkk,
                     user_msg.user_gender,
                     &input.persona,
                 )
@@ -7049,40 +7091,44 @@ pub(crate) fn run_stream_with(
                 // message that placed the event: this turn's when it places
                 // it, else the one the stored row points at (spec 2026-12-01-
                 // ask-wear-design.md §10); `inherited` is that outfit's `wear`.
-                let (clothing_override, inherited): (Option<String>, Option<String>) =
-                    if let Some(a) = &asked {
-                        let clothing = a.engine.clone().or_else(|| {
-                            a.fallback
-                                .clone()
-                                .filter(|_| !state.model_config.wardrobe_enabled())
-                        });
-                        (clothing, None)
-                    } else if let Some((i, _)) = &passion {
-                        (Some(i.her_clothing.clone()), None)
+                // The foreground's `undress` dresses her and is shown over her
+                // clothing, except on a turn the ask or the act dresses (spec
+                // 2026-12-05-fkk-and-thrill-moves-design.md §6).
+                let (clothing_override, inherited, undress): (
+                    Option<String>,
+                    Option<String>,
+                    Option<eros_engine_core::events::Undress>,
+                ) = if let Some(a) = &asked {
+                    let clothing = a.engine.clone().or_else(|| {
+                        a.fallback
+                            .clone()
+                            .filter(|_| !state.model_config.wardrobe_enabled())
+                    });
+                    (clothing, None, None)
+                } else if let Some((i, _)) = &passion {
+                    (Some(i.her_clothing.clone()), None, None)
+                } else {
+                    let placing = if placed.is_some() {
+                        Some(user_msg.user_message_id)
                     } else {
-                        let placing = if placed.is_some() {
-                            Some(user_msg.user_message_id)
-                        } else {
-                            current.foreground.as_ref().and_then(|e| e.message_id)
-                        };
-                        water_clothing_for(
-                            &state.pool,
-                            user_msg.instance_id,
-                            picture_kinds(&current, doing, compatible)
-                                .2
-                                .map(|(kind, _, _)| kind),
-                            placing,
-                            crate::prompt::WaterWear::of(
-                                &input.persona,
-                                eros_engine_core::scope::romance_compatible(
-                                    user_msg.affinity_scope,
-                                ),
-                                input.affinity.chemistry_score(),
-                            ),
-                        )
-                        .await
-                        .map_or((None, None), |d| (Some(d.clothing), d.wear))
+                        current.foreground.as_ref().and_then(|e| e.message_id)
                     };
+                    let (clothing, inherited) = water_clothing_for(
+                        &state.pool,
+                        user_msg.instance_id,
+                        foreground.map(|(kind, _, _)| kind),
+                        placing,
+                        undress,
+                        crate::prompt::WaterWear::of(
+                            &input.persona,
+                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+                            input.affinity.chemistry_score(),
+                        ),
+                    )
+                    .await
+                    .map_or((None, None), |d| (Some(d.clothing), d.wear));
+                    (clothing, inherited, undress)
+                };
                 let mut image_only_done = false;
                 let mut image_only_produced: Vec<crate::pipeline::post_process::ProducedMessage> =
                     Vec::new();
@@ -7101,10 +7147,10 @@ pub(crate) fn run_stream_with(
                 // lines with the event this turn starts under way (§4.2),
                 // body state and needs, the engine's clothing, the accepted
                 // `ask_wear`, the `wear` of the outfit she keeps into the
-                // water, and the user's line. A `reply_image` turn reads the
-                // user's text as sent and leaves the sent picture unset, the
-                // describe not having run (§4.4); the text path sets both
-                // below.
+                // water, how far `fkk` undresses her, and the user's line. A
+                // `reply_image` turn reads the user's text as sent and leaves
+                // the sent picture unset, the describe not having run (§4.4);
+                // the text path sets both below.
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -7132,6 +7178,7 @@ pub(crate) fn run_stream_with(
                     action: user_msg.action.clone(),
                     action_undress,
                     action_response: plan.action_response,
+                    undress,
                     ..Default::default()
                 };
                 if scene_director.is_some() && turn_scene.is_none() {
@@ -13148,6 +13195,7 @@ data: [DONE]\n\n";
                     instance,
                     Some(SwimmingTogether),
                     Some(Uuid::from_u128(2)),
+                    None,
                     wear,
                 )
                 .await
@@ -13159,6 +13207,7 @@ data: [DONE]\n\n";
                 instance,
                 Some(SwimmingTogether),
                 Some(Uuid::from_u128(3)),
+                None,
                 wear,
             )
             .await
@@ -13172,12 +13221,91 @@ data: [DONE]\n\n";
                 instance,
                 Some(SwimmingTogether),
                 None,
+                None,
                 crate::prompt::WaterWear { coin, ..wear },
             )
             .await
             .unwrap();
             assert_eq!(d.clothing, line);
         }
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an fkk event that
+    /// leaves her bare is dressed in nothing, over the outfit she kept into
+    /// the water and the ladder; a half-undressed one is dressed as without
+    /// `fkk`, the base the modifier goes over.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_fkk_walk_dresses_her_naked(pool: PgPool) {
+        use eros_engine_core::events::EventKind::{
+            SaunaTogether, SwimmingTogether, WalkingTogether,
+        };
+        use eros_engine_core::events::Undress;
+        let naked = Some(WaterDress {
+            clothing: "什么都没穿".into(),
+            wear: None,
+        });
+        let wear = crate::prompt::WaterWear {
+            romance_compatible: true,
+            wearer: crate::prompt::Wearer::Female,
+            virgin: false,
+            chemistry: 0.25,
+            coin: true,
+        };
+        let instance = Uuid::new_v4();
+        assert_eq!(
+            water_clothing_for(
+                &pool,
+                instance,
+                Some(WalkingTogether),
+                None,
+                Some(Undress::Naked),
+                wear,
+            )
+            .await,
+            naked
+        );
+        assert_eq!(
+            water_clothing_for(
+                &pool,
+                instance,
+                Some(SwimmingTogether),
+                None,
+                Some(Undress::Half),
+                wear,
+            )
+            .await
+            .map(|d| d.clothing)
+            .as_deref(),
+            Some("Triangle bikini")
+        );
+        // A sauna she kept her swimsuit into.
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let placing = seed_placed_wet_event(
+            &pool,
+            user_id,
+            instance_id,
+            session_id,
+            "sauna_together",
+            before_water(5),
+            &[(before_water(15), changed_into("swimsuit"))],
+        )
+        .await;
+        let sauna = |undress| {
+            water_clothing_for(
+                &pool,
+                instance_id,
+                Some(SaunaTogether),
+                Some(placing),
+                undress,
+                wear,
+            )
+        };
+        assert_eq!(
+            sauna(None).await.map(|d| d.clothing).as_deref(),
+            Some("红色连体泳衣")
+        );
+        assert_eq!(sauna(Some(Undress::Naked)).await, naked);
     }
 
     /// §7: a sauna she accepted draws a compatible pair in a loose towel.
@@ -13525,7 +13653,7 @@ data: [DONE]\n\n";
             .current(instance_id, None, chrono::Utc::now(), None)
             .await
             .unwrap();
-        let (intimacy, name) = passion_scene(&pool, &current, None, None, None, &persona)
+        let (intimacy, name) = passion_scene(&pool, &current, None, None, false, None, &persona)
             .await
             .expect("a sex foreground");
         assert_eq!(name.as_deref(), Some("姿势甲"));
@@ -13544,7 +13672,7 @@ data: [DONE]\n\n";
             .current(instance_id, None, chrono::Utc::now(), None)
             .await
             .unwrap();
-        let (intimacy, name) = passion_scene(&pool, &current, None, None, None, &persona)
+        let (intimacy, name) = passion_scene(&pool, &current, None, None, false, None, &persona)
             .await
             .expect("a sex foreground");
         assert_eq!(name, None);
@@ -13554,6 +13682,136 @@ data: [DONE]\n\n";
             "{}",
             intimacy.section
         );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8: an act with `fkk`
+    /// and `remain_clothing: true` half undresses both sides: the act placed
+    /// this turn by the turn's `fkk`, a stored one by the `fkk` on the
+    /// action the row points at.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_fkk_act_that_remains_clothed_is_half_undressed(pool: PgPool) {
+        use eros_engine_core::events::EventKind::HavingSexTogether;
+        use eros_engine_core::types::{RemainClothing, UserAction};
+        use eros_engine_store::events::EventRepo;
+        let half = crate::prompt::half_undressed("衣服");
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let persona = fixture_decision_input().persona;
+        let placed = UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: RemainClothing::Flag(true),
+            ignore_orientation: false,
+        };
+        let none = EventRepo { pool: &pool }
+            .current(instance_id, None, chrono::Utc::now(), None)
+            .await
+            .unwrap();
+        for (fkk, want) in [(true, half.as_str()), (false, "穿着衣服")] {
+            let (intimacy, _) = passion_scene(
+                &pool,
+                &none,
+                Some(HavingSexTogether),
+                Some(&placed),
+                fkk,
+                None,
+                &persona,
+            )
+            .await
+            .expect("a sex foreground");
+            assert_eq!(intimacy.her_clothing, want, "fkk {fkk}");
+        }
+
+        let asked: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+             VALUES ($1, 'user', '', $2) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(serde_json::json!({"action": {
+            "type": "sex_together", "remain_clothing": true, "fkk": true, "response": "accept"
+        }}))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+             VALUES ($1, $2, 'k', 'having_sex_together', now() - interval '10 minutes', \
+                     now() + interval '50 minutes', $3)",
+        )
+        .bind(instance_id)
+        .bind(session_id)
+        .bind(asked)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let current = EventRepo { pool: &pool }
+            .current(instance_id, None, chrono::Utc::now(), None)
+            .await
+            .unwrap();
+        let (intimacy, _) = passion_scene(&pool, &current, None, None, false, None, &persona)
+            .await
+            .expect("a sex foreground");
+        assert_eq!(intimacy.her_clothing, half);
+        assert!(
+            intimacy.section.ends_with(&format!("对方穿着：{half}")),
+            "{}",
+            intimacy.section
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: a later picture of
+    /// an fkk jog reads its undress from the user's message the row points
+    /// at, by the compatibility the path holds; an event of hers starting
+    /// this moment takes the foreground with none.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_picture_of_an_fkk_jog_is_half_undressed(pool: PgPool) {
+        use eros_engine_core::events::{EventKind, Undress};
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let asked: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+             VALUES ($1, 'user', '', $2) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(serde_json::json!({"action": {
+            "type": "jog_together", "fkk": true, "response": "accept"
+        }}))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+             VALUES ($1, $2, 'k', 'jogging_together', now() - interval '10 minutes', \
+                     now() + interval '50 minutes', $3)",
+        )
+        .bind(instance_id)
+        .bind(session_id)
+        .bind(asked)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let read = |romance_compatible, starting| {
+            state_for_picture(
+                &pool,
+                instance_id,
+                None,
+                chrono::Utc::now(),
+                starting,
+                None,
+                crate::prompt::WaterWear {
+                    romance_compatible,
+                    wearer: crate::prompt::Wearer::Other,
+                    virgin: false,
+                    chemistry: 0.0,
+                    coin: true,
+                },
+            )
+        };
+        assert_eq!(read(true, None).await.undress, Some(Undress::Half));
+        assert_eq!(read(false, None).await.undress, None);
+        assert_eq!(read(true, Some(EventKind::Reading)).await.undress, None);
     }
 
     /// §5: no other kind is covered: an accepted jog's picture reads as the
@@ -13578,6 +13836,47 @@ data: [DONE]\n\n";
             "{payload}"
         );
         assert_eq!(clothing, "红色旗袍");
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an accepted fkk jog
+    /// of a compatible pair shows her half undressed over the named outfit,
+    /// in the picture and the reply; the audit row keeps the outfit itself.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_fkk_jog_half_undresses_the_named_outfit(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, payload, replies, clothing, _) =
+            water_picture_turn(&pool, UserAction::JogTogether, "accept", true, |m| {
+                m.outfit = Some("红色旗袍".into());
+                m.fkk = true;
+            })
+            .await;
+        let half = crate::prompt::half_undressed("红色旗袍");
+        assert_eq!(action_response_of(&frames), "accept");
+        assert!(
+            payload.contains(&format!("[此刻穿着]\n{half}\n")),
+            "{payload}"
+        );
+        assert!(
+            replies.contains(&format!("此刻的穿着：{half}")),
+            "{replies}"
+        );
+        assert_eq!(clothing, "红色旗袍");
+    }
+
+    /// §6: an accepted fkk walk shows her with nothing on, for any pair.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_fkk_walk_shows_her_with_nothing_on(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, payload, replies, clothing, _) =
+            water_picture_turn(&pool, UserAction::WalkTogether, "accept", false, |m| {
+                m.outfit = Some("红色旗袍".into());
+                m.fkk = true;
+            })
+            .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert!(payload.contains("[此刻穿着]\n什么都没穿\n"), "{payload}");
+        assert!(replies.contains("此刻的穿着：什么都没穿"), "{replies}");
+        assert_eq!(clothing, "什么都没穿");
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-

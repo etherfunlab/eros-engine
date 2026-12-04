@@ -918,6 +918,7 @@ async fn store(
                 doing: shown.state,
                 engine_clothing: shown.clothing_override,
                 inherited: shown.wear,
+                undress: shown.undress,
                 body_state,
                 ..Default::default()
             },
