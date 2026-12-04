@@ -4203,9 +4203,10 @@ mod tests {
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §8.3: an accepted `custom_together` places a
-    /// row that points at the user's own message; every other together kind
-    /// leaves `message_id` empty, as it was.
+    /// custom-together-design.md §8.3; spec 2026-12-05-fkk-and-thrill-moves-
+    /// design.md §5.3: an accepted together action places a row that points
+    /// at the user's own message, a `custom_together`'s and a
+    /// `jog_together`'s alike.
     #[sqlx::test(migrations = "./migrations")]
     async fn an_accepted_custom_together_points_at_the_user_row(pool: PgPool) {
         use crate::events::NewEvent;
@@ -4256,7 +4257,7 @@ mod tests {
         );
         assert_eq!(message_of("custom_together").await, Some(custom));
 
-        // The next turn's `jog_together` ends it, and points at nothing.
+        // The next turn's `jog_together` ends it, and points at its own message.
         let jog = gift_row(&pool, s.id, serde_json::json!({"type": "jog_together"})).await;
         let jog_key = format!("action:{jog}:jogging_together");
         repo.set_action_response(
@@ -4276,7 +4277,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(message_of("jogging_together").await, None);
+        assert_eq!(message_of("jogging_together").await, Some(jog));
         assert_eq!(
             message_of("custom_together").await,
             Some(custom),

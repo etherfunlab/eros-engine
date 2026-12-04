@@ -13,12 +13,13 @@ use crate::life_choices::pending_for_instance_on;
 
 /// One event. `session_id` is where it was drawn and told, `message_id` the
 /// message that told it; either is `None` once its row is gone, and
-/// `message_id` is `None` for an event that is never told. On a
-/// `custom_together`, a dance, a general wet together kind, or a
-/// `having_sex_together` a user's action placed, `message_id` is the user's
-/// message that asked ([`points_at_the_user`]); a wet together event's
-/// pictures read the last picture before that message (spec
-/// 2026-12-01-ask-wear-design.md §10).
+/// `message_id` is `None` for an event that is never told. On a together
+/// kind a user's action placed, `message_id` is the user's message that
+/// asked ([`points_at_the_user`]): the text of a `custom_together`, the act of
+/// a `having_sex_together`, a dance's style and the user's `fkk` are read
+/// from it, and a wet together event's pictures read the last picture before
+/// it (spec 2026-12-01-ask-wear-design.md §10; spec 2026-12-05-fkk-and-thrill-
+/// moves-design.md §5.3).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventRecord {
     pub id: Uuid,
@@ -32,6 +33,12 @@ pub struct EventRecord {
     /// [`EventRepo::by_key`]; `None` once the message is gone, for every
     /// other kind, and from every other read.
     pub text: Option<String>,
+    /// The user's `fkk` on the message `message_id` names, while that
+    /// message's action is the one that places this row's kind, read by
+    /// [`EventRepo::current`] and [`EventRepo::by_key`] with `text`; `false`
+    /// once the message is gone, for a row no user's action placed, and from
+    /// every other read.
+    pub fkk: bool,
 }
 
 impl EventRecord {
@@ -127,6 +134,7 @@ fn record(
         ends_at,
         message_id,
         text: None,
+        fkk: false,
     })
 }
 
@@ -156,27 +164,16 @@ pub struct EventRepo<'a> {
 }
 
 /// Whether a row of `kind` that a user's action places points at the user's
-/// message that asked, not at hers: a `custom_together`'s text, a
-/// `sex_together`'s act and a dance's style ride on it (spec 2026-11-26-more-
-/// together-actions-bath-outfit-chemistry-drop-and-custom-together-design.md
-/// §8.3; spec 2026-11-27-passion-group-design.md §5.3; spec
-/// 2026-11-28-dance-styles-design.md §6), and the five general wet together
-/// kinds are dressed from the picture before that message (spec
-/// 2026-12-01-ask-wear-design.md §10). Every other placed row points at no
-/// message.
+/// message that asked, not at hers: every kind a together action places
+/// does. A `custom_together`'s text, a `sex_together`'s act, a dance's style
+/// and the user's `fkk` ride on that message (spec 2026-11-26-more-together-
+/// actions-bath-outfit-chemistry-drop-and-custom-together-design.md §8.3;
+/// spec 2026-11-27-passion-group-design.md §5.3; spec 2026-11-28-dance-styles-
+/// design.md §6; spec 2026-12-05-fkk-and-thrill-moves-design.md §5.3), and a
+/// wet together kind is dressed from the picture before it (spec
+/// 2026-12-01-ask-wear-design.md §10). Every other row points at no message.
 pub fn points_at_the_user(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::CustomTogether
-            | EventKind::HavingSexTogether
-            | EventKind::DancingTogether
-            | EventKind::NakedDancingTogether
-            | EventKind::SwimmingTogether
-            | EventKind::ScubaDivingTogether
-            | EventKind::SurfingTogether
-            | EventKind::HotSpringTogether
-            | EventKind::SaunaTogether
-    )
+    kind.together_group().is_some()
 }
 
 impl EventRepo<'_> {
@@ -365,6 +362,7 @@ impl EventRepo<'_> {
             ends_at: e.ends_at,
             message_id,
             text: None,
+            fkk: false,
         })
     }
 
@@ -378,8 +376,9 @@ impl EventRepo<'_> {
     /// commits.
     ///
     /// `user_message_id` is the user's message that asked. A row of a kind
-    /// [`points_at_the_user`] names points at it (`message_id`), so a wet
-    /// together row's pictures can read the one before that message (spec
+    /// [`points_at_the_user`] names points at it (`message_id`), so the
+    /// action's text, act, style and `fkk` can be read back from it, and a
+    /// wet together row's pictures can read the one before that message (spec
     /// 2026-12-01-ask-wear-design.md §10); a row of any other kind points at
     /// no message. One message places at most one row, so
     /// `persona_events_message_uidx` holds.
@@ -474,7 +473,8 @@ impl EventRepo<'_> {
         Ok(ended)
     }
 
-    /// The event written in this session under `event_key`, with its text.
+    /// The event written in this session under `event_key`, with its text and
+    /// `fkk`.
     pub async fn by_key(
         &self,
         session_id: Uuid,
@@ -490,7 +490,7 @@ impl EventRepo<'_> {
         .await?;
         let mut e = row.and_then(record);
         if let Some(e) = e.as_mut() {
-            self.read_text(e).await?;
+            self.read_action(e).await?;
         }
         Ok(e)
     }
@@ -511,42 +511,43 @@ impl EventRepo<'_> {
         .flatten())
     }
 
-    /// Fill `e.text` for a `custom_together` or a dance whose message is
-    /// there, from the action on the row `message_id` names: the user's words
-    /// (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §8.3), or the words of the dance's style
-    /// (spec 2026-11-28-dance-styles-design.md §6; none for a dance without a
-    /// style). An action that does not parse reads as none. Reads nothing for
-    /// any other kind.
-    async fn read_text(&self, e: &mut EventRecord) -> Result<(), sqlx::Error> {
-        let (
-            EventKind::CustomTogether
-            | EventKind::DancingTogether
-            | EventKind::NakedDancingTogether,
-            Some(message_id),
-        ) = (e.kind, e.message_id)
-        else {
+    /// Read the action on the row `message_id` names, once, into `e`, for a
+    /// kind [`points_at_the_user`]: `fkk` for any such kind, and `text` for a
+    /// `custom_together` or a dance, the user's words (spec 2026-11-26-more-
+    /// together-actions-bath-outfit-chemistry-drop-and-custom-together-
+    /// design.md §8.3) or the words of the dance's style (spec 2026-11-28-
+    /// dance-styles-design.md §6; none for a dance without a style). The
+    /// message's action counts only while it places this row's kind: an
+    /// action that does not parse, or places another kind (the message was
+    /// edited since), is not the one that placed this row, so its words and
+    /// its `fkk` are not this event's (spec 2026-12-05-fkk-and-thrill-moves-
+    /// design.md §5.2). Reads nothing for any other kind.
+    async fn read_action(&self, e: &mut EventRecord) -> Result<(), sqlx::Error> {
+        let Some(message_id) = e.message_id.filter(|_| points_at_the_user(e.kind)) else {
             return Ok(());
         };
-        let action = sqlx::query_scalar::<_, Option<serde_json::Value>>(
-            "SELECT metadata->'action' FROM engine.chat_messages WHERE id = $1",
-        )
-        .bind(message_id)
-        .fetch_optional(self.pool)
-        .await?
-        .flatten();
+        let Some(mut raw) = self.action_of(message_id).await? else {
+            return Ok(());
+        };
+        let fkk = eros_engine_core::types::stored_fkk(&raw);
         // The stored object also holds the decided `response`, which is not
-        // part of the action. An action that places another kind is not the
-        // one that placed this row (the message was edited since): its words
-        // are not this event's.
+        // part of the action.
         let kind = e.kind;
-        e.text = action
-            .and_then(|mut a| {
-                a.as_object_mut()?.remove("response");
-                serde_json::from_value::<eros_engine_core::types::UserAction>(a).ok()
-            })
-            .filter(|a| a.together_kind() == Some(kind))
-            .and_then(|a| a.together_text().map(|t| t.into_owned()));
+        if let Some(object) = raw.as_object_mut() {
+            object.remove("response");
+        }
+        let action = serde_json::from_value::<eros_engine_core::types::UserAction>(raw)
+            .ok()
+            .filter(|a| a.together_kind() == Some(kind));
+        e.fkk = fkk && action.is_some();
+        if matches!(
+            kind,
+            EventKind::CustomTogether
+                | EventKind::DancingTogether
+                | EventKind::NakedDancingTogether
+        ) {
+            e.text = action.and_then(|a| a.together_text().map(|t| t.into_owned()));
+        }
         Ok(())
     }
 
@@ -592,8 +593,8 @@ impl EventRepo<'_> {
     /// newest `period` and the newest `period_scare` row started by the
     /// moment, however old; a row of either kind under way lands in neither
     /// of the other two slots. With `period` `None` the cycle rows are not
-    /// read. One statement, and one more for a `custom_together` foreground's
-    /// text.
+    /// read. One statement, and one more for the action of a foreground that
+    /// points at a user's message (its text and `fkk`).
     pub async fn current(
         &self,
         instance_id: Uuid,
@@ -680,7 +681,7 @@ impl EventRepo<'_> {
             }
         }
         if let Some(e) = out.foreground.as_mut() {
-            self.read_text(e).await?;
+            self.read_action(e).await?;
         }
         if let Some(health) = period {
             out.cycle_rows = CycleRows {
@@ -1609,36 +1610,32 @@ mod tests {
         assert_eq!(repo.action_of(plain).await.unwrap(), None);
     }
 
-    /// Spec 2026-12-01-ask-wear-design.md §10: the row of each of the five
-    /// general wet together kinds that a user's action places points at the
-    /// message that asked; a kind outside them (and a naturism kind) points
-    /// at none.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn a_users_wet_together_row_points_at_the_message(pool: PgPool) {
-        for kind in [
-            SwimmingTogether,
-            ScubaDivingTogether,
-            SurfingTogether,
-            HotSpringTogether,
-            SaunaTogether,
-        ] {
-            assert!(points_at_the_user(kind), "{kind:?}");
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §5.3: every together
+    /// kind a user's action places points at the user's message that asked;
+    /// a kind no together action places points at none.
+    #[test]
+    fn every_together_kind_points_at_the_user() {
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(points_at_the_user(k), k.together_group().is_some(), "{k:?}");
         }
-        for kind in [
-            SkinnyDippingTogether,
-            NakedHotSpringTogether,
-            JoggingTogether,
-        ] {
-            assert!(!points_at_the_user(kind), "{kind:?}");
-        }
+        assert!(points_at_the_user(JoggingTogether));
+        assert!(points_at_the_user(ScubaDivingTogether));
+        assert!(points_at_the_user(SkinnyDippingTogether));
+        assert!(!points_at_the_user(Reading));
+    }
 
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_users_together_row_points_at_the_message(pool: PgPool) {
         for (kind, want_pointing) in [
             (SwimmingTogether, true),
             (ScubaDivingTogether, true),
             (SurfingTogether, true),
             (HotSpringTogether, true),
             (SaunaTogether, true),
-            (JoggingTogether, false),
+            (SkinnyDippingTogether, true),
+            (NakedHotSpringTogether, true),
+            (JoggingTogether, true),
+            (Reading, false),
         ] {
             let (_, i, s) = instance_and_session(&pool).await;
             let asked: Uuid = sqlx::query_scalar(
@@ -1674,6 +1671,146 @@ mod tests {
                 .expect("under way");
             assert_eq!(e.kind, kind);
             assert_eq!(e.message_id, want_pointing.then_some(asked), "{kind:?}");
+        }
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §5.2: the row reads the
+    /// user's `fkk` back from the action on the message it points at, while
+    /// that action is the one that places the row's kind.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_fkk_together_row_reads_fkk_back(pool: PgPool) {
+        for (n, action, kind, want_fkk, want_text) in [
+            (
+                1,
+                json!({"type": "jog_together", "fkk": true, "response": "accept"}),
+                JoggingTogether,
+                true,
+                None,
+            ),
+            (
+                2,
+                json!({"type": "jog_together", "response": "accept"}),
+                JoggingTogether,
+                false,
+                None,
+            ),
+            // The key is read as `true` only.
+            (
+                3,
+                json!({"type": "jog_together", "fkk": false, "response": "accept"}),
+                JoggingTogether,
+                false,
+                None,
+            ),
+            (
+                4,
+                json!({"type": "jog_together", "fkk": "yes", "response": "accept"}),
+                JoggingTogether,
+                false,
+                None,
+            ),
+            // The message's action is no longer the one that placed the row
+            // (an edited message): its `fkk` is not this event's.
+            (
+                5,
+                json!({"type": "walk_together", "fkk": true, "response": "accept"}),
+                JoggingTogether,
+                false,
+                None,
+            ),
+            // A stored action that no longer parses places nothing.
+            (
+                6,
+                json!({"type": "dance_together", "style": "waltz", "fkk": true,
+                       "response": "accept"}),
+                DancingTogether,
+                false,
+                None,
+            ),
+            // The words and the flag come from the one action.
+            (
+                7,
+                json!({"type": "dance_together", "style": "tango", "fkk": true,
+                       "response": "accept"}),
+                DancingTogether,
+                true,
+                Some("探戈"),
+            ),
+            (
+                8,
+                json!({"type": "custom_together", "text": "去海边", "fkk": true,
+                       "response": "accept"}),
+                CustomTogether,
+                true,
+                Some("去海边"),
+            ),
+            // A passion row reads no text, but its `fkk`.
+            (
+                9,
+                json!({"type": "sex_together", "name": "姿势甲", "fkk": true,
+                       "response": "accept"}),
+                HavingSexTogether,
+                true,
+                None,
+            ),
+            (
+                10,
+                json!({"type": "scuba_dive_together", "fkk": true, "response": "accept"}),
+                ScubaDivingTogether,
+                true,
+                None,
+            ),
+        ] {
+            let (_, i, s) = instance_and_session(&pool).await;
+            let repo = EventRepo { pool: &pool };
+            let asked: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'user', '', $2, '2026-10-01T10:00:00Z') RETURNING id",
+            )
+            .bind(s)
+            .bind(json!({ "action": action }))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let key = format!("action:{asked}:{}", kind.as_str());
+            let mut tx = pool.begin().await.unwrap();
+            EventRepo::place_together_in_tx(
+                &mut tx,
+                &ev(
+                    i,
+                    s,
+                    &key,
+                    kind,
+                    "2026-10-01T10:00:00Z",
+                    "2026-10-01T11:00:00Z",
+                ),
+                asked,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let at = t("2026-10-01T10:30:00Z");
+
+            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            let e = e.expect("under way");
+            assert_eq!((e.kind, e.message_id), (kind, Some(asked)), "case {n}");
+            assert_eq!(e.fkk, want_fkk, "case {n}");
+            assert_eq!(e.text.as_deref(), want_text, "case {n}");
+            let by_key = repo.by_key(s, &key).await.unwrap().expect("written");
+            assert_eq!(by_key.fkk, want_fkk, "case {n}");
+            assert_eq!(by_key.text.as_deref(), want_text, "case {n}");
+            // Every other read leaves it false.
+            let recent = repo.recent(i, t("2026-10-01T00:00:00Z")).await.unwrap();
+            assert_eq!(recent.len(), 1, "case {n}");
+            assert!(!recent[0].fkk, "case {n}");
+
+            sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+                .bind(asked)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            assert!(!e.expect("still under way").fkk, "case {n}");
         }
     }
 

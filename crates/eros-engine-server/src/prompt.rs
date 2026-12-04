@@ -5971,6 +5971,7 @@ mod tests {
                 ends_at: at + chrono::Duration::minutes(ends_in_mins),
                 message_id: None,
                 text: None,
+                fkk: false,
             },
             at,
         )

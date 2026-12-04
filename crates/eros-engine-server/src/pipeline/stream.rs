@@ -26452,6 +26452,7 @@ data: [DONE]\n\n"
             ends_at: chrono::DateTime::UNIX_EPOCH,
             message_id: None,
             text: None,
+            fkk: false,
         }
     }
 

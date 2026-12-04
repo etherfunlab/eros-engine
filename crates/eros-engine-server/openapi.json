@@ -6005,7 +6005,7 @@
       },
       "EventKindDto": {
         "type": "string",
-        "description": "A kind of life event. `taking_space`, `fell_out`, `traveling_together`,\n`bathing_together`, `on_a_date`, `showering_together`, `sauna_together`\nthe twelve kinds from `using_toilet_together` to `drinking_together`,\n`hot_spring_together`, `fighting_together`, `working_out_together`,\n`swimming_together`, `cycling_together`, `hiking_together`,\n`dancing_together`, `adventuring_together`, `playing_with_fire_together`,\n`singing_together`, `skinny_dipping_together`,\n`committing_crime_together`, `fishing_together`,\n`naked_horse_riding_together`, `naked_yoga_together`,\n`naked_hiking_together`, `naked_hot_spring_together` and\n`custom_together` are placed by the\nengine, never drawn: they appear in responses only, and a `kinds` filter\nthat lists one is rejected. The `message_id` of a `custom_together`, a\ndance, a `having_sex_together` a user's action placed, and a\n`swimming_together`, `scuba_diving_together`, `surfing_together`,\n`hot_spring_together` or `sauna_together` a user's action placed, is the\nuser's message that asked, not hers.",
+        "description": "A kind of life event. `taking_space`, `fell_out`, `traveling_together`,\n`bathing_together`, `on_a_date`, `showering_together`, `sauna_together`\nthe twelve kinds from `using_toilet_together` to `drinking_together`,\n`hot_spring_together`, `fighting_together`, `working_out_together`,\n`swimming_together`, `cycling_together`, `hiking_together`,\n`dancing_together`, `adventuring_together`, `playing_with_fire_together`,\n`singing_together`, `skinny_dipping_together`,\n`committing_crime_together`, `fishing_together`,\n`naked_horse_riding_together`, `naked_yoga_together`,\n`naked_hiking_together`, `naked_hot_spring_together` and\n`custom_together` are placed by the\nengine, never drawn: they appear in responses only, and a `kinds` filter\nthat lists one is rejected. The `message_id` of a together kind a user's\naction placed is the user's message that asked, not hers.",
         "enum": [
           "police_encounter",
           "animal_encounter",
@@ -6135,7 +6135,7 @@
       },
       "EventView": {
         "type": "object",
-        "description": "A life event: what happened, when it started and ends, whether it keeps\nthe persona offline while it lasts, and the message that told it (`null`\nfor an event that is not told). On a `custom_together`, a dance, a\n`having_sex_together` a user's action placed, and a `swimming_together`,\n`scuba_diving_together`, `surfing_together`, `hot_spring_together` or\n`sauna_together` a user's action placed, `message_id` is the user's\nmessage that asked, not hers.",
+        "description": "A life event: what happened, when it started and ends, whether it keeps\nthe persona offline while it lasts, and the message that told it (`null`\nfor an event that is not told). On a together kind a user's action placed,\n`message_id` is the user's message that asked, not hers.",
         "required": [
           "kind",
           "category",

@@ -505,6 +505,7 @@ impl<'a> StoryRepo<'a> {
                             ends_at,
                             message_id,
                             text: None,
+                            fkk: false,
                         },
                         told,
                     })
@@ -1875,8 +1876,9 @@ mod tests {
     }
 
     /// Spec 2026-12-01-ask-wear-design.md §10: a row that points at the
-    /// user's message (a dance, a general wet together kind) stays in her
-    /// story, but that message is not her telling; a row she told keeps hers.
+    /// user's message (every kind a user's together action places, a dance or
+    /// a swim among them) stays in her story, but that message is not her
+    /// telling; a row she told keeps hers.
     #[sqlx::test(migrations = "./migrations")]
     async fn life_events_do_not_read_a_users_message_as_her_telling(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
