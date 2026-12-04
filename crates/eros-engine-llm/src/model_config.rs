@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::error::LlmError;
 
-const FALLBACK_MODEL: &str = "x-ai/grok-4-mini";
+const FALLBACK_MODEL: &str = "x-ai/grok-4.20";
 const FALLBACK_TEMPERATURE: f64 = 0.5;
 const FALLBACK_MAX_TOKENS: u32 = 200;
 
@@ -4125,6 +4125,15 @@ max_tokens = 600
     }
 
     #[test]
+    fn resolve_without_a_defaults_block_uses_the_compiled_in_model() {
+        let cfg = ModelConfig::from_toml_str("").expect("an empty config loads");
+        assert_eq!(
+            cfg.resolve("nonexistent_task", None).model,
+            "x-ai/grok-4.20"
+        );
+    }
+
+    #[test]
     fn test_resolve_unknown_task_uses_defaults() {
         let cfg = ModelConfig::from_toml_str(SAMPLE).unwrap();
         let r = cfg.resolve("nonexistent_task", None);
@@ -4608,14 +4617,14 @@ fallback = ""
         let text = include_str!("../../../examples/model_config.toml");
         let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
         let r = cfg.resolve("affinity_evaluation", None);
-        assert_eq!(r.model, "anthropic/claude-haiku-4.5");
+        assert_eq!(r.model, "deepseek/deepseek-v4-flash-0731");
         assert_eq!(r.max_tokens, 400);
         assert!((r.temperature - 0.3).abs() < 1e-9);
         assert_eq!(
             r.fallback_model,
             vec![
-                "deepseek/deepseek-v4-flash".to_string(),
                 "google/gemini-3.1-flash-lite".to_string(),
+                "x-ai/grok-4.20".to_string(),
             ]
         );
     }
@@ -4699,7 +4708,7 @@ fallback = ""
     }
 
     #[test]
-    fn committed_example_disables_chat_companion_reasoning_via_body_rule() {
+    fn committed_example_disables_reasoning_for_every_task_via_body_rule() {
         let text = include_str!("../../../examples/model_config.toml");
         let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
         // No task carries the removed key, and the body-only `openrouter`
@@ -4707,17 +4716,26 @@ fallback = ""
         cfg.validate_removed_tasks().expect("example must boot");
         cfg.validate_providers_with(|_| Some("k".to_string()))
             .expect("example's [providers] must boot");
-        // …and the rule that replaced it is scoped to chat_companion.
+        // …and the rule that replaced it names no task, so it reaches every
+        // task: several of the example's models reason unless told not to,
+        // and reasoning tokens come out of the task's `max_tokens`.
         let rules = cfg.openrouter_body_rules();
-        let rule = rules
+        let off = rules
             .iter()
-            .find(|r| r.params.get("reasoning").is_some())
-            .expect("example declares a reasoning body rule");
-        assert_eq!(
-            rule.tasks.as_deref(),
-            Some(&["chat_companion".to_string()][..])
+            .position(|r| r.params.get("reasoning").is_some() && r.tasks.is_none())
+            .expect("example declares an untargeted reasoning body rule");
+        assert_eq!(rules[off].params["reasoning"]["enabled"], false);
+        // The group director keeps its own reasoning: its rule is declared
+        // later, and a later rule replaces the key for the task it names.
+        let director = rules
+            .iter()
+            .position(|r| r.tasks.as_deref() == Some(&["group_director".to_string()][..]))
+            .expect("example declares the group director's reasoning rule");
+        assert!(
+            director > off,
+            "the director's rule must come after the off rule"
         );
-        assert_eq!(rule.params["reasoning"]["enabled"], false);
+        assert_eq!(rules[director].params["reasoning"]["effort"], "low");
     }
 
     #[test]

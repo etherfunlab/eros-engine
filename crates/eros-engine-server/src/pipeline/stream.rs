@@ -10135,7 +10135,7 @@ data: [DONE]\n\n";
     /// the `output_regex` rule's `models` list actually targets the model
     /// `state.model_config.resolve` picks — the default `ModelConfig` (no
     /// `[tasks.chat_companion]` block) falls through to the compiled-in
-    /// `x-ai/grok-4-mini`, which wouldn't match a rule scoped to "primary" and
+    /// `x-ai/grok-4.20`, which wouldn't match a rule scoped to "primary" and
     /// would silently fall back to LIVE mode instead of filtered.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn regex_strip_to_empty_becomes_ghost_fallback(pool: PgPool) {
