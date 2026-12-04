@@ -212,10 +212,12 @@ plan and `TurnNudges` rolled from that member's affinity. Clothing comes from
 the director's entry; with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
 on, the director's `clothing` is not used, and the speaker's outfit line
-carries what the steward put on her in her newest picture of the last 45
-minutes, when the steward dressed that picture, as on 1:1. With the steward on
-or off, a speaker without clothing of her own also carries what she changed
-into for an accepted `ask_wear` in that newest picture. `chat_companion` keeps its tier routing, retry chain,
+carries her stored outfit, when it was stored in the last 45 minutes and the
+steward dressed it, as on 1:1. With the steward on or off, a speaker without
+clothing of her own also carries her stored outfit when it is what she changed
+into for an accepted `ask_wear`. The stored outfit is one per persona instance,
+shared with her 1:1 chat: her group picture stores what it dressed her in as a
+1:1 picture does, written only while her own 1:1 session is live. `chat_companion` keeps its tier routing, retry chain,
 fallback phrase, output filter and multi-bubble chaining. Every assistant row
 a speaker writes carries `speaker_session_id`.
 

@@ -481,9 +481,10 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   - 正在经历：长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）
   ```
 
+  1:1 聊天回合里，这一轮开始的事件列在它的位置上，写作「{label}（刚开始）」。
   有没有 LLM 判官都一样。`/open` 开场白和事件消息带同一行。语音通话、群聊轮次和改图的回复 prompt 不读事件。
   开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时，纪念日几行与 `正在经历` 之间还有一行
-  `- 此刻所在：`（这一轮的场景）或 `- 刚才所在：`（场景秘书的上一条记录）；事件的抽取两者都不读。
+  `- 此刻所在：`（这一轮的场景）或 `- 刚才所在：`（这一轮之前存下的地方）；事件的抽取两者都不读。
 - **画图合成器**得到一段 `[此刻状态]`，排在 `[身体状态]` 之后，依次列背景、她的周期、插曲的标签，用 `；` 连接：
 
   ```
@@ -960,15 +961,19 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | `favorite`，或不带款式 | 服装管家的答案 | 判官的 `clothing`，没有就是 `（无）` |
 | 其余款式 | 服装管家的答案 | 款式的措辞；自定义的名字带引号，「{name}」 |
 
-她的上一张图就是服装管家的 `[上次穿着]` 读的那张：这一回合之前 45 分钟内她最新的那张图，不管是谁定的穿着（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。
+她的上一张图是这一回合之前 45 分钟内、穿着一格有内容或带着 `wear` 的那些图里她最新的一张，不管是谁定的穿着，为事件画的图也算（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。
 所以换上女仆装之后再 `topless`，下半身还是女仆装；这一句对任何性别都一样。服装管家整条链都没给出答案时，退回右边那一栏，只是 `favorite`
 和不带款式时是 `（无）`：开启服装管家时不使用判官的 `clothing`。
 
-**之后。** 这张图的审计行记下她换上的款式（`inputs.wear`，见 [LLM audit](llm-audit.zh.md#enginechat_images_events)），这一行就是她身上穿的。
-这张图之后的 45 分钟里，在出现更新的图之前，这一回合自己没有穿着的回复把它的穿着当作穿着一行带上，开不开服装管家都一样
+**她在那一轮的回复。** 被接受的请求也给她回复的穿着一行定穿着，不论有没有图；那一轮不带之前的穿着。不开服装管家时，这一行是右边那一栏，
+右边写 `（无）` 的就没有这一行。开启服装管家时，不问服装管家的那几行用左边那一栏，其余几行用右边那一栏，只是 `favorite`
+和不带款式时没有这一行：不使用判官的 `clothing`，服装管家的答案只进图。
+
+**之后。** 这张图把她换上的那一身连同款式存为她的穿着，它的审计行也记下款式（`inputs.wear`，见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
+这张图之后的 45 分钟里，在更新的图存下另一身之前，这一回合自己没有穿着的回复把它当作穿着一行带上，开不开服装管家都一样
 （见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。开启服装管家时，下一张图的服装管家在 `[上次穿着]` 里读到它，
 由它判断她还穿不穿着。请求让穿着那一格空着的图（`favorite` 或不带款式，又没有别的来源给她定穿着）什么都不带，并且结束它之前的穿着。
-泳衣、浴巾和浴袍还会带进水里（见[她先换了衣服](#她先换了衣服)）。
+由 engine 给她定穿着的事件的图（游泳、洗澡、性）不结束它。泳衣、浴巾和浴袍还会带进水里（见[她先换了衣服](#她先换了衣服)）。
 
 ### 脱给你看
 
@@ -1175,7 +1180,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 **图。** 前景是 `having_sex_together` 的 1:1 聊天的图（包括被接受这一轮自己的图）：
 
 - `[此刻穿着]` 写她那一方：全裸是 什么都没穿，半裸是 半裸，自定义写那段文字，`remain_clothing: true` 是 穿着衣服；
-- `[对方]` 之后（没有 `[对方]` 时在 `[此刻所在]` 之后，两段都没有时在 `[此刻状态]` 之后）多一段 `[亲密]`：
+- `[对方]` 之后（没有 `[对方]` 时在 `[此刻所在]` 或 `[刚才所在]` 之后，这几段都没有时在 `[此刻状态]` 之后）多一段 `[亲密]`：
 
   ```
   [亲密]
@@ -1232,7 +1237,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 
 | chemistry | 不是处女 | 处女 |
 |---|---|---|
-| 第 1 档（0.15 以下） | `Tankini top` 或 `Bralette bikini`，每张图机会均等 | `navy one-piece swimsuit with name patch and a front drain flap` |
+| 第 1 档（0.15 以下） | `Tankini top` 或 `Bralette bikini`，每个事件机会均等 | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 2 档（0.15 到 0.35） | `Triangle bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 3 档（0.35 到 0.62） | `Bandeau bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 4 档（0.62 到 0.90） | `Halter bikini` | `Halter bikini` |
@@ -1253,6 +1258,8 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，不看 chemistry。其他 `gender` 或没写：游泳时什么都不写，合成器读判官的穿着，开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时读服装管家的；
 泡温泉时裹桑拿那条浴巾，性向相容的一对裹得松松的。
 
+- **第 1 档挑哪一件**按事件定：从写入这个事件的那条用户消息取，所以她的回复和这个事件的每张图（群聊的图也算）写的是同一件。
+  没有用户消息写入的事件每张图各挑一次，被接受的 `swimsuit` 的 `ask_wear` 在它自己那一轮挑一次。
 - **档位**按 chemistry 分数算，切法和每个 chemistry 标签一样；0.95 是第 5 档里的一条线。分数取图的那条路径合成时手上的那个：聊天回合是衰减之后、
   本轮 delta 之前的 affinity，群聊是发言人那个座位的，事件消息是衰减之后的 affinity。
 - **处女**指卡上写了 `is_virgin`，而且从来没有过 `having_sex`、`just_have_sex` 或 `having_sex_together` 行（见[角色设置](#角色设置)）：和用户的第一次就结束了它。
@@ -1262,7 +1269,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   事件请求的 `affinity_scope`。请求没带 scope 时按不相容读。
 - **哪些图。** 聊天流水线在这些事件进行期间画的每一张图：被接受这一轮自己的图（正在写入的种类算进行中），事件持续期间之后的每张图，
   以及约会里被接受这一轮的图（那里这个种类只是这一回合她的状态）。
-- **只改合成器的这一格。** 她回复里的穿着一行、判官的 `clothing` 和她的衣柜都不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这张图就成了她最新一张带穿着的图，之后的回复不再带它之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），除非它留着的是她换上的那一身（见下）。
+- **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，事件的每一轮都是，不论画不画图；群聊发言人的回复和事件消息的文字仍用它们自己的。判官的 `clothing` 和她的衣柜都不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这一行不存为她的穿着：45 分钟内，之后的回复带的是事件之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），服装管家的 `[上次穿着]` 也读它，除非有一张图留着的是她换上的那一身（见下），那一身会存下。
   别的种类不适用：她自己的 `showering`、`bathing`，以及其余一起做的种类，仍然是「状态为准」。
 
 #### 她先换了衣服
@@ -1277,15 +1284,15 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 | 其余款式，包括 `topless` | 照上面那一句 | 照上面那一句 |
 
 - **读取。** 事件的每张图都读写入这个事件的那条用户消息之前 45 分钟内她最新的那张图：写入事件的那一回合读这一回合自己的消息，
-  之后读事件行的 `message_id`。这就是[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in) `[上次穿着]` 背后的那次读取，只是在那条消息的时刻做。
+  之后读事件行的 `message_id`。这就是被接受的 `topless` 那一行背后的那次读取（见[她的上一张图](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），只是在那条消息的时刻做。
   那张图的 `inputs.wear` 是表里这个种类会留着的款式、穿着那一格又不为空时，`[此刻穿着]` 就是那张图的穿着，原样照用，开不开服装管家都一样。
   否则事件照上面的方式穿。
 - **整个事件。** 事件的每张图都从同一条消息读，读到的是同一张图，所以不管事件持续多久，这一身都留着。换衣服和一起做的动作之间
   又拍了一张图时，那张图才是那条消息之前最新的一张，没有可留的 `wear` 时事件照上面的方式穿。事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着，
   不影响事件之后的图。`topless` 不会留着：先换泳衣、再 `topless`、再去游泳，游泳时照泳装阶梯穿。
 - **哪些图。** 上面这张表覆盖的那些图，群聊发言人的图也算。事件消息的图从来不算：它讲的事件是它自己的种类。
-- **审计行。** 留着那一身的图，审计行记下发出去的穿着、`clothing_source` 为 `engine`，以及同一个 `wear`。所以之后的回复会带上它，
-  在它之后 45 分钟内开始的第二个在水里的事件也会接着留着它。
+- **审计行。** 留着那一身的图，审计行记下发出去的穿着、`clothing_source` 为 `engine`，以及同一个 `wear`。这张图也把它存为她的穿着，
+  所以之后的回复会带上它；在它之后 45 分钟内开始的第二个在水里的事件也会接着留着它，从这一行读到。
 - **没有消息就不留。** 这五种的行指向发出请求的那条用户消息。没有指向消息的行，或那条消息已经没了的行，照上面的方式穿：
   这次读取不会退回当前时间。读取失败时记一条警告，按没有图处理。
 
@@ -1838,7 +1845,8 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`，以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP` 和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
-- `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited`，她把什么穿进在水里的一起做的事件；`carried_clothing`，回复带入的穿着。
+- `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited`，她把什么穿进在水里的一起做的事件。
+- `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着。
 - `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start` 与各常量。
 - `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛。
 - `crates/eros-engine-server/src/routes/life_choices.rs`：结算端点。

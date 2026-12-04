@@ -38,7 +38,11 @@ Routes that take a card, on a BYOC instance:
   prompt, the PDE judge, the turn's `image_request` (the card's `appearance`),
   tips (`tip_personality`), preset items and the post-turn affinity evaluation.
   BYOK combines with it: the card supplies the character, the `byok` block the
-  reply model (see [byok.md](byok.md)).
+  reply model (see [byok.md](byok.md)). Keep the card's `appearance` to face,
+  hair, body and build: an outfit written there is sent to the image model on
+  every picture, and clothes belong in `clothing` and `wardrobe`, which the
+  [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+  reads.
 - `POST /persona/{instance_id}/image/compose` — the composer's persona input.
 - `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` — the
   edit's persona input.
@@ -206,10 +210,11 @@ and the usual `system_error` row is written. Resend with a fresh
 
 No row the engine reads back to drive a request holds any part of the card:
 not `chat_messages`, `chat_turn_queue` (`params` and `last_error` included),
-`persona_instances` or `persona_instance_items`. The engine also reads back
-the image audit rows, for fields that are not the card's (below), with the
+`persona_instances`, `persona_instance_items` or `chat_scene_state` (below).
+The engine also reads back the image audit rows, for fields that are not the
+card's (below), with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-on or off, and the scene rows' notes, which are not the card's either. The card exists only in the
+on or off. The card exists only in the
 memory of the request that carries it, including the work that runs after the
 reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
@@ -217,8 +222,8 @@ nothing else of the character.
 - What the conversation produces is stored as on any turn, even where it quotes
   the card: reply text, memories, insights, PDE verdicts, affinity.
 - Audit tables and logs record a BYOC request as they record any other. Apart
-  from the image audit fields and the scene notes below, they are backups the
-  engine never reads back to drive generation.
+  from the image audit fields below, they are backups the engine never reads
+  back to drive generation.
   - The prompt log (`PROMPT_LOG_DIR`, off unless set) writes a BYOC turn's full
     entry, the card included.
   - `engine.chat_images_events` keeps the final image prompt in
@@ -234,7 +239,6 @@ nothing else of the character.
     and the scene secretary were shown them.
 - The engine reads back from `engine.chat_images_events` a picture's clothing
   slot, its source, the outfit style an `ask_wear` named and its time, for the
-  wardrobe steward's last picture, the outfit later replies carry, the
   `topless` line of an accepted `ask_wear` (its lower half comes from her last
   picture) and what a wet together event keeps on her; these are the engine's own output or the
   caller's input, and no field of the card is read back. No other audit field
@@ -242,10 +246,15 @@ nothing else of the character.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt
   back to its caller verbatim. A feature that wants a character's `appearance`
   to drive generation takes it from the request's card, never from this table.
-- The engine reads back from `engine.chat_scene_events` the scene secretary's
-  `scene` and its time, for both scene tasks' `[上次所在]` and the reply
-  prompt's `刚才所在` line. The scene is model output; the row's `payload` is
-  never read back.
+- `engine.chat_scene_events` is never read back. Her place and her last
+  outfit are kept in `engine.chat_scene_state`, one row per instance, for a
+  BYOC instance as for any other: the place is the scene director's or the
+  scene secretary's answer, the outfit a picture's clothing slot, its source
+  and the style an `ask_wear` named, each with its time. They are the engine's
+  own output or the caller's input, and no field of the card is stored there.
+  They feed both scene tasks' `[上次所在]`, the reply prompt's `刚才所在`
+  line, the composer's `[刚才所在]`, the wardrobe steward's `[上次穿着]` and
+  the outfit later replies carry.
 
 ## Security
 

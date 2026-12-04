@@ -646,7 +646,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | `instance_id` | `UUID?` | 角色实例；caller 没有实例上下文时为 NULL。 |
 | `session_id` | `UUID?` | 聊天 session；独立端点没有 session，恒为 NULL。 |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`。 |
-| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`place` 是 `[此刻所在]` 那一段写的内容，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)给这一轮定的场景，这一段不存在时为 `""`，关闭场景主管时、独立端点、群聊回合和事件消息上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或群聊导演的 `clothing`）或 `steward`；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`place`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
+| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`place` 是 `[此刻所在]` 那一段写的内容，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)给这一轮定的场景，这一段不存在时为 `""`，关闭场景主管时、独立端点、群聊回合和事件消息上永远如此。`last_place` 是 `[刚才所在]` 那一段写的内容，即这一轮没有场景主管给的场景时从之前带过来的地方，这一段不存在时为 `""`，关闭场景主管时、独立端点和群聊回合上永远如此。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、温泉或桑拿进行时是引擎自己写的（`什么都没穿`、泳装阶梯上的那一件、浴巾、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或群聊导演的 `clothing`）或 `steward`；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`place`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。用户发了图的 `chat_reply_text_image` 轮次里，该槽位前面先放回复读到的这张图的前导：`[用户发送了一张图片]` 和它的描述，没能识别时为 `[用户发送了一张图片，但内容无法识别]`。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。 |
 | `subject` | `TEXT?` | 合成器自己的 `prompt` 字段。`status = "ok"` 之外恒为 NULL。 |
 | `caption` | `TEXT?` | 合成器没写 caption 时为 NULL，包括非 JSON 回退的情形——此时整段回复变成 `subject`。 |
 | `composed_prompt` | `TEXT?` | 拼装出的线上 wire 字符串——style 预设 + 角色外观 + subject，也就是下游消费方实际拿到的那个字符串。**每一行只要产出过它就会保存**，包括聊天路径上的 `exhausted` 和 `not_configured`（肖像回退仍会拼出一个 wire prompt，这一列就是唯一记录了当时画的到底是什么的地方）；只有独立端点的 `exhausted` 行和 `image_edit` 端点的 `exhausted` 行是 NULL——两者失败时都没拼装任何东西（编辑端点同样没有肖像回退）。 |
@@ -672,9 +672,9 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 
 **回读这张表。** engine 会回读这张表来驱动请求：取一个角色实例在某个时刻之前 45 分钟以内、`inputs.clothing`
 不为空或带有 `inputs.wear` 的最新一行，读其中四样——`inputs.clothing`、`inputs.clothing_source`、`inputs.wear` 和
-`created_at`。读它们是为了：开启服装管家时服装管家的 `[上次穿着]`；之后各轮 reply prompt 带入的穿着；被接受的
-`ask_wear` 的 `topless` 那一句；以及在写入一般组里在水里的一起做的事件的那条用户消息的时刻，决定这个事件让她穿着什么。
-除第一项外，开不开服装管家都会读（见[模型配置 → 服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。
+`created_at`。只为两件事读，开不开服装管家都一样：被接受的 `ask_wear` 的 `topless` 那一句；以及在写入一般组里在水里的一起做的
+事件的那条用户消息的时刻，决定这个事件让她穿着什么。服装管家的 `[上次穿着]` 和之后各轮 reply prompt 带入的穿着读的是
+`engine.chat_scene_state` 里她存下的穿着，图在写这一行的同时按[模型配置 → 服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)里的那张表写它。
 独立端点和改图端点的行不带穿着，从不会被读到。
 
 `status` 刻意只有三个值：`exhausted` 表示「这次调用没产出可用的合成结果」，
@@ -766,7 +766,7 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 
 ## 场景主管与场景秘书
 
-迁移 `0092` 新建 `engine.chat_scene_events`，[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)（`pde_scene`）或[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)（`scene_extraction`）的每次调用一行。它是尽力而为的遥测，写法与图片链路的两张表相同：受 `AUDIT_WRITE_TIMEOUT` 约束，写失败或卡住只打一条 `warn!` 然后丢掉这一行，绝不影响这一轮。场景秘书的行同时也是「她在哪」的唯一记录：engine 会把它们读回来当作记录（见下）。两个任务都关闭时，这张表一直是空的。
+迁移 `0092` 新建 `engine.chat_scene_events`，[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)（`pde_scene`）或[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)（`scene_extraction`）的每次调用一行。它是尽力而为的遥测，写法与图片链路的两张表相同：受 `AUDIT_WRITE_TIMEOUT` 约束，写失败或卡住只打一条 `warn!` 然后丢掉这一行，绝不影响这一轮。她在哪存在 `engine.chat_scene_state` 里，不在这里（见[存下的地方](model-config.zh.md#taskspde_scene--场景主管opt-in)），engine 不从这张表读回任何东西。两个任务都关闭时，这张表一直是空的。
 
 | 列 | 类型 | 含义 |
 |---|---|---|
@@ -783,13 +783,13 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 | `gateway_errors` | `JSONB?` | 通往 provider 的路径断掉的地方，超时也算。一个都没有时为 NULL。 |
 | `created_at` | `TIMESTAMPTZ` | |
 
-索引：`(instance_id, created_at DESC)`；同一个键上的部分索引 `idx_chat_scene_events_notes`，只覆盖算作记录的那些行；`session_id`、`message_id`、`generation_id` 各一个。开了行级安全、没有任何 policy，所以在 Supabase 上只有 owner 和 `service_role` 能碰到它。
+索引：`(instance_id, created_at DESC)`；`session_id`、`message_id`、`generation_id` 各一个。开了行级安全、没有任何 policy，所以在 Supabase 上只有 owner 和 `service_role` 能碰到它。
 
 - **director 行**：一轮汇合了的每次调用写一行，即走到了回复或图片的 1:1 聊天回合。它的 `payload` 加上 `filter_prompt` 就是整个请求，可以拿另一份提示词重放。一轮没有回复也没有图片就结束时（ghost、产品问答、出错），调用被取消，不写行，所以 `engine.llm_generations` 里一行 `pde_scene` 旁边可以没有场景行。场景主管失败的尝试也会进这一轮的 `final` 帧，排在判官的之后。
-- **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。没有答案的行，以及 `scene` 为空的 `ok` 行（秘书回答了 `（无）`），都让之前的记录仍是最新的。它失败的尝试只留在这一行上。
-- **这一轮的图**：场景主管定了场景的那一轮，它的图在 `chat_images_events` 里的那一行以 `inputs.place` 记下场景。
+- **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。带地方的答案在同一个事务里存作她所在的地方，所以两者任一写失败就一起丢。没有答案的行，以及 `scene` 为空的 `ok` 行（秘书回答了 `（无）`），都不动存下的地方。它失败的尝试只留在这一行上。
+- **这一轮的图**：场景主管定了场景的那一轮，它的图在 `chat_images_events` 里的那一行以 `inputs.place` 记下场景；场景主管没给场景的那一轮，它的图有从之前带过来的地方时，以 `inputs.last_place` 记下。
 
-**读回来当作记录。** engine 只读回一样东西：一个角色实例最新的、`role = 'secretary'`、`status = 'ok'`、`scene` 非空的行，不限 session（已归档的也算），创建时间严格早于这一轮的时刻——即这一轮回应的那条用户消息的 `sent_at`，她自己发出的消息则取当下。没有下界。它供两个任务的 `[上次所在]`，开着场景主管时，记录不超过 45 分钟的话，还供 reply prompt 里的 `刚才所在` 那一行。这次读取走那个部分索引，`WHERE` 里重复了它的谓词。director 行、`exhausted` 行、`scene` 为空的 `ok` 行和被抹除清空的行都不算记录。
+**不读回。** 这张表的行都不驱动请求。两个任务的 `[上次所在]`、reply prompt 里的 `刚才所在` 那一行和图的 `[刚才所在]` 读的都是存下的地方：这一轮在它的 `final` 帧之前写下，场景秘书的答案替换它。
 
 **删除与抹除。** 删掉一个 session 或一条消息只会把指针置空，行留着。抹除路由清空该用户各角色实例下每一行的 `scene` 和 `payload`，保留行和失败列（[Insights → 抹除](insights.zh.md#抹除)）。这张表没有配套的清理策略。
 

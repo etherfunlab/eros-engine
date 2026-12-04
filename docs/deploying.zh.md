@@ -276,7 +276,8 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
 - **消息 reaction：** `CHAT_REACTION_EMOJI` 限定用户可以点哪些 emoji，逗号分隔，例如 `👍,❤️,😂,🔥`。不设置或为空时允许全部标准 emoji。按基础形匹配，列出 `👍` 就允许它的所有肤色。有一项不是恰好一个标准 emoji 时拒绝启动，并报出是哪一项。客户端从 `GET /v2/comp/reactions` 读取实际范围。
 - **OpenRouter 归因（可选）：**在模型配置的 `[providers.openrouter]` 下声明一个 `headers` 表——`HTTP-Referer` / `X-OpenRouter-Title` / `X-OpenRouter-Categories`——给每个出站 OpenRouter 调用加归因头，让部署出现在 OpenRouter 的应用面板上；不写这个条目（或不写它的 `headers` key）就保持匿名。见 [model-config.zh.md → 通过 `[providers].openrouter` 覆盖内置端点](model-config.zh.md#通过-providersopenrouter-覆盖内置端点)。旧的 `OPENROUTER_APP_REFERER` / `OPENROUTER_APP_TITLE` / `OPENROUTER_APP_CATEGORIES` 环境变量已软废弃：仍然设置也只会被静默忽略，不是启动报错；`OPENROUTER_BASE_URL` 则彻底移除——改用 `[providers].openrouter.chat` / `.embeddings` 覆盖端点 URL。
 - **场景主管与场景秘书（可选）：** 两个模型配置任务，[`[tasks.pde_scene]`](model-config.zh.md#taskspde_scene--场景主管opt-in) 和 [`[tasks.scene_extraction]`](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)，记住角色在哪；各自在配置块里有非空的 `filter_prompt` 时开启。
-  - 迁移 `0092` 建它们的表 `engine.chat_scene_events`。启动带它的镜像之前先跑 `migrate`，和每次升级一样：没有这张表时，开着任一任务的镜像会丢掉它的行（打一条 warning），读不到记录；而且不论任务开没开，抹除路由都会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。
+  - 迁移 `0092` 建它们的表 `engine.chat_scene_events`。启动带它的镜像之前先跑 `migrate`，和每次升级一样：没有这张表时，开着任一任务的镜像会丢掉它的行（打一条 warning）；而且不论任务开没开，抹除路由都会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。
+  - 迁移 `0093` 建 `engine.chat_scene_state`，每个角色实例一行，存她所在的地方和她上次的穿着。不论两个任务开没开，聊天回合都读它；画图时写入她的穿着，两个任务写入她所在的地方。启动带它的镜像之前先跑 `migrate`：没有这张表时，聊天回合照常进行，只是没有带入的地方和穿着；有地方要存的场景秘书行会丢掉；归档一段关系会失败；抹除路由会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。见 [v2.9.5 迁移指南](migrating/v2-9-5-turn-facts-and-scene-state.md)。
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。
   - `BYOK_CALLER_SECRET` 开启该功能：至少 32 字节（更短会导致启动失败），保存在下游的服务器上，以 `X-Byok-Caller-Secret` 发送。未设置 ⇒ 所有 `byok` 块都返回 `403 byok_forbidden`。
