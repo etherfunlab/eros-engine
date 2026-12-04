@@ -1412,27 +1412,42 @@ pub(crate) fn event_when_text(
     }
 }
 
-/// What is under way in `c`, in the order it is rendered: the background,
-/// her cycle, then the foreground (spec 2026-11-24-period-cycle-design.md
-/// §7), each with its text.
+/// What `c` holds in `slot`, with its text.
+fn stored_in(
+    c: &eros_engine_store::events::CurrentEvents,
+    slot: eros_engine_core::events::Slot,
+) -> Option<(eros_engine_core::events::PastEvent, Option<&str>)> {
+    use eros_engine_core::events::Slot;
+    match slot {
+        Slot::Background => c.background.as_ref().map(|e| (e.past(), e.text.as_deref())),
+        Slot::Cycle => c.cycle.as_ref().map(|e| {
+            let past = eros_engine_core::events::PastEvent {
+                kind: e.kind,
+                started_at: e.started_at,
+                ends_at: e.ends_at,
+            };
+            (past, None)
+        }),
+        Slot::Foreground => c.foreground.as_ref().map(|e| (e.past(), e.text.as_deref())),
+    }
+}
+
+/// The slots in the order they are rendered: the background, her cycle, then
+/// the foreground (spec 2026-11-24-period-cycle-design.md §7).
+const RENDER_ORDER: [eros_engine_core::events::Slot; 3] = [
+    eros_engine_core::events::Slot::Background,
+    eros_engine_core::events::Slot::Cycle,
+    eros_engine_core::events::Slot::Foreground,
+];
+
+/// What is under way in `c`, in the order it is rendered, each with its
+/// text.
 fn under_way(
     c: &eros_engine_store::events::CurrentEvents,
 ) -> impl Iterator<Item = (eros_engine_core::events::PastEvent, Option<&str>)> {
-    let cycle = c.cycle.as_ref().map(|e| {
-        let past = eros_engine_core::events::PastEvent {
-            kind: e.kind,
-            started_at: e.started_at,
-            ends_at: e.ends_at,
-        };
-        (past, None)
-    });
-    [
-        c.background.as_ref().map(|e| (e.past(), e.text.as_deref())),
-        cycle,
-        c.foreground.as_ref().map(|e| (e.past(), e.text.as_deref())),
-    ]
-    .into_iter()
-    .flatten()
+    RENDER_ORDER
+        .into_iter()
+        .filter_map(move |slot| stored_in(c, slot))
 }
 
 /// `[近期事件]` (spec 2026-10-15-life-events-v2-design.md §8.2; 2026-10-16-
@@ -1509,17 +1524,35 @@ pub(crate) fn events_judge_text(
 /// cycle-design.md §7), then the foreground, each 「临时接到工作（约 3 小时
 /// 后结束）」; a false alarm under way is its label alone; `None` when none.
 pub(crate) fn events_reply_text(c: &eros_engine_store::events::CurrentEvents) -> Option<String> {
-    let items: Vec<String> = under_way(c)
-        .map(|(e, text)| {
-            if e.kind.is_false_alarm() {
-                doing_label(e.kind, text)
-            } else {
-                format!(
-                    "{}（{}）",
-                    doing_label(e.kind, text),
-                    ends_text(e.ends_at - c.at)
-                )
+    events_reply_text_starting(c, None)
+}
+
+/// [`events_reply_text`] with the event being started this moment
+/// (`starting`, not stored yet) in its slot, in the place its slot has in the
+/// order, replacing what `c` holds there. Its length is rolled after the
+/// reply, so it has no end to show: 「和对方一起泡温泉（刚开始）」 (spec
+/// 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
+pub(crate) fn events_reply_text_starting(
+    c: &eros_engine_store::events::CurrentEvents,
+    starting: Option<(eros_engine_core::events::EventKind, Option<&str>)>,
+) -> Option<String> {
+    let items: Vec<String> = RENDER_ORDER
+        .into_iter()
+        .filter_map(|slot| {
+            if let Some((kind, text)) = starting.filter(|(kind, _)| kind.slot() == slot) {
+                return Some(format!("{}（刚开始）", doing_label(kind, text)));
             }
+            stored_in(c, slot).map(|(e, text)| {
+                if e.kind.is_false_alarm() {
+                    doing_label(e.kind, text)
+                } else {
+                    format!(
+                        "{}（{}）",
+                        doing_label(e.kind, text),
+                        ends_text(e.ends_at - c.at)
+                    )
+                }
+            })
         })
         .collect();
     (!items.is_empty()).then(|| items.join("；"))
@@ -6030,6 +6063,94 @@ mod tests {
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(events_judge_text(&nothing, None, None, None, None), None);
         assert_eq!(events_reply_text(&nothing), None);
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event
+    /// this turn starts is under way in its slot and has no end to show.
+    #[test]
+    fn a_starting_event_takes_its_slot_and_has_no_end() {
+        use eros_engine_core::events::EventKind;
+        let (trip, at) = event_at(EventKind::ShortTrip, 30, 90);
+        let c = eros_engine_store::events::CurrentEvents {
+            background: Some(trip),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        let text =
+            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None))).unwrap();
+        assert!(text.starts_with(&events_reply_text(&c).unwrap()), "{text}");
+        assert!(
+            text.ends_with(&format!(
+                "{}（刚开始）",
+                doing_label(EventKind::HotSpringTogether, None)
+            )),
+            "{text}"
+        );
+        // Nothing stored: the starting event stands alone.
+        let nothing = eros_engine_store::events::CurrentEvents::none(at);
+        assert_eq!(
+            events_reply_text_starting(&nothing, Some((EventKind::HotSpringTogether, None)))
+                .as_deref(),
+            Some("和对方一起泡温泉（刚开始）")
+        );
+    }
+
+    #[test]
+    fn a_starting_event_replaces_the_stored_one_of_its_slot() {
+        use eros_engine_core::events::EventKind;
+        let (reading, at) = event_at(EventKind::Reading, 30, 90);
+        let c = eros_engine_store::events::CurrentEvents {
+            foreground: Some(reading),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        let text =
+            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None))).unwrap();
+        assert!(
+            !text.contains(&doing_label(c.foreground.as_ref().unwrap().kind, None)),
+            "{text}"
+        );
+        assert_eq!(text, "和对方一起泡温泉（刚开始）");
+    }
+
+    /// A starting event is read in the position its slot has in the order:
+    /// the background first, her cycle, then the foreground, the user's words
+    /// of a `custom_together` included.
+    #[test]
+    fn a_starting_event_reads_in_its_slots_position() {
+        use eros_engine_core::events::EventKind;
+        let (reading, at) = event_at(EventKind::Reading, 30, 90);
+        let c = eros_engine_store::events::CurrentEvents {
+            foreground: Some(reading),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        assert_eq!(
+            events_reply_text_starting(&c, Some((EventKind::LongTrip, None))).unwrap(),
+            format!(
+                "{}（刚开始）；{}（{}）",
+                event_label(EventKind::LongTrip),
+                event_label(EventKind::Reading),
+                ends_text(chrono::Duration::minutes(90))
+            )
+        );
+        assert_eq!(
+            events_reply_text_starting(&c, Some((EventKind::CustomTogether, Some("去放烟花"))))
+                .unwrap(),
+            "和对方一起：「去放烟花」（刚开始）"
+        );
+    }
+
+    #[test]
+    fn no_starting_event_reads_as_before() {
+        use eros_engine_core::events::EventKind;
+        let (trip, at) = event_at(EventKind::LongTrip, 60, 120);
+        let (reading, _) = event_at(EventKind::Reading, 30, 90);
+        let c = eros_engine_store::events::CurrentEvents {
+            foreground: Some(reading),
+            background: Some(trip),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        assert_eq!(events_reply_text_starting(&c, None), events_reply_text(&c));
+        let nothing = eros_engine_store::events::CurrentEvents::none(at);
+        assert_eq!(events_reply_text_starting(&nothing, None), None);
     }
 
     #[test]

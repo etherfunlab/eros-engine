@@ -4712,6 +4712,9 @@ pub(crate) async fn passion_scene(
 /// 2026-12-01-ask-wear-design.md §10); else [`crate::prompt::water_clothing`],
 /// her card virginity narrowed by [`narrow_virginity`] when that can change
 /// the line. Without `placing` the event is dressed by the engine's line.
+/// The tier-1 swimsuit is the event's: `placing` picks it, so it is the same
+/// on every turn of the event (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §4.5); without `placing` the coin in `wear` stands.
 pub(crate) async fn water_clothing_for(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -4719,6 +4722,9 @@ pub(crate) async fn water_clothing_for(
     placing: Option<Uuid>,
     mut wear: crate::prompt::WaterWear,
 ) -> Option<WaterDress> {
+    if let Some(placing) = placing {
+        wear.coin = placing.as_u128() & 1 == 1;
+    }
     if let (Some(kind), Some(placing)) = (foreground, placing) {
         if let Some(kept) =
             crate::pipeline::wardrobe::inherited(pool, instance_id, kind, placing).await
@@ -12861,6 +12867,61 @@ data: [DONE]\n\n";
         assert_eq!(answer, "accept");
         assert!(replies.contains("红色旗袍"), "{replies}");
         assert!(!replies.contains("Bandeau bikini"), "{replies}");
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the tier-1
+    /// swimsuit is the event's: the user message that placed it picks the
+    /// garment, whatever coin the caller drew.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_tier_one_swimsuit_is_the_events(pool: PgPool) {
+        use eros_engine_core::events::EventKind::SwimmingTogether;
+        let instance = Uuid::new_v4();
+        let wear = crate::prompt::WaterWear {
+            romance_compatible: true,
+            wearer: crate::prompt::Wearer::Female,
+            virgin: false,
+            chemistry: 0.10,
+            coin: false,
+        };
+        for coin in [true, false] {
+            let wear = crate::prompt::WaterWear { coin, ..wear };
+            // An even id: Bralette bikini, on every turn of the event.
+            for _ in 0..4 {
+                let d = water_clothing_for(
+                    &pool,
+                    instance,
+                    Some(SwimmingTogether),
+                    Some(Uuid::from_u128(2)),
+                    wear,
+                )
+                .await
+                .unwrap();
+                assert_eq!(d.clothing, "Bralette bikini");
+            }
+            let d = water_clothing_for(
+                &pool,
+                instance,
+                Some(SwimmingTogether),
+                Some(Uuid::from_u128(3)),
+                wear,
+            )
+            .await
+            .unwrap();
+            assert_eq!(d.clothing, "Tankini top");
+        }
+        // No placing message: the coin as given.
+        for (coin, line) in [(true, "Tankini top"), (false, "Bralette bikini")] {
+            let d = water_clothing_for(
+                &pool,
+                instance,
+                Some(SwimmingTogether),
+                None,
+                crate::prompt::WaterWear { coin, ..wear },
+            )
+            .await
+            .unwrap();
+            assert_eq!(d.clothing, line);
+        }
     }
 
     /// §7: a sauna she accepted draws a compatible pair in a loose towel.
