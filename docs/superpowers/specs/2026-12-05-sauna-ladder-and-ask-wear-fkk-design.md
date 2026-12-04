@@ -13,7 +13,7 @@
 
 ## 1. Intent
 
-Three changes to what she wears.
+Four changes to what she wears.
 
 1. A sauna with the user is dressed by a ladder over the pair's chemistry:
    a bathrobe, a towel, a loose towel, and at the top, for a
@@ -24,6 +24,11 @@ Three changes to what she wears.
 3. `ask_wear` takes the `fkk` key. `ask_wear` with `fkk: true` asks her to put
    the outfit on half undressed: the half-undressed state the fkk design adds
    for together actions, over the outfit the ask names.
+
+4. A pair that is not romance-compatible and has reached chemistry tier 5 is
+   dressed as a compatible pair at tier 3: the one relaxation of the line
+   drawn for incompatible pairs, for the three changes above and for the fkk
+   design's half-undressed events.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -37,6 +42,11 @@ Non-goals
   them and stays as it is.
 - No change to the hot spring's own clothing, to a towel asked for with
   `ask_wear`, or to which existing style is kept into the water.
+- The tier-5 relaxation does not reach the swim ladder, the passion gate
+  (`lingerie`, `sexy_pajamas`, the sex actions) or what she does on her own
+  initiative (her strip and streaking events, her romantic choices and
+  invitations, the `erotic` tone). Each of those is decided separately and
+  reads compatibility as today.
 - No new gate, roll or affinity cost for `fkk` on `ask_wear`.
 - No new storage.
 - `fkk` on `ask_strip`, `strip`, or any action that is neither a together
@@ -47,6 +57,7 @@ Anti-goals
   carried outfit and an outfit kept into the water are the whole garment.
 - A second half-undressed line or a second copy of the rule that says who gets
   it. One line, one function, shared with the fkk events.
+- The tier-5 relaxation written out site by site. One function answers it.
 
 ## 3. Owner's rulings
 
@@ -57,7 +68,12 @@ Anti-goals
 - Why the top rungs: a compatible pair at chemistry tier 5 can be naked with
   each other. A pair that is not compatible and still reached tier 5 has
   chemistry at work, so the line drawn for incompatible pairs gives a little
-  there: the loose towel.
+  there.
+- **The rule for that:** a pair that is not romance-compatible, at chemistry
+  tier 5, takes what a compatible pair at tier 3 takes (§5). It applies to
+  the sauna's ladder, the towel lines and the half-undressed state of `fkk`.
+  The swim ladder and the passion gate are to be confirmed separately and do
+  not change here.
 - `ask_wear` gains 日式浴衣. It is kept into the hot spring and the sauna,
   as the bathrobe is.
 - `ask_wear` accepts `fkk`. With `fkk: true` her outfit is in the
@@ -67,7 +83,8 @@ Anti-goals
   shows it whole, and it is kept into the water whole.
 - From a pair that is not romance-compatible, `fkk` on `ask_wear` is
   **ignored**: the turn is a plain `ask_wear`. This is the fkk design's rule
-  for half undressed (it rests on the pair's closeness), not a new one.
+  for half undressed (it rests on the pair's closeness), not a new one. At
+  chemistry tier 5 the rule above makes it a compatible pair's ask.
 
 ## 4. The sauna's ladder
 
@@ -88,11 +105,8 @@ swim's naked top does: `sauna_together` stays a general kind, so no rule that
 reads a kind's group (the `naturism` taste roll, the tones, the held asks)
 sees a naked sauna differently.
 
-**The loose towel for a pair that is not compatible** replaces one sentence
-of the fkk design (§3 there: "the sauna's towel is loose only for a
-compatible pair"). The relaxation is the sauna's alone: half undressed under
-`fkk`, on a together action or on `ask_wear` (§6.2), still takes a
-romance-compatible pair at every tier.
+**The last row of the right column is not a row of its own:** it is the
+compatible pair's tier 3, by the rule of §5.
 
 The tier is `affinity::tier_index` of the chemistry `WaterWear` already
 carries, so every path that dresses a sauna today (the 1:1 picture and reply,
@@ -103,20 +117,22 @@ tier crossed during the sauna changes it.
 Not changed:
 
 - **The hot spring's fallback.** A hot spring for a gender the swim ladder
-  does not dress keeps the two towel lines, by compatibility alone. No
-  bathrobe in the water.
+  does not dress keeps the two towel lines, loose for a compatible pair at
+  any tier. No bathrobe in the water.
 - **A towel she was asked into** (`ask_wear` `towel`): the same two towel
-  lines, by compatibility alone. An ask for a towel never answers a bathrobe
-  or nothing.
+  lines. An ask for a towel never answers a bathrobe or nothing.
+
+  Both read the pair through §5, so for a pair that is not compatible the
+  towel is loose at tier 5.
 - **What she changed into first** (`kept_in`): a swimsuit, towel or bathrobe
   from an accepted `ask_wear` is still kept into the sauna, over the ladder,
-  its naked rung included; so is the yukata (§5).
+  its naked rung included; so is the yukata (§6).
 - **`fkk` on `sauna_together`:** the sauna has no naturism counterpart, so it
   is 什么都没穿 for any pair, over the ladder.
 - No virginity rule, no gender rule.
 
 So the two towel lines stay a function of compatibility (`towel_line`), and
-the sauna gets its own function over `WaterWear`.
+the sauna gets its own function over the pair and the tier.
 
 **For a live user,** the sauna's picture changes at every tier but 3 and 4:
 
@@ -126,7 +142,44 @@ the sauna gets its own function over `WaterWear`.
 | 2 | loose towel → towel | towel → bathrobe |
 | 5 | loose towel → nothing on | towel → loose towel |
 
-## 5. The yukata
+Outside the sauna, for a pair that is not compatible at tier 5: a towel she
+is asked into, and the hot spring's towel for a gender the swim ladder does
+not dress, are loose where they were not.
+
+## 5. A pair that is not compatible, at chemistry tier 5
+
+One rule: **a pair that is not romance-compatible, whose chemistry is in
+tier 5, is read as a romance-compatible pair at chemistry tier 3.** Below
+tier 5 it is read as it is.
+
+One function in `eros-engine-core` takes the pair's compatibility and
+chemistry and answers the pair to dress: compatible or not, and the tier.
+Its callers, and what they get for such a pair:
+
+| reader | at tier 5, not compatible |
+|---|---|
+| the sauna's ladder (§4) | the loose towel |
+| the towel lines: an asked-for towel, the hot spring's fallback | the loose towel |
+| `fkk` on a together kind with a naturism counterpart (fkk design §6) | half undressed, where `fkk` was ignored |
+| `fkk` on `ask_wear` (§7.2) | half undressed, where `fkk` was ignored |
+
+For the fkk design this amends one ruling: half undressed takes a
+romance-compatible pair, **or a pair at chemistry tier 5**. Its sentence that
+the sauna's towel is loose only for a compatible pair is replaced by §4.
+A history row is worded by the current turn's answer from the same function.
+
+Readers that do **not** call it, and read compatibility as today:
+
+- the swim ladder (`swimsuit`): a plain one-piece or board shorts at every
+  tier; a half-undressed swim at tier 5 goes over that suit;
+- the passion gate: `lingerie`, `sexy_pajamas` and the sex actions are still
+  refused before the judge;
+- her own initiative: her strip and streaking events, her romantic choices,
+  her invitations, the `erotic` tone.
+
+The swim ladder and the passion gate are the owner's to confirm separately.
+
+## 6. The yukata
 
 | `style` | Words | Group |
 |---|---|---|
@@ -152,9 +205,9 @@ by the swim ladder. Everything else about the read (the message that placed
 the event, the same row for every picture, chaining to a following wet
 event) is the ask-wear design's.
 
-## 6. `fkk` on `ask_wear`
+## 7. `fkk` on `ask_wear`
 
-### 6.1 Wire and storage
+### 7.1 Wire and storage
 
 `fkk` is accepted on every together action and on `ask_wear`; on any other
 action it is `422` whatever its value.
@@ -169,13 +222,14 @@ user row's `metadata.action`, only when true. The queue carries the DTO, the
 history routes return the stored JSON, and an older image reads the row as a
 plain `ask_wear`.
 
-### 6.2 Who gets it
+### 7.2 Who gets it
 
 `fkk: true` on `ask_wear` gives the half-undressed state when the pair is
-romance-compatible and the style is not `topless`. Never the naked state:
+romance-compatible, or at chemistry tier 5 (§5), and the style is not
+`topless`. Never the naked state:
 taking it all off is `strip` and `ask_strip`.
 
-- **Not romance-compatible:** ignored. The judge's line, her reply and the
+- **Not romance-compatible, below tier 5:** ignored. The judge's line, her reply and the
   picture are those of the ask without `fkk`.
 - **`topless`:** accepted and ignored, as a naturism-group together action
   ignores `fkk`. `topless` is already a way of wearing what she has on, not an
@@ -186,7 +240,7 @@ taking it all off is `strip` and `ask_strip`.
 The rule sits beside the together actions' in `eros-engine-core`
 (`UserAction::fkk_undress`), so the readers of that answer serve both.
 
-### 6.3 What it changes
+### 7.3 What it changes
 
 - **The judge and the reply.** The action phrase (the judge's `[用户动作]`,
   her reply's action context, the composer's user line, the history marker)
@@ -210,7 +264,7 @@ refusal's affinity drop, the `emotional` tone, `inputs.wear`, the 422 rules of
 the `erotic` tone, as one without is not. The dreaming scan renders the plain
 action.
 
-### 6.4 That turn only
+### 7.4 That turn only
 
 The turn's reply and its picture are the whole of it. Everything that reads
 her outfit afterwards reads the base:
@@ -233,7 +287,7 @@ own `fkk` does.
 On a turn without an image executor the ask is a text reply: the phrase
 carries the state and nothing follows from it.
 
-## 7. Approaches
+## 8. Approaches
 
 **`fkk` on `ask_wear`**
 
@@ -261,15 +315,26 @@ carries the state and nothing follows from it.
   follow: a towel asked for could answer a bathrobe, and a hot spring could
   be pictured in one. Rejected.
 
-## 8. Calls made by the builder of this design
+**The tier-5 relaxation**
+
+- **A. One mapping: tier 5, not compatible, reads as tier 3, compatible
+  (chosen; the owner's).** One function, no table of exceptions; each reader
+  either calls it or does not.
+- **B. A row per reader** (the sauna's own tier-5 row, a tier check beside
+  each `fkk` read, a third towel case). The same answers written four times,
+  free to drift apart. Rejected.
+
+## 9. Calls made by the builder of this design
 
 Open to reversal.
 
 - The bathrobe line: 身上只穿着一件浴袍.
 - The hot spring's fallback and an asked-for towel stay on the two towel
-  lines.
-- The naked rung is all of tier 5, and the relaxation for a pair that is not
-  compatible stops at the sauna's towel.
+  lines, and read the pair through the tier-5 rule.
+- The naked rung is all of tier 5.
+- Her own initiative (strip and streaking events, romantic choices,
+  invitations, the `erotic` tone) is left out of the tier-5 rule with the
+  swim ladder and the passion gate.
 - The wire name `yukata`; general group.
 - `topless` ignores `fkk`.
 - `fkk` does not move an `ask_wear` to another group and is not an `erotic`
@@ -277,7 +342,7 @@ Open to reversal.
 - With no base outfit the picture's line goes over 「衣服」; the reply's
   outfit line is not invented where the turn has none.
 
-## 9. Left to the builder
+## 10. Left to the builder
 
 - How the picture rows keep the base readable for `topless` and the
   into-the-water read while `inputs.clothing` stays the slot as sent: the
@@ -289,10 +354,13 @@ Open to reversal.
   `yukata` kept into the hot spring and the sauna and not into the other
   three wet kinds;
   the ladder's table for both pairs and all five tiers; the hot
-  spring's fallback and an asked-for towel unchanged at tier 1; `fkk` on
+  spring's fallback and an asked-for towel unchanged at tier 1; the tier-5
+  function's table, and each of its four readers for a pair that is not
+  compatible at tiers 4 and 5; the swim ladder and the passion gate unchanged
+  for that pair at tier 5; `fkk` on
   `ask_wear` parses, stores and reads back; 422 on a non-together,
-  non-`ask_wear` action; half undressed over each source of §6.3; ignored for
-  an incompatible pair and for `topless`; the scene state, the next picture
+  non-`ask_wear` action; half undressed over each source of §7.3; ignored for
+  an incompatible pair below tier 5 and for `topless`; the scene state, the next picture
   and an outfit kept into the water hold the base. Existing sauna tests keep
   their expectation by seeding chemistry at tier 3 or 4, where the ladder
   gives both pairs what they wear today.
@@ -305,20 +373,24 @@ Open to reversal.
   compatible pair at chemistry tier 5), for a client that labels such
   pictures by the action.
 
-## 10. Sequencing
+## 11. Sequencing
 
 This follows the fkk build (`feat/fkk-together-actions`) and branches from
 `dev` once that has merged. Before any code, this design is read again
 against what that build shipped, in particular:
 
 - the name and signature of the half-undressed modifier and where the
-  resolver applies it (`TurnFacts`), so §6.3 names the real seam;
+  resolver applies it (`TurnFacts`), so §7.3 names the real seam;
 - how a half-undressed picture's row and the scene state hold the base, so
-  §6.4 and the first two items of §9 point at an existing mechanism;
+  §7.4 and the first two items of §10 point at an existing mechanism;
 - the final wording of the suffix and of the line, quoted here from the fkk
   design;
 - whether the fkk build already touched the sauna's line or `towel_line`.
 
-## 11. Open
+## 12. Open
 
-Nothing.
+Not part of this build; the owner confirms each separately:
+
+- whether the tier-5 rule reaches the swim ladder, and what a pair that is
+  not compatible then wears;
+- whether it reaches the passion gate.
