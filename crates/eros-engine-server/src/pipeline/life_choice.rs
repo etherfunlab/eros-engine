@@ -1927,6 +1927,7 @@ mod tests {
                     user_gender: None,
                     action,
                     outfit: None,
+                    fkk: false,
                 },
                 None,
             )

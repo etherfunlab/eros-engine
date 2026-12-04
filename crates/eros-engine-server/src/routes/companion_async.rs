@@ -736,6 +736,7 @@ mod tests {
                 duration: None,
                 place: None,
                 content: None,
+                fkk: None,
             }),
             ..Default::default()
         };
@@ -752,6 +753,29 @@ mod tests {
             legacy.action.is_none(),
             "rows queued before this field still parse"
         );
+    }
+
+    #[test]
+    fn a_queued_turn_keeps_fkk() {
+        let params: super::QueuedTurnParams =
+            serde_json::from_value(json!({"action": {"type": "swim_together", "fkk": true}}))
+                .unwrap();
+        let action = params.action.unwrap();
+        assert!(action.fkk());
+        assert_eq!(
+            action.to_core().unwrap(),
+            eros_engine_core::types::UserAction::SwimTogether
+        );
+        // The snapshot written at enqueue carries it back out.
+        let stored = serde_json::to_value(super::QueuedTurnParams {
+            action: Some(action),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(stored["action"]["fkk"], json!(true));
+        let plain: super::QueuedTurnParams =
+            serde_json::from_value(json!({"action": {"type": "swim_together"}})).unwrap();
+        assert!(!plain.action.unwrap().fkk());
     }
 
     #[test]

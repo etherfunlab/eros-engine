@@ -418,13 +418,14 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// An action the user does to the persona this turn, besides talking. The
 /// persona accepts or does not; a refusal costs the relationship one tier on
 /// each line the action touches (`give`, `gift`, the thrill actions
-/// `adventure_together`, `commit_crime_together`, `play_with_fire_together`
-/// and `fight_together`, and `jog_together`, `hike_together`,
-/// `fish_together`, `cycle_together` and `ride_horse_together` → bond;
-/// `streak_together`, `hike_naked_together`, `ride_horse_naked_together` and
-/// a `sex_together` with a `name` → bond and chemistry; every other physical
-/// or custom action →
-/// chemistry); a refused `tip`, `bluff`, `threaten`, `trick`, `propose`, `break_up`,
+/// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
+/// `fight_together`, `toilet_together`, `smoke_weed_together`,
+/// `scuba_dive_together`, `surf_together` and `ski_together`, and
+/// `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
+/// `ride_horse_together` → bond; `streak_together`, `hike_naked_together`,
+/// `ski_naked_together`, `ride_horse_naked_together` and a `sex_together`
+/// with a `name` → bond and chemistry; every other physical or custom action
+/// → chemistry); a refused `tip`, `bluff`, `threaten`, `trick`, `propose`, `break_up`,
 /// `challenge` or `bet` costs nothing.
 /// An accepted `gift` joins the persona's items or wardrobe. A `date` asks her
 /// out; accepted, it runs in a session of its own for its `duration`, and
@@ -572,9 +573,18 @@ pub struct UserActionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 120)]
     pub content: Option<String>,
+    /// Together actions only (`422` on any other action): `true` makes the
+    /// event an fkk (天体) event. A naturism-group action ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fkk: Option<bool>,
 }
 
 impl UserActionDto {
+    /// Whether the user set `fkk` on this action.
+    pub(crate) fn fkk(&self) -> bool {
+        self.fkk == Some(true)
+    }
+
     /// Validate and convert to the engine's action. `Err` carries the reason
     /// for the 422.
     pub(crate) fn to_core(&self) -> Result<eros_engine_core::types::UserAction, String> {
@@ -657,7 +667,7 @@ impl UserActionDto {
                     .into(),
             );
         }
-        Ok(match self.kind {
+        let action = match self.kind {
             UserActionKind::Give => {
                 let item: GivenItem = self.item.ok_or("action.item is required for give")?.into();
                 let quantity = self.quantity.unwrap_or(1);
@@ -840,7 +850,11 @@ impl UserActionDto {
                 content: free_text(self.content.as_deref(), "content", MAX_DATE_CONTENT_CHARS)?
                     .ok_or("action.content is required for date")?,
             },
-        })
+        };
+        if self.fkk.is_some() && action.together_kind().is_none() {
+            return Err("action.fkk is only for together actions".into());
+        }
+        Ok(action)
     }
 }
 
@@ -1366,11 +1380,13 @@ pub(crate) fn build_user_row_metadata(
     }
     // The validated action, in the engine's own shape (spec 2026-10-05 §3.3);
     // the decided `response` is written into it once the PDE finalises.
-    if let Some(a) = req.action.as_ref().and_then(|a| a.to_core().ok()) {
-        meta_map.insert(
-            "action".into(),
-            serde_json::to_value(&a).expect("UserAction serializes"),
-        );
+    if let Some(dto) = req.action.as_ref() {
+        if let Ok(a) = dto.to_core() {
+            meta_map.insert(
+                "action".into(),
+                eros_engine_core::types::stored_action(&a, dto.fkk()),
+            );
+        }
     }
     // What the caller named for her to wear (spec 2026-10-12 §6.2).
     if let Ok(Some(o)) = validated_outfit(req.outfit.as_deref()) {
@@ -1629,6 +1645,7 @@ pub async fn send_message_stream(
                     user_gender,
                     action: req.action.as_ref().and_then(|a| a.to_core().ok()),
                     outfit: validated_outfit(req.outfit.as_deref()).ok().flatten(),
+                    fkk: req.action.as_ref().is_some_and(UserActionDto::fkk),
                 };
                 let turn = ClaimedTurn {
                     queue_id,
@@ -5438,6 +5455,7 @@ mod validate_payload_tests {
             duration: None,
             place: None,
             content: None,
+            fkk: None,
         }
     }
 
@@ -5458,6 +5476,7 @@ mod validate_payload_tests {
             duration: None,
             place: None,
             content: None,
+            fkk: None,
         }
     }
 
@@ -5978,6 +5997,7 @@ mod validate_payload_tests {
             duration: None,
             place: None,
             content: None,
+            fkk: None,
         }
     }
 
@@ -6015,6 +6035,7 @@ mod validate_payload_tests {
             duration: None,
             place: None,
             content: None,
+            fkk: None,
         }
     }
 
@@ -6570,5 +6591,77 @@ mod validate_payload_tests {
             Some(serde_json::from_value(serde_json::json!({"type": "kiss"})).expect("parses"));
         kiss.outfit = Some("红色旗袍".into());
         assert!(validate_payload(&kiss).is_ok(), "any other action keeps it");
+    }
+
+    fn dto(action: serde_json::Value) -> UserActionDto {
+        serde_json::from_value(action).unwrap()
+    }
+
+    #[test]
+    fn fkk_is_for_together_actions_only() {
+        for bad in [
+            serde_json::json!({"type": "kiss", "fkk": true}),
+            serde_json::json!({"type": "kiss", "fkk": false}),
+            serde_json::json!({"type": "ask_wear", "fkk": true}),
+        ] {
+            let err = dto(bad.clone()).to_core().unwrap_err();
+            assert!(err.contains("action.fkk"), "{bad}: {err}");
+        }
+        for ok in [
+            serde_json::json!({"type": "jog_together", "fkk": true}),
+            serde_json::json!({"type": "yoga_naked_together", "fkk": false}),
+            serde_json::json!({"type": "custom_together", "text": "放风筝", "fkk": true}),
+            serde_json::json!({"type": "sex_together", "remain_clothing": true, "fkk": true}),
+        ] {
+            assert!(dto(ok.clone()).to_core().is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn fkk_reads_true_only_when_set_true() {
+        assert!(dto(serde_json::json!({"type": "jog_together", "fkk": true})).fkk());
+        assert!(!dto(serde_json::json!({"type": "jog_together", "fkk": false})).fkk());
+        assert!(!dto(serde_json::json!({"type": "jog_together"})).fkk());
+    }
+
+    #[test]
+    fn the_history_view_returns_fkk() {
+        let view = UserActionView::from_metadata_action(
+            &serde_json::json!({"type": "jog_together", "fkk": true, "response": "accept"}),
+        )
+        .unwrap();
+        assert_eq!(view.action.fkk, Some(true));
+        let plain =
+            UserActionView::from_metadata_action(&serde_json::json!({"type": "jog_together"}))
+                .unwrap();
+        assert_eq!(plain.action.fkk, None);
+    }
+
+    #[test]
+    fn the_user_row_stores_fkk_beside_the_action() {
+        let action_of = |action: serde_json::Value| {
+            let mut r = base();
+            r.action = Some(dto(action));
+            build_user_row_metadata(&r, None).unwrap()["action"].clone()
+        };
+        assert_eq!(
+            action_of(serde_json::json!({"type": "jog_together", "fkk": true})),
+            serde_json::json!({"type": "jog_together", "fkk": true})
+        );
+        for plain in [
+            serde_json::json!({"type": "jog_together"}),
+            serde_json::json!({"type": "jog_together", "fkk": false}),
+        ] {
+            assert_eq!(
+                action_of(plain),
+                serde_json::json!({"type": "jog_together"})
+            );
+        }
+        assert_eq!(
+            action_of(
+                serde_json::json!({"type": "sex_together", "remain_clothing": true, "fkk": true})
+            ),
+            serde_json::json!({"type": "sex_together", "remain_clothing": true, "fkk": true})
+        );
     }
 }

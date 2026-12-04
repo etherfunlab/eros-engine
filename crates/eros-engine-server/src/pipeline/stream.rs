@@ -5460,6 +5460,8 @@ pub struct PersistedUserMessage {
     pub action: Option<eros_engine_core::types::UserAction>,
     /// The outfit the caller named for this turn (spec 2026-10-12 §6).
     pub outfit: Option<String>,
+    /// Whether the user set `fkk` on this turn's together action.
+    pub fkk: bool,
 }
 
 impl PersistedUserMessage {
@@ -5477,7 +5479,7 @@ impl PersistedUserMessage {
             quote: self.quote.clone(),
             action: self.action.clone(),
             outfit: self.outfit.clone(),
-            fkk: false,
+            fkk: self.fkk,
         }
     }
 }
@@ -9661,6 +9663,7 @@ mod tests {
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10046,6 +10049,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10147,6 +10151,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10287,6 +10292,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10435,6 +10441,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10549,6 +10556,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10654,6 +10662,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10769,6 +10778,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -10968,6 +10978,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -11118,6 +11129,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -11219,6 +11231,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: Some("红色旗袍".into()),
+                fkk: false,
             },
             None,
         )
@@ -11334,6 +11347,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -11433,6 +11447,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: Some(eros_engine_core::types::UserAction::Kiss),
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -12072,6 +12087,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -12201,6 +12217,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -12313,6 +12330,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: Some(action),
                 outfit: outfit.map(String::from),
+                fkk: false,
             },
             None,
         )
@@ -12785,6 +12803,7 @@ data: [DONE]\n\n";
             user_gender: None,
             action: Some(action),
             outfit: None,
+            fkk: false,
         };
         tweak(&mut msg);
         let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
@@ -14419,6 +14438,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -14614,6 +14634,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -14761,6 +14782,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -14935,6 +14957,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -15123,6 +15146,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -15299,6 +15323,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -16180,6 +16205,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -16311,6 +16337,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -16838,6 +16865,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -16985,6 +17013,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17155,6 +17184,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17275,6 +17305,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17394,6 +17425,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17509,6 +17541,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17623,6 +17656,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17755,6 +17789,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -17960,6 +17995,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18089,6 +18125,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18215,6 +18252,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18402,6 +18440,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18606,6 +18645,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18759,6 +18799,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -18899,6 +18940,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19061,6 +19103,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19218,6 +19261,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19329,6 +19373,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19465,6 +19510,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19598,6 +19644,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19757,6 +19804,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -19955,6 +20003,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20105,6 +20154,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20264,6 +20314,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20446,6 +20497,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20680,6 +20732,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20833,6 +20886,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -20969,6 +21023,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21147,6 +21202,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21268,6 +21324,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21408,6 +21465,7 @@ data: [DONE]\n\n";
                 // Ghost), so the live-burst path is guaranteed to run.
                 action: Some(eros_engine_core::types::UserAction::Tip { amount_usd: 1.0 }),
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21562,6 +21620,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: Some(eros_engine_core::types::UserAction::Tip { amount_usd: 1.0 }),
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21803,6 +21862,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -21922,6 +21982,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -22068,6 +22129,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -22166,6 +22228,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -23277,6 +23340,7 @@ data: [DONE]\n\n";
             user_gender: None,
             action: None,
             outfit: None,
+            fkk: false,
         }
     }
 
@@ -23287,6 +23351,18 @@ data: [DONE]\n\n";
         match m.to_event() {
             Event::UserMessage { outfit, .. } => assert_eq!(outfit.as_deref(), Some("红色旗袍")),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn to_event_carries_fkk() {
+        let mut m = fixture_persisted_user_message();
+        for fkk in [true, false] {
+            m.fkk = fkk;
+            match m.to_event() {
+                Event::UserMessage { fkk: got, .. } => assert_eq!(got, fkk),
+                other => panic!("{other:?}"),
+            }
         }
     }
 
@@ -24489,6 +24565,7 @@ data: [DONE]\n\n";
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -26723,6 +26800,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -26965,6 +27043,7 @@ data: [DONE]\n\n"
             user_gender: None,
             action: Some(eros_engine_core::types::UserAction::Kiss),
             outfit: None,
+            fkk: false,
         };
         match msg.to_event() {
             Event::UserMessage {
@@ -27179,6 +27258,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: Some(action),
                 outfit,
+                fkk: false,
             },
             None,
         )
@@ -27995,6 +28075,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -29920,6 +30001,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -30551,6 +30633,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: Some(action),
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -31449,6 +31532,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             None,
         )
@@ -32135,6 +32219,7 @@ data: [DONE]\n\n"
                 user_gender: None,
                 action: Some(action),
                 outfit: None,
+                fkk: false,
             },
             card,
         )
@@ -34118,6 +34203,7 @@ data: [DONE]\n\n"
             user_gender: None,
             action: None,
             outfit: None,
+            fkk: false,
         };
         tweak(&mut msg);
         let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
@@ -35598,6 +35684,7 @@ data: [DONE]\n\n"
             user_gender: None,
             action,
             outfit: None,
+            fkk: false,
         };
         tweak(&mut msg);
         (state, msg, mock, umid, instance_id)
