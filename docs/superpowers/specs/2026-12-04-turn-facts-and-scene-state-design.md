@@ -1,7 +1,7 @@
 # The turn's facts and the scene state — Design
 
 - **Date:** 2026-12-04
-- **Status:** Draft
+- **Status:** Approved
 - **Type:** Engine change, in two parts. Part 1 changes how a 1:1 turn hands
   its facts to the reply and the picture: no migration, no new LLM call.
   Prompt: the reply's outfit line and `正在经历` line read more; the
