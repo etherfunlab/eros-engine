@@ -325,6 +325,10 @@ pub async fn run_with(
         };
         let reply = secretary_reply(&produced, plan.image_caption.as_deref());
         let now = crate::prompt::NowContext::for_user(&user_locale, chrono::Utc::now());
+        // The user's message as the reply reads it: the sent picture's
+        // preamble in front (spec 2026-12-04-turn-facts-and-scene-state-
+        // design.md §4.4).
+        let user = crate::pipeline::turn::with_image(s.user_image.as_ref(), &user_msg);
         scene::note(
             &state,
             &c,
@@ -332,7 +336,7 @@ pub async fn run_with(
             session_id,
             user_message_id,
             s.scene.as_deref(),
-            &user_msg,
+            &user,
             &reply,
             &now,
         )
@@ -6503,6 +6507,7 @@ mod tests {
     fn on_the_mountain() -> Option<SecretaryTurn> {
         Some(SecretaryTurn {
             scene: Some("和对方在爬山".into()),
+            user_image: None,
         })
     }
 

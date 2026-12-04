@@ -17,6 +17,7 @@ use eros_engine_llm::model_config::{ResolvedWardrobe, WARDROBE_TASK};
 use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 
 use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
+use super::turn::TurnFacts;
 use crate::prompt::{
     item_list, meta_str, persona_local_time, swimsuit, towel_line, NowContext, WaterWear,
 };
@@ -40,25 +41,6 @@ pub(crate) const BY_STEWARD: &str = "steward";
 
 /// The body the payload writes for a section that has nothing.
 const NONE: &str = "（无）";
-
-/// The turn a picture is drawn in: its `[now]` context, and the user message
-/// it answers (`None` for a turn that answers none, such as an event
-/// message). The last-picture read is bounded above by that message's
-/// `sent_at`, else by `now.now`. `asked` is the accepted `ask_wear` the
-/// picture answers (spec 2026-12-01-ask-wear-design.md §8); `inherited` the
-/// `wear` of the outfit an inherited picture keeps (§10). Either one is the
-/// row's `inputs.wear`. `scene` is where the scene director placed the turn,
-/// the composer's and the steward's `[此刻所在]` and the row's `inputs.place`
-/// (spec 2026-12-03-scene-director-and-secretary-design.md §5); `None` for a
-/// picture of any other kind of turn.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PictureTurn {
-    pub now: NowContext,
-    pub driving_message: Option<Uuid>,
-    pub asked: Option<AskedWear>,
-    pub inherited: Option<String>,
-    pub scene: Option<String>,
-}
 
 /// How an accepted `ask_wear` dresses its picture (spec
 /// 2026-12-01-ask-wear-design.md §8).
@@ -193,9 +175,10 @@ pub(crate) async fn inherited(
 /// empty body. `[此刻状态]`, `[此刻所在]`, `[最近场景]` and `[对方最新消息]` are
 /// the composer's own sections, verbatim; `[此刻状态]` and `[此刻所在]` are
 /// absent when the composer's are (spec 2026-12-03-scene-director-and-
-/// secretary-design.md §5). `[对方想让她换上]`, after `[上次穿着]`, is `asked`,
-/// and absent without an accepted `ask_wear` (spec 2026-12-01-ask-wear-
-/// design.md §8). Pure.
+/// secretary-design.md §5); so is `[刚才所在]`, right after `[此刻所在]` (spec
+/// 2026-12-04-turn-facts-and-scene-state-design.md §4.3).
+/// `[对方想让她换上]`, after `[上次穿着]`, is `asked`, and absent without an
+/// accepted `ask_wear` (spec 2026-12-01-ask-wear-design.md §8). Pure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn steward_payload(
     persona: &CompanionPersona,
@@ -203,6 +186,7 @@ pub(crate) fn steward_payload(
     asked: Option<&str>,
     current_state: Option<&str>,
     place: Option<&str>,
+    last_place: Option<&str>,
     now: &NowContext,
     recent_scene: &str,
     latest_user_msg: &str,
@@ -216,9 +200,12 @@ pub(crate) fn steward_payload(
     let place = present(place)
         .map(|s| format!("[此刻所在]\n{s}\n\n"))
         .unwrap_or_default();
+    let last_place = present(last_place)
+        .map(|s| format!("[刚才所在]\n{s}\n\n"))
+        .unwrap_or_default();
     format!(
         "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n[衣柜]\n{items}\n\n\
-         [上次穿着]\n{last_worn}\n\n{asked}{state}{place}[此刻时间]\n{now}\n\n\
+         [上次穿着]\n{last_worn}\n\n{asked}{state}{place}{last_place}[此刻时间]\n{now}\n\n\
          [最近场景]\n{scene}\n\n[对方最新消息]\n{latest}",
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
         brief = brief(persona).unwrap_or(NONE),
@@ -283,42 +270,46 @@ fn worn_line(w: &LastWorn) -> Option<String> {
 /// is empty once sanitized. Each answered attempt is recorded in
 /// `llm_generations`. Never fails: a chain without an answer is
 /// `clothing: None` with the audit status `exhausted`.
-#[allow(clippy::too_many_arguments)]
+///
+/// The payload reads the turn's facts (spec 2026-12-04-turn-facts-and-scene-
+/// state-design.md §4.3): the moment and the driving message bound the
+/// last-picture read (by that message's `sent_at`, else by `facts.now.now`);
+/// the ask, the place, the carried place and what she is doing are its
+/// sections; `[对方最新消息]` is `facts.user_line()`.
 pub(crate) async fn dress(
     state: &AppState,
     c: &ResolvedWardrobe,
     persona: &CompanionPersona,
     session_id: Uuid,
-    turn: &PictureTurn,
-    current_state: Option<&str>,
+    facts: &TurnFacts,
     recent_scene: &str,
-    latest_user_msg: &str,
 ) -> Dressed {
     use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
     let worn = last_worn(
         &state.pool,
         persona.instance.id,
-        turn.driving_message,
-        Some(turn.now.now),
+        facts.driving_message,
+        Some(facts.now.now),
     )
     .await;
-    let asked = turn.asked.as_ref().map(|a| a.asked.as_str());
+    let asked = facts.asked.as_ref().map(|a| a.asked.as_str());
     let payload = steward_payload(
         persona,
         worn.as_ref(),
         asked,
-        current_state,
-        turn.scene.as_deref(),
-        &turn.now,
+        facts.doing.as_deref(),
+        facts.scene.as_deref(),
+        facts.last_scene.as_deref(),
+        &facts.now,
         recent_scene,
-        latest_user_msg,
+        &facts.user_line(),
     );
     let audit = |status, generation_id: Option<&str>| {
         steward_audit(
             persona,
             worn.as_ref(),
             asked,
-            &turn.now,
+            &facts.now,
             status,
             generation_id,
         )
@@ -489,6 +480,7 @@ mod tests {
             None,
             Some("短途旅游；在坐火车"),
             None,
+            None,
             &taipei_evening(),
             "SCENE",
             "LATEST",
@@ -525,6 +517,7 @@ mod tests {
                 None,
                 state,
                 place,
+                None,
                 &taipei_evening(),
                 "SCENE",
                 "LATEST",
@@ -549,10 +542,41 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.3:
+    /// `[刚才所在]` sits where `[此刻所在]` would, before `[此刻时间]`.
+    #[test]
+    fn the_steward_reads_the_carried_place() {
+        let p = steward_payload(
+            &test_persona_with_meta(&[]),
+            None,
+            None,
+            Some("慢跑"),
+            None,
+            Some("在地铁上"),
+            &taipei_evening(),
+            "s",
+            "m",
+        );
+        assert!(
+            p.contains("[此刻状态]\n慢跑\n\n[刚才所在]\n在地铁上\n\n[此刻时间]"),
+            "{p}"
+        );
+    }
+
     #[test]
     fn payload_writes_none_for_empty_sections_and_drops_the_state() {
         let p = test_persona_with_meta(&[]);
-        let s = steward_payload(&p, None, None, None, None, &NowContext::default(), "  ", "");
+        let s = steward_payload(
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            "  ",
+            "",
+        );
         for label in [
             "人物外观",
             "穿搭设定",
@@ -569,7 +593,17 @@ mod tests {
     #[test]
     fn payload_reads_a_wrong_shaped_brief_as_absent() {
         let p = test_persona_with_art(serde_json::json!({ "clothing": ["a", "b"] }));
-        let s = steward_payload(&p, None, None, None, None, &NowContext::default(), "S", "L");
+        let s = steward_payload(
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            "S",
+            "L",
+        );
         assert!(s.contains("[穿搭设定]\n（无）"));
     }
 
@@ -588,7 +622,17 @@ mod tests {
                 gifted: false,
             },
         ];
-        let s = steward_payload(&p, None, None, None, None, &NowContext::default(), "S", "L");
+        let s = steward_payload(
+            &p,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            "S",
+            "L",
+        );
         assert!(s.contains("[衣柜]\n「红色旗袍」（对方送的）\n\n"), "{s}");
     }
 
@@ -620,7 +664,7 @@ mod tests {
                 "now": "2026-11-28（周六）21:05，傍晚",
             })
         );
-        let s = steward_payload(&p, Some(&worn), None, None, None, &now, "S", "L");
+        let s = steward_payload(&p, Some(&worn), None, None, None, None, &now, "S", "L");
         for (label, key) in [
             ("穿搭设定", "brief"),
             ("衣柜", "items"),
@@ -652,6 +696,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &NowContext::default(),
             "S",
             "L",
@@ -671,6 +716,7 @@ mod tests {
             &p,
             None,
             Some("女仆装"),
+            None,
             None,
             None,
             &NowContext::default(),
@@ -697,6 +743,7 @@ mod tests {
             Some(&worn),
             None,
             Some("短途旅游；在坐火车"),
+            None,
             None,
             &taipei_evening(),
             "SCENE",

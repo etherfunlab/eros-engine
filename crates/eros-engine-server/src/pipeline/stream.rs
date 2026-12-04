@@ -4009,6 +4009,7 @@ pub(crate) fn compose_user_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -4021,7 +4022,9 @@ pub(crate) fn compose_user_payload(
 /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
 /// §7.2); byte-identical without. `[此刻所在]` sits between `[此刻状态]` and
 /// `[对方]` when `place` names where she is (spec 2026-12-03-scene-director-and-
-/// secretary-design.md §5).
+/// secretary-design.md §5), and `[刚才所在]` right after it when `last_place`
+/// names the place carried from before (spec 2026-12-04-turn-facts-and-scene-
+/// state-design.md §4.3).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_user_payload_with(
     appearance: &str,
@@ -4033,6 +4036,7 @@ pub(crate) fn compose_user_payload_with(
     body_state: &str,
     current_state: Option<&str>,
     place: Option<&str>,
+    last_place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4046,6 +4050,11 @@ pub(crate) fn compose_user_payload_with(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("[此刻所在]\n{s}\n\n"))
+        .unwrap_or_default();
+    let last_place = last_place
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("[刚才所在]\n{s}\n\n"))
         .unwrap_or_default();
     let partner = partner_gender
         .map(str::trim)
@@ -4078,7 +4087,7 @@ pub(crate) fn compose_user_payload_with(
         })
         .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
+        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{last_place}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
     )
 }
 
@@ -4110,13 +4119,16 @@ pub(crate) fn compose_inputs_json(
         None,
         None,
         None,
+        None,
     )
 }
 
 /// [`compose_inputs_json`] with the state she was shown in (`current_state`,
-/// the empty string when none), the place (`place`, likewise), the partner's
-/// gender it was shown (`partner_gender`, the empty string when none) and the
-/// second person the composer was shown.
+/// the empty string when none), the place (`place`, likewise), the place
+/// carried from before (`last_place`, likewise; spec 2026-12-04-turn-facts-
+/// and-scene-state-design.md §4.3), the partner's gender it was shown
+/// (`partner_gender`, the empty string when none) and the second person the
+/// composer was shown.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_inputs_json_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4128,6 +4140,7 @@ pub(crate) fn compose_inputs_json_with(
     body_state: Option<&str>,
     current_state: Option<&str>,
     place: Option<&str>,
+    last_place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4140,6 +4153,7 @@ pub(crate) fn compose_inputs_json_with(
         "body_state": body_state.map(str::trim).unwrap_or(""),
         "current_state": current_state.map(str::trim).unwrap_or(""),
         "place": place.map(str::trim).unwrap_or(""),
+        "last_place": last_place.map(str::trim).unwrap_or(""),
         "partner_gender": partner_gender.map(str::trim).unwrap_or(""),
         "intimacy": intimacy.map(str::trim).unwrap_or(""),
         "recent_scene": recent_scene.trim(),
@@ -4280,11 +4294,13 @@ pub(crate) fn render_compose_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
-/// [`render_compose_payload`] with what she is doing, where she is, the
-/// user's gender and the second person of a group picture.
+/// [`render_compose_payload`] with what she is doing, where she is, where she
+/// was a short while ago, the user's gender and the second person of a group
+/// picture.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_compose_payload_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -4296,6 +4312,7 @@ pub(crate) fn render_compose_payload_with(
     body_state: Option<&str>,
     current_state: Option<&str>,
     place: Option<&str>,
+    last_place: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4333,6 +4350,7 @@ pub(crate) fn render_compose_payload_with(
         body_state,
         current_state,
         place,
+        last_place,
         partner_gender,
         companion,
         intimacy,
@@ -4712,6 +4730,9 @@ pub(crate) async fn passion_scene(
 /// 2026-12-01-ask-wear-design.md §10); else [`crate::prompt::water_clothing`],
 /// her card virginity narrowed by [`narrow_virginity`] when that can change
 /// the line. Without `placing` the event is dressed by the engine's line.
+/// The tier-1 swimsuit is the event's: `placing` picks it, so it is the same
+/// on every turn of the event (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §4.5); without `placing` the coin in `wear` stands.
 pub(crate) async fn water_clothing_for(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -4719,6 +4740,9 @@ pub(crate) async fn water_clothing_for(
     placing: Option<Uuid>,
     mut wear: crate::prompt::WaterWear,
 ) -> Option<WaterDress> {
+    if let Some(placing) = placing {
+        wear.coin = placing.as_u128() & 1 == 1;
+    }
     if let (Some(kind), Some(placing)) = (foreground, placing) {
         if let Some(kept) =
             crate::pipeline::wardrobe::inherited(pool, instance_id, kind, placing).await
@@ -4812,10 +4836,9 @@ pub(crate) async fn state_for_picture(
 /// throughout: a model error, timeout, or empty reply degrades to an empty
 /// subject — there is nothing left to fall back to — and never blocks the
 /// image turn. `compose_image_prompt` turns that empty subject into a plain
-/// persona-appearance portrait prompt (#212). `partner_gender` is the user's
-/// gender, the composer's `[对方]` section; `clothing_override`, when given,
-/// is its `[此刻穿着]` in place of `plan.clothing`; `turn` is the picture's
-/// turn, as the wardrobe steward reads it.
+/// persona-appearance portrait prompt (#212). `facts` are the turn's facts the
+/// composer and the wardrobe steward read (spec 2026-12-04-turn-facts-and-
+/// scene-state-design.md §4.3).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_delegated_image_prompt(
     state: &AppState,
@@ -4823,15 +4846,9 @@ pub(crate) async fn build_delegated_image_prompt(
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
     pde_transcript: &str,
-    latest_user_msg: &str,
     user_id: Uuid,
     session_id: Uuid,
-    body_state: Option<&str>,
-    current_state: Option<&str>,
-    partner_gender: Option<&str>,
-    clothing_override: Option<&str>,
-    intimacy: Option<&str>,
-    turn: &crate::pipeline::wardrobe::PictureTurn,
+    facts: &crate::pipeline::turn::TurnFacts,
 ) -> DelegatedImagePrompt {
     build_delegated_image_prompt_for(
         state,
@@ -4839,17 +4856,11 @@ pub(crate) async fn build_delegated_image_prompt(
         plan,
         req_image,
         pde_transcript,
-        latest_user_msg,
         user_id,
         session_id,
-        body_state,
-        current_state,
-        partner_gender,
         None,
         compose_source(plan.action_type),
-        clothing_override,
-        intimacy,
-        turn,
+        facts,
     )
     .await
 }
@@ -4864,15 +4875,10 @@ pub(crate) async fn build_delegated_image_prompt_with(
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
     pde_transcript: &str,
-    latest_user_msg: &str,
     user_id: Uuid,
     session_id: Uuid,
-    body_state: Option<&str>,
-    current_state: Option<&str>,
     companion: Option<&ImageCompanionContext>,
-    clothing_override: Option<&str>,
-    intimacy: Option<&str>,
-    turn: &crate::pipeline::wardrobe::PictureTurn,
+    facts: &crate::pipeline::turn::TurnFacts,
 ) -> DelegatedImagePrompt {
     build_delegated_image_prompt_for(
         state,
@@ -4880,17 +4886,11 @@ pub(crate) async fn build_delegated_image_prompt_with(
         plan,
         req_image,
         pde_transcript,
-        latest_user_msg,
         user_id,
         session_id,
-        body_state,
-        current_state,
-        None,
         companion,
         compose_source(plan.action_type),
-        clothing_override,
-        intimacy,
-        turn,
+        facts,
     )
     .await
 }
@@ -4913,21 +4913,24 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 
 /// [`build_delegated_image_prompt_with`] with the audit `source` named by the
 /// caller: `event` for a life event's picture (spec 2026-10-26-event-message-
-/// image-design.md §6). `current_state` is what she is doing, the composer's
-/// `[此刻状态]` section; `partner_gender` is the user's gender, its `[对方]`
-/// section.
+/// image-design.md §6).
 ///
-/// Her `[此刻穿着]`, and the audit's `clothing`, is the first of these that
-/// is set (spec 2026-11-28-wardrobe-steward-design.md §5.1):
-/// `clothing_override`, the engine's own; `plan.clothing`, which stays as it
-/// is; with `[tasks.pde_wardrobe]` on, the wardrobe steward's answer for
-/// `turn`; the fallback of `turn.asked`, the engine's (spec 2026-12-01-ask-
-/// wear-design.md §8). The steward is asked only when the first two are
-/// `None`; a set value that is blank wins and reads `（无）`. The audit
-/// `inputs` record which one dressed her as `clothing_source`, absent when
-/// the slot is `（无）`, the steward's call as `wardrobe` (§9), and the `wear`
-/// of `turn.asked`, else `turn.inherited`, as `wear`; its failed attempts
-/// lead the composer's in the row and in the returned `failures`.
+/// The composer reads from `facts` (spec 2026-12-04-turn-facts-and-scene-
+/// state-design.md §4.3): `[对方最新消息]` is `facts.user_line()`;
+/// `[此刻状态]`, `[此刻所在]`, `[刚才所在]`, the body state, the partner's
+/// gender (`[对方]`) and the passion section are its facts.
+///
+/// Her `[此刻穿着]`, and the audit's `clothing`, is `facts.worn` with the
+/// wardrobe steward's answer (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §4.5): the engine's own clothing; `plan.clothing`, which stays as
+/// it is; with `[tasks.pde_wardrobe]` on, the steward's answer; an accepted
+/// `ask_wear`'s words, the engine's (spec 2026-12-01-ask-wear-design.md §8).
+/// The steward is asked only when `facts.needs_steward`; a set value that is
+/// blank wins and reads `（无）`. The audit `inputs` record which one dressed
+/// her as `clothing_source`, absent when the slot is `（无）`, the steward's
+/// call as `wardrobe` (spec 2026-11-28-wardrobe-steward-design.md §9), and
+/// the `wear` of `facts.asked`, else `facts.inherited`, as `wear`; its failed
+/// attempts lead the composer's in the row and in the returned `failures`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_delegated_image_prompt_for(
     state: &AppState,
@@ -4935,55 +4938,30 @@ pub(crate) async fn build_delegated_image_prompt_for(
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
     pde_transcript: &str,
-    latest_user_msg: &str,
     user_id: Uuid,
     session_id: Uuid,
-    body_state: Option<&str>,
-    current_state: Option<&str>,
-    partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     source: &'static str,
-    clothing_override: Option<&str>,
-    intimacy: Option<&str>,
-    turn: &crate::pipeline::wardrobe::PictureTurn,
+    facts: &crate::pipeline::turn::TurnFacts,
 ) -> DelegatedImagePrompt {
-    use crate::pipeline::wardrobe;
-    let steward = (clothing_override.is_none() && plan.clothing.is_none())
+    let steward = facts
+        .needs_steward(plan)
         .then(|| state.model_config.resolve_wardrobe())
         .flatten();
     let dressed = match steward {
         Some(c) => Some(
-            wardrobe::dress(
-                state,
-                &c,
-                persona,
-                session_id,
-                turn,
-                current_state,
-                pde_transcript,
-                latest_user_msg,
-            )
-            .await,
+            crate::pipeline::wardrobe::dress(state, &c, persona, session_id, facts, pde_transcript)
+                .await,
         ),
         None => None,
     };
-    let (clothing, dressed_by) = [
-        (clothing_override, wardrobe::BY_ENGINE),
-        (plan.clothing.as_deref(), wardrobe::BY_PLAN),
-        (
-            dressed.as_ref().and_then(|d| d.clothing.as_deref()),
-            wardrobe::BY_STEWARD,
-        ),
-        (
-            turn.asked.as_ref().and_then(|a| a.fallback.as_deref()),
-            wardrobe::BY_ENGINE,
-        ),
-    ]
-    .into_iter()
-    .find_map(|(clothing, by)| clothing.map(|c| (c, by)))
-    .unzip();
-    // A blank winner is the slot's `（无）`, which names no source (§9).
+    let (clothing, dressed_by) = facts
+        .worn(plan, dressed.as_ref().and_then(|d| d.clothing.as_deref()))
+        .unzip();
+    // A blank winner is the slot's `（无）`, which names no source (spec
+    // 2026-11-28-wardrobe-steward-design.md §9).
     let clothing_source = dressed_by.filter(|_| clothing.is_some_and(|c| !c.trim().is_empty()));
+    let latest_user_msg = facts.user_line();
     let inputs = resolve_image_turn_inputs(plan, req_image);
     let style_str = serde_json::to_value(inputs.style)
         .ok()
@@ -5002,15 +4980,16 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     persona,
                     clothing,
                     pde_transcript,
-                    latest_user_msg,
+                    &latest_user_msg,
                     inputs.aspect_ratio.as_deref(),
                     &style_str,
-                    body_state,
-                    current_state,
-                    turn.scene.as_deref(),
-                    partner_gender,
+                    facts.body_state.as_deref(),
+                    facts.doing.as_deref(),
+                    facts.scene.as_deref(),
+                    facts.last_scene.as_deref(),
+                    facts.partner_gender,
                     companion,
-                    intimacy,
+                    facts.intimacy.as_deref(),
                 ),
                 "chat_image_prompt_compose",
             )
@@ -5093,24 +5072,25 @@ pub(crate) async fn build_delegated_image_prompt_for(
         persona,
         clothing,
         pde_transcript,
-        latest_user_msg,
+        &latest_user_msg,
         &style_str,
         inputs.aspect_ratio.as_deref(),
-        body_state,
-        current_state,
-        turn.scene.as_deref(),
-        partner_gender,
+        facts.body_state.as_deref(),
+        facts.doing.as_deref(),
+        facts.scene.as_deref(),
+        facts.last_scene.as_deref(),
+        facts.partner_gender,
         companion,
-        intimacy,
+        facts.intimacy.as_deref(),
     );
     if let Some(by) = clothing_source {
         compose_inputs["clothing_source"] = by.into();
     }
-    if let Some(wear) = turn
+    if let Some(wear) = facts
         .asked
         .as_ref()
         .map(|a| a.wear)
-        .or(turn.inherited.as_deref())
+        .or(facts.inherited.as_deref())
     {
         compose_inputs["wear"] = wear.into();
     }
@@ -5748,8 +5728,10 @@ pub(crate) fn run_stream_with(
             scare.as_ref(),
             date_back.as_ref(),
         );
-        let mut event_lines = crate::prompt::EventLines {
-            under_way: crate::prompt::events_reply_text(&current),
+        // The reply's `刚才` and `约会`; its `正在经历`, `此刻所在` and `刚才所在`
+        // are settled in the reply arm, on the turn's facts (spec 2026-12-04-
+        // turn-facts-and-scene-state-design.md §4.1, §4.2).
+        let event_lines = crate::prompt::EventLines {
             just_now: crate::prompt::just_now_text(
                 offline.as_ref(),
                 separation.as_ref(),
@@ -6831,8 +6813,9 @@ pub(crate) fn run_stream_with(
                 // answer by the verdict, its row spawned, its failed attempts
                 // after the judge's (spec 2026-12-03-scene-director-and-
                 // secretary-design.md §4.4, §4.5, §5). Without a scene from
-                // an enabled director the reply carries the secretary's note
-                // under the carried rule (§8).
+                // an enabled director the reply and the picture carry the
+                // secretary's note under the carried rule (§8; spec
+                // 2026-12-04-turn-facts-and-scene-state-design.md §4.3).
                 let turn_scene: Option<String> = match director_call.join().await {
                     Some(Ok(d)) => {
                         let (scene, failures) = crate::pipeline::scene::settle(
@@ -6852,16 +6835,17 @@ pub(crate) fn run_stream_with(
                     }
                     None => None,
                 };
-                event_lines.scene = turn_scene.clone();
-                if scene_director.is_some() && turn_scene.is_none() {
-                    event_lines.last_scene = crate::pipeline::scene::carried_note(
+                let last_scene = if scene_director.is_some() && turn_scene.is_none() {
+                    crate::pipeline::scene::carried_note(
                         &state,
                         user_msg.instance_id,
                         Some(user_msg.user_message_id),
                         chrono::Utc::now(),
                     )
-                    .await;
-                }
+                    .await
+                } else {
+                    None
+                };
                 // ── Image-reply wiring (delegate-only) ────────────────────────
                 // `resolved_image_gen` / `req_image` were resolved in the decision
                 // block above and are REUSED here. The chat stream never draws:
@@ -6872,14 +6856,16 @@ pub(crate) fn run_stream_with(
                 // comes from `input.persona` (the local `persona` binding was moved
                 // into `input` above).
                 //
-                // What she is doing at this turn, for the composer's `[此刻状态]`:
-                // an accepted together action's event counts as live, though it
-                // is stored only with her answer, and never on a date (spec
-                // 2026-11-20-together-actions-state-in-picture-and-genome-
-                // routes-design.md §5). A `custom_together` carries the
-                // user's words from the action in hand, on a date as well
-                // (spec 2026-11-26-more-together-actions-bath-outfit-
-                // chemistry-drop-and-custom-together-design.md §8.3).
+                // What she is doing at this turn, for the composer's `[此刻状态]`
+                // and the reply's `正在经历`: an accepted together action's
+                // event counts as live, though it is stored only with her
+                // answer, and never on a date (spec 2026-11-20-together-
+                // actions-state-in-picture-and-genome-routes-design.md §5;
+                // spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
+                // A `custom_together` carries the user's words from the
+                // action in hand, on a date as well (spec 2026-11-26-more-
+                // together-actions-bath-outfit-chemistry-drop-and-custom-
+                // together-design.md §8.3).
                 let placed = accepted_together(user_msg.action.as_ref(), plan.action_response);
                 // A dance that names its style carries the style's words the
                 // same way (spec 2026-11-28-dance-styles-design.md §6).
@@ -6888,27 +6874,21 @@ pub(crate) fn run_stream_with(
                     .as_ref()
                     .and_then(eros_engine_core::types::UserAction::together_text);
                 let doing = placed.map(|kind| (kind, doing_words.as_deref()));
-                let draws = matches!(
-                    plan.action_type,
-                    ActionType::ReplyImage | ActionType::ReplyTextImage
-                );
-                // A passion act on a 1:1 picture: its section, her clothing
-                // and, on a later turn, the stored act's name for the label
-                // (spec 2026-11-27-passion-group-design.md §7.2). Read only
-                // for a turn that draws.
-                let passion = if draws {
-                    passion_scene(
-                        &state.pool,
-                        &current,
-                        placed,
-                        user_msg.action.as_ref(),
-                        user_msg.user_gender,
-                        &input.persona,
-                    )
-                    .await
-                } else {
-                    None
-                };
+                // A passion act on a 1:1 turn: the picture's section, her
+                // clothing and, on a later turn, the stored act's name for the
+                // label (spec 2026-11-27-passion-group-design.md §7.2). Read
+                // on every reply turn; the stored act is read only while the
+                // foreground is `having_sex_together` (spec 2026-12-04-turn-
+                // facts-and-scene-state-design.md §4.2).
+                let passion = passion_scene(
+                    &state.pool,
+                    &current,
+                    placed,
+                    user_msg.action.as_ref(),
+                    user_msg.user_gender,
+                    &input.persona,
+                )
+                .await;
                 let stored_act = passion
                     .as_ref()
                     .filter(|_| placed.is_none())
@@ -6924,19 +6904,20 @@ pub(crate) fn run_stream_with(
                 // The user's gender, when what she is doing is something she
                 // shares with them (spec 2026-11-24 §7.2).
                 let partner_gender = partner_gender_of(&current, placed, user_msg.user_gender);
-                // An accepted `ask_wear` dresses this picture over the event
-                // under way, sex included (spec 2026-12-01-ask-wear-design.md
-                // §8): `topless` reads the last picture, a swimsuit the swim
-                // ladder with her sex history.
+                // An accepted `ask_wear` dresses this turn over the event under
+                // way, sex included (spec 2026-12-01-ask-wear-design.md §8):
+                // `topless` reads the last picture, a swimsuit the swim ladder
+                // with her sex history. Evaluated on accept, with or without a
+                // picture (spec 2026-12-04-turn-facts-and-scene-state-
+                // design.md §4.2).
                 let asked = match user_msg
                     .action
                     .as_ref()
                     .and_then(eros_engine_core::types::UserAction::wear)
                 {
                     Some((style, name))
-                        if draws
-                            && plan.action_response
-                                == Some(eros_engine_core::types::ActionResponse::Accept) =>
+                        if plan.action_response
+                            == Some(eros_engine_core::types::ActionResponse::Accept) =>
                     {
                         use eros_engine_core::types::WearStyle;
                         let last = if style == Some(WearStyle::Topless) {
@@ -6967,19 +6948,21 @@ pub(crate) fn run_stream_with(
                     }
                     _ => None,
                 };
-                // What she wears in the water or naked, by the turn's scopes
-                // and chemistry: the composer's slot only, the plan keeps its
-                // clothing (spec 2026-11-26-more-together-actions-bath-outfit-
-                // chemistry-drop-and-custom-together-design.md §5; spec
-                // 2026-11-27-swim-outfit-ladder-and-fish-together-design.md
-                // §4, §5). Read only for a turn that draws, as a group turn
-                // does: a text reply has no slot to fill. An accepted
-                // `ask_wear` comes first: the engine's line, else with the
-                // steward off the style's words (spec 2026-12-01-ask-wear-
-                // design.md §8). In the water she keeps what she changed into
-                // before the user message that placed the event: this turn's
-                // when it places it, else the one the stored row points at
-                // (§10); `inherited` is that outfit's `wear`.
+                // The engine's clothing (spec 2026-12-04-turn-facts-and-scene-
+                // state-design.md §4.5, step 1): it dresses the picture and the
+                // reply's outfit line, the plan keeps its clothing, and it is
+                // evaluated on every reply turn. An accepted `ask_wear` comes
+                // first: the engine's line, else with the steward off the
+                // style's words (spec 2026-12-01-ask-wear-design.md §8); then
+                // her clothing in a passion act; then what she wears in the
+                // water or naked, by the turn's scopes and chemistry (spec
+                // 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-
+                // and-custom-together-design.md §5; spec 2026-11-27-swim-
+                // outfit-ladder-and-fish-together-design.md §4, §5). In the
+                // water she keeps what she changed into before the user
+                // message that placed the event: this turn's when it places
+                // it, else the one the stored row points at (spec 2026-12-01-
+                // ask-wear-design.md §10); `inherited` is that outfit's `wear`.
                 let (clothing_override, inherited): (Option<String>, Option<String>) =
                     if let Some(a) = &asked {
                         let clothing = a.engine.clone().or_else(|| {
@@ -6990,7 +6973,7 @@ pub(crate) fn run_stream_with(
                         (clothing, None)
                     } else if let Some((i, _)) = &passion {
                         (Some(i.her_clothing.clone()), None)
-                    } else if draws {
+                    } else {
                         let placing = if placed.is_some() {
                             Some(user_msg.user_message_id)
                         } else {
@@ -7011,8 +6994,6 @@ pub(crate) fn run_stream_with(
                         )
                         .await
                         .map_or((None, None), |d| (Some(d.clothing), d.wear))
-                    } else {
-                        (None, None)
                     };
                 let mut image_only_done = false;
                 let mut image_only_produced: Vec<crate::pipeline::post_process::ProducedMessage> =
@@ -7022,20 +7003,42 @@ pub(crate) fn run_stream_with(
                 // image paths carry its failed hops out to the `final` frame.
                 let mut compose_failures: Vec<eros_engine_llm::failure::AttemptFailure> =
                     Vec::new();
-                // The picture's `[now]` as the wardrobe steward reads it, with
-                // the user message the turn answers (spec
-                // 2026-11-28-wardrobe-steward-design.md §5.2, §5.3), the
-                // accepted `ask_wear` it answers and the `wear` of the outfit
-                // it keeps into the water.
-                let picture_of_turn = crate::pipeline::wardrobe::PictureTurn {
+                // The turn's facts, built once, the picture entrance's and
+                // the reply builders' alike (spec 2026-12-04-turn-facts-and-
+                // scene-state-design.md §4.1): the picture's `[now]` with the
+                // user message the turn answers (spec 2026-11-28-wardrobe-
+                // steward-design.md §5.2, §5.3), the scene or the place
+                // carried from before, what she is doing, the reply's events
+                // lines with the event this turn starts under way (§4.2),
+                // body state and needs, the engine's clothing, the accepted
+                // `ask_wear`, the `wear` of the outfit she keeps into the
+                // water, and the user's line. A `reply_image` turn reads the
+                // user's text as sent and leaves the sent picture unset, the
+                // describe not having run (§4.4); the text path sets both
+                // below.
+                let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
                         chrono::Utc::now(),
                     ),
                     driving_message: Some(user_msg.user_message_id),
-                    asked,
-                    inherited,
                     scene: turn_scene.clone(),
+                    last_scene,
+                    doing: picture_state,
+                    under_way: crate::prompt::events_reply_text_starting(&current, doing),
+                    just_now: event_lines.just_now,
+                    date: event_lines.date,
+                    body_state: body_state.clone(),
+                    needs: needs_text.clone(),
+                    partner_gender,
+                    intimacy: intimacy_section.map(str::to_string),
+                    engine_clothing: clothing_override,
+                    inherited,
+                    asked,
+                    user_text: user_msg.content.clone(),
+                    action: user_msg.action.clone(),
+                    action_response: plan.action_response,
+                    ..Default::default()
                 };
 
                 if matches!(plan.action_type, ActionType::ReplyImage) {
@@ -7051,15 +7054,9 @@ pub(crate) fn run_stream_with(
                         &plan,
                         req_image,
                         &pde_transcript.transcript,
-                        &crate::prompt::composer_user_text(user_msg.action.as_ref(), plan.action_response, &user_msg.content),
                         user_msg.user_id,
                         user_msg.session_id,
-                        body_state.as_deref(),
-                        picture_state.as_deref(),
-                        partner_gender,
-                        clothing_override.as_deref(),
-                        intimacy_section,
-                        &picture_of_turn,
+                        &facts,
                     )
                     .await;
                     let subject = img.subject;
@@ -7180,6 +7177,7 @@ pub(crate) fn run_stream_with(
                     let secretary_bg =
                         (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                             scene: turn_scene.clone(),
+                            user_image: facts.user_image.clone(),
                         });
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -7247,8 +7245,16 @@ pub(crate) fn run_stream_with(
                         ),
                     };
                     let (vision_attempts, vision_gateways) = split_failures(&run.failures);
+                    // The composer, the steward and the secretary read the
+                    // sent picture as the reply does: described, or the
+                    // placeholder (spec 2026-12-04-turn-facts-and-scene-
+                    // state-design.md §4.4). The reply re-reads the
+                    // persisted row, so the picture follows the persisted
+                    // outcome: described only when the write succeeded.
+                    use crate::pipeline::turn::UserImage;
+                    let mut user_image = UserImage::Undescribed;
                     if let Some(out) = run.outcome.as_ref() {
-                        if let Err(e) = chat_repo
+                        match chat_repo
                             .set_user_image_vision(
                                 user_msg.user_message_id,
                                 &out.vision,
@@ -7257,9 +7263,13 @@ pub(crate) fn run_stream_with(
                             )
                             .await
                         {
-                            tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+                            Ok(()) => user_image = UserImage::Described(out.vision.clone()),
+                            Err(e) => {
+                                tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+                            }
                         }
                     }
+                    facts.user_image = Some(user_image);
                     let repo = eros_engine_store::image_events::ChatVisionEventRepo {
                         pool: &state.pool,
                     };
@@ -7311,13 +7321,6 @@ pub(crate) fn run_stream_with(
                 // build_reply_request then feeds the EFFECTIVE text to the model
                 // and recall. Fail-open: any non-rewrite outcome is a no-op.
                 //
-                // The text the model will actually see this turn. The input
-                // filter persists its rewrite and `build_reply_request` re-reads
-                // it from the DB; the composer runs concurrently and must not
-                // pay a second read, so track it locally. Keeping the composer
-                // on the SAME text as the chat model is what stops the picture
-                // drifting from the reply.
-                let mut effective_user_msg = user_msg.content.clone();
                 // Hoisted above the `if let` below so the `final` frame (built
                 // after drive_chat_burst, further down) can still see it — the
                 // input filter is one of spec §6.1's non-fatal chains.
@@ -7385,13 +7388,16 @@ pub(crate) fn run_stream_with(
                                 .await
                             {
                                 // The chat model reads the effective text back
-                                // from the DB row (build_reply_request), so the
-                                // composer may track the rewrite only once it is
+                                // from the DB row (build_reply_request), and
+                                // the composer and the steward read
+                                // `facts.user_text` (spec 2026-12-04-turn-
+                                // facts-and-scene-state-design.md §4.1), so the
+                                // facts take the rewrite only once it is
                                 // persisted — on a failed write the chat model
                                 // will see the ORIGINAL text, and handing the
                                 // composer the unpersisted rewrite would let the
                                 // picture drift from the reply.
-                                Ok(()) => effective_user_msg = rw.rewritten_text.clone(),
+                                Ok(()) => facts.user_text = rw.rewritten_text,
                                 Err(e) => {
                                     tracing::warn!(
                                         "stream: input-filter rewrite persist failed: {e}"
@@ -7418,18 +7424,9 @@ pub(crate) fn run_stream_with(
                         let plan_c = plan.clone();
                         let req_image_c = req_image.cloned();
                         let scene_c = pde_transcript.transcript.clone();
-                        let latest_c = crate::prompt::composer_user_text(
-                            user_msg.action.as_ref(),
-                            plan.action_response,
-                            &effective_user_msg,
-                        );
                         let user_id_c = user_msg.user_id;
                         let session_id_c = user_msg.session_id;
-                        let body_state_c = body_state.clone();
-                        let picture_state_c = picture_state.clone();
-                        let clothing_override_c = clothing_override.clone();
-                        let intimacy_c = intimacy_section.map(str::to_string);
-                        let turn_c = picture_of_turn.clone();
+                        let facts_c = facts.clone();
                         AbortOnDrop(Some(tokio::spawn(async move {
                             build_delegated_image_prompt(
                                 &state_c,
@@ -7437,15 +7434,9 @@ pub(crate) fn run_stream_with(
                                 &plan_c,
                                 req_image_c.as_ref(),
                                 &scene_c,
-                                &latest_c,
                                 user_id_c,
                                 session_id_c,
-                                body_state_c.as_deref(),
-                                picture_state_c.as_deref(),
-                                partner_gender,
-                                clothing_override_c.as_deref(),
-                                intimacy_c.as_deref(),
-                                &turn_c,
+                                &facts_c,
                             )
                             .await
                         })))
@@ -7461,8 +7452,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                         tone.unwrap_or_default(),
                     ).await
                 } else if focused {
@@ -7470,8 +7460,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                         tone.unwrap_or_default(),
                     ).await
                 } else {
@@ -7479,8 +7468,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx, true,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                     ).await
                 };
                 let (req, injected_tags) = match req_res {
@@ -7643,15 +7631,9 @@ pub(crate) fn run_stream_with(
                                     &plan,
                                     req_image,
                                     &pde_transcript.transcript,
-                                    &crate::prompt::composer_user_text(user_msg.action.as_ref(), plan.action_response, &effective_user_msg),
                                     user_msg.user_id,
                                     user_msg.session_id,
-                                    body_state.as_deref(),
-                                    picture_state.as_deref(),
-                                    partner_gender,
-                                    clothing_override.as_deref(),
-                                    intimacy_section,
-                                    &picture_of_turn,
+                                    &facts,
                                 )
                                 .await
                             }
@@ -7662,15 +7644,9 @@ pub(crate) fn run_stream_with(
                                     &plan,
                                     req_image,
                                     &pde_transcript.transcript,
-                                    &crate::prompt::composer_user_text(user_msg.action.as_ref(), plan.action_response, &effective_user_msg),
                                     user_msg.user_id,
                                     user_msg.session_id,
-                                    body_state.as_deref(),
-                                    picture_state.as_deref(),
-                                    partner_gender,
-                                    clothing_override.as_deref(),
-                                    intimacy_section,
-                                    &picture_of_turn,
+                                    &facts,
                                 )
                                 .await
                             }
@@ -7804,6 +7780,7 @@ pub(crate) fn run_stream_with(
                 let locale_bg = user_msg.user_locale;
                 let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                     scene: turn_scene.clone(),
+                    user_image: facts.user_image.clone(),
                 });
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
@@ -11663,15 +11640,14 @@ data: [DONE]\n\n";
             &img_plan(None),
             None,
             "在公园",
-            "拍张照",
             user_id,
             session_id,
-            None,
-            Some("和对方一起慢跑"),
-            Some("男性"),
-            None,
-            None,
-            &crate::pipeline::wardrobe::PictureTurn::default(),
+            &crate::pipeline::turn::TurnFacts {
+                user_text: "拍张照".into(),
+                doing: Some("和对方一起慢跑".into()),
+                partner_gender: Some("男性"),
+                ..Default::default()
+            },
         )
         .await;
         assert_eq!(img.subject, "SUBJECT");
@@ -12832,8 +12808,8 @@ data: [DONE]\n\n";
 
     /// Spec 2026-11-27-together-action-groups-design.md §7: a hot spring she
     /// accepted draws a compatible female persona in her tier's swimsuit,
-    /// over a named outfit. Only the composer's slot: the reply still wears
-    /// the outfit.
+    /// over a named outfit. The reply's outfit line is the swimsuit too (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_hot_spring_draws_the_tiers_swimsuit(pool: PgPool) {
         let (frames, payload, replies, clothing, answer) = water_picture_turn_with(
@@ -12859,8 +12835,169 @@ data: [DONE]\n\n";
         );
         assert_eq!(clothing, "Bandeau bikini");
         assert_eq!(answer, "accept");
-        assert!(replies.contains("红色旗袍"), "{replies}");
-        assert!(!replies.contains("Bandeau bikini"), "{replies}");
+        assert!(replies.contains("此刻的穿着：Bandeau bikini"), "{replies}");
+        assert!(!replies.contains("红色旗袍"), "{replies}");
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the
+    /// reply's `正在经历` counts the together action she accepts this turn,
+    /// as just begun.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_together_action_is_under_way_in_the_reply(pool: PgPool) {
+        let (frames, mock, _) = run_together_turn_tweaked(
+            &pool,
+            eros_engine_core::types::UserAction::HotSpringTogether,
+            Some("accept"),
+            "reply_text",
+            false,
+            &[],
+            true,
+            None,
+            None,
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains(&format!(
+                "- 正在经历：{}（刚开始）",
+                crate::prompt::doing_label(
+                    eros_engine_core::events::EventKind::HotSpringTogether,
+                    None
+                )
+            )),
+            "{reply}"
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the reply
+    /// and the picture of one `reply_text_image` turn wear what the engine
+    /// dresses her in.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_reply_and_the_picture_wear_the_same_towel(pool: PgPool) {
+        let (frames, mock, _) = run_together_turn_tweaked(
+            &pool,
+            eros_engine_core::types::UserAction::HotSpringTogether,
+            Some("accept"),
+            "reply_text",
+            false,
+            &[],
+            true,
+            None,
+            None,
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains("[此刻穿着]\n身上只裹着一条浴巾"),
+            "{composer}"
+        );
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains("- 此刻的穿着：身上只裹着一条浴巾"),
+            "{reply}"
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: a text
+    /// turn during an event the engine dresses her for, in the water, naked
+    /// or in a passion act, names what she wears.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_text_turn_in_the_water_names_what_she_wears(pool: PgPool) {
+        use eros_engine_core::events::EventKind::{
+            HavingSexTogether, HotSpringTogether, NakedHorseRidingTogether, SwimmingTogether,
+        };
+        for (kind, art, line) in [
+            (HotSpringTogether, None, "身上只裹着一条浴巾"),
+            (
+                SwimmingTogether,
+                Some(serde_json::json!({"gender": "female"})),
+                "plain one-piece swimsuit",
+            ),
+            (NakedHorseRidingTogether, None, "什么都没穿"),
+            (HavingSexTogether, None, "什么都没穿"),
+        ] {
+            let (frames, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                None,
+                art,
+                &[],
+                &[(kind.as_str(), 10)],
+                |m| m.image = None,
+            )
+            .await;
+            assert_eq!(
+                meta_action_type(&frames),
+                FrameActionType::Reply,
+                "{kind:?}"
+            );
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{line}")),
+                "{kind:?}: {reply}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the tier-1
+    /// swimsuit is the event's: the user message that placed it picks the
+    /// garment, whatever coin the caller drew.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_tier_one_swimsuit_is_the_events(pool: PgPool) {
+        use eros_engine_core::events::EventKind::SwimmingTogether;
+        let instance = Uuid::new_v4();
+        let wear = crate::prompt::WaterWear {
+            romance_compatible: true,
+            wearer: crate::prompt::Wearer::Female,
+            virgin: false,
+            chemistry: 0.10,
+            coin: false,
+        };
+        for coin in [true, false] {
+            let wear = crate::prompt::WaterWear { coin, ..wear };
+            // An even id: Bralette bikini, on every turn of the event.
+            for _ in 0..4 {
+                let d = water_clothing_for(
+                    &pool,
+                    instance,
+                    Some(SwimmingTogether),
+                    Some(Uuid::from_u128(2)),
+                    wear,
+                )
+                .await
+                .unwrap();
+                assert_eq!(d.clothing, "Bralette bikini");
+            }
+            let d = water_clothing_for(
+                &pool,
+                instance,
+                Some(SwimmingTogether),
+                Some(Uuid::from_u128(3)),
+                wear,
+            )
+            .await
+            .unwrap();
+            assert_eq!(d.clothing, "Tankini top");
+        }
+        // No placing message: the coin as given.
+        for (coin, line) in [(true, "Tankini top"), (false, "Bralette bikini")] {
+            let d = water_clothing_for(
+                &pool,
+                instance,
+                Some(SwimmingTogether),
+                None,
+                crate::prompt::WaterWear { coin, ..wear },
+            )
+            .await
+            .unwrap();
+            assert_eq!(d.clothing, line);
+        }
     }
 
     /// §7: a sauna she accepted draws a compatible pair in a loose towel.
@@ -25756,6 +25893,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25774,6 +25912,7 @@ data: [DONE]\n\n"
             "realistic",
             "3:4",
             "（无）",
+            None,
             None,
             None,
             None,
@@ -25802,6 +25941,7 @@ data: [DONE]\n\n"
                 "（无）",
                 state,
                 place,
+                None,
                 partner,
                 None,
                 None,
@@ -25876,6 +26016,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -25895,6 +26036,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 Some("  "),
+                None,
                 None,
                 None,
                 None,
@@ -25919,6 +26061,7 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             with.contains("[身体状态]\n（无）\n\n[此刻状态]\n洗澡中\n\n[最近场景]"),
@@ -25939,6 +26082,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 state,
+                None,
                 None,
                 partner,
                 None,
@@ -26040,6 +26184,7 @@ data: [DONE]\n\n"
             None,
             Some("和对方一起慢跑"),
             None,
+            None,
             Some("女性"),
             None,
             None,
@@ -26047,7 +26192,7 @@ data: [DONE]\n\n"
         assert_eq!(with["partner_gender"], "女性");
         assert_eq!(with["current_state"], "和对方一起慢跑");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None, None,
         );
         assert_eq!(without["partner_gender"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -26067,6 +26212,7 @@ data: [DONE]\n\n"
             None,
             Some("和对方一起慢跑"),
             None,
+            None,
             Some("男性"),
             None,
             None,
@@ -26077,6 +26223,51 @@ data: [DONE]\n\n"
             ),
             "{out}"
         );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.3: the place
+    /// carried from before is a section of its own, after where `[此刻所在]`
+    /// would sit, and the audit records it as `last_place`.
+    #[test]
+    fn the_carried_place_has_its_own_section() {
+        let persona = test_persona_with_appearance("freckled");
+        let out = render_compose_payload_with(
+            &persona,
+            None,
+            "在天台",
+            "拍张照",
+            None,
+            "anime",
+            None,
+            Some("慢跑"),
+            None,
+            Some("在地铁上"),
+            None,
+            None,
+            None,
+        );
+        assert!(
+            out.contains("[此刻状态]\n慢跑\n\n[刚才所在]\n在地铁上\n\n"),
+            "{out}"
+        );
+        assert!(!out.contains("[此刻所在]"), "{out}");
+        let inputs = compose_inputs_json_with(
+            &persona,
+            None,
+            "s",
+            "m",
+            "anime",
+            None,
+            None,
+            None,
+            None,
+            Some("在地铁上"),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(inputs["last_place"], "在地铁上");
+        assert_eq!(inputs["place"], "");
     }
 
     #[test]
@@ -26096,6 +26287,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             None,
             Some(&ctx),
@@ -26290,6 +26482,7 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             out.contains(
@@ -26315,6 +26508,7 @@ data: [DONE]\n\n"
                 None,
                 Some("短途旅游"),
                 place,
+                None,
                 None,
                 None,
                 None,
@@ -26344,10 +26538,11 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert_eq!(with["place"], "在火车上");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None, None,
         );
         assert_eq!(without["place"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -26370,10 +26565,11 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert_eq!(with["current_state"], "洗澡中");
         let without = compose_inputs_json_with(
-            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None,
+            &persona, None, "s", "m", "anime", None, None, None, None, None, None, None, None,
         );
         assert_eq!(without["current_state"], "");
         let wrapper = compose_inputs_json(&persona, None, "s", "m", "anime", None, None);
@@ -34578,6 +34774,108 @@ data: [DONE]\n\n"
         }
     }
 
+    /// An accepted `ask_wear` dresses the reply on accept, with a picture or
+    /// without one; with the steward off, in the style's words, over the
+    /// outfit of an earlier picture (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.2, §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_dresses_the_reply(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Maid;
+        for image in [None, Some(Default::default())] {
+            let drawn = usize::from(image.is_some());
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(ask_accepted()),
+                None,
+                Some(("毛衣", Some("steward"))),
+                move |m| {
+                    asking(Some(Maid), None)(m);
+                    m.image = image;
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            assert_eq!(image_requests(&frames), drawn);
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains("- 此刻的穿着：女仆装") && !reply.contains("毛衣"),
+                "{reply}"
+            );
+        }
+    }
+
+    /// With the steward on, an accepted `ask_wear` dresses the reply by its
+    /// style: a named style in the style's words while the picture wears the
+    /// steward's answer; a towel in the engine's line, the picture's too
+    /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn steward_on_an_accepted_ask_wear_dresses_the_reply_by_style(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::{Maid, Towel};
+        for (style, line, slot) in [
+            (Maid, "女仆装", "黑白女仆装"),
+            (Towel, "身上只裹着一条浴巾", "身上只裹着一条浴巾"),
+        ] {
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("steward", answers("gen_w", "黑白女仆装")),
+                    ("primary", primary_replies()),
+                ],
+                Some(ask_accepted()),
+                Some(serde_json::json!({"gender": "female"})),
+                Some(("毛衣", Some("steward"))),
+                asking(Some(style), None),
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "{style:?}");
+            assert_eq!(image_requests(&frames), 1, "{style:?}");
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{line}"))
+                    && !reply.contains("黑白")
+                    && !reply.contains("毛衣"),
+                "{style:?}: {reply}"
+            );
+            assert_eq!(composer_slot(&mock).await, slot, "{style:?}");
+        }
+    }
+
+    /// An accepted `ask_wear` whose outfit the reply cannot name (`favorite`,
+    /// the steward on) writes no outfit line, and the outfit of an earlier
+    /// picture is not carried (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ask_without_words_carries_no_old_outfit(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Favorite;
+        for image in [None, Some(Default::default())] {
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("steward", answers("gen_w", "米色开衫")),
+                    ("primary", primary_replies()),
+                ],
+                Some(ask_accepted()),
+                None,
+                Some(("毛衣", Some("steward"))),
+                move |m| {
+                    asking(Some(Favorite), None)(m);
+                    m.image = image;
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                !reply.contains("毛衣") && !reply.contains("此刻的穿着"),
+                "{reply}"
+            );
+        }
+    }
+
     /// With the steward off, `favorite` names no garment: the judge's
     /// `clothing` dresses her, else nothing does.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -35611,6 +35909,194 @@ data: [DONE]\n\n"
             sent[0].contains("[本轮场景]\n在公司加班\n\n"),
             "{}",
             sent[0]
+        );
+    }
+
+    /// The `inputs` of the picture row of the turn of the user message
+    /// `message`: the newest of its session.
+    async fn image_inputs(pool: &PgPool, message: Uuid) -> serde_json::Value {
+        newest_inputs(pool, session_of(pool, message).await).await
+    }
+
+    /// A director that gives no scene leaves the picture the place carried
+    /// from before, as the reply's `刚才所在` (spec 2026-12-04-turn-facts-
+    /// and-scene-state-design.md §4.3).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_director_gives_the_picture_the_carried_place(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{DIRECTOR_ON}"),
+            vec![
+                ("director", wiremock::ResponseTemplate::new(500)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+            ],
+            &[(10, "在地铁上")],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains("[刚才所在]\n在地铁上") && !composer.contains("[此刻所在]"),
+            "{composer}"
+        );
+        let steward = &payloads_to(&mock, "steward").await[0];
+        assert!(steward.contains("[刚才所在]\n在地铁上"), "{steward}");
+        assert_eq!(image_inputs(&pool, umid).await["last_place"], "在地铁上");
+    }
+
+    /// A `reply_text_image` turn on a picture the user sent, the describe
+    /// (`vis/m`) answering `vision`, with the composer, the steward and the
+    /// secretary on. Returns the frames, the mock and the user message id.
+    async fn sent_picture_turn(
+        pool: &PgPool,
+        vision: wiremock::ResponseTemplate,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let (frames, mock, umid, _) = scene_turn(
+            pool,
+            "看这个",
+            None,
+            Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+            false,
+            &format!(
+                "{PICTURE_ON}{SECRETARY_ON}\
+                 [tasks.chat_vision]\nmodel = \"vis/m\"\nfilter_prompt = \"DESCRIBE\"\n"
+            ),
+            vec![
+                ("vis/m", vision),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("secretary", answers("gen_s", "在家")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(Default::default());
+                m.image_url = Some("https://x/cat.png".into());
+            },
+        )
+        .await;
+        (frames, mock, umid)
+    }
+
+    /// The picture the user sent reaches the composer's and the steward's
+    /// `[对方最新消息]` and the secretary's `[用户消息]` as the reply reads it
+    /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_picture_reads_the_image_the_user_sent(pool: PgPool) {
+        let (frames, mock, umid) = sent_picture_turn(
+            &pool,
+            answers(
+                "gv",
+                r#"{"description":"一只橘猫","ocr_text":"","people":"","scene":""}"#,
+            ),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        let latest = section(composer, "对方最新消息");
+        assert!(
+            latest.contains("一只橘猫") && latest.contains("看这个"),
+            "{composer}"
+        );
+        let steward = &payloads_to(&mock, "steward").await[0];
+        assert!(
+            section(steward, "对方最新消息").contains("一只橘猫"),
+            "{steward}"
+        );
+        secretary_row(&pool, umid).await;
+        let secretary = &payloads_to(&mock, "secretary").await[0];
+        assert!(
+            section(secretary, "用户消息").contains("一只橘猫"),
+            "{secretary}"
+        );
+    }
+
+    /// A picture the describe could not read reaches the composer as the
+    /// reply's placeholder (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_undescribed_image_reaches_the_picture_as_its_placeholder(pool: PgPool) {
+        let (frames, mock, umid) =
+            sent_picture_turn(&pool, wiremock::ResponseTemplate::new(500)).await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            section(composer, "对方最新消息").starts_with("[用户发送了一张图片，但内容无法识别]"),
+            "{composer}"
+        );
+        secretary_row(&pool, umid).await;
+        let secretary = &payloads_to(&mock, "secretary").await[0];
+        assert!(
+            section(secretary, "用户消息").contains("[用户发送了一张图片，但内容无法识别]"),
+            "{secretary}"
+        );
+    }
+
+    /// A description the message row did not take reaches the picture as the
+    /// placeholder, as the reply reads the row (spec 2026-12-04-turn-facts-
+    /// and-scene-state-design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_description_the_row_did_not_take_reaches_the_picture_as_the_placeholder(
+        pool: PgPool,
+    ) {
+        // Fails the write of `metadata.vision` onto the user row.
+        sqlx::query(
+            "CREATE FUNCTION engine.test_vision_write_fails() RETURNS trigger \
+             LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'vision write fails'; END $$",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER test_vision_write_fails BEFORE UPDATE ON engine.chat_messages \
+             FOR EACH ROW WHEN (NEW.metadata -> 'vision' IS NOT NULL) \
+             EXECUTE FUNCTION engine.test_vision_write_fails()",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (frames, mock, umid) = sent_picture_turn(
+            &pool,
+            answers(
+                "gv",
+                r#"{"description":"一只橘猫","ocr_text":"","people":"","scene":""}"#,
+            ),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let meta: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+                .bind(umid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(
+            meta.as_ref().and_then(|m| m.get("vision")).is_none(),
+            "{meta:?}"
+        );
+        let composer = &payloads_to(&mock, "composer").await[0];
+        let latest = section(composer, "对方最新消息");
+        assert!(
+            latest.starts_with("[用户发送了一张图片，但内容无法识别]")
+                && !latest.contains("一只橘猫"),
+            "{composer}"
         );
     }
 }

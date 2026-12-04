@@ -498,10 +498,12 @@ pub(crate) fn settle(
 
 /// What the turn hands the post-process for the secretary: the turn's scene
 /// (`None` when the director is off or gave none), the secretary's
-/// `[本轮场景]`.
+/// `[本轮场景]`, and the picture the user sent, whose preamble leads its
+/// `[用户消息]` (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
 #[derive(Debug, Clone)]
 pub(crate) struct SecretaryTurn {
     pub scene: Option<String>,
+    pub user_image: Option<crate::pipeline::turn::UserImage>,
 }
 
 /// Ask the secretary where she is now that the turn is over, and record its

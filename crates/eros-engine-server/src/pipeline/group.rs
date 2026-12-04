@@ -436,15 +436,16 @@ pub(crate) fn run_group_turn(
 
         // ── relay ──
         let now_ctx = crate::prompt::NowContext::for_user(&turn.user_locale, chrono::Utc::now());
-        // A speaker's picture, as the wardrobe steward reads it: the turn's
-        // `[now]` and the user message it answers (spec 2026-11-28-wardrobe-
-        // steward-design.md §5.3).
-        let picture_of_turn = crate::pipeline::wardrobe::PictureTurn {
+        // The facts a speaker's picture reads (spec 2026-12-04-turn-facts-
+        // and-scene-state-design.md §4.6): the turn's `[now]` and the user
+        // message it answers, as the wardrobe steward reads them (spec
+        // 2026-11-28-wardrobe-steward-design.md §5.3), and the user's text.
+        let picture_of_turn = crate::pipeline::turn::TurnFacts {
             now: now_ctx.clone(),
             driving_message: Some(turn.user_message_id),
+            user_text: turn.content.clone(),
             ..Default::default()
         };
-        let latest = crate::prompt::composer_user_text(None, None, &turn.content);
         let mut spoken: Vec<GroupSpoken> = Vec::new();
         let (mut any_filtered, mut retries_chat, mut retries_filter) = (false, 0u32, 0u32);
         let mut prompt_injected: Option<Vec<String>> = None;
@@ -531,10 +532,13 @@ pub(crate) fn run_group_turn(
             } else {
                 Default::default()
             };
-            // The speaker's picture, with the `wear` of the outfit she keeps
-            // into the water (spec 2026-12-01-ask-wear-design.md §10).
-            let speaker_picture = crate::pipeline::wardrobe::PictureTurn {
-                inherited: picture.wear.clone(),
+            // The speaker's picture: what she is doing, the engine's clothing
+            // and the `wear` of the outfit she keeps into the water (spec
+            // 2026-12-01-ask-wear-design.md §10).
+            let speaker_facts = crate::pipeline::turn::TurnFacts {
+                doing: picture.state,
+                engine_clothing: picture.clothing_override,
+                inherited: picture.wear,
                 ..picture_of_turn.clone()
             };
 
@@ -546,15 +550,10 @@ pub(crate) fn run_group_turn(
                     &plan,
                     turn.image.as_ref(),
                     &transcript,
-                    &latest,
                     turn.user_id,
                     turn.group_session_id,
-                    None,
-                    picture.state.as_deref(),
                     companion_ctx.as_ref(),
-                    picture.clothing_override.as_deref(),
-                    None,
-                    &speaker_picture,
+                    &speaker_facts,
                 )
                 .await;
                 turn_failures.extend(img.failures.iter().cloned());
@@ -634,19 +633,16 @@ pub(crate) fn run_group_turn(
 
             // Text, or text + image: the composer starts before the chat call.
             let mut compose = if plan.action_type == ActionType::ReplyTextImage {
-                let (st, persona, plan_c, image_c, scene, latest_c, state_c, ctx_c) = (
+                let (st, persona, plan_c, image_c, scene, ctx_c, facts_c) = (
                     (*state).clone(),
                     seat.persona.clone(),
                     plan.clone(),
                     turn.image.clone(),
                     transcript.clone(),
-                    latest.clone(),
-                    picture.state.clone(),
                     companion_ctx.clone(),
+                    speaker_facts.clone(),
                 );
                 let (uid, gid) = (turn.user_id, turn.group_session_id);
-                let clothing_override = picture.clothing_override.clone();
-                let turn_c = speaker_picture.clone();
                 AbortOnDrop(Some(tokio::spawn(async move {
                     build_delegated_image_prompt_with(
                         &st,
@@ -654,15 +650,10 @@ pub(crate) fn run_group_turn(
                         &plan_c,
                         image_c.as_ref(),
                         &scene,
-                        &latest_c,
                         uid,
                         gid,
-                        None,
-                        state_c.as_deref(),
                         ctx_c.as_ref(),
-                        clothing_override.as_deref(),
-                        None,
-                        &turn_c,
+                        &facts_c,
                     )
                     .await
                 })))
@@ -696,9 +687,11 @@ pub(crate) fn run_group_turn(
                 turn.user_message_id,
                 &now_ctx,
                 false,
-                None,
-                None,
-                None,
+                // The group reply is built from empty facts, not the
+                // picture's `speaker_facts`: its outfit line stays the plan's
+                // clothing or the carried outfit (spec 2026-12-04-turn-facts-
+                // and-scene-state-design.md §4.6).
+                &crate::pipeline::turn::TurnFacts::default(),
                 Some(&view),
                 eros_engine_core::tone::Tone::Default,
                 true,
@@ -810,15 +803,10 @@ pub(crate) fn run_group_turn(
                                 &plan,
                                 turn.image.as_ref(),
                                 &transcript,
-                                &latest,
                                 turn.user_id,
                                 turn.group_session_id,
-                                None,
-                                picture.state.as_deref(),
                                 companion_ctx.as_ref(),
-                                picture.clothing_override.as_deref(),
-                                None,
-                                &speaker_picture,
+                                &speaker_facts,
                             )
                             .await
                         }
