@@ -19,6 +19,7 @@ use eros_engine_store::human_insight::{HumanInsightRepo, HumanInsightsRow};
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
 
 use crate::error::AppError;
+use crate::pipeline::turn::{with_image, UserImage};
 use crate::prompt::build_prompt;
 use crate::state::AppState;
 
@@ -185,7 +186,7 @@ pub(crate) fn reaction_quote_source(content: &str, strip: bool) -> String {
 /// Build the `[用户发送了一张图片]` preamble from a stored `metadata.vision`
 /// object. Returns `None` when `description` is absent/blank (not a usable
 /// describe). Blank optional fields are omitted line-by-line.
-fn build_image_preamble(vision: &serde_json::Value) -> Option<String> {
+pub(crate) fn build_image_preamble(vision: &serde_json::Value) -> Option<String> {
     let field = |k: &str| {
         vision
             .get(k)
@@ -223,25 +224,16 @@ pub(crate) fn model_facing_user_text(msg: &eros_engine_store::chat::ChatMessage)
         crate::prompt::action_from_metadata(meta).as_ref(),
         effective_user_text(msg),
     );
-    let preamble = meta
+    let image = meta
         .and_then(|m| m.get("vision"))
-        .and_then(build_image_preamble)
+        .filter(|v| build_image_preamble(v).is_some())
+        .map(|v| UserImage::Described(v.clone()))
+        // Image sent but not described (vision failed) → neutral placeholder.
         .or_else(|| {
-            // Image sent but not described (vision failed) → neutral placeholder.
             meta.and_then(|m| m.get("image_url"))
-                .map(|_| "[用户发送了一张图片，但内容无法识别]".to_string())
+                .map(|_| UserImage::Undescribed)
         });
-    match preamble {
-        Some(p) => {
-            let body = if base.trim().is_empty() {
-                "[用户未附文字]"
-            } else {
-                base.as_str()
-            };
-            format!("{p}\n\n{body}")
-        }
-        None => base,
-    }
+    with_image(image.as_ref(), &base)
 }
 
 /// Recall query text for a user row: the caption (`effective_user_text`) when

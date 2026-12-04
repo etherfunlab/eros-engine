@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The facts of one 1:1 chat turn, in one object that the reply prompt and the
+//! picture composer both render from (spec 2026-12-04-turn-facts-and-scene-
+//! state-design.md §4.1). It sits beside the judge's `ActionPlan` and never
+//! replaces it: the plan is the verdict, this is what is settled after it.
+
+use uuid::Uuid;
+
+use eros_engine_core::types::{ActionPlan, ActionResponse, UserAction};
+
+use super::handlers::build_image_preamble;
+use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
+use crate::prompt::{composer_user_text, EventLines, NowContext};
+
+/// The preamble of a picture the user sent that the vision run could not read.
+const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]";
+
+/// The body a picture-only line carries in place of the user's text.
+const NO_TEXT: &str = "[用户未附文字]";
+
+/// What the turn knows of the picture the user sent (spec 2026-12-04-turn-
+/// facts-and-scene-state-design.md §4.4).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum UserImage {
+    /// The stored `metadata.vision` object of a described picture.
+    Described(serde_json::Value),
+    /// A picture the vision run could not describe.
+    Undescribed,
+}
+
+impl UserImage {
+    /// The preamble the reply model reads for this picture: the description
+    /// when it was described, the "could not be recognised" placeholder when
+    /// it was not, or its description is blank.
+    pub(crate) fn preamble(&self) -> String {
+        match self {
+            UserImage::Described(vision) => {
+                build_image_preamble(vision).unwrap_or_else(|| UNDESCRIBED.to_string())
+            }
+            UserImage::Undescribed => UNDESCRIBED.to_string(),
+        }
+    }
+}
+
+/// `text` with the picture's preamble in front: the preamble, a blank line,
+/// then the text (the "no text" marker for a blank one). With no picture the
+/// text is unchanged (spec 2026-12-04-turn-facts-and-scene-state-design.md
+/// §4.4).
+pub(crate) fn with_image(image: Option<&UserImage>, text: &str) -> String {
+    match image {
+        Some(image) => {
+            let body = if text.trim().is_empty() {
+                NO_TEXT
+            } else {
+                text
+            };
+            format!("{}\n\n{body}", image.preamble())
+        }
+        None => text.to_string(),
+    }
+}
+
+/// Everything settled about a 1:1 turn once the judge has ruled and the scene
+/// director has answered (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §4.1). It owns its strings, so a spawned task takes a copy.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TurnFacts {
+    /// The turn's `[now]` context.
+    pub now: NowContext,
+    /// The user message the turn answers; `None` for a turn that answers none.
+    pub driving_message: Option<Uuid>,
+    /// `此刻所在`: where the scene director placed the turn.
+    pub scene: Option<String>,
+    /// `刚才所在`: the place carried from before, when the director gave none.
+    pub last_scene: Option<String>,
+    /// The composer's `[此刻状态]`: what she is doing, an accepted together
+    /// action included.
+    pub doing: Option<String>,
+    /// The reply's `正在经历`, counting the event this turn starts.
+    pub under_way: Option<String>,
+    /// The reply's `刚才`.
+    pub just_now: Option<String>,
+    /// The reply's `约会`.
+    pub date: Option<String>,
+    pub body_state: Option<String>,
+    pub needs: Option<String>,
+    pub partner_gender: Option<&'static str>,
+    /// The picture's passion section.
+    pub intimacy: Option<String>,
+    /// The engine's own clothing line (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.5, step 1).
+    pub engine_clothing: Option<String>,
+    /// The `wear` of the outfit an outfit kept into the water has.
+    pub inherited: Option<String>,
+    /// The accepted `ask_wear`.
+    pub asked: Option<AskedWear>,
+    /// The user's text as the reply model reads it.
+    pub user_text: String,
+    pub user_image: Option<UserImage>,
+    pub action: Option<UserAction>,
+    pub action_response: Option<ActionResponse>,
+}
+
+impl TurnFacts {
+    /// The lines the reply prompt renders for the persona's events.
+    pub(crate) fn event_lines(&self) -> EventLines {
+        EventLines {
+            scene: self.scene.clone(),
+            last_scene: self.last_scene.clone(),
+            under_way: self.under_way.clone(),
+            just_now: self.just_now.clone(),
+            date: self.date.clone(),
+        }
+    }
+
+    /// What she has on in this turn and who dressed her, the first source that
+    /// has a value (spec 2026-12-04-turn-facts-and-scene-state-design.md
+    /// §4.5): the engine's clothing, the plan's, the steward's answer when one
+    /// is passed, an accepted `ask_wear`'s words. A set value that is blank
+    /// wins.
+    pub(crate) fn worn<'a>(
+        &'a self,
+        plan: &'a ActionPlan,
+        steward: Option<&'a str>,
+    ) -> Option<(&'a str, &'static str)> {
+        [
+            (self.engine_clothing.as_deref(), BY_ENGINE),
+            (plan.clothing.as_deref(), BY_PLAN),
+            (steward, BY_STEWARD),
+            (
+                self.asked.as_ref().and_then(|a| a.fallback.as_deref()),
+                BY_ENGINE,
+            ),
+        ]
+        .into_iter()
+        .find_map(|(line, by)| line.map(|line| (line, by)))
+    }
+
+    /// Whether the steward is asked: neither the engine nor the plan dresses
+    /// her.
+    pub(crate) fn needs_steward(&self, plan: &ActionPlan) -> bool {
+        self.engine_clothing.is_none() && plan.clothing.is_none()
+    }
+
+    /// The reply's outfit line: [`Self::worn`] without a steward. A blank
+    /// winner writes no line and carries nothing; with no winner the carried
+    /// outfit stands, except on a turn with an accepted `ask_wear`, whose old
+    /// outfit is not carried (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §4.5).
+    pub(crate) fn reply_outfit(
+        &self,
+        plan: &ActionPlan,
+        carried: Option<String>,
+    ) -> Option<String> {
+        match self.worn(plan, None) {
+            Some((line, _)) => (!line.trim().is_empty()).then(|| line.to_string()),
+            None if self.asked.is_some() => None,
+            None => carried,
+        }
+    }
+
+    /// The user's line of the turn, as the composer and the steward read it:
+    /// the action marker, the text and the outcome sentence, with the sent
+    /// picture's preamble in front (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.4).
+    pub(crate) fn user_line(&self) -> String {
+        with_image(
+            self.user_image.as_ref(),
+            &composer_user_text(self.action.as_ref(), self.action_response, &self.user_text),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
+    use crate::prompt::EventLines;
+    use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
+
+    fn plan(clothing: Option<&str>) -> ActionPlan {
+        ActionPlan {
+            action_type: ActionType::ReplyText,
+            reply_style: ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: Vec::new(),
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: clothing.map(String::from),
+            image_caption: None,
+            image_ref: ImageRef::Face,
+            aspect_ratio: None,
+            action_response: None,
+            refusal_free: false,
+        }
+    }
+
+    fn asked(engine: Option<&str>, fallback: Option<&str>) -> AskedWear {
+        AskedWear {
+            wear: "maid",
+            engine: engine.map(String::from),
+            asked: "x".into(),
+            fallback: fallback.map(String::from),
+        }
+    }
+
+    #[test]
+    fn worn_takes_the_first_source_in_order() {
+        let f = TurnFacts {
+            engine_clothing: Some("浴巾".into()),
+            asked: Some(asked(None, Some("女仆装"))),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.worn(&plan(Some("毛衣")), Some("衬衫")),
+            Some(("浴巾", BY_ENGINE))
+        );
+        let f = TurnFacts {
+            asked: Some(asked(None, Some("女仆装"))),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.worn(&plan(Some("毛衣")), Some("衬衫")),
+            Some(("毛衣", BY_PLAN))
+        );
+        assert_eq!(
+            f.worn(&plan(None), Some("衬衫")),
+            Some(("衬衫", BY_STEWARD))
+        );
+        assert_eq!(f.worn(&plan(None), None), Some(("女仆装", BY_ENGINE)));
+        assert_eq!(TurnFacts::default().worn(&plan(None), None), None);
+    }
+
+    #[test]
+    fn a_blank_winner_wins() {
+        let f = TurnFacts {
+            engine_clothing: Some(" ".into()),
+            ..Default::default()
+        };
+        assert_eq!(f.worn(&plan(Some("毛衣")), None), Some((" ", BY_ENGINE)));
+    }
+
+    #[test]
+    fn the_steward_is_needed_only_when_neither_engine_nor_plan_dresses_her() {
+        assert!(TurnFacts::default().needs_steward(&plan(None)));
+        assert!(!TurnFacts::default().needs_steward(&plan(Some("毛衣"))));
+        let f = TurnFacts {
+            engine_clothing: Some("浴巾".into()),
+            ..Default::default()
+        };
+        assert!(!f.needs_steward(&plan(None)));
+    }
+
+    #[test]
+    fn the_reply_outfit_falls_back_to_the_carried_one() {
+        let f = TurnFacts::default();
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("毛衣".into())).as_deref(),
+            Some("毛衣")
+        );
+        assert_eq!(
+            f.reply_outfit(&plan(Some("衬衫")), Some("毛衣".into()))
+                .as_deref(),
+            Some("衬衫")
+        );
+    }
+
+    #[test]
+    fn a_blank_winner_writes_no_line_and_carries_nothing() {
+        let f = TurnFacts {
+            engine_clothing: Some("".into()),
+            ..Default::default()
+        };
+        assert_eq!(f.reply_outfit(&plan(None), Some("毛衣".into())), None);
+    }
+
+    #[test]
+    fn an_accepted_ask_ends_the_carry_for_its_turn() {
+        let f = TurnFacts {
+            asked: Some(asked(None, None)),
+            ..Default::default()
+        };
+        assert_eq!(f.reply_outfit(&plan(None), Some("毛衣".into())), None);
+        let f = TurnFacts {
+            asked: Some(asked(None, Some("女仆装"))),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("毛衣".into())).as_deref(),
+            Some("女仆装")
+        );
+    }
+
+    #[test]
+    fn the_user_line_leads_with_the_image() {
+        let f = TurnFacts {
+            user_text: "好看吗".into(),
+            user_image: Some(UserImage::Described(
+                serde_json::json!({"description": "一只橘猫"}),
+            )),
+            ..Default::default()
+        };
+        let line = f.user_line();
+        assert!(
+            line.contains("一只橘猫") && line.ends_with("好看吗"),
+            "{line}"
+        );
+        let f = TurnFacts {
+            user_text: "好看吗".into(),
+            user_image: Some(UserImage::Undescribed),
+            ..Default::default()
+        };
+        assert!(
+            f.user_line()
+                .starts_with("[用户发送了一张图片，但内容无法识别]"),
+            "{}",
+            f.user_line()
+        );
+        let f = TurnFacts {
+            user_text: "".into(),
+            user_image: Some(UserImage::Undescribed),
+            ..Default::default()
+        };
+        assert!(
+            f.user_line().contains("[用户未附文字]"),
+            "{}",
+            f.user_line()
+        );
+        let f = TurnFacts {
+            user_text: "好看吗".into(),
+            ..Default::default()
+        };
+        assert_eq!(f.user_line(), "好看吗");
+    }
+
+    #[test]
+    fn the_event_lines_are_the_facts() {
+        let f = TurnFacts {
+            scene: Some("a".into()),
+            last_scene: Some("b".into()),
+            under_way: Some("c".into()),
+            just_now: Some("d".into()),
+            date: Some("e".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.event_lines(),
+            EventLines {
+                scene: Some("a".into()),
+                last_scene: Some("b".into()),
+                under_way: Some("c".into()),
+                just_now: Some("d".into()),
+                date: Some("e".into()),
+            }
+        );
+    }
+}
