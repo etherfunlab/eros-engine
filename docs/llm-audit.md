@@ -760,7 +760,7 @@ delegated image prompt, the standalone `POST
 | `instance_id` | `UUID?` | Persona instance; NULL when the caller has none in scope. |
 | `session_id` | `UUID?` | Chat session; NULL on the standalone endpoint (no session). |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`. |
-| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `place` is what the `[此刻所在]` section said, the turn's scene from the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in), and `""` when it was absent, as it always is with the director off, on the standalone endpoint, a group turn and an event message. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her. `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the group director's `clothing`) or `steward`; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, and the kept style on a picture that kept her outfit into the water; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`. `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `place`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
+| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `place` is what the `[此刻所在]` section said, the turn's scene from the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in), and `""` when it was absent, as it always is with the director off, on the standalone endpoint, a group turn and an event message. `last_place` is what the `[刚才所在]` section said, the place carried from before on a picture whose turn has no scene from the director, and `""` when it was absent, as it always is with the director off, on the standalone endpoint and a group turn. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, the swimsuit of the ladder, a towel, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her. `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the group director's `clothing`) or `steward`; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, and the kept style on a picture that kept her outfit into the water; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`. `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `place`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On a `chat_reply_text_image` turn whose user sent a picture, the slot leads with the preamble the reply reads for that picture: `[用户发送了一张图片]` and its description, or `[用户发送了一张图片，但内容无法识别]` when it was not described. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. |
 | `subject` | `TEXT?` | The composer's own `prompt` field. NULL unless `status = "ok"`. |
 | `caption` | `TEXT?` | NULL when the composer produced none, including the non-JSON fallback reply, where the whole reply becomes `subject` instead. |
 | `composed_prompt` | `TEXT?` | The assembled wire string — style preset + persona appearance + subject, i.e. exactly what the downstream consumer is handed. Stored on **every** row that produced one, including `exhausted` and `not_configured` on the chat path (the portrait fallback still assembles a wire prompt, and this column is then the only record anywhere of what was drawn). NULL only on the standalone endpoint's `exhausted` rows and the `image_edit` endpoint's `exhausted` rows — both fail without assembling anything (the edit endpoint has no portrait fallback either). |
@@ -792,11 +792,12 @@ message is streamed, carries her reply's failures alone.
 things of a persona instance's newest row whose `inputs.clothing` is not empty
 or which has `inputs.wear`, inside the 45 minutes before a moment —
 `inputs.clothing`, `inputs.clothing_source`, `inputs.wear` and `created_at`.
-It reads them for the wardrobe steward's `[上次穿着]` when the steward is on,
-for the outfit later reply prompts carry, for the `topless` line of an
-accepted `ask_wear`, and, at the user message that placed a general wet
-together event, for what that event keeps on her; all but the first with the
-steward on or off
+It reads them for two things only, with the steward on or off: the `topless`
+line of an accepted `ask_wear`, and, at the user message that placed a general
+wet together event, what that event keeps on her. The wardrobe steward's
+`[上次穿着]` and the outfit later reply prompts carry read her stored outfit in
+`engine.chat_scene_state`, which each picture writes beside its row with the
+same values
 ([Model config → the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
 The rows of the standalone endpoint and the image-edit endpoint hold no
 clothing and are never read.
@@ -910,9 +911,11 @@ Migration `0092` adds `engine.chat_scene_events`, one row per call of the
 [scene secretary](model-config.md#tasksscene_extraction--the-scene-secretary-opt-in)
 (`scene_extraction`). It is best-effort telemetry, written as the image-path
 tables are: bounded by `AUDIT_WRITE_TIMEOUT`, a failed or stalled write is
-`warn!`ed and dropped, never the turn. The secretary's rows are also the only
-record of where she is: the engine reads them back as its notes (below). With
-both tasks off the table stays empty.
+`warn!`ed and dropped, never the turn. Where she is is kept in
+`engine.chat_scene_state`, not here
+([the stored place](model-config.md#taskspde_scene--the-scene-director-opt-in)),
+and the engine reads nothing of this table back. With both tasks off the
+table stays empty.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -929,9 +932,8 @@ both tasks off the table stays empty.
 | `gateway_errors` | `JSONB?` | Where the path to the provider broke, a timeout included. NULL when there were none. |
 | `created_at` | `TIMESTAMPTZ` | |
 
-Indexes: `(instance_id, created_at DESC)`, the same key as a partial index over
-the rows that are notes (`idx_chat_scene_events_notes`), and one on each of
-`session_id`, `message_id` and `generation_id`. Row-level security is on with
+Indexes: `(instance_id, created_at DESC)`, and one on each of `session_id`,
+`message_id` and `generation_id`. Row-level security is on with
 no policy, so on Supabase only the owner and `service_role` reach it.
 
 - **A director row** is written for each call a turn joins: a 1:1 chat turn
@@ -944,21 +946,19 @@ no policy, so on Supabase only the owner and `service_role` reach it.
   the judge's.
 - **A secretary row** is written when its chain ends, and only while the
   session is live: a session archived, or a user erased, while the chain ran
-  gets no row. A row with no answer, and an `ok` row whose `scene` is empty
-  (the secretary answered `（无）`), leave the earlier note the newest. Its
-  failed attempts are on this row only.
+  gets no row. An answer with a place is stored as her place in the same
+  transaction, so a failed write of either loses both. A row with no answer,
+  and an `ok` row whose `scene` is empty (the secretary answered `（无）`),
+  leave the stored place as it is. Its failed attempts are on this row only.
 - **The picture** of a turn the director placed records the scene in its
-  `chat_images_events` row, as `inputs.place`.
+  `chat_images_events` row, as `inputs.place`; the picture of a turn it gave
+  no scene records the place carried from before, when there is one, as
+  `inputs.last_place`.
 
-**Read back as notes.** The engine reads one thing back: the newest row of a
-persona instance with `role = 'secretary'`, `status = 'ok'` and a non-empty
-`scene`, in any session, an archived one included, created strictly before
-the turn's moment — the `sent_at` of the user message the turn answers, or the
-present for a message she sends on her own. There is no lower bound. It feeds
-both tasks' `[上次所在]` and, while the director is on, the reply prompt's
-`刚才所在` line when the note is at most 45 minutes old. The read runs over the
-partial index, whose predicate it repeats. A director row, an `exhausted` row,
-an `ok` row with an empty `scene` and a row an erasure blanked are never notes.
+**Not read back.** No row of this table drives a request. Both tasks'
+`[上次所在]`, the reply prompt's `刚才所在` line and the picture's
+`[刚才所在]` read the stored place, which the turn writes before its `final`
+frame and the secretary's answer replaces.
 
 **Deleting and erasing.** Deleting a session or a message blanks the pointer
 and keeps the row. The erase route blanks `scene` and `payload` of every row

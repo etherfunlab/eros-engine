@@ -20,7 +20,7 @@
 
 BYOC 实例上接受卡片的路由：
 
-- `POST /comp/chat/{session_id}/message/stream`——整轮对话：回复 prompt、PDE 判断器、本轮的 `image_request`（卡片的 `appearance`）、打赏（`tip_personality`）、预设物品，以及轮后的亲密度评估。BYOK 可以与之叠加：卡片提供角色，`byok` 块提供回复模型（见 [byok.zh.md](byok.zh.md)）。
+- `POST /comp/chat/{session_id}/message/stream`——整轮对话：回复 prompt、PDE 判断器、本轮的 `image_request`（卡片的 `appearance`）、打赏（`tip_personality`）、预设物品，以及轮后的亲密度评估。BYOK 可以与之叠加：卡片提供角色，`byok` 块提供回复模型（见 [byok.zh.md](byok.zh.md)）。卡片的 `appearance` 只写脸、发型、身材和体格：写在那里的穿着每张图都会发给画图模型，衣服应写进 `clothing` 和 `wardrobe`，由[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)读取。
 - `POST /persona/{instance_id}/image/compose`——composer 的角色输入。
 - `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`——图片编辑的角色输入。
 
@@ -146,15 +146,15 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
 
 ## 记录什么
 
-引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items` 都没有。不论开不开[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，引擎还会回读图片审计行，读的是不属于卡片的字段（见下），还会回读场景行里的记录，它们同样不属于卡片。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
+引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items`、`chat_scene_state`（见下）都没有。不论开不开[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，引擎还会回读图片审计行，读的是不属于卡片的字段（见下）。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
 
 - 对话产生的内容与任何一轮一样照常存储，即使其中引用了卡片：回复正文、记忆、insight、PDE 判定、亲密度。
-- 审计表和日志对 BYOC 请求的记录与任何其他请求一样。除了下面那几个图片审计字段和场景记录，它们是引擎从不回读来驱动生成的备份。
+- 审计表和日志对 BYOC 请求的记录与任何其他请求一样。除了下面那几个图片审计字段，它们是引擎从不回读来驱动生成的备份。
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
   - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定和衣柜清单，即 `inputs.wardrobe.brief` 和 `inputs.wardrobe.items`。
   - `engine.chat_scene_events` 在每一行的 `payload.role` 里保留卡片的名字、性别、年龄和世界设定，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)和场景秘书看到的样子。
-- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供服装管家的上一张图、之后各轮回复带入的穿着、被接受的 `ask_wear` 的 `topless` 那一句（它的下半身取自她的上一张图），以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
-- 引擎会从 `engine.chat_scene_events` 回读场景秘书的 `scene` 和它的时间，供两个场景任务的 `[上次所在]` 和 reply prompt 里的 `刚才所在` 那一行使用。场景是模型的输出；这一行的 `payload` 从不回读。
+- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供被接受的 `ask_wear` 的 `topless` 那一句（它的下半身取自她的上一张图），以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
+- `engine.chat_scene_events` 从不回读。她所在的地方和她上次的穿着存在 `engine.chat_scene_state` 里，每个实例一行，BYOC 实例和其他实例一样：地方是场景主管或场景秘书的答案，穿着是一张图的穿着、它的来源和 `ask_wear` 指定的款式，各带它的时间。这些是引擎自己的输出或调用方的输入，卡片的任何字段都不存在那里。它们供两个场景任务的 `[上次所在]`、reply prompt 里的 `刚才所在` 那一行、合成器的 `[刚才所在]`、服装管家的 `[上次穿着]` 和之后各轮回复带入的穿着使用。
 
 ## 安全
 

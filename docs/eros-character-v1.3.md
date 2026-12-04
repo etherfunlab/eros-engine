@@ -65,7 +65,7 @@ value of the wrong shape reads as absent.
 | `speech_style` | string | Free text. |
 | `quirks` | array of strings | Habits and tics. |
 | `topics` | array of strings | What she likes to talk about. |
-| `appearance` | string | Visual description seeded into image prompts. |
+| `appearance` | string | Visual description seeded into image prompts. Keep it to face, hair, body and build: an outfit written here is sent to the image model on every picture, and clothes belong in `clothing` and `wardrobe`, which the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads. |
 | `clothing` | string | Her dressing brief, free text: what she usually wears, at home and out, what she never wears, anything the wardrobe steward should hold to. The engine does not parse it. Read only by the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in), as its `[穿搭设定]` section; it reaches no other prompt, and without the steward it has no effect. It is not `wardrobe`: `wardrobe` lists the clothes she owns, `clothing` says how she dresses from them. |
 | `possessions` | array of strings | Things she owns, merged with the instance's item rows. |
 | `wardrobe` | array of strings | Clothes she can wear, merged with the instance's item rows. |

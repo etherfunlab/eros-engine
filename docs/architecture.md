@@ -46,7 +46,16 @@ PDE decide             eros_engine_core::pde::decide(&input) → ActionPlan
                         returned, inputs = the engine-computed state it saw;
                         the opt-in scene director, [tasks.pde_scene], runs
                         beside the judge and is joined before the reply path —
-                        where she is this turn, audited to chat_scene_events)
+                        where she is this turn, audited to chat_scene_events;
+                        her scene state, the place and outfit stored in
+                        chat_scene_state, is read once before the director
+                        starts)
+       │
+       ▼
+turn facts             TurnFacts built once from the verdict, the director's
+                       scene, the scene state and the turn's events: the one
+                       set of facts the reply, the wardrobe steward, the image
+                       composer and the scene secretary read
        │
        ▼
 action dispatch        inline `match plan.action_type` in run_stream:
@@ -58,8 +67,11 @@ action dispatch        inline `match plan.action_type` in run_stream:
 chat exec              if Some(req): state.openrouter.execute(req).await?
                        (reply_text_image: the image composer is tokio::spawn'ed
                         before the chat call and joined after the text reply
-                        streams — the compose hop hides under the chat call)
+                        streams — the compose hop hides under the chat call;
+                        a picture stores her outfit to chat_scene_state)
                        persist assistant message via ChatRepo
+                       store the turn's scene to chat_scene_state before the
+                       final frame
        │
        ▼
 spawn post_process     tokio::spawn — runs concurrent with response return:
@@ -76,8 +88,9 @@ spawn post_process     tokio::spawn — runs concurrent with response return:
                          experimental — NOT human_insights, not injected into
                          any prompt)
                        - scene secretary (opt-in [tasks.scene_extraction]:
-                         LLM notes where she is now → chat_scene_events, read
-                         back by the scene director and later reply prompts)
+                         LLM notes where she is now → chat_scene_events, and
+                         the place to chat_scene_state in the same
+                         transaction, read by the next turn)
                        (the six run concurrently via tokio::join!)
                        - relationship scan: the turn counts toward its
                          relationship before the six; once 20 turns wait,
@@ -142,7 +155,7 @@ eros-engine-server :8080
                        user_erasures
                        companion_decision_events
                        chat_images_events / chat_vision_events
-                       chat_scene_events
+                       chat_scene_events / chat_scene_state
                        llm_generations (every LLM call, audit)
 ```
 

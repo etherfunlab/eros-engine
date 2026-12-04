@@ -496,7 +496,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **亲密的事件可以提前结束。** 每个天然组种类（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合，或用户拒绝了她的请求。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
-**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾，角色性别既不是 `female` 也不是 `male` 时泡温泉也这样裹。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。她回复里的穿着一行和她的衣柜不动，别的种类也不适用（见[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。她先换了衣服时，一起游泳、水肺潜水、冲浪、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾五种都穿着，浴袍在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。
+**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾，角色性别既不是 `female` 也不是 `male` 时泡温泉也这样裹。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用（见[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。她先换了衣服时，一起游泳、水肺潜水、冲浪、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾五种都穿着，浴袍在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。
 
 **上床与求婚。** `sex_together`、`fall_asleep_together` 和 `propose` 是请她上床、一起躺下睡觉、向她求婚：她自己提出的 `sleep_together`、`fall_asleep_together` 和 `propose`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）由用户反过来提。她在一个 session 或它的约会里答应过用户的 `sex_together` 之后，在这个 session 里不会再自己提出 `sleep_together`，答应过用户的 `fall_asleep_together` 之后不会再自己提出 `fall_asleep_together`；被拒的不算，她已经提出、还在等回答的请求保持原样。这一对在水里或在床上时（`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together` 或 `having_sex_together` 正在进行），她既不提 `sleep_together` 也不提 `bathe_together`：什么都不记为已定，冷却也不开始，事件结束后的下一个被判官评过的回合可以提。约会之外被接受的 `sex_together` 写入 `having_sex_together`，在抽取看来结束她的处女身份（见[事件](#post-v2compsessionsession_idevents)）。这几种用户都可以再提，每次都由判官决定。
 
@@ -553,8 +553,8 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 路由），engine 不检查它在不在衣柜里。trim 后 1–64 字，不能含换行或控制字符（否则
 `422`）；空白视为没带。带了 outfit，本轮回复和本轮的图都穿这件，不管判官怎么定；
 不带时由判官给她搭配，优先从衣柜里挑。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，图里由服装管家代替判官给她定穿着，
-她的回复穿的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着。不论开不开服装管家，
-自己没有穿着的回复，还会穿上她在那张最新的图里为被接受的 `ask_wear` 换上的那一身（见上文）。
+她的回复穿的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定。不论开不开服装管家，
+自己没有穿着的回复，在她存下的穿着是为被接受的 `ask_wear` 换上的那一身时，也会穿上它（见上文）。
 `ask_wear` 和非空白的 `outfit` 一起发，返回 `422`。
 
 **可选：图片输入（vision）。** 请求体可附加 `image_url` —— 绝对 `http(s)`
@@ -746,7 +746,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
   `output_regex`（见 [model-config.zh.md](model-config.zh.md)）。文本调用失败或回了空文本
   就降级成 `reply_image` —— 图才是这一轮的主体 —— 失败证据留在该行的
   失败列里。文本半边没有穿着一行，这次编辑既不问[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，
-  也不改变之后各轮回复带入的穿着，因为改好的图不记穿着。文本半边也没有所在地点那一行：
+  也不改变之后各轮回复带入的穿着，因为改好的图不存穿着。文本半边也没有所在地点那一行：
   这次编辑既不问[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)，也不问场景秘书。
 - `tier` / `prompt_traits` —— 给文本半边用，语义与聊天路径完全一致：`tier` 选
   `[tasks.chat_companion.tiers.<tier>]` 的模型和 `allow_traits`，`prompt_traits`
@@ -973,7 +973,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `kinds` | 选填。不带或 `null`：全部种类。数组：只抽列出的种类（`[]`：什么都不抽）。对象 `{"allow": […], "disallow": […]}`：`allow` 允许的种类（不带或 `null`：全部；`[]`：一种都没有）去掉 `disallow` 列出的种类；两边都列了的种类不抽，`{}` 等于全部种类。对象里出现未知的键，或出现未知种类，返回 `422`；写了 `taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、`custom_together` 或其余一起做的动作写入的三十八种之一，同样返回 `422`：它们由 engine 自己写入，从不抽取 |
 | `user_timezone`、`user_country`、`user_region`、`tier`、`prompt_traits`、`memory_scope`、`affinity_scope`、`audit` | 与 `/open` 相同，用于生成这条消息 |
 | `image` | 选填：`{"style", "aspect_ratio", "prompt_variant"}`，各字段与聊天回合的 `image` 相同（没有 `force`；不支持的 `aspect_ratio` 返回 `422`）。表示调用方能处理图：部署配了 `[tasks.chat_image_prompt_compose]` 时，`taking_selfie` 或 `strip` 的消息会带上她的图（见下）。不带、或没配 composer：只有文字。其他种类忽略它 |
-| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是 45 分钟内她最新那张图的穿着，前提是那张图由服装管家定穿着；不论开不开服装管家，她的 prompt 都会带上她在那张最新的图里为被接受的 `ask_wear` 换上的那一身 |
+| `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定；不论开不开服装管家，她存下的穿着是为被接受的 `ask_wear` 换上的那一身时，她的 prompt 都会带上它 |
 
 种类分四个类别（`category`）。`short` 与 `mid` 是插曲；`body` 与 `trip` 是持续数天的背景，背景进行期间插曲照样会发生。
 `period` 与 `period_scare` 进行期间两者都不算：它们是她的周期，与两者并行（见[她的周期](life-events-needs.zh.md#她的周期)）。
@@ -2243,7 +2243,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 `archived_sessions` 只算**这一次调用**翻掉的 session 数，所以重复调用返回 `200` 加 `0`。所有 channel 一起归档，语音和约会的子会话也在内 —— 单位是这段关系，不是某一个客户端看到的那部分。进行中的约会随之结束，还没结算的约会从此不再结算。
 
-**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。已归档会话里场景秘书的记录也留着，并且跨会话读取：在同一实例的新对话里，它最新的那条记录仍是两个任务的 `[上次所在]`；开着场景主管时，在它剩下的 45 分钟里，没有自己场景的 reply prompt 会把它带作 `刚才所在`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：开启服装管家时它的穿着进服装管家的 `[上次穿着]`；那张图由服装管家定穿着、或回应的是 `ask_wear` 时，进回复的穿着一行；要留着她换上那一身的一起下水的事件也读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
+**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），她存下的地方和穿着（`chat_scene_state`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。场景秘书的行作为审计留着，没有任何东西读回它们：同一实例上的新对话开始时没有存下的地方，也没有存下的穿着，所以两个任务都没有 `[上次所在]`，没有 prompt 带 `刚才所在` 或 `[刚才所在]`，服装管家也没有 `[上次穿着]`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：被接受的 `topless` 那一行的下半身，和要留着她换上那一身的一起下水的事件，仍然读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
 
 调用之后这些 session 在各处都不可见：history、affinity、session 列表、chat 与语音 turn 路由要么 404 要么直接不返回，`POST /comp/chat/start` 会新建 session 而不是恢复已归档的那个。
 
@@ -2770,7 +2770,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 `0`，并把 `erased_at` 往前移。
 - **请在删除该用户的 session 或角色实例之前调用。** 按关系分开的 insight 表和关系扫描的表只以实例为键，只有实例行还在时才够得着它们。
-- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写事实、画像、记忆、insight 和关系扫描，dreaming 回填也跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
+- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写事实、画像、记忆、insight、关系扫描，也不存地方和穿着，dreaming 回填也跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
 
 ### `POST /svc/v1/genomes`
 

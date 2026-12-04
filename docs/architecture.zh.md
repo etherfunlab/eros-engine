@@ -44,7 +44,14 @@ PDE 決策                eros_engine_core::pde::decide(&input) → ActionPlan
                          记录到 companion_decision_events——payload = 模型
                          返回的，inputs = 引擎供给它看的状态；可选的场景主管
                          [tasks.pde_scene] 与判断器并行，在回复路径之前汇合
-                         ——定这一轮她在哪，记录到 chat_scene_events）
+                         ——定这一轮她在哪，记录到 chat_scene_events；她的场景
+                         状态，即存在 chat_scene_state 里的地方和穿着，在场景
+                         主管开始之前读一次）
+       │
+       ▼
+本轮事实                由判定、场景主管的场景、场景状态和这一轮的事件一次
+                        构建 TurnFacts：回复、服装管家、图片合成器和场景秘书
+                        读的都是这一份事实
        │
        ▼
 action 分派             run_stream 里的 inline `match plan.action_type`：
@@ -56,8 +63,10 @@ action 分派             run_stream 里的 inline `match plan.action_type`：
 chat 執行               若有 ChatRequest：state.openrouter.execute(req).await?
                         （reply_text_image：图片合成器在 chat 调用前就已
                          tokio::spawn，文本回复流完后才 join——合成这一跳
-                         藏在 chat 调用下面）
+                         藏在 chat 调用下面；一张图把她的穿着存进
+                         chat_scene_state）
                         經 ChatRepo 寫入 assistant 消息
+                        在 final 帧之前把这一轮的场景存进 chat_scene_state
        │
        ▼
 spawn post_process     tokio::spawn——跟返回響應並行：
@@ -73,8 +82,8 @@ spawn post_process     tokio::spawn——跟返回響應並行：
                           → user_insights UPSERT，实验特性——不是
                           human_insights，不会被注入任何 prompt）
                         - 场景秘书（可选的 [tasks.scene_extraction]：LLM 记下
-                          她此刻在哪 → chat_scene_events，由场景主管和之后的
-                          reply prompt 读回）
+                          她此刻在哪 → chat_scene_events，并在同一个事务里把
+                          地方存进 chat_scene_state，供下一轮读取）
                         （六个 future 经 tokio::join! 并发执行）
                         - 关系扫描：本轮先于这六个计入所在关系；待扫轮数到
                           20 时，在它们之后就地扫描（dreaming）
@@ -134,7 +143,7 @@ eros-engine-server :8080
                        user_erasures
                        companion_decision_events
                        chat_images_events / chat_vision_events
-                       chat_scene_events
+                       chat_scene_events / chat_scene_state
                        llm_generations（每次 LLM 调用，审计）
 ```
 

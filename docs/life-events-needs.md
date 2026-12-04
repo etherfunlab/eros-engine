@@ -652,7 +652,7 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   This works with or without the LLM judge. `/open` greetings and event messages carry the same
   line. The reply prompts of voice calls, group turns and image edits read no events. While the
   [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on, a
-  `- 此刻所在：` line (the turn's scene) or a `- 刚才所在：` line (the scene secretary's last note)
+  `- 此刻所在：` line (the turn's scene) or a `- 刚才所在：` line (the place stored before the turn)
   sits between the anniversary lines and `正在经历`; the event draw reads neither.
 - **The image composer** gets one `[此刻状态]` section, after `[身体状态]`, with the labels of the
   background, her cycle and then the incident, joined by `；`:
@@ -1247,20 +1247,30 @@ ladder in a swim, her side of sex), for that one picture:
 | `favorite`, or no style | the steward's answer | the judge's `clothing`, else `（无）` |
 | any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
 
-Her last picture is the one the steward's `[上次穿着]` reads: her newest picture of the 45 minutes
-before the turn, whatever dressed it ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
+Her last picture is her newest picture of the 45 minutes before the turn whose slot had clothing
+or that carried `wear`, whatever dressed it, a picture taken for an event included
+([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
 So after a maid outfit, `topless` keeps the maid outfit's lower half; the line is the same for every
 gender. A steward chain that gives no answer falls back to the right-hand column, except that
 `favorite` and no style are `（无）`: with the steward on the judge's `clothing` is not used.
 
-**Afterwards.** The picture's audit row names the style she changed into (`inputs.wear`,
-[LLM audit](llm-audit.md#enginechat_images_events)), and that row is what she is wearing. For the
-45 minutes after it, until a newer picture, a reply without clothing of its own this turn carries
-its clothing as her outfit line, with the wardrobe steward on or off
+**Her reply on that turn.** An accepted ask dresses her reply's outfit line too, with or without a
+picture, and the outfit from before is not carried on that turn. With the steward off, the line is
+the right-hand column, and no line where it reads `（无）`. With the steward on, it is the left-hand
+column on the rows where the steward is not asked and the right-hand column on the others, except
+that `favorite` and no style have no line: the judge's `clothing` is not used, and the steward's
+answer reaches only the picture.
+
+**Afterwards.** The picture stores what she changed into as her outfit, with the style, and its
+audit row names the style too (`inputs.wear`,
+[LLM audit](llm-audit.md#enginechat_images_events)). For the
+45 minutes after it, until a newer picture stores another outfit, a reply without clothing of its
+own this turn carries it as her outfit line, with the wardrobe steward on or off
 ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)). With the
 steward on, the next picture's steward reads it in `[上次穿着]` and decides whether she still has
 it on. A picture whose slot the ask left empty (`favorite` or no style, with nothing to dress
-her) carries nothing and ends the outfit before it. A swimsuit, a towel or a bathrobe is also kept
+her) carries nothing and ends the outfit before it. A picture of an event she is dressed for by
+the engine (a swim, a bath, sex) does not end it. A swimsuit, a towel or a bathrobe is also kept
 into the water ([when she changed first](#when-she-changed-first)).
 
 ### She undresses for you
@@ -1544,7 +1554,7 @@ turn's own included:
 
 - `[此刻穿着]` is her side: 什么都没穿 for full naked, 半裸 for half naked, the text for custom,
   and 穿着衣服 for `remain_clothing: true`;
-- a `[亲密]` section follows `[对方]`, or `[此刻所在]` when there is no `[对方]`, or `[此刻状态]` when there is neither:
+- a `[亲密]` section follows `[对方]`, or `[此刻所在]` or `[刚才所在]` when there is no `[对方]`, or `[此刻状态]` when there is none of them:
 
   ```
   [亲密]
@@ -1621,7 +1631,7 @@ the chemistry tier. A female persona of a romance-compatible pair:
 
 | chemistry | not a virgin | a virgin |
 |---|---|---|
-| tier 1 (below 0.15) | `Tankini top` or `Bralette bikini`, at even odds per picture | `navy one-piece swimsuit with name patch and a front drain flap` |
+| tier 1 (below 0.15) | `Tankini top` or `Bralette bikini`, at even odds per event | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 2 (0.15 to 0.35) | `Triangle bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 3 (0.35 to 0.62) | `Bandeau bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 4 (0.62 to 0.90) | `Halter bikini` | `Halter bikini` |
@@ -1645,6 +1655,10 @@ nothing and the composer reads the judge's clothing, or the
 [wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) when it is on; a hot spring wears the sauna's towel, loose
 for a compatible pair.
 
+- **The tier-1 pick** is the event's: it is taken from the user message that placed the event, so
+  her reply and every picture of the event, a group picture included, name the same garment. An
+  event no user message placed picks for each picture, and an accepted `ask_wear` of `swimsuit`
+  picks once, for its own turn.
 - **The tier** is the chemistry score's, cut as every chemistry label is; 0.95 is a line inside
   tier 5. The score is the one the picture's path holds when it composes: a chat turn's affinity
   after decay and before this turn's deltas, a group speaker's seat, an event message's decayed
@@ -1661,12 +1675,15 @@ for a compatible pair.
   the accepted turn's own (the kind being placed counts as under way), any later picture while
   the event lasts, and the accepted turn's picture inside a date, where the kind is her state for
   that turn only.
-- **Only the composer's slot.** Her reply's clothing line, the judge's `clothing` and her
-  wardrobe are not touched, and the composer's audit row carries the clothing as sent in
-  `inputs.clothing`. That picture is then her newest with clothing, so later replies carry no
-  outfit from before it ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)),
-  unless it kept what she changed into (below). No other kind is covered: her own `showering` and
-  `bathing`, and every other together kind, read as "the state wins".
+- **The composer's slot and her reply.** On a 1:1 chat turn the same line is also her reply's
+  outfit line, on every turn of the event, whether it draws or not; a group speaker's reply and an
+  event message's text keep their own. The judge's `clothing` and her wardrobe are not touched, and
+  the composer's audit row carries the clothing as sent in `inputs.clothing`. The line is not
+  stored as her outfit: inside the 45 minutes, later replies carry the outfit from before the event
+  ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)), and the
+  steward's `[上次穿着]` reads it, unless a picture kept what she changed into (below), which is
+  stored. No other kind is covered: her own `showering` and `bathing`, and every other together
+  kind, read as "the state wins".
 
 #### When she changed first
 
@@ -1682,9 +1699,9 @@ together event keeps what she changed into, in place of the engine's line above:
 
 - **The read.** Each picture of the event reads her newest picture in the 45 minutes before the
   user's message that placed the event: the turn's own message on the turn that places it, the
-  row's `message_id` afterwards. It is the read behind the
-  [wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-  `[上次穿着]`, made at that message. When that picture's `inputs.wear` is one the table keeps for
+  row's `message_id` afterwards. It is the read behind an accepted `topless`'s line
+  ([her last picture](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)), made at
+  that message. When that picture's `inputs.wear` is one the table keeps for
   this kind and its slot is not empty, `[此刻穿着]` is that picture's clothing, verbatim, with the
   steward on or off. Otherwise the event is dressed as above.
 - **The whole event.** Every picture of the event reads from the same message and gets the same
