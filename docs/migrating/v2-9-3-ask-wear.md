@@ -10,6 +10,8 @@
 No migration, no config key, no route, frame, event kind or card key. One action type, `ask_wear`, with an optional `style` and, for `custom`, a `name`. The rows of five together kinds now point at the user's message that asked, so the event routes return a `message_id` for them. Each picture's audit `inputs` may gain one key, `wear`, and the steward's audit object one key, `asked`.
 **Design:** [`2026-12-01-ask-wear-design.md`](../superpowers/specs/2026-12-01-ask-wear-design.md), [`2026-12-04-ask-wear-more-styles-design.md`](../superpowers/specs/2026-12-04-ask-wear-more-styles-design.md)
 
+The other notes for this release are [the scene director and the scene secretary](v2-9-3-scene-director.md) and [conflict events by target](v2-9-3-conflict-events.md).
+
 The rules are in:
 - [asking her to change](../life-events-needs.md#asking-her-to-change) and [when she changed first](../life-events-needs.md#when-she-changed-first);
 - [the wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in);
