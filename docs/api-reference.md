@@ -473,7 +473,7 @@ physical or custom action → chemistry), and a refused `tip`, `bluff`, `threate
 | `give` | `item`: one of the categories below (required); `name`: optional, 1–32 chars; `quantity`: optional, 1–99, default 1 |
 | `kiss`, `hug`, `touch`, `lick`, `french_kiss`, `hug_from_behind`, `tease`, `pat`, `wink`, `blink`, `ask_massage`, `photo`, `strip`, `ask_strip`, `shower_together`, `bath_together`, `sauna_together`, `toilet_together`, `smoke_together`, `fall_asleep_together`, `walk_together`, `smoke_weed_together`, `jog_together`, `yoga_together`, `stargaze_together`, `ride_horse_together`, `streak_together`, `drink_together`, `hot_spring_together`, `fight_together`, `workout_together`, `swim_together`, `scuba_dive_together`, `surf_together`, `cycle_together`, `hike_together`, `ski_together`, `adventure_together`, `play_with_fire_together`, `sing_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `commit_crime_together`, `fish_together`, `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `ski_naked_together`, `hot_spring_naked_together`, `massage_together`, `massage_naked_together` | none |
 | `ask_dancing`, `dance_together`, `dance_naked_together` | both optional: `style`, which dance: one of `ballroom`, `courtly`, `sexy`, `tiktok`, `house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`, `ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`, `indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`, `geisha`, or `custom`; `name`: the dance in the user's own words, 1–32 chars after trimming, required with `style: "custom"` and refused with any other style or none |
-| `ask_wear` | both optional: `style`, which outfit: one of `home`, `casual`, `sportswear`, `work_uniform`, `underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`, `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`, `hawaiian`, `towel`, `bathrobe`, `topless`, or `custom`; `name`: the outfit in the user's own words, 1–32 chars after trimming, required with `style: "custom"` and refused with any other style or none. Refused with a non-blank `outfit` in the request |
+| `ask_wear` | both optional: `style`, which outfit: one of `home`, `casual`, `sportswear`, `work_uniform`, `underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`, `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`, `hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`, `hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`, or `custom`; `name`: the outfit in the user's own words, 1–32 chars after trimming, required with `style: "custom"` and refused with any other style or none. Refused with a non-blank `outfit` in the request |
 | `sex_together` | all optional: `name`, the act, 1–100 chars after trimming, or `name_base64`, the same as base64 (STANDARD) of UTF-8 text, not both; `active`: `user` \| `persona`; `remain_clothing`: `false` (default) \| `true` \| `{"active": …, "passive": …}`, each side `full_naked` \| `half_naked` \| `{"custom": "…"}` \| `{"custom_base64": "…"}`, custom text bounded and decoded as `name`; `ignore_orientation`: `false` (default) \| `true` (the passion group, below) |
 | `bluff`, `threaten`, `trick`, `challenge`, `bet` | none |
 | `propose`, `break_up` | none |
@@ -511,7 +511,7 @@ A turn is a user message of the text session or of one of its dates' sub-session
 
 **Asking her to strip.** `ask_strip` is the passive form of `strip`: the user asks her to undress, and she does it herself. Every rule is `strip`'s: refused before the judge for a pair that is not romance-compatible, decided by the judge otherwise, a refusal dropping chemistry, her picture on an accept. Accepted, how far she goes is set by the pair's chemistry tier, and reads as her clothing this turn, in her reply and in the picture: tier 1 自己脱了外套 (over a named `outfit`, 自己脱了外套，里面还穿着「{outfit}」), tier 2 自己脱到只剩内衣, tier 3 自己脱到只剩内裤，上身用手遮着 (自己脱到只剩内裤 for a persona who is not female), tier 4 自己全脱了，用手遮着, tier 5 自己全脱了，不遮不掩. The next turn she is dressed as usual. The judge is told what a yes means at that tier ([model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge)).
 
-**Asking her to change.** `ask_wear` asks her to change into an outfit: a `style`, `custom` with the outfit in the user's own `name`, or, without a style, whatever she likes. A style is checked against the action's own list: a style name that is only a dance style is an unknown style on `ask_wear`, and one that is only a wear style is an unknown style on a dance, each a `422`; `folk` (民族舞 on a dance, 民族服装 on `ask_wear`) and `custom` are valid on both. A `name` without `custom` and an `ask_wear` sent with a non-blank `outfit` (one of the two dresses her) are `422`s too. Each style is in an action group, which sets its rules as a together action's group does: `underwear` and `towel` are naturism (the `naturism` key rolls, her reply is `emotional`), `lingerie` is passion (refused before the judge for a pair that is not romance-compatible, by the test `strip` uses and with no bypass; her reply is `emotional`), `topless` is thrill (the `risky` key rolls), and every other style, `custom` and no style are general. A refusal drops chemistry, or bond for `topless`. It places no event, and an accepted one is not an `erotic` moment. Accepted with image capability, the turn comes back as her picture, dressed for the ask over any event under way. Her later replies carry what she changed into for up to 45 minutes, until a newer picture, and a swimsuit, a towel or, into a hot spring or a sauna, a bathrobe stays on through a swim, scuba dive, surf, hot spring or sauna together the user starts in that time (what she wears in the water, below). The history routes return `style` and `name` as sent. The styles' words and groups are in [life-events-needs.md](life-events-needs.md#asking-her-to-change); who writes what she wears in the picture is in [model-config.md](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in).
+**Asking her to change.** `ask_wear` asks her to change into an outfit: a `style`, `custom` with the outfit in the user's own `name`, or, without a style, whatever she likes. A style is checked against the action's own list: a style name that is only a dance style is an unknown style on `ask_wear`, and one that is only a wear style is an unknown style on a dance, each a `422`; `folk` (民族舞 on a dance, 民族服装 on `ask_wear`) and `custom` are valid on both. A `name` without `custom` and an `ask_wear` sent with a non-blank `outfit` (one of the two dresses her) are `422`s too. Each style is in an action group, which sets its rules as a together action's group does: `underwear` and `towel` are naturism (the `naturism` key rolls, her reply is `emotional`), `lingerie` and `sexy_pajamas` are passion (refused before the judge for a pair that is not romance-compatible, by the test `strip` uses and with no bypass; her reply is `emotional`), `topless` is thrill (the `risky` key rolls), and every other style, `custom` and no style are general. A refusal drops chemistry, or bond for `topless`. It places no event, and an accepted one is not an `erotic` moment. Accepted with image capability, the turn comes back as her picture, dressed for the ask over any event under way. Her later replies carry what she changed into for up to 45 minutes, until a newer picture, and a swimsuit, a towel or, into a hot spring or a sauna, a bathrobe stays on through a swim, scuba dive, surf, hot spring or sauna together the user starts in that time (what she wears in the water, below). The history routes return `style` and `name` as sent. The styles' words and groups are in [life-events-needs.md](life-events-needs.md#asking-her-to-change); who writes what she wears in the picture is in [model-config.md](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in).
 
 **Dance styles.** `ask_dancing`, `dance_together` and `dance_naked_together` may say which dance, with `style` (and `name` for `custom`). The style is wording only: it is named to the judge and to her (想和你一起跳探戈, 想看你跳「机械舞」), on the dance's event while it lasts and in the picture's state, and it changes no rule. The history routes return `style` and `name` as sent. The style's words are in [life-events-needs.md](life-events-needs.md#dance-styles).
 
@@ -588,7 +588,7 @@ Starting it ends an incident under way and leaves a background going. None takes
 (`shower_together`, `bath_together`, `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`,
 `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `ski_naked_together`,
 `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together`, `sex_together`),
-an `ask_wear` of `underwear`, `towel` or `lingerie`, `propose`, `break_up`, `threaten` or `tip` is answered in
+an `ask_wear` of `underwear`, `towel`, `lingerie` or `sexy_pajamas`, `propose`, `break_up`, `threaten` or `tip` is answered in
 the `emotional` tone, accepted or refused: the reply is written from the persona, the action and
 her response, without the chat history, the user profile or the affinity conclusions. The
 response itself is decided as above. The reply's rows carry `metadata.tone = "emotional"`. A
@@ -1258,7 +1258,9 @@ which runs beside both ([her cycle](life-events-needs.md#her-cycle)).
 |---|---|---|---|
 | `short` | `police_encounter` | 30 min | the police stop her |
 | `short` | `animal_encounter` | 1 h | she meets a stray animal |
-| `short` | `hit_someone` | 1 h | she hit someone |
+| `short` | `hit_stranger` | 1 h | she hit a stranger |
+| `short` | `hit_superior` | 1 h | she hit someone above her |
+| `short` | `hit_client` | 1 h | she hit a client |
 | `short` | `sudden_desire` | 1 h | she suddenly wants it |
 | `short` | `showering` | 30 min | she is about to shower |
 | `short` | `bathing` | 1 h | she is in the bath |
@@ -1266,9 +1268,13 @@ which runs beside both ([her cycle](life-events-needs.md#her-cycle)).
 | `short` | `period_scare` | until 1–3 d after her period is due | her period is late — a false alarm; drawn only in the three days before it is due |
 | `short` | `pregnancy_scare` | 1 h | a pregnancy test comes up positive — a false alarm |
 | `short` | `got_bumped` | 30 min | someone or a vehicle brushes into her on foot |
-| `short` | `quarrel` | 1 h | she had a row with someone |
+| `short` | `want_quarrel` | 1 h | she is seething and wants to quarrel with the user |
+| `short` | `want_quarrel_stranger` | 1 h | a stranger has set her off and she wants to quarrel with them |
+| `short` | `want_quarrel_superior` | 1 h | she is seething at someone above her and wants to quarrel with them |
+| `short` | `want_quarrel_client` | 1 h | she is seething at a client and wants to quarrel with them |
+| `short` | `scolded_by_stranger` | 1 h | a stranger told her off in the street |
 | `short` | `scolded_by_superior` | 1 h | someone above her told her off — a boss, a manager, a master, a sovereign, by her world |
-| `short` | `scolded_superior` | 1 h | she told off someone above her |
+| `short` | `scolded_by_client` | 1 h | a client told her off |
 | `short` | `saw_bag` | 1 h | she has her eye on a bag (female persona) |
 | `short` | `saw_clothes` | 1 h | she has her eye on a piece of clothing (female persona) |
 | `short` | `admiring_scenery` | 1 h | she is taking in a view |
@@ -1293,7 +1299,9 @@ which runs beside both ([her cycle](life-events-needs.md#her-cycle)).
 | `short` | `using_toilet` | 30 min | she is in the bathroom (never a machine persona) |
 | `mid` | `temp_work` | 4 h | she is called in to work |
 | `mid` | `ex_message` | 3 h | her ex texts her |
-| `mid` | `got_hit` | 4 h | someone hit her |
+| `mid` | `got_hit_by_stranger` | 4 h | a stranger hit her |
+| `mid` | `got_hit_by_superior` | 4 h | someone above her hit her |
+| `mid` | `got_hit_by_client` | 4 h | a client hit her |
 | `mid` | `breakup` | 4 h | she just broke up |
 | `mid` | `working_out` | 1–2 h | she is working out |
 | `mid` | `reading` | 1–3 h | she is reading |
@@ -1327,8 +1335,13 @@ which runs beside both ([her cycle](life-events-needs.md#her-cycle)).
 | `trip` | `long_trip` | 3–7 d | a long trip |
 | `trip` | `hometown_visit` | 72 h | a visit home |
 
-A range is drawn when the event starts. That is 70 drawable kinds. Both genders
+A range is drawn when the event starts. That is 78 drawable kinds. Both genders
 draw both gatherings, at the same weight; that is deliberate.
+
+The conflict kinds name who the other side is: the user (`want_quarrel`), a stranger,
+someone above her or a client. Wanting to quarrel has not happened yet: she is holding
+it in. Being told off, hitting and being hit have. The rules are in
+[life-events-needs.md](life-events-needs.md#conflict-by-target).
 
 Forty-six more kinds are never drawn: `taking_space` (a separation of the retired
 ask for space, 12–24 h, offline) and `fell_out` (its falling-out, 1 h), which the
@@ -1368,9 +1381,11 @@ a caller that serves them only to some users leaves them out with
 `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
 `naked_hot_spring_together`, `naked_dancing_together` and `naked_massaging_together` carry them
 too, but only the accepted action that places each does,
-so such a caller does not send those actions. `scolded_by_superior` and
-`scolded_superior` assume someone above her; for a persona with no one above
-her, the caller disallows them. A `disallow` list leaves every other kind in,
+so such a caller does not send those actions. `want_quarrel_superior`,
+`scolded_by_superior`, `hit_superior` and `got_hit_by_superior` assume someone
+above her, and `want_quarrel_client`, `scolded_by_client`, `hit_client` and
+`got_hit_by_client` that she has clients; for a persona with no one above her or
+no clients, the caller disallows them. A `disallow` list leaves every other kind in,
 including kinds the engine adds later. An array or an `allow` list draws only
 the kinds it names: a caller that allow-lists adds `want_to_go_out` and
 `want_to_go_home` to draw them.
@@ -1384,7 +1399,9 @@ The draw:
   way is no incident and stops nothing. While a background is
   under way, only incidents are drawn; in hospital or after surgery, not the
   ones that need her out and about (`temp_work`, `police_encounter`,
-  `animal_encounter`, `hit_someone`, `got_hit`, `working_out`,
+  `animal_encounter`, `want_quarrel_stranger`, `scolded_by_stranger`,
+  `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`,
+  `got_hit_by_superior`, `got_hit_by_client`, `working_out`,
   `on_the_way`, `in_battle`, `got_bumped`, `saw_bag`, `saw_clothes`,
   `out_shopping`, `bros_gathering`, `sis_gathering`, `admiring_scenery`,
   `admiring_art`, `watching_show`, `on_the_road`, `having_sex`,
@@ -1450,9 +1467,10 @@ The draw:
   | `is_virgin` | `true` / `false` (default) | `having_sex` and `just_have_sex` are a fifth as likely until her first `having_sex`, `just_have_sex` or `having_sex_together` event, after which the key no longer applies to them. `true` also keeps her out of the `erotic` tone below chemistry tier 4, and that does not lapse |
   | `sex_addict` | `true` / `false` / absent | `sudden_desire`, `strip`, `streaking` and `just_have_sex` come up three times / a third as often within `short`; their gates hold. Only `true` draws `having_sex` and `masturbating`. With `tones.erotic` on, `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone from chemistry tier 3 |
   | `hygienic` | `true` / `false` / absent | `showering`, `bathing`, `want_hot_spring` and `want_sauna` come up three times / a third as often within `short`; it also sets when she asks for a bath together ([below](#post-v2compsessionsession_idlife-choiceschoice_id)) |
-  | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `scolded_by_superior`, `scolded_superior` and `business_trip` come up a third as often / as they are / three times as often within their categories, and a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` is also career-minded: with [`tones.focused`](model-config.md#tones--chat-tones-chat-task-only) above 0, a turn that may draw a tone, off work and with no incident under way, is answered in the `focused` tone 1 time in 8 ([at work](life-events-needs.md#at-work)) |
+  | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client (`want_quarrel_superior`, `want_quarrel_client`, `scolded_by_superior`, `scolded_by_client`, `hit_superior`, `hit_client`, `got_hit_by_superior`, `got_hit_by_client`) come up a third as often / as they are / three times as often within their categories, and a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` is also career-minded: with [`tones.focused`](model-config.md#tones--chat-tones-chat-task-only) above 0, a turn that may draw a tone, off work and with no incident under way, is answered in the `focused` tone 1 time in 8 ([at work](life-events-needs.md#at-work)) |
   | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | `outdoor`: the outdoor kinds come up three times as often and the indoor kinds a third as often within their categories; `indoor` the reverse. Kinds that can take her offline are neutral and untouched; the place of each kind is listed in [life-events-needs.md](life-events-needs.md#outdoors-or-in); any other value reads as `neutral` |
-  | `setting` | `"modern"` (default), `"fantasy"` | the world she lives in: a `fantasy` persona never draws `police_encounter`, `showering`, `taking_selfie`, `gaming`, `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`, `scolded_superior`, `saw_bag`, `saw_clothes`, `out_shopping`, `want_to_quit_job` or `admiring_art`, whatever `kinds` or `prefer_events` say; a persona that is not `fantasy` refuses the user's `fight_together`, and a `fantasy` one the user's `cycle_together` ([above](#post-compchatsession_idmessagestream)); any other value reads as `modern` |
+  | `moody` | `true` / `false` / absent | the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`) come up three times / a third as often within their categories; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` on, `moody` also scales how often an everyday reply is `emotional` ([`tones`](model-config.md#tones--chat-tones-chat-task-only)) |
+  | `setting` | `"modern"` (default), `"fantasy"` | the world she lives in: a `fantasy` persona never draws `police_encounter`, `showering`, `taking_selfie`, `gaming`, `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`, `on_a_cruise`, `on_a_bus`, `on_a_train`, `on_a_plane`, `driving`, `saw_bag`, `saw_clothes`, `out_shopping`, `want_to_quit_job` or `admiring_art`, whatever `kinds` or `prefer_events` say; a persona that is not `fantasy` refuses the user's `fight_together`, and a `fantasy` one the user's `cycle_together` ([above](#post-compchatsession_idmessagestream)); any other value reads as `modern` |
   | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy` | each `true` / `false` / absent | whether she smokes, drinks, uses weed, drinks coffee, loves good food, has a sweet tooth, a taste for salt, a taste for spice: the more are `true`, the sooner her `indulgence` comes back to `high` and weighs the pick; a `false` key can make her refuse a `give` of that thing (`sugar`: `dessert`; `salty` and `spicy` are the key of no item), or the together action that takes it (`smoking`: `smoke_together`, `drug`: `smoke_weed_together`, `alcoholic`: `drink_together`) ([above](#post-compchatsession_idmessagestream)); `smoking`, `alcoholic` and `drug` set to `true` let her draw `smoking`, `drinking` and `smoking_weed` |
   | `diet` | `true` / `false` / absent | `true`: she is on a diet, and can refuse a `give` of `food`, `cuisine` or `dessert` ([above](#post-compchatsession_idmessagestream)); it is not a habit and does not move `indulgence` |
   | `dance`, `naturism`, `risky` | each `"love"` / `"neutral"` (default) / `"dislike"` | how she takes a dance (`ask_dancing`, `dance_together`), a naturism together action or an `ask_wear` of `underwear` or `towel`, and a thrill together action, an `ask_wear` of `topless` or a `bet`: `love` accepts two times in three before the judge, `dislike` refuses two times in three ([above](#post-compchatsession_idmessagestream)); no life event reads them |

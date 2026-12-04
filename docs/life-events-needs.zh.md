@@ -172,7 +172,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 
 ### 类别
 
-可抽取的事件共 70 种，每一种属于一个类别，类别决定它的形态：
+可抽取的事件共 78 种，每一种属于一个类别，类别决定它的形态：
 
 | `category` | 形态 | 持续 | 类别权重 | 类别冷却 |
 |---|---|---|---|---|
@@ -205,7 +205,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 抽取是输入加三个随机数（两段各一个，时长一个）的纯函数。
 
 1. **资格。** 一个种类同时满足下面几条才有资格：
-   - 调用方的 `kinds` 允许它（[见下](#调用方的-kinds)；不带表示全部 70 种）；
+   - 调用方的 `kinds` 允许它（[见下](#调用方的-kinds)；不带表示全部 78 种）；
    - 它属于她的世界（见[下文](#她的世界)）；
    - 过了它的门槛（见下）；
    - 它自己的冷却已过；
@@ -216,7 +216,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 2. **类别。** 每个至少有一个合格种类的类别，权重是类别权重乘以角色系数。掷一次随机数，按累计权重选一个。
 3. **种类。** 该类别里每个合格种类的权重是基础权重乘以它的各项[需求系数](#1-需求给种类加权)、
    `prefer_events` 系数、[关联系数](#关联系数)，少数种类再乘一个角色系数（[`is_virgin`](#角色设置)、
-   [`homesick`](#角色设置)、[`sex_addict`](#角色设置)、[`hygienic`](#角色设置)、[`employed`](#角色设置)、[`outdoorsy`](#户外还是室内)）。再掷一次，选一个。
+   [`homesick`](#角色设置)、[`sex_addict`](#角色设置)、[`hygienic`](#角色设置)、[`employed`](#角色设置)、[`moody`](#角色设置)、[`outdoorsy`](#户外还是室内)）。再掷一次，选一个。
 4. **时长。** 固定时长照用；区间则掷出来。`period` 和 `period_scare` 的时长由[她的周期](#她的周期)决定。
 
 没有合格种类就没有事件，响应是 `{"event": null, "message": null}`。只要有合格种类，抽取就一定得到事件。
@@ -229,8 +229,9 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 
 - 有插曲在进行时，完全不抽，连背景也不抽。进行中的 `period_scare` 不是插曲，什么都不挡（见[她的周期](#她的周期)）。
 - 有背景在进行时，不会抽第二个背景，插曲照抽；只是住院（`hospitalized`）和术后（`post_surgery`）期间，
-  需要她出门活动的那几种不抽：`temp_work`、`police_encounter`、`animal_encounter`、`hit_someone`、
-  `got_hit`、`working_out`、`on_the_way`、`in_battle`、`got_bumped`、`saw_bag`、`saw_clothes`、`out_shopping`、
+  需要她出门活动的那几种不抽：`temp_work`、`police_encounter`、`animal_encounter`、`want_quarrel_stranger`、
+  `scolded_by_stranger`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、
+  `got_hit_by_client`、`working_out`、`on_the_way`、`in_battle`、`got_bumped`、`saw_bag`、`saw_clothes`、`out_shopping`、
   `bros_gathering`、`sis_gathering`、`admiring_scenery`、`admiring_art`、`watching_show`、`on_the_road`、`having_sex`、
   `bird_encounter`、`streaking`、`got_lost`、`drinking`、`smoking`、`smoking_weed`、`just_have_sex`。
   `traveling_together` 期间，不抽任何可能让她离线的种类，也不抽 `just_have_sex`：她和用户在一起。
@@ -252,7 +253,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 ### 冷却与上限
 
 - **按种类。** 一个种类要等它最新一次事件*开始*后过了冷却才能再开始，不是结束后。冷却最短 12 小时
-  （`showering`、`reading` 等），重的种类很长（`hit_someone` 14 天、`breakup` 30 天、`hospitalized` 60 天、
+  （`showering`、`reading` 等），重的种类很长（打人与被打的六种 14 天、`breakup` 30 天、`hospitalized` 60 天、
   `post_surgery` 90 天）。四个 `trip` 种类自己没有冷却，由类别冷却管。
 - **按类别。**`body` 每两周最多开始一次，`trip` 每周最多开始一次，不论具体是哪个种类。`short` 与 `mid` 没有。
 - **离线类共享。** 任何一个离线类种类开始后的 12 小时里，所有离线类种类都没有资格，不论刚才是哪一个；
@@ -293,7 +294,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 
 ### 角色设置
 
-角色 genome 的 `art_metadata` 里有十七个键，由 engine 读取，由写角色的人填写，和 `gender`、`birthday`、
+角色 genome 的 `art_metadata` 里有二十五个键，由 engine 读取，由写角色的人填写，和 `gender`、`birthday`、
 `timezone` 放在一起：
 
 | 键 | 取值 | 效果 |
@@ -305,8 +306,9 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `is_virgin` | `true`、`false`（默认） | 她还是处女期间，`having_sex` 在 `mid` 内、`just_have_sex` 在 `short` 内权重为五分之一。卡上为 `true` 时，chemistry 在档 4 以下她的回复不会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)） |
 | `sex_addict` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `sudden_desire`、`strip`、`streaking` 与 `just_have_sex` 3 倍，`false` 时三分之一；它们的门槛两种情况都照旧。只有 `true` 才会抽到 `having_sex` 和 `masturbating`。`true` 还让她日常的回合有八分之一的机会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)） |
 | `hygienic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `showering`、`bathing`、`want_hot_spring` 与 `want_sauna` 3 倍，`false` 时三分之一；它也决定[一起洗澡](#一起洗澡)要 chemistry 到第几档 |
-| `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`scolded_by_superior`、`scolded_superior` 与 `business_trip` 在各自类别内分别为三分之一、1 倍、3 倍；`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示她有事业心：`tones.focused` 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气（见[上班时](#上班时)） |
+| `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（见[冲突的对象](#冲突的对象)）在各自类别内分别为三分之一、1 倍、3 倍；`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示她有事业心：`tones.focused` 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气（见[上班时](#上班时)） |
 | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | 每个类别内部：`outdoor` 时户外种类 3 倍、室内种类三分之一，`indoor` 反过来；中性种类不动（见[下文](#户外还是室内)）；其他值按 `neutral` 读 |
+| `moody` | `true`、`false`、不写（默认） | 各自类别内部：`true` 时十三种冲突类种类（见[冲突的对象](#冲突的对象)）3 倍，`false` 时三分之一；`got_bumped` 是意外，不动；不是布尔值的按不写读。`tones.emotional` 大于 0 时，它还决定日常回复用 `emotional` 语气的频率（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
 | `setting` | `"modern"`（默认）、`"fantasy"` | 她生活的世界（见[下文](#她的世界)）；不是 `fantasy` 的角色拒绝用户的 `fight_together`，`fantasy` 的角色拒绝用户的 `cycle_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）；其他值按 `modern` 读 |
 | `species` | 任意词 | `"robot"` 和 `"android"` 是机器：她没有月经，不会抽到 `pregnancy_scare`、`using_toilet`，也拒绝用户的 `toilet_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"human"` 以外的其他词让她没有月经，除非 `period` 为 `true`；抽取的其余部分不受影响。这个词对 prompt 的作用见 [eros-character-v1.1.md](eros-character-v1.1.md) |
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
@@ -321,7 +323,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 其中任何一种的第一条行写下之后就不再是了，不需要任何写入：下一次抽取读到那一行就行。她在约会里答应的 `sex_together` 不写行，所以不改变这一点。这个键不进任何
 prompt；她是什么样的人由写角色的人写进人设，和其他人设事实一样。`sex_addict` 同样不进任何 prompt。`erotic` 语气读的是卡上的 `is_virgin` 本身，不是这个推导出来的结果（见[她想要你的时候](#她想要你的时候)）。
 
-`hygienic`、`employed` 和 `outdoorsy` 也不进任何 prompt，而且不算习惯：它们不影响 `indulgence`。`hygienic` 是单独的一个系数，
+`hygienic`、`employed`、`outdoorsy` 和 `moody` 也不进任何 prompt，而且不算习惯：它们不影响 `indulgence`。`hygienic` 和 `moody` 各是单独的一个系数，
 和同一种类上的需求系数相乘。`employed` 不动 `busy` 和 `in_battle`，也不改任何冷却或时长。
 
 #### 户外还是室内
@@ -330,9 +332,9 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 | 场所 | `short` | `mid` |
 |---|---|---|
-| 户外 | `police_encounter`、`animal_encounter`、`on_the_way`、`got_bumped`、`admiring_scenery`、`bird_encounter`、`want_to_see_sea`、`want_hot_spring`、`got_lost`、`missed_ride` | `on_the_road`、`on_a_boat`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`want_to_go_out` |
-| 室内 | `showering`、`bathing`、`scolded_by_superior`、`scolded_superior`、`admiring_art`、`want_sauna`、`using_toilet` | `reading`、`gaming`、`want_to_go_home` |
-| 中性 | 其余 `short` 种类，性相关的种类与 `streaking` 都在其中 | 其余 `mid` 种类 |
+| 户外 | `police_encounter`、`animal_encounter`、`on_the_way`、`got_bumped`、`admiring_scenery`、`bird_encounter`、`want_to_see_sea`、`want_hot_spring`、`got_lost`、`missed_ride`、`want_quarrel_stranger`、`scolded_by_stranger`、`hit_stranger` | `on_the_road`、`on_a_boat`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`want_to_go_out`、`got_hit_by_stranger` |
+| 室内 | `showering`、`bathing`、`admiring_art`、`want_sauna`、`using_toilet`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client` | `reading`、`gaming`、`want_to_go_home`、`got_hit_by_superior`、`got_hit_by_client` |
+| 中性 | 其余 `short` 种类，性相关的种类、`streaking` 与 `want_quarrel` 都在其中 | 其余 `mid` 种类 |
 
 可能让她离线的种类（`asleep`、`in_battle`、`busy`、`away_from_phone`、`out_shopping`、两个聚会、`having_sex`）一律中性，
 所以 `outdoorsy` 不会改变她联系不上的频率。它和同一种类上的其他系数相乘，不改门槛、冷却、时长，也不改各类别出现的比例。
@@ -376,12 +378,12 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 | `hometown_visit` | `bros_gathering`、`sis_gathering` |
 | `hospitalized`、`post_surgery` | `reading`、`gaming` |
 | 她的经期：`period` 那一行，或[她的周期](#她的周期)推导出的经期 | `irritable`、`unwell` |
-| `breakup`、`quarrel`、`scolded_by_superior`、`in_battle` | `irritable` |
-| `got_hit`、`got_bumped` | `unwell` |
+| `breakup`、`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`in_battle` | `irritable` |
+| `got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`、`got_bumped` | `unwell` |
 | `working_out` | `showering`、`bathing` |
 | `ex_message`、`breakup` | `ex_wants_back` |
-| `scolded_by_superior`、`temp_work` | `want_to_quit_job` |
-| `breakup`、`quarrel`、`want_to_quit_job` | `pondering_life` |
+| `scolded_by_superior`、`scolded_by_client`、`temp_work` | `want_to_quit_job` |
+| `breakup`、`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`want_to_quit_job` | `pondering_life` |
 | `pondering_life` | `want_to_see_sea` |
 
 她下一次月经该来之前的三天里，若有 `having_sex`、`just_have_sex` 或 `having_sex_together` 开始，`period_scare`
@@ -397,9 +399,9 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 | `kinds` | 可以抽的种类 |
 |---|---|
-| 不带或 `null` | 全部 70 种 |
+| 不带或 `null` | 全部 78 种 |
 | `[]` | 一种都不抽：响应是 `{"event": null, "message": null}` |
-| `["reading", "quarrel"]` | 只抽列出的 |
+| `["reading", "want_quarrel"]` | 只抽列出的 |
 | `{"allow": […], "disallow": […]}` | `allow` 允许的，去掉 `disallow` 列出的 |
 
 对象里，`allow` 不带或为 `null` 表示全部允许，`[]` 表示一种都不允许；`disallow` 不带、为 `null` 或 `[]` 都不去掉任何种类；
@@ -410,8 +412,8 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 有七种带成人题材：`sudden_desire`、`strip`、`streaking`、`having_sex`、`just_have_sex`、`masturbating`，以及隐含性行为的 `pregnancy_scare`。engine 不内建这类分组；只对部分用户提供这类内容的调用方，
 把它们列进 `disallow`。`having_sex_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、
-`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together` 和 `naked_massaging_together` 也带成人题材，但不会被抽到：只有写入它们的那个动作被接受时才会写入，所以这样的调用方不发这些动作。`scolded_by_superior` 与 `scolded_superior` 假定她有上级，在她的世界里读作老板、上司、领导、主人或君主；
-没有上级的角色同样交给 `disallow` 排除。
+`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together` 和 `naked_massaging_together` 也带成人题材，但不会被抽到：只有写入它们的那个动作被接受时才会写入，所以这样的调用方不发这些动作。`want_quarrel_superior`、`scolded_by_superior`、`hit_superior` 与 `got_hit_by_superior` 假定她有上级，在她的世界里读作老板、上司、领导、主人或君主；
+没有上级的角色同样交给 `disallow` 排除。`want_quarrel_client`、`scolded_by_client`、`hit_client` 与 `got_hit_by_client` 假定她有客户，没有客户的角色也一样。
 
 ### 发起一次抽取
 
@@ -438,7 +440,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   以 `你正在经期` 开头，有背景时排在背景的状态之后：`（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。）`。
 
 **情绪化语气。** 部署打开 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，
-十六种事件用 `emotional` 语气讲出来：`quarrel`、`scolded_by_superior`、`scolded_superior`、`got_hit`、`hit_someone`、`police_encounter`、`ex_wants_back`、`irritable`、`want_to_quit_job`、`unwell`、`sick`、`period`、`sudden_desire`、`drinking`、`smoking_weed`、`just_have_sex`。这时请求只有情绪化的 system prompt 和提示：没有历史窗口、
+二十五种事件用 `emotional` 语气讲出来：十三种冲突类（`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`）、`got_bumped`、`police_encounter`、`ex_wants_back`、`irritable`、`want_to_quit_job`、`unwell`、`sick`、`period`、`sudden_desire`、`drinking`、`smoking_weed`、`just_have_sex`。这时请求只有情绪化的 system prompt 和提示：没有历史窗口、
 没有记忆召回、没有用户画像，也没有亲密度结论；`[shared_memories]` 放这段关系最近的三个 episode，`[now]`
 保留正在进行的事件。这条消息的行带 `metadata.tone = "emotional"`。其余事件，以及语气关闭时的所有事件，
 照上面的方式讲。`sudden_desire` 的那条消息，在[那种语气](#她想要你的时候)掷中时改用 `erotic`。
@@ -881,7 +883,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 
 ### 请她换衣服
 
-`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是二十一种固定款式之一，
+`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是二十九种固定款式之一，
 或 `custom` 加一个用户自己说的 `name`（1 到 32 个字符）；不带款式时，换什么由她挑。它不写事件，也没有哪个款式会因她的世界、
 种族或性别被排除。
 
@@ -908,6 +910,14 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | `towel` | 浴巾 | 天然组 |
 | `bathrobe` | 浴袍 | 一般组 |
 | `topless` | 上空 | 刺激组 |
+| `pajamas` | 睡衣 | 一般组 |
+| `sexy_pajamas` | 性感睡衣 | 激情组 |
+| `hanfu` | 汉服 | 一般组 |
+| `court_dress` | 西式宫廷服 | 一般组 |
+| `yuppie` | 雅痞装 | 一般组 |
+| `gentleman` | 绅士服 | 一般组 |
+| `jk_uniform` | 日式校服（JK 制服） | 一般组 |
+| `jersey` | 球衣 | 一般组 |
 | `custom` | 「{name}」 | 一般组 |
 
 不带款式的 `ask_wear` 属于一般组。这里的分组就是一起做的动作的那套分组（见[一起做的动作的分组](#一起做的动作的分组)），
@@ -921,7 +931,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | 激情组 | 性向不相容的一对和 `strip` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官；没有任何办法越过这道门槛（`ignore_orientation` 只属于 `sex_together`）；语气开启时她的回复用 `emotional` |
 
 被拒时（包括门槛上的拒绝）降一条线的一档：`topless` 降 bond，和被拒的刺激组动作一样；其余款式降 chemistry，和被拒的
-`ask_dancing` 一样。`topless` 没有性向门槛，也不用 `emotional` 语气。被接受的 `ask_wear`（包括 `lingerie`）不是 `erotic` 语气的固定时刻，
+`ask_dancing` 一样。`topless` 没有性向门槛，也不用 `emotional` 语气。被接受的 `ask_wear`（包括 `lingerie` 和 `sexy_pajamas`）不是 `erotic` 语气的固定时刻，
 `dance` 键也不读它。她的经期不对它掷骰；读事件种类的规则（chemistry 下降时结束、她压住自己的请求、故事导演）与它无关：它不写任何种类。
 
 判官的 `[用户动作]` 行、她回复里的动作提示和合成器的用户那一行，读到的都是同一句：
@@ -1311,10 +1321,42 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 
 提示只陈述事实，细节由她填：什么鸟、前任说了什么、工作的事她打算怎么办。`high` 的 `outing` 让 `want_to_see_sea` 权重翻倍（见[下文](#1-需求给种类加权)）；
 `hygienic` 把 `want_hot_spring` 和 `want_sauna` 和洗澡、泡澡一起缩放（见[角色设置](#角色设置)）。一件事会牵出另一件：前任发来消息或刚分手，前任更可能来求复合；
-被上级骂或临时接到工作，她更可能想辞职；分手、吵架或想辞职，会让她想起人生；想人生又会让她想去看海（见[关联系数](#关联系数)）。
+被上级或客户骂了、或临时接到工作，她更可能想辞职；分手、想吵架或想辞职，会让她想起人生；想人生又会让她想去看海（见[关联系数](#关联系数)）。
 住院和术后期间，她不会遇到鸟，也不会裸奔；那几种「想去」和两种心事照样会来。
 
 `streaking` 和 `strip` 一样带成人题材：`sex_addict` 对它的缩放与 `sudden_desire` 相同，只对部分用户提供这类内容的调用方把它排除。
+
+### 冲突的对象
+
+十三种讲出来的插曲写明对方是谁：用户（只有 `want_quarrel`）、路人、上级或客户。想吵架还没有发生：她正憋着。被骂、打人和被打已经发生。它们都没有门槛，不会让她离线，也不带图，两个世界都适用（见[下文](#她的世界)）。每一种都用 `emotional` 语气讲（见[她怎么讲出来](#她怎么讲出来)），`got_bumped` 也一样。
+
+| 种类 | 标签 | 类别 | 权重 | 冷却 | 持续 | 场所 | 提示 |
+|---|---|---|---|---|---|---|---|
+| `want_quarrel` | 想跟对方吵架 | `short` | 0.25 | 48 小时 | 1 小时 | 中性 | `（你现在心里憋着火，很想跟对方吵一架。）` |
+| `want_quarrel_stranger` | 想跟路人吵架 | `short` | 0.25 | 48 小时 | 1 小时 | 户外 | `（你刚在外面被一个路人惹到了，很想跟那人吵一架。）` |
+| `want_quarrel_superior` | 想跟上级吵架 | `short` | 0.25 | 48 小时 | 1 小时 | 室内 | `（你现在对上级憋着火，很想跟上级吵一架。）` |
+| `want_quarrel_client` | 想跟客户吵架 | `short` | 0.25 | 48 小时 | 1 小时 | 室内 | `（你现在对一个客户憋着火，很想跟那个客户吵一架。）` |
+| `scolded_by_stranger` | 被路人骂了 | `short` | ⅓ | 72 小时 | 1 小时 | 户外 | `（你刚在外面被一个路人骂了一顿。）` |
+| `scolded_by_superior` | 被上级骂了 | `short` | ⅓ | 72 小时 | 1 小时 | 室内 | `（你刚被上级骂了一顿。）` |
+| `scolded_by_client` | 被客户骂了 | `short` | ⅓ | 72 小时 | 1 小时 | 室内 | `（你刚被一个客户骂了一顿。）` |
+| `hit_stranger` | 打了路人 | `short` | ⅙ | 14 天 | 1 小时 | 户外 | `（你刚动手打了一个路人。）` |
+| `hit_superior` | 打了上级 | `short` | ⅙ | 14 天 | 1 小时 | 室内 | `（你刚动手打了上级。）` |
+| `hit_client` | 打了客户 | `short` | ⅙ | 14 天 | 1 小时 | 室内 | `（你刚动手打了一个客户。）` |
+| `got_hit_by_stranger` | 被路人打了 | `mid` | ⅙ | 14 天 | 4 小时 | 户外 | `（你刚被一个路人打了。）` |
+| `got_hit_by_superior` | 被上级打了 | `mid` | ⅙ | 14 天 | 4 小时 | 室内 | `（你刚被上级打了。）` |
+| `got_hit_by_client` | 被客户打了 | `mid` | ⅙ | 14 天 | 4 小时 | 室内 | `（你刚被一个客户打了。）` |
+
+提示只陈述事实，细节由她填：说了什么、她为什么生气、这一下为了什么。跟用户吵架没有亲密度门槛，自己也不改好感度、不连到冷战：她的消息开了这个头，用户的回复和任何一轮一样交给判官。
+
+想吵架让 `irritable` 和 `pondering_life` 更可能出现，被骂让 `irritable` 更可能出现，被上级或客户骂了还让 `want_to_quit_job` 更可能出现；被打让 `unwell` 更可能出现（见[关联系数](#关联系数)）。住院和术后期间，`want_quarrel_stranger`、`scolded_by_stranger` 和打人、被打的六种不抽（见[上文](#同一时间一件插曲一个背景)）。
+
+三个角色键给它们加权（见[角色设置](#角色设置)）：`employed` 管点名上级或客户的八种，`outdoorsy` 按场所管户外和室内的那些（见[户外还是室内](#户外还是室内)），`moody` 管全部十三种。一个家族的各个种类分摊它的权重，合计为：想吵架和被骂各 1，打人和被打各 ½。`employed` 和 `outdoorsy` 只碰到一个家族里的一部分对象，所以设了它们的角色，这个家族的权重会比这个数多或少。`outdoorsy` 取中性、`moody` 不写时：
+
+| 家族 | `free` | `part_time` | `full_time` |
+|---|---|---|---|
+| 想吵架 | 0.67 | 1 | 2 |
+| 被骂 | 0.56 | 1 | 2.33 |
+| 打人、被打 | 0.28 | 0.5 | 1.17 |
 
 ### 迷路、习惯与性
 
@@ -1391,7 +1433,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 
 | 适用 | 种类 |
 |---|---|
-| 只限 `modern` | `police_encounter`、`showering`、`taking_selfie`、`gaming`、`watching_show`、`business_trip`、`hospitalized`、`post_surgery`、`temp_work`、`scolded_superior`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`saw_bag`、`saw_clothes`、`out_shopping`、`want_to_quit_job`、`admiring_art`、`cycling_together` |
+| 只限 `modern` | `police_encounter`、`showering`、`taking_selfie`、`gaming`、`watching_show`、`business_trip`、`hospitalized`、`post_surgery`、`temp_work`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`saw_bag`、`saw_clothes`、`out_shopping`、`want_to_quit_job`、`admiring_art`、`cycling_together` |
 | 只限 `fantasy` | `on_the_road`、`fighting_together` |
 | 两者都可 | 其余所有种类 |
 
@@ -1444,7 +1486,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 
 ## 两者如何互相影响
 
-下面的需求系数都是第二段里的系数；其余几个（[关联系数](#关联系数)、`prefer_events`、`is_virgin`、`homesick`、`sex_addict`、`hygienic`、`employed`）
+下面的需求系数都是第二段里的系数；其余几个（[关联系数](#关联系数)、`prefer_events`、`is_virgin`、`homesick`、`sex_addict`、`hygienic`、`employed`、`outdoorsy`、`moody`）
 都不读需求。
 
 ### 1. 需求给种类加权
@@ -1455,7 +1497,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 | 需求水平 | 种类 | 系数 |
 |---|---|---|
 | `emotional` 为 `high` | `ex_message` | ×3 |
-| `emotional` 为 `high` | `animal_encounter`、`irritable`、`quarrel` | ×2 |
+| `emotional` 为 `high` | `animal_encounter`、`irritable`、`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client` | ×2 |
 | `outing` 为 `high` | `want_to_go_out` | ×3 |
 | `outing` 为 `high` | `want_to_see_sea` | ×2 |
 | `outing` 为 `low` | `want_to_go_home` | ×3 |
@@ -1787,13 +1829,13 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 | 离线类种类 | 和有判官时一样让轮次沉默，因为这个检查在判官之前：ghosting 开关以及动作、强制出图两种例外照样适用 |
 | 生活选择与冷战 | 不变：触发读的是 affinity 评估器评过的回合和其中的耐心档，不是 PDE 判官。用户的 `propose` 和 `break_up` 照样过状态门槛，过了之后规则引擎按接受处理 |
 | 一起做的动作 | 判官之前的规则照样拒绝（激情组的门槛、机器角色的上厕所、她的世界、她的经期、习惯掷骰）；过了之后规则引擎按接受处理，性向不相容的一对发来的天然组动作也一样 |
-| `ask_wear` | `lingerie` 的激情组门槛和喜好那一掷照样在判官之前决定；过了之后规则引擎按接受处理 |
+| `ask_wear` | `lingerie` 和 `sexy_pajamas` 的激情组门槛和喜好那一掷照样在判官之前决定；过了之后规则引擎按接受处理 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`diet` | 为 `false` 的习惯键、为 `true` 的 `diet` 在 give 时照样掷（算作 give 的一起做的动作也一样），可能把它变成拒收；`smoking`、`alcoholic`、`drug` 照样是习惯类事件的门槛；没有 `indulgence` 可漂移、可点名、可加权 |
 
 ## 代码指引
 
 - `crates/eros-engine-core/src/needs.rs`：水平、漂移常量、`Habits`、`carried`、`after_give`（give 的挪动）。
-- `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie` 的 `ask_wear` 的门槛。
+- `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`，以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP` 和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited`，她把什么穿进在水里的一起做的事件；`carried_clothing`，回复带入的穿着。

@@ -286,7 +286,7 @@ roll can refuse whatever the judge says
   `ignore_orientation`, and it drops the lines a refused `sex_together` drops; so is a
   `french_kiss`, `tease`, `lick`, `touch` or `ask_massage` from such a pair
   ([the passion attribute](life-events-needs.md#the-passion-attribute)), an `ask_strip` from such a
-  pair, and an `ask_wear` of `lingerie` from such a pair
+  pair, and an `ask_wear` of `lingerie` or `sexy_pajamas` from such a pair
   ([asking her to change](life-events-needs.md#asking-her-to-change)), each dropping Chemistry; so is a
   `toilet_together` to a machine persona. A
   `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together` to one
