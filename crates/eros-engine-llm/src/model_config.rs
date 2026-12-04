@@ -4716,26 +4716,36 @@ fallback = ""
         cfg.validate_removed_tasks().expect("example must boot");
         cfg.validate_providers_with(|_| Some("k".to_string()))
             .expect("example's [providers] must boot");
-        // …and the rule that replaced it names no task, so it reaches every
-        // task: several of the example's models reason unless told not to,
-        // and reasoning tokens come out of the task's `max_tokens`.
+        // …and what each task ends up sending is the last matching rule that
+        // sets `reasoning` (rules merge top-level, later wins). Several of the
+        // example's models reason unless told not to, and reasoning tokens
+        // come out of the task's `max_tokens`, so every task but the group
+        // director must end with reasoning off.
         let rules = cfg.openrouter_body_rules();
-        let off = rules
-            .iter()
-            .position(|r| r.params.get("reasoning").is_some() && r.tasks.is_none())
-            .expect("example declares an untargeted reasoning body rule");
-        assert_eq!(rules[off].params["reasoning"]["enabled"], false);
-        // The group director keeps its own reasoning: its rule is declared
-        // later, and a later rule replaces the key for the task it names.
-        let director = rules
-            .iter()
-            .position(|r| r.tasks.as_deref() == Some(&["group_director".to_string()][..]))
-            .expect("example declares the group director's reasoning rule");
-        assert!(
-            director > off,
-            "the director's rule must come after the off rule"
+        let effective = |task: &str| {
+            rules
+                .iter()
+                .filter(|r| r.tasks.as_ref().is_none_or(|t| t.iter().any(|x| x == task)))
+                .filter_map(|r| r.params.get("reasoning"))
+                .next_back()
+                .cloned()
+        };
+        for task in [
+            "chat_companion",
+            "pde_decision",
+            "affinity_evaluation",
+            "dreaming_scan",
+        ] {
+            assert_eq!(
+                effective(task),
+                Some(serde_json::json!({ "enabled": false })),
+                "{task} must send reasoning off"
+            );
+        }
+        assert_eq!(
+            effective("group_director"),
+            Some(serde_json::json!({ "effort": "low" }))
         );
-        assert_eq!(rules[director].params["reasoning"]["effort"], "low");
     }
 
     #[test]

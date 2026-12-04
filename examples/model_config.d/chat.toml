@@ -1,5 +1,5 @@
 [tasks.chat_companion]
-# Example chat primary. deepseek-v4-flash is a cheap, fast, permissive
+# Example chat primary. deepseek-v4-flash-0731 is a cheap, fast, permissive
 # default — swap in whatever suits your product. The first fallback (Cydonia)
 # is roleplay-tuned so a primary outage doesn't make the companion prudish;
 # glm-4.7-flash is a fast, reliable last resort.
