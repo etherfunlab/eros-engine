@@ -481,6 +481,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   - 正在经历：长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）
   ```
 
+  1:1 聊天回合里，这一轮开始的事件列在它的位置上，写作「{label}（刚开始）」。
   有没有 LLM 判官都一样。`/open` 开场白和事件消息带同一行。语音通话、群聊轮次和改图的回复 prompt 不读事件。
   开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时，纪念日几行与 `正在经历` 之间还有一行
   `- 此刻所在：`（这一轮的场景）或 `- 刚才所在：`（这一轮之前存下的地方）；事件的抽取两者都不读。
@@ -1290,8 +1291,8 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   又拍了一张图时，那张图才是那条消息之前最新的一张，没有可留的 `wear` 时事件照上面的方式穿。事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着，
   不影响事件之后的图。`topless` 不会留着：先换泳衣、再 `topless`、再去游泳，游泳时照泳装阶梯穿。
 - **哪些图。** 上面这张表覆盖的那些图，群聊发言人的图也算。事件消息的图从来不算：它讲的事件是它自己的种类。
-- **审计行。** 留着那一身的图，审计行记下发出去的穿着、`clothing_source` 为 `engine`，以及同一个 `wear`。所以之后的回复会带上它，
-  在它之后 45 分钟内开始的第二个在水里的事件也会接着留着它。
+- **审计行。** 留着那一身的图，审计行记下发出去的穿着、`clothing_source` 为 `engine`，以及同一个 `wear`。这张图也把它存为她的穿着，
+  所以之后的回复会带上它；在它之后 45 分钟内开始的第二个在水里的事件也会接着留着它，从这一行读到。
 - **没有消息就不留。** 这五种的行指向发出请求的那条用户消息。没有指向消息的行，或那条消息已经没了的行，照上面的方式穿：
   这次读取不会退回当前时间。读取失败时记一条警告，按没有图处理。
 
@@ -1844,7 +1845,8 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`，以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP` 和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
-- `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited`，她把什么穿进在水里的一起做的事件；`carried_clothing`，回复带入的穿着。
+- `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited`，她把什么穿进在水里的一起做的事件。
+- `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着。
 - `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start` 与各常量。
 - `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛。
 - `crates/eros-engine-server/src/routes/life_choices.rs`：结算端点。

@@ -796,9 +796,8 @@ It reads them for two things only, with the steward on or off: the `topless`
 line of an accepted `ask_wear`, and, at the user message that placed a general
 wet together event, what that event keeps on her. The wardrobe steward's
 `[上次穿着]` and the outfit later reply prompts carry read her stored outfit in
-`engine.chat_scene_state`, which each picture writes beside its row with the
-same values
-([Model config → the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
+`engine.chat_scene_state`, which a picture writes beside its row, by the table
+in [Model config → the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in).
 The rows of the standalone endpoint and the image-edit endpoint hold no
 clothing and are never read.
 

@@ -649,6 +649,7 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   - 正在经历：长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）
   ```
 
+  On a 1:1 chat turn the event the turn starts is listed in its slot as 「{label}（刚开始）」.
   This works with or without the LLM judge. `/open` greetings and event messages carry the same
   line. The reply prompts of voice calls, group turns and image edits read no events. While the
   [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on, a
@@ -1713,8 +1714,8 @@ together event keeps what she changed into, in place of the engine's line above:
 - **Which pictures.** The ones the table above covers for these kinds, a group speaker's included.
   An event message's picture is never one: the event it tells is its own kind.
 - **The row.** An inherited picture's audit row records the clothing as sent, `clothing_source`
-  `engine` and the same `wear`. So later replies carry it, and a second wet event started within
-  45 minutes of it keeps it in turn.
+  `engine` and the same `wear`. The picture also stores it as her outfit, so later replies carry
+  it; and a second wet event started within 45 minutes of it keeps it in turn, read from this row.
 - **No message, no keep.** These five kinds' rows point at the user's message that asked. A row
   that points at none, or whose message is gone, is dressed as above: the read does not fall back
   to the present. A failed read is logged as a warning and reads as no picture.
@@ -2479,8 +2480,9 @@ choice's session with the two wordings in
   `group`, `is_passion`, `refusal_lines` and `speaks_emotionally`; `WearStyle` and `wear_words`,
   the `ask_wear` styles, their words, their groups and what is kept into the water (`kept_in`).
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`: `asked_wear`, how an accepted `ask_wear`
-  dresses its picture; `inherited`, what she keeps on into a wet together event;
-  `carried_clothing`, the outfit a reply carries.
+  dresses its picture; `inherited`, what she keeps on into a wet together event.
+- `crates/eros-engine-server/src/pipeline/turn.rs`: `TurnFacts::carried_outfit` and `reply_outfit`,
+  the outfit a reply carries.
 - `crates/eros-engine-core/src/cycle.rs`: her cycle, `state`, `next_period_start` and the
   constants.
 - `crates/eros-engine-server/src/routes/session_events.rs`: the events route, the draw's

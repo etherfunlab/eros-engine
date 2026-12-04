@@ -674,7 +674,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 不为空或带有 `inputs.wear` 的最新一行，读其中四样——`inputs.clothing`、`inputs.clothing_source`、`inputs.wear` 和
 `created_at`。只为两件事读，开不开服装管家都一样：被接受的 `ask_wear` 的 `topless` 那一句；以及在写入一般组里在水里的一起做的
 事件的那条用户消息的时刻，决定这个事件让她穿着什么。服装管家的 `[上次穿着]` 和之后各轮 reply prompt 带入的穿着读的是
-`engine.chat_scene_state` 里她存下的穿着，每张图在写这一行的同时以相同的取值写它（见[模型配置 → 服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。
+`engine.chat_scene_state` 里她存下的穿着，图在写这一行的同时按[模型配置 → 服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)里的那张表写它。
 独立端点和改图端点的行不带穿着，从不会被读到。
 
 `status` 刻意只有三个值：`exhausted` 表示「这次调用没产出可用的合成结果」，

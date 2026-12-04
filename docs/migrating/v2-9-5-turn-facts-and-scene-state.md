@@ -36,7 +36,7 @@ Until `0093` runs, the new image:
 **The reply, on a 1:1 chat turn**
 
 - **`正在经历` counts the event the turn starts.** An accepted together action takes its slot and reads 「{label}（刚开始）」; a stored event still reads its remaining time.
-- **One clothing resolver for the reply and the picture.** Her outfit line (`此刻的穿着`) and her picture's `[此刻穿着]` take the same sources in the same order: the engine's clothing (an accepted `ask_wear`'s line, her clothing in a passion act, the outfit kept into the water or the line the water or naturism gives her), then the plan's clothing, then, for the picture, the steward's answer, and for the reply, the carried outfit. The engine's clothing is worked out on every reply turn, not only on one that draws, so a text turn in a hot spring names the swimsuit the picture would wear.
+- **One clothing resolver for the reply and the picture.** Her outfit line (`此刻的穿着`) and her picture's `[此刻穿着]` take the same sources in the same order: the engine's clothing (an accepted `ask_wear`'s line, her clothing in a passion act, the outfit kept into the water or the line the water or naturism gives her), then the plan's clothing; then, for the picture, the steward's answer and then the ask's line; for the reply, the ask's line and then the carried outfit. The engine's clothing is worked out on every reply turn, not only on one that draws, so a text turn in a hot spring names the swimsuit the picture would wear.
 - **An accepted `ask_wear` dresses the reply of its own turn.** The old outfit is not carried on that turn: the reply names the new outfit when the engine or the style's words give one, and none otherwise. With the steward on, `favorite` and an ask without a style name none, since the steward's answer reaches only the picture. This holds with or without a picture.
 - **One swimsuit per event.** The tier-1 swimsuit (`Tankini top` or `Bralette bikini`) is picked once per event, from the user message that placed it, so the reply and every picture of the event, a group picture included, name the same garment. An accepted `ask_wear` of `swimsuit` picks once, for its own turn.
 
@@ -45,13 +45,13 @@ Until `0093` runs, the new image:
 - **`[刚才所在]`**, with the scene director on, on the picture of a turn the director gave no scene ([above](#what-a-deployment-must-do)). The audit row records it as `inputs.last_place`.
 - **The picture the user sent.** The composer's and the steward's `[对方最新消息]` and the secretary's `[用户消息]` lead with the preamble the reply reads for the picture the user sent: its description (`[用户发送了一张图片]`, then `画面：…` and the other lines), or the placeholder `[用户发送了一张图片，但内容无法识别]` when it was not described or the description could not be stored. A `reply_image` turn does not describe the picture, and its line has no preamble.
 
-**Outside the 1:1 turn** (a group turn, her own messages, the text sent with an edited picture) the reply's prompt and every payload are unchanged, with one exception: an event message's picture gets `[刚才所在]` when its text gets `刚才所在`. The built-in composer prompt is one text for every picture, so its sentences about `[刚才所在]` reach those pictures too; they apply only when the section is present.
+**Outside the 1:1 turn** (a group turn, her own messages, the text sent with an edited picture) the reply's prompt and every payload are unchanged, with two exceptions: an event message's picture gets `[刚才所在]` when its text gets `刚才所在`, and a group picture's tier-1 swimsuit is the event's ([one swimsuit per event](#what-changes-without-action)). The built-in composer prompt is one text for every picture, so its sentences about `[刚才所在]` reach those pictures too; they apply only when the section is present.
 
 **Across turns: the scene state**
 
 - **The director's scene is stored before `final`.** It is written once her reply exists and before the `final` frame, on the text path and on the picture-only path, so the next turn's `[上次所在]` has it whether or not the secretary has answered, and when the secretary's chain is exhausted. The secretary's answer with a place replaces it; an answer of `（无）` leaves it.
 - **A carried outfit outlasts an event picture.** What the engine dresses her in for an event (the water's line, naturism, a passion act) is not stored. After a hot spring, a reply inside the 45 minutes carries the outfit she had before it, and the steward's `[上次穿着]` reads that outfit, not the water's line. A picture of the event that kept what she changed into stores that outfit, as the picture of the ask did.
-- **A turn the queue runs after a later one reads nothing.** The async queue runs a session's newest message first; the earlier turn then reads no place and no outfit, where it read the ones from before both.
+- **A turn the queue runs after a later one reads as absent what the later one wrote.** The async queue runs a session's newest message first; a place or outfit that later turn wrote reads as absent to the earlier turn, where it read the one from before. A fact the later turn did not write reads as before.
 - **Archiving a relationship ends the carried place and outfit.** A new conversation on the instance starts with neither.
 - **An erased user carries nothing.** For an erased user who keeps chatting, the row is not written, since the session no longer counts as live.
 - The 45 minutes of an outfit are measured from when it was written to the turn's moment, as before.
@@ -60,7 +60,7 @@ Until `0093` runs, the new image:
 
 - Each composer row's `inputs` in `engine.chat_images_events` gains `last_place`: what `[刚才所在]` said, `""` when the section was absent, which is every row while the director is off. The image-edit endpoint's rows keep their own shape.
 - `inputs.latest_user_msg` includes the preamble on a turn whose user sent a picture.
-- Both audit tables are written exactly as before. The engine no longer reads `engine.chat_scene_events` back; her place is `engine.chat_scene_state.place`. It reads `engine.chat_images_events` back for two things only: the lower half of an accepted `topless` and the outfit kept into the water.
+- Both audit tables are still written on every turn they were written on before. The engine no longer reads `engine.chat_scene_events` back; her place is `engine.chat_scene_state.place`. It reads `engine.chat_images_events` back for two things only: the lower half of an accepted `topless` and the outfit kept into the water.
 
 ## The store crate
 
