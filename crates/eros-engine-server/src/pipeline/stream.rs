@@ -5792,6 +5792,7 @@ pub(crate) fn run_stream_with(
             separation.as_ref(),
             scare.as_ref(),
             date_back.as_ref(),
+            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
         );
         // The reply's `刚才` and `约会`; its `正在经历`, `此刻所在` and `刚才所在`
         // are settled in the reply arm, on the turn's facts (spec 2026-12-04-

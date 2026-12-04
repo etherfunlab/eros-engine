@@ -1504,14 +1504,13 @@ const RENDER_ORDER: [eros_engine_core::events::Slot; 3] = [
 ];
 
 /// What is under way in `c`, in the order it is rendered, each with its
-/// text.
+/// text and the user's `fkk` on it.
 fn under_way(
     c: &eros_engine_store::events::CurrentEvents,
-) -> impl Iterator<Item = (eros_engine_core::events::PastEvent, Option<&str>)> {
+) -> impl Iterator<Item = (eros_engine_core::events::PastEvent, Option<&str>, bool)> {
     RENDER_ORDER
         .into_iter()
         .filter_map(move |slot| stored_in(c, slot))
-        .map(|(e, text, _)| (e, text))
 }
 
 /// `[近期事件]` (spec 2026-10-15-life-events-v2-design.md §8.2; 2026-10-16-
@@ -1527,22 +1526,26 @@ fn under_way(
 /// is `EventRepo::unreturned_separation`: it speaks for its event in place of
 /// `offline`'s entry for the same one. `date_back` is
 /// `ActivityRepo::returned_from` (spec 2026-11-12-activity-sub-session-
-/// design.md §8).
+/// design.md §8). An event under way the user's `fkk` undresses carries its
+/// suffix, by the pair's `romance_compatible` (spec 2026-12-05-fkk-and-
+/// thrill-moves-design.md §6); the ended ones read plain.
 pub(crate) fn events_judge_text(
     c: &eros_engine_store::events::CurrentEvents,
     offline: Option<&eros_engine_store::events::EventRecord>,
     separation: Option<&(eros_engine_store::events::EventRecord, bool)>,
     scare: Option<&eros_engine_store::events::EventRecord>,
     date_back: Option<&eros_engine_store::activity::ActivityRecord>,
+    romance_compatible: bool,
 ) -> Option<String> {
     let mut items: Vec<String> = under_way(c)
-        .map(|(e, text)| {
+        .map(|(e, text, fkk)| {
+            let undress = e.kind.undressed_by_fkk(fkk, romance_compatible);
             if e.kind.is_false_alarm() {
-                return doing_label(e.kind, text, None);
+                return doing_label(e.kind, text, undress);
             }
             format!(
                 "{}（{}前开始，{}）",
-                doing_label(e.kind, text, None),
+                doing_label(e.kind, text, undress),
                 span_text(c.at - e.started_at),
                 ends_text(e.ends_at - c.at)
             )
@@ -6094,7 +6097,7 @@ mod tests {
         use eros_engine_core::events::EventKind;
         let c = only(event_at(EventKind::TempWork, 120, 120));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "临时接到工作（2 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
@@ -6103,7 +6106,7 @@ mod tests {
         );
         let c = only(event_at(EventKind::AnimalEncounter, 20, 40));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "路上遇到小动物（不到 1 小时前开始，不到 1 小时后结束）"
         );
         assert_eq!(
@@ -6113,7 +6116,7 @@ mod tests {
         // Rounded to whole hours: 89 minutes → 1, 151 minutes → 3.
         let c = only(event_at(EventKind::TempWork, 89, 151));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "临时接到工作（1 小时前开始，约 3 小时后结束）"
         );
         for (kind, label) in [
@@ -6139,7 +6142,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
@@ -6147,7 +6150,10 @@ mod tests {
             "长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）"
         );
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
-        assert_eq!(events_judge_text(&nothing, None, None, None, None), None);
+        assert_eq!(
+            events_judge_text(&nothing, None, None, None, None, false),
+            None
+        );
         assert_eq!(events_reply_text(&nothing, false), None);
     }
 
@@ -6262,7 +6268,7 @@ mod tests {
         let (sex, at) = event_at(EventKind::HavingSex, 180, -120);
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&nothing, Some(&sex), None, None, None).unwrap(),
+            events_judge_text(&nothing, Some(&sex), None, None, None, false).unwrap(),
             "在做爱（2 小时前结束，期间对方的消息你没有回）"
         );
     }
@@ -6278,13 +6284,13 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, Some(&away), None, None, None).unwrap(),
+            events_judge_text(&c, Some(&away), None, None, None, false).unwrap(),
             "出差（10 小时前开始，约 14 小时后结束）；没看手机（不到 1 小时前结束，期间对方的消息你没有回）"
         );
         let (long_ago, _) = event_at(EventKind::AwayFromPhone, 240, -120);
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&nothing, Some(&long_ago), None, None, None).unwrap(),
+            events_judge_text(&nothing, Some(&long_ago), None, None, None, false).unwrap(),
             "没看手机（2 小时前结束，期间对方的消息你没有回）"
         );
     }
@@ -6304,14 +6310,14 @@ mod tests {
             "出差（约 14 小时后结束）；月经没来"
         );
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "出差（10 小时前开始，约 14 小时后结束）；月经没来"
         );
         let (scare, at) = event_at(EventKind::PregnancyScare, 30, 90);
         let c = only((scare, at));
         assert_eq!(events_reply_text(&c, false).unwrap(), "验出怀孕");
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "验出怀孕"
         );
     }
@@ -6333,7 +6339,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             format!(
                 "{}（{}前开始，{}）；{}（{}前开始，{}）；{}（{}前开始，{}）",
                 event_label(LongTrip),
@@ -6362,7 +6368,7 @@ mod tests {
         let late = only(event_at(PeriodScare, 10, 2 * 24 * 60));
         assert_eq!(event_label(PeriodScare), "月经没来");
         assert_eq!(
-            events_judge_text(&late, None, None, None, None).as_deref(),
+            events_judge_text(&late, None, None, None, None, false).as_deref(),
             Some(event_label(PeriodScare))
         );
         assert_eq!(
@@ -6473,7 +6479,7 @@ mod tests {
         let (scare, _) = event_at(PregnancyScare, 70, -10);
         let none = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), None, Some(&scare), None).as_deref(),
+            events_judge_text(&none, Some(&asleep), None, Some(&scare), None, false).as_deref(),
             Some("睡着了（2 小时前结束，期间对方的消息你没有回）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
@@ -6494,11 +6500,11 @@ mod tests {
             Some("你们之前说好分开一阵，现在时间到了，你们重新开始联系")
         );
         assert_eq!(
-            events_judge_text(&none, None, Some(&wrote), None, None).as_deref(),
+            events_judge_text(&none, None, Some(&wrote), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，期间对方的消息你没有回）")
         );
         assert_eq!(
-            events_judge_text(&none, None, Some(&honoured), None, None).as_deref(),
+            events_judge_text(&none, None, Some(&honoured), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，对方等到了约定之后）")
         );
         // The wording of the user who wrote is the standard one: one text.
@@ -6522,7 +6528,7 @@ mod tests {
             Some("你们之前说好分开一阵，现在时间到了，你们重新开始联系")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&space), Some(&honoured), None, None).as_deref(),
+            events_judge_text(&none, Some(&space), Some(&honoured), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，对方等到了约定之后）")
         );
         // Another stretch's entry stays: the standard one first, then the
@@ -6532,7 +6538,7 @@ mod tests {
             Some("睡着了，对方那时发来的消息你现在才看到；你们之前说好分开一阵，现在时间到了，你们重新开始联系；验出两条杠，后来复查是虚惊一场")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), Some(&honoured), Some(&scare), None).as_deref(),
+            events_judge_text(&none, Some(&asleep), Some(&honoured), Some(&scare), None, false).as_deref(),
             Some("睡着了（不到 1 小时前结束，期间对方的消息你没有回）；说好暂时分开（2 小时前结束，对方等到了约定之后）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
@@ -6566,7 +6572,7 @@ mod tests {
             Some("你们刚约会回来（海边，看海）")
         );
         assert_eq!(
-            events_judge_text(&none, None, None, None, Some(&date)).as_deref(),
+            events_judge_text(&none, None, None, None, Some(&date), false).as_deref(),
             Some("和对方约会（2 小时前结束）")
         );
         assert_eq!(
@@ -6574,7 +6580,7 @@ mod tests {
             Some("睡着了，对方那时发来的消息你现在才看到；你们刚约会回来（海边，看海）")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), None, None, Some(&date)).as_deref(),
+            events_judge_text(&none, Some(&asleep), None, None, Some(&date), false).as_deref(),
             Some("睡着了（5 小时前结束，期间对方的消息你没有回）；和对方约会（2 小时前结束）")
         );
     }
@@ -8700,6 +8706,34 @@ mod tests {
         );
     }
 
+    /// §6: the judge's `[近期事件]` words an fkk event under way as the
+    /// reply's line does.
+    #[test]
+    fn the_judge_event_line_words_an_fkk_event() {
+        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
+        let (mut walk, at) = event_at(WalkingTogether, 30, 60);
+        walk.fkk = true;
+        let c = only((walk, at));
+        for compatible in [false, true] {
+            assert_eq!(
+                events_judge_text(&c, None, None, None, None, compatible).unwrap(),
+                format!("和对方一起散步{FKK_NAKED}（不到 1 小时前开始，约 1 小时后结束）")
+            );
+        }
+
+        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
+        swim.fkk = true;
+        let c = only((swim, at));
+        assert_eq!(
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
+            "和对方一起游泳（不到 1 小时前开始，约 1 小时后结束）"
+        );
+        assert_eq!(
+            events_judge_text(&c, None, None, None, None, true).unwrap(),
+            format!("和对方一起游泳{FKK_HALF}（不到 1 小时前开始，约 1 小时后结束）")
+        );
+    }
+
     /// §8.3: her state block and the composer's `[此刻状态]` print the words
     /// of a `custom_together` under way.
     #[test]
@@ -8713,7 +8747,7 @@ mod tests {
             "和对方一起：「去海边放烟花」（约 1 小时后结束）"
         );
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "和对方一起：「去海边放烟花」（不到 1 小时前开始，约 1 小时后结束）"
         );
         assert_eq!(
