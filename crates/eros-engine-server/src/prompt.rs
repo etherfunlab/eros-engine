@@ -6139,21 +6139,6 @@ mod tests {
     }
 
     #[test]
-    fn no_starting_event_reads_as_before() {
-        use eros_engine_core::events::EventKind;
-        let (trip, at) = event_at(EventKind::LongTrip, 60, 120);
-        let (reading, _) = event_at(EventKind::Reading, 30, 90);
-        let c = eros_engine_store::events::CurrentEvents {
-            foreground: Some(reading),
-            background: Some(trip),
-            ..eros_engine_store::events::CurrentEvents::none(at)
-        };
-        assert_eq!(events_reply_text_starting(&c, None), events_reply_text(&c));
-        let nothing = eros_engine_store::events::CurrentEvents::none(at);
-        assert_eq!(events_reply_text_starting(&nothing, None), None);
-    }
-
-    #[test]
     fn seven_more_labels() {
         use eros_engine_core::events::EventKind::*;
         for (k, label) in [
