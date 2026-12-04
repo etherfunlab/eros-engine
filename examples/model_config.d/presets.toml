@@ -1,0 +1,7 @@
+# Model presets: a `model` + `fallback` pair named once, for task blocks that
+# share it. A block names one with `model_preset = "<name>"` or writes its own
+# `model` / `fallback`, never both. A preset holds only those two keys;
+# temperature, max_tokens and the rest stay on the task.
+[model_presets.analysis]
+model    = "anthropic/claude-haiku-4.5"
+fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]

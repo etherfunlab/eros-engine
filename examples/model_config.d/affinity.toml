@@ -12,8 +12,7 @@
 # context), and setting the key here refuses to boot rather than no-op silently.
 # See issue #210.
 [tasks.affinity_evaluation]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 400
 
@@ -43,8 +42,7 @@ max_tokens = 400
 # NOTE: this task takes NO filter_prompt. The judge's prompt is engine-owned,
 # same policy as affinity_evaluation; setting the key refuses to boot.
 [tasks.activity_judge]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 1200
 
@@ -60,7 +58,6 @@ max_tokens = 1200
 # clause is re-injected into later system prompts), same policy as
 # affinity_evaluation; setting the key refuses to boot.
 [tasks.affinity_summary]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.6
 max_tokens = 200

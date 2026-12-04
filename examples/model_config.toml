@@ -119,6 +119,14 @@ params = { reasoning = { effort = "medium" } }
 #     SET pre_filter_content = replace(replace(pre_filter_content,'Ġ',' '),'Ċ',E'\n')
 #     WHERE pre_filter_content ~ '[ĠĊ]';"
 
+# Model presets: a `model` + `fallback` pair named once, for task blocks that
+# share it. A block names one with `model_preset = "<name>"` or writes its own
+# `model` / `fallback`, never both. A preset holds only those two keys;
+# temperature, max_tokens and the rest stay on the task.
+[model_presets.analysis]
+model    = "anthropic/claude-haiku-4.5"
+fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+
 [tasks.chat_companion]
 # Example chat primary. deepseek-v4-flash is a cheap, fast, permissive
 # default — swap in whatever suits your product. The first fallback (Cydonia)
@@ -523,8 +531,7 @@ model_name_display_override = true
 #"""
 
 [tasks.insight_extraction]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 1200
 # Remove this entire [tasks.insight_extraction] section to disable fact
@@ -605,8 +612,7 @@ content 表达规则：第三人称、以「用户」开头；保留原始信息
 # Delete this block and the rebuild runs on the extraction block's parameters,
 # never on the global default model.
 [tasks.profile_rebuild]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 1200
 
@@ -634,8 +640,7 @@ max_tokens = 1200
 # structuring block, stage 2 falls back to this block's parameters — never to
 # the global default model.
 [tasks.character_insight_extraction]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 800
 # Stage-1 system instruction. The server sends the turn ("用户: …\nAI: …") as a
@@ -686,8 +691,7 @@ content 表达规则：第三人称、以「角色」开头；保留原始信息
 # [tasks.character_insight_extraction].filter_prompt above.
 # Delete this block and stage 2 runs on the extraction block's parameters.
 [tasks.character_insight_structuring]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 600
 
@@ -708,8 +712,7 @@ max_tokens = 600
 # Delete [tasks.user_insight_extraction] to turn the feature off — it is the
 # switch, and stage 2 cannot run without its facts.
 [tasks.user_insight_extraction]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 800
 filter_prompt = """
@@ -751,8 +754,7 @@ content 表达规则：第三人称、以「用户」开头；保留原始信息
 # to boot). Delete this block and stage 2 runs on the extraction block's
 # parameters.
 [tasks.user_insight_structuring]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 max_tokens = 600
 
@@ -764,10 +766,10 @@ max_tokens = 600
 # claude-haiku-4.5 is a strong instruction-follower with reliable structured-JSON output;
 # deepseek-v4-flash + gemini-3.1-flash-lite fallback keep the scan alive if Anthropic is down.
 # The fallback model may produce no journal entries at all (measured), so a
-# deployment that wants the journal reliably sets `fallback = []`.
+# deployment that wants the journal reliably drops the preset here and writes
+# `model` with `fallback = []`.
 [tasks.dreaming_scan]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.2
 # 1024 is enough: 0 of 360 replayed scans exceeded 713 output tokens.
 max_tokens = 1024
@@ -848,8 +850,7 @@ journal 的铁律：
 # version, so max_tokens must sit well above that: a tight token limit
 # truncates the JSON instead of letting the engine guard decide.
 [tasks.arc_rewrite]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 1500
 
@@ -989,8 +990,7 @@ max_tokens  = 400
 # context), and setting the key here refuses to boot rather than no-op silently.
 # See issue #210.
 [tasks.affinity_evaluation]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 400
 
@@ -1020,8 +1020,7 @@ max_tokens = 400
 # NOTE: this task takes NO filter_prompt. The judge's prompt is engine-owned,
 # same policy as affinity_evaluation; setting the key refuses to boot.
 [tasks.activity_judge]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.3
 max_tokens = 1200
 
@@ -1037,8 +1036,7 @@ max_tokens = 1200
 # clause is re-injected into later system prompts), same policy as
 # affinity_evaluation; setting the key refuses to boot.
 [tasks.affinity_summary]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model_preset = "analysis"
 temperature = 0.6
 max_tokens = 200
 
