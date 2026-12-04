@@ -223,7 +223,7 @@ the judge sees the levels and decides.
 
 ### Categories
 
-An event is one of 70 drawable kinds. Each kind belongs to a category, and the category sets its
+An event is one of 78 drawable kinds. Each kind belongs to a category, and the category sets its
 shape:
 
 | `category` | shape | lasts | category weight | category cooldown |
@@ -278,7 +278,7 @@ The draw is a pure function of the inputs plus three random numbers (one per sta
 the length).
 
 1. **Eligibility.** A kind is eligible when all of these hold:
-   - the caller's `kinds` allows it ([below](#the-callers-kinds); absent means all 70);
+   - the caller's `kinds` allows it ([below](#the-callers-kinds); absent means all 78);
    - it fits her world ([below](#her-world));
    - it passes its gate (below);
    - its own cooldown has elapsed;
@@ -294,7 +294,8 @@ the length).
    [follow-on factor](#follow-on-factors) and, for a few kinds, a persona factor
    ([`is_virgin`](#persona-settings), [`homesick`](#persona-settings),
    [`sex_addict`](#persona-settings), [`hygienic`](#persona-settings),
-   [`employed`](#persona-settings), [`outdoorsy`](#outdoors-or-in)). A second roll picks
+   [`employed`](#persona-settings), [`moody`](#persona-settings),
+   [`outdoorsy`](#outdoors-or-in)). A second roll picks
    one.
 4. **Duration.** A fixed length is taken as is; a range is rolled. `period` and `period_scare`
    take theirs from [her cycle](#her-cycle).
@@ -314,7 +315,9 @@ eligible kind drops out of the first stage and the others share its weight.
   `period_scare` under way is not an incident and stops nothing ([her cycle](#her-cycle)).
 - While a background is under way, no second background is drawn. Incidents still are, except
   that during `hospitalized` and `post_surgery` the ones that need her out and about are not:
-  `temp_work`, `police_encounter`, `animal_encounter`, `hit_someone`, `got_hit`,
+  `temp_work`, `police_encounter`, `animal_encounter`, `want_quarrel_stranger`,
+  `scolded_by_stranger`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`,
+  `got_hit_by_superior`, `got_hit_by_client`,
   `working_out`, `on_the_way`, `in_battle`, `got_bumped`, `saw_bag`, `saw_clothes`,
   `out_shopping`, `bros_gathering`, `sis_gathering`, `admiring_scenery`, `admiring_art`,
   `watching_show`, `on_the_road`, `having_sex`, `bird_encounter`, `streaking`, `got_lost`,
@@ -348,7 +351,7 @@ counts as neither.
 
 - **Per kind.** A kind cannot start again until its cooldown has elapsed since its newest event
   started, not ended. Cooldowns run from 12 hours (`showering`, `reading` and others) up; the heavy kinds are
-  long (`hit_someone` 14 days, `breakup` 30, `hospitalized` 60, `post_surgery` 90). The four
+  long (the six kinds of hitting and being hit 14 days, `breakup` 30, `hospitalized` 60, `post_surgery` 90). The four
   `trip` kinds have none of their own; the category cooldown covers them.
 - **Per category.** `body` cannot start more than once a fortnight and `trip` more than once
   a week, whichever kinds are involved. `short` and `mid` have none.
@@ -396,7 +399,7 @@ The rung (1 to 3) is read from the session's affinity, time-decayed as in a chat
 
 ### Persona settings
 
-Seventeen keys in the persona genome's `art_metadata`, read by the engine and written by whoever
+Twenty-five keys in the persona genome's `art_metadata`, read by the engine and written by whoever
 authors the persona, sit beside `gender`, `birthday` and `timezone`:
 
 | key | value | effect |
@@ -408,8 +411,9 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)) |
 | `sex_addict` | `true`, `false`, absent (default) | within `short`: `true` weighs `sudden_desire`, `strip`, `streaking` and `just_have_sex` 3 times, `false` a third; their gates hold either way. Only `true` lets her draw `having_sex` and `masturbating`. `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone ([when she wants you](#when-she-wants-you)) |
 | `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; it also sets the chemistry tier [a bath together](#a-bath-together) needs |
-| `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `scolded_by_superior`, `scolded_superior` and `business_trip` weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
+| `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)); any other value reads as `neutral` |
+| `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)) |
 | `setting` | `"modern"` (default), `"fantasy"` | the world she lives in ([below](#her-world)); a persona that is not `fantasy` refuses the user's `fight_together`, and a `fantasy` one the user's `cycle_together` ([together actions](#showering-bathing-and-the-sauna-together)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
@@ -429,8 +433,8 @@ persona by its author, as every other persona fact. `sex_addict` reaches no prom
 `erotic` tone reads the card's `is_virgin` itself, not this derived reading ([when she wants
 you](#when-she-wants-you)).
 
-`hygienic`, `employed` and `outdoorsy` reach no prompt and are not habits: they do not move `indulgence`.
-`hygienic` is its own factor, so it multiplies with a needs factor on the same kind. `employed`
+`hygienic`, `employed`, `outdoorsy` and `moody` reach no prompt and are not habits: they do not move `indulgence`.
+`hygienic` and `moody` are factors of their own, so they multiply with a needs factor on the same kind. `employed`
 leaves `busy` and `in_battle` alone, and changes no cooldown or length.
 
 #### Outdoors or in
@@ -440,9 +444,9 @@ means out in the open air: a shop, a class, an office or a gallery is not outdoo
 
 | place | `short` | `mid` |
 |---|---|---|
-| outdoor | `police_encounter`, `animal_encounter`, `on_the_way`, `got_bumped`, `admiring_scenery`, `bird_encounter`, `want_to_see_sea`, `want_hot_spring`, `got_lost`, `missed_ride` | `on_the_road`, `on_a_boat`, `on_a_cruise`, `on_a_bus`, `on_a_train`, `on_a_plane`, `driving`, `want_to_go_out` |
-| indoor | `showering`, `bathing`, `scolded_by_superior`, `scolded_superior`, `admiring_art`, `want_sauna`, `using_toilet` | `reading`, `gaming`, `want_to_go_home` |
-| neutral | every other `short` kind, the sex kinds and `streaking` among them | every other `mid` kind |
+| outdoor | `police_encounter`, `animal_encounter`, `on_the_way`, `got_bumped`, `admiring_scenery`, `bird_encounter`, `want_to_see_sea`, `want_hot_spring`, `got_lost`, `missed_ride`, `want_quarrel_stranger`, `scolded_by_stranger`, `hit_stranger` | `on_the_road`, `on_a_boat`, `on_a_cruise`, `on_a_bus`, `on_a_train`, `on_a_plane`, `driving`, `want_to_go_out`, `got_hit_by_stranger` |
+| indoor | `showering`, `bathing`, `admiring_art`, `want_sauna`, `using_toilet`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_superior`, `scolded_by_client`, `hit_superior`, `hit_client` | `reading`, `gaming`, `want_to_go_home`, `got_hit_by_superior`, `got_hit_by_client` |
+| neutral | every other `short` kind, the sex kinds, `streaking` and `want_quarrel` among them | every other `mid` kind |
 
 Every kind that can take her offline (`asleep`, `in_battle`, `busy`, `away_from_phone`,
 `out_shopping`, the gatherings, `having_sex`) is neutral, so `outdoorsy` never changes how
@@ -506,12 +510,12 @@ touches the first stage, and does not shorten a cooldown.
 | `hometown_visit` | `bros_gathering`, `sis_gathering` |
 | `hospitalized`, `post_surgery` | `reading`, `gaming` |
 | her period, the `period` row or one [her cycle](#her-cycle) derives | `irritable`, `unwell` |
-| `breakup`, `quarrel`, `scolded_by_superior`, `in_battle` | `irritable` |
-| `got_hit`, `got_bumped` | `unwell` |
+| `breakup`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `in_battle` | `irritable` |
+| `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`, `got_bumped` | `unwell` |
 | `working_out` | `showering`, `bathing` |
 | `ex_message`, `breakup` | `ex_wants_back` |
-| `scolded_by_superior`, `temp_work` | `want_to_quit_job` |
-| `breakup`, `quarrel`, `want_to_quit_job` | `pondering_life` |
+| `scolded_by_superior`, `scolded_by_client`, `temp_work` | `want_to_quit_job` |
+| `breakup`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `want_to_quit_job` | `pondering_life` |
 | `pondering_life` | `want_to_see_sea` |
 
 `period_scare` also weighs 3 times, once however many, when a `having_sex`, `just_have_sex` or
@@ -532,9 +536,9 @@ policy, rules a kind out without the engine losing it.
 
 | `kinds` | kinds that may be drawn |
 |---|---|
-| absent or `null` | all 70 |
+| absent or `null` | all 78 |
 | `[]` | none: the response is `{"event": null, "message": null}` |
-| `["reading", "quarrel"]` | the listed ones |
+| `["reading", "want_quarrel"]` | the listed ones |
 | `{"allow": […], "disallow": […]}` | what `allow` allows, minus what `disallow` lists |
 
 In the object, `allow` absent or `null` allows every kind and `[]` none; `disallow` absent,
@@ -551,9 +555,9 @@ engine keeps no group of them; a caller that serves them only to some users list
 `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
 `naked_hot_spring_together`, `naked_dancing_together` and `naked_massaging_together` carry them
 too, but no draw yields them: only the accepted action
-that places each does, so such a caller does not send those actions. `scolded_by_superior` and `scolded_superior` assume someone above her, read in her
+that places each does, so such a caller does not send those actions. `want_quarrel_superior`, `scolded_by_superior`, `hit_superior` and `got_hit_by_superior` assume someone above her, read in her
 world as a boss, a manager, a master or a sovereign; a persona with no one above her is a
-case for `disallow` too.
+case for `disallow` too. So are `want_quarrel_client`, `scolded_by_client`, `hit_client` and `got_hit_by_client` for a persona with no clients.
 
 ### Asking for an event
 
@@ -588,8 +592,8 @@ world. Two cue variants:
   `（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。）`.
 
 **In the emotional tone.** While the deployment has
-[`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, sixteen kinds
-are told in the `emotional` tone: `quarrel`, `scolded_by_superior`, `scolded_superior`, `got_hit`, `hit_someone`, `police_encounter`, `ex_wants_back`, `irritable`, `want_to_quit_job`, `unwell`, `sick`, `period`, `sudden_desire`, `drinking`, `smoking_weed` and `just_have_sex`. Their request is then the emotional system prompt
+[`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, twenty-five kinds
+are told in the `emotional` tone: the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`), `got_bumped`, `police_encounter`, `ex_wants_back`, `irritable`, `want_to_quit_job`, `unwell`, `sick`, `period`, `sudden_desire`, `drinking`, `smoking_weed` and `just_have_sex`. Their request is then the emotional system prompt
 and the cue alone: no history window, no memory recall, no user profile and no affinity
 conclusions; `[shared_memories]` holds the relationship's three latest episodes, and `[now]`
 keeps the events under way. The message's row carries `metadata.tone = "emotional"`. Every
@@ -1157,7 +1161,7 @@ dressed as the plan says.
 ### Asking her to change
 
 `ask_wear` asks her to change clothes ([the send route](api-reference.md#post-compchatsession_idmessagestream)).
-Its optional `style` is one of twenty-one fixed styles, or `custom` with a `name` in the user's own
+Its optional `style` is one of twenty-nine fixed styles, or `custom` with a `name` in the user's own
 words (1 to 32 characters); without a style she changes into whatever she likes. It places no
 event, and no style is ruled out by her world, her species or her gender.
 
@@ -1184,6 +1188,14 @@ event, and no style is ruled out by her world, her species or her gender.
 | `towel` | 浴巾 | naturism |
 | `bathrobe` | 浴袍 | general |
 | `topless` | 上空 | thrill |
+| `pajamas` | 睡衣 | general |
+| `sexy_pajamas` | 性感睡衣 | passion |
+| `hanfu` | 汉服 | general |
+| `court_dress` | 西式宫廷服 | general |
+| `yuppie` | 雅痞装 | general |
+| `gentleman` | 绅士服 | general |
+| `jk_uniform` | 日式校服（JK 制服） | general |
+| `jersey` | 球衣 | general |
 | `custom` | 「{name}」 | general |
 
 An `ask_wear` without a style is general. The group is the one the together actions have
@@ -1200,7 +1212,7 @@ read it for `ask_wear` as for a together action:
 A refusal, the gate's included, drops one tier of one line: bond for `topless`, as a refused
 thrill action does, and chemistry for every other style, as a refused `ask_dancing` does.
 `topless` has no romance gate and no `emotional` tone. An accepted `ask_wear`, `lingerie`
-included, is no fixed moment of the `erotic` tone, and the `dance` key does not read it. Her
+and `sexy_pajamas` included, is no fixed moment of the `erotic` tone, and the `dance` key does not read it. Her
 period rolls nothing for it, and the rules that read an event's kind (the chemistry-drop end, the
 asks she holds back, the story director) do not concern it: it places no kind.
 
@@ -1736,13 +1748,45 @@ The cue states the fact and the details are hers: which bird, what the ex said, 
 about the job. A high `outing` weighs `want_to_see_sea` twice
 ([below](#1-needs-weight-the-kind-pick)); `hygienic` scales `want_hot_spring` and `want_sauna`
 with the shower and the bath ([persona settings](#persona-settings)). One thing leads to another: her ex texting or a
-breakup makes the ex likelier to want her back, a scolding or a work call makes her want to
-quit, a breakup, a quarrel or the wish to quit sets her thinking about her life, and that makes
+breakup makes the ex likelier to want her back, a scolding from someone above her or a client, or a work call, makes her want to
+quit; a breakup, wanting to quarrel or the wish to quit sets her thinking about her life, and that makes
 her want to see the sea ([follow-on factors](#follow-on-factors)). In hospital or after surgery
 she meets no bird and does not streak; the wants and the thoughts come there too.
 
 `streaking` carries adult themes, like `strip`: `sex_addict` scales it as it scales
 `sudden_desire`, and a caller that serves those only to some users disallows it.
+
+### Conflict, by target
+
+Thirteen told incidents say who the other side is: the user (only `want_quarrel`), a stranger, someone above her, or a client. Wanting to quarrel has not happened yet: she is holding it in. Being told off, hitting and being hit have. None has a gate, takes her offline or carries a picture, and all fit both worlds ([below](#her-world)). Each is told in the `emotional` tone ([how she tells it](#how-she-tells-it)), as is `got_bumped`.
+
+| kind | label | category | weight | cooldown | lasts | place | cue |
+|---|---|---|---|---|---|---|---|
+| `want_quarrel` | 想跟对方吵架 | `short` | 0.25 | 48 h | 1 h | neutral | `（你现在心里憋着火，很想跟对方吵一架。）` |
+| `want_quarrel_stranger` | 想跟路人吵架 | `short` | 0.25 | 48 h | 1 h | outdoor | `（你刚在外面被一个路人惹到了，很想跟那人吵一架。）` |
+| `want_quarrel_superior` | 想跟上级吵架 | `short` | 0.25 | 48 h | 1 h | indoor | `（你现在对上级憋着火，很想跟上级吵一架。）` |
+| `want_quarrel_client` | 想跟客户吵架 | `short` | 0.25 | 48 h | 1 h | indoor | `（你现在对一个客户憋着火，很想跟那个客户吵一架。）` |
+| `scolded_by_stranger` | 被路人骂了 | `short` | ⅓ | 72 h | 1 h | outdoor | `（你刚在外面被一个路人骂了一顿。）` |
+| `scolded_by_superior` | 被上级骂了 | `short` | ⅓ | 72 h | 1 h | indoor | `（你刚被上级骂了一顿。）` |
+| `scolded_by_client` | 被客户骂了 | `short` | ⅓ | 72 h | 1 h | indoor | `（你刚被一个客户骂了一顿。）` |
+| `hit_stranger` | 打了路人 | `short` | ⅙ | 14 days | 1 h | outdoor | `（你刚动手打了一个路人。）` |
+| `hit_superior` | 打了上级 | `short` | ⅙ | 14 days | 1 h | indoor | `（你刚动手打了上级。）` |
+| `hit_client` | 打了客户 | `short` | ⅙ | 14 days | 1 h | indoor | `（你刚动手打了一个客户。）` |
+| `got_hit_by_stranger` | 被路人打了 | `mid` | ⅙ | 14 days | 4 h | outdoor | `（你刚被一个路人打了。）` |
+| `got_hit_by_superior` | 被上级打了 | `mid` | ⅙ | 14 days | 4 h | indoor | `（你刚被上级打了。）` |
+| `got_hit_by_client` | 被客户打了 | `mid` | ⅙ | 14 days | 4 h | indoor | `（你刚被一个客户打了。）` |
+
+The cue states the fact and the details are hers: what was said, why she is angry, what the blow was over. A quarrel with the user has no intimacy gate and no effect of its own on affinity or the cold war: her message opens it, and the user's replies are judged like any other turn.
+
+Wanting to quarrel makes `irritable` and `pondering_life` likelier, being told off makes `irritable` likelier, and being told off by someone above her or a client makes `want_to_quit_job` likelier too; being hit makes `unwell` likelier ([follow-on factors](#follow-on-factors)). In hospital or after surgery `want_quarrel_stranger`, `scolded_by_stranger` and the six kinds of hitting and being hit are ruled out ([above](#one-incident-and-one-background-at-a-time)).
+
+Three persona keys weigh them ([persona settings](#persona-settings)): `employed` the eight kinds that name someone above her or a client, `outdoorsy` the outdoor and indoor ones by their place ([outdoors or in](#outdoors-or-in)), and `moody` all thirteen. A family's kinds split its weight, which adds up to 1 for wanting to quarrel and for being told off and to ½ for hitting and for being hit. `employed` and `outdoorsy` reach only some of a family's targets, so a persona that sets them has the family weigh more or less than that. With `outdoorsy` neutral and `moody` unset:
+
+| family | `free` | `part_time` | `full_time` |
+|---|---|---|---|
+| wanting to quarrel | 0.67 | 1 | 2 |
+| being told off | 0.56 | 1 | 2.33 |
+| hitting, being hit | 0.28 | 0.5 | 1.17 |
 
 ### Getting lost, her habits and sex
 
@@ -1833,7 +1877,7 @@ whatever the request's `kinds` or her `prefer_events` say:
 
 | fits | kinds |
 |---|---|
-| `modern` only | `police_encounter`, `showering`, `taking_selfie`, `gaming`, `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`, `scolded_superior`, `on_a_cruise`, `on_a_bus`, `on_a_train`, `on_a_plane`, `driving`, `saw_bag`, `saw_clothes`, `out_shopping`, `want_to_quit_job`, `admiring_art`, `cycling_together` |
+| `modern` only | `police_encounter`, `showering`, `taking_selfie`, `gaming`, `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`, `on_a_cruise`, `on_a_bus`, `on_a_train`, `on_a_plane`, `driving`, `saw_bag`, `saw_clothes`, `out_shopping`, `want_to_quit_job`, `admiring_art`, `cycling_together` |
 | `fantasy` only | `on_the_road`, `fighting_together` |
 | both | every other kind |
 
@@ -1911,7 +1955,7 @@ above. Needs reach neither.
 ## How the two interact
 
 The needs factors below are second-stage factors; the others ([follow-on
-factors](#follow-on-factors), `prefer_events`, `is_virgin`, `homesick`, `sex_addict`, `hygienic`, `employed`) read no need.
+factors](#follow-on-factors), `prefer_events`, `is_virgin`, `homesick`, `sex_addict`, `hygienic`, `employed`, `outdoorsy`, `moody`) read no need.
 
 ### 1. Needs weight the kind pick
 
@@ -1922,7 +1966,7 @@ steers which kind comes up, never whether a category does. The factors, from
 | need level | kinds | factor |
 |---|---|---|
 | `emotional` is `high` | `ex_message` | ×3 |
-| `emotional` is `high` | `animal_encounter`, `irritable`, `quarrel` | ×2 |
+| `emotional` is `high` | `animal_encounter`, `irritable`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client` | ×2 |
 | `outing` is `high` | `want_to_go_out` | ×3 |
 | `outing` is `high` | `want_to_see_sea` | ×2 |
 | `outing` is `low` | `want_to_go_home` | ×3 |
@@ -2399,7 +2443,7 @@ choice's session with the two wordings in
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
 | The life choices and the cold war | unchanged: the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
 | Together actions | the rules before the judge still refuse (the passion gate, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's naturism action included |
-| `ask_wear` | the passion gate of `lingerie` and the taste roll still decide before the judge; past them the rule engine accepts |
+| `ask_wear` | the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the rule engine accepts |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
 
 ## Code pointers
@@ -2409,7 +2453,7 @@ choice's session with the two wordings in
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
   the passion gate and a machine's toilet; `romance_ruled_out`, the gate of `strip`, of the
-  passion attribute and of an `ask_wear` of `lingerie`.
+  passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
 - `crates/eros-engine-core/src/events.rs`: categories and kinds, per-kind rules, gates, the
   needs and persona factors, `is_offline` and `is_told`, `slot`, `draw`, `lookback`; the
   together-action properties `together_group`, `is_wet` and `clothed_counterpart`, and the
