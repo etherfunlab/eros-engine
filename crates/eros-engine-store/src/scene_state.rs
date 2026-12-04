@@ -251,21 +251,23 @@ mod tests {
         let m1 = message(&pool, session, t(0)).await;
         let m2 = message(&pool, session, t(60)).await;
         // m2's turn writes both facts.
-        repo.set_place_if_live(session, instance, "在家", Some(m2))
+        assert!(repo
+            .set_place_if_live(session, instance, "在家", Some(m2))
             .await
-            .unwrap();
-        repo.set_outfit_if_live(
-            session,
-            instance,
-            &OutfitWrite {
-                clothing: "毛衣",
-                source: Some("steward"),
-                wear: None,
-            },
-            Some(m2),
-        )
-        .await
-        .unwrap();
+            .unwrap());
+        assert!(repo
+            .set_outfit_if_live(
+                session,
+                instance,
+                &OutfitWrite {
+                    clothing: "毛衣",
+                    source: Some("steward"),
+                    wear: None,
+                },
+                Some(m2),
+            )
+            .await
+            .unwrap());
         assert_eq!(
             repo.before(instance, Some(m2), t(999)).await.unwrap(),
             SceneBefore::default()
