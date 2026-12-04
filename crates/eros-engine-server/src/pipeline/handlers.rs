@@ -19,7 +19,7 @@ use eros_engine_store::human_insight::{HumanInsightRepo, HumanInsightsRow};
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
 
 use crate::error::AppError;
-use crate::pipeline::turn::{with_image, UserImage};
+use crate::pipeline::turn::{with_image, TurnFacts, UserImage};
 use crate::prompt::build_prompt;
 use crate::state::AppState;
 
@@ -988,9 +988,7 @@ pub(crate) async fn build_reply_request(
     user_message_id: Uuid,
     now: &crate::prompt::NowContext,
     render_reactions: bool,
-    body_state: Option<&str>,
-    needs: Option<&str>,
-    event: Option<&crate::prompt::EventLines>,
+    facts: &TurnFacts,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     build_reply_request_with(
         state,
@@ -1002,9 +1000,7 @@ pub(crate) async fn build_reply_request(
         user_message_id,
         now,
         render_reactions,
-        body_state,
-        needs,
-        event,
+        facts,
         None,
         eros_engine_core::tone::Tone::Default,
         true,
@@ -1029,9 +1025,7 @@ pub(crate) async fn build_focused_reply_request(
     instance_id: Uuid,
     user_message_id: Uuid,
     now: &crate::prompt::NowContext,
-    body_state: Option<&str>,
-    needs: Option<&str>,
-    event: Option<&crate::prompt::EventLines>,
+    facts: &TurnFacts,
     tone: eros_engine_core::tone::Tone,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     build_reply_request_with(
@@ -1044,9 +1038,7 @@ pub(crate) async fn build_focused_reply_request(
         user_message_id,
         now,
         true,
-        body_state,
-        needs,
-        event,
+        facts,
         None,
         tone,
         true,
@@ -1078,16 +1070,15 @@ pub(crate) async fn build_reply_request_with(
     // Only the user-driven text turn renders [reactions]; /open greetings and edit
     // turns pass false (spec 2026-10-05-message-reactions §6.3).
     render_reactions: bool,
-    // The persona's lingering state, rendered once by the caller (spec
-    // 2026-10-12-given-item-lingering-effects-design.md §6.2). Only the text
-    // turn passes one.
-    body_state: Option<&str>,
-    // The persona's needs, rendered once by the caller (spec
-    // 2026-10-13-persona-needs-design.md §6.2). Only the text turn passes one.
-    needs: Option<&str>,
-    // The persona's events, rendered once by the caller (spec
-    // 2026-10-15-life-events-v2-design.md §8.2).
-    event: Option<&crate::prompt::EventLines>,
+    // The turn's facts the reply renders (spec 2026-12-04-turn-facts-and-
+    // scene-state-design.md §4.1): the persona's lingering state (spec
+    // 2026-10-12-given-item-lingering-effects-design.md §6.2), her needs (spec
+    // 2026-10-13-persona-needs-design.md §6.2), her events (spec
+    // 2026-10-15-life-events-v2-design.md §8.2) and the clothing the engine
+    // or an accepted `ask_wear` gives her. Only the 1:1 text turn and an
+    // event message carry any; a group or an edited picture's text reply
+    // passes `TurnFacts::default()`.
+    facts: &TurnFacts,
     group: Option<&crate::pipeline::group::GroupSpeakerView>,
     tone: eros_engine_core::tone::Tone,
     // Whether her outfit line, when the plan has no clothing, carries the
@@ -1350,23 +1341,25 @@ pub(crate) async fn build_reply_request_with(
         placeless_state.as_ref().or(character_state.as_ref())
     };
 
-    // Her outfit line: this turn's clothing, else, with `carry_outfit`, the
-    // steward's or an asked outfit from an earlier picture (spec
+    // Her outfit line: this turn's clothing (the engine's, the plan's), else,
+    // with `carry_outfit`, the steward's or an asked outfit from an earlier
+    // picture, read only when this turn has none and asks for none (spec
+    // 2026-12-04-turn-facts-and-scene-state-design.md §4.5,
     // 2026-11-28-wardrobe-steward-design.md §6, 2026-12-01-ask-wear-design.md
     // §9). The carried outfit never joins the plan.
-    let outfit = match &plan.clothing {
-        Some(c) => Some(c.clone()),
-        None if carry_outfit => {
-            crate::pipeline::wardrobe::carried_clothing(
-                state,
-                instance_id,
-                (!user_message_id.is_nil()).then_some(user_message_id),
-                now.now,
-            )
-            .await
-        }
-        None => None,
+    let carried = if carry_outfit && facts.worn(plan, None).is_none() && facts.asked.is_none() {
+        crate::pipeline::wardrobe::carried_clothing(
+            state,
+            instance_id,
+            (!user_message_id.is_nil()).then_some(user_message_id),
+            now.now,
+        )
+        .await
+    } else {
+        None
     };
+    let outfit = facts.reply_outfit(plan, carried);
+    let event_lines = facts.event_lines();
 
     let mut system_prompt = if focused {
         let build = if tone == eros_engine_core::tone::Tone::Mean {
@@ -1389,9 +1382,9 @@ pub(crate) async fn build_reply_request_with(
             quote,
             character_state_for_prompt,
             now,
-            body_state,
-            needs,
-            event,
+            facts.body_state.as_deref(),
+            facts.needs.as_deref(),
+            Some(&event_lines),
             shared_memories.as_deref(),
             &anniversaries,
         )
@@ -1413,9 +1406,9 @@ pub(crate) async fn build_reply_request_with(
             character_state_for_prompt,
             plan.nudges,
             now,
-            body_state,
-            needs,
-            event,
+            facts.body_state.as_deref(),
+            facts.needs.as_deref(),
+            Some(&event_lines),
             shared_memories.as_deref(),
             &anniversaries,
         )
@@ -1565,9 +1558,7 @@ pub(crate) async fn build_emotional_system_request(
     instance_id: Uuid,
     driving_message: Option<Uuid>,
     now: &crate::prompt::NowContext,
-    body_state: Option<&str>,
-    needs: Option<&str>,
-    event: Option<&crate::prompt::EventLines>,
+    facts: &TurnFacts,
     tone: eros_engine_core::tone::Tone,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     let (quote, tier, requested_traits, memory_scope, affinity_scope) = match &input.event {
@@ -1646,20 +1637,17 @@ pub(crate) async fn build_emotional_system_request(
             })
     };
 
-    // Her outfit line, as on the default path (spec
-    // 2026-11-28-wardrobe-steward-design.md §6).
-    let outfit = match &plan.clothing {
-        Some(c) => Some(c.clone()),
-        None => {
-            crate::pipeline::wardrobe::carried_clothing(
-                state,
-                instance_id,
-                driving_message,
-                now.now,
-            )
+    // Her outfit line, as on the default path, the carried outfit always
+    // read when this turn has none (spec 2026-12-04-turn-facts-and-scene-
+    // state-design.md §4.5, 2026-11-28-wardrobe-steward-design.md §6).
+    let carried = if facts.worn(plan, None).is_none() && facts.asked.is_none() {
+        crate::pipeline::wardrobe::carried_clothing(state, instance_id, driving_message, now.now)
             .await
-        }
+    } else {
+        None
     };
+    let outfit = facts.reply_outfit(plan, carried);
+    let event_lines = facts.event_lines();
 
     let system_prompt = if matches!(
         tone,
@@ -1680,9 +1668,9 @@ pub(crate) async fn build_emotional_system_request(
             quote,
             character_state.as_ref(),
             now,
-            body_state,
-            needs,
-            event,
+            facts.body_state.as_deref(),
+            facts.needs.as_deref(),
+            Some(&event_lines),
             shared_memories.as_deref(),
             &input.affinity,
             affinity_scope,
@@ -1698,9 +1686,9 @@ pub(crate) async fn build_emotional_system_request(
             quote,
             character_state.as_ref(),
             now,
-            body_state,
-            needs,
-            event,
+            facts.body_state.as_deref(),
+            facts.needs.as_deref(),
+            Some(&event_lines),
             shared_memories.as_deref(),
         )
     };
@@ -1731,9 +1719,7 @@ pub(crate) async fn build_emotional_reply_request(
     instance_id: Uuid,
     user_message_id: Uuid,
     now: &crate::prompt::NowContext,
-    body_state: Option<&str>,
-    needs: Option<&str>,
-    event: Option<&crate::prompt::EventLines>,
+    facts: &TurnFacts,
     tone: eros_engine_core::tone::Tone,
 ) -> Result<(ChatRequest, Vec<String>), AppError> {
     let (mut req, injected_tags) = build_emotional_system_request(
@@ -1744,9 +1730,7 @@ pub(crate) async fn build_emotional_reply_request(
         instance_id,
         Some(user_message_id),
         now,
-        body_state,
-        needs,
-        event,
+        facts,
         tone,
     )
     .await?;
@@ -2909,9 +2893,7 @@ mod tests {
                     user_message_id,
                     &crate::prompt::NowContext::default(),
                     false,
-                    None,
-                    None,
-                    None,
+                    &TurnFacts::default(),
                 )
                 .await
                 .expect("build_reply_request succeeds");
@@ -4158,9 +4140,7 @@ mod tests {
             user_message_id,
             &crate::prompt::NowContext::default(),
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
         )
         .await
         .expect("build_reply_request succeeds");
@@ -4290,9 +4270,7 @@ mod tests {
             user_message_id,
             &now,
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
         )
         .await
         .expect("build_reply_request succeeds");
@@ -4430,9 +4408,7 @@ mod tests {
             u2,
             &crate::prompt::NowContext::default(),
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             Some(&view),
             eros_engine_core::tone::Tone::Default,
             true,
@@ -4580,9 +4556,7 @@ mod tests {
             user_message_id,
             &crate::prompt::NowContext::default(),
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
         )
         .await
         .expect("build_reply_request succeeds");
@@ -4741,6 +4715,17 @@ mod tests {
         clothing: Option<&str>,
         driving: Uuid,
     ) -> String {
+        outfit_prompt_with(state, turn, clothing, driving, &TurnFacts::default()).await
+    }
+
+    /// [`outfit_prompt`] with the turn's `facts` passed through.
+    async fn outfit_prompt_with(
+        state: &AppState,
+        turn: &OutfitTurn,
+        clothing: Option<&str>,
+        driving: Uuid,
+        facts: &TurnFacts,
+    ) -> String {
         let (mut plan, input) = anchored_window_input(
             turn.session_id,
             turn.owner,
@@ -4763,9 +4748,7 @@ mod tests {
             driving,
             &now,
             false,
-            None,
-            None,
-            None,
+            facts,
         )
         .await
         .expect("build_reply_request succeeds");
@@ -4932,6 +4915,32 @@ mod tests {
         assert!(p.contains(&outfit_line("毛衣")), "{p}");
     }
 
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the engine's
+    /// clothing is the reply's outfit line over the carried outfit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_engines_clothing_is_the_reply_outfit(pool: PgPool) {
+        let state = outfit_state(pool.clone(), true);
+        let turn = outfit_turn(&pool, &[(10, "毛衣", Some("steward"))]).await;
+        let facts = TurnFacts {
+            engine_clothing: Some("身上只裹着一条浴巾".into()),
+            ..Default::default()
+        };
+        let p = outfit_prompt_with(&state, &turn, None, turn.user_message_id, &facts).await;
+        assert!(
+            p.contains("身上只裹着一条浴巾") && !p.contains("毛衣"),
+            "{p}"
+        );
+        let p = outfit_prompt_with(
+            &state,
+            &turn,
+            None,
+            turn.user_message_id,
+            &TurnFacts::default(),
+        )
+        .await;
+        assert!(p.contains("毛衣"), "{p}");
+    }
+
     /// An event message answers no user message: the moment is `now.now`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_event_message_carries_it(pool: PgPool) {
@@ -5090,9 +5099,7 @@ mod tests {
             user_message_id,
             &crate::prompt::NowContext::default(),
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
         )
         .await
         .expect("build_reply_request succeeds");
@@ -5192,9 +5199,7 @@ mod tests {
             user_message_id,
             &crate::prompt::NowContext::default(),
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
         )
         .await
         .expect("build_reply_request succeeds");
@@ -5323,9 +5328,7 @@ mod tests {
                     current,
                     &crate::prompt::NowContext::default(),
                     render,
-                    None,
-                    None,
-                    None,
+                    &TurnFacts::default(),
                 )
                 .await
                 .expect("build_reply_request succeeds");
@@ -5546,9 +5549,7 @@ mod tests {
             user_message_id,
             &now,
             false,
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             view.as_ref(),
             eros_engine_core::tone::Tone::Default,
             true,
@@ -5876,9 +5877,7 @@ mod tests {
             instance_id,
             user_message_id,
             &crate::prompt::NowContext::default(),
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             eros_engine_core::tone::Tone::Emotional,
         )
         .await
@@ -6192,9 +6191,7 @@ mod tests {
             instance_id,
             Some(driving),
             &crate::prompt::NowContext::default(),
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             eros_engine_core::tone::Tone::Emotional,
         )
         .await
@@ -6267,9 +6264,7 @@ mod tests {
             instance_id,
             driving,
             &crate::prompt::NowContext::default(),
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             eros_engine_core::tone::Tone::Emotional,
         )
         .await
@@ -6458,9 +6453,7 @@ mod tests {
             instance_id,
             driving,
             &crate::prompt::NowContext::default(),
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             if erotic {
                 eros_engine_core::tone::Tone::Erotic
             } else {
@@ -6624,9 +6617,7 @@ mod tests {
             instance_id,
             Some(driving),
             &crate::prompt::NowContext::default(),
-            None,
-            None,
-            None,
+            &TurnFacts::default(),
             eros_engine_core::tone::Tone::Erotic,
         )
         .await
@@ -6736,9 +6727,7 @@ mod tests {
                 driving,
                 &crate::prompt::NowContext::default(),
                 false,
-                None,
-                None,
-                None,
+                &TurnFacts::default(),
             )
             .await
             .expect("build_reply_request succeeds");

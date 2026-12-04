@@ -7001,15 +7001,17 @@ pub(crate) fn run_stream_with(
                 // image paths carry its failed hops out to the `final` frame.
                 let mut compose_failures: Vec<eros_engine_llm::failure::AttemptFailure> =
                     Vec::new();
-                // The turn's facts the picture entrance reads (spec
-                // 2026-12-04-turn-facts-and-scene-state-design.md §4.1, §4.3):
-                // the picture's `[now]` with the user message the turn
-                // answers (spec 2026-11-28-wardrobe-steward-design.md §5.2,
-                // §5.3), the scene or the place carried from before, what she
-                // is doing, the engine's clothing, the accepted `ask_wear`,
-                // the `wear` of the outfit she keeps into the water, and the
-                // user's line. A `reply_image` turn reads the user's text as
-                // sent; the text path sets the effective text below.
+                // The turn's facts, the picture entrance's and the reply
+                // builders' alike (spec 2026-12-04-turn-facts-and-scene-
+                // state-design.md §4.1, §4.3): the picture's `[now]` with the
+                // user message the turn answers (spec 2026-11-28-wardrobe-
+                // steward-design.md §5.2, §5.3), the scene or the place
+                // carried from before, what she is doing, the events lines,
+                // body state and needs the reply renders, the engine's
+                // clothing, the accepted `ask_wear`, the `wear` of the outfit
+                // she keeps into the water, and the user's line. A
+                // `reply_image` turn reads the user's text as sent; the text
+                // path sets the effective text below.
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -7019,7 +7021,11 @@ pub(crate) fn run_stream_with(
                     scene: turn_scene.clone(),
                     last_scene: event_lines.last_scene.clone(),
                     doing: picture_state,
+                    under_way: event_lines.under_way.clone(),
+                    just_now: event_lines.just_now.clone(),
+                    date: event_lines.date.clone(),
                     body_state: body_state.clone(),
+                    needs: needs_text.clone(),
                     partner_gender,
                     intimacy: intimacy_section.map(str::to_string),
                     engine_clothing: clothing_override,
@@ -7437,8 +7443,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                         tone.unwrap_or_default(),
                     ).await
                 } else if focused {
@@ -7446,8 +7451,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                         tone.unwrap_or_default(),
                     ).await
                 } else {
@@ -7455,8 +7459,7 @@ pub(crate) fn run_stream_with(
                         &state, &input, &plan,
                         user_msg.session_id, user_msg.user_id, user_msg.instance_id,
                         user_msg.user_message_id, &now_ctx, true,
-                        body_state.as_deref(), needs_text.as_deref(),
-                        Some(&event_lines),
+                        &facts,
                     ).await
                 };
                 let (req, injected_tags) = match req_res {
@@ -12795,8 +12798,8 @@ data: [DONE]\n\n";
 
     /// Spec 2026-11-27-together-action-groups-design.md §7: a hot spring she
     /// accepted draws a compatible female persona in her tier's swimsuit,
-    /// over a named outfit. Only the composer's slot: the reply still wears
-    /// the outfit.
+    /// over a named outfit. The reply's outfit line is the swimsuit too (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_hot_spring_draws_the_tiers_swimsuit(pool: PgPool) {
         let (frames, payload, replies, clothing, answer) = water_picture_turn_with(
@@ -12822,8 +12825,8 @@ data: [DONE]\n\n";
         );
         assert_eq!(clothing, "Bandeau bikini");
         assert_eq!(answer, "accept");
-        assert!(replies.contains("红色旗袍"), "{replies}");
-        assert!(!replies.contains("Bandeau bikini"), "{replies}");
+        assert!(replies.contains("此刻的穿着：Bandeau bikini"), "{replies}");
+        assert!(!replies.contains("红色旗袍"), "{replies}");
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the tier-1

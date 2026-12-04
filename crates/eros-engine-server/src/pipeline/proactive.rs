@@ -719,7 +719,11 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     let date_back = eros_engine_store::activity::ActivityRepo { pool: &state.pool }
         .returned_from(g.session_id, g.now.now)
         .await?;
-    let event_lines = crate::prompt::EventLines {
+    // The facts the reply renders (spec 2026-12-04-turn-facts-and-scene-state-
+    // design.md §4.6): the stored events, not the event the message starts,
+    // which only her picture counts. The picture's own facts are built in
+    // `store`.
+    let facts = crate::pipeline::turn::TurnFacts {
         // Her own messages neither ask the director nor the secretary: they
         // carry the secretary's last note (spec
         // 2026-12-03-scene-director-and-secretary-design.md §8).
@@ -767,9 +771,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             g.instance_id,
             None,
             &g.now,
-            None,
-            None,
-            Some(&event_lines),
+            &facts,
             if erotic {
                 eros_engine_core::tone::Tone::Erotic
             } else {
@@ -788,9 +790,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             Uuid::nil(),
             &g.now,
             false,
-            None,
-            None,
-            Some(&event_lines),
+            &facts,
         )
         .await?
     };
@@ -815,7 +815,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             erotic_p.map(|_| eros_engine_core::tone::Tone::Default)
         },
         chemistry,
-        last_scene: event_lines.last_scene,
+        last_scene: facts.last_scene,
     })
 }
 
