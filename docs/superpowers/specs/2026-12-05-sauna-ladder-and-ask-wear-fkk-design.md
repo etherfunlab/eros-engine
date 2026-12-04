@@ -26,9 +26,10 @@ Four changes to what she wears.
    for together actions, over the outfit the ask names.
 
 4. A pair that is not romance-compatible and has reached chemistry tier 5 is
-   dressed as a compatible pair at tier 3: the one relaxation of the line
-   drawn for incompatible pairs, for the three changes above and for the fkk
-   design's half-undressed events.
+   read as a compatible pair at tier 3 wherever the user starts something:
+   what she wears (the three changes above, the swim ladder, the fkk
+   design's half-undressed events) and the passion gate. What she starts on
+   her own does not change.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -40,13 +41,12 @@ Goals
 Non-goals
 - No change to an existing `ask_wear` style. `bathrobe` is already one of
   them and stays as it is.
-- No change to the hot spring's own clothing, to a towel asked for with
-  `ask_wear`, or to which existing style is kept into the water.
-- The tier-5 relaxation does not reach the swim ladder, the passion gate
-  (`lingerie`, `sexy_pajamas`, the sex actions) or what she does on her own
-  initiative (her strip and streaking events, her romantic choices and
-  invitations, the `erotic` tone). Each of those is decided separately and
-  reads compatibility as today.
+- No new row in the swim ladder or the towel lines, and no change to which
+  existing style is kept into the water. They change only in which pair
+  they read (§5).
+- The tier-5 relaxation does not reach what she does on her own initiative:
+  her strip and streaking events, her romantic choices and invitations, the
+  `erotic` tone. Those read compatibility as today.
 - No new gate, roll or affinity cost for `fkk` on `ask_wear`.
 - No new storage.
 - `fkk` on `ask_strip`, `strip`, or any action that is neither a together
@@ -71,9 +71,11 @@ Anti-goals
   there.
 - **The rule for that:** a pair that is not romance-compatible, at chemistry
   tier 5, takes what a compatible pair at tier 3 takes (§5). It applies to
-  the sauna's ladder, the towel lines and the half-undressed state of `fkk`.
-  The swim ladder and the passion gate are to be confirmed separately and do
-  not change here.
+  the sauna's ladder, the towel lines, the half-undressed state of `fkk`,
+  **the swim ladder** (the compatible tier-3 row, its virginity rule
+  included) and **the passion gate** (all five of its actions reach the
+  judge).
+- It does not apply to what she starts herself.
 - `ask_wear` gains 日式浴衣. It is kept into the hot spring and the sauna,
   as the bathrobe is.
 - `ask_wear` accepts `fkk`. With `fkk: true` her outfit is in the
@@ -142,9 +144,12 @@ the sauna gets its own function over the pair and the tier.
 | 2 | loose towel → towel | towel → bathrobe |
 | 5 | loose towel → nothing on | towel → loose towel |
 
-Outside the sauna, for a pair that is not compatible at tier 5: a towel she
-is asked into, and the hot spring's towel for a gender the swim ladder does
-not dress, are loose where they were not.
+Outside the sauna, for a pair that is not compatible at tier 5 (§5): a towel
+she is asked into, and the hot spring's towel for a gender the swim ladder
+does not dress, are loose where they were not; a swim, a scuba dive, a surf
+and a hot spring are pictured in the compatible tier-3 swimsuit; and
+`sex_together`, `strip`, `ask_strip` and the passion gestures reach the judge
+where they were always refused.
 
 ## 5. A pair that is not compatible, at chemistry tier 5
 
@@ -153,31 +158,47 @@ tier 5, is read as a romance-compatible pair at chemistry tier 3.** Below
 tier 5 it is read as it is.
 
 One function in `eros-engine-core` takes the pair's compatibility and
-chemistry and answers the pair to dress: compatible or not, and the tier.
+chemistry and answers the pair to read: compatible or not, and the tier.
 Its callers, and what they get for such a pair:
 
 | reader | at tier 5, not compatible |
 |---|---|
 | the sauna's ladder (§4) | the loose towel |
 | the towel lines: an asked-for towel, the hot spring's fallback | the loose towel |
+| the swim ladder: a swim, a scuba dive, a surf, a hot spring, an asked-for `swimsuit` | the compatible tier-3 row |
 | `fkk` on a together kind with a naturism counterpart (fkk design §6) | half undressed, where `fkk` was ignored |
 | `fkk` on `ask_wear` (§7.2) | half undressed, where `fkk` was ignored |
+| the passion gate (`pde::romance_ruled_out`, `pde::together_ruled_out`) | the action reaches the judge |
+
+**The swim ladder.** The compatible tier-3 row as it stands: Bandeau bikini
+for a female persona, swim trunks for a male one, where the pair wore a plain
+one-piece or board shorts. The row's virginity rule comes with it: a female
+persona whose card says virgin, with no sex in her history, wears the navy
+one-piece with the name patch. The naked top is never reached, since the
+tier read is 3. A half-undressed swim (`fkk`) goes over that suit.
+
+**The passion gate.** Five things are refused before the judge for a pair
+that is not romance-compatible: `sex_together` without
+`ignore_orientation`, `strip`, `ask_strip`, a gesture with the passion
+attribute, and an `ask_wear` of the passion group (`lingerie`,
+`sexy_pajamas`). At chemistry tier 5 none of them is: the judge decides, on
+the pair's real state, as it does for a compatible pair. Below tier 5 they
+are refused as today, and `ignore_orientation` stays the only way past for
+`sex_together`. Both rule-outs therefore read the turn's chemistry beside
+its scope.
+
+Only the gate opens. What an accepted action does afterwards reads the pair
+as its own rule says: the `erotic` tone stays off for a pair that is not
+compatible, at any tier.
 
 For the fkk design this amends one ruling: half undressed takes a
 romance-compatible pair, **or a pair at chemistry tier 5**. Its sentence that
 the sauna's towel is loose only for a compatible pair is replaced by §4.
 A history row is worded by the current turn's answer from the same function.
 
-Readers that do **not** call it, and read compatibility as today:
-
-- the swim ladder (`swimsuit`): a plain one-piece or board shorts at every
-  tier; a half-undressed swim at tier 5 goes over that suit;
-- the passion gate: `lingerie`, `sexy_pajamas` and the sex actions are still
-  refused before the judge;
-- her own initiative: her strip and streaking events, her romantic choices,
-  her invitations, the `erotic` tone.
-
-The swim ladder and the passion gate are the owner's to confirm separately.
+Readers that do **not** call it, and read compatibility as today, are what
+she starts herself: her strip and streaking events, her romantic choices,
+her invitations to bed and to bathe, and the `erotic` tone.
 
 ## 6. The yukata
 
@@ -321,7 +342,7 @@ carries the state and nothing follows from it.
   (chosen; the owner's).** One function, no table of exceptions; each reader
   either calls it or does not.
 - **B. A row per reader** (the sauna's own tier-5 row, a tier check beside
-  each `fkk` read, a third towel case). The same answers written four times,
+  each `fkk` read, a third towel case). The same answers written six times,
   free to drift apart. Rejected.
 
 ## 9. Calls made by the builder of this design
@@ -332,9 +353,9 @@ Open to reversal.
 - The hot spring's fallback and an asked-for towel stay on the two towel
   lines, and read the pair through the tier-5 rule.
 - The naked rung is all of tier 5.
-- Her own initiative (strip and streaking events, romantic choices,
-  invitations, the `erotic` tone) is left out of the tier-5 rule with the
-  swim ladder and the passion gate.
+- After the passion gate opens at tier 5, the judge reads the pair's real
+  chemistry, not tier 3; the `erotic` tone on an accepted action stays with
+  what she starts herself, so it is not relaxed.
 - The wire name `yukata`; general group.
 - `topless` ignores `fkk`.
 - `fkk` does not move an `ask_wear` to another group and is not an `erotic`
@@ -355,9 +376,10 @@ Open to reversal.
   three wet kinds;
   the ladder's table for both pairs and all five tiers; the hot
   spring's fallback and an asked-for towel unchanged at tier 1; the tier-5
-  function's table, and each of its four readers for a pair that is not
-  compatible at tiers 4 and 5; the swim ladder and the passion gate unchanged
-  for that pair at tier 5; `fkk` on
+  function's table, and each of its six readers for a pair that is not
+  compatible at tiers 4 and 5 (the swim ladder with and without a virgin
+  card; each of the passion gate's five actions); her own strip event, her
+  romantic choices and the `erotic` gate unchanged for that pair at tier 5; `fkk` on
   `ask_wear` parses, stores and reads back; 422 on a non-together,
   non-`ask_wear` action; half undressed over each source of §7.3; ignored for
   an incompatible pair below tier 5 and for `topless`; the scene state, the next picture
@@ -367,11 +389,14 @@ Open to reversal.
 - Docs, in a PR of their own: `docs/api-reference.md` / `.zh.md` (the key on
   `ask_wear`, the new style), `docs/life-events-needs.md` / `.zh.md` (the sauna's ladder),
   regenerated `openapi.json`, and a line in the release's migrating guide
-  (the sauna picture at tiers 1, 2 and 5; the key; the style).
+  (the sauna picture at tiers 1, 2 and 5; what opens for a pair that is not
+  compatible at chemistry tier 5; the key; the style). The passion gate's
+  part stays out of the GitHub release notes, as the passion group does.
 - A web-side issue (Chinese): the `yukata` style; the fkk toggle on
   `ask_wear`, off for `topless`; a sauna picture can now be naked (a
   compatible pair at chemistry tier 5), for a client that labels such
-  pictures by the action.
+  pictures by the action; a client that hides the passion actions from a
+  pair that is not compatible can show them at chemistry tier 5.
 
 ## 11. Sequencing
 
@@ -389,8 +414,4 @@ against what that build shipped, in particular:
 
 ## 12. Open
 
-Not part of this build; the owner confirms each separately:
-
-- whether the tier-5 rule reaches the swim ladder, and what a pair that is
-  not compatible then wears;
-- whether it reaches the passion gate.
+Nothing.
