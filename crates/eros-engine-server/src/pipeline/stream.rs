@@ -5727,8 +5727,10 @@ pub(crate) fn run_stream_with(
             scare.as_ref(),
             date_back.as_ref(),
         );
-        let mut event_lines = crate::prompt::EventLines {
-            under_way: crate::prompt::events_reply_text(&current),
+        // The reply's `刚才` and `约会`; its `正在经历`, `此刻所在` and `刚才所在`
+        // are settled in the reply arm, on the turn's facts (spec 2026-12-04-
+        // turn-facts-and-scene-state-design.md §4.1, §4.2).
+        let event_lines = crate::prompt::EventLines {
             just_now: crate::prompt::just_now_text(
                 offline.as_ref(),
                 separation.as_ref(),
@@ -6810,8 +6812,9 @@ pub(crate) fn run_stream_with(
                 // answer by the verdict, its row spawned, its failed attempts
                 // after the judge's (spec 2026-12-03-scene-director-and-
                 // secretary-design.md §4.4, §4.5, §5). Without a scene from
-                // an enabled director the reply carries the secretary's note
-                // under the carried rule (§8).
+                // an enabled director the reply and the picture carry the
+                // secretary's note under the carried rule (§8; spec
+                // 2026-12-04-turn-facts-and-scene-state-design.md §4.3).
                 let turn_scene: Option<String> = match director_call.join().await {
                     Some(Ok(d)) => {
                         let (scene, failures) = crate::pipeline::scene::settle(
@@ -6831,16 +6834,17 @@ pub(crate) fn run_stream_with(
                     }
                     None => None,
                 };
-                event_lines.scene = turn_scene.clone();
-                if scene_director.is_some() && turn_scene.is_none() {
-                    event_lines.last_scene = crate::pipeline::scene::carried_note(
+                let last_scene = if scene_director.is_some() && turn_scene.is_none() {
+                    crate::pipeline::scene::carried_note(
                         &state,
                         user_msg.instance_id,
                         Some(user_msg.user_message_id),
                         chrono::Utc::now(),
                     )
-                    .await;
-                }
+                    .await
+                } else {
+                    None
+                };
                 // ── Image-reply wiring (delegate-only) ────────────────────────
                 // `resolved_image_gen` / `req_image` were resolved in the decision
                 // block above and are REUSED here. The chat stream never draws:
@@ -6851,14 +6855,16 @@ pub(crate) fn run_stream_with(
                 // comes from `input.persona` (the local `persona` binding was moved
                 // into `input` above).
                 //
-                // What she is doing at this turn, for the composer's `[此刻状态]`:
-                // an accepted together action's event counts as live, though it
-                // is stored only with her answer, and never on a date (spec
-                // 2026-11-20-together-actions-state-in-picture-and-genome-
-                // routes-design.md §5). A `custom_together` carries the
-                // user's words from the action in hand, on a date as well
-                // (spec 2026-11-26-more-together-actions-bath-outfit-
-                // chemistry-drop-and-custom-together-design.md §8.3).
+                // What she is doing at this turn, for the composer's `[此刻状态]`
+                // and the reply's `正在经历`: an accepted together action's
+                // event counts as live, though it is stored only with her
+                // answer, and never on a date (spec 2026-11-20-together-
+                // actions-state-in-picture-and-genome-routes-design.md §5;
+                // spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
+                // A `custom_together` carries the user's words from the
+                // action in hand, on a date as well (spec 2026-11-26-more-
+                // together-actions-bath-outfit-chemistry-drop-and-custom-
+                // together-design.md §8.3).
                 let placed = accepted_together(user_msg.action.as_ref(), plan.action_response);
                 // A dance that names its style carries the style's words the
                 // same way (spec 2026-11-28-dance-styles-design.md §6).
@@ -6867,27 +6873,21 @@ pub(crate) fn run_stream_with(
                     .as_ref()
                     .and_then(eros_engine_core::types::UserAction::together_text);
                 let doing = placed.map(|kind| (kind, doing_words.as_deref()));
-                let draws = matches!(
-                    plan.action_type,
-                    ActionType::ReplyImage | ActionType::ReplyTextImage
-                );
-                // A passion act on a 1:1 picture: its section, her clothing
-                // and, on a later turn, the stored act's name for the label
-                // (spec 2026-11-27-passion-group-design.md §7.2). Read only
-                // for a turn that draws.
-                let passion = if draws {
-                    passion_scene(
-                        &state.pool,
-                        &current,
-                        placed,
-                        user_msg.action.as_ref(),
-                        user_msg.user_gender,
-                        &input.persona,
-                    )
-                    .await
-                } else {
-                    None
-                };
+                // A passion act on a 1:1 turn: the picture's section, her
+                // clothing and, on a later turn, the stored act's name for the
+                // label (spec 2026-11-27-passion-group-design.md §7.2). Read
+                // on every reply turn; the stored act is read only while the
+                // foreground is `having_sex_together` (spec 2026-12-04-turn-
+                // facts-and-scene-state-design.md §4.2).
+                let passion = passion_scene(
+                    &state.pool,
+                    &current,
+                    placed,
+                    user_msg.action.as_ref(),
+                    user_msg.user_gender,
+                    &input.persona,
+                )
+                .await;
                 let stored_act = passion
                     .as_ref()
                     .filter(|_| placed.is_none())
@@ -6903,19 +6903,20 @@ pub(crate) fn run_stream_with(
                 // The user's gender, when what she is doing is something she
                 // shares with them (spec 2026-11-24 §7.2).
                 let partner_gender = partner_gender_of(&current, placed, user_msg.user_gender);
-                // An accepted `ask_wear` dresses this picture over the event
-                // under way, sex included (spec 2026-12-01-ask-wear-design.md
-                // §8): `topless` reads the last picture, a swimsuit the swim
-                // ladder with her sex history.
+                // An accepted `ask_wear` dresses this turn over the event under
+                // way, sex included (spec 2026-12-01-ask-wear-design.md §8):
+                // `topless` reads the last picture, a swimsuit the swim ladder
+                // with her sex history. Evaluated on accept, with or without a
+                // picture (spec 2026-12-04-turn-facts-and-scene-state-
+                // design.md §4.2).
                 let asked = match user_msg
                     .action
                     .as_ref()
                     .and_then(eros_engine_core::types::UserAction::wear)
                 {
                     Some((style, name))
-                        if draws
-                            && plan.action_response
-                                == Some(eros_engine_core::types::ActionResponse::Accept) =>
+                        if plan.action_response
+                            == Some(eros_engine_core::types::ActionResponse::Accept) =>
                     {
                         use eros_engine_core::types::WearStyle;
                         let last = if style == Some(WearStyle::Topless) {
@@ -6946,19 +6947,21 @@ pub(crate) fn run_stream_with(
                     }
                     _ => None,
                 };
-                // What she wears in the water or naked, by the turn's scopes
-                // and chemistry: the composer's slot only, the plan keeps its
-                // clothing (spec 2026-11-26-more-together-actions-bath-outfit-
-                // chemistry-drop-and-custom-together-design.md §5; spec
-                // 2026-11-27-swim-outfit-ladder-and-fish-together-design.md
-                // §4, §5). Read only for a turn that draws, as a group turn
-                // does: a text reply has no slot to fill. An accepted
-                // `ask_wear` comes first: the engine's line, else with the
-                // steward off the style's words (spec 2026-12-01-ask-wear-
-                // design.md §8). In the water she keeps what she changed into
-                // before the user message that placed the event: this turn's
-                // when it places it, else the one the stored row points at
-                // (§10); `inherited` is that outfit's `wear`.
+                // The engine's clothing (spec 2026-12-04-turn-facts-and-scene-
+                // state-design.md §4.5, step 1): it dresses the picture and the
+                // reply's outfit line, the plan keeps its clothing, and it is
+                // evaluated on every reply turn. An accepted `ask_wear` comes
+                // first: the engine's line, else with the steward off the
+                // style's words (spec 2026-12-01-ask-wear-design.md §8); then
+                // her clothing in a passion act; then what she wears in the
+                // water or naked, by the turn's scopes and chemistry (spec
+                // 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-
+                // and-custom-together-design.md §5; spec 2026-11-27-swim-
+                // outfit-ladder-and-fish-together-design.md §4, §5). In the
+                // water she keeps what she changed into before the user
+                // message that placed the event: this turn's when it places
+                // it, else the one the stored row points at (spec 2026-12-01-
+                // ask-wear-design.md §10); `inherited` is that outfit's `wear`.
                 let (clothing_override, inherited): (Option<String>, Option<String>) =
                     if let Some(a) = &asked {
                         let clothing = a.engine.clone().or_else(|| {
@@ -6969,7 +6972,7 @@ pub(crate) fn run_stream_with(
                         (clothing, None)
                     } else if let Some((i, _)) = &passion {
                         (Some(i.her_clothing.clone()), None)
-                    } else if draws {
+                    } else {
                         let placing = if placed.is_some() {
                             Some(user_msg.user_message_id)
                         } else {
@@ -6990,8 +6993,6 @@ pub(crate) fn run_stream_with(
                         )
                         .await
                         .map_or((None, None), |d| (Some(d.clothing), d.wear))
-                    } else {
-                        (None, None)
                     };
                 let mut image_only_done = false;
                 let mut image_only_produced: Vec<crate::pipeline::post_process::ProducedMessage> =
@@ -7001,17 +7002,19 @@ pub(crate) fn run_stream_with(
                 // image paths carry its failed hops out to the `final` frame.
                 let mut compose_failures: Vec<eros_engine_llm::failure::AttemptFailure> =
                     Vec::new();
-                // The turn's facts, the picture entrance's and the reply
-                // builders' alike (spec 2026-12-04-turn-facts-and-scene-
-                // state-design.md §4.1, §4.3): the picture's `[now]` with the
+                // The turn's facts, built once, the picture entrance's and
+                // the reply builders' alike (spec 2026-12-04-turn-facts-and-
+                // scene-state-design.md §4.1): the picture's `[now]` with the
                 // user message the turn answers (spec 2026-11-28-wardrobe-
                 // steward-design.md §5.2, §5.3), the scene or the place
-                // carried from before, what she is doing, the events lines,
-                // body state and needs the reply renders, the engine's
-                // clothing, the accepted `ask_wear`, the `wear` of the outfit
-                // she keeps into the water, and the user's line. A
-                // `reply_image` turn reads the user's text as sent; the text
-                // path sets the effective text below.
+                // carried from before, what she is doing, the reply's events
+                // lines with the event this turn starts under way (§4.2),
+                // body state and needs, the engine's clothing, the accepted
+                // `ask_wear`, the `wear` of the outfit she keeps into the
+                // water, and the user's line. A `reply_image` turn reads the
+                // user's text as sent and leaves the sent picture unset, the
+                // describe not having run (§4.4); the text path sets both
+                // below.
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -7019,11 +7022,11 @@ pub(crate) fn run_stream_with(
                     ),
                     driving_message: Some(user_msg.user_message_id),
                     scene: turn_scene.clone(),
-                    last_scene: event_lines.last_scene.clone(),
+                    last_scene,
                     doing: picture_state,
-                    under_way: event_lines.under_way.clone(),
-                    just_now: event_lines.just_now.clone(),
-                    date: event_lines.date.clone(),
+                    under_way: crate::prompt::events_reply_text_starting(&current, doing),
+                    just_now: event_lines.just_now,
+                    date: event_lines.date,
                     body_state: body_state.clone(),
                     needs: needs_text.clone(),
                     partner_gender,
@@ -7173,6 +7176,7 @@ pub(crate) fn run_stream_with(
                     let secretary_bg =
                         (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                             scene: turn_scene.clone(),
+                            user_image: facts.user_image.clone(),
                         });
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -7240,6 +7244,15 @@ pub(crate) fn run_stream_with(
                         ),
                     };
                     let (vision_attempts, vision_gateways) = split_failures(&run.failures);
+                    // The composer, the steward and the secretary read the
+                    // sent picture as the reply does: described, or the
+                    // placeholder (spec 2026-12-04-turn-facts-and-scene-
+                    // state-design.md §4.4).
+                    use crate::pipeline::turn::UserImage;
+                    facts.user_image = Some(match run.outcome.as_ref() {
+                        Some(out) => UserImage::Described(out.vision.clone()),
+                        None => UserImage::Undescribed,
+                    });
                     if let Some(out) = run.outcome.as_ref() {
                         if let Err(e) = chat_repo
                             .set_user_image_vision(
@@ -7304,13 +7317,6 @@ pub(crate) fn run_stream_with(
                 // build_reply_request then feeds the EFFECTIVE text to the model
                 // and recall. Fail-open: any non-rewrite outcome is a no-op.
                 //
-                // The text the model will actually see this turn. The input
-                // filter persists its rewrite and `build_reply_request` re-reads
-                // it from the DB; the composer runs concurrently and must not
-                // pay a second read, so track it locally. Keeping the composer
-                // on the SAME text as the chat model is what stops the picture
-                // drifting from the reply.
-                let mut effective_user_msg = user_msg.content.clone();
                 // Hoisted above the `if let` below so the `final` frame (built
                 // after drive_chat_burst, further down) can still see it — the
                 // input filter is one of spec §6.1's non-fatal chains.
@@ -7378,13 +7384,16 @@ pub(crate) fn run_stream_with(
                                 .await
                             {
                                 // The chat model reads the effective text back
-                                // from the DB row (build_reply_request), so the
-                                // composer may track the rewrite only once it is
+                                // from the DB row (build_reply_request), and
+                                // the composer and the steward read
+                                // `facts.user_text` (spec 2026-12-04-turn-
+                                // facts-and-scene-state-design.md §4.1), so the
+                                // facts take the rewrite only once it is
                                 // persisted — on a failed write the chat model
                                 // will see the ORIGINAL text, and handing the
                                 // composer the unpersisted rewrite would let the
                                 // picture drift from the reply.
-                                Ok(()) => effective_user_msg = rw.rewritten_text.clone(),
+                                Ok(()) => facts.user_text = rw.rewritten_text,
                                 Err(e) => {
                                     tracing::warn!(
                                         "stream: input-filter rewrite persist failed: {e}"
@@ -7394,10 +7403,6 @@ pub(crate) fn run_stream_with(
                         }
                     }
                 }
-                // The composer and the steward read the text the chat model
-                // reads (spec 2026-12-04-turn-facts-and-scene-state-design.md
-                // §4.1).
-                facts.user_text = effective_user_msg;
                 // ── Concurrent image composition (reply_text_image only) ──────
                 // Fired here, after the input filter (so the composer sees the
                 // same text as the chat model) and before build_reply_request —
@@ -7771,6 +7776,7 @@ pub(crate) fn run_stream_with(
                 let locale_bg = user_msg.user_locale;
                 let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                     scene: turn_scene.clone(),
+                    user_image: facts.user_image.clone(),
                 });
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
@@ -12827,6 +12833,112 @@ data: [DONE]\n\n";
         assert_eq!(answer, "accept");
         assert!(replies.contains("此刻的穿着：Bandeau bikini"), "{replies}");
         assert!(!replies.contains("红色旗袍"), "{replies}");
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the
+    /// reply's `正在经历` counts the together action she accepts this turn,
+    /// as just begun.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_together_action_is_under_way_in_the_reply(pool: PgPool) {
+        let (frames, mock, _) = run_together_turn_tweaked(
+            &pool,
+            eros_engine_core::types::UserAction::HotSpringTogether,
+            Some("accept"),
+            "reply_text",
+            false,
+            &[],
+            true,
+            None,
+            None,
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains(&format!(
+                "- 正在经历：{}（刚开始）",
+                crate::prompt::doing_label(
+                    eros_engine_core::events::EventKind::HotSpringTogether,
+                    None
+                )
+            )),
+            "{reply}"
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the reply
+    /// and the picture of one `reply_text_image` turn wear what the engine
+    /// dresses her in.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_reply_and_the_picture_wear_the_same_towel(pool: PgPool) {
+        let (frames, mock, _) = run_together_turn_tweaked(
+            &pool,
+            eros_engine_core::types::UserAction::HotSpringTogether,
+            Some("accept"),
+            "reply_text",
+            false,
+            &[],
+            true,
+            None,
+            None,
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains("[此刻穿着]\n身上只裹着一条浴巾"),
+            "{composer}"
+        );
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains("- 此刻的穿着：身上只裹着一条浴巾"),
+            "{reply}"
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: a text
+    /// turn during an event the engine dresses her for, in the water, naked
+    /// or in a passion act, names what she wears.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_text_turn_in_the_water_names_what_she_wears(pool: PgPool) {
+        use eros_engine_core::events::EventKind::{
+            HavingSexTogether, HotSpringTogether, NakedHorseRidingTogether, SwimmingTogether,
+        };
+        for (kind, art, line) in [
+            (HotSpringTogether, None, "身上只裹着一条浴巾"),
+            (
+                SwimmingTogether,
+                Some(serde_json::json!({"gender": "female"})),
+                "plain one-piece swimsuit",
+            ),
+            (NakedHorseRidingTogether, None, "什么都没穿"),
+            (HavingSexTogether, None, "什么都没穿"),
+        ] {
+            let (frames, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                None,
+                art,
+                &[],
+                &[(kind.as_str(), 10)],
+                |m| m.image = None,
+            )
+            .await;
+            assert_eq!(
+                meta_action_type(&frames),
+                FrameActionType::Reply,
+                "{kind:?}"
+            );
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{line}")),
+                "{kind:?}: {reply}"
+            );
+        }
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the tier-1
@@ -34658,6 +34770,71 @@ data: [DONE]\n\n"
         }
     }
 
+    /// An accepted `ask_wear` dresses the reply on accept, with a picture or
+    /// without one; with the steward off, in the style's words, over the
+    /// outfit of an earlier picture (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.2, §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_dresses_the_reply(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Maid;
+        for image in [None, Some(Default::default())] {
+            let drawn = usize::from(image.is_some());
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(ask_accepted()),
+                None,
+                Some(("毛衣", Some("steward"))),
+                move |m| {
+                    asking(Some(Maid), None)(m);
+                    m.image = image;
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            assert_eq!(image_requests(&frames), drawn);
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains("- 此刻的穿着：女仆装") && !reply.contains("毛衣"),
+                "{reply}"
+            );
+        }
+    }
+
+    /// An accepted `ask_wear` whose outfit the reply cannot name (`favorite`,
+    /// the steward on) writes no outfit line, and the outfit of an earlier
+    /// picture is not carried (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §4.5).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ask_without_words_carries_no_old_outfit(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Favorite;
+        for image in [None, Some(Default::default())] {
+            let (frames, mock, _) = steward_turn(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("steward", answers("gen_w", "米色开衫")),
+                    ("primary", primary_replies()),
+                ],
+                Some(ask_accepted()),
+                None,
+                Some(("毛衣", Some("steward"))),
+                move |m| {
+                    asking(Some(Favorite), None)(m);
+                    m.image = image;
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                !reply.contains("毛衣") && !reply.contains("此刻的穿着"),
+                "{reply}"
+            );
+        }
+    }
+
     /// With the steward off, `favorite` names no garment: the judge's
     /// `clothing` dresses her, else nothing does.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -35691,6 +35868,142 @@ data: [DONE]\n\n"
             sent[0].contains("[本轮场景]\n在公司加班\n\n"),
             "{}",
             sent[0]
+        );
+    }
+
+    /// The `inputs` of the picture row of the turn of the user message
+    /// `message`: the newest of its session.
+    async fn image_inputs(pool: &PgPool, message: Uuid) -> serde_json::Value {
+        newest_inputs(pool, session_of(pool, message).await).await
+    }
+
+    /// A director that gives no scene leaves the picture the place carried
+    /// from before, as the reply's `刚才所在` (spec 2026-12-04-turn-facts-
+    /// and-scene-state-design.md §4.3).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_director_gives_the_picture_the_carried_place(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{DIRECTOR_ON}"),
+            vec![
+                ("director", wiremock::ResponseTemplate::new(500)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+            ],
+            &[(10, "在地铁上")],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains("[刚才所在]\n在地铁上") && !composer.contains("[此刻所在]"),
+            "{composer}"
+        );
+        let steward = &payloads_to(&mock, "steward").await[0];
+        assert!(steward.contains("[刚才所在]\n在地铁上"), "{steward}");
+        assert_eq!(image_inputs(&pool, umid).await["last_place"], "在地铁上");
+    }
+
+    /// A `reply_text_image` turn on a picture the user sent, the describe
+    /// (`vis/m`) answering `vision`, with the composer, the steward and the
+    /// secretary on. Returns the frames, the mock and the user message id.
+    async fn sent_picture_turn(
+        pool: &PgPool,
+        vision: wiremock::ResponseTemplate,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let (frames, mock, umid, _) = scene_turn(
+            pool,
+            "看这个",
+            None,
+            Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+            false,
+            &format!(
+                "{PICTURE_ON}{SECRETARY_ON}\
+                 [tasks.chat_vision]\nmodel = \"vis/m\"\nfilter_prompt = \"DESCRIBE\"\n"
+            ),
+            vec![
+                ("vis/m", vision),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("secretary", answers("gen_s", "在家")),
+            ],
+            &[],
+            |m| {
+                m.image = Some(Default::default());
+                m.image_url = Some("https://x/cat.png".into());
+            },
+        )
+        .await;
+        (frames, mock, umid)
+    }
+
+    /// The picture the user sent reaches the composer's and the steward's
+    /// `[对方最新消息]` and the secretary's `[用户消息]` as the reply reads it
+    /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_picture_reads_the_image_the_user_sent(pool: PgPool) {
+        let (frames, mock, umid) = sent_picture_turn(
+            &pool,
+            answers(
+                "gv",
+                r#"{"description":"一只橘猫","ocr_text":"","people":"","scene":""}"#,
+            ),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        let latest = section(composer, "对方最新消息");
+        assert!(
+            latest.contains("一只橘猫") && latest.contains("看这个"),
+            "{composer}"
+        );
+        let steward = &payloads_to(&mock, "steward").await[0];
+        assert!(
+            section(steward, "对方最新消息").contains("一只橘猫"),
+            "{steward}"
+        );
+        secretary_row(&pool, umid).await;
+        let secretary = &payloads_to(&mock, "secretary").await[0];
+        assert!(
+            section(secretary, "用户消息").contains("一只橘猫"),
+            "{secretary}"
+        );
+    }
+
+    /// A picture the describe could not read reaches the composer as the
+    /// reply's placeholder (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §4.4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_undescribed_image_reaches_the_picture_as_its_placeholder(pool: PgPool) {
+        let (frames, mock, umid) =
+            sent_picture_turn(&pool, wiremock::ResponseTemplate::new(500)).await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            section(composer, "对方最新消息").starts_with("[用户发送了一张图片，但内容无法识别]"),
+            "{composer}"
+        );
+        secretary_row(&pool, umid).await;
+        let secretary = &payloads_to(&mock, "secretary").await[0];
+        assert!(
+            section(secretary, "用户消息").contains("[用户发送了一张图片，但内容无法识别]"),
+            "{secretary}"
         );
     }
 }
