@@ -651,9 +651,9 @@ async fn read_note(
 }
 
 /// The secretary's answer as its row keeps it: her place, the empty string
-/// when it answered `（无）` (nothing to note, with or without a closing full
-/// stop; the note read skips an empty scene), and `None` when the reply is
-/// blank once cleaned, which is no answer
+/// when it answered `（无）` (nothing to note, with or without closing full
+/// stops; the note read skips an empty scene), and `None` when the reply is
+/// blank or only full stops once cleaned, which is no answer
 /// (spec 2026-12-04-scene-no-note-and-place-line-design.md §4.1).
 fn secretary_answer(raw: &str) -> Option<String> {
     let scene = sanitize_inner_state(raw);
@@ -796,9 +796,13 @@ mod tests {
             secretary_answer("在家（无）别的安排"),
             Some("在家（无）别的安排".into())
         );
-        // Blank once cleaned is still no answer.
+        // A place keeps its own full stop; the token may carry several.
+        assert_eq!(secretary_answer("在家。"), Some("在家。".into()));
+        assert_eq!(secretary_answer("（无）。。"), Some(String::new()));
+        // Blank once cleaned is still no answer, and so is a bare full stop.
         assert_eq!(secretary_answer("[只有方括号]"), None);
         assert_eq!(secretary_answer("  "), None);
+        assert_eq!(secretary_answer("。"), None);
     }
 
     #[test]
