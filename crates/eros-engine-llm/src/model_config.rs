@@ -130,6 +130,18 @@ impl ModelSpec {
             ModelSpec::Weighted(entries) => entries.iter().map(|(m, _)| m.as_str()).collect(),
         }
     }
+
+    /// A copy that counts on its own: `clone()` shares a round-robin cursor,
+    /// which would make every block naming one preset advance the others.
+    fn with_own_cursor(&self) -> ModelSpec {
+        match self {
+            ModelSpec::RoundRobin { models, .. } => ModelSpec::RoundRobin {
+                models: models.clone(),
+                cursor: Arc::new(AtomicUsize::new(0)),
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 /// Pure cumulative-weight walk: given `position` in `[0, sum)`, return the id
@@ -474,6 +486,23 @@ pub struct TierConfig {
     pub timing: Option<FilterTiming>,
     #[serde(default)]
     pub retry_depth: Option<u32>,
+    /// Name of a `[model_presets]` entry supplying this tier's `model` and
+    /// `fallback`. See `TaskConfig::model_preset`.
+    #[serde(default)]
+    pub model_preset: Option<String>,
+}
+
+/// One `[model_presets.<name>]` entry: a primary model and its fallback
+/// chain, named once so several task and tier blocks can share the pair. A
+/// block names it with `model_preset`; `ModelConfig::expand_presets` copies
+/// the two values into the block. It holds nothing else — sampling, token
+/// caps and `retry_depth` stay on the task.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPreset {
+    pub model: ModelSpec,
+    #[serde(default)]
+    pub fallback: Option<FallbackSpec>,
 }
 
 /// The `[defaults]` section — cross-task fallbacks.
@@ -865,6 +894,12 @@ pub struct TaskConfig {
     /// explicit opt-out and suppresses `defaults.fallback_model`.
     #[serde(default)]
     pub fallback: Option<FallbackSpec>,
+    /// Name of a `[model_presets]` entry supplying this block's `model` and
+    /// `fallback`; a block either names a preset or writes the two keys
+    /// itself. The loaders expand it (`ModelConfig::expand_presets`) and
+    /// leave it `None`, so nothing downstream reads it.
+    #[serde(default)]
+    pub model_preset: Option<String>,
     /// Task-level (default-block) prompt-trait allow-list. Same three-state
     /// semantics as `TierConfig::allow_traits`.
     #[serde(default)]
@@ -1000,6 +1035,11 @@ pub struct ModelConfig {
     /// whole top-level key (like `[defaults]`, unlike `[tasks]`).
     #[serde(default)]
     pub providers: HashMap<String, ProviderEntry>,
+    /// The `[model_presets]` block — named `model` + `fallback` pairs. Under
+    /// MODEL_CONFIG_DIR it merges as one whole top-level key, like
+    /// `[providers]`.
+    #[serde(default)]
+    pub model_presets: HashMap<String, ModelPreset>,
     #[serde(default)]
     pub tasks: HashMap<String, TaskConfig>,
 }
@@ -1546,7 +1586,54 @@ pub fn resolve_config_source(
 
 impl ModelConfig {
     pub fn from_toml_str(text: &str) -> Result<Self, LlmError> {
-        Ok(toml::from_str(text)?)
+        let mut cfg: Self = toml::from_str(text)?;
+        cfg.expand_presets().map_err(LlmError::Config)?;
+        Ok(cfg)
+    }
+
+    /// Copy each `[model_presets]` entry into the task and tier blocks that
+    /// name it with `model_preset`, then clear the reference: afterwards the
+    /// config is what it would be had `model` / `fallback` been written in
+    /// each block, and expanding again changes nothing. The loaders call
+    /// this; a config built in code calls it itself.
+    pub fn expand_presets(&mut self) -> Result<(), String> {
+        let presets = &self.model_presets;
+        let lookup = |name: &str| -> Result<(ModelSpec, Option<FallbackSpec>), String> {
+            let preset = presets
+                .get(name)
+                .ok_or_else(|| format!("model_preset `{name}` is not defined"))?;
+            Ok((preset.model.with_own_cursor(), preset.fallback.clone()))
+        };
+
+        let mut task_names: Vec<&String> = self.tasks.keys().collect();
+        task_names.sort();
+        let task_names: Vec<String> = task_names.into_iter().cloned().collect();
+        for name in task_names {
+            let task = self.tasks.get_mut(&name).expect("name came from the map");
+            if let Some(preset) = task.model_preset.take() {
+                let (model, fallback) = lookup(&preset)?;
+                task.model = model;
+                if fallback.is_some() {
+                    task.fallback = fallback;
+                }
+            }
+            let mut tier_names: Vec<String> = task.tiers.keys().cloned().collect();
+            tier_names.sort();
+            for tier_name in tier_names {
+                let tier = task
+                    .tiers
+                    .get_mut(&tier_name)
+                    .expect("name came from the map");
+                if let Some(preset) = tier.model_preset.take() {
+                    let (model, fallback) = lookup(&preset)?;
+                    tier.model = Some(model);
+                    if fallback.is_some() {
+                        tier.fallback = fallback;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Load a single-file config, logging the resolved path on success.
@@ -1654,9 +1741,10 @@ impl ModelConfig {
             file_names.push(file_name);
         }
 
-        let cfg: Self = merged.try_into().map_err(|e: toml::de::Error| {
+        let mut cfg: Self = merged.try_into().map_err(|e: toml::de::Error| {
             LlmError::Config(format!("model_config deserialize failed after merge: {e}"))
         })?;
+        cfg.expand_presets().map_err(LlmError::Config)?;
         tracing::info!(
             dir = %dir.display(),
             files = ?file_names,
@@ -7737,6 +7825,145 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         for key in keys(&single).into_iter().filter(|k| k != "tasks") {
             assert_eq!(merged[&key], single[&key], "[{key}] drifted");
         }
+    }
+
+    const PRESET_JUDGE: &str =
+        "[model_presets.judge]\nmodel = \"a/primary\"\nfallback = [\"b/one\", \"c/two\"]\n";
+
+    #[test]
+    fn preset_expands_into_task_model_and_fallback() {
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.pde_decision]\nmodel_preset = \"judge\"\ntemperature = 0.2\n"
+        ))
+        .unwrap();
+        let r = cfg.resolve("pde_decision", None);
+        assert_eq!(r.model, "a/primary");
+        assert_eq!(r.fallback_model, vec!["b/one", "c/two"]);
+        assert_eq!(r.temperature, 0.2);
+        assert!(
+            cfg.tasks["pde_decision"].model_preset.is_none(),
+            "reference cleared"
+        );
+        assert!(cfg.model_presets.contains_key("judge"), "table kept");
+    }
+
+    #[test]
+    fn preset_without_fallback_leaves_fallback_absent() {
+        let cfg = ModelConfig::from_toml_str(
+            "[defaults]\nfallback_model = \"d/default\"\n\
+             [model_presets.solo]\nmodel = \"a/primary\"\n\
+             [tasks.x]\nmodel_preset = \"solo\"\n",
+        )
+        .unwrap();
+        assert!(cfg.tasks["x"].fallback.is_none());
+        assert_eq!(cfg.resolve("x", None).fallback_model, vec!["d/default"]);
+    }
+
+    #[test]
+    fn preset_on_tier_block_replaces_task_models_for_that_tier() {
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[model_presets.solo]\nmodel = \"s/m\"\n\
+             [tasks.chat_companion]\nmodel = \"t/m\"\nfallback = [\"t/f\"]\n\
+             [tasks.chat_companion.tiers.free]\nmodel_preset = \"judge\"\n\
+             [tasks.chat_companion.tiers.gold]\nmodel_preset = \"solo\"\n"
+        ))
+        .unwrap();
+        let free = cfg.resolve("chat_companion", Some("free"));
+        assert_eq!(free.model, "a/primary");
+        assert_eq!(free.fallback_model, vec!["b/one", "c/two"]);
+        let gold = cfg.resolve("chat_companion", Some("gold"));
+        assert_eq!(gold.model, "s/m");
+        assert_eq!(
+            gold.fallback_model,
+            vec!["t/f"],
+            "tier inherits task fallback"
+        );
+        assert_eq!(cfg.resolve("chat_companion", None).model, "t/m");
+    }
+
+    #[test]
+    fn preset_reaches_the_output_filter_tier() {
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.chat_companion]\nmodel = \"c/m\"\noutput_filter = true\n\
+             [tasks.chat_output_filter]\nmodel = \"f/m\"\nfilter_prompt = \"p\"\n\
+             [tasks.chat_output_filter.tiers.gold]\nmodel_preset = \"judge\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            cfg.resolve_output_filter(Some("gold")).unwrap().model,
+            "a/primary"
+        );
+    }
+
+    #[test]
+    fn preset_round_robin_counts_per_block() {
+        let cfg = ModelConfig::from_toml_str(
+            "[model_presets.rr]\nmodel = [\"a/1\", \"a/2\"]\n\
+             [tasks.x]\nmodel_preset = \"rr\"\n[tasks.y]\nmodel_preset = \"rr\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.resolve("x", None).model, "a/1");
+        assert_eq!(cfg.resolve("y", None).model, "a/1", "y has its own cursor");
+        assert_eq!(cfg.resolve("x", None).model, "a/2");
+    }
+
+    #[test]
+    fn preset_weighted_shape_is_accepted() {
+        let cfg = ModelConfig::from_toml_str(
+            "[model_presets.w]\nmodel = { \"a/1\" = 1.0 }\n[tasks.x]\nmodel_preset = \"w\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.resolve("x", None).model, "a/1");
+    }
+
+    #[test]
+    fn preset_expansion_twice_is_a_no_op() {
+        let mut cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.x]\nmodel_preset = \"judge\"\n"
+        ))
+        .unwrap();
+        cfg.expand_presets()
+            .expect("already expanded config expands again");
+        assert_eq!(cfg.resolve("x", None).model, "a/primary");
+    }
+
+    #[test]
+    fn preset_unreferenced_is_allowed_and_absent_section_changes_nothing() {
+        ModelConfig::from_toml_str(&format!("{PRESET_JUDGE}[tasks.x]\nmodel = \"m/x\"\n")).unwrap();
+        let cfg = ModelConfig::from_toml_str("[tasks.x]\nmodel = \"m/x\"\n").unwrap();
+        assert!(cfg.model_presets.is_empty());
+        assert_eq!(cfg.resolve("x", None).model, "m/x");
+    }
+
+    #[test]
+    fn preset_dir_mode_expands_regardless_of_file_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_cfg(
+            tmp.path(),
+            "a_tasks.toml",
+            "[tasks.x]\nmodel_preset = \"judge\"\n",
+        );
+        write_cfg(tmp.path(), "z_presets.toml", PRESET_JUDGE);
+        let cfg = ModelConfig::from_toml_dir(tmp.path()).unwrap();
+        assert_eq!(cfg.resolve("x", None).model, "a/primary");
+    }
+
+    #[test]
+    fn preset_dir_mode_section_split_across_files_errors_naming_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_cfg(tmp.path(), "a.toml", PRESET_JUDGE);
+        write_cfg(
+            tmp.path(),
+            "b.toml",
+            "[model_presets.other]\nmodel = \"o/m\"\n",
+        );
+        let err = ModelConfig::from_toml_dir(tmp.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("[model_presets]") && err.contains("a.toml") && err.contains("b.toml"),
+            "{err}"
+        );
     }
 
     #[test]
