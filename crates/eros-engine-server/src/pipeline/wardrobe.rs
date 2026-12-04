@@ -139,9 +139,19 @@ pub(crate) async fn last_worn(
     }
 }
 
-/// What she changed into before the general wet together event `kind` that
-/// the user message `placing` placed, and keeps through it (spec
-/// 2026-12-01-ask-wear-design.md §10): her last picture inside
+/// Whether the outfit she changed into is kept into `kind` instead of the
+/// engine dressing her for it: every wet kind outside the naturism group,
+/// whether general (swim, hot spring, sauna) or thrill (scuba, surf) (spec
+/// 2026-12-01-ask-wear-design.md §10; spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §4).
+pub(crate) fn keeps_into_the_water(kind: eros_engine_core::events::EventKind) -> bool {
+    use eros_engine_core::events::ActionGroup;
+    kind.is_wet() && kind.together_group() != Some(ActionGroup::Nude)
+}
+
+/// What she changed into before the wet together event `kind` (one that
+/// [`keeps_into_the_water`]) that the user message `placing` placed, and keeps
+/// through it (spec 2026-12-01-ask-wear-design.md §10): her last picture inside
 /// [`WINDOW_MINUTES`] before that message, when its `wear` is a style kept
 /// into `kind` and its slot is not empty. Every picture of the event reads
 /// from the same message, so gets the same row. No read for any other kind;
@@ -152,8 +162,7 @@ pub(crate) async fn inherited(
     kind: eros_engine_core::events::EventKind,
     placing: Uuid,
 ) -> Option<LastWorn> {
-    use eros_engine_core::events::ActionGroup;
-    if !(kind.is_wet() && kind.together_group() == Some(ActionGroup::General)) {
+    if !keeps_into_the_water(kind) {
         return None;
     }
     last_worn(pool, instance_id, Some(placing), None)
@@ -868,6 +877,26 @@ mod tests {
                 Some("上身什么都没穿"),
                 "{wearer:?}"
             );
+        }
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the outfit is kept
+    /// into every wet kind outside the naturism group, whatever else the
+    /// kind's group is.
+    #[test]
+    fn an_outfit_is_kept_into_every_wet_kind_but_naturism() {
+        use eros_engine_core::events::EventKind::*;
+        for k in [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            SaunaTogether,
+        ] {
+            assert!(keeps_into_the_water(k), "{k:?}");
+        }
+        for k in [SkinnyDippingTogether, FreeDivingTogether, JoggingTogether] {
+            assert!(!keeps_into_the_water(k), "{k:?}");
         }
     }
 

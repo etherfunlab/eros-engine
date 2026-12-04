@@ -1008,7 +1008,7 @@ impl WearStyle {
 
     /// Whether she keeps this outfit into an event of `kind` instead of the
     /// engine dressing her for it (spec 2026-12-01-ask-wear-design.md §10): a
-    /// swimsuit or a towel into any of the five general wet kinds, a bathrobe
+    /// swimsuit or a towel into any of the five clothed wet kinds, a bathrobe
     /// into the hot spring and the sauna.
     pub fn kept_in(self, kind: EventKind) -> bool {
         use EventKind::{
@@ -1441,6 +1441,8 @@ mod tests {
             // Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §7.
             let lines: &[AffinityLine] = match a {
                 UserAction::JogTogether | UserAction::RideHorseTogether => &[AffinityLine::Bond],
+                // Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: thrill.
+                UserAction::ToiletTogether | UserAction::SmokeWeedTogether => &[AffinityLine::Bond],
                 // Spec 2026-11-27-together-action-groups-design.md §5.3.
                 UserAction::StreakTogether => &[AffinityLine::Bond, AffinityLine::Chemistry],
                 _ => &[AffinityLine::Chemistry],
@@ -1749,6 +1751,25 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five moved
+    /// actions are thrill, so a refusal drops bond; the naked ski keeps both.
+    #[test]
+    fn the_moved_actions_drop_bond_on_refusal() {
+        for a in [
+            UserAction::ToiletTogether,
+            UserAction::SmokeWeedTogether,
+            UserAction::ScubaDiveTogether,
+            UserAction::SurfTogether,
+            UserAction::SkiTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), &[AffinityLine::Bond], "{a:?}");
+        }
+        assert_eq!(
+            UserAction::SkiNakedTogether.refusal_lines(),
+            &[AffinityLine::Bond, AffinityLine::Chemistry]
+        );
+    }
+
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6.1.
     #[test]
     fn fish_together_names_its_event() {
@@ -2011,11 +2032,16 @@ mod tests {
         UserAction::HotSpringNakedTogether,
     ];
 
-    const THRILL_ACTIONS: [UserAction; 4] = [
+    const THRILL_ACTIONS: [UserAction; 9] = [
         UserAction::AdventureTogether,
         UserAction::CommitCrimeTogether,
         UserAction::PlayWithFireTogether,
         UserAction::FightTogether,
+        UserAction::ToiletTogether,
+        UserAction::SmokeWeedTogether,
+        UserAction::ScubaDiveTogether,
+        UserAction::SurfTogether,
+        UserAction::SkiTogether,
     ];
 
     /// Spec 2026-11-27-together-action-groups-design.md §4.1.
@@ -2803,7 +2829,9 @@ mod tests {
     }
 
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: six together
-    /// actions, each with the properties of the one it mirrors.
+    /// actions, each with the properties of the one it mirrors, but for the
+    /// group and refusal line of the three clothed ones (thrill, spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §4).
     #[test]
     fn the_dives_the_ski_and_the_surf_are_together_actions() {
         use crate::events::EventKind::*;
@@ -2850,8 +2878,17 @@ mod tests {
                 serde_json::json!({"type": wire})
             );
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
-            assert_eq!(a.together_group(), model.together_group(), "{a:?}");
-            assert_eq!(a.refusal_lines(), model.refusal_lines(), "{a:?}");
+            let thrill = matches!(
+                a,
+                UserAction::ScubaDiveTogether | UserAction::SurfTogether | UserAction::SkiTogether
+            );
+            let (group, lines): (_, &[AffinityLine]) = if thrill {
+                (Some(ActionGroup::Thrill), &[AffinityLine::Bond])
+            } else {
+                (model.together_group(), model.refusal_lines())
+            };
+            assert_eq!(a.together_group(), group, "{a:?}");
+            assert_eq!(a.refusal_lines(), lines, "{a:?}");
             assert_eq!(a.speaks_emotionally(), model.speaks_emotionally(), "{a:?}");
             assert_eq!(a.is_passion(), model.is_passion(), "{a:?}");
             assert_eq!(a.consumed(), None, "{a:?}");

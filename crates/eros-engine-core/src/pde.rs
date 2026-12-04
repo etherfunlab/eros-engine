@@ -1917,6 +1917,40 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five actions
+    /// moved to the thrill group read the card's `risky` key.
+    #[test]
+    fn the_taste_roll_reads_risky_for_the_moved_actions() {
+        use crate::events::{PersonaTraits, Taste};
+        let dislikes = PersonaTraits {
+            risky: Taste::Dislike,
+            ..PersonaTraits::default()
+        };
+        let loves = PersonaTraits {
+            risky: Taste::Love,
+            ..PersonaTraits::default()
+        };
+        for a in [
+            UserAction::ToiletTogether,
+            UserAction::SmokeWeedTogether,
+            UserAction::ScubaDiveTogether,
+            UserAction::SurfTogether,
+            UserAction::SkiTogether,
+        ] {
+            let e = action_msg(a.clone());
+            assert_eq!(
+                taste_roll(&e, &dislikes, 0.9),
+                Some(ActionResponse::Refuse),
+                "{a:?}"
+            );
+            assert_eq!(
+                taste_roll(&e, &loves, 0.1),
+                Some(ActionResponse::Accept),
+                "{a:?}"
+            );
+        }
+    }
+
     /// Spec 2026-11-28-ask-strip-design.md §4: refused before the judge
     /// exactly when `strip` is.
     #[test]
