@@ -485,6 +485,7 @@ use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::error_handling::ErrorHandlingRepo;
 use eros_engine_store::persona::PersonaRepo;
 
+use crate::prompt::Doing;
 use crate::routes::companion::filter_usage_keys;
 use crate::state::AppState;
 
@@ -3140,14 +3141,23 @@ pub(crate) fn action_text(
     decided: Option<eros_engine_core::types::ActionResponse>,
 ) -> Option<String> {
     let eros_engine_core::types::Event::UserMessage {
-        action: Some(a), ..
+        action: Some(a),
+        fkk,
+        affinity_scope,
+        ..
     } = &input.event
     else {
         return None;
     };
+    // The user's `fkk` words the action as asked (spec 2026-12-05-fkk-and-
+    // thrill-moves-design.md §6).
+    let undress = a.fkk_undress(
+        *fkk,
+        eros_engine_core::scope::romance_compatible(*affinity_scope),
+    );
     Some(format!(
         "{}{}{}",
-        crate::prompt::action_subject(a),
+        crate::prompt::action_subject(a, undress),
         crate::prompt::social_outcomes(a)
             .or_else(|| {
                 // An `ask_strip` reads how far a yes goes for this pair
@@ -3749,6 +3759,9 @@ struct JudgeTranscriptAcc {
     lines: Vec<String>,
     images_in_window: usize,
     last_assistant_is_image: bool,
+    /// The turn's pair compatibility, which words a user row's stored `fkk`
+    /// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+    romance_compatible: bool,
 }
 
 impl JudgeTranscriptAcc {
@@ -3759,10 +3772,7 @@ impl JudgeTranscriptAcc {
         let (label, text): (&str, String) = match role {
             "user" => (
                 "用户",
-                crate::prompt::user_text_with_action(
-                    crate::prompt::action_from_metadata(metadata).as_ref(),
-                    content,
-                ),
+                crate::prompt::stored_user_text(metadata, content, self.romance_compatible),
             ),
             "assistant" => {
                 let is_image = metadata.and_then(|m| m.get("image")).is_some();
@@ -3791,10 +3801,12 @@ impl JudgeTranscriptAcc {
 /// while the rows are in hand (no second round trip). Best-effort: a DB error
 /// yields an empty transcript and zero counts — which reads to the judge as
 /// "no recent images", the same signal an empty transcript gives today.
+/// `romance_compatible` is the turn's, for the rows' stored `fkk`.
 async fn build_input_filter_transcript(
     chat_repo: &ChatRepo<'_>,
     session_id: Uuid,
     current_user_message_id: Uuid,
+    romance_compatible: bool,
 ) -> JudgeTranscript {
     // Anchored at the driving row: on the queue path a burst can land AFTER
     // it, and a newest-N fetch would show the judge rows from this turn's
@@ -3816,28 +3828,38 @@ async fn build_input_filter_transcript(
         )
         .await
         .unwrap_or_default();
-    fold_transcript(rows, Some(current_user_message_id))
+    fold_transcript(rows, Some(current_user_message_id), romance_compatible)
 }
 
 /// The newest `INPUT_FILTER_CONTEXT_TURNS` rows of the session, folded as the
 /// judge's transcript: the scene for a picture no user row asked for (a life
 /// event's, spec 2026-10-26-event-message-image-design.md §4). Best-effort:
-/// empty on a DB error.
-pub(crate) async fn recent_transcript(chat_repo: &ChatRepo<'_>, session_id: Uuid) -> String {
+/// empty on a DB error. `romance_compatible` is the request's, for the rows'
+/// stored `fkk`.
+pub(crate) async fn recent_transcript(
+    chat_repo: &ChatRepo<'_>,
+    session_id: Uuid,
+    romance_compatible: bool,
+) -> String {
     let rows = chat_repo
         .history(session_id, INPUT_FILTER_CONTEXT_TURNS, 0)
         .await
         .unwrap_or_default();
-    fold_transcript(rows, None).transcript
+    fold_transcript(rows, None, romance_compatible).transcript
 }
 
 /// Fold rows (oldest first) into the judge's transcript, leaving out `skip`
-/// and channel-marked rows.
+/// and channel-marked rows; a user row's stored `fkk` is worded with
+/// `romance_compatible`.
 fn fold_transcript(
     rows: Vec<eros_engine_store::chat::ChatMessage>,
     skip: Option<Uuid>,
+    romance_compatible: bool,
 ) -> JudgeTranscript {
-    let mut acc = JudgeTranscriptAcc::default();
+    let mut acc = JudgeTranscriptAcc {
+        romance_compatible,
+        ..Default::default()
+    };
     for m in rows {
         if Some(m.id) == skip {
             continue;
@@ -4595,18 +4617,17 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// An event as a picture reads it: its kind, and the user's words of a
-/// `custom_together` (spec 2026-11-26-more-together-actions-bath-outfit-
-/// chemistry-drop-and-custom-together-design.md §8.3).
-type Doing<'a> = (eros_engine_core::events::EventKind, Option<&'a str>);
-
 /// The background and cycle kinds and the foreground a picture reads from
 /// the events `current` holds, with the event being started this moment
 /// (`starting`, not stored yet) counted as live: it stands in for the slot
-/// `slot()` gives its kind (spec 2026-11-24-period-cycle-design.md §7).
+/// `slot()` gives its kind (spec 2026-11-24-period-cycle-design.md §7). A
+/// stored foreground the user's `fkk` undresses carries its undress by
+/// `romance_compatible` (spec 2026-12-05-fkk-and-thrill-moves-design.md §6);
+/// `starting` carries its own.
 fn picture_kinds<'a>(
     current: &'a eros_engine_store::events::CurrentEvents,
     starting: Option<Doing<'a>>,
+    romance_compatible: bool,
 ) -> (
     Option<eros_engine_core::events::EventKind>,
     Option<eros_engine_core::events::EventKind>,
@@ -4615,15 +4636,18 @@ fn picture_kinds<'a>(
     use eros_engine_core::events::Slot;
     let mut background = current.background.as_ref().map(|e| e.kind);
     let mut cycle = current.cycle.as_ref().map(|e| e.kind);
-    let mut foreground = current
-        .foreground
-        .as_ref()
-        .map(|e| (e.kind, e.text.as_deref()));
-    if let Some((kind, text)) = starting {
+    let mut foreground = current.foreground.as_ref().map(|e| {
+        (
+            e.kind,
+            e.text.as_deref(),
+            e.kind.undressed_by_fkk(e.fkk, romance_compatible),
+        )
+    });
+    if let Some((kind, text, undress)) = starting {
         match kind.slot() {
             Slot::Background => background = Some(kind),
             Slot::Cycle => cycle = Some(kind),
-            Slot::Foreground => foreground = Some((kind, text)),
+            Slot::Foreground => foreground = Some((kind, text, undress)),
         }
     }
     (background, cycle, foreground)
@@ -4631,12 +4655,14 @@ fn picture_kinds<'a>(
 
 /// What the composer's `[此刻状态]` says of the events `current` holds, with
 /// the event being started this moment (`starting`, not stored yet) counted
-/// as live in its slot. Pure.
+/// as live in its slot, a stored foreground's `fkk` worded by
+/// `romance_compatible`. Pure.
 pub(crate) fn picture_state_of(
     current: &eros_engine_store::events::CurrentEvents,
     starting: Option<Doing<'_>>,
+    romance_compatible: bool,
 ) -> Option<String> {
-    let (background, cycle, foreground) = picture_kinds(current, starting);
+    let (background, cycle, foreground) = picture_kinds(current, starting, romance_compatible);
     crate::prompt::current_state(background, cycle, foreground)
 }
 
@@ -4649,8 +4675,10 @@ pub(crate) fn partner_gender_of(
     starting: Option<eros_engine_core::events::EventKind>,
     gender: Option<crate::routes::companion_stream::UserGender>,
 ) -> Option<&'static str> {
-    let (background, _, foreground) = picture_kinds(current, starting.map(|k| (k, None)));
-    let shared = [background, foreground.map(|(kind, _)| kind)]
+    // Only the kinds are read, so the compatibility that words `fkk` is moot.
+    let (background, _, foreground) =
+        picture_kinds(current, starting.map(|k| (k, None, None)), false);
+    let shared = [background, foreground.map(|(kind, _, _)| kind)]
         .into_iter()
         .flatten()
         .any(|kind| kind.is_shared());
@@ -4693,8 +4721,9 @@ pub(crate) async fn passion_scene(
 ) -> Option<(crate::prompt::Intimacy, Option<String>)> {
     use eros_engine_core::events::EventKind::HavingSexTogether;
     use eros_engine_core::types::UserAction;
-    let (_, _, foreground) = picture_kinds(current, placed.map(|k| (k, None)));
-    if foreground.map(|(kind, _)| kind) != Some(HavingSexTogether) {
+    // Only the kind is read, so the compatibility that words `fkk` is moot.
+    let (_, _, foreground) = picture_kinds(current, placed.map(|k| (k, None, None)), false);
+    if foreground.map(|(kind, _, _)| kind) != Some(HavingSexTogether) {
         return None;
     }
     let act: Option<UserAction> = if placed == Some(HavingSexTogether) {
@@ -4791,8 +4820,10 @@ async fn narrow_virginity(
 /// `PersonaTraits::cycle_health`. The water reads the outfit she kept from
 /// the user message that placed the stored foreground (spec 2026-12-01-ask-
 /// wear-design.md §10); a `starting` that takes the foreground slot was
-/// placed by no user message. Fail-open: a failed read is warned and reads as
-/// no events under way (`starting` still counts), never blocks the picture.
+/// placed by no user message. `[此刻状态]` words a stored foreground's `fkk`
+/// by the compatibility in `wear` (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6). Fail-open: a failed read is warned and reads as no events
+/// under way (`starting` still counts), never blocks the picture.
 pub(crate) async fn state_for_picture(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -4809,7 +4840,11 @@ pub(crate) async fn state_for_picture(
             tracing::warn!(%instance_id, "image-compose: event read failed: {e}");
             eros_engine_store::events::CurrentEvents::none(now)
         });
-    let (background, cycle, foreground) = picture_kinds(&current, starting.map(|k| (k, None)));
+    let (background, cycle, foreground) = picture_kinds(
+        &current,
+        starting.map(|k| (k, None, None)),
+        wear.romance_compatible,
+    );
     let placing = match starting {
         Some(kind) if kind.slot() == eros_engine_core::events::Slot::Foreground => None,
         _ => current.foreground.as_ref().and_then(|e| e.message_id),
@@ -4817,7 +4852,7 @@ pub(crate) async fn state_for_picture(
     let dress = water_clothing_for(
         pool,
         instance_id,
-        foreground.map(|(kind, _)| kind),
+        foreground.map(|(kind, _, _)| kind),
         placing,
         wear,
     )
@@ -5846,7 +5881,13 @@ pub(crate) fn run_stream_with(
             || picture_turn
             || scene_director.is_some()
         {
-            build_input_filter_transcript(&chat_repo, user_msg.session_id, user_msg.user_message_id).await
+            build_input_filter_transcript(
+                &chat_repo,
+                user_msg.session_id,
+                user_msg.user_message_id,
+                eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+            )
+            .await
         } else {
             JudgeTranscript::default()
         };
@@ -5970,7 +6011,11 @@ pub(crate) fn run_stream_with(
                     let persona_c = input.persona.clone();
                     let session_id = user_msg.session_id;
                     let ask = crate::pipeline::scene::DirectorAsk {
-                        current_state: picture_state_of(&current, None),
+                        current_state: picture_state_of(
+                            &current,
+                            None,
+                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+                        ),
                         just_now: event_lines.just_now.clone(),
                         now: crate::prompt::NowContext::for_user(
                             &user_msg.user_locale,
@@ -6902,7 +6947,17 @@ pub(crate) fn run_stream_with(
                     .action
                     .as_ref()
                     .and_then(eros_engine_core::types::UserAction::together_text);
-                let doing = placed.map(|kind| (kind, doing_words.as_deref()));
+                // How far the user's `fkk` undresses the pair, by the turn's
+                // compatibility: the event line of the kind the action
+                // places, and the user's line (spec 2026-12-05-fkk-and-
+                // thrill-moves-design.md §6).
+                let compatible =
+                    eros_engine_core::scope::romance_compatible(user_msg.affinity_scope);
+                let action_undress = user_msg
+                    .action
+                    .as_ref()
+                    .and_then(|a| a.fkk_undress(user_msg.fkk, compatible));
+                let doing = placed.map(|kind| (kind, doing_words.as_deref(), action_undress));
                 // A passion act on a 1:1 turn: the picture's section, her
                 // clothing and, on a later turn, the stored act's name for the
                 // label (spec 2026-11-27-passion-group-design.md §7.2). Read
@@ -6926,9 +6981,10 @@ pub(crate) fn run_stream_with(
                         (
                             eros_engine_core::events::EventKind::HavingSexTogether,
                             Some(name),
+                            None,
                         )
                     });
-                let picture_state = picture_state_of(&current, doing.or(stored_act));
+                let picture_state = picture_state_of(&current, doing.or(stored_act), compatible);
                 let intimacy_section = passion.as_ref().map(|(i, _)| i.section.as_str());
                 // The user's gender, when what she is doing is something she
                 // shares with them (spec 2026-11-24 §7.2).
@@ -7011,7 +7067,9 @@ pub(crate) fn run_stream_with(
                         water_clothing_for(
                             &state.pool,
                             user_msg.instance_id,
-                            picture_kinds(&current, doing).2.map(|(kind, _)| kind),
+                            picture_kinds(&current, doing, compatible)
+                                .2
+                                .map(|(kind, _, _)| kind),
                             placing,
                             crate::prompt::WaterWear::of(
                                 &input.persona,
@@ -7055,7 +7113,11 @@ pub(crate) fn run_stream_with(
                     before: scene_before,
                     scene: turn_scene.clone(),
                     doing: picture_state,
-                    under_way: crate::prompt::events_reply_text_starting(&current, doing),
+                    under_way: crate::prompt::events_reply_text_starting(
+                        &current,
+                        doing,
+                        compatible,
+                    ),
                     just_now: event_lines.just_now,
                     date: event_lines.date,
                     body_state: body_state.clone(),
@@ -7067,6 +7129,7 @@ pub(crate) fn run_stream_with(
                     asked,
                     user_text: user_msg.content.clone(),
                     action: user_msg.action.clone(),
+                    action_undress,
                     action_response: plan.action_response,
                     ..Default::default()
                 };
@@ -7397,6 +7460,9 @@ pub(crate) fn run_stream_with(
                                 &chat_repo,
                                 user_msg.session_id,
                                 user_msg.user_message_id,
+                                eros_engine_core::scope::romance_compatible(
+                                    user_msg.affinity_scope,
+                                ),
                             )
                             .await
                             .transcript
@@ -9011,7 +9077,7 @@ mod tests {
             _ => unreachable!(),
         };
 
-        let t = build_input_filter_transcript(&chat_repo, session_id, current).await;
+        let t = build_input_filter_transcript(&chat_repo, session_id, current, false).await;
         assert_eq!(
             t.images_in_window, 1,
             "the 8th-most-recent prior message is an image and must be counted: {t:?}"
@@ -9084,7 +9150,7 @@ mod tests {
             _ => unreachable!(),
         };
 
-        let t = build_input_filter_transcript(&chat_repo, session_id, current).await;
+        let t = build_input_filter_transcript(&chat_repo, session_id, current, false).await;
         assert_eq!(
             t.images_in_window, 1,
             "the voice-channel image row must not count: {t:?}"
@@ -9178,7 +9244,7 @@ mod tests {
             .unwrap();
         }
 
-        let t = build_input_filter_transcript(&chat_repo, session_id, current).await;
+        let t = build_input_filter_transcript(&chat_repo, session_id, current, false).await;
         assert!(
             !t.transcript.contains("burst"),
             "rows newer than the driving row must not render: {}",
@@ -11025,7 +11091,7 @@ data: [DONE]\n\n";
 
         // The window is the newest eight rows; the product_qa row takes a
         // slot and is then left out, as in the judge's transcript.
-        let t = recent_transcript(&ChatRepo { pool: &pool }, session_id).await;
+        let t = recent_transcript(&ChatRepo { pool: &pool }, session_id, false).await;
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines.len(), 7, "{t}");
         assert_eq!(lines[0], "AI: a3", "{t}");
@@ -12945,9 +13011,41 @@ data: [DONE]\n\n";
                 "- 正在经历：{}（刚开始）",
                 crate::prompt::doing_label(
                     eros_engine_core::events::EventKind::HotSpringTogether,
+                    None,
                     None
                 )
             )),
+            "{reply}"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an accepted fkk
+    /// walk reads naked in the reply's `[user_action]` and `正在经历`, for an
+    /// incompatible pair too.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_fkk_walk_reads_naked_in_the_reply(pool: PgPool) {
+        use crate::prompt::FKK_NAKED;
+        let (frames, mock, _) = run_together_turn_tweaked(
+            &pool,
+            eros_engine_core::types::UserAction::WalkTogether,
+            Some("accept"),
+            "reply_text",
+            false,
+            &[],
+            false,
+            None,
+            None,
+            |m| m.fkk = true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains(&format!("- 正在经历：和对方一起散步{FKK_NAKED}（刚开始）")),
+            "{reply}"
+        );
+        assert!(
+            reply.contains(&format!("对方想和你一起散步{FKK_NAKED}，你接受了。")),
             "{reply}"
         );
     }
@@ -26466,22 +26564,22 @@ data: [DONE]\n\n"
         };
         let nothing = eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH);
         assert_eq!(
-            picture_state_of(&under_way, None).as_deref(),
+            picture_state_of(&under_way, None, false).as_deref(),
             Some("短途旅游；在坐火车")
         );
-        assert_eq!(picture_state_of(&nothing, None), None);
+        assert_eq!(picture_state_of(&nothing, None, false), None);
         // An incident takes the foreground's place, a background the
         // background's; the other one stays.
         assert_eq!(
-            picture_state_of(&under_way, Some((TakingSelfie, None))).as_deref(),
+            picture_state_of(&under_way, Some((TakingSelfie, None, None)), false).as_deref(),
             Some("短途旅游；刚拍了张自拍")
         );
         assert_eq!(
-            picture_state_of(&nothing, Some((TakingSelfie, None))).as_deref(),
+            picture_state_of(&nothing, Some((TakingSelfie, None, None)), false).as_deref(),
             Some("刚拍了张自拍")
         );
         assert_eq!(
-            picture_state_of(&nothing, Some((ShortTrip, None))).as_deref(),
+            picture_state_of(&nothing, Some((ShortTrip, None, None)), false).as_deref(),
             Some("短途旅游")
         );
         // The slot it does not take stays as it is.
@@ -26491,11 +26589,11 @@ data: [DONE]\n\n"
             ..eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH)
         };
         assert_eq!(
-            picture_state_of(&incident_only, Some((LongTrip, None))).as_deref(),
+            picture_state_of(&incident_only, Some((LongTrip, None, None)), false).as_deref(),
             Some("长途旅游；在坐火车")
         );
         assert_eq!(
-            picture_state_of(&under_way, Some((LongTrip, None))).as_deref(),
+            picture_state_of(&under_way, Some((LongTrip, None, None)), false).as_deref(),
             Some("长途旅游；在坐火车")
         );
         let background_only = eros_engine_store::events::CurrentEvents {
@@ -26504,7 +26602,7 @@ data: [DONE]\n\n"
             ..eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH)
         };
         assert_eq!(
-            picture_state_of(&background_only, Some((TakingSelfie, None))).as_deref(),
+            picture_state_of(&background_only, Some((TakingSelfie, None, None)), false).as_deref(),
             Some("短途旅游；刚拍了张自拍")
         );
     }
@@ -26528,11 +26626,11 @@ data: [DONE]\n\n"
             ..eros_engine_store::events::CurrentEvents::none(epoch)
         };
         assert_eq!(
-            picture_state_of(&on_period, None).as_deref(),
+            picture_state_of(&on_period, None, false).as_deref(),
             Some("短途旅游；月经中；在坐火车")
         );
         assert_eq!(
-            picture_state_of(&on_period, Some((TakingSelfie, None))).as_deref(),
+            picture_state_of(&on_period, Some((TakingSelfie, None, None)), false).as_deref(),
             Some("短途旅游；月经中；刚拍了张自拍")
         );
         let background_only = eros_engine_store::events::CurrentEvents {
@@ -26540,11 +26638,11 @@ data: [DONE]\n\n"
             ..eros_engine_store::events::CurrentEvents::none(epoch)
         };
         assert_eq!(
-            picture_state_of(&background_only, Some((Period, None))).as_deref(),
+            picture_state_of(&background_only, Some((Period, None, None)), false).as_deref(),
             Some("短途旅游；月经中")
         );
         assert_eq!(
-            picture_state_of(&on_period, Some((PeriodScare, None))).as_deref(),
+            picture_state_of(&on_period, Some((PeriodScare, None, None)), false).as_deref(),
             Some("短途旅游；月经没来；在坐火车")
         );
     }
@@ -26564,11 +26662,11 @@ data: [DONE]\n\n"
             ..eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH)
         };
         assert_eq!(
-            picture_state_of(&stored(Some("去海边放烟花")), None),
+            picture_state_of(&stored(Some("去海边放烟花")), None, false),
             Some("和对方一起：「去海边放烟花」".to_string())
         );
         assert_eq!(
-            picture_state_of(&stored(None), None),
+            picture_state_of(&stored(None), None, false),
             Some("和对方一起做一件事".to_string())
         );
     }
@@ -26602,7 +26700,8 @@ data: [DONE]\n\n"
             picture_state_of(
                 &on_a_date,
                 accepted_together(Some(&UserAction::SaunaTogether), Some(Accept))
-                    .map(|k| (k, None))
+                    .map(|k| (k, None, None)),
+                false
             )
             .as_deref(),
             Some("和对方一起蒸桑拿")
@@ -27091,6 +27190,71 @@ data: [DONE]\n\n"
         assert!(
             t.starts_with("用户: （凑过来想亲你）\n用户: （想抱你）抱抱"),
             "{t}"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: the judge's
+    /// `[用户动作]` names the fkk version of the action, by the turn's `fkk`
+    /// and the pair's compatibility; `sex_together` takes no suffix.
+    #[test]
+    fn the_judge_reads_fkk_from_the_turn() {
+        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        use eros_engine_core::scope::AffinityScope;
+        use eros_engine_core::types::{Event, RemainClothing, UserAction};
+        let with = |a: UserAction, scope: AffinityScope| {
+            let mut input = fixture_decision_input();
+            if let Event::UserMessage {
+                action,
+                fkk,
+                affinity_scope,
+                ..
+            } = &mut input.event
+            {
+                *action = Some(a);
+                *fkk = true;
+                *affinity_scope = scope;
+            }
+            action_text(&input, None).unwrap()
+        };
+        let jog = with(UserAction::JogTogether, AffinityScope::full());
+        assert!(jog.contains(FKK_HALF), "{jog}");
+        let jog = with(UserAction::JogTogether, AffinityScope::default());
+        assert!(!jog.contains(FKK_HALF) && !jog.contains(FKK_NAKED), "{jog}");
+        let walk = with(UserAction::WalkTogether, AffinityScope::default());
+        assert!(walk.contains(FKK_NAKED), "{walk}");
+        let sex = with(
+            UserAction::SexTogether {
+                name: None,
+                active: None,
+                remain_clothing: RemainClothing::Flag(true),
+                ignore_orientation: false,
+            },
+            AffinityScope::full(),
+        );
+        assert!(!sex.contains(FKK_HALF) && !sex.contains(FKK_NAKED), "{sex}");
+    }
+
+    /// §6: a history row in the judge's transcript reads the `fkk` stored on
+    /// its own action, with the turn's compatibility.
+    #[test]
+    fn the_judge_transcript_reads_a_stored_fkk() {
+        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        let jog = serde_json::json!({"action": {"type": "jog_together", "fkk": true}});
+        let walk = serde_json::json!({"action": {"type": "walk_together", "fkk": true}});
+        let mut compatible = JudgeTranscriptAcc {
+            romance_compatible: true,
+            ..Default::default()
+        };
+        compatible.push("user", "", Some(&jog));
+        let t = compatible.finish().transcript;
+        assert_eq!(t, format!("用户: （想和你一起慢跑{FKK_HALF}）"));
+        let mut incompatible = JudgeTranscriptAcc::default();
+        incompatible.push("user", "", Some(&jog));
+        incompatible.push("user", "", Some(&walk));
+        let t = incompatible.finish().transcript;
+        assert_eq!(
+            t,
+            format!("用户: （想和你一起慢跑）\n用户: （想和你一起散步{FKK_NAKED}）")
         );
     }
 
@@ -33689,7 +33853,7 @@ data: [DONE]\n\n"
         let e = current.foreground.expect("the dance is under way");
         assert_eq!(e.text.as_deref(), Some("探戈"));
         assert_eq!(
-            crate::prompt::doing_label(e.kind, e.text.as_deref()),
+            crate::prompt::doing_label(e.kind, e.text.as_deref(), None),
             "和对方一起跳探戈"
         );
     }

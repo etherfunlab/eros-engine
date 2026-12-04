@@ -172,7 +172,9 @@ pub async fn run_with(
 
     // The marker rides the user text into every consumer below — the affinity
     // judge, memory, insights — so an action-only turn is never empty to them
-    // (spec 2026-10-05 §5.3).
+    // (spec 2026-10-05 §5.3). It names the plain action: memory keeps the
+    // activity, not the `fkk` undress (spec 2026-12-05-fkk-and-thrill-moves-
+    // design.md §6).
     let (user_msg, user_message_id, action_turn) = match &event {
         Event::UserMessage {
             content,
@@ -180,7 +182,7 @@ pub async fn run_with(
             action,
             ..
         } => (
-            crate::prompt::user_text_with_action(action.as_ref(), content),
+            crate::prompt::user_text_with_action(action.as_ref(), None, content),
             Some(*message_id),
             action.is_some(),
         ),
@@ -342,6 +344,7 @@ pub async fn run_with(
             &user,
             &reply,
             &now,
+            eros_engine_core::scope::romance_compatible(affinity_scope),
         )
         .await;
     };
@@ -6602,7 +6605,11 @@ mod tests {
         let label = crate::prompt::current_state(
             None,
             None,
-            Some((eros_engine_core::events::EventKind::HikingTogether, None)),
+            Some((
+                eros_engine_core::events::EventKind::HikingTogether,
+                None,
+                None,
+            )),
         )
         .expect("a label for the hike");
         let mock = wiremock::MockServer::start().await;

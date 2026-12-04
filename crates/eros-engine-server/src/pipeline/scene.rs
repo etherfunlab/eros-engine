@@ -510,11 +510,13 @@ pub(crate) struct SecretaryTurn {
 /// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `stored_place`
 /// is the place before the turn, `turn_scene` the director's scene for the
 /// turn, `user` the user's message with its action marker, `reply` her reply
-/// (a picture's caption on a turn that sent only a picture), and `now` the
-/// turn's moment. An answer with a place writes it to the scene state in the
-/// row's transaction, stamped by `driving_message`: it replaces the turn's own
-/// scene, and a later turn's place is left as it is (spec 2026-12-04-turn-
-/// facts-and-scene-state-design.md §6.2). A chain without an answer writes its
+/// (a picture's caption on a turn that sent only a picture), `now` the
+/// turn's moment, and `romance_compatible` the turn's pair compatibility,
+/// which words the user's `fkk` in `[此刻状态]`. An answer with a place
+/// writes it to the scene state in the row's transaction, stamped by
+/// `driving_message`: it replaces the turn's own scene, and a later turn's
+/// place is left as it is (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §6.2). A chain without an answer writes its
 /// row with no scene, and an answer of `（无）` an `ok` row with an empty one;
 /// neither touches the stored place. The row is written only while the
 /// session is live: an archive or an erasure that lands during the chain drops
@@ -531,13 +533,14 @@ pub(crate) async fn note(
     user: &str,
     reply: &str,
     now: &NowContext,
+    romance_compatible: bool,
 ) {
     let instance_id = persona.instance.id;
     let request = SecretaryRequest {
         role: role_line(persona),
         last_scene: stored_place.map(note_line).unwrap_or_default(),
         scene: turn_scene.unwrap_or_default().to_string(),
-        current_state: events_state(state, persona, now.now)
+        current_state: events_state(state, persona, now.now, romance_compatible)
             .await
             .unwrap_or_default(),
         time: persona_local_time(persona, now),
@@ -576,12 +579,14 @@ pub(crate) async fn note(
 }
 
 /// The events under way at `now`, worded as the composer's `[此刻状态]`
-/// words them, an event the turn placed included. Fail-open: a failed read is
-/// warned and leaves the section absent.
+/// words them, an event the turn placed included, its `fkk` by
+/// `romance_compatible`. Fail-open: a failed read is warned and leaves the
+/// section absent.
 async fn events_state(
     state: &AppState,
     persona: &CompanionPersona,
     now: DateTime<Utc>,
+    romance_compatible: bool,
 ) -> Option<String> {
     let current = eros_engine_store::events::EventRepo { pool: &state.pool }
         .current(
@@ -592,7 +597,7 @@ async fn events_state(
         )
         .await;
     match current {
-        Ok(current) => picture_state_of(&current, None),
+        Ok(current) => picture_state_of(&current, None, romance_compatible),
         Err(e) => {
             tracing::warn!(instance = %persona.instance.id, error = %e, "scene: event read failed");
             None
@@ -1494,6 +1499,7 @@ mod tests {
             "我们去爬山吧",
             "我刚到山顶，风好大",
             &at_noon(),
+            false,
         )
         .await;
     }

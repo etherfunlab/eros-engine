@@ -731,7 +731,10 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     let before = crate::pipeline::scene::before(state, g.instance_id, None, g.now.now).await;
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
-        under_way: crate::prompt::events_reply_text(&current),
+        under_way: crate::prompt::events_reply_text(
+            &current,
+            eros_engine_core::scope::romance_compatible(g.affinity_scope),
+        ),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
             separation.as_ref(),
@@ -860,7 +863,12 @@ async fn store(
                 Vec::new()
             });
         let body_state = crate::prompt::body_state(&effects);
-        let transcript = recent_transcript(&ChatRepo { pool: &state.pool }, g.session_id).await;
+        let transcript = recent_transcript(
+            &ChatRepo { pool: &state.pool },
+            g.session_id,
+            eros_engine_core::scope::romance_compatible(g.affinity_scope),
+        )
+        .await;
         let her_line = format!("AI: {content}");
         let scene = if transcript.is_empty() {
             her_line

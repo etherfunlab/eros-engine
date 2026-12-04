@@ -16,7 +16,9 @@ use crate::prompt::{
 ///
 /// A user row that carries an action reads as the chat prompt shows it (marker
 /// before the text) and, once the action has a decided response, closes with
-/// the outcome sentence. Voice assistant rows lose their TTS audio tags.
+/// the outcome sentence. The action is the plain one: memory keeps the
+/// activity, not the `fkk` undress (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6). Voice assistant rows lose their TTS audio tags.
 pub(crate) fn render_transcript(rows: &[ScanRow], tz: Tz) -> Vec<String> {
     rows.iter()
         .enumerate()
@@ -42,9 +44,9 @@ fn user_text(row: &ScanRow) -> String {
     let Some(action) = action_from_metadata(meta) else {
         return row.content.clone();
     };
-    let text = user_text_with_action(Some(&action), &row.content);
+    let text = user_text_with_action(Some(&action), None, &row.content);
     match action_response_from_metadata(meta) {
-        Some(response) => format!("{text} {}", action_outcome(&action, response)),
+        Some(response) => format!("{text} {}", action_outcome(&action, None, response)),
         None => text,
     }
 }

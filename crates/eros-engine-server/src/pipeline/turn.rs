@@ -8,6 +8,7 @@
 
 use uuid::Uuid;
 
+use eros_engine_core::events::Undress;
 use eros_engine_core::types::{ActionPlan, ActionResponse, UserAction};
 use eros_engine_store::image_events::LastWorn;
 use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
@@ -129,6 +130,10 @@ pub(crate) struct TurnFacts {
     pub user_image: Option<UserImage>,
     /// The user's action of the turn.
     pub action: Option<UserAction>,
+    /// How far the user's `fkk` on that action undresses the pair, by the
+    /// turn's compatibility (spec 2026-12-05-fkk-and-thrill-moves-design.md
+    /// §6).
+    pub action_undress: Option<Undress>,
     /// Her answer to the user's action.
     pub action_response: Option<ActionResponse>,
 }
@@ -239,13 +244,18 @@ impl TurnFacts {
     }
 
     /// The user's line of the turn, as the composer and the steward read it:
-    /// the action marker, the text and the outcome sentence, with the sent
-    /// picture's preamble in front (spec 2026-12-04-turn-facts-and-scene-
-    /// state-design.md §4.4).
+    /// the action marker, the text and the outcome sentence, the action worded
+    /// with `action_undress`, with the sent picture's preamble in front (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
     pub(crate) fn user_line(&self) -> String {
         with_image(
             self.user_image.as_ref(),
-            &composer_user_text(self.action.as_ref(), self.action_response, &self.user_text),
+            &composer_user_text(
+                self.action.as_ref(),
+                self.action_undress,
+                self.action_response,
+                &self.user_text,
+            ),
         )
     }
 }
@@ -412,6 +422,24 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(f.user_line(), "好看吗");
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: the user's line
+    /// words the action with the turn's undress, its marker and its outcome.
+    #[test]
+    fn the_user_line_words_the_fkk_undress() {
+        use crate::prompt::FKK_HALF;
+        let f = TurnFacts {
+            user_text: "跑吧".into(),
+            action: Some(UserAction::JogTogether),
+            action_undress: Some(Undress::Half),
+            action_response: Some(ActionResponse::Accept),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.user_line(),
+            format!("（想和你一起慢跑{FKK_HALF}）跑吧\n对方想和你一起慢跑{FKK_HALF}，你接受了。")
+        );
     }
 
     /// Facts whose stored outfit is `clothing`, dressed by `source` with `wear`,
