@@ -1598,24 +1598,58 @@ impl ModelConfig {
     /// this; a config built in code calls it itself.
     pub fn expand_presets(&mut self) -> Result<(), String> {
         let presets = &self.model_presets;
-        let lookup = |name: &str| -> Result<(ModelSpec, Option<FallbackSpec>), String> {
-            let preset = presets
-                .get(name)
-                .ok_or_else(|| format!("model_preset `{name}` is not defined"))?;
+        let mut preset_names: Vec<&str> = presets.keys().map(String::as_str).collect();
+        preset_names.sort();
+        for name in &preset_names {
+            if presets[*name].model.candidate_ids().is_empty() {
+                return Err(format!(
+                    "[model_presets.{name}]: `model` must name at least one model"
+                ));
+            }
+        }
+        if self
+            .tasks
+            .get("embedding")
+            .is_some_and(|t| t.model_preset.is_some())
+        {
+            return Err(
+                "[tasks.embedding]: `model_preset` is not supported — the embedding task \
+                 takes no fallback"
+                    .to_string(),
+            );
+        }
+
+        // `own`: the block also writes `model` or `fallback` itself.
+        let lookup = |block: &str,
+                      name: &str,
+                      own: bool|
+         -> Result<(ModelSpec, Option<FallbackSpec>), String> {
+            if own {
+                return Err(format!(
+                    "{block}: `model_preset` cannot be combined with `model` or `fallback` — \
+                     the block either names a preset or writes its own"
+                ));
+            }
+            let preset = presets.get(name).ok_or_else(|| {
+                format!(
+                    "{block}: model_preset `{name}` is not defined in [model_presets] \
+                     (defined: {preset_names:?})"
+                )
+            })?;
             Ok((preset.model.with_own_cursor(), preset.fallback.clone()))
         };
 
-        let mut task_names: Vec<&String> = self.tasks.keys().collect();
+        // Sorted walk, so the first error is the same on every boot.
+        let mut task_names: Vec<String> = self.tasks.keys().cloned().collect();
         task_names.sort();
-        let task_names: Vec<String> = task_names.into_iter().cloned().collect();
         for name in task_names {
             let task = self.tasks.get_mut(&name).expect("name came from the map");
-            if let Some(preset) = task.model_preset.take() {
-                let (model, fallback) = lookup(&preset)?;
+            if let Some(preset) = task.model_preset.clone() {
+                let own = !task.model.candidate_ids().is_empty() || task.fallback.is_some();
+                let (model, fallback) = lookup(&format!("[tasks.{name}]"), &preset, own)?;
                 task.model = model;
-                if fallback.is_some() {
-                    task.fallback = fallback;
-                }
+                task.fallback = fallback;
+                task.model_preset = None;
             }
             let mut tier_names: Vec<String> = task.tiers.keys().cloned().collect();
             tier_names.sort();
@@ -1624,12 +1658,13 @@ impl ModelConfig {
                     .tiers
                     .get_mut(&tier_name)
                     .expect("name came from the map");
-                if let Some(preset) = tier.model_preset.take() {
-                    let (model, fallback) = lookup(&preset)?;
+                if let Some(preset) = tier.model_preset.clone() {
+                    let own = tier.model.is_some() || tier.fallback.is_some();
+                    let block = format!("[tasks.{name}.tiers.{tier_name}]");
+                    let (model, fallback) = lookup(&block, &preset, own)?;
                     tier.model = Some(model);
-                    if fallback.is_some() {
-                        tier.fallback = fallback;
-                    }
+                    tier.fallback = fallback;
+                    tier.model_preset = None;
                 }
             }
         }
@@ -7964,6 +7999,119 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             err.contains("[model_presets]") && err.contains("a.toml") && err.contains("b.toml"),
             "{err}"
         );
+    }
+
+    fn load_err(src: &str) -> String {
+        ModelConfig::from_toml_str(src).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn preset_mixed_with_own_model_or_fallback_refuses_to_load() {
+        for (block, own) in [
+            ("[tasks.x]", "model = \"m/x\""),
+            ("[tasks.x]", "fallback = [\"f/x\"]"),
+            ("[tasks.x]", "fallback = []"),
+            ("[tasks.x]", "fallback = \"\""),
+            ("[tasks.chat_companion.tiers.free]", "model = \"m/x\""),
+            ("[tasks.chat_companion.tiers.free]", "fallback = []"),
+        ] {
+            let err = load_err(&format!(
+                "{PRESET_JUDGE}{block}\nmodel_preset = \"judge\"\n{own}\n"
+            ));
+            assert!(
+                err.contains(block) && err.contains("model_preset"),
+                "{block} {own}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn preset_with_empty_own_model_is_not_a_mix() {
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.x]\nmodel_preset = \"judge\"\nmodel = \"\"\n"
+        ))
+        .unwrap();
+        assert_eq!(cfg.resolve("x", None).model, "a/primary");
+    }
+
+    #[test]
+    fn preset_unknown_name_refuses_to_load() {
+        let err = load_err(&format!(
+            "{PRESET_JUDGE}[tasks.x]\nmodel_preset = \"nope\"\n"
+        ));
+        assert!(
+            err.contains("[tasks.x]") && err.contains("`nope`") && err.contains("judge"),
+            "{err}"
+        );
+        // An empty name is an unknown name, not "no preset".
+        let err = load_err(&format!("{PRESET_JUDGE}[tasks.x]\nmodel_preset = \"\"\n"));
+        assert!(err.contains("[tasks.x]"), "{err}");
+        // No [model_presets] section at all.
+        let err = load_err("[tasks.x]\nmodel_preset = \"judge\"\n");
+        assert!(
+            err.contains("[tasks.x]") && err.contains("`judge`"),
+            "{err}"
+        );
+        // Tier blocks are named in full.
+        let err = load_err(
+            "[tasks.chat_companion]\nmodel = \"m\"\n\
+             [tasks.chat_companion.tiers.free]\nmodel_preset = \"nope\"\n",
+        );
+        assert!(err.contains("[tasks.chat_companion.tiers.free]"), "{err}");
+    }
+
+    #[test]
+    fn preset_shape_errors_refuse_to_load_even_when_unreferenced() {
+        // The last shape parses to no candidates: every weight is dropped.
+        for model in ["\"\"", "[]", "{ \"a/1\" = 0.0, \"a/2\" = -1.0 }"] {
+            let err = load_err(&format!("[model_presets.p]\nmodel = {model}\n"));
+            assert!(err.contains("[model_presets.p]"), "{model}: {err}");
+        }
+        assert!(
+            ModelConfig::from_toml_str("[model_presets.p]\nfallback = [\"f\"]\n").is_err(),
+            "model is required"
+        );
+        let err = load_err("[model_presets.p]\nmodel = \"m\"\ntemperature = 0.2\n");
+        assert!(err.contains("temperature"), "{err}");
+    }
+
+    #[test]
+    fn preset_on_embedding_refuses_to_load() {
+        let err = load_err(&format!(
+            "{PRESET_JUDGE}[tasks.embedding]\nmodel_preset = \"judge\"\n"
+        ));
+        assert!(
+            err.contains("[tasks.embedding]") && err.contains("model_preset"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn preset_values_reach_the_existing_boot_checks() {
+        // chat_voice still needs a single fixed id.
+        let cfg = ModelConfig::from_toml_str(
+            "[model_presets.rr]\nmodel = [\"a/1\", \"a/2\"]\n\
+             [tasks.chat_voice]\nmodel_preset = \"rr\"\n",
+        )
+        .unwrap();
+        assert!(cfg.validate_voice_model().is_err());
+        // Provider suffixes are still checked, under the task's own label.
+        let cfg = ModelConfig::from_toml_str(
+            "[model_presets.p]\nmodel = \"m@nowhere\"\n[tasks.x]\nmodel_preset = \"p\"\n",
+        )
+        .unwrap();
+        let err = cfg.validate_providers_with(|_| None).unwrap_err();
+        assert!(
+            err.contains("[tasks.x].model") && err.contains("nowhere"),
+            "{err}"
+        );
+        // A tier block under a task that takes no tier still refuses to boot.
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.pde_decision]\nmodel = \"m\"\n\
+             [tasks.pde_decision.tiers.gold]\nmodel_preset = \"judge\"\n"
+        ))
+        .unwrap();
+        assert!(cfg.validate_tier_blocks().is_err());
     }
 
     #[test]
