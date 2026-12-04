@@ -1607,16 +1607,15 @@ impl ModelConfig {
                 ));
             }
         }
-        if self
+        if let Some(name) = self
             .tasks
             .get("embedding")
-            .is_some_and(|t| t.model_preset.is_some())
+            .and_then(|t| t.model_preset.as_deref())
         {
-            return Err(
-                "[tasks.embedding]: `model_preset` is not supported — the embedding task \
-                 takes no fallback"
-                    .to_string(),
-            );
+            return Err(format!(
+                "[tasks.embedding]: model_preset `{name}` is not supported — the embedding \
+                 model is a read/write pair and takes no fallback"
+            ));
         }
 
         // `own`: the block also writes `model` or `fallback` itself.
@@ -1626,8 +1625,8 @@ impl ModelConfig {
          -> Result<(ModelSpec, Option<FallbackSpec>), String> {
             if own {
                 return Err(format!(
-                    "{block}: `model_preset` cannot be combined with `model` or `fallback` — \
-                     the block either names a preset or writes its own"
+                    "{block}: model_preset `{name}` cannot be combined with the block's own \
+                     `model` or `fallback` — a block either names a preset or writes its own"
                 ));
             }
             let preset = presets.get(name).ok_or_else(|| {
@@ -1638,6 +1637,8 @@ impl ModelConfig {
             })?;
             Ok((preset.model.with_own_cursor(), preset.fallback.clone()))
         };
+        // An empty `model` is the same as an absent one, as in `resolve`.
+        let writes_model = |m: &ModelSpec| !m.candidate_ids().is_empty();
 
         // Sorted walk, so the first error is the same on every boot.
         let mut task_names: Vec<String> = self.tasks.keys().cloned().collect();
@@ -1645,7 +1646,7 @@ impl ModelConfig {
         for name in task_names {
             let task = self.tasks.get_mut(&name).expect("name came from the map");
             if let Some(preset) = task.model_preset.clone() {
-                let own = !task.model.candidate_ids().is_empty() || task.fallback.is_some();
+                let own = writes_model(&task.model) || task.fallback.is_some();
                 let (model, fallback) = lookup(&format!("[tasks.{name}]"), &preset, own)?;
                 task.model = model;
                 task.fallback = fallback;
@@ -1659,7 +1660,8 @@ impl ModelConfig {
                     .get_mut(&tier_name)
                     .expect("name came from the map");
                 if let Some(preset) = tier.model_preset.clone() {
-                    let own = tier.model.is_some() || tier.fallback.is_some();
+                    let own =
+                        tier.model.as_ref().is_some_and(writes_model) || tier.fallback.is_some();
                     let block = format!("[tasks.{name}.tiers.{tier_name}]");
                     let (model, fallback) = lookup(&block, &preset, own)?;
                     tier.model = Some(model);
@@ -8019,10 +8021,23 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
                 "{PRESET_JUDGE}{block}\nmodel_preset = \"judge\"\n{own}\n"
             ));
             assert!(
-                err.contains(block) && err.contains("model_preset"),
+                err.contains(block) && err.contains("model_preset `judge`"),
                 "{block} {own}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn preset_with_empty_own_model_on_a_tier_is_not_a_mix() {
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "{PRESET_JUDGE}[tasks.chat_companion]\nmodel = \"t/m\"\n\
+             [tasks.chat_companion.tiers.free]\nmodel_preset = \"judge\"\nmodel = \"\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            cfg.resolve("chat_companion", Some("free")).model,
+            "a/primary"
+        );
     }
 
     #[test]
@@ -8081,7 +8096,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             "{PRESET_JUDGE}[tasks.embedding]\nmodel_preset = \"judge\"\n"
         ));
         assert!(
-            err.contains("[tasks.embedding]") && err.contains("model_preset"),
+            err.contains("[tasks.embedding]") && err.contains("model_preset `judge`"),
             "{err}"
         );
     }
