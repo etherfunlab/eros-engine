@@ -536,7 +536,7 @@ model was walked past.
 
 ```jsonc
 {
-  "model": "google/gemini-3.1-flash",
+  "model": "google/gemini-3.1-flash-lite",
   "reason": "content_filter",
   "emitted": true
 }

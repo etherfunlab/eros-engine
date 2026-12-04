@@ -28,7 +28,7 @@ Example split:
 ```toml
 # defaults.toml
 [defaults]
-fallback_model       = "x-ai/grok-4-mini"
+fallback_model       = "x-ai/grok-4.20"
 fallback_temperature = 0.5
 
 # chat.toml
@@ -48,7 +48,7 @@ A full working split is [`examples/model_config.d/`](../examples/model_config.d/
 
 ```toml
 [defaults]
-fallback_model       = "x-ai/grok-4-mini"   # used when a task has no model and no per-task fallback
+fallback_model       = "x-ai/grok-4.20"   # used when a task has no model and no per-task fallback
 fallback_temperature = 0.5
 fallback_max_tokens  = 200
 
@@ -95,7 +95,7 @@ Field details:
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `defaults.fallback_model` | `String` | no | Hard fallback if the task config provides no model. If still missing, code uses the compiled-in default `x-ai/grok-4-mini`. |
+| `defaults.fallback_model` | `String` | no | Hard fallback if the task config provides no model. If still missing, code uses the compiled-in default `x-ai/grok-4.20`. |
 | `defaults.fallback_temperature` | `f64` | no | Same precedence; compiled-in default `0.5`. |
 | `defaults.fallback_max_tokens` | `u32` | no | Same precedence; compiled-in default `200`. |
 | `tasks.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | no | Primary model. String = fixed; array = round-robin; table = weighted random. Absent (or empty) falls through to `defaults.fallback_model`, then the compiled-in default — a `[tasks.<name>]` block with no `model` key parses and boots. Exception: a present `[tasks.chat_voice]` block requires a single fixed, non-empty id and refuses to boot otherwise. See "Primary model selection". |
@@ -251,19 +251,21 @@ fields: **every** engine-built wire field loses to a body param —
 
 Reasoning control is a body rule and nothing else — there is no per-task
 `reasoning` key (a `[tasks.*].reasoning` key refuses to boot with the
-replacement spelled out). The example switches it off for `chat_companion`,
-whose replies only render `content`:
+replacement spelled out). The example switches it off for every task on
+the provider: several of its models reason unless told not to, and
+reasoning tokens count against a task's `max_tokens`:
 
 ```toml
 [[providers.openrouter.body]]
-tasks  = ["chat_companion"]
 params = { reasoning = { enabled = false } }
 ```
 
 `params.reasoning` is OpenRouter's own `reasoning` object, passed through
 verbatim — `{ exclude = true }` keeps it generated but hidden, `{ effort =
-"low" }` and friends work the same way. Omit `tasks` to apply it to every
-task on the provider; tiers inherit whatever their task gets.
+"low" }` and friends work the same way. Add `tasks` to scope it; a later
+rule that names a task replaces `reasoning` for that task, which is how the
+example keeps the group director's reasoning on. Tiers inherit whatever
+their task gets.
 `model`, `messages`,
 and `stream` are engine-owned and refuse to boot. A rule naming `embedding`
 warns and never applies (that call builds its own body and takes no
@@ -408,7 +410,7 @@ If any condition is unmet the filter is **inert** — the original reply is deli
 ```toml
 [tasks.chat_output_filter]
 model        = "openai/gpt-5.4-nano"
-fallback     = ["google/gemini-3.1-flash", "zhipuai/zlm-4.7-flash"]
+fallback     = ["google/gemini-3.1-flash-lite", "z-ai/glm-4.7-flash"]
 retry_depth  = 1     # fallbacks to try on filter failure (default 1 = primary + first fallback)
 temperature  = 0.3
 max_tokens   = 400
@@ -427,8 +429,8 @@ filter_prompt = "..."            # any field is optional; falls back to the defa
 
 - **Primary**: `openai/gpt-5.4-nano` — fast, stable filtered output.
 - **DO NOT** use `openai/gpt-4.1-nano` as the filter model — empirically returns `"对不起，无法满足你的要求"`-style refusals with HTTP 200. The validity gate below catches them and walks to the next model, so each refusal costs a wasted hop.
-- **Recommended fallback**: `google/gemini-3.1-flash` — high success rate; when it does fail it surfaces a proper error response (non-200), letting the engine's fail-open path kick in and emit the original reply.
-- **Cost-saving fallback**: `zhipuai/zlm-4.7-flash` — cheaper, similar fail-mode profile to gemini-3.1-flash.
+- **Recommended fallback**: `google/gemini-3.1-flash-lite` — a failure surfaces as a proper error response (non-200), letting the engine's fail-open path kick in and emit the original reply.
+- **Cost-saving fallback**: `z-ai/glm-4.7-flash` — cheaper, similar fail-mode profile.
 - **DO NOT** use `anthropic/claude-haiku-4.5` for the filter — its input tolerance for NSFW (great for extraction) does NOT extend to output; the safety alignment on the output side is strict enough that the filter LLM often refuses to produce rewritten text at all.
 
 | Field | Type | Default | Notes |
@@ -514,8 +516,8 @@ or empty array means no stripping).
 ```toml
 [tasks.chat_companion]
 output_regex = [
-  # Strip L3.3-Euryale's self-narrated photo line on reply_text_image turns.
-  { models = ["sao10k/l3.3-euryale-70b"],
+  # Strip a model's self-narrated photo line on reply_text_image turns.
+  { models = ["thedrummer/cydonia-24b-v4.1"],
     pattern = '\s*\[你给对方发送了一张照片[：:][^\]]*\]\s*$' },
   # Replace matches instead of deleting (replacement defaults to "" = delete):
   # { models = ["x/y"], pattern = '...', replacement = "…" },
@@ -1237,7 +1239,7 @@ as the composer's test surface, so it reports failure instead of masking it).
 
 ```toml
 [tasks.chat_image_prompt_compose]
-model        = "x-ai/grok-4"                       # any text model; pick one comfortable with your content range
+model        = "x-ai/grok-4.20"                    # any text model; pick one comfortable with your content range
 fallback     = ["google/gemini-3.1-flash-lite"]
 retry_depth  = 1
 temperature  = 0.7
@@ -1429,7 +1431,7 @@ folded in, the companion steps fully out of character for the turn.
 
 ```toml
 [tasks.chat_product_qa]
-model        = "anthropic/claude-haiku-4.5"
+model        = "deepseek/deepseek-v4-flash-0731"
 fallback     = ["google/gemini-3.1-flash-lite"]
 retry_depth  = 1
 temperature  = 0.3
@@ -1595,8 +1597,8 @@ the full reference prompt.
 
 ```toml
 [tasks.dreaming_scan]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.2
 max_tokens = 1024
 filter_prompt = """…three-output contract…"""
@@ -1669,8 +1671,8 @@ shape, blank included, refuses to boot.
 
 ```toml
 [tasks.arc_rewrite]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.3
 max_tokens = 1500
 ```
@@ -1695,8 +1697,8 @@ included, refuses to boot.
 
 ```toml
 [tasks.activity_judge]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.3
 max_tokens = 1200
 ```
@@ -1781,7 +1783,7 @@ Where each step contributes:
 - **Matched tier block** — `[tasks.<name>.tiers.<tier>]`, where `<tier>` comes from the `tier` field of the chat request (regex `^[a-z0-9_]{1,32}$`). If the requested tier is absent or unknown (no matching sub-table), the task default block is used and a `tracing::warn!` is emitted. This step exists for `chat_companion` and `chat_output_filter` only — every other task skips straight to its default block, and carrying a tier block refuses to boot.
 - **Task default block** — `[tasks.<name>]`.
 - **`[defaults]`** — top-level defaults block.
-- **Compiled-in fallback** — `x-ai/grok-4-mini`, temperature `0.5`, max_tokens `200`. Hard-coded in `model_config.rs`.
+- **Compiled-in fallback** — `x-ai/grok-4.20`, temperature `0.5`, max_tokens `200`. Hard-coded in `model_config.rs`.
 
 `temperature`, `max_tokens`, and the four sampling knobs (`top_p`,
 `frequency_penalty`, `presence_penalty`, `repetition_penalty`) are task-level
@@ -1893,7 +1895,7 @@ These commitments were made during `0.x` and **carry forward unchanged into
 
 What may still change without notice:
 
-- Compiled-in fallback values (currently `x-ai/grok-4-mini` / `0.5` / `200`). These are fail-safes, not contract.
+- Compiled-in fallback values (currently `x-ai/grok-4.20` / `0.5` / `200`). These are fail-safes, not contract.
 - Internal struct shapes inside `eros-engine-llm` if `#[non_exhaustive]` is added.
 - The `description` field's handling — it's documentation today, may become structured metadata later.
 - *Future* new optional fields and new task names beyond those documented here. (The fields documented above — including `allow_traits` and `tiers` — are covered by commitments 1–3.)
@@ -1946,6 +1948,9 @@ What may still change without notice:
   the two OpenAI penalties `[-2.0, 2.0]`, `repetition_penalty` `(0.0, 2.0]`),
   and any of the four on `[tasks.embedding]` refuses to boot. A config that
   sets none of the four produces byte-identical request bodies.
+- The compiled-in fallback model is `x-ai/grok-4.20`; it was
+  `x-ai/grok-4-mini`, which OpenRouter no longer serves. Only a config that
+  leaves both `[defaults].fallback_model` and a task's `model` unset reads it.
 - `[model_presets]` and `model_preset` (optional): added in v2.9.4. A config
   that uses neither loads as before. See "Model presets" above.
 
@@ -1968,7 +1973,7 @@ allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.free]
 model        = "qwen/qwen3.6-flash"
-fallback     = ["deepseek/deepseek-v4-flash"]
+fallback     = ["deepseek/deepseek-v4-flash-0731"]
 allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.gold]
@@ -1992,7 +1997,7 @@ When a request arrives with `"tier": "free"`:
 | Field | Value | Source |
 |---|---|---|
 | `model` | `qwen/qwen3.6-flash` | `tiers.free` |
-| `fallback` | `["deepseek/deepseek-v4-flash"]` | `tiers.free` |
+| `fallback` | `["deepseek/deepseek-v4-flash-0731"]` | `tiers.free` |
 | `allow_traits` | `["allow_politics"]` | `tiers.free` |
 | `temperature` | `0.8` | task default block |
 | `max_tokens` | `1200` | task default block |

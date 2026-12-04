@@ -109,7 +109,7 @@ curl -N -X POST \
 Sample frames (one JSON object per `data:` line):
 
 ```text
-data: {"type":"meta","message_id":"01J...","action_type":"reply","model":"x-ai/grok-4-fast"}
+data: {"type":"meta","message_id":"01J...","action_type":"reply","model":"x-ai/grok-4.20"}
 
 data: {"type":"delta","message_id":"01J...","content":"你好"}
 
