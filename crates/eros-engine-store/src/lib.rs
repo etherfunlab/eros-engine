@@ -30,6 +30,7 @@ pub mod row_deletion;
 pub mod scan_event;
 pub mod scan_state;
 pub mod scene;
+pub mod scene_state;
 pub mod session_archive;
 pub mod story;
 pub mod user_insight;
