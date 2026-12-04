@@ -77,6 +77,8 @@ const DERIVED: &[(&str, &str)] = &[
     // conversation.
     ("character_insights", BY_INSTANCE),
     ("character_insights_snapshot", BY_INSTANCE),
+    // Where she is and what she last wore.
+    ("chat_scene_state", BY_INSTANCE),
     // The relationship scanner's products. The state row goes first among
     // them: every claim-guarded scanner write (episode, journal, arc) reads it
     // `FOR KEY SHARE`, so this delete waits for a write in flight and the
@@ -311,6 +313,10 @@ mod tests {
             "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
         ),
         (
+            "chat_scene_state",
+            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+        ),
+        (
             "relationship_scan_state",
             "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
         ),
@@ -417,6 +423,8 @@ mod tests {
          SELECT gen_random_uuid(), p.i, 'extraction', 'ok', '{\"raw\":\"x\"}'",
         "INSERT INTO engine.chat_scene_events (instance_id, role, status, scene, payload) \
          SELECT p.i, 'secretary', 'ok', 'at home', '{\"user\":\"x\"}'",
+        "INSERT INTO engine.chat_scene_state (instance_id, place, place_at, place_turn_at) \
+         SELECT p.i, 'at home', now(), now()",
         "INSERT INTO engine.human_insights_events (run_id, user_id, stage, status, payload) \
          SELECT gen_random_uuid(), p.u, 'facts', 'ok', '{\"facts\":[\"x\"]}'",
         "INSERT INTO engine.companion_decision_events (run_id, user_id, status, payload) \
@@ -745,6 +753,7 @@ mod tests {
         for (table, _) in ERASED_TABLES {
             assert_eq!(report.deleted[table], before[*table].0, "deleted {table}");
         }
+        assert_eq!(report.deleted["chat_scene_state"], 1);
         for (table, _, _) in KEPT_TABLES {
             assert_eq!(report.blanked[table], before[*table].0, "blanked {table}");
         }

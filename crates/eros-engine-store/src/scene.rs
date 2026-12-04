@@ -63,20 +63,30 @@ impl SceneEventRepo<'_> {
     /// checked and written in one transaction that holds the session row (see
     /// `session_archive::lock_live_session`). `Ok(None)` = the session is
     /// archived, its owner erased, or it is unknown, and nothing was written;
-    /// `Ok(Some(id))` = the row was appended. The secretary's note is the one
-    /// writer: it derives where she is from the conversation and is read back
-    /// by later turns, so an erasure must not be followed by a fresh one (spec
-    /// 2026-12-03-scene-director-and-secretary-design.md §7.1).
+    /// `Ok(Some(id))` = the row was appended. The secretary is the one writer:
+    /// it derives where she is from the conversation, so an erasure must not
+    /// be followed by a fresh note (spec 2026-12-03-scene-director-and-
+    /// secretary-design.md §7.1).
+    ///
+    /// With `place` set, the place upsert runs in the same transaction,
+    /// stamped by `row.message_id` (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §6.2). A later turn that already holds the place is not
+    /// an error: the row is appended and committed all the same.
     pub async fn record_if_live(
         &self,
         live_session_id: Uuid,
         row: SceneEventInsert<'_>,
+        place: Option<&str>,
     ) -> Result<Option<Uuid>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         if !crate::session_archive::lock_live_session(&mut tx, live_session_id).await? {
             return Ok(None);
         }
+        let (instance_id, message_id) = (row.instance_id, row.message_id);
         let id = insert(&mut *tx, row).await?;
+        if let Some(place) = place {
+            crate::scene_state::upsert_place(&mut *tx, instance_id, place, message_id).await?;
+        }
         tx.commit().await?;
         Ok(Some(id))
     }
@@ -149,6 +159,7 @@ async fn insert<'e>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene_state::SceneStateRepo;
     use crate::testutil::{
         seed_chat_message, seed_chat_session, seed_generation, seed_persona_instance, seed_session,
     };
@@ -562,15 +573,21 @@ mod tests {
         );
     }
 
-    /// A secretary row for `instance`, for the `_if_live` tests.
-    fn secretary_row(instance: Uuid, session: Uuid) -> SceneEventInsert<'static> {
+    /// A secretary row for `instance` answering `message`, for the `_if_live`
+    /// tests.
+    fn secretary_row(
+        instance: Uuid,
+        session: Uuid,
+        message: Option<Uuid>,
+        scene: &'static str,
+    ) -> SceneEventInsert<'static> {
         SceneEventInsert {
             instance_id: instance,
             session_id: Some(session),
-            message_id: None,
+            message_id: message,
             role: ROLE_SECRETARY,
             status: "ok",
-            scene: Some("在山顶看风景"),
+            scene: Some(scene),
             payload: serde_json::json!({}),
             generation_id: None,
             llm_attempts: None,
@@ -586,6 +603,32 @@ mod tests {
             .unwrap()
     }
 
+    async fn state_rows(pool: &PgPool, instance: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM engine.chat_scene_state WHERE instance_id = $1")
+            .bind(instance)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// A fixed instant, `s` seconds after `2026-12-01T12:00:00Z`.
+    fn t(s: i64) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap() + chrono::Duration::seconds(s)
+    }
+
+    /// A user message of `session` sent at `at`; returns its id.
+    async fn message_at(pool: &PgPool, session: Uuid, at: DateTime<Utc>) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', 'seed', $2) RETURNING id",
+        )
+        .bind(session)
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn record_if_live_writes_nothing_for_an_archived_session(pool: PgPool) {
         let user = Uuid::new_v4();
@@ -593,14 +636,22 @@ mod tests {
         let session = seed_session(&pool, user, instance, true).await;
 
         let id = SceneEventRepo { pool: &pool }
-            .record_if_live(session, secretary_row(instance, session))
+            .record_if_live(
+                session,
+                secretary_row(instance, session, None, "在山顶看风景"),
+                Some("在山顶看风景"),
+            )
             .await
             .unwrap();
 
         assert_eq!(
-            (id, row_count(&pool, instance).await),
-            (None, 0),
-            "an archived session is skipped"
+            (
+                id,
+                row_count(&pool, instance).await,
+                state_rows(&pool, instance).await
+            ),
+            (None, 0, 0),
+            "an archived session is skipped: neither the row nor the place is written"
         );
     }
 
@@ -611,7 +662,11 @@ mod tests {
         let session = seed_session(&pool, user, instance, false).await;
 
         let id = SceneEventRepo { pool: &pool }
-            .record_if_live(session, secretary_row(instance, session))
+            .record_if_live(
+                session,
+                secretary_row(instance, session, None, "在山顶看风景"),
+                None,
+            )
             .await
             .unwrap()
             .expect("a live session takes the row");
@@ -625,6 +680,86 @@ mod tests {
         assert_eq!(
             (scene.as_deref(), row_count(&pool, instance).await),
             (Some("在山顶看风景"), 1)
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_secretary_row_writes_the_place_in_its_transaction(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let m1 = message_at(&pool, session, t(0)).await;
+
+        let id = SceneEventRepo { pool: &pool }
+            .record_if_live(
+                session,
+                secretary_row(instance, session, Some(m1), "在阳台"),
+                Some("在阳台"),
+            )
+            .await
+            .unwrap();
+
+        assert!(id.is_some());
+        let m2 = message_at(&pool, session, t(60)).await;
+        let before = SceneStateRepo { pool: &pool }
+            .before(instance, Some(m2), t(999))
+            .await
+            .unwrap();
+        assert_eq!(before.place.unwrap().place, "在阳台");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_late_secretary_keeps_its_row_and_not_the_place(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let m1 = message_at(&pool, session, t(0)).await;
+        let m2 = message_at(&pool, session, t(60)).await;
+        let state = SceneStateRepo { pool: &pool };
+        state
+            .set_place_if_live(session, instance, "在家", Some(m2))
+            .await
+            .unwrap();
+
+        let id = SceneEventRepo { pool: &pool }
+            .record_if_live(
+                session,
+                secretary_row(instance, session, Some(m1), "在公司"),
+                Some("在公司"),
+            )
+            .await
+            .unwrap();
+
+        assert!(id.is_some());
+        assert_eq!(row_count(&pool, instance).await, 1);
+        let m3 = message_at(&pool, session, t(120)).await;
+        let before = state.before(instance, Some(m3), t(999)).await.unwrap();
+        assert_eq!(before.place.unwrap().place, "在家");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_secretary_row_without_a_place_leaves_the_state_alone(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let m1 = message_at(&pool, session, t(0)).await;
+
+        let id = SceneEventRepo { pool: &pool }
+            .record_if_live(
+                session,
+                secretary_row(instance, session, Some(m1), ""),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            (
+                id.is_some(),
+                row_count(&pool, instance).await,
+                state_rows(&pool, instance).await
+            ),
+            (true, 1, 0)
         );
     }
 }

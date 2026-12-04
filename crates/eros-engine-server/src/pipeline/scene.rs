@@ -684,7 +684,7 @@ async fn write_row(pool: &sqlx::PgPool, live_session: Option<Uuid>, row: SceneEv
     let repo = SceneEventRepo { pool };
     let written = tokio::time::timeout(super::AUDIT_WRITE_TIMEOUT, async {
         match live_session {
-            Some(session) => repo.record_if_live(session, row).await,
+            Some(session) => repo.record_if_live(session, row, None).await,
             None => repo.record(row).await.map(Some),
         }
     })

@@ -307,6 +307,42 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn an_earlier_turn_does_not_overwrite_a_later_outfit(pool: PgPool) {
+        let (instance, session) = seed(&pool).await;
+        let repo = SceneStateRepo { pool: &pool };
+        let m1 = message(&pool, session, t(0)).await;
+        let m2 = message(&pool, session, t(60)).await;
+        let outfit = |clothing| OutfitWrite {
+            clothing,
+            source: Some("steward"),
+            wear: None,
+        };
+        assert!(repo
+            .set_outfit_if_live(session, instance, &outfit("毛衣"), Some(m2))
+            .await
+            .unwrap());
+        assert!(!repo
+            .set_outfit_if_live(session, instance, &outfit("衬衫"), Some(m1))
+            .await
+            .unwrap());
+        // The same turn writes again: it lands.
+        assert!(repo
+            .set_outfit_if_live(session, instance, &outfit("睡衣"), Some(m2))
+            .await
+            .unwrap());
+        let m3 = message(&pool, session, t(120)).await;
+        assert_eq!(
+            repo.before(instance, Some(m3), t(999))
+                .await
+                .unwrap()
+                .outfit
+                .unwrap()
+                .clothing,
+            "睡衣"
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn each_fact_has_its_own_stamp(pool: PgPool) {
         let (instance, session) = seed(&pool).await;
         let repo = SceneStateRepo { pool: &pool };

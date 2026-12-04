@@ -105,6 +105,11 @@ impl<'a> SessionArchiveRepo<'a> {
     /// later finds no row and writes nothing. `relationship_scan_events` stays,
     /// counts and ids only.
     ///
+    /// The instance's scene state (`chat_scene_state`: her place and her last
+    /// outfit) goes too, keyed on `instance_id` alone for the same reason; a
+    /// place or outfit write in flight finds the session archived and writes
+    /// nothing.
+    ///
     /// A date under way ends now: its `on_a_date` event is cut at the
     /// archive's clock, or at its own start when that is stamped later.
     ///
@@ -194,6 +199,14 @@ impl<'a> SessionArchiveRepo<'a> {
             .execute(&mut *tx)
             .await?;
 
+        // Where she is and what she last wore are this relationship's record
+        // too: a new conversation on the instance starts without them (spec
+        // 2026-12-04-turn-facts-and-scene-state-design.md §6.5).
+        sqlx::query("DELETE FROM engine.chat_scene_state WHERE instance_id = $1")
+            .bind(instance_id)
+            .execute(&mut *tx)
+            .await?;
+
         // user_insights is character_insights' counterpart: the same
         // per-relationship, record-only profile but of the real user rather
         // than the persona. Same key, same treatment, deleted alongside it so
@@ -244,6 +257,7 @@ impl<'a> SessionArchiveRepo<'a> {
 mod tests {
     use super::{is_live, lock_live_session, SessionArchiveRepo};
     use crate::chat::ChatRepo;
+    use crate::scene_state::SceneStateRepo;
     use crate::testutil::{seed_erasure, seed_persona_instance, seed_session};
     use crate::user_insight::{UserInsightEventInsert, UserInsightEventRepo, UserInsightRepo};
     use sqlx::PgPool;
@@ -475,6 +489,39 @@ mod tests {
         )
         .await;
         assert_eq!(insights, 0, "character insights are deleted");
+    }
+
+    /// Where she is and what she wore belong to the relationship: archiving
+    /// deletes the instance's scene state and leaves another instance's.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_a_relationship_deletes_its_scene_state(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = seed_relationship(&pool, user_id, instance_id).await;
+        let other_instance = seed_persona_instance(&pool, user_id).await;
+        let other_session = seed_session(&pool, user_id, other_instance, false).await;
+        let state = SceneStateRepo { pool: &pool };
+        state
+            .set_place_if_live(session_id, instance_id, "在家", None)
+            .await
+            .unwrap();
+        state
+            .set_place_if_live(other_session, other_instance, "在公司", None)
+            .await
+            .unwrap();
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user_id, instance_id)
+            .await
+            .unwrap();
+
+        let sql = "SELECT count(*) FROM engine.chat_scene_state WHERE instance_id = $1";
+        assert_eq!(count(&pool, sql, instance_id).await, 0);
+        assert_eq!(
+            count(&pool, sql, other_instance).await,
+            1,
+            "another instance's state is not collateral"
+        );
     }
 
     /// `user_insights` is `character_insights`' counterpart — same key, same
