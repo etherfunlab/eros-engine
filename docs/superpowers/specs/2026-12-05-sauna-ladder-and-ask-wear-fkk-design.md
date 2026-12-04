@@ -15,10 +15,11 @@
 
 Three changes to what she wears.
 
-1. A sauna with the user is dressed by a three-rung ladder over the pair's
-   chemistry: a bathrobe, a towel, and for a romance-compatible pair a loose
-   towel. Today it is a towel, loose for a romance-compatible pair, whatever
-   the chemistry.
+1. A sauna with the user is dressed by a ladder over the pair's chemistry:
+   a bathrobe, a towel, a loose towel, and at the top, for a
+   romance-compatible pair, nothing. A pair that is not compatible climbs the
+   same rungs later and stops at the loose towel. Today it is a towel, loose
+   for a romance-compatible pair, whatever the chemistry.
 2. `ask_wear` gains a style: `yukata`, 日式浴衣.
 3. `ask_wear` takes the `fkk` key. `ask_wear` with `fkk: true` asks her to put
    the outfit on half undressed: the half-undressed state the fkk design adds
@@ -49,9 +50,14 @@ Anti-goals
 
 ## 3. Owner's rulings
 
-- The sauna's ladder, by chemistry tier: tier 1 a bathrobe and tier 2 a
-  towel for every pair; from tier 3 a loose towel for a romance-compatible
-  pair, and still the towel for a pair that is not.
+- The sauna's ladder, by chemistry tier (§4). Romance-compatible: tier 1 a
+  bathrobe, tier 2 a towel, tiers 3 and 4 a loose towel, tier 5 nothing on.
+  Not compatible: tiers 1 and 2 a bathrobe, tiers 3 and 4 a towel, tier 5 a
+  loose towel.
+- Why the top rungs: a compatible pair at chemistry tier 5 can be naked with
+  each other. A pair that is not compatible and still reached tier 5 has
+  chemistry at work, so the line drawn for incompatible pairs gives a little
+  there: the loose towel.
 - `ask_wear` gains 日式浴衣. It is kept into the hot spring and the sauna,
   as the bathrobe is.
 - `ask_wear` accepts `fkk`. With `fkk: true` her outfit is in the
@@ -71,11 +77,22 @@ line of a reply during it:
 | chemistry tier | romance-compatible | not romance-compatible |
 |---|---|---|
 | 1 | 身上只穿着一件浴袍 | 身上只穿着一件浴袍 |
-| 2 | 身上只裹着一条浴巾 | 身上只裹着一条浴巾 |
-| 3, 4, 5 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+| 2 | 身上只裹着一条浴巾 | 身上只穿着一件浴袍 |
+| 3 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+| 4 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+| 5 | 什么都没穿 | 身上只松松地裹着一条浴巾 |
 
-Compatibility decides one thing, as it does today: whether the towel is ever
-loose.
+**The naked rung** is the whole of tier 5, not the swim ladder's line inside
+it (`SWIM_NAKED_CHEMISTRY`). It changes the line and nothing else, as the
+swim's naked top does: `sauna_together` stays a general kind, so no rule that
+reads a kind's group (the `naturism` taste roll, the tones, the held asks)
+sees a naked sauna differently.
+
+**The loose towel for a pair that is not compatible** replaces one sentence
+of the fkk design (§3 there: "the sauna's towel is loose only for a
+compatible pair"). The relaxation is the sauna's alone: half undressed under
+`fkk`, on a together action or on `ask_wear` (§6.2), still takes a
+romance-compatible pair at every tier.
 
 The tier is `affinity::tier_index` of the chemistry `WaterWear` already
 carries, so every path that dresses a sauna today (the 1:1 picture and reply,
@@ -89,20 +106,25 @@ Not changed:
   does not dress keeps the two towel lines, by compatibility alone. No
   bathrobe in the water.
 - **A towel she was asked into** (`ask_wear` `towel`): the same two towel
-  lines, by compatibility alone. An ask for a towel never answers a bathrobe.
+  lines, by compatibility alone. An ask for a towel never answers a bathrobe
+  or nothing.
 - **What she changed into first** (`kept_in`): a swimsuit, towel or bathrobe
-  from an accepted `ask_wear` is still kept into the sauna, over the ladder;
-  so is the yukata (§5).
+  from an accepted `ask_wear` is still kept into the sauna, over the ladder,
+  its naked rung included; so is the yukata (§5).
 - **`fkk` on `sauna_together`:** the sauna has no naturism counterpart, so it
   is 什么都没穿 for any pair, over the ladder.
-- No top rung with nothing on, no virginity rule, no gender rule.
+- No virginity rule, no gender rule.
 
 So the two towel lines stay a function of compatibility (`towel_line`), and
 the sauna gets its own function over `WaterWear`.
 
-**For a live user:** in the sauna at chemistry tier 1 every pair is pictured
-in a bathrobe, where a compatible pair wore the loose towel and any other the
-towel. At tier 2 a compatible pair wears a towel that is not loose.
+**For a live user,** the sauna's picture changes at every tier but 3 and 4:
+
+| chemistry tier | romance-compatible | not romance-compatible |
+|---|---|---|
+| 1 | loose towel → bathrobe | towel → bathrobe |
+| 2 | loose towel → towel | towel → bathrobe |
+| 5 | loose towel → nothing on | towel → loose towel |
 
 ## 5. The yukata
 
@@ -246,6 +268,8 @@ Open to reversal.
 - The bathrobe line: 身上只穿着一件浴袍.
 - The hot spring's fallback and an asked-for towel stay on the two towel
   lines.
+- The naked rung is all of tier 5, and the relaxation for a pair that is not
+  compatible stops at the sauna's towel.
 - The wire name `yukata`; general group.
 - `topless` ignores `fkk`.
 - `fkk` does not move an `ask_wear` to another group and is not an `erotic`
@@ -270,14 +294,16 @@ Open to reversal.
   non-`ask_wear` action; half undressed over each source of §6.3; ignored for
   an incompatible pair and for `topless`; the scene state, the next picture
   and an outfit kept into the water hold the base. Existing sauna tests keep
-  their expectation by seeding chemistry where the ladder still gives it:
-  tier 3 or above for the loose towel, tier 2 or above for the towel.
+  their expectation by seeding chemistry at tier 3 or 4, where the ladder
+  gives both pairs what they wear today.
 - Docs, in a PR of their own: `docs/api-reference.md` / `.zh.md` (the key on
   `ask_wear`, the new style), `docs/life-events-needs.md` / `.zh.md` (the sauna's ladder),
   regenerated `openapi.json`, and a line in the release's migrating guide
-  (the sauna picture at tiers 1 and 2; the key; the style).
+  (the sauna picture at tiers 1, 2 and 5; the key; the style).
 - A web-side issue (Chinese): the `yukata` style; the fkk toggle on
-  `ask_wear`, off for `topless`.
+  `ask_wear`, off for `topless`; a sauna picture can now be naked (a
+  compatible pair at chemistry tier 5), for a client that labels such
+  pictures by the action.
 
 ## 10. Sequencing
 
