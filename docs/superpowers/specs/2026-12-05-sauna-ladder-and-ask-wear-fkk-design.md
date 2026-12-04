@@ -33,8 +33,8 @@ Goals
 Non-goals
 - No change to an existing `ask_wear` style. `bathrobe` is already one of
   them and stays as it is.
-- No change to the hot spring, to a towel asked for with `ask_wear`, or to
-  what is kept into the water.
+- No change to the hot spring's own clothing, to a towel asked for with
+  `ask_wear`, or to which existing style is kept into the water.
 - No new gate, roll or affinity cost for `fkk` on `ask_wear`.
 - No new storage.
 - `fkk` on `ask_strip`, `strip`, or any action that is neither a together
@@ -51,7 +51,8 @@ Anti-goals
 - The sauna's ladder, for a romance-compatible pair, by chemistry tier:
   tier 1 a bathrobe, tier 2 a towel, tier 3 and above a loose towel. A pair
   that is not romance-compatible wears the towel at every tier.
-- `ask_wear` gains 日式浴衣.
+- `ask_wear` gains 日式浴衣. It is kept into the hot spring and the sauna,
+  as the bathrobe is.
 - `ask_wear` accepts `fkk`. With `fkk: true` her outfit is in the
   half-undressed state of the fkk design.
 - The half-undressed state holds for **that turn only**: her reply and the
@@ -87,7 +88,8 @@ Not changed:
 - **A towel she was asked into** (`ask_wear` `towel`): the same two towel
   lines, by compatibility alone. An ask for a towel never answers a bathrobe.
 - **What she changed into first** (`kept_in`): a swimsuit, towel or bathrobe
-  from an accepted `ask_wear` is still kept into the sauna, over the ladder.
+  from an accepted `ask_wear` is still kept into the sauna, over the ladder;
+  so is the yukata (§5).
 - **`fkk` on `sauna_together`:** the sauna has no naturism counterpart, so it
   is 什么都没穿 for any pair, over the ladder.
 - No top rung with nothing on, no virginity rule, no gender rule.
@@ -109,9 +111,21 @@ One more row of the `ask_wear` table, after `jersey`, `custom` last:
 `WearStyle` goes from 29 styles and `custom` to 30 and `custom`. It follows
 the rules of every general style that has no words of the engine's own: the
 judge decides, the wardrobe steward dresses her from the words, without a
-steward the words stand, a refusal lowers chemistry. It is not kept into the
-water: a hot spring or a sauna started after it is dressed by the ladder, as
-after a `kimono`.
+steward the words stand, a refusal lowers chemistry.
+
+**Into the water** (`WearStyle::kept_in`, `2026-12-01-ask-wear-design.md`
+§10): kept where the bathrobe is.
+
+| what she changed into (`wear`) | `swimming_together`, `scuba_diving_together`, `surfing_together` | `hot_spring_together`, `sauna_together` |
+|---|---|---|
+| `bathrobe`, `yukata` | the ladder, as today | kept |
+
+So a hot spring or a sauna the user starts within the window after an
+accepted `yukata` is pictured in that yukata for the whole event, over the
+swim ladder and the sauna's ladder; a swim, a scuba dive or a surf is dressed
+by the swim ladder. Everything else about the read (the message that placed
+the event, the same row for every picture, chaining to a following wet
+event) is the ask-wear design's.
 
 ## 6. `fkk` on `ask_wear`
 
@@ -180,8 +194,8 @@ her outfit afterwards reads the base:
 - the steward's `[上次穿着]` and the reply prompts' carried outfit are the
   outfit alone;
 - the lower half a later `topless` keeps is the outfit alone;
-- an outfit kept into the water (`swimsuit`, `towel`, `bathrobe`) is kept
-  whole. A following `swim_together` with its own `fkk` loosens it again by
+- an outfit kept into the water (`swimsuit`, `towel`, `bathrobe`, `yukata`)
+  is kept whole. A following `swim_together` with its own `fkk` loosens it again by
   the event's rule.
 
 Nothing is added on later turns: unlike an fkk event there is no event under
@@ -229,7 +243,7 @@ Open to reversal.
 - The bathrobe line: 身上只穿着一件浴袍.
 - The hot spring's fallback and an asked-for towel stay on the two towel
   lines.
-- The wire name `yukata`; general group; not kept into the water.
+- The wire name `yukata`; general group.
 - `topless` ignores `fkk`.
 - `fkk` does not move an `ask_wear` to another group and is not an `erotic`
   moment.
@@ -245,6 +259,8 @@ Open to reversal.
   lines) and not a garment name: as the fkk build treats the hot spring's
   towel.
 - Tests: `yukata`'s wire name, words and group in the pinned style table;
+  `yukata` kept into the hot spring and the sauna and not into the other
+  three wet kinds;
   the ladder's table for both pairs and all five tiers; the hot
   spring's fallback and an asked-for towel unchanged at tier 1; `fkk` on
   `ask_wear` parses, stores and reads back; 422 on a non-together,
