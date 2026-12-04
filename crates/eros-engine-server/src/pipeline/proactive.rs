@@ -623,6 +623,10 @@ struct Prepared {
     /// picture's swimsuit follows (spec 2026-11-27-swim-outfit-ladder-and-
     /// fish-together-design.md §4).
     chemistry: f64,
+    /// The place carried from before, as the prompt read it (`刚才所在`): what
+    /// her picture's `[刚才所在]` says (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.6).
+    last_scene: Option<String>,
 }
 
 /// What `store` wrote. `row` is `None` when the insert yielded: for a
@@ -811,6 +815,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             erotic_p.map(|_| eros_engine_core::tone::Tone::Default)
         },
         chemistry,
+        last_scene: event_lines.last_scene,
     })
 }
 
@@ -880,23 +885,22 @@ async fn store(
             &prep.plan,
             Some(image),
             &scene,
-            "",
             g.user_id,
             g.session_id,
-            body_state.as_deref(),
-            shown.state.as_deref(),
-            None,
             None,
             "event",
-            shown.clothing_override.as_deref(),
-            None,
             // No user message asked for it: the steward counts back from
             // the request's moment (spec 2026-11-28-wardrobe-steward-
-            // design.md §5.3).
-            &crate::pipeline::wardrobe::PictureTurn {
+            // design.md §5.3). The place her text carries is her picture's
+            // `[刚才所在]` (spec 2026-12-04-turn-facts-and-scene-state-
+            // design.md §4.6).
+            &crate::pipeline::turn::TurnFacts {
                 now: g.now.clone(),
-                driving_message: None,
-                inherited: shown.wear.clone(),
+                last_scene: prep.last_scene.clone(),
+                doing: shown.state,
+                engine_clothing: shown.clothing_override,
+                inherited: shown.wear,
+                body_state,
                 ..Default::default()
             },
         )
@@ -2698,6 +2702,100 @@ mod stream_tests {
             assert!(!system.contains("此刻所在"), "{why}");
             assert_eq!(scene_calls, 0, "{mins} minutes old");
         }
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.6: an event
+    /// message's picture carries `[刚才所在]` when its text carries `刚才所在`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_picture_carries_the_place_its_text_carries(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["刚拍的，好看吗"]))).await;
+        mount(
+            &mock,
+            "composer",
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-x", "model": "served",
+                "choices": [{"message": {
+                    "content": r#"{"prompt":"she smiles at the camera","caption":"自拍"}"#
+                }}],
+            })),
+        )
+        .await;
+        let mut state = state_for(pool.clone(), &mock.uri());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"primary\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+                 filter_prompt = \"COMPOSE\"\n\
+                 [tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n\
+                 [tasks.scene_extraction]\nmodel = \"secretary\"\nfilter_prompt = \"NOTE\"\n",
+            )
+            .unwrap(),
+        );
+        let g = Greeting {
+            occasion: Occasion::Event {
+                event_key: "k1".into(),
+                kind: EventKind::TakingSelfie,
+                lasts: chrono::Duration::minutes(30),
+                background: None,
+                on_period: false,
+                image: Some(ImageReplyParams::default()),
+                outfit: None,
+            },
+            ..greeting(&state).await
+        };
+        let id = eros_engine_store::scene::SceneEventRepo { pool: &pool }
+            .record(eros_engine_store::scene::SceneEventInsert {
+                instance_id: g.instance_id,
+                session_id: Some(g.session_id),
+                message_id: None,
+                role: eros_engine_store::scene::ROLE_SECRETARY,
+                status: "ok",
+                scene: Some("在地铁上"),
+                payload: json!({}),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(g.now.now - chrono::Duration::minutes(10))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let frames = run(&state, g, None).await;
+        assert!(types(&frames).contains(&"image_request"), "{frames:?}");
+        let bodies: Vec<Value> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        let messages = |model: &str| {
+            bodies
+                .iter()
+                .find(|b| b["model"] == model)
+                .unwrap_or_else(|| panic!("{model} was asked"))["messages"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        let reply = messages("primary")
+            .iter()
+            .filter(|m| m["role"] == "system")
+            .map(|m| m["content"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let composer = messages("composer").last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(reply.contains("- 刚才所在：在地铁上"), "{reply}");
+        assert!(composer.contains("[刚才所在]\n在地铁上"), "{composer}");
     }
 
     #[test]

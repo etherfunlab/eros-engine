@@ -46,8 +46,10 @@
 # should show it, and let it win over [此刻穿着] where the two disagree. The
 # section is absent when nothing is live. With the scene director on
 # ([tasks.pde_scene]), one more labeled section ([此刻所在]) says where she is
-# in this turn; a custom prompt should set the picture there, and let
-# [此刻状态] win where the two disagree. While the state is one of these, the
+# in this turn; when the director gave no answer this turn, [刚才所在] says
+# where she was a short while ago instead. A custom prompt should set the
+# picture there, and let [此刻状态] win where the two disagree. While the
+# state is one of these, the
 # engine writes [此刻穿着] itself: a naturism kind (a shower, a bath, a streak,
 # a skinny dip, the naked ride, yoga, hike, hot spring, dance or massage),
 # 什么都没穿; a swim or a hot spring, a swimsuit from a fixed ladder by the
