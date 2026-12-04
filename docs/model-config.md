@@ -19,6 +19,7 @@ LLM model selection for the engine lives in a TOML file loaded at server start. 
 - Only the directory's top level is read (no recursion); dotfiles and non-`.toml` entries are skipped. A directory with no `.toml` files is a boot error.
 - Files are parsed independently and merged; load order is filename byte order (order can't change the result — duplicates are errors — it only keeps messages deterministic).
 - `[defaults]` and each `[tasks.<name>]` must come from exactly one file. A section defined twice fails boot naming both files: `model_config merge failed: [tasks.chat_companion] in chat.toml already defined in base.toml`. There is no override or precedence between files.
+- `[model_presets]` is one whole section, like `[providers]`: every preset lives in one file, and a task in any file may name one.
 - On success the server logs the merged file list: `model_config: loaded from dir` with the directory, filenames, and count.
 - The published Docker image bakes `MODEL_CONFIG_PATH` (`docker/Dockerfile`). To use directory mode in that image, clear it alongside your dir: `-e MODEL_CONFIG_PATH= -e MODEL_CONFIG_DIR=/etc/eros/model.d` (an empty value counts as unset).
 
@@ -41,7 +42,7 @@ model = "provider/extract-model"
 model = "provider/extract-model"
 ```
 
-A full working split is [`examples/model_config.d/`](../examples/model_config.d/): the bundled `examples/model_config.toml` cut into one file per subsystem (`providers`, `chat`, `chat_vision`, `insights`, `character_insights`, `user_insights`, `memory`, `decision`, `affinity`, `group`, `world`, `embedding`). It is the same config, and a test keeps the two equal. Run it with `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d`.
+A full working split is [`examples/model_config.d/`](../examples/model_config.d/): the bundled `examples/model_config.toml` cut into one file per subsystem (`providers`, `presets`, `chat`, `chat_vision`, `insights`, `character_insights`, `user_insights`, `memory`, `decision`, `affinity`, `group`, `world`, `embedding`). It is the same config, and a test keeps the two equal. Run it with `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d`.
 
 ## Schema
 
@@ -51,9 +52,14 @@ fallback_model       = "x-ai/grok-4-mini"   # used when a task has no model and 
 fallback_temperature = 0.5
 fallback_max_tokens  = 200
 
+[model_presets.<name>]                      # optional — a model + fallback pair named once; see "Model presets"
+model        = "<provider>/<model-id>"      # required; the same three forms as a task's model
+fallback     = ["<provider>/<model-id>"]    # optional
+
 [tasks.<name>]
 model        = "<provider>/<model-id>"      # optional — absent falls through to [defaults].fallback_model, then the compiled-in default; also accepts an array (round-robin) or table (weighted) — see "Primary model selection"
 fallback     = "<provider>/<model-id>"      # optional secondary model
+model_preset = "<name>"                     # optional — takes the place of model and fallback; never together with them
 temperature  = 0.85                         # optional, falls back to defaults.fallback_temperature
 max_tokens   = 600                          # optional, falls back to defaults.fallback_max_tokens
 top_p              = 0.9                    # optional, (0.0, 1.0]  — omitted from the request when unset
@@ -68,6 +74,7 @@ description  = "free-form note"             # optional, documentation only — n
 [tasks.chat_companion.tiers.<tier>]
 model        = "<provider>/<model-id>"      # optional, overrides task-level model for this tier
 fallback     = "<provider>/<model-id>"      # optional, overrides task-level fallback for this tier
+model_preset = "<name>"                     # optional, takes the place of this tier's model and fallback
 allow_traits = ["tag_a"]                    # optional, overrides task-level allow_traits for this tier
 ```
 
@@ -93,6 +100,9 @@ Field details:
 | `defaults.fallback_max_tokens` | `u32` | no | Same precedence; compiled-in default `200`. |
 | `tasks.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | no | Primary model. String = fixed; array = round-robin; table = weighted random. Absent (or empty) falls through to `defaults.fallback_model`, then the compiled-in default — a `[tasks.<name>]` block with no `model` key parses and boots. Exception: a present `[tasks.chat_voice]` block requires a single fixed, non-empty id and refuses to boot otherwise. See "Primary model selection". |
 | `tasks.<name>.fallback` | `String` | no | Secondary model used by `OpenRouterClient` if the primary call fails. |
+| `tasks.<name>.model_preset` | `String` | no | Name of a `[model_presets]` entry that supplies this block's `model` and `fallback`. A block that sets it writes neither key itself. Also valid in a tier block; not valid on `[tasks.embedding]`. See "Model presets". |
+| `model_presets.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | yes | The preset's primary model, in any of the three forms `tasks.<name>.model` takes. |
+| `model_presets.<name>.fallback` | `String` \| `Array<String>` | no | The preset's fallback chain. |
 | `tasks.<name>.retry_depth` | `u32` | no | Truncates the resolved `fallback` chain: primary + at most this many fallbacks are ever tried. Defaults: `2` for tasks resolved by the generic `resolve()` (`chat_companion` included; per-tier override allowed), `1` for the single-purpose tasks — see "Fallback truncation (`retry_depth`)". |
 | `tasks.<name>.temperature` | `f64` | no | Per-task sampling temperature. No per-tier override. |
 | `tasks.<name>.max_tokens` | `u32` | no | Per-task token cap. No per-tier override. |
@@ -101,7 +111,7 @@ Field details:
 | `tasks.<name>.presence_penalty` | `f32` | no | OpenAI-style presence penalty. Same scoping as `top_p`. Legal range `[-2.0, 2.0]`; absent ⇒ omitted from the wire request. |
 | `tasks.<name>.repetition_penalty` | `f32` | no | Repetition penalty — the knob for degenerate tail repetition, which `temperature` cannot address (looping is characteristic of near-greedy decoding, so lowering temperature pushes the wrong way). Same scoping as `top_p`. Legal range `(0.0, 2.0]`, `1.0` being the no-op identity; absent ⇒ omitted from the wire request. |
 | `tasks.<name>.allow_traits` | `Array<String>` | no | Prompt-trait allow-list for this task (three-state: absent = no gating; `[]` = drop all traits; `["a","b"]` = whitelist). Used when no matching tier block is found. |
-| `tasks.<name>.tiers.<tier>` | sub-table | no | Per-tier overrides. May set `model`, `fallback`, `allow_traits`, and/or `retry_depth`. Does not override `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty`, or `repetition_penalty` — all six are task-level only. **`<name>` may only be `chat_companion` or `chat_output_filter`** — every other task resolves without a tier, and a tier block under one refuses to boot (see above). |
+| `tasks.<name>.tiers.<tier>` | sub-table | no | Per-tier overrides. May set `model`, `fallback` (or `model_preset` in place of the two), `allow_traits`, and/or `retry_depth`. Does not override `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty`, or `repetition_penalty` — all six are task-level only. **`<name>` may only be `chat_companion` or `chat_output_filter`** — every other task resolves without a tier, and a tier block under one refuses to boot (see above). |
 | `tasks.chat_companion.input_filter` | `bool` \| `f64` | no | Global trigger for the user-input rewrite filter. Task-level only on `chat_companion` (no per-tier override). `false`/absent = off, `true` = every turn, `0.8` = ~80% of turns (a number outside `[0.0, 1.0]` is rejected). See "`input_filter`". |
 | `tasks.chat_companion.tones` | table | no | Chat tones: `{ emotional = <f64>, focused = <f64>, erotic = <f64>, mean = <f64>, drowsy = <f64> }`, each a probability in `[0.0, 1.0]`. Task-level only on `chat_companion` (no per-tier override). Each key absent or `0` = that tone off; a value out of range or a tone name other than those five refuses to boot. See "`tones`". |
 | `tasks.<name>.description` | `String` | no | Documentation field, ignored by code. |
@@ -1808,6 +1818,61 @@ After deduplication the chain is truncated to `retry_depth` entries — a call t
 
 The default differs by task. The generic `resolve()` uses `2` (primary + 2 fallbacks — so `chat_companion` tries at most 3 models per streaming chat burst); the single-purpose tasks (`chat_output_filter`, `chat_input_filter`, `chat_vision`, `pde_decision`, `pde_wardrobe`, `pde_scene`, `scene_extraction`, `group_director`, `chat_product_qa`, `chat_image_prompt_compose`, `chat_image_edit_compose`) use `1` (primary + first fallback).
 
+## Model presets
+
+A preset names a `model` + `fallback` pair once, for the blocks that share it.
+Changing the pair is then one edit.
+
+```toml
+[model_presets.judge]
+model    = "provider/judge-model"
+fallback = ["provider/backup-a", "provider/backup-b"]
+
+[tasks.pde_decision]
+model_preset = "judge"
+temperature  = 0.2
+
+[tasks.arc_rewrite]              # no preset: written out
+model    = "provider/other"
+fallback = ["provider/backup-a"]
+```
+
+- A preset holds `model` and, optionally, `fallback`. `model` takes the three
+  forms in "Primary model selection"; `fallback` is a string or an array.
+  `temperature`, `max_tokens`, `retry_depth` and the sampling keys stay on the
+  task.
+- A block either sets `model_preset` or writes its own `model` / `fallback`.
+  A block that needs a different fallback than the preset's writes both keys
+  itself.
+- Naming a preset is the same as writing its two lines in the block, and
+  "Resolution rules" and "Primary model selection" apply to the result. A
+  preset without `fallback` leaves the block's `fallback` absent: a task then
+  takes `defaults.fallback_model`, and a tier inherits the task's.
+- A tier block of `chat_companion` or `chat_output_filter` may name a preset.
+  It replaces the task's models for that tier.
+- Blocks that name the same round-robin preset each count on their own.
+- `[tasks.chat_voice]` and `[tasks.chat_speech]` may name a preset whose
+  `model` is a single fixed id. `[tasks.embedding]` may not name one.
+- Audit rows record the model id, as before. The preset name is not stored.
+- In directory mode the whole `[model_presets]` section comes from one file.
+
+The engine refuses to load a config when:
+
+- a block sets `model_preset` and also writes `model` or `fallback`
+  (`fallback = []` and `fallback = ""` count; `model = ""` does not);
+- `model_preset` names a preset that is not defined;
+- a preset has no `model`, an empty `model`, or a key other than `model` and
+  `fallback`;
+- `[tasks.embedding]` sets `model_preset`.
+
+A preset that no block names is allowed, and only its shape is checked.
+
+**Engine version.** Presets need engine v2.9.4 or later. An older engine
+ignores both keys without an error, so a task that names a preset runs on
+`defaults.fallback_model` or the compiled-in default. Move a config to presets
+after the engine is upgraded, and roll the config back together with the
+engine.
+
 ## Stability commitments
 
 These commitments were made during `0.x` and **carry forward unchanged into
@@ -1881,6 +1946,8 @@ What may still change without notice:
   the two OpenAI penalties `[-2.0, 2.0]`, `repetition_penalty` `(0.0, 2.0]`),
   and any of the four on `[tasks.embedding]` refuses to boot. A config that
   sets none of the four produces byte-identical request bodies.
+- `[model_presets]` and `model_preset` (optional): added in v2.9.4. A config
+  that uses neither loads as before. See "Model presets" above.
 
 ## What this config does NOT control
 

@@ -19,6 +19,7 @@
 - 只读取目录第一层（不递归）；dotfile 和非 `.toml` 条目会被跳过。目录中没有任何 `.toml` 文件会导致启动报错。
 - 每个文件独立解析后合并；加载顺序为文件名字节序（重复即报错，因此顺序不影响结果，只保证报错信息可复现）。
 - `[defaults]` 和每个 `[tasks.<name>]` 只能来自一个文件。同一 section 定义两次会启动失败并点名两个文件：`model_config merge failed: [tasks.chat_companion] in chat.toml already defined in base.toml`。文件之间不存在覆盖或优先级。
+- `[model_presets]` 和 `[providers]` 一样是一个完整的 section：所有 preset 写在同一个文件里，任何文件里的任务都可以引用。
 - 合并成功后服务器会记录文件清单日志：`model_config: loaded from dir`（含目录、文件名列表和数量）。
 - 发布的 Docker 镜像内置了 `MODEL_CONFIG_PATH`（`docker/Dockerfile`）。要在该镜像中使用目录模式，需在传入目录的同时清空它：`-e MODEL_CONFIG_PATH= -e MODEL_CONFIG_DIR=/etc/eros/model.d`（空值视为未设置）。
 
@@ -41,7 +42,7 @@ model = "provider/extract-model"
 model = "provider/extract-model"
 ```
 
-完整可用的拆分见 [`examples/model_config.d/`](../examples/model_config.d/)：把自带的 `examples/model_config.toml` 按子系统切成多个文件，每个子系统一个（`providers`、`chat`、`chat_vision`、`insights`、`character_insights`、`user_insights`、`memory`、`decision`、`affinity`、`group`、`world`、`embedding`）。两者是同一份配置，由测试保证一致。用 `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d` 运行。
+完整可用的拆分见 [`examples/model_config.d/`](../examples/model_config.d/)：把自带的 `examples/model_config.toml` 按子系统切成多个文件，每个子系统一个（`providers`、`presets`、`chat`、`chat_vision`、`insights`、`character_insights`、`user_insights`、`memory`、`decision`、`affinity`、`group`、`world`、`embedding`）。两者是同一份配置，由测试保证一致。用 `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d` 运行。
 
 ## Schema
 
@@ -51,9 +52,14 @@ fallback_model       = "x-ai/grok-4-mini"   # used when a task has no model and 
 fallback_temperature = 0.5
 fallback_max_tokens  = 200
 
+[model_presets.<name>]                      # optional — a model + fallback pair named once; see "模型预设"
+model        = "<provider>/<model-id>"      # required; the same three forms as a task's model
+fallback     = ["<provider>/<model-id>"]    # optional
+
 [tasks.<name>]
 model        = "<provider>/<model-id>"      # optional — absent falls through to [defaults].fallback_model, then the compiled-in default; also accepts an array (round-robin) or table (weighted) — see "Primary model selection"
 fallback     = "<provider>/<model-id>"      # optional secondary model
+model_preset = "<name>"                     # optional — takes the place of model and fallback; never together with them
 temperature  = 0.85                         # optional, falls back to defaults.fallback_temperature
 max_tokens   = 600                          # optional, falls back to defaults.fallback_max_tokens
 top_p              = 0.9                    # optional, (0.0, 1.0]  — omitted from the request when unset
@@ -68,6 +74,7 @@ description  = "free-form note"             # optional, documentation only — n
 [tasks.chat_companion.tiers.<tier>]
 model        = "<provider>/<model-id>"      # optional, overrides task-level model for this tier
 fallback     = "<provider>/<model-id>"      # optional, overrides task-level fallback for this tier
+model_preset = "<name>"                     # optional, takes the place of this tier's model and fallback
 allow_traits = ["tag_a"]                    # optional, overrides task-level allow_traits for this tier
 ```
 
@@ -91,6 +98,9 @@ allow_traits = ["tag_a"]                    # optional, overrides task-level all
 | `defaults.fallback_max_tokens` | `u32` | 否 | 优先级相同；编译时内置默认值为 `200`。 |
 | `tasks.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | 否 | 主模型。字符串 = 固定；数组 = round-robin；表 = weighted 随机。缺失（或为空）时依次回退到 `defaults.fallback_model`、编译时内置默认值——`[tasks.<name>]` 块不写 `model` key 也能正常解析并启动。例外：`[tasks.chat_voice]` 块一旦存在，`model` 必须是单一固定且非空的 id，否则拒绝启动。参见“主模型选择”。 |
 | `tasks.<name>.fallback` | `String` | 否 | 主调用失败时由 `OpenRouterClient` 使用的次要模型。 |
+| `tasks.<name>.model_preset` | `String` | 否 | `[model_presets]` 里某个条目的名字，由它提供这个块的 `model` 和 `fallback`。写了它的块不再自己写这两个 key。tier 块里也可以用；`[tasks.embedding]` 不能用。参见“模型预设”。 |
+| `model_presets.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | 是 | preset 的主模型，三种写法与 `tasks.<name>.model` 相同。 |
+| `model_presets.<name>.fallback` | `String` \| `Array<String>` | 否 | preset 的 fallback 链。 |
 | `tasks.<name>.retry_depth` | `u32` | 否 | 把解析出的 `fallback` 链截断：primary + 最多这么多个 fallback，之后的条目永远不会被尝试。默认值：走通用 `resolve()` 的任务为 `2`（含 `chat_companion`；可按 tier 覆盖），单一用途任务为 `1`——参见“Fallback 截断（`retry_depth`）”。 |
 | `tasks.<name>.temperature` | `f64` | 否 | 每任务的采样 temperature。无 per-tier 覆盖。 |
 | `tasks.<name>.max_tokens` | `u32` | 否 | 每任务的 token 上限。无 per-tier 覆盖。 |
@@ -99,7 +109,7 @@ allow_traits = ["tag_a"]                    # optional, overrides task-level all
 | `tasks.<name>.presence_penalty` | `f32` | 否 | OpenAI 风格的 presence penalty。作用域规则与 `top_p` 相同。合法区间 `[-2.0, 2.0]`；缺失时同样从请求中省略。 |
 | `tasks.<name>.repetition_penalty` | `f32` | 否 | 重复惩罚——针对退化式尾部复读的旋钮，`temperature` 处理不了这种情况（复读本就是接近贪心解码的特征，调低 temperature 反而推向错误方向）。作用域规则与 `top_p` 相同。合法区间 `(0.0, 2.0]`，其中 `1.0` 是不产生任何效果的恒等值；缺失时同样从请求中省略。 |
 | `tasks.<name>.allow_traits` | `Array<String>` | 否 | 此任务的 prompt-trait allow-list（三态：缺失 = 不设门控；`[]` = 丢弃所有 trait；`["a","b"]` = 白名单）。找不到匹配的 tier 块时使用。 |
-| `tasks.<name>.tiers.<tier>` | 子表 | 否 | Per-tier 覆盖。可设置 `model`、`fallback`、`allow_traits` 和/或 `retry_depth`。不覆盖 `temperature`、`max_tokens`、`top_p`、`frequency_penalty`、`presence_penalty` 或 `repetition_penalty`——这六个都只在任务级生效。**`<name>` 只能是 `chat_companion` 或 `chat_output_filter`**——其余任务都按无 tier 解析，在它们下面写 tier 块会拒绝启动（见上）。 |
+| `tasks.<name>.tiers.<tier>` | 子表 | 否 | Per-tier 覆盖。可设置 `model`、`fallback`（或用 `model_preset` 代替这两个）、`allow_traits` 和/或 `retry_depth`。不覆盖 `temperature`、`max_tokens`、`top_p`、`frequency_penalty`、`presence_penalty` 或 `repetition_penalty`——这六个都只在任务级生效。**`<name>` 只能是 `chat_companion` 或 `chat_output_filter`**——其余任务都按无 tier 解析，在它们下面写 tier 块会拒绝启动（见上）。 |
 | `tasks.chat_companion.input_filter` | `bool` \| `f64` | 否 | 用户输入改写 filter 的全局 trigger。仅可在 `chat_companion` 的任务级配置中设置（无 per-tier 覆盖）。`false`/缺失 = 关闭，`true` = 每轮执行，`0.8` = 约 80% 的轮次执行（超出 `[0.0, 1.0]` 的数字会被拒绝）。参见“`input_filter`”。 |
 | `tasks.chat_companion.tones` | table | 否 | 聊天语气：`{ emotional = <f64>, focused = <f64>, erotic = <f64>, mean = <f64>, drowsy = <f64> }`，各为 `[0.0, 1.0]` 内的概率。仅可在 `chat_companion` 的任务级配置中设置（无 per-tier 覆盖）。哪个键缺失或为 `0`，哪种语气就关闭；超出范围的值、或这五个以外的语气名会拒绝启动。参见“`tones`”。 |
 | `tasks.<name>.description` | `String` | 否 | 文档字段，代码忽略。 |
@@ -1443,6 +1453,55 @@ model = { "x-ai/grok-4.20" = 0.8, "z-ai/glm-4.7-flash" = 0.2 }  # weighted rando
 
 默认值按任务不同。通用 `resolve()` 用 `2`（primary + 2 个 fallback——所以 `chat_companion` 每轮流式聊天 burst 最多试 3 个模型）；单一用途任务（`chat_output_filter`、`chat_input_filter`、`chat_vision`、`pde_decision`、`pde_wardrobe`、`pde_scene`、`scene_extraction`、`group_director`、`chat_product_qa`、`chat_image_prompt_compose`、`chat_image_edit_compose`）用 `1`（primary + 第一个 fallback）。
 
+## 模型预设
+
+preset 把一组 `model` + `fallback` 起个名字写一次，供共用这组模型的块引用。
+换模型时只改一处。
+
+```toml
+[model_presets.judge]
+model    = "provider/judge-model"
+fallback = ["provider/backup-a", "provider/backup-b"]
+
+[tasks.pde_decision]
+model_preset = "judge"
+temperature  = 0.2
+
+[tasks.arc_rewrite]              # no preset: written out
+model    = "provider/other"
+fallback = ["provider/backup-a"]
+```
+
+- preset 里只有 `model` 和可选的 `fallback`。`model` 支持“主模型选择”里的三种
+  写法；`fallback` 是字符串或数组。`temperature`、`max_tokens`、`retry_depth`
+  和采样参数仍写在任务上。
+- 一个块要么写 `model_preset`，要么自己写 `model` / `fallback`。想用和 preset
+  不同的 fallback，就在块里把两个 key 都自己写出来。
+- 引用 preset 等同于把它的两行写进这个块，“解析规则”和“主模型选择”照常作用
+  于结果。preset 没写 `fallback` 时，块的 `fallback` 仍是缺失：任务取
+  `defaults.fallback_model`，tier 继承任务的。
+- `chat_companion` 和 `chat_output_filter` 的 tier 块也可以引用 preset，它在
+  该 tier 上取代任务的模型。
+- 多个块引用同一个 round-robin preset 时各自独立计数。
+- `[tasks.chat_voice]` 和 `[tasks.chat_speech]` 可以引用 `model` 是单一固定 id
+  的 preset。`[tasks.embedding]` 不能引用 preset。
+- 审计行照旧记录模型 id，不记录 preset 名。
+- 目录模式下，整个 `[model_presets]` section 来自同一个文件。
+
+以下情况引擎拒绝载入配置：
+
+- 一个块写了 `model_preset`，又自己写了 `model` 或 `fallback`
+  （`fallback = []` 和 `fallback = ""` 算自己写了；`model = ""` 不算）；
+- `model_preset` 引用了没有定义的 preset；
+- preset 没有 `model`、`model` 为空，或者带有 `model`、`fallback` 以外的 key；
+- `[tasks.embedding]` 写了 `model_preset`。
+
+没有任何块引用的 preset 允许存在，只检查它的形状。
+
+**引擎版本。** preset 需要 v2.9.4 或更新的引擎。旧引擎会不报错地忽略这两个
+key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时内置的默认
+模型上。先升级引擎再把配置改成 preset；回滚引擎时配置要一起回滚。
+
 ## 稳定性承诺
 
 以下承诺立于 `0.x` 期间，并**原样延续到 `1.x`**。在 `1.x` 期间，OSS 引擎承诺：
@@ -1497,6 +1556,8 @@ model = { "x-ai/grok-4.20" = 0.8, "z-ai/glm-4.7-flash" = 0.2 }  # weighted rando
   `[-2.0, 2.0]`、`repetition_penalty` `(0.0, 2.0]`），在
   `[tasks.embedding]` 上写这四个中的任意一个也会拒绝启动。一份四个都没设
   的配置产生的请求体与之前逐字节一致。
+- `[model_presets]` 与 `model_preset`（可选）：v2.9.4 新增。两者都没用到的
+  配置载入结果不变。参见上文“模型预设”。
 
 ## 此配置不控制的内容
 
