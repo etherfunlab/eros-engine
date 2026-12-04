@@ -7961,7 +7961,9 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         .unwrap();
         cfg.expand_presets()
             .expect("already expanded config expands again");
-        assert_eq!(cfg.resolve("x", None).model, "a/primary");
+        let r = cfg.resolve("x", None);
+        assert_eq!(r.model, "a/primary");
+        assert_eq!(r.fallback_model, vec!["b/one", "c/two"]);
     }
 
     #[test]
