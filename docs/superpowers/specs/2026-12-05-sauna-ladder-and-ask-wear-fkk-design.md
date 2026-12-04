@@ -16,8 +16,9 @@
 Three changes to what she wears.
 
 1. A sauna with the user is dressed by a three-rung ladder over the pair's
-   chemistry: a bathrobe, a towel, a loose towel. Today it is a towel, loose
-   for a romance-compatible pair, whatever the chemistry.
+   chemistry: a bathrobe, a towel, and for a romance-compatible pair a loose
+   towel. Today it is a towel, loose for a romance-compatible pair, whatever
+   the chemistry.
 2. `ask_wear` gains a style: `yukata`, 日式浴衣.
 3. `ask_wear` takes the `fkk` key. `ask_wear` with `fkk: true` asks her to put
    the outfit on half undressed: the half-undressed state the fkk design adds
@@ -48,9 +49,9 @@ Anti-goals
 
 ## 3. Owner's rulings
 
-- The sauna's ladder, for a romance-compatible pair, by chemistry tier:
-  tier 1 a bathrobe, tier 2 a towel, tier 3 and above a loose towel. A pair
-  that is not romance-compatible wears the towel at every tier.
+- The sauna's ladder, by chemistry tier: tier 1 a bathrobe and tier 2 a
+  towel for every pair; from tier 3 a loose towel for a romance-compatible
+  pair, and still the towel for a pair that is not.
 - `ask_wear` gains 日式浴衣. It is kept into the hot spring and the sauna,
   as the bathrobe is.
 - `ask_wear` accepts `fkk`. With `fkk: true` her outfit is in the
@@ -67,12 +68,14 @@ Anti-goals
 `[此刻穿着]` for a picture whose foreground is `sauna_together`, and the outfit
 line of a reply during it:
 
-| pair | chemistry tier | line |
+| chemistry tier | romance-compatible | not romance-compatible |
 |---|---|---|
-| not romance-compatible | any | 身上只裹着一条浴巾 |
-| romance-compatible | 1 | 身上只穿着一件浴袍 |
-| romance-compatible | 2 | 身上只裹着一条浴巾 |
-| romance-compatible | 3, 4, 5 | 身上只松松地裹着一条浴巾 |
+| 1 | 身上只穿着一件浴袍 | 身上只穿着一件浴袍 |
+| 2 | 身上只裹着一条浴巾 | 身上只裹着一条浴巾 |
+| 3, 4, 5 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+
+Compatibility decides one thing, as it does today: whether the towel is ever
+loose.
 
 The tier is `affinity::tier_index` of the chemistry `WaterWear` already
 carries, so every path that dresses a sauna today (the 1:1 picture and reply,
@@ -97,9 +100,9 @@ Not changed:
 So the two towel lines stay a function of compatibility (`towel_line`), and
 the sauna gets its own function over `WaterWear`.
 
-**For a live user:** a romance-compatible pair in the sauna at chemistry
-tier 1 is pictured in a bathrobe, and at tier 2 in a towel that is not loose.
-Both wore the loose towel.
+**For a live user:** in the sauna at chemistry tier 1 every pair is pictured
+in a bathrobe, where a compatible pair wore the loose towel and any other the
+towel. At tier 2 a compatible pair wears a towel that is not loose.
 
 ## 5. The yukata
 
@@ -266,9 +269,9 @@ Open to reversal.
   `ask_wear` parses, stores and reads back; 422 on a non-together,
   non-`ask_wear` action; half undressed over each source of §6.3; ignored for
   an incompatible pair and for `topless`; the scene state, the next picture
-  and an outfit kept into the water hold the base. Existing sauna tests that
-  expect the loose towel keep their expectation by seeding chemistry at
-  tier 3 or above.
+  and an outfit kept into the water hold the base. Existing sauna tests keep
+  their expectation by seeding chemistry where the ladder still gives it:
+  tier 3 or above for the loose towel, tier 2 or above for the towel.
 - Docs, in a PR of their own: `docs/api-reference.md` / `.zh.md` (the key on
   `ask_wear`, the new style), `docs/life-events-needs.md` / `.zh.md` (the sauna's ladder),
   regenerated `openapi.json`, and a line in the release's migrating guide
