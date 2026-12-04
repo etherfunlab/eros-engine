@@ -28,7 +28,7 @@
 ```toml
 # defaults.toml
 [defaults]
-fallback_model       = "x-ai/grok-4-mini"
+fallback_model       = "x-ai/grok-4.20"
 fallback_temperature = 0.5
 
 # chat.toml
@@ -48,7 +48,7 @@ model = "provider/extract-model"
 
 ```toml
 [defaults]
-fallback_model       = "x-ai/grok-4-mini"   # used when a task has no model and no per-task fallback
+fallback_model       = "x-ai/grok-4.20"   # used when a task has no model and no per-task fallback
 fallback_temperature = 0.5
 fallback_max_tokens  = 200
 
@@ -93,7 +93,7 @@ allow_traits = ["tag_a"]                    # optional, overrides task-level all
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `defaults.fallback_model` | `String` | 否 | 任务配置未提供 model 时使用的最终 fallback。若仍然缺失，代码使用编译时内置默认值 `x-ai/grok-4-mini`。 |
+| `defaults.fallback_model` | `String` | 否 | 任务配置未提供 model 时使用的最终 fallback。若仍然缺失，代码使用编译时内置默认值 `x-ai/grok-4.20`。 |
 | `defaults.fallback_temperature` | `f64` | 否 | 优先级相同；编译时内置默认值为 `0.5`。 |
 | `defaults.fallback_max_tokens` | `u32` | 否 | 优先级相同；编译时内置默认值为 `200`。 |
 | `tasks.<name>.model` | `String` \| `Array<String>` \| `Table<String,f64>` | 否 | 主模型。字符串 = 固定；数组 = round-robin；表 = weighted 随机。缺失（或为空）时依次回退到 `defaults.fallback_model`、编译时内置默认值——`[tasks.<name>]` 块不写 `model` key 也能正常解析并启动。例外：`[tasks.chat_voice]` 块一旦存在，`model` 必须是单一固定且非空的 id，否则拒绝启动。参见“主模型选择”。 |
@@ -231,18 +231,19 @@ provider 服务的所有任务。规则按声明顺序生效，后面的规则�
 （`top_p`、`frequency_penalty`、`presence_penalty`、`repetition_penalty`）。
 
 reasoning 控制只走 body 规则，没有别的入口——不存在任务级 `reasoning` 键
-（写了 `[tasks.*].reasoning` 会拒绝启动，报错里给出替代写法）。示例对
-`chat_companion` 关掉了它，因为伴侣回复只渲染 `content`：
+（写了 `[tasks.*].reasoning` 会拒绝启动，报错里给出替代写法）。示例对该
+provider 上的所有任务关掉了它：示例里有几个模型不明说就会推理，而推理
+token 计入任务的 `max_tokens`：
 
 ```toml
 [[providers.openrouter.body]]
-tasks  = ["chat_companion"]
 params = { reasoning = { enabled = false } }
 ```
 
 `params.reasoning` 就是 OpenRouter 自己的 `reasoning` 对象，原样透传——
-`{ exclude = true }` 照常生成但不返回，`{ effort = "low" }` 之类同理。省略
-`tasks` 则作用于该 provider 上的所有任务；tier 继承所属任务的规则。
+`{ exclude = true }` 照常生成但不返回，`{ effort = "low" }` 之类同理。加上
+`tasks` 可限定范围；后面指名某任务的规则会替换该任务的 `reasoning`，示例
+正是这样让群聊导演保留推理。tier 继承所属任务的规则。
 `model`、`messages`、`stream` 是引擎自有字段，声明
 它们会拒绝启动。规则若指名 `embedding` 会记录警告且永不生效（该调用自己
 构建请求体，也不接受任何 chat 形态的参数）。自定义 provider 必须声明
@@ -368,7 +369,7 @@ matched tier block > task default block
 ```toml
 [tasks.chat_output_filter]
 model        = "openai/gpt-5.4-nano"
-fallback     = ["google/gemini-3.1-flash", "zhipuai/zlm-4.7-flash"]
+fallback     = ["google/gemini-3.1-flash-lite", "z-ai/glm-4.7-flash"]
 retry_depth  = 1     # fallbacks to try on filter failure (default 1 = primary + first fallback)
 temperature  = 0.3
 max_tokens   = 400
@@ -387,8 +388,8 @@ filter_prompt = "..."            # any field is optional; falls back to the defa
 
 - **Primary**：`openai/gpt-5.4-nano`——速度快，过滤后的输出稳定。
 - **不要**使用 `openai/gpt-4.1-nano` 作为 filter 模型——根据实际测试，它会返回类似 `"对不起，无法满足你的要求"` 的拒绝文本和 HTTP 200。下文的有效性检查会拦下它们并换下一个模型，所以每次拒绝都白白多花一跳。
-- **推荐 fallback**：`google/gemini-3.1-flash`——成功率高；失败时会返回正确的错误响应（非 200），使引擎的 fail-open 路径生效并输出原始回复。
-- **节省成本的 fallback**：`zhipuai/zlm-4.7-flash`——成本更低，失败模式与 gemini-3.1-flash 类似。
+- **推荐 fallback**：`google/gemini-3.1-flash-lite`——失败时返回正确的错误响应（非 200），使引擎的 fail-open 路径生效并输出原始回复。
+- **节省成本的 fallback**：`z-ai/glm-4.7-flash`——成本更低，失败模式相近。
 - **不要**使用 `anthropic/claude-haiku-4.5` 作为 filter——它对 NSFW 输入的容忍度（非常适合 extraction）并未延伸至输出；输出侧的安全对齐足够严格，导致 filter LLM 经常完全拒绝生成改写文本。
 
 | 字段 | 类型 | 默认值 | 说明 |
@@ -460,8 +461,8 @@ chat SSE stream 结束时发出的 `final` event 包含几个新字段。无论 
 ```toml
 [tasks.chat_companion]
 output_regex = [
-  # 在 reply_text_image 轮次中，去掉 L3.3-Euryale 自述的发图行。
-  { models = ["sao10k/l3.3-euryale-70b"],
+  # 在 reply_text_image 轮次中，去掉模型自述的发图行。
+  { models = ["thedrummer/cydonia-24b-v4.1"],
     pattern = '\s*\[你给对方发送了一张照片[：:][^\]]*\]\s*$' },
   # 替换而非删除（replacement 默认 "" = 删除）：
   # { models = ["x/y"], pattern = '...', replacement = "…" },
@@ -1043,7 +1044,7 @@ PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_s
 
 ```toml
 [tasks.chat_image_prompt_compose]
-model        = "x-ai/grok-4"                       # 任意文本模型；选一个能覆盖你内容范围的
+model        = "x-ai/grok-4.20"                    # 任意文本模型；选一个能覆盖你内容范围的
 fallback     = ["google/gemini-3.1-flash-lite"]
 retry_depth  = 1
 temperature  = 0.7
@@ -1154,7 +1155,7 @@ prompt，而不是聊天合成器自己的 `filter_prompt`（那个是为从对�
 
 ```toml
 [tasks.chat_product_qa]
-model        = "anthropic/claude-haiku-4.5"
+model        = "deepseek/deepseek-v4-flash-0731"
 fallback     = ["google/gemini-3.1-flash-lite"]
 retry_depth  = 1
 temperature  = 0.3
@@ -1298,8 +1299,8 @@ write 全部路由离开 Voyage 的部署不再需要这个变量。
 
 ```toml
 [tasks.dreaming_scan]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.2
 max_tokens = 1024
 filter_prompt = """…三样产出的契约…"""
@@ -1336,8 +1337,8 @@ filter_prompt = """…三样产出的契约…"""
 
 ```toml
 [tasks.arc_rewrite]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash","google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.3
 max_tokens = 1500
 ```
@@ -1350,8 +1351,8 @@ max_tokens = 1500
 
 ```toml
 [tasks.activity_judge]
-model = "anthropic/claude-haiku-4.5"
-fallback = ["deepseek/deepseek-v4-flash", "google/gemini-3.1-flash-lite"]
+model = "deepseek/deepseek-v4-flash-0731"
+fallback = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 temperature = 0.3
 max_tokens = 1200
 ```
@@ -1417,7 +1418,7 @@ task default block > [defaults] > compiled-in fallback
 - **匹配的 tier 块**——`[tasks.<name>.tiers.<tier>]`，其中 `<tier>` 来自 chat 请求的 `tier` 字段（正则 `^[a-z0-9_]{1,32}$`）。如果请求的 tier 缺失或未知（没有匹配的子表），则使用任务默认块，并发出 `tracing::warn!`。这一层只对 `chat_companion` 和 `chat_output_filter` 存在——其余任务直接走各自的默认块，写了 tier 块会拒绝启动。
 - **任务默认块**——`[tasks.<name>]`。
 - **`[defaults]`**——顶层 defaults 块。
-- **编译时内置 fallback**——`x-ai/grok-4-mini`、temperature `0.5`、max_tokens `200`。在 `model_config.rs` 中 hard-code。
+- **编译时内置 fallback**——`x-ai/grok-4.20`、temperature `0.5`、max_tokens `200`。在 `model_config.rs` 中 hard-code。
 
 `temperature`、`max_tokens` 以及四个采样旋钮（`top_p`、`frequency_penalty`、
 `presence_penalty`、`repetition_penalty`）仅限任务级——per-tier 子表不会覆盖
@@ -1518,7 +1519,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 
 以下内容仍可能在不另行通知的情况下改变：
 
-- 编译时内置 fallback 值（目前为 `x-ai/grok-4-mini` / `0.5` / `200`）。这些是 fail-safe，而非 contract。
+- 编译时内置 fallback 值（目前为 `x-ai/grok-4.20` / `0.5` / `200`）。这些是 fail-safe，而非 contract。
 - 如果添加 `#[non_exhaustive]`，`eros-engine-llm` 内部 struct 的形态可能改变。
 - `description` 字段的处理方式——目前用于文档，将来可能成为结构化 metadata。
 - *未来*新增的可选字段和本文档范围之外的新任务名。（上文记录的字段——包括 `allow_traits` 和 `tiers`——受承诺 1–3 保护。）
@@ -1556,6 +1557,9 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
   `[-2.0, 2.0]`、`repetition_penalty` `(0.0, 2.0]`），在
   `[tasks.embedding]` 上写这四个中的任意一个也会拒绝启动。一份四个都没设
   的配置产生的请求体与之前逐字节一致。
+- 编译时内置的 fallback 模型改为 `x-ai/grok-4.20`；原来的 `x-ai/grok-4-mini`
+  OpenRouter 已不再提供。只有 `[defaults].fallback_model` 与任务的 `model`
+  都没写的配置才会读到它。
 - `[model_presets]` 与 `model_preset`（可选）：v2.9.4 新增。两者都没用到的
   配置载入结果不变。参见上文“模型预设”。
 

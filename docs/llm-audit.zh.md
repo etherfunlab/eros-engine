@@ -455,7 +455,7 @@ Venice 用 `429 MODEL_OVERLOADED` 和 `503 MODEL_AT_CAPACITY`，下一家又会�
 
 ```jsonc
 {
-  "model": "google/gemini-3.1-flash",
+  "model": "google/gemini-3.1-flash-lite",
   "reason": "content_filter",
   "emitted": true
 }
