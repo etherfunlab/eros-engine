@@ -1582,7 +1582,7 @@ allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.free]
 model        = "qwen/qwen3.6-flash"
-fallback     = ["deepseek/deepseek-v4-flash"]
+fallback     = ["deepseek/deepseek-v4-flash-0731"]
 allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.gold]
@@ -1606,7 +1606,7 @@ allow_traits = ["allow_nsfw", "allow_politics"]
 | 字段 | 值 | 来源 |
 |---|---|---|
 | `model` | `qwen/qwen3.6-flash` | `tiers.free` |
-| `fallback` | `["deepseek/deepseek-v4-flash"]` | `tiers.free` |
+| `fallback` | `["deepseek/deepseek-v4-flash-0731"]` | `tiers.free` |
 | `allow_traits` | `["allow_politics"]` | `tiers.free` |
 | `temperature` | `0.8` | 任务默认块 |
 | `max_tokens` | `1200` | 任务默认块 |

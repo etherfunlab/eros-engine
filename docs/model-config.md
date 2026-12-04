@@ -1973,7 +1973,7 @@ allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.free]
 model        = "qwen/qwen3.6-flash"
-fallback     = ["deepseek/deepseek-v4-flash"]
+fallback     = ["deepseek/deepseek-v4-flash-0731"]
 allow_traits = ["allow_politics"]
 
 [tasks.chat_companion.tiers.gold]
@@ -1997,7 +1997,7 @@ When a request arrives with `"tier": "free"`:
 | Field | Value | Source |
 |---|---|---|
 | `model` | `qwen/qwen3.6-flash` | `tiers.free` |
-| `fallback` | `["deepseek/deepseek-v4-flash"]` | `tiers.free` |
+| `fallback` | `["deepseek/deepseek-v4-flash-0731"]` | `tiers.free` |
 | `allow_traits` | `["allow_politics"]` | `tiers.free` |
 | `temperature` | `0.8` | task default block |
 | `max_tokens` | `1200` | task default block |
