@@ -100,7 +100,8 @@ model_name_display_override = true
 # your product sends per request. The OSS template enables none — with no tier
 # (or an unknown one) the task default block above is used. Uncomment and adapt
 # these as a starting point, or define your own. A tier may override
-# model / fallback / allow_traits; `model` here also accepts the array
+# model / fallback / allow_traits, or name a preset with `model_preset` in
+# place of model / fallback; `model` here also accepts the array
 # (round-robin) and table (weighted) forms shown at the top of this file.
 #
 # Tier blocks are read by THIS task and [tasks.chat_output_filter] only. Every
