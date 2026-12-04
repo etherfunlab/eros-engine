@@ -337,7 +337,7 @@ pub async fn run_with(
             &persona,
             session_id,
             user_message_id,
-            s.last_place.as_ref(),
+            s.stored_place.as_ref(),
             s.scene.as_deref(),
             &user,
             &reply,
@@ -6479,7 +6479,7 @@ mod tests {
         Some(SecretaryTurn {
             scene: Some("和对方在爬山".into()),
             user_image: None,
-            last_place: None,
+            stored_place: None,
         })
     }
 
@@ -6539,7 +6539,7 @@ mod tests {
             reply_plan(),
             produced,
             Some(SecretaryTurn {
-                last_place: Some(StoredPlace {
+                stored_place: Some(StoredPlace {
                     place: "在公司".into(),
                     seconds_ago: 1800,
                 }),

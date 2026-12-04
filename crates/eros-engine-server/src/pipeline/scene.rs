@@ -381,7 +381,7 @@ pub(crate) struct DirectorAsk {
     pub action: Option<String>,
     pub transcript: String,
     pub latest: String,
-    pub last_place: Option<StoredPlace>,
+    pub stored_place: Option<StoredPlace>,
 }
 
 /// What [`direct`] concluded: the request as sent, the answer as
@@ -410,7 +410,7 @@ pub(crate) async fn direct(
     let started = tokio::time::Instant::now();
     let request = DirectorRequest {
         role: role_line(persona),
-        last_scene: ask.last_place.as_ref().map(note_line).unwrap_or_default(),
+        last_scene: ask.stored_place.as_ref().map(note_line).unwrap_or_default(),
         current_state: ask.current_state.unwrap_or_default(),
         just_now: ask.just_now.unwrap_or_default(),
         time: persona_local_time(persona, &ask.now),
@@ -502,12 +502,12 @@ pub(crate) fn settle(
 pub(crate) struct SecretaryTurn {
     pub scene: Option<String>,
     pub user_image: Option<crate::pipeline::turn::UserImage>,
-    pub last_place: Option<StoredPlace>,
+    pub stored_place: Option<StoredPlace>,
 }
 
 /// Ask the secretary where she is now that the turn is over, and record its
 /// row, awaited (spec 2026-12-03-scene-director-and-secretary-design.md §6,
-/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `last_place`
+/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `stored_place`
 /// is the place before the turn, `turn_scene` the director's scene for the
 /// turn, `user` the user's message with its action marker, `reply` her reply
 /// (a picture's caption on a turn that sent only a picture), and `now` the
@@ -526,7 +526,7 @@ pub(crate) async fn note(
     persona: &CompanionPersona,
     session_id: Uuid,
     driving_message: Uuid,
-    last_place: Option<&StoredPlace>,
+    stored_place: Option<&StoredPlace>,
     turn_scene: Option<&str>,
     user: &str,
     reply: &str,
@@ -535,7 +535,7 @@ pub(crate) async fn note(
     let instance_id = persona.instance.id;
     let request = SecretaryRequest {
         role: role_line(persona),
-        last_scene: last_place.map(note_line).unwrap_or_default(),
+        last_scene: stored_place.map(note_line).unwrap_or_default(),
         scene: turn_scene.unwrap_or_default().to_string(),
         current_state: events_state(state, persona, now.now)
             .await
@@ -1219,7 +1219,7 @@ mod tests {
             action: Some("对方邀你一起爬山".into()),
             transcript: "对方：在吗".into(),
             latest: "我们去爬山吧".into(),
-            last_place: None,
+            stored_place: None,
         }
     }
 
@@ -1320,7 +1320,7 @@ mod tests {
         mount(&mock, "d", answers("gen_d", r#"{"now":"在公司加班"}"#)).await;
         let state = state_for(&pool, &mock, DIRECTOR_ON);
         let ask = DirectorAsk {
-            last_place: Some(StoredPlace {
+            stored_place: Some(StoredPlace {
                 place: "在公司加班".into(),
                 seconds_ago: 12 * 60,
             }),
@@ -1479,8 +1479,8 @@ mod tests {
     // ── The secretary ────────────────────────────────────────────────────
 
     /// `note` for the turn: her reply `我刚到山顶，风好大`, the turn's scene
-    /// `和对方在爬山`, the place before the turn `last_place`.
-    async fn note_with(state: &AppState, turn: &Turn, last_place: Option<&StoredPlace>) {
+    /// `和对方在爬山`, the place before the turn `stored_place`.
+    async fn note_with(state: &AppState, turn: &Turn, stored_place: Option<&StoredPlace>) {
         let c = state.model_config.resolve_scene_secretary().unwrap();
         let persona = persona_of(turn, json!({"gender": "女"}));
         note(
@@ -1489,7 +1489,7 @@ mod tests {
             &persona,
             turn.session_id,
             turn.message_id,
-            last_place,
+            stored_place,
             Some("和对方在爬山"),
             "我们去爬山吧",
             "我刚到山顶，风好大",

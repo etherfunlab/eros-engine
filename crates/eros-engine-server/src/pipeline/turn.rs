@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn the_carried_outfit_keeps_todays_filter() {
+    fn the_carried_outfit_needs_wear_or_the_steward() {
         assert_eq!(
             stored("毛衣", Some("steward"), None, 600).carried_outfit(true),
             Some("毛衣")

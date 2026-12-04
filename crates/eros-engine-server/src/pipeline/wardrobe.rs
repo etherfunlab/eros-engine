@@ -15,13 +15,11 @@ use eros_engine_llm::model_config::{ResolvedWardrobe, WARDROBE_TASK};
 use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 
 use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
-use super::turn::TurnFacts;
+use super::turn::{TurnFacts, WINDOW_MINUTES};
 use crate::prompt::{
     item_list, meta_str, persona_local_time, swimsuit, towel_line, NowContext, WaterWear,
 };
 use crate::state::AppState;
-
-pub(crate) use super::turn::WINDOW_MINUTES;
 
 /// The values of a picture row's `inputs.clothing_source`: who dressed her.
 /// The picture entrance takes four sources in order (spec 2026-11-28-

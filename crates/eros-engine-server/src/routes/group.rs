@@ -2950,7 +2950,7 @@ mod tests {
     /// its audit row go on.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_picture_after_an_archive_writes_nothing(pool: PgPool) {
-        let mut f = steward_picture_fixture(pool, std::time::Duration::from_millis(500)).await;
+        let mut f = steward_picture_fixture(pool, std::time::Duration::from_secs(2)).await;
         let (pool, user, group) = (f.pool.clone(), f.user, f.group);
         let speaker_instance = instance_of(&pool, f.a).await;
         let ((s, body), ()) = tokio::join!(
@@ -2984,6 +2984,21 @@ mod tests {
                     .archive_relationship(user, speaker_instance)
                     .await
                     .unwrap();
+                // The entrance writes the audit row and the outfit together:
+                // a row already here means the picture outran the archive,
+                // whose own delete leaves the state empty whatever guards the
+                // write.
+                let pictures: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM engine.chat_images_events WHERE session_id = $1",
+                )
+                .bind(group)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!(
+                    pictures, 0,
+                    "the picture reached the entrance before the archive"
+                );
             },
         );
         assert_eq!(s, StatusCode::OK, "{body}");

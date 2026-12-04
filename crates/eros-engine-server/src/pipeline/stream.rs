@@ -5103,22 +5103,9 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // with `wear`, its slot as sent even when empty, or a slot the plan or the
     // steward filled. The engine's clothing for an event sits over her outfit
     // and leaves it as it is, as does an empty slot.
-    if wear.is_some()
-        || clothing_source.is_some_and(|by| by != crate::pipeline::wardrobe::BY_ENGINE)
-    {
-        crate::pipeline::scene::keep_outfit(
-            state,
-            facts.home_session.unwrap_or(session_id),
-            persona.instance.id,
-            &eros_engine_store::scene_state::OutfitWrite {
-                clothing: clothing.map(str::trim).unwrap_or(""),
-                source: clothing_source,
-                wear,
-            },
-            facts.driving_message,
-        )
-        .await;
-    }
+    let outfit = (wear.is_some()
+        || clothing_source.is_some_and(|by| by != crate::pipeline::wardrobe::BY_ENGINE))
+    .then(|| clothing.map(str::trim).unwrap_or("").to_owned());
     let mut failures = Vec::new();
     if let Some(d) = dressed {
         compose_inputs["wardrobe"] = d.audit;
@@ -5147,6 +5134,21 @@ pub(crate) async fn build_delegated_image_prompt_for(
         },
     )
     .await;
+    // The paid call's audit row first (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
+    if let Some(clothing) = outfit {
+        crate::pipeline::scene::keep_outfit(
+            state,
+            facts.home_session.unwrap_or(session_id),
+            persona.instance.id,
+            &eros_engine_store::scene_state::OutfitWrite {
+                clothing: &clothing,
+                source: clothing_source,
+                wear,
+            },
+            facts.driving_message,
+        )
+        .await;
+    }
 
     DelegatedImagePrompt {
         subject: final_subject,
@@ -5974,7 +5976,7 @@ pub(crate) fn run_stream_with(
                         action: action_text(&input, decided_before_judge),
                         transcript: pde_transcript.transcript.clone(),
                         latest: user_msg.content.clone(),
-                        last_place: scene_before.place.clone(),
+                        stored_place: scene_before.place.clone(),
                     };
                     AbortOnDrop(Some(tokio::spawn(async move {
                         crate::pipeline::scene::direct(
@@ -7219,7 +7221,7 @@ pub(crate) fn run_stream_with(
                         (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                             scene: turn_scene.clone(),
                             user_image: facts.user_image.clone(),
-                            last_place: facts.stored_place().cloned(),
+                            stored_place: facts.stored_place().cloned(),
                         });
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -7838,7 +7840,7 @@ pub(crate) fn run_stream_with(
                 let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
                     scene: turn_scene.clone(),
                     user_image: facts.user_image.clone(),
-                    last_place: facts.stored_place().cloned(),
+                    stored_place: facts.stored_place().cloned(),
                 });
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
@@ -36186,6 +36188,50 @@ data: [DONE]\n\n"
                 break;
             }
         }
+        assert_eq!(
+            at_final.expect("a final frame").as_deref(),
+            Some("在公司加班")
+        );
+    }
+
+    /// A `reply_image` turn, with no secretary on, has the director's scene
+    /// on the scene state when `final` is sent: the picture is her message.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_directors_scene_is_stored_before_a_pictures_final(pool: PgPool) {
+        use futures_util::StreamExt;
+        let (state, msg, _mock, _, instance) = prepare_scene_turn(
+            &pool,
+            0,
+            "拍张照",
+            None,
+            Some(serde_json::json!({"action": "reply_image", "inner_state": ""})),
+            false,
+            &format!("{PICTURE_ON}{DIRECTOR_ON}"),
+            vec![
+                ("director", answers("gen_d", r#"{"now":"在公司加班"}"#)),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+            ],
+            &[],
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        let stream = run_stream(std::sync::Arc::new(state), msg, None);
+        futures_util::pin_mut!(stream);
+        let mut frames = Vec::new();
+        let mut at_final = None;
+        while let Some(frame) = stream.next().await {
+            if matches!(frame, ProtocolFrame::Final { .. }) {
+                at_final = Some(state_place(&pool, instance).await);
+                break;
+            }
+            frames.push(frame);
+        }
+        assert_eq!(meta_action_type(&frames), FrameActionType::ReplyImage);
+        assert_eq!(image_requests(&frames), 1);
         assert_eq!(
             at_final.expect("a final frame").as_deref(),
             Some("在公司加班")
