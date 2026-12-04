@@ -1,7 +1,7 @@
 # The secretary's "no note" answer, and the place line in the picture prompts — Design
 
 - **Date:** 2026-12-04
-- **Status:** Draft
+- **Status:** Approved
 - **Type:** Engine change. No migration, no route, frame, field or config key.
   The built-in composer prompt gains text, so it changes for every deployment
   that uses it.
@@ -57,8 +57,8 @@ Two loose ends of the scene director and the scene secretary:
 ### 4.1 `（无）` from the secretary
 
 - After the usual cleaning, a secretary answer that is exactly `（无）` or
-  `(无)` means "nothing to note". It is an answer: the chain stops there and
-  no fallback model is called.
+  `(无)`, with or without a closing full stop, means "nothing to note". It is
+  an answer: the chain stops there and no fallback model is called.
 - The row is written as today (`role = 'secretary'`, the payload, the
   generation id) with `status = 'ok'` and an empty `scene`.
 - Nothing reads it as a note: the note read and its index already skip an
