@@ -41,6 +41,15 @@
 # this model and uses the result as the image subject. On a group image turn
 # with a companion, one more labeled section ([同框人物]) names the second
 # person in the picture; a custom prompt should depict both when it is present.
+# The final image prompt is the style preset, the persona appearance verbatim
+# and that subject. An outfit written in the appearance therefore reaches the
+# image model on every picture, whatever [此刻穿着] says: keep a card's
+# appearance to face, hair, body and build, and put clothes in its `clothing`
+# brief and `wardrobe`, which the wardrobe steward reads ([tasks.pde_wardrobe]).
+# The built-in prompt writes her clothing once, as [此刻穿着] and the sections
+# that win over it decide, and does not write a garment that only the
+# appearance names; the appearance's outfit may be used only when [此刻穿着]
+# is （无）. A custom prompt should say the same.
 # While an event is live, one more labeled section ([此刻状态]) says what she is
 # doing (the background, then the incident, joined by "；"); a custom prompt
 # should show it, and let it win over [此刻穿着] where the two disagree. The
