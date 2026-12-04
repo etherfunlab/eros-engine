@@ -510,9 +510,10 @@ pub(crate) struct SecretaryTurn {
 /// is the director's scene for the turn, `user` the user's message with its
 /// action marker, `reply` her reply (a picture's caption on a turn that sent
 /// only a picture), and `now` the turn's moment. A chain without an answer
-/// writes its row with no scene, which leaves the earlier note the newest. The
-/// row is written only while the session is live: an archive or an erasure
-/// that lands during the chain drops it.
+/// writes its row with no scene, and an answer of `（无）` an `ok` row with an
+/// empty one; either leaves the earlier note the newest. The row is written
+/// only while the session is live: an archive or an erasure that lands during
+/// the chain drops it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn note(
     state: &AppState,
@@ -545,7 +546,7 @@ pub(crate) async fn note(
         session_id,
         &request.payload(),
         Budget::PerAttempt(SECRETARY_TIMEOUT),
-        |raw| Some(sanitize_inner_state(raw)).filter(|s| !s.is_empty()),
+        secretary_answer,
     )
     .await;
     let (llm_attempts, gateway_errors) = split_failures(&chain.failures);
@@ -646,6 +647,20 @@ async fn read_note(
             tracing::warn!(instance = %instance_id, error = %e, "scene: note read failed");
             None
         }
+    }
+}
+
+/// The secretary's answer as its row keeps it: her place, the empty string
+/// when it answered `（无）` (nothing to note, with or without closing full
+/// stops; the note read skips an empty scene), and `None` when the reply is
+/// blank or only full stops once cleaned, which is no answer
+/// (spec 2026-12-04-scene-no-note-and-place-line-design.md §4.1).
+fn secretary_answer(raw: &str) -> Option<String> {
+    let scene = sanitize_inner_state(raw);
+    match scene.trim_end_matches(['。', '.']) {
+        "" => None,
+        "（无）" | "(无)" => Some(String::new()),
+        _ => Some(scene),
     }
 }
 
@@ -768,6 +783,26 @@ mod tests {
             serde_json::to_value(&got).unwrap(),
             serde_json::to_value(&unchanged).unwrap()
         );
+    }
+
+    #[test]
+    fn secretary_answer_reads_the_no_note_token() {
+        assert_eq!(secretary_answer("在公司加班"), Some("在公司加班".into()));
+        for none in ["（无）", "(无)", " （无）\n", "（无）。", "(无)."] {
+            assert_eq!(secretary_answer(none), Some(String::new()), "{none:?}");
+        }
+        // The token inside a sentence is part of the place.
+        assert_eq!(
+            secretary_answer("在家（无）别的安排"),
+            Some("在家（无）别的安排".into())
+        );
+        // A place keeps its own full stop; the token may carry several.
+        assert_eq!(secretary_answer("在家。"), Some("在家。".into()));
+        assert_eq!(secretary_answer("（无）。。"), Some(String::new()));
+        // Blank once cleaned is still no answer, and so is a bare full stop.
+        assert_eq!(secretary_answer("[只有方括号]"), None);
+        assert_eq!(secretary_answer("  "), None);
+        assert_eq!(secretary_answer("。"), None);
     }
 
     #[test]
@@ -1525,5 +1560,47 @@ mod tests {
                 seconds_ago: 1800
             })
         );
+    }
+
+    /// Spec 2026-12-04-scene-no-note-and-place-line-design.md §4.1: `（无）` is
+    /// an answer with nothing to note.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_no_note_answer_is_one_call_and_is_never_read(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "s", answers("gen_s", "（无）")).await;
+        mount(&mock, "s2", answers("gen_s2", "在家")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+
+        note_with(&state, &turn).await;
+
+        let rows = wait_for_rows(&pool, turn.instance_id, ROLE_SECRETARY, 1).await;
+        let (status, scene, _, _, attempts, gateways) = &rows[0];
+        assert_eq!(status, "ok");
+        assert_eq!(scene.as_deref(), Some(""));
+        assert!(attempts.is_none());
+        assert!(gateways.is_none());
+        assert!(
+            payloads_to(&mock, "s2").await.is_empty(),
+            "the fallback was asked"
+        );
+        // Read after the row was written: with no earlier note there is none.
+        let repo = SceneEventRepo { pool: &pool };
+        let later = Utc::now() + chrono::Duration::minutes(1);
+        assert_eq!(
+            repo.last_note(turn.instance_id, None, later).await.unwrap(),
+            None
+        );
+        // An earlier note stays the one that is read, past the newer row.
+        seed_row(
+            &pool,
+            &turn,
+            ROLE_SECRETARY,
+            Some("在公司"),
+            minutes_before(30),
+        )
+        .await;
+        let last = repo.last_note(turn.instance_id, None, later).await.unwrap();
+        assert_eq!(last.map(|n| n.scene), Some("在公司".into()));
     }
 }
