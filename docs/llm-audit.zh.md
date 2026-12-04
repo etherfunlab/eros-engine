@@ -776,7 +776,7 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 | `message_id` | `UUID?` | 这一轮回应的那条用户消息，两种 role 都是；`ON DELETE SET NULL`。 |
 | `role` | `TEXT` | `director` \| `secretary`。 |
 | `status` | `TEXT` | `ok`；整条链（或场景主管的时限）没给出答案时为 `exhausted`。 |
-| `scene` | `TEXT?` | director 行是这一轮用上的场景；secretary 行是这一轮之后她所在的地方。没有答案时为 NULL。 |
+| `scene` | `TEXT?` | director 行是这一轮用上的场景；secretary 行是这一轮之后她所在的地方，它回答没什么可记（`（无）`）时为空字符串 `''`。没有答案时为 NULL。 |
 | `payload` | `JSONB?` | 请求里发出去的各段，各放在自己的键下，提示词里显示 `（无）` 或没有这一段时记为 `""`。director 行：`{role, last_scene, current_state, just_now, time, action, transcript, latest}`，场景主管给出了答案时再加 `now`、`after`（答案里没有时为 `""`）和 `used`（`"now"` 或 `"after"`）。secretary 行：`{role, last_scene, scene, current_state, time, user, reply}`。 |
 | `generation_id` | `TEXT?` | 给出答案的那次尝试的，或最后一次有回应的尝试的；引用 `engine.llm_generations`，`ON DELETE SET NULL`。没有一次尝试有回应时为 NULL。 |
 | `llm_attempts` | `JSONB?` | 这次调用里 provider 应答了但报了失败的尝试，`task = "pde_scene"` 或 `"scene_extraction"`。一个都没有时为 NULL——见[失败的尝试](#失败的尝试llm_attempts--gateway_errors)。 |
@@ -786,10 +786,10 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 索引：`(instance_id, created_at DESC)`；同一个键上的部分索引 `idx_chat_scene_events_notes`，只覆盖算作记录的那些行；`session_id`、`message_id`、`generation_id` 各一个。开了行级安全、没有任何 policy，所以在 Supabase 上只有 owner 和 `service_role` 能碰到它。
 
 - **director 行**：一轮汇合了的每次调用写一行，即走到了回复或图片的 1:1 聊天回合。它的 `payload` 加上 `filter_prompt` 就是整个请求，可以拿另一份提示词重放。一轮没有回复也没有图片就结束时（ghost、产品问答、出错），调用被取消，不写行，所以 `engine.llm_generations` 里一行 `pde_scene` 旁边可以没有场景行。场景主管失败的尝试也会进这一轮的 `final` 帧，排在判官的之后。
-- **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。没有答案的行让之前的记录仍是最新的。它失败的尝试只留在这一行上。
+- **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。没有答案的行，以及 `scene` 为空的 `ok` 行（秘书回答了 `（无）`），都让之前的记录仍是最新的。它失败的尝试只留在这一行上。
 - **这一轮的图**：场景主管定了场景的那一轮，它的图在 `chat_images_events` 里的那一行以 `inputs.place` 记下场景。
 
-**读回来当作记录。** engine 只读回一样东西：一个角色实例最新的、`role = 'secretary'`、`status = 'ok'`、`scene` 非空的行，不限 session（已归档的也算），创建时间严格早于这一轮的时刻——即这一轮回应的那条用户消息的 `sent_at`，她自己发出的消息则取当下。没有下界。它供两个任务的 `[上次所在]`，开着场景主管时，记录不超过 45 分钟的话，还供 reply prompt 里的 `刚才所在` 那一行。这次读取走那个部分索引，`WHERE` 里重复了它的谓词。director 行、`exhausted` 行和被抹除清空的行都不算记录。
+**读回来当作记录。** engine 只读回一样东西：一个角色实例最新的、`role = 'secretary'`、`status = 'ok'`、`scene` 非空的行，不限 session（已归档的也算），创建时间严格早于这一轮的时刻——即这一轮回应的那条用户消息的 `sent_at`，她自己发出的消息则取当下。没有下界。它供两个任务的 `[上次所在]`，开着场景主管时，记录不超过 45 分钟的话，还供 reply prompt 里的 `刚才所在` 那一行。这次读取走那个部分索引，`WHERE` 里重复了它的谓词。director 行、`exhausted` 行、`scene` 为空的 `ok` 行和被抹除清空的行都不算记录。
 
 **删除与抹除。** 删掉一个 session 或一条消息只会把指针置空，行留着。抹除路由清空该用户各角色实例下每一行的 `scene` 和 `payload`，保留行和失败列（[Insights → 抹除](insights.zh.md#抹除)）。这张表没有配套的清理策略。
 

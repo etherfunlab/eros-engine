@@ -922,7 +922,7 @@ both tasks off the table stays empty.
 | `message_id` | `UUID?` | The user message the turn answers, for either role; `ON DELETE SET NULL`. |
 | `role` | `TEXT` | `director` \| `secretary`. |
 | `status` | `TEXT` | `ok`, or `exhausted` when the chain, or the director's deadline, gave no answer. |
-| `scene` | `TEXT?` | A director row's scene for the turn, the one the turn used; a secretary row's place after the turn. NULL without an answer. |
+| `scene` | `TEXT?` | A director row's scene for the turn, the one the turn used; a secretary row's place after the turn, or `''` when it answered that there is nothing to note (`（无）`). NULL without an answer. |
 | `payload` | `JSONB?` | The request's sections as sent, each under its own key, `""` where the prompt shows `（无）` or drops the section. A director row: `{role, last_scene, current_state, just_now, time, action, transcript, latest}`, plus `now`, `after` (`""` when the answer had none) and `used` (`"now"` or `"after"`) when the director answered. A secretary row: `{role, last_scene, scene, current_state, time, user, reply}`. |
 | `generation_id` | `TEXT?` | The answering attempt's, or the last attempt that answered; references `engine.llm_generations`, `ON DELETE SET NULL`. NULL when no attempt answered. |
 | `llm_attempts` | `JSONB?` | The call's failed attempts where the provider answered, `task = "pde_scene"` or `"scene_extraction"`. NULL when there were none — see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors). |
@@ -944,7 +944,8 @@ no policy, so on Supabase only the owner and `service_role` reach it.
   the judge's.
 - **A secretary row** is written when its chain ends, and only while the
   session is live: a session archived, or a user erased, while the chain ran
-  gets no row. A row with no answer leaves the earlier note the newest. Its
+  gets no row. A row with no answer, and an `ok` row whose `scene` is empty
+  (the secretary answered `（无）`), leave the earlier note the newest. Its
   failed attempts are on this row only.
 - **The picture** of a turn the director placed records the scene in its
   `chat_images_events` row, as `inputs.place`.
@@ -956,8 +957,8 @@ the turn's moment — the `sent_at` of the user message the turn answers, or the
 present for a message she sends on her own. There is no lower bound. It feeds
 both tasks' `[上次所在]` and, while the director is on, the reply prompt's
 `刚才所在` line when the note is at most 45 minutes old. The read runs over the
-partial index, whose predicate it repeats. A director row, an `exhausted` row
-and a row an erasure blanked are never notes.
+partial index, whose predicate it repeats. A director row, an `exhausted` row,
+an `ok` row with an empty `scene` and a row an erasure blanked are never notes.
 
 **Deleting and erasing.** Deleting a session or a message blanks the pointer
 and keeps the row. The erase route blanks `scene` and `payload` of every row
