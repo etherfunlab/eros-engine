@@ -3,10 +3,12 @@
 //! (`[tasks.scene_extraction]`): two tasks that keep where she is (spec
 //! 2026-12-03-scene-director-and-secretary-design.md). [`direct`] asks the
 //! director, beside the judge, where she is in this turn and [`settle`] picks
-//! and records the answer by the judge's verdict; [`note`] asks the secretary,
-//! after the turn, where she is now. The secretary's rows are the only store
-//! of the place: [`carried_note`] reads the newest one back for the reply
-//! prompts of the [`WINDOW_MINUTES`] after it.
+//! and records the answer by the judge's verdict; [`keep_place`] writes that
+//! scene to the scene state before the turn's `final` frame; [`note`] asks the
+//! secretary, after the turn, where she is now, and its place replaces the
+//! turn's own. [`before`] reads the scene state once at a turn's start, and
+//! [`keep_outfit`] writes her picture's outfit to it at the picture entrance
+//! (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2–§6.4).
 
 use std::time::Duration;
 
@@ -20,12 +22,10 @@ use eros_engine_core::types::ActionResponse;
 use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind};
 use eros_engine_llm::model_config::{ResolvedScene, SCENE_DIRECTOR_TASK, SCENE_SECRETARY_TASK};
 use eros_engine_store::character_insight::CharacterInsightsRow;
-use eros_engine_store::scene::{
-    LastNote, SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY,
-};
+use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY};
+use eros_engine_store::scene_state::{OutfitWrite, SceneBefore, SceneStateRepo, StoredPlace};
 
 use super::stream::{picture_state_of, sanitize_inner_state, split_failures};
-use super::wardrobe::WINDOW_MINUTES;
 use crate::prompt::{
     meta_i32, meta_str, persona_local_time, persona_traits, span_text, NowContext,
 };
@@ -73,16 +73,17 @@ pub(crate) fn role_line(persona: &CompanionPersona) -> String {
     .join("；")
 }
 
-/// A note as `[上次所在]` reads it (spec 2026-12-03-scene-director-and-
-/// secretary-design.md §4.3): 「{scene}（{age}前）」, the age in whole minutes
-/// under an hour and in the reply prompt's span wording from there. Pure.
-pub(crate) fn note_line(note: &LastNote) -> String {
-    let age = if note.seconds_ago < 3600 {
-        format!("{} 分钟", note.seconds_ago.max(0) / 60)
+/// The stored place as `[上次所在]` reads it (spec 2026-12-03-scene-director-
+/// and-secretary-design.md §4.3): 「{place}（{age}前）」, the age in whole
+/// minutes under an hour and in the reply prompt's span wording from there.
+/// Pure.
+pub(crate) fn note_line(place: &StoredPlace) -> String {
+    let age = if place.seconds_ago < 3600 {
+        format!("{} 分钟", place.seconds_ago.max(0) / 60)
     } else {
-        span_text(chrono::Duration::seconds(note.seconds_ago))
+        span_text(chrono::Duration::seconds(place.seconds_ago))
     };
-    format!("{}（{age}前）", note.scene)
+    format!("{}（{age}前）", place.place)
 }
 
 /// What the director reads (spec 2026-12-03-scene-director-and-secretary-
@@ -366,10 +367,12 @@ async fn run_chain<T>(
 
 // ── The director ─────────────────────────────────────────────────────────
 
-/// The turn's inputs to the director that the persona and the stored note do
-/// not give (spec 2026-12-03-scene-director-and-secretary-design.md §4.3):
-/// `[此刻状态]`, `[刚才]`, `[用户动作]` (each `None` when the turn has none),
-/// the turn's moment, and the shared transcript and the user's message.
+/// The turn's inputs to the director that the persona does not give (spec
+/// 2026-12-03-scene-director-and-secretary-design.md §4.3): `[此刻状态]`,
+/// `[刚才]`, `[用户动作]` (each `None` when the turn has none), the turn's
+/// moment, the shared transcript and the user's message, and `[上次所在]`,
+/// the place the scene state held before the turn, without a limit (spec
+/// 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
 #[derive(Debug)]
 pub(crate) struct DirectorAsk {
     pub current_state: Option<String>,
@@ -378,6 +381,7 @@ pub(crate) struct DirectorAsk {
     pub action: Option<String>,
     pub transcript: String,
     pub latest: String,
+    pub stored_place: Option<StoredPlace>,
 }
 
 /// What [`direct`] concluded: the request as sent, the answer as
@@ -391,31 +395,22 @@ pub(crate) struct Directed {
     pub failures: Vec<AttemptFailure>,
 }
 
-/// Ask the director where she is in this turn. The note read and the whole
-/// chain run under `budget` (spec
-/// 2026-12-03-scene-director-and-secretary-design.md §4.2). The
-/// newest note is read as of `driving_message`, the user message the turn
-/// answers. Never fails: a chain without an answer is `answer: None`.
+/// Ask the director where she is in this turn. The whole chain runs under
+/// `budget` (spec 2026-12-03-scene-director-and-secretary-design.md §4.2);
+/// `[上次所在]` is the place the turn read before it started. Never fails: a
+/// chain without an answer is `answer: None`.
 pub(crate) async fn direct(
     state: &AppState,
     c: &ResolvedScene,
     persona: &CompanionPersona,
     session_id: Uuid,
-    driving_message: Uuid,
     ask: DirectorAsk,
     budget: Duration,
 ) -> Directed {
     let started = tokio::time::Instant::now();
-    let last = read_note(
-        &state.pool,
-        persona.instance.id,
-        Some(driving_message),
-        ask.now.now,
-    )
-    .await;
     let request = DirectorRequest {
         role: role_line(persona),
-        last_scene: last.as_ref().map(note_line).unwrap_or_default(),
+        last_scene: ask.stored_place.as_ref().map(note_line).unwrap_or_default(),
         current_state: ask.current_state.unwrap_or_default(),
         just_now: ask.just_now.unwrap_or_default(),
         time: persona_local_time(persona, &ask.now),
@@ -498,24 +493,32 @@ pub(crate) fn settle(
 
 /// What the turn hands the post-process for the secretary: the turn's scene
 /// (`None` when the director is off or gave none), the secretary's
-/// `[本轮场景]`, and the picture the user sent, whose preamble leads its
-/// `[用户消息]` (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
+/// `[本轮场景]`; the picture the user sent, whose preamble leads its
+/// `[用户消息]` (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.4);
+/// and the place the scene state held before the turn, its `[上次所在]`: by
+/// the time the secretary runs, the state may hold the turn's own scene
+/// (§6.4).
 #[derive(Debug, Clone)]
 pub(crate) struct SecretaryTurn {
     pub scene: Option<String>,
     pub user_image: Option<crate::pipeline::turn::UserImage>,
+    pub stored_place: Option<StoredPlace>,
 }
 
 /// Ask the secretary where she is now that the turn is over, and record its
 /// row, awaited (spec 2026-12-03-scene-director-and-secretary-design.md §6,
-/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `turn_scene`
-/// is the director's scene for the turn, `user` the user's message with its
-/// action marker, `reply` her reply (a picture's caption on a turn that sent
-/// only a picture), and `now` the turn's moment. A chain without an answer
-/// writes its row with no scene, and an answer of `（无）` an `ok` row with an
-/// empty one; either leaves the earlier note the newest. The row is written
-/// only while the session is live: an archive or an erasure that lands during
-/// the chain drops it.
+/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `stored_place`
+/// is the place before the turn, `turn_scene` the director's scene for the
+/// turn, `user` the user's message with its action marker, `reply` her reply
+/// (a picture's caption on a turn that sent only a picture), and `now` the
+/// turn's moment. An answer with a place writes it to the scene state in the
+/// row's transaction, stamped by `driving_message`: it replaces the turn's own
+/// scene, and a later turn's place is left as it is (spec 2026-12-04-turn-
+/// facts-and-scene-state-design.md §6.2). A chain without an answer writes its
+/// row with no scene, and an answer of `（无）` an `ok` row with an empty one;
+/// neither touches the stored place. The row is written only while the
+/// session is live: an archive or an erasure that lands during the chain drops
+/// it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn note(
     state: &AppState,
@@ -523,16 +526,16 @@ pub(crate) async fn note(
     persona: &CompanionPersona,
     session_id: Uuid,
     driving_message: Uuid,
+    stored_place: Option<&StoredPlace>,
     turn_scene: Option<&str>,
     user: &str,
     reply: &str,
     now: &NowContext,
 ) {
     let instance_id = persona.instance.id;
-    let last = read_note(&state.pool, instance_id, Some(driving_message), now.now).await;
     let request = SecretaryRequest {
         role: role_line(persona),
-        last_scene: last.as_ref().map(note_line).unwrap_or_default(),
+        last_scene: stored_place.map(note_line).unwrap_or_default(),
         scene: turn_scene.unwrap_or_default().to_string(),
         current_state: events_state(state, persona, now.now)
             .await
@@ -552,9 +555,10 @@ pub(crate) async fn note(
     )
     .await;
     let (llm_attempts, gateway_errors) = split_failures(&chain.failures);
+    let place = chain.answer.as_deref().filter(|p| !p.is_empty());
     write_row(
         &state.pool,
-        Some(session_id),
+        Some((session_id, place)),
         SceneEventInsert {
             instance_id,
             session_id: Some(session_id),
@@ -596,27 +600,87 @@ async fn events_state(
     }
 }
 
-// ── The note ─────────────────────────────────────────────────────────────
+// ── The scene state ──────────────────────────────────────────────────────
 
-/// The note a reply prompt without a director's scene carries: the
-/// secretary's newest note when the director is on and it is at most
-/// [`WINDOW_MINUTES`] old at the turn's moment, the window's lower edge
-/// included (spec 2026-12-03-scene-director-and-secretary-design.md §8).
-/// `driving_message` is the user message the turn answers, `None` for a
-/// message she sends on her own, whose moment is `now`.
-pub(crate) async fn carried_note(
+/// What the scene state held before a turn, read once at its start (spec
+/// 2026-12-04-turn-facts-and-scene-state-design.md §6.3): the place and the
+/// outfit of `instance_id` as of `driving_message`, the user message the turn
+/// answers, `None` for a message she sends on her own, whose moment is `now`.
+/// A failed read is warned and reads as nothing stored.
+pub(crate) async fn before(
     state: &AppState,
     instance_id: Uuid,
     driving_message: Option<Uuid>,
     now: DateTime<Utc>,
-) -> Option<String> {
-    if !state.model_config.scene_director_enabled() {
-        return None;
-    }
-    read_note(&state.pool, instance_id, driving_message, now)
+) -> SceneBefore {
+    match (SceneStateRepo { pool: &state.pool })
+        .before(instance_id, driving_message, now)
         .await
-        .filter(|n| n.seconds_ago <= i64::from(WINDOW_MINUTES) * 60)
-        .map(|n| n.scene)
+    {
+        Ok(before) => before,
+        Err(e) => {
+            tracing::warn!(instance = %instance_id, error = %e, "scene: state read failed");
+            SceneBefore::default()
+        }
+    }
+}
+
+/// Write the turn's scene to the scene state, once the reply is generated and
+/// before the `final` frame, stamped by `driving_message` and only while
+/// `session_id`, the instance's own 1:1 session, is live (spec 2026-12-04-
+/// turn-facts-and-scene-state-design.md §6.2). Fail-open, bounded by
+/// `AUDIT_WRITE_TIMEOUT`: a failed or stalled write is warned and the turn
+/// goes on; a refused one (the session is not live, or a later turn holds the
+/// place) is dropped at debug.
+pub(crate) async fn keep_place(
+    state: &AppState,
+    session_id: Uuid,
+    instance_id: Uuid,
+    driving_message: Uuid,
+    scene: &str,
+) {
+    let repo = SceneStateRepo { pool: &state.pool };
+    let written = tokio::time::timeout(
+        super::AUDIT_WRITE_TIMEOUT,
+        repo.set_place_if_live(session_id, instance_id, scene, Some(driving_message)),
+    )
+    .await;
+    match written {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => tracing::debug!(instance = %instance_id, "scene: place not written"),
+        Ok(Err(e)) => {
+            tracing::warn!(instance = %instance_id, error = %e, "scene: place write failed")
+        }
+        Err(_) => tracing::warn!(instance = %instance_id, "scene: place write timed out"),
+    }
+}
+
+/// Write the outfit of her picture to the scene state, at the picture
+/// entrance, stamped by `driving_message` (the clock for a picture that
+/// answers no user message) and only while `session_id`, the instance's own
+/// 1:1 session, is live (spec 2026-12-04-turn-facts-and-scene-state-design.md
+/// §6.2). Fail-open, bounded by `AUDIT_WRITE_TIMEOUT`, as [`keep_place`].
+pub(crate) async fn keep_outfit(
+    state: &AppState,
+    session_id: Uuid,
+    instance_id: Uuid,
+    outfit: &OutfitWrite<'_>,
+    driving_message: Option<Uuid>,
+) {
+    let repo = SceneStateRepo { pool: &state.pool };
+    let written = tokio::time::timeout(
+        super::AUDIT_WRITE_TIMEOUT,
+        repo.set_outfit_if_live(session_id, instance_id, outfit, driving_message),
+    )
+    .await;
+    match written {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => tracing::debug!(instance = %instance_id, "scene: outfit not written"),
+        Ok(Err(e)) => {
+            tracing::warn!(instance = %instance_id, error = %e, "scene: outfit write failed")
+        }
+        Err(_) => tracing::warn!(instance = %instance_id, "scene: outfit write timed out"),
+    }
 }
 
 /// The `character_insights` row without the two place fields, `location` and
@@ -631,30 +695,9 @@ pub(crate) fn placeless(row: &CharacterInsightsRow) -> CharacterInsightsRow {
     }
 }
 
-/// The secretary's newest note of the instance before the turn's moment (spec
-/// 2026-12-03-scene-director-and-secretary-design.md §7.2). A failed read is
-/// warned and reads as none.
-async fn read_note(
-    pool: &sqlx::PgPool,
-    instance_id: Uuid,
-    driving_message: Option<Uuid>,
-    now: DateTime<Utc>,
-) -> Option<LastNote> {
-    match (SceneEventRepo { pool })
-        .last_note(instance_id, driving_message, now)
-        .await
-    {
-        Ok(note) => note,
-        Err(e) => {
-            tracing::warn!(instance = %instance_id, error = %e, "scene: note read failed");
-            None
-        }
-    }
-}
-
 /// The secretary's answer as its row keeps it: her place, the empty string
 /// when it answered `（无）` (nothing to note, with or without closing full
-/// stops; the note read skips an empty scene), and `None` when the reply is
+/// stops; it writes no place), and `None` when the reply is
 /// blank or only full stops once cleaned, which is no answer
 /// (spec 2026-12-04-scene-no-note-and-place-line-design.md §4.1).
 fn secretary_answer(raw: &str) -> Option<String> {
@@ -677,14 +720,19 @@ fn status_of(answered: bool) -> &'static str {
 
 /// Fail-open row write, bounded by `AUDIT_WRITE_TIMEOUT` as every audit write
 /// is: a failed or stalled insert is warned and dropped. With `live_session`
-/// the row is written only while that session is live
-/// (`SceneEventRepo::record_if_live`); a refused write is dropped at debug.
-async fn write_row(pool: &sqlx::PgPool, live_session: Option<Uuid>, row: SceneEventInsert<'_>) {
+/// the row, and the place given beside it, is written only while that session
+/// is live (`SceneEventRepo::record_if_live`); a refused write is dropped at
+/// debug.
+async fn write_row(
+    pool: &sqlx::PgPool,
+    live_session: Option<(Uuid, Option<&str>)>,
+    row: SceneEventInsert<'_>,
+) {
     let role = row.role;
     let repo = SceneEventRepo { pool };
     let written = tokio::time::timeout(super::AUDIT_WRITE_TIMEOUT, async {
         match live_session {
-            Some(session) => repo.record_if_live(session, row).await,
+            Some((session, place)) => repo.record_if_live(session, row, place).await,
             None => repo.record(row).await.map(Some),
         }
     })
@@ -697,6 +745,87 @@ async fn write_row(pool: &sqlx::PgPool, live_session: Option<Uuid>, row: SceneEv
     }
 }
 
+/// Scene state rows for the tests of every module, each fact written and
+/// stamped at the instant given, as by a turn whose message was sent then.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use chrono::{DateTime, Utc};
+    use uuid::Uuid;
+
+    /// Her place in `instance`'s scene state, written at `at`.
+    pub(crate) async fn seed_place(
+        pool: &sqlx::PgPool,
+        instance: Uuid,
+        place: &str,
+        at: DateTime<Utc>,
+    ) {
+        sqlx::query(
+            "INSERT INTO engine.chat_scene_state (instance_id, place, place_at, place_turn_at) \
+             VALUES ($1, $2, $3, $3) \
+             ON CONFLICT (instance_id) DO UPDATE \
+             SET place = EXCLUDED.place, place_at = EXCLUDED.place_at, \
+                 place_turn_at = EXCLUDED.place_turn_at",
+        )
+        .bind(instance)
+        .bind(place)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// What a picture of hers at `at` leaves in `instance`'s scene state, by
+    /// the outfit table of spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §6.2: a picture with `wear`, or with clothing not dressed by
+    /// the engine, writes its outfit; any other leaves the outfit as it is.
+    /// Seed a list of pictures oldest first.
+    pub(crate) async fn seed_picture(
+        pool: &sqlx::PgPool,
+        instance: Uuid,
+        clothing: &str,
+        source: Option<&str>,
+        wear: Option<&str>,
+        at: DateTime<Utc>,
+    ) {
+        if wear.is_none() && (clothing.is_empty() || source == Some("engine")) {
+            return;
+        }
+        sqlx::query(
+            "INSERT INTO engine.chat_scene_state \
+               (instance_id, outfit, outfit_source, outfit_wear, outfit_at, outfit_turn_at) \
+             VALUES ($1, $2, $3, $4, $5, $5) \
+             ON CONFLICT (instance_id) DO UPDATE \
+             SET outfit = EXCLUDED.outfit, outfit_source = EXCLUDED.outfit_source, \
+                 outfit_wear = EXCLUDED.outfit_wear, outfit_at = EXCLUDED.outfit_at, \
+                 outfit_turn_at = EXCLUDED.outfit_turn_at",
+        )
+        .bind(instance)
+        .bind(clothing)
+        .bind(source)
+        .bind(wear)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// The outfit `instance`'s scene state holds: `(outfit, outfit_source,
+    /// outfit_wear)`, `None` when the row or its outfit is absent.
+    pub(crate) async fn outfit_row(
+        pool: &sqlx::PgPool,
+        instance: Uuid,
+    ) -> Option<(String, Option<String>, Option<String>)> {
+        sqlx::query_as(
+            "SELECT outfit, outfit_source, outfit_wear FROM engine.chat_scene_state \
+             WHERE instance_id = $1 AND outfit IS NOT NULL",
+        )
+        .bind(instance)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,9 +835,8 @@ mod tests {
     use eros_engine_llm::failure::{AttemptFailure, GatewayKind};
     use eros_engine_llm::model_config::ModelConfig;
     use eros_engine_llm::openrouter::OpenRouterClient;
-    use eros_engine_store::scene::{
-        LastNote, SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY,
-    };
+    use eros_engine_store::scene::{ROLE_DIRECTOR, ROLE_SECRETARY};
+    use eros_engine_store::scene_state::{SceneStateRepo, StoredPlace};
     use serde_json::json;
     use sqlx::PgPool;
     use std::sync::Arc;
@@ -810,8 +938,8 @@ mod tests {
     #[test]
     fn note_line_reads_its_age() {
         let at = |s| {
-            note_line(&LastNote {
-                scene: "在公司加班".into(),
+            note_line(&StoredPlace {
+                place: "在公司加班".into(),
                 seconds_ago: s,
             })
         };
@@ -1082,38 +1210,6 @@ mod tests {
             .collect()
     }
 
-    /// Append a row of `role` at `at`. `record` stamps `now()`, so the row is
-    /// moved to `at` afterwards.
-    async fn seed_row(
-        pool: &PgPool,
-        turn: &Turn,
-        role: &str,
-        scene: Option<&str>,
-        at: DateTime<Utc>,
-    ) {
-        let id = SceneEventRepo { pool }
-            .record(SceneEventInsert {
-                instance_id: turn.instance_id,
-                session_id: Some(turn.session_id),
-                message_id: None,
-                role,
-                status: if scene.is_some() { "ok" } else { "exhausted" },
-                scene,
-                payload: json!({}),
-                generation_id: None,
-                llm_attempts: None,
-                gateway_errors: None,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(at)
-            .execute(pool)
-            .await
-            .unwrap();
-    }
-
     /// What the director is asked on these turns.
     fn ask() -> DirectorAsk {
         DirectorAsk {
@@ -1123,22 +1219,23 @@ mod tests {
             action: Some("对方邀你一起爬山".into()),
             transcript: "对方：在吗".into(),
             latest: "我们去爬山吧".into(),
+            stored_place: None,
         }
     }
 
     async fn direct_with(state: &AppState, turn: &Turn, budget: Duration) -> Directed {
+        direct_asking(state, turn, ask(), budget).await
+    }
+
+    async fn direct_asking(
+        state: &AppState,
+        turn: &Turn,
+        ask: DirectorAsk,
+        budget: Duration,
+    ) -> Directed {
         let c = state.model_config.resolve_scene_director().unwrap();
         let persona = persona_of(turn, json!({}));
-        direct(
-            state,
-            &c,
-            &persona,
-            turn.session_id,
-            turn.message_id,
-            ask(),
-            budget,
-        )
-        .await
+        direct(state, &c, &persona, turn.session_id, ask, budget).await
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1217,21 +1314,20 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn direct_reads_the_newest_note_with_its_age(pool: PgPool) {
+    async fn direct_shows_the_place_before_the_turn_with_its_age(pool: PgPool) {
         let turn = seed_turn(&pool).await;
-        seed_row(
-            &pool,
-            &turn,
-            ROLE_SECRETARY,
-            Some("在公司加班"),
-            minutes_before(12),
-        )
-        .await;
         let mock = MockServer::start().await;
         mount(&mock, "d", answers("gen_d", r#"{"now":"在公司加班"}"#)).await;
         let state = state_for(&pool, &mock, DIRECTOR_ON);
+        let ask = DirectorAsk {
+            stored_place: Some(StoredPlace {
+                place: "在公司加班".into(),
+                seconds_ago: 12 * 60,
+            }),
+            ..ask()
+        };
 
-        let d = direct_with(&state, &turn, Duration::from_secs(15)).await;
+        let d = direct_asking(&state, &turn, ask, Duration::from_secs(15)).await;
 
         assert_eq!(d.request.last_scene, "在公司加班（12 分钟前）");
         let sent = payloads_to(&mock, "d").await;
@@ -1380,40 +1476,11 @@ mod tests {
         assert_eq!(rows[0].3["after"], "A");
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn carried_note_holds_for_the_window(pool: PgPool) {
-        let mock = MockServer::start().await;
-        let on = state_for(&pool, &mock, DIRECTOR_ON);
-        let off = state_for(&pool, &mock, "");
-        for (mins, state, carried) in [
-            (10, &on, true),
-            (45, &on, true),
-            (46, &on, false),
-            (10, &off, false),
-        ] {
-            let turn = seed_turn(&pool).await;
-            seed_row(
-                &pool,
-                &turn,
-                ROLE_SECRETARY,
-                Some("在公司加班"),
-                minutes_before(mins),
-            )
-            .await;
-            let got = carried_note(state, turn.instance_id, Some(turn.message_id), noon()).await;
-            assert_eq!(
-                got.as_deref(),
-                carried.then_some("在公司加班"),
-                "{mins} minutes old"
-            );
-        }
-    }
-
     // ── The secretary ────────────────────────────────────────────────────
 
     /// `note` for the turn: her reply `我刚到山顶，风好大`, the turn's scene
-    /// `和对方在爬山`.
-    async fn note_with(state: &AppState, turn: &Turn) {
+    /// `和对方在爬山`, the place before the turn `stored_place`.
+    async fn note_with(state: &AppState, turn: &Turn, stored_place: Option<&StoredPlace>) {
         let c = state.model_config.resolve_scene_secretary().unwrap();
         let persona = persona_of(turn, json!({"gender": "女"}));
         note(
@@ -1422,6 +1489,7 @@ mod tests {
             &persona,
             turn.session_id,
             turn.message_id,
+            stored_place,
             Some("和对方在爬山"),
             "我们去爬山吧",
             "我刚到山顶，风好大",
@@ -1430,17 +1498,27 @@ mod tests {
         .await;
     }
 
+    /// The place the scene state holds, as a turn after `noon()` reads it.
+    async fn stored_place(pool: &PgPool, turn: &Turn) -> Option<StoredPlace> {
+        SceneStateRepo { pool }
+            .before(turn.instance_id, None, noon() + chrono::Duration::hours(1))
+            .await
+            .unwrap()
+            .place
+    }
+
+    /// How many scene state rows the turn's instance has.
+    async fn state_rows(pool: &PgPool, turn: &Turn) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.chat_scene_state WHERE instance_id = $1")
+            .bind(turn.instance_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn note_writes_her_place_as_a_row(pool: PgPool) {
         let turn = seed_turn(&pool).await;
-        seed_row(
-            &pool,
-            &turn,
-            ROLE_SECRETARY,
-            Some("在公司"),
-            minutes_before(30),
-        )
-        .await;
         sqlx::query(
             "INSERT INTO engine.persona_events \
                (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
@@ -1457,8 +1535,12 @@ mod tests {
         let mock = MockServer::start().await;
         mount(&mock, "s", answers("gen_s", " 在山顶看风景 ")).await;
         let state = state_for(&pool, &mock, SECRETARY_ON);
+        let before = StoredPlace {
+            place: "在公司".into(),
+            seconds_ago: 30 * 60,
+        };
 
-        note_with(&state, &turn).await;
+        note_with(&state, &turn, Some(&before)).await;
 
         let sent = payloads_to(&mock, "s").await;
         assert_eq!(sent.len(), 1);
@@ -1489,6 +1571,41 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(generation.as_deref(), Some("gen_s"));
+        // Her place is written to the scene state with the row.
+        assert_eq!(
+            stored_place(&pool, &turn).await.map(|p| p.place).as_deref(),
+            Some("在山顶看风景")
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2: the turn's
+    /// scene is kept, and the secretary's place, written under the same
+    /// stamp, replaces it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretarys_place_replaces_the_turns_own(pool: PgPool) {
+        let turn = seed_turn(&pool).await;
+        let mock = MockServer::start().await;
+        mount(&mock, "s", answers("gen_s", "在山顶看风景")).await;
+        let state = state_for(&pool, &mock, SECRETARY_ON);
+
+        keep_place(
+            &state,
+            turn.session_id,
+            turn.instance_id,
+            turn.message_id,
+            "和对方在爬山",
+        )
+        .await;
+        assert_eq!(
+            stored_place(&pool, &turn).await.map(|p| p.place).as_deref(),
+            Some("和对方在爬山")
+        );
+
+        note_with(&state, &turn, None).await;
+        assert_eq!(
+            stored_place(&pool, &turn).await.map(|p| p.place).as_deref(),
+            Some("在山顶看风景")
+        );
     }
 
     /// The erasure can land after the post-process's entry check and before
@@ -1508,7 +1625,7 @@ mod tests {
         .await
         .unwrap();
 
-        note_with(&state, &turn).await;
+        note_with(&state, &turn, None).await;
 
         assert_eq!(
             payloads_to(&mock, "s").await.len(),
@@ -1523,26 +1640,20 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(rows, 0, "no row follows the erasure");
+        assert_eq!(state_rows(&pool, &turn).await, 0, "nor a place");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn note_without_an_answer_leaves_the_earlier_note_newest(pool: PgPool) {
+    async fn note_without_an_answer_leaves_the_earlier_place(pool: PgPool) {
         let turn = seed_turn(&pool).await;
-        seed_row(
-            &pool,
-            &turn,
-            ROLE_SECRETARY,
-            Some("在公司"),
-            minutes_before(30),
-        )
-        .await;
+        test_support::seed_place(&pool, turn.instance_id, "在公司", minutes_before(30)).await;
         let mock = MockServer::start().await;
         mount(&mock, "s", ResponseTemplate::new(500)).await;
         // An answer that is blank once sanitized is no answer either.
         mount(&mock, "s2", answers("gen_s2", "[只有方括号]")).await;
         let state = state_for(&pool, &mock, SECRETARY_ON);
 
-        note_with(&state, &turn).await;
+        note_with(&state, &turn, None).await;
 
         let rows = wait_for_rows(&pool, turn.instance_id, ROLE_SECRETARY, 1).await;
         let (status, scene, _, _, attempts, gateways) = &rows[0];
@@ -1550,15 +1661,16 @@ mod tests {
         assert_eq!(*scene, None);
         assert!(attempts.is_some(), "the 500 is kept");
         assert!(gateways.is_none());
-        // `exhausted` is not a note: the earlier one is still the newest.
-        let last = SceneEventRepo { pool: &pool }
-            .last_note(turn.instance_id, Some(turn.message_id), noon())
+        // No answer writes no place: the earlier one stands.
+        let last = SceneStateRepo { pool: &pool }
+            .before(turn.instance_id, Some(turn.message_id), noon())
             .await
-            .unwrap();
+            .unwrap()
+            .place;
         assert_eq!(
             last,
-            Some(LastNote {
-                scene: "在公司".into(),
+            Some(StoredPlace {
+                place: "在公司".into(),
                 seconds_ago: 1800
             })
         );
@@ -1574,7 +1686,7 @@ mod tests {
         mount(&mock, "s2", answers("gen_s2", "在家")).await;
         let state = state_for(&pool, &mock, SECRETARY_ON);
 
-        note_with(&state, &turn).await;
+        note_with(&state, &turn, None).await;
 
         let rows = wait_for_rows(&pool, turn.instance_id, ROLE_SECRETARY, 1).await;
         let (status, scene, _, _, attempts, gateways) = &rows[0];
@@ -1586,23 +1698,12 @@ mod tests {
             payloads_to(&mock, "s2").await.is_empty(),
             "the fallback was asked"
         );
-        // Read after the row was written: with no earlier note there is none.
-        let repo = SceneEventRepo { pool: &pool };
-        let later = Utc::now() + chrono::Duration::minutes(1);
-        assert_eq!(
-            repo.last_note(turn.instance_id, None, later).await.unwrap(),
-            None
-        );
-        // An earlier note stays the one that is read, past the newer row.
-        seed_row(
-            &pool,
-            &turn,
-            ROLE_SECRETARY,
-            Some("在公司"),
-            minutes_before(30),
-        )
-        .await;
-        let last = repo.last_note(turn.instance_id, None, later).await.unwrap();
-        assert_eq!(last.map(|n| n.scene), Some("在公司".into()));
+        // With no earlier place there is none.
+        assert_eq!(stored_place(&pool, &turn).await, None);
+        // An earlier place stays the one that is read, past the newer row.
+        test_support::seed_place(&pool, turn.instance_id, "在公司", minutes_before(30)).await;
+        note_with(&state, &turn, None).await;
+        let last = stored_place(&pool, &turn).await;
+        assert_eq!(last.map(|p| p.place), Some("在公司".into()));
     }
 }

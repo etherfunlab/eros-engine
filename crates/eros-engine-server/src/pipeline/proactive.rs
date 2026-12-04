@@ -623,6 +623,10 @@ struct Prepared {
     /// picture's swimsuit follows (spec 2026-11-27-swim-outfit-ladder-and-
     /// fish-together-design.md §4).
     chemistry: f64,
+    /// What the scene state holds at the request's moment, as the prompt read
+    /// it: what her picture reads too (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §6.3).
+    before: eros_engine_store::scene_state::SceneBefore,
     /// The place carried from before, as the prompt read it (`刚才所在`): what
     /// her picture's `[刚才所在]` says (spec 2026-12-04-turn-facts-and-scene-
     /// state-design.md §4.6).
@@ -720,15 +724,12 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         .returned_from(g.session_id, g.now.now)
         .await?;
     // The facts the reply renders (spec 2026-12-04-turn-facts-and-scene-state-
-    // design.md §4.6): the stored events, not the event the message starts,
-    // which only her picture counts. The picture's own facts are built in
-    // `store`.
-    let facts = crate::pipeline::turn::TurnFacts {
-        // Her own messages neither ask the director nor the secretary: they
-        // carry the secretary's last note (spec
-        // 2026-12-03-scene-director-and-secretary-design.md §8).
-        last_scene: crate::pipeline::scene::carried_note(state, g.instance_id, None, g.now.now)
-            .await,
+    // design.md §4.6): what the scene state held at the request's moment, the
+    // stored events, not the event the message starts, which only her picture
+    // counts. The picture's own facts are built in `store`.
+    let before = crate::pipeline::scene::before(state, g.instance_id, None, g.now.now).await;
+    let mut facts = crate::pipeline::turn::TurnFacts {
+        before: before.clone(),
         under_way: crate::prompt::events_reply_text(&current),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
@@ -739,6 +740,13 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         date: None,
         ..Default::default()
     };
+    // Her own messages neither ask the director nor the secretary: while the
+    // director is on they carry the stored place inside the window (spec
+    // 2026-12-03-scene-director-and-secretary-design.md §8; spec
+    // 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
+    if state.model_config.scene_director_enabled() {
+        facts.last_scene = facts.carried_place().map(str::to_string);
+    }
     // A listed event kind speaks in the `emotional` tone while the
     // deployment has the tone on (spec
     // 2026-11-12-emotional-event-messages-design.md §3): the system prompt
@@ -769,7 +777,6 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             &plan,
             g.user_id,
             g.instance_id,
-            None,
             &g.now,
             &facts,
             if erotic {
@@ -815,6 +822,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             erotic_p.map(|_| eros_engine_core::tone::Tone::Default)
         },
         chemistry,
+        before,
         last_scene: facts.last_scene,
     })
 }
@@ -896,6 +904,7 @@ async fn store(
             // design.md §4.6).
             &crate::pipeline::turn::TurnFacts {
                 now: g.now.clone(),
+                before: prep.before.clone(),
                 last_scene: prep.last_scene.clone(),
                 doing: shown.state,
                 engine_clothing: shown.clothing_override,
@@ -2583,11 +2592,80 @@ mod stream_tests {
         }
     }
 
-    /// An event message for a fresh instance whose secretary last noted
-    /// `在公司加班` `mins` minutes before the message, under `scene_tasks`
-    /// beside `chat_companion`: the `primary` system prompt, and how many
-    /// requests reached the `director` and the `secretary`.
-    async fn event_message_with_note(
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2, §6.4: the
+    /// picture of an event message writes her outfit, and a reply after it
+    /// carries the outfit the steward dressed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_picture_writes_the_outfit_and_a_reply_carries_it(pool: PgPool) {
+        let answer = |content: &str| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-x", "model": "served",
+                "choices": [{"message": {"content": content}}],
+            }))
+        };
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["刚拍的，好看吗"]))).await;
+        mount(
+            &mock,
+            "composer",
+            answer(r#"{"prompt":"she smiles at the camera","caption":"自拍"}"#),
+        )
+        .await;
+        mount(&mock, "steward", answer("米色开衫")).await;
+        let mut state = state_for(pool.clone(), &mock.uri());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"primary\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+                 filter_prompt = \"COMPOSE\"\n\
+                 [tasks.pde_wardrobe]\nmodel = \"steward\"\nfilter_prompt = \"DRESS\"\n",
+            )
+            .unwrap(),
+        );
+        let g = Greeting {
+            occasion: Occasion::Event {
+                event_key: "k1".into(),
+                kind: EventKind::TakingSelfie,
+                lasts: chrono::Duration::minutes(30),
+                background: None,
+                on_period: false,
+                image: Some(ImageReplyParams::default()),
+                outfit: None,
+            },
+            ..greeting(&state).await
+        };
+        let instance = g.instance_id;
+
+        let frames = run(&state, g, None).await;
+        assert!(types(&frames).contains(&"image_request"), "{frames:?}");
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance)
+                .await
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("steward")
+        );
+        // A 1:1 turn a minute later reads it as the outfit its reply carries.
+        let before = crate::pipeline::scene::before(
+            &state,
+            instance,
+            None,
+            Utc::now() + chrono::Duration::minutes(1),
+        )
+        .await;
+        let facts = crate::pipeline::turn::TurnFacts {
+            before,
+            ..Default::default()
+        };
+        assert_eq!(facts.carried_outfit(true), Some("米色开衫"));
+    }
+
+    /// An event message for a fresh instance whose scene state holds the
+    /// place `在公司加班`, stored `mins` minutes before the message, under
+    /// `scene_tasks` beside `chat_companion`: the `primary` system prompt, and
+    /// how many requests reached the `director` and the `secretary`.
+    async fn event_message_with_place(
         pool: &PgPool,
         scene_tasks: &str,
         mins: i64,
@@ -2624,27 +2702,13 @@ mod stream_tests {
             },
             ..greeting(&state).await
         };
-        let id = eros_engine_store::scene::SceneEventRepo { pool }
-            .record(eros_engine_store::scene::SceneEventInsert {
-                instance_id: g.instance_id,
-                session_id: Some(g.session_id),
-                message_id: None,
-                role: eros_engine_store::scene::ROLE_SECRETARY,
-                status: "ok",
-                scene: Some("在公司加班"),
-                payload: json!({}),
-                generation_id: None,
-                llm_attempts: None,
-                gateway_errors: None,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(g.now.now - chrono::Duration::minutes(mins))
-            .execute(pool)
-            .await
-            .unwrap();
+        crate::pipeline::scene::test_support::seed_place(
+            pool,
+            g.instance_id,
+            "在公司加班",
+            g.now.now - chrono::Duration::minutes(mins),
+        )
+        .await;
 
         let frames = run(&state, g, None).await;
         assert!(types(&frames).contains(&"done"), "{frames:?}");
@@ -2673,12 +2737,13 @@ mod stream_tests {
         (system, scene_calls)
     }
 
-    /// Spec 2026-12-03-scene-director-and-secretary-design.md §8: a message
-    /// she sends on her own carries the secretary's note as `刚才所在` while
-    /// the director is on and the note is within the window, and asks neither
+    /// Spec 2026-12-03-scene-director-and-secretary-design.md §8, spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.4: a message she
+    /// sends on her own carries the stored place as `刚才所在` while the
+    /// director is on and the place is within the window, and asks neither
     /// the director nor the secretary.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_event_message_carries_the_note(pool: PgPool) {
+    async fn an_event_message_carries_the_stored_place(pool: PgPool) {
         const SECRETARY: &str = "[tasks.scene_extraction]\nmodel = \"secretary\"\n\
                                  filter_prompt = \"NOTE\"\n";
         let on = format!(
@@ -2689,7 +2754,7 @@ mod stream_tests {
             (on.as_str(), 46, false),
             (SECRETARY, 10, false),
         ] {
-            let (system, scene_calls) = event_message_with_note(&pool, tasks, mins).await;
+            let (system, scene_calls) = event_message_with_place(&pool, tasks, mins).await;
             let why = format!(
                 "{mins} minutes old, director {}: {system}",
                 tasks.contains("pde_scene")
@@ -2744,27 +2809,13 @@ mod stream_tests {
             },
             ..greeting(&state).await
         };
-        let id = eros_engine_store::scene::SceneEventRepo { pool: &pool }
-            .record(eros_engine_store::scene::SceneEventInsert {
-                instance_id: g.instance_id,
-                session_id: Some(g.session_id),
-                message_id: None,
-                role: eros_engine_store::scene::ROLE_SECRETARY,
-                status: "ok",
-                scene: Some("在地铁上"),
-                payload: json!({}),
-                generation_id: None,
-                llm_attempts: None,
-                gateway_errors: None,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE engine.chat_scene_events SET created_at = $2 WHERE id = $1")
-            .bind(id)
-            .bind(g.now.now - chrono::Duration::minutes(10))
-            .execute(&pool)
-            .await
-            .unwrap();
+        crate::pipeline::scene::test_support::seed_place(
+            &pool,
+            g.instance_id,
+            "在地铁上",
+            g.now.now - chrono::Duration::minutes(10),
+        )
+        .await;
 
         let frames = run(&state, g, None).await;
         assert!(types(&frames).contains(&"image_request"), "{frames:?}");

@@ -9,10 +9,24 @@
 use uuid::Uuid;
 
 use eros_engine_core::types::{ActionPlan, ActionResponse, UserAction};
+use eros_engine_store::image_events::LastWorn;
+use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
 use super::handlers::build_image_preamble;
 use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
 use crate::prompt::{composer_user_text, EventLines, NowContext};
+
+/// How long after a write a stored place or outfit counts for the prompts
+/// that read it: the steward's `[上次穿着]`, the outfit a reply carries, and
+/// the `刚才所在` of a reply and a picture (spec 2026-12-04-turn-facts-and-
+/// scene-state-design.md §6.3).
+pub(crate) const WINDOW_MINUTES: i32 = 45;
+
+/// Whether a value written `seconds_ago` seconds before the turn's moment is
+/// inside the window, its lower edge included.
+pub(crate) fn within_window(seconds_ago: i64) -> bool {
+    seconds_ago <= i64::from(WINDOW_MINUTES) * 60
+}
 
 /// The preamble of a picture the user sent that the vision run could not read.
 const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]";
@@ -62,15 +76,24 @@ pub(crate) fn with_image(image: Option<&UserImage>, text: &str) -> String {
     }
 }
 
-/// Everything settled about a 1:1 turn once the judge has ruled and the scene
-/// director has answered (spec 2026-12-04-turn-facts-and-scene-state-
-/// design.md §4.1). It owns its strings, so a spawned task takes a copy.
+/// Everything settled about a turn that builds a reply or a picture once the
+/// judge has ruled and the scene director has answered (spec 2026-12-04-turn-
+/// facts-and-scene-state-design.md §4.1). It owns its strings, so a spawned
+/// task takes a copy.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TurnFacts {
     /// The turn's `[now]` context.
     pub now: NowContext,
     /// The user message the turn answers; `None` for a turn that answers none.
     pub driving_message: Option<Uuid>,
+    /// The instance's own 1:1 session when the picture is recorded under
+    /// another (a group's): the session the scene state's writes check (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
+    pub home_session: Option<Uuid>,
+    /// The place and the outfit the scene state held before the turn, read
+    /// once at its start (spec 2026-12-04-turn-facts-and-scene-state-
+    /// design.md §6.3).
+    pub before: SceneBefore,
     /// `此刻所在`: where the scene director placed the turn.
     pub scene: Option<String>,
     /// `刚才所在`: the place carried from before, when the director gave none.
@@ -168,6 +191,53 @@ impl TurnFacts {
         }
     }
 
+    /// `[上次所在]`: the stored place with its age, without a limit (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.3).
+    pub(crate) fn stored_place(&self) -> Option<&StoredPlace> {
+        self.before.place.as_ref()
+    }
+
+    /// The stored place inside the window, which the caller carries as the
+    /// reply's `刚才所在` and the picture's `[刚才所在]` when the turn has no
+    /// scene (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
+    pub(crate) fn carried_place(&self) -> Option<&str> {
+        self.before
+            .place
+            .as_ref()
+            .filter(|p| within_window(p.seconds_ago))
+            .map(|p| p.place.as_str())
+    }
+
+    /// The stored outfit inside the window, whoever dressed her: the steward's
+    /// `[上次穿着]`, with its age in whole minutes (spec 2026-12-04-turn-
+    /// facts-and-scene-state-design.md §6.4).
+    pub(crate) fn last_worn(&self) -> Option<LastWorn> {
+        self.before
+            .outfit
+            .as_ref()
+            .filter(|o| within_window(o.seconds_ago))
+            .map(|o| LastWorn {
+                clothing: o.clothing.clone(),
+                source: o.source.clone(),
+                wear: o.wear.clone(),
+                minutes: (o.seconds_ago / 60) as i32,
+            })
+    }
+
+    /// The outfit a reply carries: the stored one inside the window, with
+    /// `wear` or, while the steward is on, dressed by it, and not empty (a
+    /// `wear` row whose slot was left to the composer carries nothing; spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
+    pub(crate) fn carried_outfit(&self, steward_on: bool) -> Option<&str> {
+        self.before
+            .outfit
+            .as_ref()
+            .filter(|o| within_window(o.seconds_ago))
+            .filter(|o| o.wear.is_some() || (steward_on && o.source.as_deref() == Some(BY_STEWARD)))
+            .map(|o| o.clothing.as_str())
+            .filter(|c| !c.is_empty())
+    }
+
     /// The user's line of the turn, as the composer and the steward read it:
     /// the action marker, the text and the outcome sentence, with the sent
     /// picture's preamble in front (spec 2026-12-04-turn-facts-and-scene-
@@ -186,6 +256,7 @@ mod tests {
     use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
     use crate::prompt::EventLines;
     use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
+    use eros_engine_store::scene_state::StoredOutfit;
 
     fn plan(clothing: Option<&str>) -> ActionPlan {
         ActionPlan {
@@ -341,6 +412,89 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(f.user_line(), "好看吗");
+    }
+
+    /// Facts whose stored outfit is `clothing`, dressed by `source` with `wear`,
+    /// written `seconds` before the turn's moment.
+    fn stored(clothing: &str, source: Option<&str>, wear: Option<&str>, seconds: i64) -> TurnFacts {
+        TurnFacts {
+            before: SceneBefore {
+                place: None,
+                outfit: Some(StoredOutfit {
+                    clothing: clothing.into(),
+                    source: source.map(String::from),
+                    wear: wear.map(String::from),
+                    seconds_ago: seconds,
+                }),
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_window_includes_its_edge() {
+        assert!(within_window(45 * 60));
+        assert!(!within_window(45 * 60 + 1));
+    }
+
+    #[test]
+    fn the_carried_outfit_needs_wear_or_the_steward() {
+        assert_eq!(
+            stored("毛衣", Some("steward"), None, 600).carried_outfit(true),
+            Some("毛衣")
+        );
+        assert_eq!(
+            stored("毛衣", Some("steward"), None, 600).carried_outfit(false),
+            None
+        );
+        assert_eq!(
+            stored("女仆装", Some("engine"), Some("maid"), 600).carried_outfit(false),
+            Some("女仆装")
+        );
+        assert_eq!(
+            stored("刚把衣服脱了", Some("plan"), None, 600).carried_outfit(true),
+            None
+        );
+        assert_eq!(
+            stored("", None, Some("favorite"), 600).carried_outfit(true),
+            None
+        );
+        assert_eq!(
+            stored("毛衣", Some("steward"), None, 45 * 60 + 1).carried_outfit(true),
+            None
+        );
+        assert_eq!(TurnFacts::default().carried_outfit(true), None);
+    }
+
+    #[test]
+    fn the_steward_reads_the_last_outfit_whoever_dressed_her() {
+        let w = stored("刚把衣服脱了", Some("plan"), None, 125)
+            .last_worn()
+            .unwrap();
+        assert_eq!((w.clothing.as_str(), w.minutes), ("刚把衣服脱了", 2));
+        assert!(stored("毛衣", Some("steward"), None, 45 * 60 + 1)
+            .last_worn()
+            .is_none());
+        assert_eq!(TurnFacts::default().last_worn(), None);
+    }
+
+    #[test]
+    fn the_place_is_carried_inside_the_window_and_shown_without_a_limit() {
+        let at = |seconds_ago| TurnFacts {
+            before: SceneBefore {
+                place: Some(StoredPlace {
+                    place: "在地铁上".into(),
+                    seconds_ago,
+                }),
+                outfit: None,
+            },
+            ..Default::default()
+        };
+        assert_eq!(at(45 * 60).carried_place(), Some("在地铁上"));
+        let f = at(3 * 86_400);
+        assert_eq!(f.carried_place(), None);
+        assert_eq!(f.stored_place().map(|p| p.place.as_str()), Some("在地铁上"));
+        assert_eq!(TurnFacts::default().stored_place(), None);
     }
 
     #[test]

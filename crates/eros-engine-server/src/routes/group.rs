@@ -2839,13 +2839,11 @@ mod tests {
         );
     }
 
-    /// Spec 2026-11-28-wardrobe-steward-design.md §5.1: a cue without
-    /// clothing leaves the speaker's picture to the steward, asked once for
-    /// the speaker; the second person is not dressed.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn steward_dresses_a_group_picture(pool: PgPool) {
+    /// A group whose director has `m1` draw a picture with `m2`, the steward
+    /// on and answering `米色开衫` after `delay`.
+    async fn steward_picture_fixture(pool: PgPool, delay: std::time::Duration) -> Fixture {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null,"with":"m2"}],"reason":null}"#;
-        let mut f = fixture_with(
+        let f = fixture_with(
             pool,
             Some(director_sse(verdict)),
             200,
@@ -2862,13 +2860,26 @@ mod tests {
             .and(wiremock::matchers::body_partial_json(
                 json!({"model": "steward-model"}),
             ))
-            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
-                "id": "gen-steward",
-                "model": "steward-model",
-                "choices": [{"message": {"content": "米色开衫"}}],
-            })))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(json!({
+                        "id": "gen-steward",
+                        "model": "steward-model",
+                        "choices": [{"message": {"content": "米色开衫"}}],
+                    }))
+                    .set_delay(delay),
+            )
             .mount(&f._server)
             .await;
+        f
+    }
+
+    /// Spec 2026-11-28-wardrobe-steward-design.md §5.1: a cue without
+    /// clothing leaves the speaker's picture to the steward, asked once for
+    /// the speaker; the second person is not dressed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn steward_dresses_a_group_picture(pool: PgPool) {
+        let mut f = steward_picture_fixture(pool, std::time::Duration::ZERO).await;
         let (s, body) = send(
             &mut f,
             json!({"content":"拍张合照","client_msg_id":"01JGROUPSTEWARDIMAGESSSSSG","image":{}}),
@@ -2908,6 +2919,101 @@ mod tests {
         .unwrap();
         assert_eq!(instance, instance_of(&f.pool, f.a).await);
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2: a speaker's
+    /// picture writes her outfit to her own scene state.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_picture_writes_the_speakers_outfit(pool: PgPool) {
+        let mut f = steward_picture_fixture(pool, std::time::Duration::ZERO).await;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"拍张合照","client_msg_id":"01JGROUPOUTFITSTOREDSSSSSG","image":{}}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let speaker_instance = instance_of(&f.pool, f.a).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&f.pool, speaker_instance)
+                .await
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("steward")
+        );
+    }
+
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2, §6.5: the
+    /// write checks the speaker's own 1:1 session, not the group's. Her
+    /// relationship archived once the turn has read the group's members
+    /// leaves the group live and her scene state unwritten; the picture and
+    /// its audit row go on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_picture_after_an_archive_writes_nothing(pool: PgPool) {
+        let mut f = steward_picture_fixture(pool, std::time::Duration::from_secs(2)).await;
+        let (pool, user, group) = (f.pool.clone(), f.user, f.group);
+        let speaker_instance = instance_of(&pool, f.a).await;
+        let ((s, body), ()) = tokio::join!(
+            send(
+                &mut f,
+                json!({"content":"拍张合照","client_msg_id":"01JGROUPOUTFITARCHIVEDSSSG","image":{}}),
+            ),
+            async {
+                // The route reads the group's members before it stores the
+                // user message; the turn runs on that read.
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    let stored: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM engine.chat_messages \
+                         WHERE session_id = $1 AND role = 'user'",
+                    )
+                    .bind(group)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                    if stored > 0 {
+                        break;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "the user message was never stored"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                eros_engine_store::session_archive::SessionArchiveRepo { pool: &pool }
+                    .archive_relationship(user, speaker_instance)
+                    .await
+                    .unwrap();
+                // The entrance writes the audit row and the outfit together:
+                // a row already here means the picture outran the archive,
+                // whose own delete leaves the state empty whatever guards the
+                // write.
+                let pictures: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM engine.chat_images_events WHERE session_id = $1",
+                )
+                .bind(group)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!(
+                    pictures, 0,
+                    "the picture reached the entrance before the archive"
+                );
+            },
+        );
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let inputs: Value = sqlx::query_scalar(
+            "SELECT inputs FROM engine.chat_images_events WHERE session_id = $1",
+        )
+        .bind(group)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, speaker_instance).await,
+            None
+        );
     }
 
     /// Spec 2026-11-28-wardrobe-steward-design.md §8: with the steward on, a

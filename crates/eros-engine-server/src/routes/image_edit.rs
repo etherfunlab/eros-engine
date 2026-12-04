@@ -2442,16 +2442,14 @@ pattern = '\s*\[note:[^\]]*\]'
         let session_id = seed_session(&pool, user_id, instance_id).await;
         let (_, mid) = seed_image_turn(&pool, session_id).await;
         // The endpoint stamps the instruction with the present, so the earlier
-        // picture is placed against the database clock.
+        // picture's outfit is placed against the database clock.
         sqlx::query(
-            "INSERT INTO engine.chat_images_events \
-               (source, user_id, instance_id, session_id, status, inputs, attempts, created_at) \
-             VALUES ('chat_reply_image', $1, $2, $3, 'ok', $4, 1, now() - interval '10 minutes')",
+            "INSERT INTO engine.chat_scene_state \
+               (instance_id, outfit, outfit_source, outfit_at, outfit_turn_at) \
+             VALUES ($1, '毛衣', 'steward', now() - interval '10 minutes', \
+                     now() - interval '10 minutes')",
         )
-        .bind(user_id)
         .bind(instance_id)
-        .bind(session_id)
-        .bind(json!({ "clothing": "毛衣", "clothing_source": "steward" }))
         .execute(&pool)
         .await
         .unwrap();
@@ -2484,15 +2482,18 @@ pattern = '\s*\[note:[^\]]*\]'
         assert_eq!(body["action_type"], json!("reply_text_image"));
         let instruction_id =
             Uuid::parse_str(body["instruction_message_id"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            crate::pipeline::wardrobe::carried_clothing(
+        let facts = crate::pipeline::turn::TurnFacts {
+            before: crate::pipeline::scene::before(
                 &state,
                 instance_id,
                 Some(instruction_id),
                 chrono::Utc::now(),
             )
-            .await
-            .as_deref(),
+            .await,
+            ..Default::default()
+        };
+        assert_eq!(
+            facts.carried_outfit(true),
             Some("毛衣"),
             "the picture is one a text turn at the instruction would carry"
         );

@@ -1566,9 +1566,10 @@ pub struct EventLines {
     /// `此刻所在`: where the scene director places her in this turn (spec
     /// 2026-12-03-scene-director-and-secretary-design.md §5).
     pub scene: Option<String>,
-    /// `刚才所在`: the scene secretary's note a reply without a director's
-    /// scene carries (spec 2026-12-03-scene-director-and-secretary-design.md
-    /// §8).
+    /// `刚才所在`: the place stored before the turn, inside the window, that a
+    /// reply without a director's scene carries (spec 2026-12-03-scene-
+    /// director-and-secretary-design.md §8; spec 2026-12-04-turn-facts-and-
+    /// scene-state-design.md §6.4).
     pub last_scene: Option<String>,
     /// `正在经历`: the background, her cycle and the foreground under way,
     /// rendered by `events_reply_text`.
@@ -2781,7 +2782,7 @@ fn render_prompt(
         .map(|l| format!("\n{l}"))
         .unwrap_or_default();
     let anniversaries: String = anniversaries.iter().map(|l| format!("\n{l}")).collect();
-    // Where she is (the director's place, or else the note carried from
+    // Where she is (the director's place, or else the place carried from
     // before), the events she is in, then what she has not yet said about an
     // offline stretch or a false alarm, then the date she is on. They are
     // drawn facts of this moment, so they sit under `[now]`, outside

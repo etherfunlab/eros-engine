@@ -451,6 +451,16 @@ pub(crate) fn run_group_turn(
         let mut prompt_injected: Option<Vec<String>> = None;
         for cue in &cues {
             let seat = &seats[cue.seat];
+            // What the speaker's scene state held before the turn, read once
+            // for her reply and her picture (spec 2026-12-04-turn-facts-and-
+            // scene-state-design.md §6.3).
+            let before = crate::pipeline::scene::before(
+                &state,
+                seat.instance_id,
+                Some(turn.user_message_id),
+                now_ctx.now,
+            )
+            .await;
             let input = DecisionInput {
                 event: turn.event(seat.member_session_id),
                 affinity: seat.affinity.clone(),
@@ -534,8 +544,13 @@ pub(crate) fn run_group_turn(
             };
             // The speaker's picture: what she is doing, the engine's clothing
             // and the `wear` of the outfit she keeps into the water (spec
-            // 2026-12-01-ask-wear-design.md §10).
+            // 2026-12-01-ask-wear-design.md §10); the write of her outfit
+            // checks her own 1:1 session, which an archive of her
+            // relationship ends while the group stays live (spec 2026-12-04-
+            // turn-facts-and-scene-state-design.md §6.2).
             let speaker_facts = crate::pipeline::turn::TurnFacts {
+                home_session: Some(seat.member_session_id),
+                before: before.clone(),
                 doing: picture.state,
                 engine_clothing: picture.clothing_override,
                 inherited: picture.wear,
@@ -687,11 +702,14 @@ pub(crate) fn run_group_turn(
                 turn.user_message_id,
                 &now_ctx,
                 false,
-                // The group reply is built from empty facts, not the
-                // picture's `speaker_facts`: its outfit line stays the plan's
-                // clothing or the carried outfit (spec 2026-12-04-turn-facts-
-                // and-scene-state-design.md §4.6).
-                &crate::pipeline::turn::TurnFacts::default(),
+                // The group reply reads only what the scene state held, not
+                // the picture's `speaker_facts`: its outfit line stays the
+                // plan's clothing or the carried outfit (spec 2026-12-04-turn-
+                // facts-and-scene-state-design.md §4.6, §6.4).
+                &crate::pipeline::turn::TurnFacts {
+                    before,
+                    ..Default::default()
+                },
                 Some(&view),
                 eros_engine_core::tone::Tone::Default,
                 true,
