@@ -10,6 +10,8 @@
 Migration `0092` creates `engine.chat_scene_events`. Nothing on the wire changes: no route, frame, field, action, event kind or card key. Until one of the two tasks is configured every prompt and picture is what it was; each picture's audit `inputs` gain one key, `place`, which is `""`, and the erase response's `blanked` map gains one key, `chat_scene_events`.
 **Design:** [`2026-12-03-scene-director-and-secretary-design.md`](../superpowers/specs/2026-12-03-scene-director-and-secretary-design.md)
 
+The other notes for this release are [asking her to change clothes](v2-9-3-ask-wear.md) and [conflict events by target](v2-9-3-conflict-events.md).
+
 The scene director is a task beside the judge whose one answer is where she is in this turn; it goes to the reply prompt, the image composer and the wardrobe steward, so her words and her picture agree on the place. The scene secretary is a task beside the affinity evaluation that writes down, after the turn, where she ended up; the director reads its newest note, and the messages she sends on her own carry it. The rules are in:
 - [the scene director](../model-config.md#taskspde_scene--the-scene-director-opt-in), [the scene secretary](../model-config.md#tasksscene_extraction--the-scene-secretary-opt-in) and [the composer](../model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns);
 - [the scene table](../llm-audit.md#scene-director-and-secretary) and [the picture's audit row](../llm-audit.md#enginechat_images_events);

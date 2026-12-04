@@ -11,6 +11,8 @@
 No migration, no config key, no route, no frame, no field. Four kinds are deleted: `quarrel`, `scolded_superior`, `hit_someone` and `got_hit`. Twelve are added, each naming who the other side is, so 78 kinds are drawable (70 before). A request that names a deleted kind in `kinds` answers `422`, so such a caller must change before the new image serves.
 **Design:** [`2026-12-04-conflict-events-by-target-design.md`](../superpowers/specs/2026-12-04-conflict-events-by-target-design.md)
 
+The other notes for this release are [the scene director and the scene secretary](v2-9-3-scene-director.md) and [asking her to change clothes](v2-9-3-ask-wear.md).
+
 The twelve new kinds are `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior` and `got_hit_by_client`; `scolded_by_superior` and `got_bumped` stay. The `got_hit_by_*` kinds are `mid`, the rest `short`. The rules are in:
 - [conflict, by target](../life-events-needs.md#conflict-by-target), [the persona settings](../life-events-needs.md#persona-settings) and [outdoors or in](../life-events-needs.md#outdoors-or-in);
 - [the kind table](../api-reference.md#post-v2compsessionsession_idevents) and [how she tells it](../life-events-needs.md#how-she-tells-it).
