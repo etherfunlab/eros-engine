@@ -87,7 +87,8 @@ pub(crate) struct TurnFacts {
     /// The user message the turn answers; `None` for a turn that answers none.
     pub driving_message: Option<Uuid>,
     /// The instance's own 1:1 session when the picture is recorded under
-    /// another (a group's).
+    /// another (a group's): the session the scene state's writes check (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
     pub home_session: Option<Uuid>,
     /// The place and the outfit the scene state held before the turn, read
     /// once at its start (spec 2026-12-04-turn-facts-and-scene-state-
@@ -196,9 +197,9 @@ impl TurnFacts {
         self.before.place.as_ref()
     }
 
-    /// The stored place inside the window: the reply's `刚才所在` and the
-    /// picture's `[刚才所在]`, when the turn has no scene (spec 2026-12-04-
-    /// turn-facts-and-scene-state-design.md §6.4).
+    /// The stored place inside the window, which the caller carries as the
+    /// reply's `刚才所在` and the picture's `[刚才所在]` when the turn has no
+    /// scene (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
     pub(crate) fn carried_place(&self) -> Option<&str> {
         self.before
             .place

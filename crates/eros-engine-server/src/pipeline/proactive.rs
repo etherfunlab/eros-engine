@@ -2592,6 +2592,75 @@ mod stream_tests {
         }
     }
 
+    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2, §6.4: the
+    /// picture of an event message writes her outfit, and a reply after it
+    /// carries the outfit the steward dressed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_picture_writes_the_outfit_and_a_reply_carries_it(pool: PgPool) {
+        let answer = |content: &str| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-x", "model": "served",
+                "choices": [{"message": {"content": content}}],
+            }))
+        };
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["刚拍的，好看吗"]))).await;
+        mount(
+            &mock,
+            "composer",
+            answer(r#"{"prompt":"she smiles at the camera","caption":"自拍"}"#),
+        )
+        .await;
+        mount(&mock, "steward", answer("米色开衫")).await;
+        let mut state = state_for(pool.clone(), &mock.uri());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"primary\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+                 filter_prompt = \"COMPOSE\"\n\
+                 [tasks.pde_wardrobe]\nmodel = \"steward\"\nfilter_prompt = \"DRESS\"\n",
+            )
+            .unwrap(),
+        );
+        let g = Greeting {
+            occasion: Occasion::Event {
+                event_key: "k1".into(),
+                kind: EventKind::TakingSelfie,
+                lasts: chrono::Duration::minutes(30),
+                background: None,
+                on_period: false,
+                image: Some(ImageReplyParams::default()),
+                outfit: None,
+            },
+            ..greeting(&state).await
+        };
+        let instance = g.instance_id;
+
+        let frames = run(&state, g, None).await;
+        assert!(types(&frames).contains(&"image_request"), "{frames:?}");
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance)
+                .await
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("steward")
+        );
+        // A 1:1 turn a minute later reads it as the outfit its reply carries.
+        let before = crate::pipeline::scene::before(
+            &state,
+            instance,
+            None,
+            Utc::now() + chrono::Duration::minutes(1),
+        )
+        .await;
+        let facts = crate::pipeline::turn::TurnFacts {
+            before,
+            ..Default::default()
+        };
+        assert_eq!(facts.carried_outfit(true), Some("米色开衫"));
+    }
+
     /// An event message for a fresh instance whose scene state holds the
     /// place `在公司加班`, stored `mins` minutes before the message, under
     /// `scene_tasks` beside `chat_companion`: the `primary` system prompt, and

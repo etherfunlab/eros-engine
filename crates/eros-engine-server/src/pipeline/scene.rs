@@ -6,8 +6,9 @@
 //! and records the answer by the judge's verdict; [`keep_place`] writes that
 //! scene to the scene state before the turn's `final` frame; [`note`] asks the
 //! secretary, after the turn, where she is now, and its place replaces the
-//! turn's own. [`before`] reads the scene state once at a turn's start (spec
-//! 2026-12-04-turn-facts-and-scene-state-design.md §6.2–§6.4).
+//! turn's own. [`before`] reads the scene state once at a turn's start, and
+//! [`keep_outfit`] writes her picture's outfit to it at the picture entrance
+//! (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2–§6.4).
 
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind};
 use eros_engine_llm::model_config::{ResolvedScene, SCENE_DIRECTOR_TASK, SCENE_SECRETARY_TASK};
 use eros_engine_store::character_insight::CharacterInsightsRow;
 use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY};
-use eros_engine_store::scene_state::{SceneBefore, SceneStateRepo, StoredPlace};
+use eros_engine_store::scene_state::{OutfitWrite, SceneBefore, SceneStateRepo, StoredPlace};
 
 use super::stream::{picture_state_of, sanitize_inner_state, split_failures};
 use crate::prompt::{
@@ -654,6 +655,34 @@ pub(crate) async fn keep_place(
     }
 }
 
+/// Write the outfit of her picture to the scene state, at the picture
+/// entrance, stamped by `driving_message` (the clock for a picture that
+/// answers no user message) and only while `session_id`, the instance's own
+/// 1:1 session, is live (spec 2026-12-04-turn-facts-and-scene-state-design.md
+/// §6.2). Fail-open, bounded by `AUDIT_WRITE_TIMEOUT`, as [`keep_place`].
+pub(crate) async fn keep_outfit(
+    state: &AppState,
+    session_id: Uuid,
+    instance_id: Uuid,
+    outfit: &OutfitWrite<'_>,
+    driving_message: Option<Uuid>,
+) {
+    let repo = SceneStateRepo { pool: &state.pool };
+    let written = tokio::time::timeout(
+        super::AUDIT_WRITE_TIMEOUT,
+        repo.set_outfit_if_live(session_id, instance_id, outfit, driving_message),
+    )
+    .await;
+    match written {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => tracing::debug!(instance = %instance_id, "scene: outfit not written"),
+        Ok(Err(e)) => {
+            tracing::warn!(instance = %instance_id, error = %e, "scene: outfit write failed")
+        }
+        Err(_) => tracing::warn!(instance = %instance_id, "scene: outfit write timed out"),
+    }
+}
+
 /// The `character_insights` row without the two place fields, `location` and
 /// `current_situation`: the row a reply prompt renders `[character_state]`
 /// from while the director is on, so no prompt holds a place the director does
@@ -778,6 +807,22 @@ pub(crate) mod test_support {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// The outfit `instance`'s scene state holds: `(outfit, outfit_source,
+    /// outfit_wear)`, `None` when the row or its outfit is absent.
+    pub(crate) async fn outfit_row(
+        pool: &sqlx::PgPool,
+        instance: Uuid,
+    ) -> Option<(String, Option<String>, Option<String>)> {
+        sqlx::query_as(
+            "SELECT outfit, outfit_source, outfit_wear FROM engine.chat_scene_state \
+             WHERE instance_id = $1 AND outfit IS NOT NULL",
+        )
+        .bind(instance)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
     }
 }
 

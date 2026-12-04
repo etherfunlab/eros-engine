@@ -4931,6 +4931,10 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// call as `wardrobe` (spec 2026-11-28-wardrobe-steward-design.md §9), and
 /// the `wear` of `facts.asked`, else `facts.inherited`, as `wear`; its failed
 /// attempts lead the composer's in the row and in the returned `failures`.
+///
+/// The same slot, source and `wear` go onto her scene state, guarded by
+/// `facts.home_session`, else `session_id` (spec 2026-12-04-turn-facts-and-
+/// scene-state-design.md §6.2).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_delegated_image_prompt_for(
     state: &AppState,
@@ -5086,13 +5090,34 @@ pub(crate) async fn build_delegated_image_prompt_for(
     if let Some(by) = clothing_source {
         compose_inputs["clothing_source"] = by.into();
     }
-    if let Some(wear) = facts
+    let wear = facts
         .asked
         .as_ref()
         .map(|a| a.wear)
-        .or(facts.inherited.as_deref())
-    {
+        .or(facts.inherited.as_deref());
+    if let Some(wear) = wear {
         compose_inputs["wear"] = wear.into();
+    }
+    // Her outfit onto the scene state, with the values the audit row records
+    // (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2): a picture
+    // with `wear`, its slot as sent even when empty, or a slot the plan or the
+    // steward filled. The engine's clothing for an event sits over her outfit
+    // and leaves it as it is, as does an empty slot.
+    if wear.is_some()
+        || clothing_source.is_some_and(|by| by != crate::pipeline::wardrobe::BY_ENGINE)
+    {
+        crate::pipeline::scene::keep_outfit(
+            state,
+            facts.home_session.unwrap_or(session_id),
+            persona.instance.id,
+            &eros_engine_store::scene_state::OutfitWrite {
+                clothing: clothing.map(str::trim).unwrap_or(""),
+                source: clothing_source,
+                wear,
+            },
+            facts.driving_message,
+        )
+        .await;
     }
     let mut failures = Vec::new();
     if let Some(d) = dressed {
@@ -35164,6 +35189,193 @@ data: [DONE]\n\n"
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["wear"], "swimsuit", "{inputs}");
         assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
+    }
+
+    // ─── Her outfit on the scene state, written at the picture entrance
+    // (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2) ───
+
+    /// The persona instance of `session`.
+    async fn instance_of(pool: &PgPool, session: Uuid) -> Uuid {
+        sqlx::query_scalar("SELECT instance_id FROM engine.chat_sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_steward_dressed_picture_is_stored(pool: PgPool) {
+        let (frames, _, session) = steward_turn(
+            &pool,
+            STEWARD_ON,
+            vec![("steward", answers("gen_w", "米色开衫"))],
+            None,
+            None,
+            None,
+            |_| {},
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let instance = instance_of(&pool, session).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance).await,
+            Some(("米色开衫".into(), Some("steward".into()), None))
+        );
+    }
+
+    /// A strip rung is the plan's clothing: the row takes it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_strip_picture_is_stored_as_the_plans(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        for (action, chemistry) in [(UserAction::Strip, None), (UserAction::AskStrip, Some(0.2))] {
+            let (frames, _, umid) = run_together_turn_toned(
+                &pool,
+                action.clone(),
+                Some("accept"),
+                "reply_text",
+                true,
+                &[],
+                true,
+                None,
+                chemistry,
+                STEWARD_ON,
+                |_| {},
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "{action:?}");
+            let instance = instance_of(&pool, session_of(&pool, umid).await).await;
+            assert_eq!(
+                crate::pipeline::scene::test_support::outfit_row(&pool, instance)
+                    .await
+                    .unwrap()
+                    .1
+                    .as_deref(),
+                Some("plan"),
+                "{action:?}"
+            );
+        }
+    }
+
+    /// What the engine dresses her in for the water sits over her outfit:
+    /// the row keeps the one the steward dressed before it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_picture_leaves_the_stored_outfit(pool: PgPool) {
+        let (frames, _, session) = steward_turn_seeded(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "运动服")),
+                ("primary", primary_replies()),
+            ],
+            Some(ask_accepted()),
+            Some(serde_json::json!({"gender": "female"})),
+            &[(
+                10,
+                serde_json::json!({"clothing": "毛衣", "clothing_source": "steward"}),
+            )],
+            |m| {
+                m.image = Some(Default::default());
+                m.action = Some(eros_engine_core::types::UserAction::SwimTogether);
+            },
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
+        assert!(inputs.get("wear").is_none(), "{inputs}");
+        let instance = instance_of(&pool, session).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance)
+                .await
+                .unwrap()
+                .0,
+            "毛衣"
+        );
+    }
+
+    /// An accepted `favorite` with the steward's chain exhausted leaves the
+    /// slot to the composer: the row takes the empty slot with its `wear`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_asked_slot_is_stored_empty(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Favorite;
+        let (frames, _, session) = steward_turn_seeded(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", wiremock::ResponseTemplate::new(500)),
+                ("primary", primary_replies()),
+            ],
+            Some(ask_accepted()),
+            None,
+            &[],
+            asking(Some(Favorite), None),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["wardrobe"]["status"], "exhausted", "{inputs}");
+        let instance = instance_of(&pool, session).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance).await,
+            Some(("".into(), None, Some("favorite".into())))
+        );
+    }
+
+    /// With the steward off, a picture nothing dresses leaves the row's
+    /// outfit as it is.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_undressed_picture_leaves_the_stored_outfit(pool: PgPool) {
+        let (frames, _, session) = steward_turn(
+            &pool,
+            "",
+            vec![("steward", answers("gen_w", "米色开衫"))],
+            None,
+            None,
+            Some(("毛衣", None)),
+            |_| {},
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "", "{inputs}");
+        let instance = instance_of(&pool, session).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance)
+                .await
+                .unwrap()
+                .0,
+            "毛衣"
+        );
+    }
+
+    /// The turn's picture writes the steward's answer, and the turn's reply,
+    /// which reads the row once at the turn's start, carries no outfit (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.3).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_does_not_read_the_outfit_its_own_picture_wrote(pool: PgPool) {
+        let (frames, mock, session) = steward_turn(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "米色开衫")),
+                ("primary", primary_replies()),
+            ],
+            Some(serde_json::json!({ "action": "reply_text_image", "inner_state": "" })),
+            None,
+            None,
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        assert_eq!(meta_action_type(&frames), FrameActionType::ReplyTextImage);
+        let instance = instance_of(&pool, session).await;
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, instance).await,
+            Some(("米色开衫".into(), Some("steward".into()), None))
+        );
+        let reply = primary_system_prompt(&mock).await;
+        assert!(!reply.contains("此刻的穿着"), "{reply}");
     }
 
     // ─── The scene director in the 1:1 turn (spec 2026-12-03-scene-
