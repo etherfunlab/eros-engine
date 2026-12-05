@@ -963,12 +963,17 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
 /// them bare in (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
 pub(crate) const FKK_NAKED: &str = "（天体，两人都不穿衣服）";
 
-/// The suffix of a together action or event the user's `fkk` leaves
-/// half-undressed: the clothes stay on, loosened (spec
-/// 2026-12-05-fkk-and-thrill-moves-design.md §6).
-pub(crate) const FKK_HALF: &str = "（天体，衣服还穿着，只是松开、半挂在身上）";
+/// The suffix of a together action or event the user's `fkk` leaves half
+/// undressed, on the reply's lines: her clothing line says how she is
+/// dressed (spec 2026-12-05-fkk-half-undress-wording-design.md §5).
+pub(crate) const FKK_HALF: &str = "（天体）";
 
-/// The words `undress` adds to an action or an event label; empty for `None`.
+/// The same suffix on the judge's lines, which decide on what is asked (spec
+/// 2026-12-05-fkk-half-undress-wording-design.md §5).
+pub(crate) const FKK_HALF_ASKED: &str = "（天体，衣服还穿着，只解开一半）";
+
+/// The words `undress` adds to an action or an event label on the reply's
+/// lines; empty for `None`.
 pub(crate) fn fkk_suffix(undress: Option<Undress>) -> &'static str {
     match undress {
         Some(Undress::Naked) => FKK_NAKED,
@@ -977,15 +982,42 @@ pub(crate) fn fkk_suffix(undress: Option<Undress>) -> &'static str {
     }
 }
 
-/// The action as the judge's `[用户动作]` line and `[user_action]` state it:
-/// 「对方凑过来想亲你」. `custom` reads 「对方的动作：「{text}」」, because the
-/// user's text is not guaranteed to read as a verb phrase; it is quoted with 「」
-/// so it reads as data. `custom_together` reads
-/// 「对方想和你一起做一件事：「{text}」」 for the same reason. A tip adds how
-/// much it feels like to the persona; the amount itself never appears.
-/// `undress` is how far the user's `fkk` undresses the pair, as its suffix.
+/// The words `undress` adds on the judge's lines; empty for `None`.
+fn fkk_asked(undress: Option<Undress>) -> &'static str {
+    match undress {
+        Some(Undress::Half) => FKK_HALF_ASKED,
+        other => fkk_suffix(other),
+    }
+}
+
+/// The undress a picture's lines and a transcript word: a naked one. A half
+/// undress is said by her clothing line alone (spec 2026-12-05-fkk-half-
+/// undress-wording-design.md §5).
+pub(crate) fn picture_undress(undress: Option<Undress>) -> Option<Undress> {
+    undress.filter(|u| *u == Undress::Naked)
+}
+
+/// The action as `[user_action]` states it: 「对方凑过来想亲你」. `custom`
+/// reads 「对方的动作：「{text}」」, because the user's text is not guaranteed
+/// to read as a verb phrase; it is quoted with 「」 so it reads as data.
+/// `custom_together` reads 「对方想和你一起做一件事：「{text}」」 for the same
+/// reason. A tip adds how much it feels like to the persona; the amount itself
+/// never appears. `undress` is how far the user's `fkk` undresses the pair,
+/// as the reply's suffix.
 pub(crate) fn action_subject(a: &UserAction, undress: Option<Undress>) -> String {
-    let subject = match a {
+    format!("{}{}", plain_subject(a), fkk_suffix(undress))
+}
+
+/// The action as the judge's `[用户动作]` line states it: [`action_subject`]
+/// with the judge's suffix, which says how far a half undress goes (spec
+/// 2026-12-05-fkk-half-undress-wording-design.md §5).
+pub(crate) fn asked_action(a: &UserAction, undress: Option<Undress>) -> String {
+    format!("{}{}", plain_subject(a), fkk_asked(undress))
+}
+
+/// The action as a sentence about the user, without an undress.
+fn plain_subject(a: &UserAction) -> String {
+    match a {
         UserAction::Custom { text } => format!("对方的动作：「{text}」"),
         UserAction::CustomTogether { text } => format!("对方想和你一起做一件事：「{text}」"),
         UserAction::Tip { amount_usd } => format!(
@@ -1002,8 +1034,7 @@ pub(crate) fn action_subject(a: &UserAction, undress: Option<Undress>) -> String
             duration.hours()
         ),
         _ => format!("对方{}", action_phrase(a)),
-    };
-    format!("{subject}{}", fkk_suffix(undress))
+    }
 }
 
 /// The history marker that precedes the user's own text: 「（想抱你）」, with
@@ -1042,15 +1073,36 @@ pub(crate) fn action_from_metadata(meta: Option<&serde_json::Value>) -> Option<U
     serde_json::from_value(serde_json::Value::Object(obj)).ok()
 }
 
-/// A stored user row's text with its action marker in front, as history
-/// reads it: the action on the row's `metadata.action`, worded with the `fkk`
-/// stored beside it for a pair `romance_compatible` or not (spec
+/// A stored user row's text with its action marker in front, as the reply's
+/// history reads it: the action on the row's `metadata.action`, worded with
+/// the `fkk` stored beside it for a pair `romance_compatible` or not (spec
 /// 2026-12-05-fkk-and-thrill-moves-design.md §6).
 pub(crate) fn stored_user_text(
     meta: Option<&serde_json::Value>,
     text: &str,
     romance_compatible: bool,
 ) -> String {
+    let (action, undress) = stored_action(meta, romance_compatible);
+    user_text_with_action(action.as_ref(), undress, text)
+}
+
+/// [`stored_user_text`] as a transcript reads it: a half undress adds nothing
+/// to the marker (spec 2026-12-05-fkk-half-undress-wording-design.md §5).
+pub(crate) fn transcript_user_text(
+    meta: Option<&serde_json::Value>,
+    text: &str,
+    romance_compatible: bool,
+) -> String {
+    let (action, undress) = stored_action(meta, romance_compatible);
+    user_text_with_action(action.as_ref(), picture_undress(undress), text)
+}
+
+/// A stored row's action and how far the `fkk` stored beside it undresses a
+/// pair `romance_compatible` or not.
+fn stored_action(
+    meta: Option<&serde_json::Value>,
+    romance_compatible: bool,
+) -> (Option<UserAction>, Option<Undress>) {
     let action = action_from_metadata(meta);
     let fkk = meta
         .and_then(|m| m.get("action"))
@@ -1058,7 +1110,7 @@ pub(crate) fn stored_user_text(
     let undress = action
         .as_ref()
         .and_then(|a| a.fkk_undress(fkk, romance_compatible));
-    user_text_with_action(action.as_ref(), undress, text)
+    (action, undress)
 }
 
 /// The decided response stored on a row's `metadata.action`, if any.
@@ -1379,13 +1431,18 @@ pub(crate) type Doing<'a> = (
 /// them: a `custom_together` with the user's `text` reads 和对方一起：「{text}」
 /// (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
 /// custom-together-design.md §8.3); without, and for every other kind,
-/// [`event_label`]. The suffix of `undress` closes it.
+/// [`event_label`]. The reply's suffix of `undress` closes it.
 pub(crate) fn doing_label(
     kind: eros_engine_core::events::EventKind,
     text: Option<&str>,
     undress: Option<Undress>,
 ) -> String {
-    let label = match (kind, text) {
+    format!("{}{}", plain_label(kind, text), fkk_suffix(undress))
+}
+
+/// [`doing_label`] without an undress.
+fn plain_label(kind: eros_engine_core::events::EventKind, text: Option<&str>) -> String {
+    match (kind, text) {
         (eros_engine_core::events::EventKind::CustomTogether, Some(text)) => {
             format!("和对方一起：「{text}」")
         }
@@ -1402,14 +1459,26 @@ pub(crate) fn doing_label(
             format!("和对方一起裸着跳{words}")
         }
         _ => event_label(kind).to_string(),
-    };
-    format!("{label}{}", fkk_suffix(undress))
+    }
+}
+
+/// [`doing_label`] as the judge's `[近期事件]` reads it: with the judge's
+/// suffix, which says how far a half undress goes (spec 2026-12-05-fkk-half-
+/// undress-wording-design.md §5).
+fn asked_label(
+    kind: eros_engine_core::events::EventKind,
+    text: Option<&str>,
+    undress: Option<Undress>,
+) -> String {
+    format!("{}{}", plain_label(kind, text), fkk_asked(undress))
 }
 
 /// What she is doing, as the image composer reads it: the labels of what is
 /// live, the background first, then her cycle (spec 2026-11-24-period-cycle-
-/// design.md §7), then the foreground incident with its text and its `fkk`
-/// suffix (see [`doing_label`]), joined by `；`. `None` when none is.
+/// design.md §7), then the foreground incident with its text and, when the
+/// user's `fkk` leaves the pair naked, that suffix (see [`doing_label`]; a
+/// half undress adds nothing, spec 2026-12-05-fkk-half-undress-wording-
+/// design.md §5), joined by `；`. `None` when none is.
 pub(crate) fn current_state(
     background: Option<eros_engine_core::events::EventKind>,
     cycle: Option<eros_engine_core::events::EventKind>,
@@ -1422,7 +1491,7 @@ pub(crate) fn current_state(
     ]
     .into_iter()
     .flatten()
-    .map(|(kind, text, undress)| doing_label(kind, text, undress))
+    .map(|(kind, text, undress)| doing_label(kind, text, picture_undress(undress)))
     .collect();
     (!labels.is_empty()).then(|| labels.join("；"))
 }
@@ -1541,11 +1610,11 @@ pub(crate) fn events_judge_text(
         .map(|(e, text, fkk)| {
             let undress = e.kind.undressed_by_fkk(fkk, romance_compatible);
             if e.kind.is_false_alarm() {
-                return doing_label(e.kind, text, undress);
+                return asked_label(e.kind, text, undress);
             }
             format!(
                 "{}（{}前开始，{}）",
-                doing_label(e.kind, text, undress),
+                asked_label(e.kind, text, undress),
                 span_text(c.at - e.started_at),
                 ends_text(e.ends_at - c.at)
             )
@@ -1880,13 +1949,16 @@ pub(crate) fn action_outcome(
 
 /// The user line the image composer reads: the marker-prefixed text, then the
 /// outcome sentence on an action turn so the picture never contradicts the
-/// decision, both worded with `undress`. No action leaves the text unchanged.
+/// decision, both worded with `undress` when it leaves the pair naked; a half
+/// undress adds nothing (spec 2026-12-05-fkk-half-undress-wording-design.md
+/// §5). No action leaves the text unchanged.
 pub(crate) fn composer_user_text(
     action: Option<&UserAction>,
     undress: Option<Undress>,
     response: Option<ActionResponse>,
     text: &str,
 ) -> String {
+    let undress = picture_undress(undress);
     let base = user_text_with_action(action, undress, text);
     match (action, response) {
         (Some(a), Some(r)) => format!("{base}\n{}", action_outcome(a, undress, r)),
@@ -1999,12 +2071,11 @@ pub(crate) fn leader(
     })
 }
 
-/// `base` still on her, loosened and half hanging: what an fkk act that
-/// remains clothed, or an fkk event of a kind with a naturism counterpart,
-/// shows over what she wears (spec 2026-12-05-fkk-and-thrill-moves-
-/// design.md §6, §8).
+/// `base` on her, half undone: what an fkk act that remains clothed, or an
+/// fkk event of a kind with a naturism counterpart, shows over what she wears
+/// (spec 2026-12-05-fkk-half-undress-wording-design.md §3).
 pub(crate) fn half_undressed(base: &str) -> String {
-    format!("{base}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着")
+    format!("{base}，解开了一半")
 }
 
 /// The picture of the passion act `act` (none for her own ask's row: the
@@ -7057,12 +7128,12 @@ mod tests {
         assert!(i.section.ends_with("对方穿着：什么都没穿"), "{}", i.section);
     }
 
-    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8.
+    /// Spec 2026-12-05-fkk-half-undress-wording-design.md §3.
     #[test]
     fn half_undressed_wraps_the_base() {
         assert_eq!(
             half_undressed("Triangle bikini"),
-            "Triangle bikini还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着"
+            "Triangle bikini，解开了一半"
         );
     }
 
@@ -8922,10 +8993,10 @@ mod tests {
             current_state(
                 None,
                 None,
-                Some((EventKind::JoggingTogether, None, Some(Undress::Half)))
+                Some((EventKind::JoggingTogether, None, Some(Undress::Naked)))
             )
             .as_deref(),
-            Some(format!("和对方一起慢跑{FKK_HALF}").as_str())
+            Some(format!("和对方一起慢跑{FKK_NAKED}").as_str())
         );
     }
 
@@ -8968,8 +9039,9 @@ mod tests {
         );
     }
 
-    /// §6: the judge's `[近期事件]` words an fkk event under way as the
-    /// reply's line does.
+    /// §6: the judge's `[近期事件]` words an fkk event under way, a half
+    /// undress in the judge's own sentence (spec 2026-12-05-fkk-half-undress-
+    /// wording-design.md §5).
     #[test]
     fn the_judge_event_line_words_an_fkk_event() {
         use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
@@ -8992,8 +9064,100 @@ mod tests {
         );
         assert_eq!(
             events_judge_text(&c, None, None, None, None, true).unwrap(),
-            format!("和对方一起游泳{FKK_HALF}（不到 1 小时前开始，约 1 小时后结束）")
+            format!("和对方一起游泳{FKK_HALF_ASKED}（不到 1 小时前开始，约 1 小时后结束）")
         );
+    }
+
+    /// Spec 2026-12-05-fkk-half-undress-wording-design.md §5: a half undress
+    /// reads 「（天体）」 on the reply's lines, the judge's sentence on the
+    /// judge's, and nothing on the picture's lines or in a transcript.
+    #[test]
+    fn a_half_undress_is_worded_by_its_reader() {
+        use eros_engine_core::events::EventKind::{JoggingTogether, SwimmingTogether};
+        use eros_engine_core::events::Undress;
+        let jog = UserAction::JogTogether;
+        let half = Some(Undress::Half);
+        assert_eq!(FKK_HALF, "（天体）");
+        assert_eq!(FKK_HALF_ASKED, "（天体，衣服还穿着，只解开一半）");
+
+        // The reply's lines.
+        assert_eq!(action_marker(&jog, half), "（想和你一起慢跑（天体））");
+        assert_eq!(
+            action_outcome(&jog, half, ActionResponse::Accept),
+            "对方想和你一起慢跑（天体），你接受了。"
+        );
+        assert_eq!(
+            doing_label(JoggingTogether, None, half),
+            "和对方一起慢跑（天体）"
+        );
+        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
+        swim.fkk = true;
+        let c = only((swim, at));
+        assert_eq!(
+            events_reply_text(&c, true).unwrap(),
+            "和对方一起游泳（天体）（约 1 小时后结束）"
+        );
+
+        // The judge's lines.
+        assert_eq!(
+            asked_action(&jog, half),
+            "对方想和你一起慢跑（天体，衣服还穿着，只解开一半）"
+        );
+        assert_eq!(asked_action(&jog, None), action_subject(&jog, None));
+        assert_eq!(
+            events_judge_text(&c, None, None, None, None, true).unwrap(),
+            "和对方一起游泳（天体，衣服还穿着，只解开一半）（不到 1 小时前开始，约 1 小时后结束）"
+        );
+
+        // The picture's lines.
+        assert_eq!(
+            composer_user_text(Some(&jog), half, Some(ActionResponse::Accept), "走吧"),
+            "（想和你一起慢跑）走吧\n对方想和你一起慢跑，你接受了。"
+        );
+        assert_eq!(
+            current_state(None, None, Some((JoggingTogether, None, half))).as_deref(),
+            Some("和对方一起慢跑")
+        );
+
+        // A stored row: the reply's history, then a transcript.
+        let meta = serde_json::json!({"action": {"type": "jog_together", "fkk": true}});
+        assert_eq!(
+            stored_user_text(Some(&meta), "走吧", true),
+            "（想和你一起慢跑（天体））走吧"
+        );
+        assert_eq!(
+            transcript_user_text(Some(&meta), "走吧", true),
+            "（想和你一起慢跑）走吧"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-half-undress-wording-design.md §5: a naked undress
+    /// reads the same for every reader.
+    #[test]
+    fn a_naked_undress_reads_the_same_for_every_reader() {
+        use eros_engine_core::events::EventKind::WalkingTogether;
+        use eros_engine_core::events::Undress;
+        let walk = UserAction::WalkTogether;
+        let naked = Some(Undress::Naked);
+        assert_eq!(
+            asked_action(&walk, naked),
+            format!("对方想和你一起散步{FKK_NAKED}")
+        );
+        assert_eq!(
+            composer_user_text(Some(&walk), naked, Some(ActionResponse::Accept), "走吧"),
+            format!("（想和你一起散步{FKK_NAKED}）走吧\n对方想和你一起散步{FKK_NAKED}，你接受了。")
+        );
+        assert_eq!(
+            current_state(None, None, Some((WalkingTogether, None, naked))).as_deref(),
+            Some(format!("和对方一起散步{FKK_NAKED}").as_str())
+        );
+        let meta = serde_json::json!({"action": {"type": "walk_together", "fkk": true}});
+        for compatible in [false, true] {
+            assert_eq!(
+                transcript_user_text(Some(&meta), "走吧", compatible),
+                format!("（想和你一起散步{FKK_NAKED}）走吧")
+            );
+        }
     }
 
     /// §8.3: her state block and the composer's `[此刻状态]` print the words

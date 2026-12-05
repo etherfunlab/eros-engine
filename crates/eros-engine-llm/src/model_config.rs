@@ -1338,7 +1338,7 @@ Dress the character in what they are wearing right now unless the partner's late
 \n\
 CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used. Describe the face, hair, body and build from the appearance section, and state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\
 \n\
-When [此刻穿着] or [亲密] says a garment is still worn but loosened and half hanging (还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着), keep that garment on and write the concrete state it is in for that kind of garment — a strap slipped off the shoulder, buttons undone with the front hanging open, a waistband pushed low. Never write only \"half undressed\", and never draw the garment fully on or fully off.\n\
+When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words \"half undone\", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.\n\
 \n\
 When the bodily state section is not （无）, let it show in the character's expression, complexion and posture.\n\
 \n\
@@ -4198,14 +4198,17 @@ mod tests {
         ));
     }
 
-    /// The built-in composer prompt turns the half-undressed line the engine
-    /// writes into `[此刻穿着]` and `[亲密]` into a concrete garment state.
+    /// The built-in composer prompt turns the half-undone line the engine
+    /// writes into `[此刻穿着]` and `[亲密]` into one concrete garment state,
+    /// for the person the line is written for (spec 2026-12-05-fkk-half-
+    /// undress-wording-design.md §6).
     #[test]
-    fn the_built_in_composer_turns_the_half_undressed_line_into_a_state() {
-        assert!(
-            DEFAULT_COMPOSE_PROMPT.contains("还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着")
-        );
-        assert!(DEFAULT_COMPOSE_PROMPT.contains("Never write only \"half undressed\""));
+    fn the_built_in_composer_turns_the_half_undone_line_into_a_state() {
+        assert!(DEFAULT_COMPOSE_PROMPT.contains("half undone (解开了一半)"));
+        assert!(DEFAULT_COMPOSE_PROMPT.contains("one concrete way"));
+        assert!(DEFAULT_COMPOSE_PROMPT.contains("anyone else in the picture"));
+        assert!(!DEFAULT_COMPOSE_PROMPT.contains("半挂"));
+        assert!(!DEFAULT_COMPOSE_PROMPT.contains("hanging"));
     }
 
     use super::*;

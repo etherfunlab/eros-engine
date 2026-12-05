@@ -73,7 +73,7 @@ pub enum ActionGroup {
 
 /// How far the `fkk` flag undresses a together kind (spec 2026-12-05-fkk-and-
 /// thrill-moves-design.md §6): `Half` is what a kind that has a naturism
-/// counterpart gets, the clothes staying on but loosened (the counterpart is
+/// counterpart gets, the clothes staying on, half undone (the counterpart is
 /// the naked version); `Naked` is what a together kind without one gets, both
 /// of them bare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

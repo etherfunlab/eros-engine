@@ -3157,7 +3157,7 @@ pub(crate) fn action_text(
     let undress = a.fkk_undress(*fkk, pair.compatible);
     Some(format!(
         "{}{}{}",
-        crate::prompt::action_subject(a, undress),
+        crate::prompt::asked_action(a, undress),
         crate::prompt::social_outcomes(a)
             .or_else(|| {
                 // An `ask_strip` reads how far a yes goes for this pair
@@ -3773,7 +3773,7 @@ impl JudgeTranscriptAcc {
         let (label, text): (&str, String) = match role {
             "user" => (
                 "用户",
-                crate::prompt::stored_user_text(metadata, content, self.romance_compatible),
+                crate::prompt::transcript_user_text(metadata, content, self.romance_compatible),
             ),
             "assistant" => {
                 let is_image = metadata.and_then(|m| m.get("image")).is_some();
@@ -14080,6 +14080,27 @@ data: [DONE]\n\n";
             "{replies}"
         );
         assert_eq!(clothing, "红色旗袍");
+        // Spec 2026-12-05-fkk-half-undress-wording-design.md §5: the picture
+        // reads the plain action, and the half undress in her clothing alone;
+        // the reply reads 「（天体）」 on its action and event lines, and the
+        // state once.
+        assert!(!payload.contains("天体"), "{payload}");
+        assert!(
+            payload.contains("[此刻状态]\n和对方一起慢跑\n"),
+            "{payload}"
+        );
+        assert_eq!(payload.matches("解开了一半").count(), 1, "{payload}");
+        assert!(
+            replies.contains("对方想和你一起慢跑（天体），你接受了。"),
+            "{replies}"
+        );
+        assert!(
+            replies.contains("和对方一起慢跑（天体）（刚开始）"),
+            "{replies}"
+        );
+        assert_eq!(replies.matches("解开了一半").count(), 1, "{replies}");
+        assert!(!replies.contains("半挂"), "{replies}");
+        assert!(!replies.contains("没有脱掉"), "{replies}");
     }
 
     /// §6: an accepted fkk walk shows her with nothing on, for any pair.
@@ -14140,13 +14161,36 @@ data: [DONE]\n\n";
             assert_eq!(image_requests(&frames), 1, "compatible {compatible}");
             let slot = composer_slot(&mock).await;
             let reply = primary_system_prompt(&mock).await;
+            let composer = payloads_to(&mock, "composer").await;
             if compatible {
                 assert_eq!(slot, half);
                 assert!(reply.contains(&format!("- 此刻的穿着：{half}")), "{reply}");
+                // The event line says fkk alone, and the picture's payload,
+                // its `[最近场景]` included, names none (spec 2026-12-05-fkk-
+                // half-undress-wording-design.md §5).
+                assert!(reply.contains("和对方一起慢跑（天体）（"), "{reply}");
+                // The row that placed the event, in the reply's history.
+                let sent: String = mock
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+                    .filter(|b| b.contains("\"model\":\"primary\""))
+                    .collect();
+                assert!(sent.contains("（想和你一起慢跑（天体））"), "{sent}");
+                assert!(!composer[0].contains("天体"), "{}", composer[0]);
+                assert!(
+                    section(&composer[0], "最近场景").contains("（想和你一起慢跑）"),
+                    "{}",
+                    composer[0]
+                );
             } else {
                 assert_eq!(slot, "红色旗袍");
                 assert!(reply.contains("- 此刻的穿着：红色旗袍"), "{reply}");
-                assert!(!reply.contains("没有脱掉"), "{reply}");
+                assert!(!reply.contains("解开了一半"), "{reply}");
+                assert!(!reply.contains("天体"), "{reply}");
+                assert!(!composer[0].contains("天体"), "{}", composer[0]);
             }
         }
     }
@@ -27847,7 +27891,7 @@ data: [DONE]\n\n"
     /// and the pair's compatibility; `sex_together` takes no suffix.
     #[test]
     fn the_judge_reads_fkk_from_the_turn() {
-        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        use crate::prompt::{FKK_HALF_ASKED, FKK_NAKED};
         use eros_engine_core::scope::AffinityScope;
         use eros_engine_core::types::{Event, RemainClothing, UserAction};
         let with = |a: UserAction, scope: AffinityScope| {
@@ -27865,10 +27909,12 @@ data: [DONE]\n\n"
             }
             action_text(&input, None).unwrap()
         };
+        // A half undress in the judge's own sentence (spec 2026-12-05-fkk-
+        // half-undress-wording-design.md §5).
         let jog = with(UserAction::JogTogether, AffinityScope::full());
-        assert!(jog.contains(FKK_HALF), "{jog}");
+        assert!(jog.contains(FKK_HALF_ASKED), "{jog}");
         let jog = with(UserAction::JogTogether, AffinityScope::default());
-        assert!(!jog.contains(FKK_HALF) && !jog.contains(FKK_NAKED), "{jog}");
+        assert!(!jog.contains("天体"), "{jog}");
         let walk = with(UserAction::WalkTogether, AffinityScope::default());
         assert!(walk.contains(FKK_NAKED), "{walk}");
         let sex = with(
@@ -27880,14 +27926,16 @@ data: [DONE]\n\n"
             },
             AffinityScope::full(),
         );
-        assert!(!sex.contains(FKK_HALF) && !sex.contains(FKK_NAKED), "{sex}");
+        assert!(!sex.contains("天体"), "{sex}");
     }
 
     /// §6: a history row in the judge's transcript reads the `fkk` stored on
-    /// its own action, with the turn's compatibility.
+    /// its own action, with the turn's compatibility: a naked undress as its
+    /// suffix, a half undress as the plain action (spec 2026-12-05-fkk-half-
+    /// undress-wording-design.md §5).
     #[test]
     fn the_judge_transcript_reads_a_stored_fkk() {
-        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        use crate::prompt::FKK_NAKED;
         let jog = serde_json::json!({"action": {"type": "jog_together", "fkk": true}});
         let walk = serde_json::json!({"action": {"type": "walk_together", "fkk": true}});
         let mut compatible = JudgeTranscriptAcc {
@@ -27895,8 +27943,12 @@ data: [DONE]\n\n"
             ..Default::default()
         };
         compatible.push("user", "", Some(&jog));
+        compatible.push("user", "", Some(&walk));
         let t = compatible.finish().transcript;
-        assert_eq!(t, format!("用户: （想和你一起慢跑{FKK_HALF}）"));
+        assert_eq!(
+            t,
+            format!("用户: （想和你一起慢跑）\n用户: （想和你一起散步{FKK_NAKED}）")
+        );
         let mut incompatible = JudgeTranscriptAcc::default();
         incompatible.push("user", "", Some(&jog));
         incompatible.push("user", "", Some(&walk));
@@ -35799,7 +35851,7 @@ data: [DONE]\n\n"
     /// compatible the turn is a plain `ask_wear`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_ask_wear_with_fkk_is_shown_half_undressed_and_stored_whole(pool: PgPool) {
-        use crate::prompt::{half_undressed, FKK_HALF};
+        use crate::prompt::{half_undressed, FKK_HALF, FKK_HALF_ASKED};
         use eros_engine_core::scope::{AffinityScope, MemoryScope};
         use eros_engine_core::types::WearStyle::Maid;
         for compatible in [true, false] {
@@ -35838,7 +35890,7 @@ data: [DONE]\n\n"
             if compatible {
                 assert!(
                     judge.contains(&format!(
-                        "对方想让你换上女仆装{FKK_HALF}（accept：换上；refuse：不换）"
+                        "对方想让你换上女仆装{FKK_HALF_ASKED}（accept：换上；refuse：不换）"
                     )),
                     "{judge}"
                 );
@@ -35847,11 +35899,22 @@ data: [DONE]\n\n"
                     reply.contains(&format!("- 此刻的穿着：{}", half_undressed("女仆装"))),
                     "{reply}"
                 );
+                // The reply's action line says fkk alone; the steward and
+                // the composer read the plain ask (spec 2026-12-05-fkk-half-
+                // undress-wording-design.md §5).
+                assert!(
+                    reply.contains(&format!("对方想让你换上女仆装{FKK_HALF}，")),
+                    "{reply}"
+                );
+                assert!(!steward[0].contains("天体"), "{}", steward[0]);
+                let composer = payloads_to(&mock, "composer").await;
+                assert!(!composer[0].contains("天体"), "{}", composer[0]);
             } else {
-                assert!(!judge.contains(FKK_HALF), "{judge}");
+                assert!(!judge.contains("天体"), "{judge}");
                 assert_eq!(slot, "黑白女仆装");
                 assert!(reply.contains("- 此刻的穿着：女仆装"), "{reply}");
-                assert!(!reply.contains("没有脱掉"), "{reply}");
+                assert!(!reply.contains("解开了一半"), "{reply}");
+                assert!(!reply.contains("天体"), "{reply}");
             }
             // Stored whole, whichever way it was shown.
             let inputs = newest_inputs(&pool, session).await;
@@ -35864,6 +35927,50 @@ data: [DONE]\n\n"
                 "{compatible}"
             );
         }
+    }
+
+    /// Spec 2026-12-05-fkk-half-undress-wording-design.md §5: on a turn of an
+    /// fkk jog the steward reads the plain event and dresses her for it; the
+    /// composer shows that outfit half undone and reads no fkk either.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_steward_and_the_composer_read_a_half_undress_as_the_plain_event(pool: PgPool) {
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        let (frames, mock, _) = steward_turn_placed_by(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "运动背心和短裤")),
+                ("primary", primary_replies()),
+            ],
+            Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+            None,
+            &[],
+            &[(
+                "jogging_together",
+                10,
+                Some(serde_json::json!({
+                    "type": "jog_together", "fkk": true, "response": "accept"
+                })),
+            )],
+            |m| {
+                m.image = Some(Default::default());
+                m.memory_scope = MemoryScope::Full;
+                m.affinity_scope = AffinityScope::full();
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!(steward.len(), 1);
+        assert_eq!(section(&steward[0], "此刻状态"), "和对方一起慢跑");
+        assert!(!steward[0].contains("天体"), "{}", steward[0]);
+        let composer = payloads_to(&mock, "composer").await;
+        assert_eq!(section(&composer[0], "此刻状态"), "和对方一起慢跑");
+        assert_eq!(
+            section(&composer[0], "此刻穿着"),
+            crate::prompt::half_undressed("运动背心和短裤")
+        );
+        assert!(!composer[0].contains("天体"), "{}", composer[0]);
     }
 
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.2, §7.3:
