@@ -213,6 +213,13 @@ pub enum UserActionKind {
     DanceNakedTogether,
     MassageTogether,
     MassageNakedTogether,
+    DiscoTogether,
+    RockClimbTogether,
+    MushroomTogether,
+    SunbatheTogether,
+    ViewHouseTogether,
+    HotpotTogether,
+    HighSpeedRailTogether,
     CustomTogether,
     Challenge,
     Bet,
@@ -223,8 +230,9 @@ pub enum UserActionKind {
 }
 
 /// What a `give` action hands over. Consumables (`cigarette` through
-/// `soup`) linger on the persona; valuables (`watch` through `horse`) do
-/// not.
+/// `ice_treat`) linger on the persona; valuables (`watch` through `book`) do
+/// not. `cash` is refused on a request (the money action is `tip`); it is
+/// still returned for a stored give of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GivenItemDto {
@@ -239,6 +247,7 @@ pub enum GivenItemDto {
     Cuisine,
     Dessert,
     Soup,
+    IceTreat,
     Watch,
     Gem,
     Gold,
@@ -254,6 +263,13 @@ pub enum GivenItemDto {
     Motorcycle,
     Boat,
     Horse,
+    Bicycle,
+    SportsCar,
+    OffRoadVehicle,
+    Truck,
+    Necklace,
+    Handbag,
+    Book,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -271,6 +287,7 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Cuisine => GivenItem::Cuisine,
             GivenItemDto::Dessert => GivenItem::Dessert,
             GivenItemDto::Soup => GivenItem::Soup,
+            GivenItemDto::IceTreat => GivenItem::IceTreat,
             GivenItemDto::Watch => GivenItem::Watch,
             GivenItemDto::Gem => GivenItem::Gem,
             GivenItemDto::Gold => GivenItem::Gold,
@@ -286,6 +303,13 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Motorcycle => GivenItem::Motorcycle,
             GivenItemDto::Boat => GivenItem::Boat,
             GivenItemDto::Horse => GivenItem::Horse,
+            GivenItemDto::Bicycle => GivenItem::Bicycle,
+            GivenItemDto::SportsCar => GivenItem::SportsCar,
+            GivenItemDto::OffRoadVehicle => GivenItem::OffRoadVehicle,
+            GivenItemDto::Truck => GivenItem::Truck,
+            GivenItemDto::Necklace => GivenItem::Necklace,
+            GivenItemDto::Handbag => GivenItem::Handbag,
+            GivenItemDto::Book => GivenItem::Book,
         }
     }
 }
@@ -305,6 +329,7 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Cuisine => GivenItemDto::Cuisine,
             GivenItem::Dessert => GivenItemDto::Dessert,
             GivenItem::Soup => GivenItemDto::Soup,
+            GivenItem::IceTreat => GivenItemDto::IceTreat,
             GivenItem::Watch => GivenItemDto::Watch,
             GivenItem::Gem => GivenItemDto::Gem,
             GivenItem::Gold => GivenItemDto::Gold,
@@ -320,6 +345,13 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Motorcycle => GivenItemDto::Motorcycle,
             GivenItem::Boat => GivenItemDto::Boat,
             GivenItem::Horse => GivenItemDto::Horse,
+            GivenItem::Bicycle => GivenItemDto::Bicycle,
+            GivenItem::SportsCar => GivenItemDto::SportsCar,
+            GivenItem::OffRoadVehicle => GivenItemDto::OffRoadVehicle,
+            GivenItem::Truck => GivenItemDto::Truck,
+            GivenItem::Necklace => GivenItemDto::Necklace,
+            GivenItem::Handbag => GivenItemDto::Handbag,
+            GivenItem::Book => GivenItemDto::Book,
         }
     }
 }
@@ -516,16 +548,19 @@ pub struct UserActionDto {
     /// `house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,
     /// `ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,
     /// `indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,
-    /// `geisha`, or `custom` with `name`. Wording only: it names the dance to
+    /// `geisha`, `disco`, `street`, `breaking`, `popping`, `locking`,
+    /// `waacking`, `voguing`, `krump`, `shuffle`, `hula`, `turkish`, `taike`,
+    /// `belly`, or `custom` with `name`. Wording only: it names the dance to
     /// her and in the picture, and changes no rule.
     /// On `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,
     /// `underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,
     /// `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,
     /// `hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,
     /// `hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,
-    /// `yukata`, or `custom` with `name`. It names the outfit to her and in the picture;
-    /// `underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put
-    /// the ask under the rules of their group.
+    /// `yukata`, `leaves`, `ninja`, `samurai`, or `custom` with `name`. It
+    /// names the outfit to her and in the picture; `underwear`, `towel`,
+    /// `leaves`, `lingerie`, `sexy_pajamas` and `topless` also put the ask
+    /// under the rules of their group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     /// `sex_together` only: the act as base64 (STANDARD) of UTF-8 text,
@@ -671,7 +706,13 @@ impl UserActionDto {
         }
         let action = match self.kind {
             UserActionKind::Give => {
-                let item: GivenItem = self.item.ok_or("action.item is required for give")?.into();
+                let item = self.item.ok_or("action.item is required for give")?;
+                // Handing over cash is a `tip` (spec 2026-12-06-together-
+                // actions-dances-items-habits-and-lucky-color-design.md §4.3).
+                if item == GivenItemDto::Cash {
+                    return Err("action.item cash is not accepted; use tip".into());
+                }
+                let item: GivenItem = item.into();
                 let quantity = self.quantity.unwrap_or(1);
                 if !(1..=MAX_ACTION_QUANTITY).contains(&quantity) {
                     return Err(format!("action.quantity must be 1..={MAX_ACTION_QUANTITY}"));
@@ -809,6 +850,13 @@ impl UserActionDto {
             }
             UserActionKind::MassageTogether => UserAction::MassageTogether,
             UserActionKind::MassageNakedTogether => UserAction::MassageNakedTogether,
+            UserActionKind::DiscoTogether => UserAction::DiscoTogether,
+            UserActionKind::RockClimbTogether => UserAction::RockClimbTogether,
+            UserActionKind::MushroomTogether => UserAction::MushroomTogether,
+            UserActionKind::SunbatheTogether => UserAction::SunbatheTogether,
+            UserActionKind::ViewHouseTogether => UserAction::ViewHouseTogether,
+            UserActionKind::HotpotTogether => UserAction::HotpotTogether,
+            UserActionKind::HighSpeedRailTogether => UserAction::HighSpeedRailTogether,
             UserActionKind::CustomTogether => UserAction::CustomTogether {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom_together")?,
@@ -5555,7 +5603,6 @@ mod validate_payload_tests {
             ("gem", GivenItem::Gem),
             ("gold", GivenItem::Gold),
             ("camera", GivenItem::Camera),
-            ("cash", GivenItem::Cash),
             ("antique", GivenItem::Antique),
             ("artwork", GivenItem::Artwork),
             ("handmade", GivenItem::Handmade),
@@ -5569,6 +5616,14 @@ mod validate_payload_tests {
             ("motorcycle", GivenItem::Motorcycle),
             ("boat", GivenItem::Boat),
             ("horse", GivenItem::Horse),
+            ("ice_treat", GivenItem::IceTreat),
+            ("bicycle", GivenItem::Bicycle),
+            ("sports_car", GivenItem::SportsCar),
+            ("off_road_vehicle", GivenItem::OffRoadVehicle),
+            ("truck", GivenItem::Truck),
+            ("necklace", GivenItem::Necklace),
+            ("handbag", GivenItem::Handbag),
+            ("book", GivenItem::Book),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))
@@ -5584,6 +5639,25 @@ mod validate_payload_tests {
             );
             assert_eq!(GivenItemDto::from(item), dto.item.unwrap(), "{wire}");
         }
+    }
+
+    /// Cash is a `tip` now: a request is refused before the stream opens,
+    /// and a stored give of it still comes back from history (spec
+    /// 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §4.3).
+    #[test]
+    fn give_refuses_cash_but_history_still_returns_it() {
+        let dto: UserActionDto =
+            serde_json::from_value(serde_json::json!({"type": "give", "item": "cash"}))
+                .expect("the enum still parses cash");
+        assert_eq!(
+            dto.to_core().unwrap_err(),
+            "action.item cash is not accepted; use tip"
+        );
+        let stored = serde_json::json!({"type": "give", "item": "cash", "quantity": 3, "response": "accept"});
+        let view = UserActionView::from_metadata_action(&stored).expect("a stored cash give reads");
+        assert_eq!(serde_json::to_value(&view).unwrap(), stored);
+        assert_eq!(GivenItemDto::from(GivenItem::Cash), GivenItemDto::Cash);
     }
 
     #[test]
@@ -6313,6 +6387,62 @@ mod validate_payload_tests {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
                 .unwrap_or_else(|e| panic!("{wire}: {e}"));
             assert_eq!(dto.to_core().unwrap(), want, "{wire}");
+            let view = UserActionView::from_metadata_action(
+                &serde_json::json!({"type": wire, "response": "accept"}),
+            )
+            .unwrap_or_else(|| panic!("history parses a stored {wire}"));
+            assert_eq!(view.action.kind, kind);
+        }
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §2: no payload, and history reads each back.
+    #[test]
+    fn the_seven_together_actions_of_v2_10_2_map_one_to_one() {
+        for (wire, kind, want) in [
+            (
+                "disco_together",
+                UserActionKind::DiscoTogether,
+                UserAction::DiscoTogether,
+            ),
+            (
+                "rock_climb_together",
+                UserActionKind::RockClimbTogether,
+                UserAction::RockClimbTogether,
+            ),
+            (
+                "mushroom_together",
+                UserActionKind::MushroomTogether,
+                UserAction::MushroomTogether,
+            ),
+            (
+                "sunbathe_together",
+                UserActionKind::SunbatheTogether,
+                UserAction::SunbatheTogether,
+            ),
+            (
+                "view_house_together",
+                UserActionKind::ViewHouseTogether,
+                UserAction::ViewHouseTogether,
+            ),
+            (
+                "hotpot_together",
+                UserActionKind::HotpotTogether,
+                UserAction::HotpotTogether,
+            ),
+            (
+                "high_speed_rail_together",
+                UserActionKind::HighSpeedRailTogether,
+                UserAction::HighSpeedRailTogether,
+            ),
+        ] {
+            let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
+                .unwrap_or_else(|e| panic!("{wire}: {e}"));
+            assert_eq!(dto.to_core().unwrap(), want, "{wire}");
+            assert_eq!(
+                serde_json::to_value(&want).unwrap(),
+                serde_json::json!({"type": wire})
+            );
             let view = UserActionView::from_metadata_action(
                 &serde_json::json!({"type": wire, "response": "accept"}),
             )

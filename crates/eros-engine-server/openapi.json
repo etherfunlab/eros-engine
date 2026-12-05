@@ -5687,7 +5687,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"` or `\"1.3\"`, `data`), at most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"` or `\"1.4\"`, `data`), at most 64 KiB once serialised."
           },
           "id": {
             "type": [
@@ -6283,6 +6283,13 @@
           "naked_dancing_together",
           "massaging_together",
           "naked_massaging_together",
+          "disco_together",
+          "rock_climbing_together",
+          "eating_mushrooms_together",
+          "sunbathing_together",
+          "house_viewing_together",
+          "eating_hotpot_together",
+          "on_high_speed_rail_together",
           "custom_together"
         ]
       },
@@ -6557,7 +6564,7 @@
       },
       "GivenItemDto": {
         "type": "string",
-        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`soup`) linger on the persona; valuables (`watch` through `horse`) do\nnot.",
+        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`ice_treat`) linger on the persona; valuables (`watch` through `book`) do\nnot. `cash` is refused on a request (the money action is `tip`); it is\nstill returned for a stored give of it.",
         "enum": [
           "cigarette",
           "alcohol",
@@ -6570,6 +6577,7 @@
           "cuisine",
           "dessert",
           "soup",
+          "ice_treat",
           "watch",
           "gem",
           "gold",
@@ -6584,7 +6592,14 @@
           "car",
           "motorcycle",
           "boat",
-          "horse"
+          "horse",
+          "bicycle",
+          "sports_car",
+          "off_road_vehicle",
+          "truck",
+          "necklace",
+          "handbag",
+          "book"
         ]
       },
       "GreetingDto": {
@@ -9025,7 +9040,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"` or `\"1.3\"`, `data`), at most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"` or `\"1.4\"`, `data`), at most 64 KiB once serialised."
           }
         },
         "additionalProperties": false
@@ -9160,7 +9175,7 @@
               "string",
               "null"
             ],
-            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\n`yukata`, or `custom` with `name`. It names the outfit to her and in the picture;\n`underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put\nthe ask under the rules of their group."
+            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, `disco`, `street`, `breaking`, `popping`, `locking`,\n`waacking`, `voguing`, `krump`, `shuffle`, `hula`, `turkish`, `taike`,\n`belly`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\n`yukata`, `leaves`, `ninja`, `samurai`, or `custom` with `name`. It\nnames the outfit to her and in the picture; `underwear`, `towel`,\n`leaves`, `lingerie`, `sexy_pajamas` and `topless` also put the ask\nunder the rules of their group."
           },
           "text": {
             "type": [
@@ -9242,6 +9257,13 @@
           "dance_naked_together",
           "massage_together",
           "massage_naked_together",
+          "disco_together",
+          "rock_climb_together",
+          "mushroom_together",
+          "sunbathe_together",
+          "view_house_together",
+          "hotpot_together",
+          "high_speed_rail_together",
           "custom_together",
           "challenge",
           "bet",

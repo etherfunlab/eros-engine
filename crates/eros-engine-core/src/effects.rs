@@ -40,7 +40,8 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Tea
         | GivenItem::Cuisine
         | GivenItem::Dessert
-        | GivenItem::Soup => Some(Shape::Front),
+        | GivenItem::Soup
+        | GivenItem::IceTreat => Some(Shape::Front),
         GivenItem::Alcohol => Some(Shape::Back),
         GivenItem::Medicine | GivenItem::Coffee | GivenItem::Herb => Some(Shape::Middle),
         GivenItem::Watch
@@ -57,7 +58,14 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Car
         | GivenItem::Motorcycle
         | GivenItem::Boat
-        | GivenItem::Horse => None,
+        | GivenItem::Horse
+        | GivenItem::Bicycle
+        | GivenItem::SportsCar
+        | GivenItem::OffRoadVehicle
+        | GivenItem::Truck
+        | GivenItem::Necklace
+        | GivenItem::Handbag
+        | GivenItem::Book => None,
     }
 }
 
@@ -337,7 +345,7 @@ mod tests {
     }
 
     /// Every valuable (spec 2026-10-13-give-categories-design.md §2).
-    const VALUABLES: [GivenItem; 15] = [
+    const VALUABLES: [GivenItem; 22] = [
         GivenItem::Watch,
         GivenItem::Gem,
         GivenItem::Gold,
@@ -353,6 +361,13 @@ mod tests {
         GivenItem::Motorcycle,
         GivenItem::Boat,
         GivenItem::Horse,
+        GivenItem::Bicycle,
+        GivenItem::SportsCar,
+        GivenItem::OffRoadVehicle,
+        GivenItem::Truck,
+        GivenItem::Necklace,
+        GivenItem::Handbag,
+        GivenItem::Book,
     ];
 
     /// Each new consumable takes the rows of the existing item that has its
@@ -368,6 +383,7 @@ mod tests {
             (GivenItem::Cuisine, GivenItem::Cigarette),
             (GivenItem::Dessert, GivenItem::Cigarette),
             (GivenItem::Soup, GivenItem::Cigarette),
+            (GivenItem::IceTreat, GivenItem::Dessert),
         ] {
             for q in (0..=7u8).chain([99]) {
                 assert_eq!(curve(item, q), curve(like, q), "{item:?} ×{q}");

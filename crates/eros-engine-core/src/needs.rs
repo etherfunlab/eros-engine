@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::GivenItem;
+use crate::types::{GivenItem, UserAction};
 
 /// One need's level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -30,18 +30,21 @@ pub struct Needs {
     #[serde(default)]
     pub outing: NeedLevel,
     /// `high` craves what she's hooked on: a smoke, a drink, weed, a coffee,
-    /// a good meal, something sweet, salty or spicy.
+    /// a good meal, something sweet, salty or spicy, a hot pot, something
+    /// cold.
     #[serde(default)]
     pub indulgence: NeedLevel,
 }
 
 /// Whether the persona smokes, drinks, uses weed, drinks coffee, loves good
-/// food, has a sweet tooth, a taste for salt or for spice:
-/// `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`,
-/// `sugar`, `salty`, `spicy`, each `None` when unset (spec 2026-10-28 §3,
-/// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
-/// design.md §5.1). `diet` (`art_metadata.diet`) is carried with them for the
-/// give roll alone: it is not a habit (§5.2).
+/// food, has a sweet tooth, a taste for salt or for spice, loves hot pot or
+/// loves something cold: `art_metadata.smoking`, `alcoholic`, `drug`,
+/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, each
+/// `None` when unset (spec 2026-10-28 §3, 2026-11-08 §4, 2026-11-28-dessert-
+/// soup-taste-habits-mean-and-drowsy-tones-design.md §5.1, 2026-12-06-
+/// together-actions-dances-items-habits-and-lucky-color-design.md §5).
+/// `diet` (`art_metadata.diet`) is carried with them for the give roll alone:
+/// it is not a habit (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Habits {
     pub smoking: Option<bool>,
@@ -52,12 +55,14 @@ pub struct Habits {
     pub sugar: Option<bool>,
     pub salty: Option<bool>,
     pub spicy: Option<bool>,
+    pub hotpot: Option<bool>,
+    pub ice: Option<bool>,
     /// `true` is on a diet.
     pub diet: Option<bool>,
 }
 
 impl Habits {
-    /// How many of the eight habits are `true`. `diet` is not one.
+    /// How many of the ten habits are `true`. `diet` is not one.
     pub fn count_true(self) -> usize {
         [
             self.smoking,
@@ -68,15 +73,18 @@ impl Habits {
             self.sugar,
             self.salty,
             self.spicy,
+            self.hotpot,
+            self.ice,
         ]
         .into_iter()
         .filter(|h| *h == Some(true))
         .count()
     }
 
-    /// The key for what `item` is: tobacco, alcohol, weed, coffee, a dish or
-    /// a dessert. `None` for any other item, or when the key is unset.
-    /// `salty` and `spicy` are the key of no item.
+    /// The key for what `item` is: tobacco, alcohol, weed, coffee, a dish, a
+    /// dessert or an ice treat. `None` for any other item, or when the key is
+    /// unset. `salty` and `spicy` are the key of no item; `hotpot` is the key
+    /// of the `hotpot_together` action, not of an item (`rolls_on_action`).
     pub fn uses(self, item: GivenItem) -> Option<bool> {
         match item {
             GivenItem::Cigarette => self.smoking,
@@ -85,20 +93,35 @@ impl Habits {
             GivenItem::Coffee => self.coffee,
             GivenItem::Cuisine => self.gluttony,
             GivenItem::Dessert => self.sugar,
+            GivenItem::IceTreat => self.ice,
             _ => None,
         }
     }
 
     /// Whether a give of `item` takes the habit roll: its key is explicitly
-    /// `false`, or she is on a diet and it is food, a dish or a dessert. A
-    /// diet decides alone, whatever she craves; soup and every drink pass.
+    /// `false`, or she is on a diet and it is food, a dish, a dessert or an
+    /// ice treat. A diet decides alone, whatever she craves; soup and every
+    /// drink pass.
     pub fn rolls_on(self, item: GivenItem) -> bool {
         self.uses(item) == Some(false)
             || (self.diet == Some(true)
                 && matches!(
                     item,
-                    GivenItem::Food | GivenItem::Cuisine | GivenItem::Dessert
+                    GivenItem::Food | GivenItem::Cuisine | GivenItem::Dessert | GivenItem::IceTreat
                 ))
+    }
+
+    /// Whether `action` takes the habit roll: a `hotpot_together` when
+    /// `hotpot` is explicitly `false` or she is on a diet (spec 2026-12-06-
+    /// together-actions-dances-items-habits-and-lucky-color-design.md §2.2),
+    /// whatever `gluttony` says; any other action as a give of what it has
+    /// her take (`UserAction::consumed`). `false` for an action that hands
+    /// her nothing.
+    pub fn rolls_on_action(self, action: &UserAction) -> bool {
+        match action {
+            UserAction::HotpotTogether => self.hotpot == Some(false) || self.diet == Some(true),
+            a => a.consumed().is_some_and(|(item, _)| self.rolls_on(item)),
+        }
     }
 }
 
@@ -189,13 +212,13 @@ pub fn next_change(rated: Needs, hours: f64, habits: Habits) -> Option<f64> {
 
 /// What an accepted give of `item` does to (social, indulgence), in levels
 /// (spec 2026-10-30 §2.1, 2026-11-08 §3, 2026-11-16 §4.2): tobacco, drink,
-/// weed, a dish and a dessert loosen her up; medicine and coffee do the
-/// opposite. `None` for an item that moves nothing, plain food and soup
+/// weed, a dish, a dessert and an ice treat loosen her up; medicine and
+/// coffee do the opposite. `None` for an item that moves nothing, plain food and soup
 /// included.
 fn give_move(item: GivenItem) -> Option<(i8, i8)> {
     use GivenItem::*;
     Some(match item {
-        Cigarette | Alcohol | Herb | Cuisine | Dessert => (1, 1),
+        Cigarette | Alcohol | Herb | Cuisine | Dessert | IceTreat => (1, 1),
         Medicine | Coffee => (-1, -1),
         _ => return None,
     })
@@ -719,6 +742,74 @@ mod tests {
     fn five_habits_drift_at_the_fastest_pace() {
         assert_eq!(habits(5).count_true(), 5);
         assert_eq!(indulgence_drift(habits(5)), indulgence_drift(habits(3)));
+    }
+
+    /// `ice` is the habit for an ice treat, which a diet rolls on as it does
+    /// a dessert, and which moves her needs as a dessert does (spec
+    /// 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §4.2, §5).
+    #[test]
+    fn an_ice_treat_reads_ice_and_diet() {
+        let no_ice = Habits {
+            ice: Some(false),
+            ..Habits::default()
+        };
+        assert!(no_ice.rolls_on(GivenItem::IceTreat));
+        assert!(!no_ice.rolls_on(GivenItem::Dessert));
+        let dieting = Habits {
+            diet: Some(true),
+            ice: Some(true),
+            ..Habits::default()
+        };
+        assert!(dieting.rolls_on(GivenItem::IceTreat));
+        assert!(!Habits::default().rolls_on(GivenItem::IceTreat));
+        assert_eq!(
+            Habits {
+                ice: Some(true),
+                ..Habits::default()
+            }
+            .uses(GivenItem::IceTreat),
+            Some(true)
+        );
+        for base in [all(Low), all(Mid), all(High)] {
+            assert_eq!(
+                after_give(Some(base), None, GivenItem::IceTreat),
+                after_give(Some(base), None, GivenItem::Dessert)
+            );
+        }
+    }
+
+    /// The ten habits count toward the drift; `hotpot` is the key of no item.
+    #[test]
+    fn hotpot_and_ice_are_habits() {
+        let h = Habits {
+            hotpot: Some(true),
+            ice: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(h.count_true(), 2);
+        assert_eq!(indulgence_drift(h), (High, 8.0));
+        let no_hotpot = Habits {
+            hotpot: Some(false),
+            ..Habits::default()
+        };
+        for i in [GivenItem::Cuisine, GivenItem::Food, GivenItem::Soup] {
+            assert!(!no_hotpot.rolls_on(i), "{i:?}");
+        }
+        let every = Habits {
+            smoking: Some(true),
+            alcoholic: Some(true),
+            drug: Some(true),
+            coffee: Some(true),
+            gluttony: Some(true),
+            sugar: Some(true),
+            salty: Some(true),
+            spicy: Some(true),
+            hotpot: Some(true),
+            ice: Some(true),
+            diet: Some(true),
+        };
+        assert_eq!(every.count_true(), 10);
     }
 
     /// `gluttony` is the habit for a dish; plain food has none (spec

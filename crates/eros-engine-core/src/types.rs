@@ -315,6 +315,23 @@ pub enum UserAction {
     },
     MassageTogether,
     MassageNakedTogether,
+    /// Seven more things the user asks to do with her (spec 2026-12-06-
+    /// together-actions-dances-items-habits-and-lucky-color-design.md §2),
+    /// each with every rule of the action it mirrors. Disco (as
+    /// `adventure_together`, `modern` only), rock climbing (as
+    /// `ski_together`) and magic mushrooms (as `adventure_together`) are
+    /// thrill actions; sunbathing (as `swim_together`, but dry), viewing a
+    /// house (as `walk_together`, `modern` only), hot pot (as
+    /// `drink_together`, a habit action on `hotpot`) and a high-speed train
+    /// ride (as `walk_together`, two to three hours, `modern` only) are
+    /// general.
+    DiscoTogether,
+    RockClimbTogether,
+    MushroomTogether,
+    SunbatheTogether,
+    ViewHouseTogether,
+    HotpotTogether,
+    HighSpeedRailTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
     /// `custom_together`. A general action: not emotional, and a refusal
@@ -571,6 +588,13 @@ impl UserAction {
             UserAction::DanceNakedTogether { .. } => Some(EventKind::NakedDancingTogether),
             UserAction::MassageTogether => Some(EventKind::MassagingTogether),
             UserAction::MassageNakedTogether => Some(EventKind::NakedMassagingTogether),
+            UserAction::DiscoTogether => Some(EventKind::DiscoTogether),
+            UserAction::RockClimbTogether => Some(EventKind::RockClimbingTogether),
+            UserAction::MushroomTogether => Some(EventKind::EatingMushroomsTogether),
+            UserAction::SunbatheTogether => Some(EventKind::SunbathingTogether),
+            UserAction::ViewHouseTogether => Some(EventKind::HouseViewingTogether),
+            UserAction::HotpotTogether => Some(EventKind::EatingHotpotTogether),
+            UserAction::HighSpeedRailTogether => Some(EventKind::OnHighSpeedRailTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
             _ => None,
         }
@@ -664,15 +688,19 @@ impl UserAction {
 
     /// What this action has her take, and how many: a `give` its item and
     /// quantity, a habit action one cigarette, herb or drink (spec
-    /// 2026-11-23-twelve-together-actions-and-propose-design.md §5). The habit
-    /// roll, the need move and the lingering effect all read it. `None` for
-    /// every other action.
+    /// 2026-11-23-twelve-together-actions-and-propose-design.md §5), a hot
+    /// pot one dish (spec 2026-12-06-together-actions-dances-items-habits-
+    /// and-lucky-color-design.md §2.2). The need move and the lingering
+    /// effect read it, and so does the habit roll, except that it reads a hot
+    /// pot on its own key (`Habits::rolls_on_action`). `None` for every other
+    /// action, magic mushrooms included.
     pub fn consumed(&self) -> Option<(GivenItem, u8)> {
         match self {
             UserAction::Give { item, quantity, .. } => Some((*item, *quantity)),
             UserAction::SmokeTogether => Some((GivenItem::Cigarette, 1)),
             UserAction::SmokeWeedTogether => Some((GivenItem::Herb, 1)),
             UserAction::DrinkTogether => Some((GivenItem::Alcohol, 1)),
+            UserAction::HotpotTogether => Some((GivenItem::Cuisine, 1)),
             _ => None,
         }
     }
@@ -772,12 +800,25 @@ pub enum DanceStyle {
     Folk,
     Contemporary,
     Geisha,
+    Disco,
+    Street,
+    Breaking,
+    Popping,
+    Locking,
+    Waacking,
+    Voguing,
+    Krump,
+    Shuffle,
+    Hula,
+    Turkish,
+    Taike,
+    Belly,
     Custom,
 }
 
 impl DanceStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [DanceStyle; 24] = [
+    pub const ALL: [DanceStyle; 37] = [
         DanceStyle::Ballroom,
         DanceStyle::Courtly,
         DanceStyle::Sexy,
@@ -801,6 +842,19 @@ impl DanceStyle {
         DanceStyle::Folk,
         DanceStyle::Contemporary,
         DanceStyle::Geisha,
+        DanceStyle::Disco,
+        DanceStyle::Street,
+        DanceStyle::Breaking,
+        DanceStyle::Popping,
+        DanceStyle::Locking,
+        DanceStyle::Waacking,
+        DanceStyle::Voguing,
+        DanceStyle::Krump,
+        DanceStyle::Shuffle,
+        DanceStyle::Hula,
+        DanceStyle::Turkish,
+        DanceStyle::Taike,
+        DanceStyle::Belly,
         DanceStyle::Custom,
     ];
 
@@ -830,6 +884,19 @@ impl DanceStyle {
             DanceStyle::Folk => "folk",
             DanceStyle::Contemporary => "contemporary",
             DanceStyle::Geisha => "geisha",
+            DanceStyle::Disco => "disco",
+            DanceStyle::Street => "street",
+            DanceStyle::Breaking => "breaking",
+            DanceStyle::Popping => "popping",
+            DanceStyle::Locking => "locking",
+            DanceStyle::Waacking => "waacking",
+            DanceStyle::Voguing => "voguing",
+            DanceStyle::Krump => "krump",
+            DanceStyle::Shuffle => "shuffle",
+            DanceStyle::Hula => "hula",
+            DanceStyle::Turkish => "turkish",
+            DanceStyle::Taike => "taike",
+            DanceStyle::Belly => "belly",
             DanceStyle::Custom => "custom",
         }
     }
@@ -865,6 +932,19 @@ impl DanceStyle {
             DanceStyle::Folk => "民族舞",
             DanceStyle::Contemporary => "现代舞",
             DanceStyle::Geisha => "日本艺伎舞",
+            DanceStyle::Disco => "迪斯科",
+            DanceStyle::Street => "街舞",
+            DanceStyle::Breaking => "霹雳舞",
+            DanceStyle::Popping => "机械舞",
+            DanceStyle::Locking => "锁舞",
+            DanceStyle::Waacking => "甩手舞",
+            DanceStyle::Voguing => "Voguing",
+            DanceStyle::Krump => "狂派舞",
+            DanceStyle::Shuffle => "曳步舞",
+            DanceStyle::Hula => "夏威夷草裙舞",
+            DanceStyle::Turkish => "土耳其舞",
+            DanceStyle::Taike => "台客舞",
+            DanceStyle::Belly => "埃及肚皮舞",
             DanceStyle::Custom => return None,
         })
     }
@@ -920,12 +1000,17 @@ pub enum WearStyle {
     JkUniform,
     Jersey,
     Yukata,
+    /// A few leaves for clothes: a naturism outfit (spec 2026-12-06-together-
+    /// actions-dances-items-habits-and-lucky-color-design.md §4.4).
+    Leaves,
+    Ninja,
+    Samurai,
     Custom,
 }
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 31] = [
+    pub const ALL: [WearStyle; 34] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -956,6 +1041,9 @@ impl WearStyle {
         WearStyle::JkUniform,
         WearStyle::Jersey,
         WearStyle::Yukata,
+        WearStyle::Leaves,
+        WearStyle::Ninja,
+        WearStyle::Samurai,
         WearStyle::Custom,
     ];
 
@@ -992,6 +1080,9 @@ impl WearStyle {
             WearStyle::JkUniform => "jk_uniform",
             WearStyle::Jersey => "jersey",
             WearStyle::Yukata => "yukata",
+            WearStyle::Leaves => "leaves",
+            WearStyle::Ninja => "ninja",
+            WearStyle::Samurai => "samurai",
             WearStyle::Custom => "custom",
         }
     }
@@ -1034,18 +1125,21 @@ impl WearStyle {
             WearStyle::JkUniform => "日式校服（JK 制服）",
             WearStyle::Jersey => "球衣",
             WearStyle::Yukata => "日式浴衣",
+            WearStyle::Leaves => "树叶做的衣服",
+            WearStyle::Ninja => "忍者服",
+            WearStyle::Samurai => "日本武士服",
             WearStyle::Custom => return None,
         })
     }
 
     /// The group of an `ask_wear` of this style (spec
     /// 2026-12-01-ask-wear-design.md §4; spec 2026-12-04-ask-wear-more-styles-
-    /// design.md): `underwear` and `towel` naturism, `lingerie` and
+    /// design.md): `underwear`, `towel` and `leaves` naturism, `lingerie` and
     /// `sexy_pajamas` passion, `topless` thrill, every other style, `custom`
     /// included, general.
     pub fn group(self) -> ActionGroup {
         match self {
-            WearStyle::Underwear | WearStyle::Towel => ActionGroup::Nude,
+            WearStyle::Underwear | WearStyle::Towel | WearStyle::Leaves => ActionGroup::Nude,
             WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
             _ => ActionGroup::General,
@@ -1054,18 +1148,21 @@ impl WearStyle {
 
     /// Whether she keeps this outfit into an event of `kind` instead of the
     /// engine dressing her for it (spec 2026-12-01-ask-wear-design.md §10): a
-    /// swimsuit or a towel into any of the five clothed wet kinds, a bathrobe
+    /// swimsuit or a towel into any of the five clothed wet kinds and into
+    /// sunbathing, which is dressed as a swim (spec 2026-12-06-together-
+    /// actions-dances-items-habits-and-lucky-color-design.md §2.1), a bathrobe
     /// or a yukata into the hot spring and the sauna (spec 2026-12-05-sauna-
     /// ladder-and-ask-wear-fkk-design.md §6).
     pub fn kept_in(self, kind: EventKind) -> bool {
         use EventKind::{
-            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
-            SwimmingTogether,
+            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
+            SurfingTogether, SwimmingTogether,
         };
         match self {
             WearStyle::Swimsuit | WearStyle::Towel => matches!(
                 kind,
                 SwimmingTogether
+                    | SunbathingTogether
                     | ScubaDivingTogether
                     | SurfingTogether
                     | HotSpringTogether
@@ -1110,10 +1207,14 @@ pub enum GivenItem {
     Cuisine,
     Dessert,
     Soup,
+    /// Something frozen and sweet: a cone, shaved ice, a tub, an ice pop.
+    IceTreat,
     Watch,
     Gem,
     Gold,
     Camera,
+    /// Handed over as notes. A `give` request no longer takes it (`tip` is
+    /// the money action); stored gives of it still read.
     Cash,
     Antique,
     Artwork,
@@ -1125,6 +1226,13 @@ pub enum GivenItem {
     Motorcycle,
     Boat,
     Horse,
+    Bicycle,
+    SportsCar,
+    OffRoadVehicle,
+    Truck,
+    Necklace,
+    Handbag,
+    Book,
 }
 
 /// Which of the persona's lists an item belongs to (spec
@@ -2553,6 +2661,14 @@ mod tests {
             (GivenItem::Motorcycle, "motorcycle"),
             (GivenItem::Boat, "boat"),
             (GivenItem::Horse, "horse"),
+            (GivenItem::IceTreat, "ice_treat"),
+            (GivenItem::Bicycle, "bicycle"),
+            (GivenItem::SportsCar, "sports_car"),
+            (GivenItem::OffRoadVehicle, "off_road_vehicle"),
+            (GivenItem::Truck, "truck"),
+            (GivenItem::Necklace, "necklace"),
+            (GivenItem::Handbag, "handbag"),
+            (GivenItem::Book, "book"),
         ] {
             assert_eq!(serde_json::to_value(item).unwrap(), wire);
             assert_eq!(
@@ -2710,7 +2826,7 @@ mod tests {
 
     // ── Dance styles (spec 2026-11-28-dance-styles-design.md §4–§6) ──
 
-    const DANCE_WORDS: [(DanceStyle, &str, &str); 23] = [
+    const DANCE_WORDS: [(DanceStyle, &str, &str); 36] = [
         (DanceStyle::Ballroom, "ballroom", "交际舞"),
         (DanceStyle::Courtly, "courtly", "宫廷舞"),
         (DanceStyle::Sexy, "sexy", "性感的舞"),
@@ -2734,6 +2850,19 @@ mod tests {
         (DanceStyle::Folk, "folk", "民族舞"),
         (DanceStyle::Contemporary, "contemporary", "现代舞"),
         (DanceStyle::Geisha, "geisha", "日本艺伎舞"),
+        (DanceStyle::Disco, "disco", "迪斯科"),
+        (DanceStyle::Street, "street", "街舞"),
+        (DanceStyle::Breaking, "breaking", "霹雳舞"),
+        (DanceStyle::Popping, "popping", "机械舞"),
+        (DanceStyle::Locking, "locking", "锁舞"),
+        (DanceStyle::Waacking, "waacking", "甩手舞"),
+        (DanceStyle::Voguing, "voguing", "Voguing"),
+        (DanceStyle::Krump, "krump", "狂派舞"),
+        (DanceStyle::Shuffle, "shuffle", "曳步舞"),
+        (DanceStyle::Hula, "hula", "夏威夷草裙舞"),
+        (DanceStyle::Turkish, "turkish", "土耳其舞"),
+        (DanceStyle::Taike, "taike", "台客舞"),
+        (DanceStyle::Belly, "belly", "埃及肚皮舞"),
     ];
 
     #[test]
@@ -2753,15 +2882,15 @@ mod tests {
             "「机械舞」"
         );
         assert_eq!(DanceStyle::parse("waltz"), None);
-        assert_eq!(DanceStyle::ALL.len(), 24);
+        assert_eq!(DanceStyle::ALL.len(), 37);
         let mut names: Vec<&str> = DanceStyle::ALL.iter().map(|s| s.as_str()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 24, "no style twice");
+        assert_eq!(names.len(), 37, "no style twice");
         for (i, (style, _, _)) in DANCE_WORDS.iter().enumerate() {
             assert_eq!(DanceStyle::ALL[i], *style, "the spec's order");
         }
-        assert_eq!(DanceStyle::ALL[23], DanceStyle::Custom);
+        assert_eq!(DanceStyle::ALL[36], DanceStyle::Custom);
     }
 
     fn styled(style: DanceStyle, name: Option<&str>) -> [UserAction; 3] {
@@ -3032,6 +3161,9 @@ mod tests {
             ),
             (WearStyle::Jersey, "jersey", Some("球衣"), General),
             (WearStyle::Yukata, "yukata", Some("日式浴衣"), General),
+            (WearStyle::Leaves, "leaves", Some("树叶做的衣服"), Nude),
+            (WearStyle::Ninja, "ninja", Some("忍者服"), General),
+            (WearStyle::Samurai, "samurai", Some("日本武士服"), General),
             (WearStyle::Custom, "custom", None, General),
         ];
         assert_eq!(
@@ -3284,5 +3416,32 @@ mod tests {
         assert_eq!(ask(None).fkk_undress(true, true), Some(Undress::Half));
         assert_eq!(ask(None).fkk_undress(true, false), None);
         assert_eq!(UserAction::AskStrip.fkk_undress(true, true), None);
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §2: the wire names, and a swimsuit or a towel she was asked
+    /// into is kept into sunbathing as into a swim.
+    #[test]
+    fn the_seven_together_actions_of_v2_10_2_have_their_wire_names() {
+        for (action, wire) in [
+            (UserAction::DiscoTogether, "disco_together"),
+            (UserAction::RockClimbTogether, "rock_climb_together"),
+            (UserAction::MushroomTogether, "mushroom_together"),
+            (UserAction::SunbatheTogether, "sunbathe_together"),
+            (UserAction::ViewHouseTogether, "view_house_together"),
+            (UserAction::HotpotTogether, "hotpot_together"),
+            (
+                UserAction::HighSpeedRailTogether,
+                "high_speed_rail_together",
+            ),
+        ] {
+            let json = serde_json::json!({ "type": wire });
+            assert_eq!(serde_json::to_value(&action).unwrap(), json);
+            assert_eq!(serde_json::from_value::<UserAction>(json).unwrap(), action);
+        }
+        for style in [WearStyle::Swimsuit, WearStyle::Towel] {
+            assert!(style.kept_in(EventKind::SunbathingTogether), "{style:?}");
+        }
+        assert!(!WearStyle::Bathrobe.kept_in(EventKind::SunbathingTogether));
     }
 }
