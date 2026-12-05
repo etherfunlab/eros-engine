@@ -1509,7 +1509,7 @@ refused action ([affinity-model.md](affinity-model.md#refused-actions)):
 | a thrill action, an `ask_wear` of `topless` included | bond |
 | `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together`: the naturism counterparts of four of those outdoor six | bond and chemistry |
 | a `sex_together` that names its act | bond and chemistry |
-| any other, `custom_together`, the habit actions and every other `ask_wear` included | chemistry |
+| any other, `custom_together`, the habit actions `smoke_together` and `drink_together`, and every other `ask_wear` included | chemistry |
 
 The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
 period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,

@@ -1149,7 +1149,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | 刺激组动作，包括 `topless` 的 `ask_wear` | bond |
 | `streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together`：上面六种户外动作里四种在天然组的对应动作 | bond 和 chemistry |
 | 带了 `name` 的 `sex_together` | bond 和 chemistry |
-| 其余所有，包括 `custom_together`、三个习惯动作和其余的 `ask_wear` | chemistry |
+| 其余所有，包括 `custom_together`、习惯动作 `smoke_together` 和 `drink_together`，以及其余的 `ask_wear` | chemistry |
 
 `sex_together` 在门槛上被拒，代价和被判官拒绝一样。她的世界或经期判的拒绝什么都不降。affinity 事件行的 `context.tier_drop` 是 `bond`、`chemistry`，两条线都降时是 `both`。
 

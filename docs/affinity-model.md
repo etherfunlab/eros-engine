@@ -265,7 +265,7 @@ roll can refuse whatever the judge says
   position inside the lower tier; a tier-1 line goes to `0`. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
-  `surf_together`, `ski_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `ski_together`, `fish_together`,
+  `surf_together`, `ski_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together` and `ride_horse_together` touch Bond; their naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
   `sex_together` that names its act, touch both lines; every other physical action touches
