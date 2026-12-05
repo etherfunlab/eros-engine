@@ -104,6 +104,12 @@ params = { reasoning = { effort = "low" } }
 #tasks  = ["pde_decision"]
 #params = { reasoning = { effort = "low" } }
 #
+# Video prompt composer reasoning (optional, with [tasks.chat_video_prompt_compose]).
+# The task reads a picture and writes what happens next; reasoning helps it.
+#[[providers.openrouter.body]]
+#tasks  = ["chat_video_prompt_compose"]
+#params = { reasoning = { effort = "medium" } }
+#
 # OpenRouter routing prefs (the former [defaults].ignore_providers /
 # provider_sort) are now body params on the reserved openrouter entry —
 # bare provider slugs, no @openrouter suffix:
@@ -564,6 +570,35 @@ model_name_display_override = true
 # `filter_prompt` accepts the same three shapes as the composer above (plain /
 # array-by-index / table-by-key), selected per request via `prompt_variant` on
 # the edit body, with the same "a miss falls back to the built-in" rule.
+#filter_prompt = """
+#…your override here…
+#"""
+#
+# ── Video prompt composer (chat_video_prompt_compose) ───────────────────────
+# Powers POST /v2/comp/session/{session_id}/message/{message_id}/video/compose
+# and its GET: for a picture she sent, the engine writes one short motion
+# instruction for an image-to-video model, from what the picture cannot show
+# (the event under way, who leads, what she said with it, what the user asks
+# to see). The request starts a job; the GET reads its result. The engine
+# draws no video.
+#
+# OPTIONAL. Without this block both routes answer 501.
+#
+# The model must accept image input: the client may pass the picture as drawn.
+# The engine does not check. Reasoning is recommended, so give the task its
+# own body rule (see providers.toml) and room in `max_tokens`: reasoning
+# tokens count against it. `timeout_secs` is one attempt's limit, default 120.
+#[tasks.chat_video_prompt_compose]
+#model        = "x-ai/grok-4.7"
+#fallback     = ["deepseek/deepseek-v4.1-flash-1017"]
+#retry_depth  = 1
+#temperature  = 0.7
+#max_tokens   = 4000
+#timeout_secs = 120
+
+# To replace the built-in prompt, add a plain `filter_prompt` to the block
+# above. The answer contract is JSON {"prompt": "…"}; an answer that is not
+# JSON is taken whole.
 #filter_prompt = """
 #…your override here…
 #"""

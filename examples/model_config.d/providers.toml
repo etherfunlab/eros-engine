@@ -104,6 +104,12 @@ params = { reasoning = { effort = "low" } }
 #tasks  = ["pde_decision"]
 #params = { reasoning = { effort = "low" } }
 #
+# Video prompt composer reasoning (optional, with [tasks.chat_video_prompt_compose]).
+# The task reads a picture and writes what happens next; reasoning helps it.
+#[[providers.openrouter.body]]
+#tasks  = ["chat_video_prompt_compose"]
+#params = { reasoning = { effort = "medium" } }
+#
 # OpenRouter routing prefs (the former [defaults].ignore_providers /
 # provider_sort) are now body params on the reserved openrouter entry —
 # bare provider slugs, no @openrouter suffix:

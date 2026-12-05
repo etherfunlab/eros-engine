@@ -13,7 +13,7 @@ MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d eros-engine serve
 | `providers.toml` | `[providers]` entries and body rules, plus the notes on model forms |
 | `presets.toml` | `[model_presets]`: model + fallback pairs that task blocks name with `model_preset` |
 | `chat.toml` | `chat_companion`, and the optional `chat_output_filter`, `chat_input_filter`, `chat_voice` |
-| `chat_vision.toml` | the optional `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose` |
+| `chat_vision.toml` | the optional `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose` |
 | `insights.toml` | `insight_extraction`, `profile_rebuild` |
 | `character_insights.toml` | `character_insight_extraction`, `character_insight_structuring` |
 | `user_insights.toml` | `user_insight_extraction`, `user_insight_structuring` |
