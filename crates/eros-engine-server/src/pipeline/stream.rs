@@ -14187,7 +14187,7 @@ data: [DONE]\n\n";
                 );
             } else {
                 assert_eq!(slot, "红色旗袍");
-                assert!(reply.contains("- 此刻的穿着：红色旗袍"), "{reply}");
+                assert!(reply.contains("- 此刻的穿着：红色旗袍\n"), "{reply}");
                 assert!(!reply.contains("解开了一半"), "{reply}");
                 assert!(!reply.contains("天体"), "{reply}");
                 assert!(!composer[0].contains("天体"), "{}", composer[0]);
@@ -35912,7 +35912,7 @@ data: [DONE]\n\n"
             } else {
                 assert!(!judge.contains("天体"), "{judge}");
                 assert_eq!(slot, "黑白女仆装");
-                assert!(reply.contains("- 此刻的穿着：女仆装"), "{reply}");
+                assert!(reply.contains("- 此刻的穿着：女仆装\n"), "{reply}");
                 assert!(!reply.contains("解开了一半"), "{reply}");
                 assert!(!reply.contains("天体"), "{reply}");
             }
