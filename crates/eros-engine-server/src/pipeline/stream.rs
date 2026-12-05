@@ -7396,6 +7396,9 @@ pub(crate) fn run_stream_with(
                             stored_place: facts.stored_place().cloned(),
                             romance_compatible: pair.compatible,
                         });
+                    let reaction_bg = crate::pipeline::post_process::ReactionTurn {
+                        user_image: facts.user_image.clone(),
+                    };
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
                             state_bg,
@@ -7408,6 +7411,7 @@ pub(crate) fn run_stream_with(
                             produced,
                             locale_bg,
                             secretary_bg,
+                            Some(reaction_bg),
                         )
                         .await;
                     });
@@ -8017,6 +8021,9 @@ pub(crate) fn run_stream_with(
                     stored_place: facts.stored_place().cloned(),
                     romance_compatible: pair.compatible,
                 });
+                let reaction_bg = crate::pipeline::post_process::ReactionTurn {
+                    user_image: facts.user_image.clone(),
+                };
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
                         state_bg,
@@ -8029,6 +8036,7 @@ pub(crate) fn run_stream_with(
                         produced,
                         locale_bg,
                         secretary_bg,
+                        Some(reaction_bg),
                     )
                     .await;
                 });
