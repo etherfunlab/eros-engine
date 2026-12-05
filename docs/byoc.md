@@ -12,7 +12,7 @@ An imported card always starts a new character: a new instance with no history
 from any other instance. The engine does not know where a card came from.
 
 Design: [BYOC design](superpowers/specs/2026-10-16-byoc-design.md). Card
-format: [Eros character card v1.3](eros-character-v1.3.md).
+format: [Eros character card v1.4](eros-character-v1.4.md).
 
 ## Turning it on
 
@@ -132,7 +132,7 @@ After create, open sessions with `POST /comp/chat/start` and the new
 ## Sealing a card
 
 The plaintext is the UTF-8 JSON of an
-[Eros character card v1.3](eros-character-v1.3.md), at most 64 KiB. Third-party
+[Eros character card v1.4](eros-character-v1.4.md), at most 64 KiB. Third-party
 formats are converted by the downstream before sealing.
 
 ```
@@ -230,9 +230,9 @@ nothing else of the character.
     `composed_prompt` — the style preset, the card's `appearance` verbatim and
     the composer's subject — and `appearance` again in its `inputs` snapshot,
     for the stream, compose and image-edit routes. When the wardrobe steward
-    was called for a picture, the row also keeps the card's `clothing` brief
-    and the wardrobe list, as `inputs.wardrobe.brief` and
-    `inputs.wardrobe.items`.
+    was called for a picture, the row also keeps the card's `clothing` brief,
+    the wardrobe list and the `lucky_color`, as `inputs.wardrobe.brief`,
+    `inputs.wardrobe.items` and `inputs.wardrobe.lucky_color`.
   - `engine.chat_scene_events` keeps, in each row's `payload.role`, the card's
     name, gender, age and world setting, as the
     [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
@@ -240,7 +240,7 @@ nothing else of the character.
 - The engine reads back from `engine.chat_images_events` a picture's clothing
   slot, its source, the outfit style an `ask_wear` named and its time, for the
   `topless` line of an accepted `ask_wear` (its lower half comes from her last
-  picture) and what a wet together event keeps on her; these are the engine's own output or the
+  picture) and what a wet together event or sunbathing keeps on her; these are the engine's own output or the
   caller's input, and no field of the card is read back. The
   [video prompt job](model-config.md#taskschat_video_prompt_compose--video-prompt-composer-opt-in)
   reads back two more, the picture's `inputs.current_state` and
@@ -270,8 +270,8 @@ nothing else of the character.
   directly cannot.
 - The key is stored as is. A reader of the database finds keys, and of the
   cards only what the image audit keeps: the `appearance`, and, for a picture
-  the wardrobe steward was called for, the `clothing` brief and the wardrobe
-  list; and what the scene rows keep: the name, gender, age and world setting.
+  the wardrobe steward was called for, the `clothing` brief, the wardrobe
+  list and the `lucky_color`; and what the scene rows keep: the name, gender, age and world setting.
 - A BYOC turn sends the whole reply prompt, the card included, to the model
   provider, as it does for any persona.
 - Where cards come from, who may bring one and what content is acceptable are

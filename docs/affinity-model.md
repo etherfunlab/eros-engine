@@ -254,8 +254,8 @@ during an offline stretch moves none of them (see
 A chat turn can carry a user action (see the `action` field in
 [api-reference.md](api-reference.md)). The PDE judge decides before the reply
 whether the persona accepts it; without a definite refusal the engine accepts,
-except for a give of tobacco, alcohol, weed, coffee or a dish her persona does not take, or the
-user's ask to smoke, smoke weed or drink with her when she does not, which a
+except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert or an ice treat her persona does not take, or the
+user's ask to smoke, smoke weed, drink or eat hot pot with her when she does not, which a
 roll can refuse whatever the judge says
 ([persona settings](life-events-needs.md#persona-settings)).
 
@@ -265,7 +265,7 @@ roll can refuse whatever the judge says
   position inside the lower tier; a tier-1 line goes to `0`. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
-  `surf_together`, `ski_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
+  `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together` and `ride_horse_together` touch Bond; their naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
   `sex_together` that names its act, touch both lines; every other physical action touches
@@ -292,10 +292,10 @@ roll can refuse whatever the judge says
   `toilet_together` to a machine persona. None of the refusals for the pair's scope is made when
   its Chemistry is at tier 5
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
-  `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together` to one
-  whose `setting` is, are refused the same way and drop no line. The other together actions,
-  the naturism ones included, have no such rule. A `smoke_together` or
-  `drink_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
+  `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together`, `disco_together`,
+  `view_house_together` or `high_speed_rail_together` to one whose `setting` is, are refused the same way and drop no line. The other together actions,
+  the naturism ones included, have no such rule. A `smoke_together`,
+  `drink_together` or `hotpot_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
