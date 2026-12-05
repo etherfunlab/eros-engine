@@ -277,6 +277,11 @@ const TIER_BOUNDS: [(f64, f64); 5] = [
     (TIER4_HI, 1.0),
 ];
 
+/// The lowest score of `tier` (1..=5, clamped).
+pub fn tier_floor(tier: u8) -> f64 {
+    TIER_BOUNDS[usize::from(tier.clamp(1, 5)) - 1].0
+}
+
 /// Keeps a dropped line strictly inside the tier below, clear of float error
 /// at its edges: a target exactly on a lower bound can scale back to a hair
 /// under it and cost a second tier.
