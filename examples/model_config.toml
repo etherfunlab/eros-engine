@@ -1046,6 +1046,26 @@ max_tokens = 400
 #  都没有就按对话能确定的写,确定不了就只输出（无）。
 #"""
 
+# ── 表情回应 (chat_reaction) ───────────────────────────────────────────────
+# OPT-IN。配了 filter_prompt 就在她回复过的 1:1 聊天轮结束后，由引擎先掷骰，
+# 掷中才调用本 task，让她给对方刚发的那条消息按一个表情（或不按）。
+# probability：每轮调用的概率，0.0–1.0，不写为 0.25；超出范围拒绝启动。
+# 可选范围跟 CHAT_REACTION_EMOJI 走。结果写在那条用户消息的 reaction 上，读历史可见。
+#[tasks.chat_reaction]
+#model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite"]
+#temperature = 0.7
+#max_tokens  = 40
+#probability = 0.25
+#filter_prompt = """
+#你在替角色决定:要不要给对方刚发的这条消息按一个表情。
+#读 [角色人格]、[最近对话]、[对方这条消息] 和 [她的回复],按她的性格和这段对话的气氛选。
+#只输出 JSON:{"emoji":"…"}。
+#  emoji 是恰好一个表情符号;有 [可用表情] 时只能从里面选。
+#  这条消息不值得按、或者她的回复已经把意思说尽了,就输出 {"emoji":""}。
+#不要输出 JSON 以外的任何内容。
+#"""
+
 # Activity judge: settles a date (docs/activities.md) in one call after it
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:

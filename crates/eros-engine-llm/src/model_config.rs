@@ -910,6 +910,11 @@ pub struct TaskConfig {
     /// message instead of letting the key silently no-op.
     #[serde(default)]
     pub reasoning: Option<toml::Value>,
+    /// `chat_reaction` only: the chance in `[0.0, 1.0]` that a chat turn
+    /// calls the task (spec 2026-12-05-chat-reaction-design.md §4). Absent ⇒
+    /// `DEFAULT_REACTION_PROBABILITY`. Read only on `[tasks.chat_reaction]`.
+    #[serde(default)]
+    pub probability: Option<f64>,
     /// Client-facing display override for `meta.model` (chat task only).
     /// Task-level; tiers inherit. Absent → `None` (treated as `false` → the
     /// `model` field is omitted from chat `meta` frames). See `DisplayOverride`.
@@ -1452,6 +1457,21 @@ pub struct ResolvedWardrobe {
     pub max_tokens: u32,
     pub steward_prompt: String,
     pub retry_depth: u32,
+    pub sampling: Sampling,
+}
+
+/// Resolved `chat_reaction` task (spec 2026-12-05-chat-reaction-design.md
+/// §4): `prompt` is the configured `filter_prompt`, the system instruction;
+/// the engine builds the user payload and rolls `probability` before it
+/// calls. `fallback_model` is already truncated to `retry_depth`.
+#[derive(Debug, Clone)]
+pub struct ResolvedReaction {
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub prompt: String,
+    pub probability: f64,
     pub sampling: Sampling,
 }
 
@@ -2403,6 +2423,49 @@ impl ModelConfig {
             retry_depth,
             sampling: m.sampling,
         })
+    }
+
+    /// Side-effect-free: true iff `[tasks.chat_reaction]` is present with a
+    /// non-blank plain `filter_prompt` (spec 2026-12-05-chat-reaction-
+    /// design.md §4). It never calls `resolve()`, which advances the
+    /// round-robin cursor.
+    pub fn reaction_enabled(&self) -> bool {
+        self.scene_prompt_set(REACTION_TASK)
+    }
+
+    /// Resolve the reaction task. `None` unless `reaction_enabled()`.
+    /// Task-level only (no tier override).
+    pub fn resolve_reaction(&self) -> Option<ResolvedReaction> {
+        if !self.reaction_enabled() {
+            return None;
+        }
+        let task_cfg = self.tasks.get(REACTION_TASK)?;
+        let prompt = plain_or_empty(task_cfg.filter_prompt.as_ref());
+        let retry_depth = task_cfg.retry_depth.unwrap_or(1);
+        let probability = task_cfg.probability.unwrap_or(DEFAULT_REACTION_PROBABILITY);
+        let m = self.resolve(REACTION_TASK, None);
+        let mut fallback_model = m.fallback_model;
+        fallback_model.truncate(retry_depth as usize);
+        Some(ResolvedReaction {
+            model: m.model,
+            fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            prompt,
+            probability,
+            sampling: m.sampling,
+        })
+    }
+
+    /// `[tasks.chat_reaction].probability` outside `[0.0, 1.0]` is refused
+    /// rather than clamped (spec 2026-12-05-chat-reaction-design.md §4).
+    pub fn validate_reaction(&self) -> Result<(), String> {
+        match self.tasks.get(REACTION_TASK).and_then(|t| t.probability) {
+            Some(p) if !p.is_finite() || !(0.0..=1.0).contains(&p) => Err(format!(
+                "[tasks].{REACTION_TASK}.probability: must be in [0.0, 1.0], got {p}"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Side-effect-free: true iff `[tasks.pde_scene]` is present with a
@@ -3361,6 +3424,14 @@ pub const ACTIVITY_JUDGE_TASK: &str = "activity_judge";
 /// The prompt is the block's plain `filter_prompt`.
 pub const WARDROBE_TASK: &str = "pde_wardrobe";
 
+/// The reaction task: after a chat turn she may tap an emoji onto the user's
+/// message. The prompt is the block's plain `filter_prompt`.
+pub const REACTION_TASK: &str = "chat_reaction";
+
+/// The chance that a chat turn calls `chat_reaction` when the block sets no
+/// `probability`.
+pub const DEFAULT_REACTION_PROBABILITY: f64 = 0.25;
+
 /// The scene director, which decides where a character is this turn. The
 /// prompt is the block's plain `filter_prompt`.
 pub const SCENE_DIRECTOR_TASK: &str = "pde_scene";
@@ -3401,6 +3472,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     WARDROBE_TASK,
     SCENE_DIRECTOR_TASK,
     SCENE_SECRETARY_TASK,
+    REACTION_TASK,
     "insight_extraction",
     DREAMING_SCAN_TASK,
     ARC_REWRITE_TASK,
@@ -6651,6 +6723,86 @@ filter_prompt = "只根据产品资料作答。"
     #[test]
     fn wardrobe_is_a_known_chat_task() {
         assert!(KNOWN_CHAT_TASKS.contains(&WARDROBE_TASK));
+    }
+
+    /// Spec 2026-12-05-chat-reaction-design.md §4.
+    #[test]
+    fn reaction_is_off_without_a_prompt() {
+        let none = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"c\"\n").unwrap();
+        assert!(!none.reaction_enabled() && none.resolve_reaction().is_none());
+        let blank = ModelConfig::from_toml_str(
+            "[tasks.chat_reaction]\nmodel = \"r\"\nfilter_prompt = \"  \"\n",
+        )
+        .unwrap();
+        assert!(!blank.reaction_enabled() && blank.resolve_reaction().is_none());
+    }
+
+    #[test]
+    fn reaction_resolves_with_the_default_probability() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_reaction]\nmodel = \"r\"\nfallback = [\"r2\", \"r3\"]\n\
+             max_tokens = 40\nfilter_prompt = \"pick one\"\n",
+        )
+        .unwrap();
+        assert!(cfg.reaction_enabled());
+        let r = cfg.resolve_reaction().unwrap();
+        assert_eq!(r.model, "r");
+        assert_eq!(r.fallback_model, vec!["r2".to_string()], "retry_depth 1");
+        assert_eq!(r.max_tokens, 40);
+        assert_eq!(r.prompt, "pick one");
+        assert_eq!(r.probability, DEFAULT_REACTION_PROBABILITY);
+        assert_eq!(DEFAULT_REACTION_PROBABILITY, 0.25);
+    }
+
+    #[test]
+    fn reaction_reads_its_probability() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_reaction]\nmodel = \"r\"\nprobability = 0.6\nfilter_prompt = \"pick one\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.resolve_reaction().unwrap().probability, 0.6);
+        assert!(cfg.validate_reaction().is_ok());
+    }
+
+    #[test]
+    fn validate_reaction_refuses_out_of_range() {
+        for bad in ["1.5", "-0.1"] {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_reaction]\nmodel = \"r\"\nprobability = {bad}\nfilter_prompt = \"p\"\n"
+            ))
+            .unwrap();
+            let err = cfg.validate_reaction().unwrap_err();
+            assert!(
+                err.contains("chat_reaction") && err.contains("probability"),
+                "{err}"
+            );
+        }
+        let absent = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"c\"\n").unwrap();
+        assert!(absent.validate_reaction().is_ok());
+    }
+
+    #[test]
+    fn reaction_is_a_known_chat_task() {
+        assert!(KNOWN_CHAT_TASKS.contains(&REACTION_TASK));
+    }
+
+    /// The example block ships commented out and resolves once uncommented.
+    #[test]
+    fn the_example_reaction_block_resolves() {
+        let text = include_str!("../../../examples/model_config.d/affinity.toml");
+        let start = text
+            .find("#[tasks.chat_reaction]")
+            .expect("the example block");
+        let block: String = text[start..]
+            .lines()
+            .take_while(|l| l.starts_with('#'))
+            .map(|l| format!("{}\n", &l[1..]))
+            .collect();
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented block parses");
+        let r = cfg.resolve_reaction().expect("it resolves");
+        assert_eq!(r.probability, 0.25);
+        assert!(r.prompt.contains("{\"emoji\":\"…\"}"), "{}", r.prompt);
+        assert!(cfg.validate_reaction().is_ok());
     }
 
     #[test]

@@ -1791,34 +1791,52 @@ pub(crate) fn user_action_context(
 
 // ── Message reactions (spec 2026-10-05-message-reactions-design.md §6) ─────
 
-/// One reacted assistant message as `[reactions]` renders it.
+/// One reacted message as `[reactions]` renders it: her own message the
+/// user reacted to, or with `by_her` the user's message she reacted to (spec
+/// 2026-12-05-chat-reaction-design.md §9).
+#[derive(Default)]
 pub(crate) struct ReactionLine<'a> {
     pub content: &'a str,
+    /// The row carries a picture: hers, or the one the user sent.
     pub is_image: bool,
+    /// The row carries a user action. Read on a `by_her` line only.
+    pub is_action: bool,
     pub emoji: &'a str,
+    /// The row is the user's and the reaction hers.
+    pub by_her: bool,
 }
 
-/// How much of the persona's own line a reaction quotes.
+/// How much of a message a reaction quotes.
 const REACTION_QUOTE_CHARS: usize = 20;
 
-/// The per-turn `[reactions]` fragment: what the user reacted to since their
-/// previous message, oldest first. Each line names the persona's own message
-/// with 「你」 and the reactor with 「对方」. The quote has its whitespace
-/// collapsed to single spaces before the cut. Empty when there is nothing to say.
+/// The per-turn `[reactions]` fragment: the reactions set since the user's
+/// previous message, oldest first. A line names the persona with 「你」 and the
+/// user with 「对方」, whichever side reacted. The quote has its whitespace
+/// collapsed to single spaces before the cut. A row with no text reads as its
+/// picture, a user's also as its action, and otherwise gives no line. Empty
+/// when there is nothing to say.
 pub(crate) fn reactions_context(lines: &[ReactionLine<'_>]) -> String {
     let body: Vec<String> = lines
         .iter()
         .filter_map(|l| {
             let text = l.content.split_whitespace().collect::<Vec<_>>().join(" ");
-            if text.is_empty() {
-                l.is_image
-                    .then(|| format!("你发的照片，对方回了 {}", l.emoji))
-            } else {
+            let emoji = l.emoji;
+            if !text.is_empty() {
                 let mut quote: String = text.chars().take(REACTION_QUOTE_CHARS).collect();
                 if text.chars().count() > REACTION_QUOTE_CHARS {
                     quote.push('…');
                 }
-                Some(format!("你说的「{quote}」，对方回了 {}", l.emoji))
+                return Some(if l.by_her {
+                    format!("对方说的「{quote}」，你回了 {emoji}")
+                } else {
+                    format!("你说的「{quote}」，对方回了 {emoji}")
+                });
+            }
+            match (l.by_her, l.is_image, l.is_action) {
+                (false, true, _) => Some(format!("你发的照片，对方回了 {emoji}")),
+                (true, true, _) => Some(format!("对方发的图片，你回了 {emoji}")),
+                (true, false, true) => Some(format!("对方的动作，你回了 {emoji}")),
+                _ => None,
             }
         })
         .collect();
@@ -9251,16 +9269,19 @@ mod tests {
                 content: "今晚想吃什么",
                 is_image: false,
                 emoji: "❤️",
+                ..Default::default()
             },
             ReactionLine {
                 content: "",
                 is_image: true,
                 emoji: "🔥",
+                ..Default::default()
             },
             ReactionLine {
                 content: long,
                 is_image: false,
                 emoji: "😂",
+                ..Default::default()
             },
         ]);
         assert_eq!(
@@ -9270,11 +9291,62 @@ mod tests {
     }
 
     #[test]
+    fn reactions_context_words_her_own() {
+        let hers = |content, is_image, is_action, emoji| ReactionLine {
+            content,
+            is_image,
+            is_action,
+            emoji,
+            by_her: true,
+        };
+        assert_eq!(
+            reactions_context(&[hers("我升职了", false, false, "🎉")]),
+            "\n\n[reactions]\n对方说的「我升职了」，你回了 🎉"
+        );
+        // A row with no text: the picture the user sent, else the action.
+        assert_eq!(
+            reactions_context(&[hers("", true, true, "😍")]),
+            "\n\n[reactions]\n对方发的图片，你回了 😍"
+        );
+        assert_eq!(
+            reactions_context(&[hers(" ", false, true, "😳")]),
+            "\n\n[reactions]\n对方的动作，你回了 😳"
+        );
+        assert_eq!(reactions_context(&[hers("", false, false, "😳")]), "");
+        // Text wins over the picture and the action, and is cut as her own is.
+        let long = "一二三四五六七八九十一二三四五六七八九十多出来";
+        assert_eq!(
+            reactions_context(&[hers(long, true, true, "🎉")]),
+            "\n\n[reactions]\n对方说的「一二三四五六七八九十一二三四五六七八九十…」，你回了 🎉"
+        );
+        // Both sides in one list keep the order given.
+        let s = reactions_context(&[
+            ReactionLine {
+                content: "今晚想吃什么",
+                emoji: "❤️",
+                ..Default::default()
+            },
+            hers("我升职了", false, false, "🎉"),
+            ReactionLine {
+                content: "",
+                is_image: true,
+                emoji: "🔥",
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(
+            s,
+            "\n\n[reactions]\n你说的「今晚想吃什么」，对方回了 ❤️\n对方说的「我升职了」，你回了 🎉\n你发的照片，对方回了 🔥"
+        );
+    }
+
+    #[test]
     fn reactions_context_collapses_whitespace_in_the_quote() {
         let s = reactions_context(&[ReactionLine {
             content: "第一行\n\n第二行",
             is_image: false,
             emoji: "❤️",
+            ..Default::default()
         }]);
         assert_eq!(s, "\n\n[reactions]\n你说的「第一行 第二行」，对方回了 ❤️");
     }
@@ -9286,7 +9358,8 @@ mod tests {
             reactions_context(&[ReactionLine {
                 content: "  ",
                 is_image: false,
-                emoji: "❤️"
+                emoji: "❤️",
+                ..Default::default()
             }]),
             ""
         );
@@ -9295,7 +9368,8 @@ mod tests {
             reactions_context(&[ReactionLine {
                 content: exactly_twenty,
                 is_image: false,
-                emoji: "❤️"
+                emoji: "❤️",
+                ..Default::default()
             }])
             .contains(&format!("「{exactly_twenty}」")),
             "no ellipsis at exactly 20 chars"

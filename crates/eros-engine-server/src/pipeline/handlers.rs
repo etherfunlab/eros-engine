@@ -1414,8 +1414,9 @@ pub(crate) async fn build_reply_request_with(
     };
 
     if render_reactions {
-        // Reactions the user set since their previous message. Non-fatal: a
-        // failed read omits the block.
+        // Reactions set since the user's previous message, theirs and hers
+        // (spec 2026-12-05-chat-reaction-design.md §9). Non-fatal: a failed
+        // read omits the block.
         let reacted = chat_repo
             .reactions_since_previous_user_row(session_id, user_message_id)
             .await
@@ -1424,17 +1425,26 @@ pub(crate) async fn build_reply_request_with(
                 Vec::new()
             });
         let strip = !state.config.chat_noise_cancellation_disabled;
+        // Her own line is quoted as history shows it; the user's as read.
         let sources: Vec<String> = reacted
             .iter()
-            .map(|r| reaction_quote_source(&r.content, strip))
+            .map(|r| match r.role.as_str() {
+                "user" => r.content.clone(),
+                _ => reaction_quote_source(&r.content, strip),
+            })
             .collect();
         let lines: Vec<crate::prompt::ReactionLine<'_>> = reacted
             .iter()
             .zip(&sources)
-            .map(|(r, src)| crate::prompt::ReactionLine {
-                content: src,
-                is_image: r.is_image,
-                emoji: &r.reaction,
+            .map(|(r, src)| {
+                let by_her = r.role == "user";
+                crate::prompt::ReactionLine {
+                    content: src,
+                    is_image: if by_her { r.has_image_url } else { r.is_image },
+                    is_action: r.is_action,
+                    emoji: &r.reaction,
+                    by_her,
+                }
             })
             .collect();
         system_prompt.push_str(&crate::prompt::reactions_context(&lines));
@@ -5301,39 +5311,48 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn build_reply_request_renders_reactions_only_when_asked(pool: sqlx::PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let insert = |role: &'static str, content: &'static str, at: &'static str| {
-            let pool = pool.clone();
-            async move {
-                sqlx::query_scalar::<_, Uuid>(
-                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-                     VALUES ($1, $2, $3, $4::timestamptz) RETURNING id",
-                )
-                .bind(session_id)
-                .bind(role)
-                .bind(content)
-                .bind(at)
-                .fetch_one(&pool)
-                .await
-                .unwrap()
-            }
-        };
-        insert("user", "上一条", "2026-10-01T10:00:00Z").await;
-        let a = insert("assistant", "今晚想吃什么", "2026-10-01T10:00:05Z").await;
-        let current = insert("user", "都行", "2026-10-01T11:00:00Z").await;
-        sqlx::query(
-            "UPDATE engine.chat_messages SET reaction = '❤️', \
-             reacted_at = '2026-10-01T10:30:00Z'::timestamptz WHERE id = $1",
+    /// A row of the reactions tests, at a fixed time.
+    async fn reactions_row(
+        pool: &sqlx::PgPool,
+        session_id: Uuid,
+        role: &str,
+        content: &str,
+        at: &str,
+    ) -> Uuid {
+        sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, $2, $3, $4::timestamptz) RETURNING id",
         )
-        .bind(a)
-        .execute(&pool)
+        .bind(session_id)
+        .bind(role)
+        .bind(content)
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Stamps a reaction on a row of the reactions tests.
+    async fn react_at(pool: &sqlx::PgPool, id: Uuid, emoji: &str, at: &str) {
+        sqlx::query(
+            "UPDATE engine.chat_messages SET reaction = $2, \
+             reacted_at = $3::timestamptz WHERE id = $1",
+        )
+        .bind(id)
+        .bind(emoji)
+        .bind(at)
+        .execute(pool)
         .await
         .unwrap();
+    }
 
+    /// The system prompt of the reply turn `current` drives.
+    async fn reactions_prompt(
+        pool: &sqlx::PgPool,
+        (session_id, owner, instance_id): (Uuid, Uuid, Uuid),
+        current: Uuid,
+        render: bool,
+    ) -> String {
         let state = crate::routes::companion::test_state(pool.clone());
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -5357,7 +5376,7 @@ mod tests {
                 prompt_traits: vec![],
                 audit: None,
                 tier: None,
-                // No Voyage call: this test is about the [reactions] block.
+                // No Voyage call: these tests are about the [reactions] block.
                 memory_scope: MemoryScope::None,
                 affinity_scope: Default::default(),
                 quote: Default::default(),
@@ -5374,33 +5393,122 @@ mod tests {
                 hours_since_last_ghost: None,
             },
         };
-        let system = |render: bool| {
-            let (state, input, plan) = (&state, &input, &plan);
-            async move {
-                let (req, _tags) = build_reply_request(
-                    state,
-                    input,
-                    plan,
-                    session_id,
-                    owner,
-                    instance_id,
-                    current,
-                    &crate::prompt::NowContext::default(),
-                    render,
-                    &TurnFacts::default(),
-                )
-                .await
-                .expect("build_reply_request succeeds");
-                req.messages[0].content.clone()
-            }
-        };
-        let with = system(true).await;
+        let (req, _tags) = build_reply_request(
+            &state,
+            &input,
+            &plan,
+            session_id,
+            owner,
+            instance_id,
+            current,
+            &crate::prompt::NowContext::default(),
+            render,
+            &TurnFacts::default(),
+        )
+        .await
+        .expect("build_reply_request succeeds");
+        req.messages[0].content.clone()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn build_reply_request_renders_reactions_only_when_asked(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let ids = (session_id, owner, instance_id);
+        let previous = reactions_row(
+            &pool,
+            session_id,
+            "user",
+            "我升职了",
+            "2026-10-01T10:00:00Z",
+        )
+        .await;
+        let a = reactions_row(
+            &pool,
+            session_id,
+            "assistant",
+            "今晚想吃什么",
+            "2026-10-01T10:00:05Z",
+        )
+        .await;
+        let current =
+            reactions_row(&pool, session_id, "user", "都行", "2026-10-01T11:00:00Z").await;
+        // Hers lands right after her reply; the user's later.
+        react_at(&pool, previous, "🎉", "2026-10-01T10:00:06Z").await;
+        react_at(&pool, a, "❤️", "2026-10-01T10:30:00Z").await;
+
+        let with = reactions_prompt(&pool, ids, current, true).await;
         assert!(
-            with.contains("[reactions]\n你说的「今晚想吃什么」，对方回了 ❤️"),
+            with.contains(
+                "[reactions]\n对方说的「我升职了」，你回了 🎉\n你说的「今晚想吃什么」，对方回了 ❤️"
+            ),
             "{with}"
         );
-        let without = system(false).await;
+        let without = reactions_prompt(&pool, ids, current, false).await;
         assert!(!without.contains("[reactions]"), "{without}");
+    }
+
+    /// A second message queued before her reaction to the first lands: the
+    /// reaction is stamped after the second row, so the second turn does not
+    /// read it and the third reads it, once.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_reaction_to_a_queued_message_shows_once(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let ids = (session_id, owner, instance_id);
+        let first = reactions_row(
+            &pool,
+            session_id,
+            "user",
+            "我升职了",
+            "2026-10-01T10:00:00Z",
+        )
+        .await;
+        let second = reactions_row(&pool, session_id, "user", "在吗", "2026-10-01T10:00:02Z").await;
+        let third = reactions_row(&pool, session_id, "user", "都行", "2026-10-01T10:05:00Z").await;
+        let fourth = reactions_row(&pool, session_id, "user", "嗯", "2026-10-01T10:06:00Z").await;
+        react_at(&pool, first, "🎉", "2026-10-01T10:00:08Z").await;
+
+        let line = "对方说的「我升职了」，你回了 🎉";
+        let on_second = reactions_prompt(&pool, ids, second, true).await;
+        assert!(!on_second.contains("[reactions]"), "{on_second}");
+        let on_third = reactions_prompt(&pool, ids, third, true).await;
+        assert!(
+            on_third.contains(&format!("[reactions]\n{line}")),
+            "{on_third}"
+        );
+        assert_eq!(on_third.matches(line).count(), 1, "{on_third}");
+        let on_fourth = reactions_prompt(&pool, ids, fourth, true).await;
+        assert!(!on_fourth.contains("[reactions]"), "{on_fourth}");
+    }
+
+    /// Her reaction quotes the user's row as read: nothing of it is stripped,
+    /// where a quote of her own line loses its stage direction.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_reaction_quotes_the_user_row_unstripped(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let ids = (session_id, owner, instance_id);
+        let previous = reactions_row(
+            &pool,
+            session_id,
+            "user",
+            "（凑近）我升职了",
+            "2026-10-01T10:00:00Z",
+        )
+        .await;
+        let current =
+            reactions_row(&pool, session_id, "user", "都行", "2026-10-01T11:00:00Z").await;
+        react_at(&pool, previous, "🎉", "2026-10-01T10:00:06Z").await;
+
+        let with = reactions_prompt(&pool, ids, current, true).await;
+        assert!(
+            with.contains("[reactions]\n对方说的「（凑近）我升职了」，你回了 🎉"),
+            "{with}"
+        );
     }
 
     // ─── build_reply_request: relationship memory in [shared_memories] ───

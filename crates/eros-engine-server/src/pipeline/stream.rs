@@ -2854,7 +2854,7 @@ fn apply_ghosting_killswitch(
 /// genome fields. Blank fields are omitted; an all-empty persona yields "".
 /// Deliberately excludes `system_prompt` (long; would re-import the chat prompt's
 /// framing into the judge) and `topics` (irrelevant to disposition).
-fn build_persona_brief(persona: &eros_engine_core::persona::CompanionPersona) -> String {
+pub(crate) fn build_persona_brief(persona: &eros_engine_core::persona::CompanionPersona) -> String {
     use crate::prompt::{meta_i32, meta_str, meta_string_array_joined};
     let name = persona.genome.name.trim();
 
@@ -3829,6 +3829,20 @@ async fn build_input_filter_transcript(
         .await
         .unwrap_or_default();
     fold_transcript(rows, Some(current_user_message_id), romance_compatible)
+}
+
+/// The judge's transcript of the rows before `user_message_id`, that row
+/// left out: what a post-process task reads as `[最近对话]` (spec
+/// 2026-12-05-chat-reaction-design.md §6). Best-effort: empty on a DB error.
+pub(crate) async fn transcript_before(
+    chat_repo: &ChatRepo<'_>,
+    session_id: Uuid,
+    user_message_id: Uuid,
+    romance_compatible: bool,
+) -> String {
+    build_input_filter_transcript(chat_repo, session_id, user_message_id, romance_compatible)
+        .await
+        .transcript
 }
 
 /// The newest `INPUT_FILTER_CONTEXT_TURNS` rows of the session, folded as the
@@ -7382,6 +7396,9 @@ pub(crate) fn run_stream_with(
                             stored_place: facts.stored_place().cloned(),
                             romance_compatible: pair.compatible,
                         });
+                    let reaction_bg = crate::pipeline::post_process::ReactionTurn {
+                        user_image: facts.user_image.clone(),
+                    };
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
                             state_bg,
@@ -7394,6 +7411,7 @@ pub(crate) fn run_stream_with(
                             produced,
                             locale_bg,
                             secretary_bg,
+                            Some(reaction_bg),
                         )
                         .await;
                     });
@@ -8003,6 +8021,9 @@ pub(crate) fn run_stream_with(
                     stored_place: facts.stored_place().cloned(),
                     romance_compatible: pair.compatible,
                 });
+                let reaction_bg = crate::pipeline::post_process::ReactionTurn {
+                    user_image: facts.user_image.clone(),
+                };
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
                         state_bg,
@@ -8015,6 +8036,7 @@ pub(crate) fn run_stream_with(
                         produced,
                         locale_bg,
                         secretary_bg,
+                        Some(reaction_bg),
                     )
                     .await;
                 });
@@ -37244,6 +37266,97 @@ data: [DONE]\n\n"
         assert_eq!(sent.len(), 1);
         assert!(
             sent[0].contains("[本轮场景]\n在公司加班\n\n"),
+            "{}",
+            sent[0]
+        );
+    }
+
+    // ─── Her reaction after the 1:1 turn (spec 2026-12-05-chat-reaction-
+    // design.md §5) ───
+
+    /// The `[tasks.chat_reaction]` block of the reaction tests: every turn
+    /// hits.
+    const REACTION_ON: &str = "[tasks.chat_reaction]\nmodel = \"reactor\"\n\
+         filter_prompt = \"REACT\"\nprobability = 1.0\n";
+
+    /// Her reaction on the user message `message`. Post-process writes it
+    /// after the turn, so this polls for up to 3 s.
+    async fn her_reaction_on(pool: &PgPool, message: Uuid) -> String {
+        for _ in 0..150 {
+            let reaction: Option<String> =
+                sqlx::query_scalar("SELECT reaction FROM engine.chat_messages WHERE id = $1")
+                    .bind(message)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if let Some(reaction) = reaction {
+                return reaction;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("her reaction never landed");
+    }
+
+    /// A text turn she answers hands the user's line and her reply to the
+    /// reaction task, and the emoji lands on the user's row.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_reacts_to_the_user_message(pool: PgPool) {
+        let (_, mock, umid, _) = scene_turn(
+            &pool,
+            "我升职了",
+            None,
+            None,
+            false,
+            REACTION_ON,
+            vec![("reactor", answers("gen_r", r#"{"emoji":"🎉"}"#))],
+            &[],
+            |_| {},
+        )
+        .await;
+        assert_eq!(her_reaction_on(&pool, umid).await, "🎉");
+        let sent = payloads_to(&mock, "reactor").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[对方这条消息]\n我升职了\n\n[她的回复]\nREPLY"),
+            "{}",
+            sent[0]
+        );
+    }
+
+    /// A picture-only turn reacts too: the picture's caption stands for her
+    /// reply.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_reacts_to_the_user_message(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{REACTION_ON}"),
+            vec![
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("reactor", answers("gen_r", r#"{"emoji":"😳"}"#)),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        assert_eq!(her_reaction_on(&pool, umid).await, "😳");
+        let sent = payloads_to(&mock, "reactor").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[对方这条消息]\n拍张照\n\n[她的回复]\n转圈"),
             "{}",
             sent[0]
         );

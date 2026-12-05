@@ -114,15 +114,32 @@ pub async fn run(
         produced,
         user_locale,
         None,
+        None,
     )
     .await;
+}
+
+/// What a chat turn hands the reaction task (spec 2026-12-05-chat-reaction-
+/// design.md §5): its presence says the turn is a 1:1 chat turn, and it
+/// carries the picture the user sent, which the task reads in front of the
+/// user's line.
+pub(crate) struct ReactionTurn {
+    pub user_image: Option<crate::pipeline::turn::UserImage>,
+}
+
+/// The reaction dice: a uniform `draw` in `[0, 1)` strictly below
+/// `probability`, so `0.0` never hits and `1.0` always does.
+pub(crate) fn reaction_due(probability: f64, draw: f64) -> bool {
+    draw < probability
 }
 
 /// [`run`] for a 1:1 chat turn, which also asks the scene secretary where
 /// she is once the turn's reply or picture exists (spec
 /// 2026-12-03-scene-director-and-secretary-design.md §6). `secretary` carries
 /// the turn's scene and is `None` for a turn with no secretary: a date, or a
-/// caller outside the chat turn.
+/// caller outside the chat turn. `reaction` is the chat turn's, and `None`
+/// for any other caller: with it she may tap an emoji onto the user's message
+/// once the turn is answered (spec 2026-12-05-chat-reaction-design.md §5).
 #[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
 pub async fn run_with(
     state: AppState,
@@ -135,6 +152,7 @@ pub async fn run_with(
     produced: Vec<ProducedMessage>,
     user_locale: crate::holiday::UserLocale,
     secretary: Option<SecretaryTurn>,
+    reaction: Option<ReactionTurn>,
 ) {
     // The archive endpoint can land between the turn and this detached task —
     // the entry check documented on `session_still_live`.
@@ -349,13 +367,47 @@ pub async fn run_with(
         .await;
     };
 
+    // Her reaction to the user's message (spec 2026-12-05-chat-reaction-
+    // design.md §5): only on a chat turn she answered, and only when the
+    // engine's dice hits. The cheap skips come first, so a turn that cannot
+    // react neither resolves the task nor rolls.
+    let fut_reaction = async {
+        let (Some(r), Some(user_message_id)) = (&reaction, user_message_id) else {
+            return;
+        };
+        let reply = secretary_reply(&produced, plan.image_caption.as_deref());
+        let user_line = crate::pipeline::turn::with_image(r.user_image.as_ref(), &user_msg);
+        if reply.trim().is_empty() || user_line.trim().is_empty() {
+            return;
+        }
+        let Some(c) = state.model_config.resolve_reaction() else {
+            return;
+        };
+        if !reaction_due(c.probability, rand::random::<f64>()) {
+            return;
+        }
+        super::reaction::react(
+            &state,
+            &c,
+            &persona,
+            session_id,
+            user_message_id,
+            &user_line,
+            &reply,
+            eros_engine_core::scope::romance_compatible(affinity_scope),
+            client_id.as_deref(),
+        )
+        .await;
+    };
+
     tokio::join!(
         fut_insight,
         fut_memory,
         fut_affinity,
         fut_character_insight,
         fut_user_insight,
-        fut_scene
+        fut_scene,
+        fut_reaction
     );
 
     // The relationship's scan may run here once enough turns wait; this task
@@ -6520,6 +6572,7 @@ mod tests {
             produced,
             Default::default(),
             secretary,
+            None,
         )
         .await;
     }
@@ -6851,5 +6904,136 @@ mod tests {
 
         assert!(secretary_payloads(&mock).await.is_empty());
         assert!(secretary_rows(&pool, &reply).await.is_empty());
+    }
+
+    // ── chat_reaction (spec 2026-12-05-chat-reaction-design.md §5) ─────────
+
+    #[test]
+    fn reaction_due_is_a_strict_draw() {
+        assert!(!reaction_due(0.0, 0.0));
+        assert!(reaction_due(1.0, 0.999));
+        assert!(!reaction_due(0.25, 0.25));
+        assert!(reaction_due(0.25, 0.249));
+    }
+
+    /// `secretary_state` with only `[tasks.chat_reaction]` on, model `reactor`.
+    fn reaction_state(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        probability: &str,
+    ) -> AppState {
+        let mut state = secretary_state(pool, mock);
+        state.model_config = std::sync::Arc::new(
+            ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_reaction]\nmodel = \"reactor\"\nprobability = {probability}\n\
+                 filter_prompt = \"pick one\"\n"
+            ))
+            .unwrap(),
+        );
+        state
+    }
+
+    /// Answer every request for the model `reactor` with 🎉.
+    async fn mount_reactor(mock: &wiremock::MockServer) {
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"reactor\"",
+            ))
+            .respond_with(secretary_answers("{\"emoji\":\"🎉\"}"))
+            .mount(mock)
+            .await;
+    }
+
+    async fn reactor_calls(mock: &wiremock::MockServer) -> usize {
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"reactor\""))
+            .count()
+    }
+
+    async fn her_reaction(pool: &sqlx::PgPool, s: &SecretaryScene) -> Option<String> {
+        sqlx::query_scalar("SELECT reaction FROM engine.chat_messages WHERE id = $1")
+            .bind(s.umid)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// A chat turn through `run_with`, with the reaction's turn.
+    async fn chat_turn(state: AppState, s: &SecretaryScene, produced: Vec<ProducedMessage>) {
+        run_with(
+            state,
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            user_turn("我们去爬山吧", s.umid),
+            reply_plan(),
+            produced,
+            Default::default(),
+            None,
+            Some(ReactionTurn { user_image: None }),
+        )
+        .await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_with_probability_one_reacts(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let produced = her_replies(&pool, &s, &["好呀，周六去"]).await;
+        chat_turn(reaction_state(&pool, &mock, "1.0"), &s, produced).await;
+        assert_eq!(reactor_calls(&mock).await, 1);
+        assert_eq!(her_reaction(&pool, &s).await.as_deref(), Some("🎉"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_zero_probability_never_reacts(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let produced = her_replies(&pool, &s, &["好呀，周六去"]).await;
+        chat_turn(reaction_state(&pool, &mock, "0.0"), &s, produced).await;
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert_eq!(her_reaction(&pool, &s).await, None);
+    }
+
+    /// `run` is the image-edit endpoint's entrance: it carries no reaction turn.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_without_a_reaction_turn_never_reacts(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let produced = her_replies(&pool, &s, &["好呀，周六去"]).await;
+        run(
+            reaction_state(&pool, &mock, "1.0"),
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            user_turn("我们去爬山吧", s.umid),
+            reply_plan(),
+            produced,
+            Default::default(),
+        )
+        .await;
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert_eq!(her_reaction(&pool, &s).await, None);
+    }
+
+    /// A reply that resolved empty, with no picture, is a turn she did not
+    /// answer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_reply_never_reacts(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let produced = her_replies(&pool, &s, &["  "]).await;
+        chat_turn(reaction_state(&pool, &mock, "1.0"), &s, produced).await;
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert_eq!(her_reaction(&pool, &s).await, None);
     }
 }
