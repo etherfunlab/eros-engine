@@ -2854,7 +2854,7 @@ fn apply_ghosting_killswitch(
 /// genome fields. Blank fields are omitted; an all-empty persona yields "".
 /// Deliberately excludes `system_prompt` (long; would re-import the chat prompt's
 /// framing into the judge) and `topics` (irrelevant to disposition).
-fn build_persona_brief(persona: &eros_engine_core::persona::CompanionPersona) -> String {
+pub(crate) fn build_persona_brief(persona: &eros_engine_core::persona::CompanionPersona) -> String {
     use crate::prompt::{meta_i32, meta_str, meta_string_array_joined};
     let name = persona.genome.name.trim();
 
@@ -3829,6 +3829,20 @@ async fn build_input_filter_transcript(
         .await
         .unwrap_or_default();
     fold_transcript(rows, Some(current_user_message_id), romance_compatible)
+}
+
+/// The judge's transcript of the rows before `user_message_id`, that row
+/// left out: what a post-process task reads as `[最近对话]` (spec
+/// 2026-12-05-chat-reaction-design.md §6). Best-effort: empty on a DB error.
+pub(crate) async fn transcript_before(
+    chat_repo: &ChatRepo<'_>,
+    session_id: Uuid,
+    user_message_id: Uuid,
+    romance_compatible: bool,
+) -> String {
+    build_input_filter_transcript(chat_repo, session_id, user_message_id, romance_compatible)
+        .await
+        .transcript
 }
 
 /// The newest `INPUT_FILTER_CONTEXT_TURNS` rows of the session, folded as the
