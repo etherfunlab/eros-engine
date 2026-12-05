@@ -123,4 +123,34 @@ mod tests {
             ]
         );
     }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: a stored `fkk` is
+    /// not read into the scan: memory keeps the activity, not the undress.
+    #[test]
+    fn transcript_keeps_the_activity_of_an_fkk_action_not_the_undress() {
+        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        let mut walk = row("user", "", None, "2026-10-01T10:00:00Z");
+        walk.metadata = serde_json::json!({"action": {
+            "type": "walk_together", "fkk": true, "response": "accept"
+        }});
+        let mut jog = row("user", "走", None, "2026-10-01T10:01:00Z");
+        jog.metadata = serde_json::json!({"action": {
+            "type": "jog_together", "fkk": true, "response": "accept"
+        }});
+
+        let lines = render_transcript(&[walk, jog], chrono_tz::UTC);
+        assert_eq!(
+            lines,
+            vec![
+                "[#1 2026-10-01 10:00] 用户：（想和你一起散步） 对方想和你一起散步，你接受了。",
+                "[#2 2026-10-01 10:01] 用户：（想和你一起慢跑）走 对方想和你一起慢跑，你接受了。",
+            ]
+        );
+        for line in &lines {
+            assert!(
+                !line.contains(FKK_NAKED) && !line.contains(FKK_HALF),
+                "{line}"
+            );
+        }
+    }
 }

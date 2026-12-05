@@ -13895,6 +13895,116 @@ data: [DONE]\n\n";
         assert_eq!(clothing, "什么都没穿");
     }
 
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: a later turn of an
+    /// fkk jog, with no action of its own, reads the `fkk` of the message
+    /// the stored row points at: the picture and the reply show her outfit
+    /// half undressed for a romance-compatible pair, and as it is for an
+    /// incompatible one.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_turn_of_an_fkk_jog_shows_her_half_undressed(pool: PgPool) {
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        let half = crate::prompt::half_undressed("红色旗袍");
+        for compatible in [true, false] {
+            let (frames, mock, _) = steward_turn_placed_by(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                None,
+                &[],
+                &[(
+                    "jogging_together",
+                    10,
+                    Some(serde_json::json!({
+                        "type": "jog_together", "fkk": true, "response": "accept"
+                    })),
+                )],
+                |m| {
+                    m.image = Some(Default::default());
+                    m.outfit = Some("红色旗袍".into());
+                    if compatible {
+                        m.memory_scope = MemoryScope::Full;
+                        m.affinity_scope = AffinityScope::full();
+                    }
+                },
+            )
+            .await;
+            assert_eq!(
+                meta_action_type(&frames),
+                FrameActionType::ReplyTextImage,
+                "compatible {compatible}"
+            );
+            assert_eq!(image_requests(&frames), 1, "compatible {compatible}");
+            let slot = composer_slot(&mock).await;
+            let reply = primary_system_prompt(&mock).await;
+            if compatible {
+                assert_eq!(slot, half);
+                assert!(reply.contains(&format!("- 此刻的穿着：{half}")), "{reply}");
+            } else {
+                assert_eq!(slot, "红色旗袍");
+                assert!(reply.contains("- 此刻的穿着：红色旗袍"), "{reply}");
+                assert!(!reply.contains("没有脱掉"), "{reply}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an accepted
+    /// `ask_wear` on a turn of an fkk event dresses that turn as asked: she
+    /// has changed into it, so neither 「什么都没穿」 nor the half-undressed
+    /// line applies, whichever way the event undresses her.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_of_an_fkk_event_is_dressed_as_asked(pool: PgPool) {
+        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        use eros_engine_core::types::WearStyle::Maid;
+        for (kind, action, doing) in [
+            (
+                "jogging_together",
+                "jog_together",
+                format!("和对方一起慢跑{FKK_HALF}"),
+            ),
+            (
+                "walking_together",
+                "walk_together",
+                format!("和对方一起散步{FKK_NAKED}"),
+            ),
+        ] {
+            let (frames, mock, _) = steward_turn_placed_by(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(ask_accepted()),
+                None,
+                &[],
+                &[(
+                    kind,
+                    10,
+                    Some(serde_json::json!({
+                        "type": action, "fkk": true, "response": "accept"
+                    })),
+                )],
+                |m| {
+                    asking(Some(Maid), None)(m);
+                    m.memory_scope = MemoryScope::Full;
+                    m.affinity_scope = AffinityScope::full();
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "{kind}");
+            assert_eq!(image_requests(&frames), 1, "{kind}");
+            assert_eq!(composer_slot(&mock).await, "女仆装", "{kind}");
+            let reply = primary_system_prompt(&mock).await;
+            // The event line still reads fkk: the ask is what dresses her.
+            assert!(reply.contains(&doing), "{kind}: {reply}");
+            assert!(reply.contains("- 此刻的穿着：女仆装"), "{kind}: {reply}");
+            assert!(!reply.contains("没有脱掉"), "{kind}: {reply}");
+            assert!(
+                !reply.contains("- 此刻的穿着：什么都没穿"),
+                "{kind}: {reply}"
+            );
+        }
+    }
+
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §8.3: the picture of an accepted
     /// `custom_together` reads the user's words from the action in hand, and
@@ -34494,6 +34604,24 @@ data: [DONE]\n\n"
         placed: &[(&str, i64)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let placed: Vec<(&str, i64, Option<serde_json::Value>)> =
+            placed.iter().map(|(k, m)| (*k, *m, None)).collect();
+        steward_turn_placed_by(pool, config, models, verdict, art, pictures, &placed, tweak).await
+    }
+
+    /// [`steward_turn_placed`] where each placing message also stores
+    /// `action` (the third of each `placed` entry) as its action, when given.
+    #[allow(clippy::too_many_arguments)]
+    async fn steward_turn_placed_by(
+        pool: &PgPool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        verdict: Option<serde_json::Value>,
+        art: Option<serde_json::Value>,
+        pictures: &[(i64, serde_json::Value)],
+        placed: &[(&str, i64, Option<serde_json::Value>)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -34620,14 +34748,19 @@ data: [DONE]\n\n"
             )
             .await;
         }
-        for (kind, mins) in placed {
+        for (kind, mins, action) in placed {
             let at = moment - chrono::Duration::minutes(*mins);
             let placing: Uuid = sqlx::query_scalar(
-                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-                 VALUES ($1, 'user', '一起去吧', $2) RETURNING id",
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at, metadata) \
+                 VALUES ($1, 'user', '一起去吧', $2, COALESCE($3, '{}'::jsonb)) RETURNING id",
             )
             .bind(session_id)
             .bind(at)
+            .bind(
+                action
+                    .as_ref()
+                    .map(|action| serde_json::json!({ "action": action })),
+            )
             .fetch_one(pool)
             .await
             .unwrap();

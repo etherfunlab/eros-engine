@@ -1890,6 +1890,7 @@ mod tests {
             EventKind::SwimmingTogether,
             EventKind::SaunaTogether,
             EventKind::DancingTogether,
+            EventKind::WalkingTogether,
             EventKind::Gaming,
         ];
         for (i, k) in kinds.iter().enumerate() {
@@ -1940,6 +1941,7 @@ mod tests {
                 ("swimming_together", true, None),
                 ("sauna_together", true, None),
                 ("dancing_together", true, None),
+                ("walking_together", true, None),
                 ("gaming", true, Some("我遇到一只猫")),
             ]
         );
