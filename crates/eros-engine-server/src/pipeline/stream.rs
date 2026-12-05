@@ -7041,7 +7041,6 @@ pub(crate) fn run_stream_with(
                             None,
                         )
                     });
-                let picture_state = picture_state_of(&current, doing.or(stored_act), compatible);
                 let intimacy_section = passion.as_ref().map(|(i, _)| i.section.as_str());
                 // The user's gender, when what she is doing is something she
                 // shares with them (spec 2026-11-24 §7.2).
@@ -7090,6 +7089,26 @@ pub(crate) fn run_stream_with(
                     }
                     _ => None,
                 };
+                // The composer's `[此刻状态]`. On an accepted `ask_wear` it
+                // reads the foreground without its `fkk` note: she has changed
+                // into the outfit asked for, and the state outranks her
+                // clothing in the composer, so a naked or half-undressed line
+                // would undo it (spec 2026-12-05-fkk-and-thrill-moves-design.md
+                // §6). The reply's event line keeps the note. No event is
+                // placed on such a turn, so only the stored foreground carries
+                // an `fkk`.
+                let dressed = asked.as_ref().map(|_| {
+                    let mut current = current.clone();
+                    if let Some(foreground) = current.foreground.as_mut() {
+                        foreground.fkk = false;
+                    }
+                    current
+                });
+                let picture_state = picture_state_of(
+                    dressed.as_ref().unwrap_or(&current),
+                    doing.or(stored_act),
+                    compatible,
+                );
                 // The engine's clothing (spec 2026-12-04-turn-facts-and-scene-
                 // state-design.md §4.5, step 1): it dresses the picture and the
                 // reply's outfit line, the plan keeps its clothing, and it is
@@ -13993,6 +14012,13 @@ data: [DONE]\n\n";
             assert_eq!(action_response_of(&frames), "accept", "{kind}");
             assert_eq!(image_requests(&frames), 1, "{kind}");
             assert_eq!(composer_slot(&mock).await, "女仆装", "{kind}");
+            // The composer's state outranks her clothing, so it names the
+            // event without its fkk note.
+            let composer = payloads_to(&mock, "composer").await;
+            let state = section(&composer[0], "此刻状态");
+            assert_eq!(state, doing.replace(FKK_HALF, "").replace(FKK_NAKED, ""));
+            assert!(!state.contains(FKK_HALF), "{kind}: {state}");
+            assert!(!state.contains(FKK_NAKED), "{kind}: {state}");
             let reply = primary_system_prompt(&mock).await;
             // The event line still reads fkk: the ask is what dresses her.
             assert!(reply.contains(&doing), "{kind}: {reply}");
