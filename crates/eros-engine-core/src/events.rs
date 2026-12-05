@@ -72,8 +72,10 @@ pub enum ActionGroup {
 }
 
 /// How far the `fkk` flag undresses a together kind (spec 2026-12-05-fkk-and-
-/// thrill-moves-design.md §6): `Half` is the naturism counterpart's own
-/// half-and-half, `Naked` has both of them bare.
+/// thrill-moves-design.md §6): `Half` is what a kind that has a naturism
+/// counterpart gets, the clothes staying on but loosened (the counterpart is
+/// the naked version); `Naked` is what a together kind without one gets, both
+/// of them bare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Undress {
     Half,
@@ -831,10 +833,11 @@ impl EventKind {
 
     /// The group of a kind a together action places (spec 2026-11-27-
     /// together-action-groups-design.md §4.1; spec 2026-12-05-fkk-and-thrill-
-    /// moves-design.md §4). The thrill group holds the four thrill kinds and
-    /// the toilet, weed, scuba, surf and ski kinds; the naturism counterparts
-    /// of the last three (free diving, naked surf, naked ski) stay in the
-    /// naturism group. `None` for every kind no together action places.
+    /// moves-design.md §4). The thrill group holds the adventure, crime, play
+    /// with fire, fight, toilet, weed, scuba, surf and ski kinds; the naturism
+    /// counterparts of the last three (free diving, naked surf, naked ski)
+    /// stay in the naturism group. `None` for every kind no together action
+    /// places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {

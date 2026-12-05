@@ -170,11 +170,11 @@ pub async fn run_with(
         _ => None,
     };
 
-    // The marker rides the user text into every consumer below — the affinity
-    // judge, memory, insights — so an action-only turn is never empty to them
-    // (spec 2026-10-05 §5.3). It names the plain action: memory keeps the
-    // activity, not the `fkk` undress (spec 2026-12-05-fkk-and-thrill-moves-
-    // design.md §6).
+    // The marker rides the user text into every consumer below — the insight
+    // extractors, the memory write, the affinity eval and the scene secretary's
+    // user line — so an action-only turn is never empty to them (spec
+    // 2026-10-05 §5.3). It names the plain action, with no `fkk` suffix: they
+    // keep what she did with the user, not how undressed the two were.
     let (user_msg, user_message_id, action_turn) = match &event {
         Event::UserMessage {
             content,

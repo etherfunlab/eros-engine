@@ -13082,34 +13082,36 @@ data: [DONE]\n\n";
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an accepted fkk
-    /// walk reads naked in the reply's `[user_action]` and `正在经历`, for an
-    /// incompatible pair too.
+    /// walk reads naked in the reply's `[user_action]` and `正在经历`, for a
+    /// compatible and for an incompatible pair.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_fkk_walk_reads_naked_in_the_reply(pool: PgPool) {
         use crate::prompt::FKK_NAKED;
-        let (frames, mock, _) = run_together_turn_tweaked(
-            &pool,
-            eros_engine_core::types::UserAction::WalkTogether,
-            Some("accept"),
-            "reply_text",
-            false,
-            &[],
-            false,
-            None,
-            None,
-            |m| m.fkk = true,
-        )
-        .await;
-        assert_eq!(action_response_of(&frames), "accept");
-        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
-        assert!(
-            reply.contains(&format!("- 正在经历：和对方一起散步{FKK_NAKED}（刚开始）")),
-            "{reply}"
-        );
-        assert!(
-            reply.contains(&format!("对方想和你一起散步{FKK_NAKED}，你接受了。")),
-            "{reply}"
-        );
+        for compatible in [false, true] {
+            let (frames, mock, _) = run_together_turn_tweaked(
+                &pool,
+                eros_engine_core::types::UserAction::WalkTogether,
+                Some("accept"),
+                "reply_text",
+                compatible,
+                &[],
+                false,
+                None,
+                None,
+                |m| m.fkk = true,
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+            assert!(
+                reply.contains(&format!("- 正在经历：和对方一起散步{FKK_NAKED}（刚开始）")),
+                "compatible {compatible}: {reply}"
+            );
+            assert!(
+                reply.contains(&format!("对方想和你一起散步{FKK_NAKED}，你接受了。")),
+                "compatible {compatible}: {reply}"
+            );
+        }
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5: the reply

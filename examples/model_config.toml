@@ -438,16 +438,20 @@ model_name_display_override = true
 # a swim, scuba dive, surf, hot spring or sauna together is kept instead. The
 # picture of an accepted ask_wear is itself dressed for the ask, over any event
 # under way (see docs/model-config.md, "the wardrobe steward").
-# An fkk event (the fkk flag on a together action) is written the same way: a
-# kind with no naturism counterpart, 什么都没穿; a kind with one (jog, hike,
-# ski, swim, scuba dive, surf, hot spring, yoga, horse riding, dance, massage),
-# for a romance-compatible pair, what she wears followed by
-# 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着 (衣服 when nothing else
-# says what she wears), and an incompatible pair's fkk is ignored. A sex
-# together with fkk and remain_clothing: true writes that line, with 衣服, for
-# her [此刻穿着] and for the partner in [亲密]. A custom prompt should turn that
-# line into a concrete state of the garment, as the built-in does; an image
-# model draws a named state, and otherwise collapses to fully dressed or naked.
+# An fkk event (the fkk flag on a together action) is likewise written into
+# [此刻穿着]: a kind with no naturism counterpart, 什么都没穿, for any pair; a
+# kind with one (jog, hike, ski, swim, scuba dive, surf, hot spring, yoga,
+# horse riding, dance, massage), for a romance-compatible pair, what she wears
+# followed by 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着 (衣服 when
+# nothing else says what she wears; a base that is already 什么都没穿, the swim
+# ladder's top step, stays so). For a pair that is not romance-compatible, fkk
+# on such a kind is ignored. An accepted ask_wear turn of an fkk event is
+# dressed as asked: neither 什么都没穿 nor that line applies. A sex together
+# with fkk and remain_clothing: true writes that line, with 衣服, for her
+# [此刻穿着] and for the partner in [亲密], for any pair. A custom prompt
+# should turn that line into a concrete state of the garment, as the built-in
+# does; an image model draws a named state, and otherwise collapses to fully
+# dressed or naked.
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.

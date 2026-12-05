@@ -560,8 +560,7 @@ async fn invitation_and_reply(
 /// evaluator's style: 「对方：」 with any action marker for the user, her name
 /// for her. A row with nothing to read is left out. A stored `fkk` is worded
 /// for the default scope: settlement runs on the date's clock, with no
-/// request's scope in hand (spec 2026-12-05-fkk-and-thrill-moves-design.md
-/// §6).
+/// request scope in hand.
 fn render_transcript(rows: &[chat::ChatMessage], persona_name: &str) -> String {
     let compatible = eros_engine_core::scope::romance_compatible(
         eros_engine_core::scope::AffinityScope::default(),
