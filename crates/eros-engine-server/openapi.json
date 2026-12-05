@@ -3471,6 +3471,159 @@
         ]
       }
     },
+    "/v2/comp/session/{session_id}/message/{message_id}/video/compose": {
+      "post": {
+        "tags": [
+          "companion"
+        ],
+        "summary": "Start a job that writes an image-to-video prompt for a picture she sent.",
+        "description": "The prompt is one short motion instruction built from what the picture\ncannot show: the event she was in the middle of and who led, as the\npicture's composer read them; what she said with the picture and its\ncaption; and `content`. Nothing visible in the picture is restated. The\njob changes nothing about the session and no message is written. Each\nrequest is a new job.",
+        "operationId": "start_video_compose",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "An image turn in that session",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoComposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "the job started; read it with the GET",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoComposeAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "not your session"
+          },
+          "404": {
+            "description": "session or message not found"
+          },
+          "409": {
+            "description": "`wrong_channel` on a group session; `not an image turn`"
+          },
+          "422": {
+            "description": "`image_url` is not an absolute http(s) URL, or `content` is over 4096 chars"
+          },
+          "429": {
+            "description": "per-user in-flight cap reached"
+          },
+          "501": {
+            "description": "`[tasks.chat_video_prompt_compose]` is not configured"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v2/comp/session/{session_id}/message/{message_id}/video/compose/{job_id}": {
+      "get": {
+        "tags": [
+          "companion"
+        ],
+        "summary": "Read a video prompt job.",
+        "operationId": "get_video_compose",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat session id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "The image turn the job was started on",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "The job id the POST returned",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoComposeJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "not your session"
+          },
+          "404": {
+            "description": "session, message or job not found"
+          },
+          "409": {
+            "description": "`wrong_channel` on a group session; `not an image turn`"
+          },
+          "501": {
+            "description": "`[tasks.chat_video_prompt_compose]` is not configured"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v2/comp/session/{session_id}/open": {
       "post": {
         "tags": [
@@ -9201,6 +9354,86 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "VideoComposeAccepted": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `pending`."
+          }
+        }
+      },
+      "VideoComposeJob": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On `failed`: one short tag. `abandoned` when the engine stopped while\nthe job ran; otherwise why the last model gave nothing\n(`upstream_error`, `gateway_error`, `empty`, `empty_prompt`)."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Absent while the job runs, and on an abandoned one."
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On `ok`: Base64 (STANDARD) of the UTF-8 prompt, the model's own text."
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `ok` or `failed`."
+          }
+        }
+      },
+      "VideoComposeRequest": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the user wants to see happen, in their words. At most 4096 chars."
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The picture as drawn: an absolute http(s) URL, under the rule of the\nchat `image_url`. Passed to the model as an image. Without it the\nmodel works from the text alone."
           }
         }
       },
