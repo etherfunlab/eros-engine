@@ -731,7 +731,12 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     // her (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). The picture's
     // own facts are built in `store`.
     let before = crate::pipeline::scene::before(state, g.instance_id, None, g.now.now).await;
-    let compatible = eros_engine_core::scope::romance_compatible(g.affinity_scope);
+    // The pair as what the user starts reads it words and undresses the
+    // event under way (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-
+    // design.md §5); the `erotic` gate below reads the scope alone.
+    let compatible =
+        eros_engine_core::scope::pair_read(g.affinity_scope, input.affinity.chemistry_score())
+            .compatible;
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
         under_way: crate::prompt::events_reply_text(&current, compatible),
@@ -867,7 +872,7 @@ async fn store(
         let transcript = recent_transcript(
             &ChatRepo { pool: &state.pool },
             g.session_id,
-            eros_engine_core::scope::romance_compatible(g.affinity_scope),
+            eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
         )
         .await;
         let her_line = format!("AI: {content}");
@@ -892,8 +897,7 @@ async fn store(
             crate::prompt::persona_traits(&g.persona).cycle_health(),
             crate::prompt::WaterWear::of(
                 &g.persona,
-                eros_engine_core::scope::romance_compatible(g.affinity_scope),
-                prep.chemistry,
+                eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry),
             ),
         )
         .await;

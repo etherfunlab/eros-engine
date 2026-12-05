@@ -9,7 +9,10 @@
   `2026-11-27-together-action-groups-design.md` §5 (the sauna's towel).
 - **Type:** Engine change. No migration, no route, no config key, no card key.
   Wire change, additive: one more value of `ask_wear`'s `style`, and `fkk`
-  accepted on one more action.
+  accepted on one more action. Crate API: `WearStyle::Yukata`,
+  `scope::pair_read` and `scope::PairRead`, `affinity::tier_floor`, and a
+  `chemistry` argument on `pde::romance_ruled_out` and
+  `pde::together_ruled_out`.
 
 ## 1. Intent
 
@@ -157,9 +160,11 @@ One rule: **a pair that is not romance-compatible, whose chemistry is in
 tier 5, is read as a romance-compatible pair at chemistry tier 3.** Below
 tier 5 it is read as it is.
 
-One function in `eros-engine-core` takes the pair's compatibility and
-chemistry and answers the pair to read: compatible or not, and the tier.
-Its callers, and what they get for such a pair:
+One function in `eros-engine-core`, `scope::pair_read`, takes the pair's
+affinity scope and chemistry score and answers the pair to read: compatible
+or not, and the chemistry (the floor of tier 3 for the lifted pair, so every
+rule that reads a tier or a score downstream needs no case of its own). Its
+callers, and what they get for such a pair:
 
 | reader | at tier 5, not compatible |
 |---|---|
@@ -169,6 +174,7 @@ Its callers, and what they get for such a pair:
 | `fkk` on a together kind with a naturism counterpart (fkk design §6) | half undressed, where `fkk` was ignored |
 | `fkk` on `ask_wear` (§7.2) | half undressed, where `fkk` was ignored |
 | the passion gate (`pde::romance_ruled_out`, `pde::together_ruled_out`) | the action reaches the judge |
+| how far an accepted `ask_strip` goes, and what the judge is told a yes means | the tier-3 rung |
 
 **The swim ladder.** The compatible tier-3 row as it stands: Bandeau bikini
 for a female persona, swim trunks for a male one, where the pair wore a plain
@@ -182,10 +188,15 @@ that is not romance-compatible: `sex_together` without
 `ignore_orientation`, `strip`, `ask_strip`, a gesture with the passion
 attribute, and an `ask_wear` of the passion group (`lingerie`,
 `sexy_pajamas`). At chemistry tier 5 none of them is: the judge decides, on
-the pair's real state, as it does for a compatible pair. Below tier 5 they
+the pair's real state, as it does for a compatible pair (its affinity lines
+are the engine's buckets and never read the scope). Below tier 5 they
 are refused as today, and `ignore_orientation` stays the only way past for
 `sex_together`. Both rule-outs therefore read the turn's chemistry beside
 its scope.
+
+`ask_strip` is the one of the five with a ladder of its own: how far she
+undresses follows the chemistry tier. For the lifted pair that tier is 3,
+in the judge's `（accept：…）` and in her clothing once she accepts.
 
 Only the gate opens. What an accepted action does afterwards reads the pair
 as its own rule says: the `erotic` tone stays off for a pair that is not
@@ -195,6 +206,11 @@ For the fkk design this amends one ruling: half undressed takes a
 romance-compatible pair, **or a pair at chemistry tier 5**. Its sentence that
 the sauna's towel is loose only for a compatible pair is replaced by §4.
 A history row is worded by the current turn's answer from the same function.
+
+Every entrance that words or dresses an event under way reads the pair the
+same way: the 1:1 turn, a group turn (the speaker's scope and chemistry), a
+message of her own (the picture and the event line of an event the user
+started), the scene director and the secretary.
 
 Readers that do **not** call it, and read compatibility as today, are what
 she starts herself: her strip and streaking events, her romantic choices,
@@ -275,9 +291,12 @@ The rule sits beside the together actions' in `eros-engine-core`
   line, the steward's answer, the style's words, the judge's clothing. With
   no base at all it goes over 「衣服」. The steward is asked exactly as for the
   ask without `fkk`: it picks the outfit, the engine loosens it.
-- **The reply's outfit line.** Where the turn's reply names an outfit, the
-  same modifier goes over it. Where it names none (`favorite`, no style), it
-  still names none; the action phrase carries the state.
+- **The reply's outfit line.** The same modifier over what the reply names;
+  over 「衣服」 where it names none (`favorite`, no style).
+
+The seam is the one the fkk events use: the turn's `TurnFacts::undress` is
+the ask's own half undress, and `TurnFacts::shown_clothing` applies it to the
+picture's slot and the reply's line.
 
 Nothing else: the style's group, the gates and rolls that read it, the
 refusal's affinity drop, the `emotional` tone, `inputs.wear`, the 422 rules of
@@ -288,7 +307,9 @@ action.
 ### 7.4 That turn only
 
 The turn's reply and its picture are the whole of it. Everything that reads
-her outfit afterwards reads the base:
+her outfit afterwards reads the base, by the fkk build's own rule: the
+picture row's `inputs.clothing` and the scene state keep the clothing
+itself, and the modifier is added only where it is shown.
 
 - the scene state stores the outfit alone, under its own source;
 - the steward's `[上次穿着]` and the reply prompts' carried outfit are the
@@ -360,17 +381,18 @@ Open to reversal.
 - `topless` ignores `fkk`.
 - `fkk` does not move an `ask_wear` to another group and is not an `erotic`
   moment.
-- With no base outfit the picture's line goes over 「衣服」; the reply's
-  outfit line is not invented where the turn has none.
+- With no base outfit the picture's line and the reply's go over 「衣服」, as
+  an fkk event's do.
+- An accepted `ask_strip` from the lifted pair goes as far as tier 3.
+- Her own message during an event the user started words and dresses that
+  event through the same read; its `erotic` gate still reads the scope.
 
 ## 10. Left to the builder
 
-- How the picture rows keep the base readable for `topless` and the
-  into-the-water read while `inputs.clothing` stays the slot as sent: the
-  same answer the fkk build gives for a half-undressed event's pictures.
-- How the half-undressed modifier treats a base that is a sentence (the towel
-  lines) and not a garment name: as the fkk build treats the hot spring's
-  towel.
+- A base that is a sentence and not a garment name (the towel lines, the
+  `topless` line) reads awkwardly under the half-undressed line. An asked-for
+  towel with `fkk` is one more such case. The wording is an open question of
+  the fkk build, settled there for every case at once.
 - Tests: `yukata`'s wire name, words and group in the pinned style table;
   `yukata` kept into the hot spring and the sauna and not into the other
   three wet kinds;
@@ -400,17 +422,10 @@ Open to reversal.
 
 ## 11. Sequencing
 
-This follows the fkk build (`feat/fkk-together-actions`) and branches from
-`dev` once that has merged. Before any code, this design is read again
-against what that build shipped, in particular:
-
-- the name and signature of the half-undressed modifier and where the
-  resolver applies it (`TurnFacts`), so §7.3 names the real seam;
-- how a half-undressed picture's row and the scene state hold the base, so
-  §7.4 and the first two items of §10 point at an existing mechanism;
-- the final wording of the suffix and of the line, quoted here from the fkk
-  design;
-- whether the fkk build already touched the sauna's line or `towel_line`.
+Built on `dev` after the fkk build (#631, #632). This design was read again
+against that build before any code: the half-undressed seam, the stored base
+and the suffix are the ones it shipped; it left the sauna's line and
+`towel_line` as they were.
 
 ## 12. Open
 

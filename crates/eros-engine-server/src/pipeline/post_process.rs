@@ -344,7 +344,7 @@ pub async fn run_with(
             &user,
             &reply,
             &now,
-            eros_engine_core::scope::romance_compatible(affinity_scope),
+            s.romance_compatible,
         )
         .await;
     };
@@ -6496,6 +6496,7 @@ mod tests {
             scene: Some("和对方在爬山".into()),
             user_image: None,
             stored_place: None,
+            romance_compatible: false,
         })
     }
 

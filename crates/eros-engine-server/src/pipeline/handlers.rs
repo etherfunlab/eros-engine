@@ -1441,8 +1441,12 @@ pub(crate) async fn build_reply_request_with(
     }
 
     // The turn's pair compatibility words the user's `fkk`, this turn's and
-    // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
-    let compatible = eros_engine_core::scope::romance_compatible(affinity_scope);
+    // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
+    // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
+    // and-ask-wear-fkk-design.md §5).
+    let compatible =
+        eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
+            .compatible;
     if let (
         Event::UserMessage {
             action: Some(a),
@@ -1737,8 +1741,12 @@ pub(crate) async fn build_emotional_reply_request(
         _ => ("", None, false, AffinityScope::default()),
     };
     // The turn's pair compatibility words the user's `fkk`, this turn's and
-    // the driving row's (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
-    let compatible = eros_engine_core::scope::romance_compatible(affinity_scope);
+    // the driving row's (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
+    // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
+    // and-ask-wear-fkk-design.md §5).
+    let compatible =
+        eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
+            .compatible;
     let undress = action.and_then(|a| a.fkk_undress(fkk, compatible));
     // An action turn tells her what the user did and what she decided, as
     // the default request does (spec

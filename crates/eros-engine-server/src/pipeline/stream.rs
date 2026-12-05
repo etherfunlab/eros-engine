@@ -3150,11 +3150,11 @@ pub(crate) fn action_text(
         return None;
     };
     // The user's `fkk` words the action as asked (spec 2026-12-05-fkk-and-
-    // thrill-moves-design.md §6).
-    let undress = a.fkk_undress(
-        *fkk,
-        eros_engine_core::scope::romance_compatible(*affinity_scope),
-    );
+    // thrill-moves-design.md §6), for the pair as what the user starts reads
+    // it (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5).
+    let pair =
+        eros_engine_core::scope::pair_read(*affinity_scope, input.affinity.chemistry_score());
+    let undress = a.fkk_undress(*fkk, pair.compatible);
     Some(format!(
         "{}{}{}",
         crate::prompt::action_subject(a, undress),
@@ -3164,7 +3164,7 @@ pub(crate) fn action_text(
                 // (spec 2026-11-28-ask-strip-design.md §6).
                 matches!(a, eros_engine_core::types::UserAction::AskStrip).then(|| {
                     crate::prompt::ask_strip_outcomes(
-                        input.affinity.chem_tier(),
+                        pair.tier(),
                         crate::prompt::wearer(&input.persona),
                     )
                 })
@@ -5681,6 +5681,14 @@ pub(crate) fn run_stream_with(
             persona,
             signals,
         };
+        // The pair as what the user starts reads it (spec 2026-12-05-sauna-
+        // ladder-and-ask-wear-fkk-design.md §5): what she wears in the water
+        // and in a towel, how far `fkk` and an `ask_strip` undress her, and
+        // the passion gate. What she starts herself reads the scope alone.
+        let pair = eros_engine_core::scope::pair_read(
+            user_msg.affinity_scope,
+            input.affinity.chemistry_score(),
+        );
         // Lingering effects of accepted gives (spec 2026-10-12-given-item-
         // lingering-effects-design.md §5): read once and rendered once, so the
         // judge, the reply and the composer see the same text.
@@ -5840,7 +5848,7 @@ pub(crate) fn run_stream_with(
             separation.as_ref(),
             scare.as_ref(),
             date_back.as_ref(),
-            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+            pair.compatible,
         );
         // The reply's `刚才` and `约会`; its `正在经历`, `此刻所在` and `刚才所在`
         // are settled in the reply arm, on the turn's facts (spec 2026-12-04-
@@ -5934,7 +5942,7 @@ pub(crate) fn run_stream_with(
                 &chat_repo,
                 user_msg.session_id,
                 user_msg.user_message_id,
-                eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+                pair.compatible,
             )
             .await
         } else {
@@ -5953,13 +5961,17 @@ pub(crate) fn run_stream_with(
         // for the outcome.
         // A passion gesture is gated the same way (spec 2026-11-28-dance-
         // massage-and-passion-actions-design.md §6.1).
-        let strip_refused = pde::romance_ruled_out(&input.event);
+        let strip_refused = pde::romance_ruled_out(&input.event, input.affinity.chemistry_score());
         // So is a together action the persona cannot have: a machine's toilet
         // (spec 2026-11-23-twelve-together-actions-and-propose-design.md
         // §4.1), and a sex_together from a pair that is not romance-compatible
         // unless it ignores orientation (spec 2026-11-27-passion-group-
         // design.md §4); no naturism action is.
-        let together_refused = pde::together_ruled_out(&input.event, traits.machine);
+        let together_refused = pde::together_ruled_out(
+            &input.event,
+            traits.machine,
+            input.affinity.chemistry_score(),
+        );
         // A together action her world does not have, a fight in a modern
         // one or a cycle in a fantasy one (spec 2026-11-23-hot-spring-fight-
         // challenge-bet-design.md §4, 2026-11-24-focused-tone-four-together-
@@ -6060,11 +6072,7 @@ pub(crate) fn run_stream_with(
                     let persona_c = input.persona.clone();
                     let session_id = user_msg.session_id;
                     let ask = crate::pipeline::scene::DirectorAsk {
-                        current_state: picture_state_of(
-                            &current,
-                            None,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                        ),
+                        current_state: picture_state_of(&current, None, pair.compatible),
                         just_now: event_lines.just_now.clone(),
                         now: crate::prompt::NowContext::for_user(
                             &user_msg.user_locale,
@@ -6279,7 +6287,7 @@ pub(crate) fn run_stream_with(
         ) = (&input.event, plan.action_response)
         {
             plan.clothing = Some(crate::prompt::self_stripped_clothing(
-                input.affinity.chem_tier(),
+                pair.tier(),
                 crate::prompt::wearer(&input.persona),
                 outfit.as_deref(),
             ));
@@ -7000,8 +7008,7 @@ pub(crate) fn run_stream_with(
                 // compatibility: the event line of the kind the action
                 // places, and the user's line (spec 2026-12-05-fkk-and-
                 // thrill-moves-design.md §6).
-                let compatible =
-                    eros_engine_core::scope::romance_compatible(user_msg.affinity_scope);
+                let compatible = pair.compatible;
                 let action_undress = user_msg
                     .action
                     .as_ref()
@@ -7072,11 +7079,7 @@ pub(crate) fn run_stream_with(
                         } else {
                             None
                         };
-                        let mut water = crate::prompt::WaterWear::of(
-                            &input.persona,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                            input.affinity.chemistry_score(),
-                        );
+                        let mut water = crate::prompt::WaterWear::of(&input.persona, pair);
                         if style == Some(WearStyle::Swimsuit) && water.could_be_virgin() {
                             narrow_virginity(&state.pool, user_msg.instance_id, &mut water).await;
                         }
@@ -7137,7 +7140,11 @@ pub(crate) fn run_stream_with(
                             .clone()
                             .filter(|_| !state.model_config.wardrobe_enabled())
                     });
-                    (clothing, None, None)
+                    // Asked for with `fkk`, the outfit is shown half
+                    // undressed on this turn, over whichever source dressed
+                    // her; the base alone is stored (spec 2026-12-05-sauna-
+                    // ladder-and-ask-wear-fkk-design.md §7.3, §7.4).
+                    (clothing, None, action_undress)
                 } else if let Some((i, _)) = &passion {
                     (Some(i.her_clothing.clone()), None, None)
                 } else {
@@ -7152,11 +7159,7 @@ pub(crate) fn run_stream_with(
                         foreground.map(|(kind, _, _)| kind),
                         placing,
                         undress,
-                        crate::prompt::WaterWear::of(
-                            &input.persona,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                            input.affinity.chemistry_score(),
-                        ),
+                        crate::prompt::WaterWear::of(&input.persona, pair),
                     )
                     .await
                     .map_or((None, None), |d| (Some(d.clothing), d.wear));
@@ -7369,6 +7372,7 @@ pub(crate) fn run_stream_with(
                             scene: turn_scene.clone(),
                             user_image: facts.user_image.clone(),
                             stored_place: facts.stored_place().cloned(),
+                            romance_compatible: pair.compatible,
                         });
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -7541,9 +7545,7 @@ pub(crate) fn run_stream_with(
                                 &chat_repo,
                                 user_msg.session_id,
                                 user_msg.user_message_id,
-                                eros_engine_core::scope::romance_compatible(
-                                    user_msg.affinity_scope,
-                                ),
+                                pair.compatible,
                             )
                             .await
                             .transcript
@@ -7991,6 +7993,7 @@ pub(crate) fn run_stream_with(
                     scene: turn_scene.clone(),
                     user_image: facts.user_image.clone(),
                     stored_place: facts.stored_place().cloned(),
+                    romance_compatible: pair.compatible,
                 });
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
