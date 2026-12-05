@@ -37271,6 +37271,97 @@ data: [DONE]\n\n"
         );
     }
 
+    // ─── Her reaction after the 1:1 turn (spec 2026-12-05-chat-reaction-
+    // design.md §5) ───
+
+    /// The `[tasks.chat_reaction]` block of the reaction tests: every turn
+    /// hits.
+    const REACTION_ON: &str = "[tasks.chat_reaction]\nmodel = \"reactor\"\n\
+         filter_prompt = \"REACT\"\nprobability = 1.0\n";
+
+    /// Her reaction on the user message `message`. Post-process writes it
+    /// after the turn, so this polls for up to 3 s.
+    async fn her_reaction_on(pool: &PgPool, message: Uuid) -> String {
+        for _ in 0..150 {
+            let reaction: Option<String> =
+                sqlx::query_scalar("SELECT reaction FROM engine.chat_messages WHERE id = $1")
+                    .bind(message)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if let Some(reaction) = reaction {
+                return reaction;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("her reaction never landed");
+    }
+
+    /// A text turn she answers hands the user's line and her reply to the
+    /// reaction task, and the emoji lands on the user's row.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_reacts_to_the_user_message(pool: PgPool) {
+        let (_, mock, umid, _) = scene_turn(
+            &pool,
+            "我升职了",
+            None,
+            None,
+            false,
+            REACTION_ON,
+            vec![("reactor", answers("gen_r", r#"{"emoji":"🎉"}"#))],
+            &[],
+            |_| {},
+        )
+        .await;
+        assert_eq!(her_reaction_on(&pool, umid).await, "🎉");
+        let sent = payloads_to(&mock, "reactor").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[对方这条消息]\n我升职了\n\n[她的回复]\nREPLY"),
+            "{}",
+            sent[0]
+        );
+    }
+
+    /// A picture-only turn reacts too: the picture's caption stands for her
+    /// reply.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_reacts_to_the_user_message(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "拍张照",
+            None,
+            None,
+            false,
+            &format!("{PICTURE_ON}{REACTION_ON}"),
+            vec![
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("reactor", answers("gen_r", r#"{"emoji":"😳"}"#)),
+            ],
+            &[],
+            |m| {
+                m.image = Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                })
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        assert_eq!(her_reaction_on(&pool, umid).await, "😳");
+        let sent = payloads_to(&mock, "reactor").await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("[对方这条消息]\n拍张照\n\n[她的回复]\n转圈"),
+            "{}",
+            sent[0]
+        );
+    }
+
     // ─── The scene state in the 1:1 turn (spec 2026-12-04-turn-facts-and-
     // scene-state-design.md §6.2–§6.4) ───
 

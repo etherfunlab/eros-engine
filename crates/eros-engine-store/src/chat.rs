@@ -551,7 +551,10 @@ impl<'a> ChatRepo<'a> {
     /// holds the session row (see `session_archive::lock_live_session`).
     /// `false` = nothing was written: the session is archived, its owner
     /// erased, or it is unknown; or the row is not a user row of that
-    /// session, or already carries a reaction.
+    /// session, or already carries a reaction. `reacted_at` is the time of
+    /// the write, not of the transaction's start: a wait on the lock must not
+    /// date the reaction before a message the user sent meanwhile, whose turn
+    /// could not see it and whose successors' windows would start after it.
     pub async fn set_character_reaction_if_live(
         &self,
         session_id: Uuid,
@@ -563,7 +566,7 @@ impl<'a> ChatRepo<'a> {
             return Ok(false);
         }
         let written = sqlx::query(
-            "UPDATE engine.chat_messages SET reaction = $3, reacted_at = now() \
+            "UPDATE engine.chat_messages SET reaction = $3, reacted_at = clock_timestamp() \
              WHERE id = $2 AND session_id = $1 AND role = 'user' AND reaction IS NULL",
         )
         .bind(session_id)
@@ -6841,6 +6844,49 @@ mod tests {
             .await
             .unwrap());
         assert_eq!(reaction_of(&pool, u).await.as_deref(), Some("🎉"));
+    }
+
+    /// Her reaction is stamped when it is written, not when its transaction
+    /// began: a wait on the session's lock must not date it before a message
+    /// the user sent meanwhile, or no later turn's window would hold it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn her_reaction_is_stamped_when_written(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let u = insert_row(&pool, s.id, "user", "我升职了", "2026-10-01T10:00:00Z").await;
+        let mut holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.chat_sessions WHERE id = $1 FOR UPDATE")
+            .bind(s.id)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let writer = {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                ChatRepo { pool: &pool }
+                    .set_character_reaction_if_live(s.id, u, "🎉")
+                    .await
+                    .unwrap()
+            })
+        };
+        // The writer is waiting on the lock by now.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let meanwhile: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(&mut *holder)
+                .await
+                .unwrap();
+        holder.commit().await.unwrap();
+        assert!(writer.await.unwrap());
+        let at: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT reacted_at FROM engine.chat_messages WHERE id = $1")
+                .bind(u)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(
+            at > meanwhile,
+            "stamped {at}, lock released after {meanwhile}"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]

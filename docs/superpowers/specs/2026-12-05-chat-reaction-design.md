@@ -127,9 +127,13 @@ The write:
 
 ```sql
 UPDATE engine.chat_messages
-SET reaction = $2, reacted_at = now()
+SET reaction = $2, reacted_at = clock_timestamp()
 WHERE id = $1 AND role = 'user' AND reaction IS NULL
 ```
+
+`reacted_at` is the time of the write, not of the transaction's start. The
+write waits on the session's lock, and a reaction dated before a message the
+user sent during that wait would fall outside every later turn's window (§9).
 
 It runs under the session-live guard the other post-process writes use, so an
 archived session or an erased user gets none.

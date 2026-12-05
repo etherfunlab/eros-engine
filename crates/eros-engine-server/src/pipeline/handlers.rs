@@ -5479,6 +5479,7 @@ mod tests {
             on_third.contains(&format!("[reactions]\n{line}")),
             "{on_third}"
         );
+        assert_eq!(on_third.matches(line).count(), 1, "{on_third}");
         let on_fourth = reactions_prompt(&pool, ids, fourth, true).await;
         assert!(!on_fourth.contains("[reactions]"), "{on_fourth}");
     }
