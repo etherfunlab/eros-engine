@@ -28,7 +28,7 @@ use eros_engine_store::session_archive::lock_live_session;
 
 use super::dreaming::parse::LLM_KINDS;
 use crate::error::{AppError, StreamPreError};
-use crate::prompt::{action_from_metadata, action_subject, stored_user_text};
+use crate::prompt::{action_from_metadata, action_subject, transcript_user_text};
 use crate::routes::dto::ActivityView;
 use crate::state::AppState;
 
@@ -559,8 +559,8 @@ async fn invitation_and_reply(
 /// The date's rows as the judge reads them, one line each in the per-turn
 /// evaluator's style: 「对方：」 with any action marker for the user, her name
 /// for her. A row with nothing to read is left out. A stored `fkk` is worded
-/// for the default scope: settlement runs on the date's clock, with no
-/// request scope in hand.
+/// for the default scope, as a transcript words it: settlement runs on the
+/// date's clock, with no request scope in hand.
 fn render_transcript(rows: &[chat::ChatMessage], persona_name: &str) -> String {
     let compatible = eros_engine_core::scope::romance_compatible(
         eros_engine_core::scope::AffinityScope::default(),
@@ -570,7 +570,7 @@ fn render_transcript(rows: &[chat::ChatMessage], persona_name: &str) -> String {
             let (speaker, text) = match m.role.as_str() {
                 "user" => (
                     "对方",
-                    stored_user_text(m.metadata.as_ref(), &m.content, compatible),
+                    transcript_user_text(m.metadata.as_ref(), &m.content, compatible),
                 ),
                 "assistant" => (persona_name, m.content.clone()),
                 _ => return None,

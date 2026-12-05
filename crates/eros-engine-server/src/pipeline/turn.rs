@@ -214,7 +214,7 @@ impl TurnFacts {
     }
 
     /// What she is shown wearing for `line`, her clothing this turn: with a
-    /// half undress, `line` loosened and half hanging ([`half_undressed`]),
+    /// half undress, `line` half undone ([`half_undressed`]),
     /// over 「衣服」 when `line` is blank or missing, and 「什么都没穿」 left as
     /// it is; otherwise `line` unchanged (spec 2026-12-05-fkk-and-thrill-
     /// moves-design.md §6, §8).
@@ -303,8 +303,9 @@ impl TurnFacts {
 
     /// The user's line of the turn, as the composer and the steward read it:
     /// the action marker, the text and the outcome sentence, the action worded
-    /// with `action_undress`, with the sent picture's preamble in front (spec
-    /// 2026-12-04-turn-facts-and-scene-state-design.md §4.4).
+    /// with `action_undress` when it leaves the pair naked, with the sent
+    /// picture's preamble in front (spec 2026-12-04-turn-facts-and-scene-
+    /// state-design.md §4.4).
     pub(crate) fn user_line(&self) -> String {
         with_image(
             self.user_image.as_ref(),
@@ -483,20 +484,29 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: the user's line
-    /// words the action with the turn's undress, its marker and its outcome.
+    /// words the action with a naked undress, its marker and its outcome; a
+    /// half undress adds nothing to it (spec 2026-12-05-fkk-half-undress-
+    /// wording-design.md §5).
     #[test]
-    fn the_user_line_words_the_fkk_undress() {
-        use crate::prompt::FKK_HALF;
-        let f = TurnFacts {
-            user_text: "跑吧".into(),
-            action: Some(UserAction::JogTogether),
-            action_undress: Some(Undress::Half),
-            action_response: Some(ActionResponse::Accept),
-            ..Default::default()
+    fn the_user_line_words_a_naked_fkk_undress_alone() {
+        use crate::prompt::FKK_NAKED;
+        let line = |action, action_undress| {
+            TurnFacts {
+                user_text: "走吧".into(),
+                action: Some(action),
+                action_undress,
+                action_response: Some(ActionResponse::Accept),
+                ..Default::default()
+            }
+            .user_line()
         };
         assert_eq!(
-            f.user_line(),
-            format!("（想和你一起慢跑{FKK_HALF}）跑吧\n对方想和你一起慢跑{FKK_HALF}，你接受了。")
+            line(UserAction::WalkTogether, Some(Undress::Naked)),
+            format!("（想和你一起散步{FKK_NAKED}）走吧\n对方想和你一起散步{FKK_NAKED}，你接受了。")
+        );
+        assert_eq!(
+            line(UserAction::JogTogether, Some(Undress::Half)),
+            "（想和你一起慢跑）走吧\n对方想和你一起慢跑，你接受了。"
         );
     }
 
@@ -602,11 +612,11 @@ mod tests {
         );
     }
 
-    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3: the
-    /// user's line words an `ask_wear` with its half undress.
+    /// Spec 2026-12-05-fkk-half-undress-wording-design.md §5: the user's line
+    /// words an `ask_wear` with `fkk` as the plain ask; her clothing line
+    /// says the half undress.
     #[test]
-    fn the_user_line_words_an_ask_wear_with_fkk() {
-        use crate::prompt::FKK_HALF;
+    fn the_user_line_words_an_ask_wear_with_fkk_as_the_plain_ask() {
         use eros_engine_core::types::WearStyle;
         let f = TurnFacts {
             user_text: "换上吧".into(),
@@ -618,10 +628,9 @@ mod tests {
             action_response: Some(ActionResponse::Accept),
             ..Default::default()
         };
-        let line = f.user_line();
-        assert!(
-            line.starts_with(&format!("（想让你换上女仆装{FKK_HALF}）换上吧")),
-            "{line}"
+        assert_eq!(
+            f.user_line(),
+            "（想让你换上女仆装）换上吧\n对方想让你换上女仆装，你接受了。"
         );
     }
 
