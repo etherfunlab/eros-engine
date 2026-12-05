@@ -528,9 +528,10 @@ mod tests {
             undress: Some(Undress::Half),
             ..Default::default()
         };
+        let no_clothing = plan(None);
         // The steward's answer.
         let f = asked(None, Some("女仆装"));
-        let (base, by) = f.worn(&plan(None), Some("黑白女仆装")).unwrap();
+        let (base, by) = f.worn(&no_clothing, Some("黑白女仆装")).unwrap();
         assert_eq!((base, by), ("黑白女仆装", BY_STEWARD));
         assert_eq!(
             f.shown_clothing(Some(base)),
@@ -538,7 +539,7 @@ mod tests {
         );
         // The engine's line (a swimsuit from the ladder).
         let f = asked(Some("Bandeau bikini"), None);
-        let (base, by) = f.worn(&plan(None), None).unwrap();
+        let (base, by) = f.worn(&no_clothing, None).unwrap();
         assert_eq!((base, by), ("Bandeau bikini", BY_ENGINE));
         assert_eq!(
             f.reply_outfit(&plan(None), Some("旧衣服".into())),

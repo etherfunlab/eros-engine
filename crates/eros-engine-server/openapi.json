@@ -8927,7 +8927,7 @@
               "boolean",
               "null"
             ],
-            "description": "Together actions only (`422` on any other action): `true` makes the\nevent an fkk (天体) event. A naturism-group action ignores it."
+            "description": "Together actions and `ask_wear` only (`422` on any other action). On a\ntogether action `true` makes the event an fkk (天体) event; a\nnaturism-group action ignores it. On `ask_wear` `true` asks for the\noutfit half undressed, for that turn; `topless` ignores it."
           },
           "ignore_orientation": {
             "type": [
@@ -9007,7 +9007,7 @@
               "string",
               "null"
             ],
-            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\nor `custom` with `name`. It names the outfit to her and in the picture;\n`underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put\nthe ask under the rules of their group."
+            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\n`yukata`, or `custom` with `name`. It names the outfit to her and in the picture;\n`underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put\nthe ask under the rules of their group."
           },
           "text": {
             "type": [
