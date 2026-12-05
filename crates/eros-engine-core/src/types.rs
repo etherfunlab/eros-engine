@@ -772,12 +772,25 @@ pub enum DanceStyle {
     Folk,
     Contemporary,
     Geisha,
+    Disco,
+    Street,
+    Breaking,
+    Popping,
+    Locking,
+    Waacking,
+    Voguing,
+    Krump,
+    Shuffle,
+    Hula,
+    Turkish,
+    Taike,
+    Belly,
     Custom,
 }
 
 impl DanceStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [DanceStyle; 24] = [
+    pub const ALL: [DanceStyle; 37] = [
         DanceStyle::Ballroom,
         DanceStyle::Courtly,
         DanceStyle::Sexy,
@@ -801,6 +814,19 @@ impl DanceStyle {
         DanceStyle::Folk,
         DanceStyle::Contemporary,
         DanceStyle::Geisha,
+        DanceStyle::Disco,
+        DanceStyle::Street,
+        DanceStyle::Breaking,
+        DanceStyle::Popping,
+        DanceStyle::Locking,
+        DanceStyle::Waacking,
+        DanceStyle::Voguing,
+        DanceStyle::Krump,
+        DanceStyle::Shuffle,
+        DanceStyle::Hula,
+        DanceStyle::Turkish,
+        DanceStyle::Taike,
+        DanceStyle::Belly,
         DanceStyle::Custom,
     ];
 
@@ -830,6 +856,19 @@ impl DanceStyle {
             DanceStyle::Folk => "folk",
             DanceStyle::Contemporary => "contemporary",
             DanceStyle::Geisha => "geisha",
+            DanceStyle::Disco => "disco",
+            DanceStyle::Street => "street",
+            DanceStyle::Breaking => "breaking",
+            DanceStyle::Popping => "popping",
+            DanceStyle::Locking => "locking",
+            DanceStyle::Waacking => "waacking",
+            DanceStyle::Voguing => "voguing",
+            DanceStyle::Krump => "krump",
+            DanceStyle::Shuffle => "shuffle",
+            DanceStyle::Hula => "hula",
+            DanceStyle::Turkish => "turkish",
+            DanceStyle::Taike => "taike",
+            DanceStyle::Belly => "belly",
             DanceStyle::Custom => "custom",
         }
     }
@@ -865,6 +904,19 @@ impl DanceStyle {
             DanceStyle::Folk => "民族舞",
             DanceStyle::Contemporary => "现代舞",
             DanceStyle::Geisha => "日本艺伎舞",
+            DanceStyle::Disco => "迪斯科",
+            DanceStyle::Street => "街舞",
+            DanceStyle::Breaking => "霹雳舞",
+            DanceStyle::Popping => "机械舞",
+            DanceStyle::Locking => "锁舞",
+            DanceStyle::Waacking => "甩手舞",
+            DanceStyle::Voguing => "Voguing",
+            DanceStyle::Krump => "狂派舞",
+            DanceStyle::Shuffle => "曳步舞",
+            DanceStyle::Hula => "夏威夷草裙舞",
+            DanceStyle::Turkish => "土耳其舞",
+            DanceStyle::Taike => "台客舞",
+            DanceStyle::Belly => "埃及肚皮舞",
             DanceStyle::Custom => return None,
         })
     }
@@ -2710,7 +2762,7 @@ mod tests {
 
     // ── Dance styles (spec 2026-11-28-dance-styles-design.md §4–§6) ──
 
-    const DANCE_WORDS: [(DanceStyle, &str, &str); 23] = [
+    const DANCE_WORDS: [(DanceStyle, &str, &str); 36] = [
         (DanceStyle::Ballroom, "ballroom", "交际舞"),
         (DanceStyle::Courtly, "courtly", "宫廷舞"),
         (DanceStyle::Sexy, "sexy", "性感的舞"),
@@ -2734,6 +2786,19 @@ mod tests {
         (DanceStyle::Folk, "folk", "民族舞"),
         (DanceStyle::Contemporary, "contemporary", "现代舞"),
         (DanceStyle::Geisha, "geisha", "日本艺伎舞"),
+        (DanceStyle::Disco, "disco", "迪斯科"),
+        (DanceStyle::Street, "street", "街舞"),
+        (DanceStyle::Breaking, "breaking", "霹雳舞"),
+        (DanceStyle::Popping, "popping", "机械舞"),
+        (DanceStyle::Locking, "locking", "锁舞"),
+        (DanceStyle::Waacking, "waacking", "甩手舞"),
+        (DanceStyle::Voguing, "voguing", "Voguing"),
+        (DanceStyle::Krump, "krump", "狂派舞"),
+        (DanceStyle::Shuffle, "shuffle", "曳步舞"),
+        (DanceStyle::Hula, "hula", "夏威夷草裙舞"),
+        (DanceStyle::Turkish, "turkish", "土耳其舞"),
+        (DanceStyle::Taike, "taike", "台客舞"),
+        (DanceStyle::Belly, "belly", "埃及肚皮舞"),
     ];
 
     #[test]
@@ -2753,15 +2818,15 @@ mod tests {
             "「机械舞」"
         );
         assert_eq!(DanceStyle::parse("waltz"), None);
-        assert_eq!(DanceStyle::ALL.len(), 24);
+        assert_eq!(DanceStyle::ALL.len(), 37);
         let mut names: Vec<&str> = DanceStyle::ALL.iter().map(|s| s.as_str()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 24, "no style twice");
+        assert_eq!(names.len(), 37, "no style twice");
         for (i, (style, _, _)) in DANCE_WORDS.iter().enumerate() {
             assert_eq!(DanceStyle::ALL[i], *style, "the spec's order");
         }
-        assert_eq!(DanceStyle::ALL[23], DanceStyle::Custom);
+        assert_eq!(DanceStyle::ALL[36], DanceStyle::Custom);
     }
 
     fn styled(style: DanceStyle, name: Option<&str>) -> [UserAction; 3] {

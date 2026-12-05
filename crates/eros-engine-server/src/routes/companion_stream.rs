@@ -516,7 +516,9 @@ pub struct UserActionDto {
     /// `house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,
     /// `ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,
     /// `indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,
-    /// `geisha`, or `custom` with `name`. Wording only: it names the dance to
+    /// `geisha`, `disco`, `street`, `breaking`, `popping`, `locking`,
+    /// `waacking`, `voguing`, `krump`, `shuffle`, `hula`, `turkish`, `taike`,
+    /// `belly`, or `custom` with `name`. Wording only: it names the dance to
     /// her and in the picture, and changes no rule.
     /// On `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,
     /// `underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,
