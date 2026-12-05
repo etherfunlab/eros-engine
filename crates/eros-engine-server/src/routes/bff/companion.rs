@@ -85,8 +85,9 @@ pub struct BffHistoryEntry {
     /// The action a user row carried and, once the turn took effect, the persona's response. Omitted on rows without an action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<crate::routes::companion_stream::UserActionView>,
-    /// The user's reaction on an assistant row: the emoji and when it was set.
-    /// Omitted on rows without one.
+    /// The other side's reaction to the row: the user's on an assistant row,
+    /// hers on a user row (the `chat_reaction` task). The emoji and when it
+    /// was set. Omitted on rows without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<crate::routes::reaction::ReactionView>,
     /// Why the persona spoke on her own — set on the assistant rows she wrote

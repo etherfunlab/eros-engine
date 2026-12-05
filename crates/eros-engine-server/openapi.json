@@ -4709,7 +4709,7 @@
               },
               {
                 "$ref": "#/components/schemas/ReactionView",
-                "description": "The user's reaction on an assistant row: the emoji and when it was set.\nOmitted on rows without one."
+                "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
               }
             ]
           },
@@ -5355,7 +5355,7 @@
               },
               {
                 "$ref": "#/components/schemas/ReactionView",
-                "description": "The user's reaction on an assistant row: the emoji and when it was set.\nOmitted on rows without one."
+                "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
               }
             ]
           },
@@ -8306,7 +8306,7 @@
       },
       "ReactionView": {
         "type": "object",
-        "description": "An assistant row's reaction as the history routes return it.",
+        "description": "A row's reaction as the history routes return it: the user's on an\nassistant row, hers on a user row.",
         "required": [
           "emoji",
           "reacted_at"

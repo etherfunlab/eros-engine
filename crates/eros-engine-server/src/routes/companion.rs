@@ -160,8 +160,9 @@ pub struct ChatHistoryEntry {
     /// action; the BFF history entry carries the same field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<crate::routes::companion_stream::UserActionView>,
-    /// The user's reaction on an assistant row: the emoji and when it was set.
-    /// Omitted on rows without one.
+    /// The other side's reaction to the row: the user's on an assistant row,
+    /// hers on a user row (the `chat_reaction` task). The emoji and when it
+    /// was set. Omitted on rows without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<crate::routes::reaction::ReactionView>,
     /// Why the persona spoke on her own — set on the assistant rows she wrote
@@ -2858,6 +2859,59 @@ mod tests {
             messages[1]
         );
         assert_eq!(messages[2]["image"], true, "image turn is flagged");
+    }
+
+    /// Her reaction to the user's message reads back on the user's row,
+    /// under the key the user's own reaction uses on hers (spec
+    /// 2026-12-05-chat-reaction-design.md §8).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_her_reaction_on_the_user_row(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Nova").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        let user_row: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', 'I got the job', now() - interval '2 seconds') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'assistant', 'no way', now() - interval '1 second')",
+        )
+        .bind(session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let landed = eros_engine_store::chat::ChatRepo { pool: &pool }
+            .set_character_reaction_if_live(session_id, user_row, "🎉")
+            .await
+            .unwrap();
+        assert!(landed);
+        let jwt = mint_test_jwt(user_id);
+        let mut router = build_router(test_state(pool.clone()));
+
+        let (status, body) = send_request(
+            &mut router,
+            Request::builder()
+                .uri(format!("/comp/chat/{session_id}/history"))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["reaction"]["emoji"], "🎉", "{}", messages[0]);
+        assert!(messages[0]["reaction"]["reacted_at"].is_string());
+        assert!(
+            messages[1].get("reaction").is_none(),
+            "her own row omits the key: {}",
+            messages[1]
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

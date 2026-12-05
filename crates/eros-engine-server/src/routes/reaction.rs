@@ -32,7 +32,8 @@ pub struct ReactionResponse {
     pub reacted_at: DateTime<Utc>,
 }
 
-/// An assistant row's reaction as the history routes return it.
+/// A row's reaction as the history routes return it: the user's on an
+/// assistant row, hers on a user row.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ReactionView {
     pub emoji: String,
