@@ -1201,7 +1201,7 @@ After a 1:1 chat turn she answered, she may tap one emoji onto the message the u
 
 | Section | Body |
 |---|---|
-| `[角色人格]` | The judge's persona block of that name: her name, age, MBTI, speech style and quirks; left out when the card has none of them |
+| `[角色人格]` | The judge's persona block of that name: her name, gender, age and MBTI, then her speech style, verbal tics and tip personality; left out when the card has none of them |
 | `[最近对话]` | The judge's transcript: the eight rows before the user's message; `（无）` when empty |
 | `[对方这条消息]` | The user's line as the scene secretary's `[用户消息]` has it: the text with its action marker, led by the preamble of a picture the user sent |
 | `[她的回复]` | Her reply, its messages joined by a newline; on a turn that sent only a picture, the picture's caption |
