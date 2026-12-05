@@ -214,13 +214,22 @@ const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
      metadata->>'proactive' AS proactive, \
      user_message_id, speaker_session_id";
 
-/// An assistant row's reaction as the next reply turn renders it (spec
-/// 2026-10-05-message-reactions-design.md §6).
+/// A row's reaction as the next reply turn renders it: the user's on an
+/// assistant row (spec 2026-10-05-message-reactions-design.md §6), hers on a
+/// user row (spec 2026-12-05-chat-reaction-design.md §9).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ReactedMessage {
+    /// `assistant` for a reaction of the user's, `user` for one of hers.
+    pub role: String,
+    /// The row's text; a user row's is the effective one, the input filter's
+    /// rewrite when it has one.
     pub content: String,
     /// The row carries a `metadata.image` marker.
     pub is_image: bool,
+    /// The row carries a `metadata.action`: a user row's action.
+    pub is_action: bool,
+    /// The row carries a `metadata.image_url`: a picture the user sent.
+    pub has_image_url: bool,
     pub reaction: String,
 }
 
@@ -537,6 +546,36 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
+    /// Set her reaction on a user row that has none (spec 2026-12-05-chat-
+    /// reaction-design.md §7), checked and written in one transaction that
+    /// holds the session row (see `session_archive::lock_live_session`).
+    /// `false` = nothing was written: the session is archived, its owner
+    /// erased, or it is unknown; or the row is not a user row of that
+    /// session, or already carries a reaction.
+    pub async fn set_character_reaction_if_live(
+        &self,
+        session_id: Uuid,
+        message_id: Uuid,
+        emoji: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !crate::session_archive::lock_live_session(&mut tx, session_id).await? {
+            return Ok(false);
+        }
+        let written = sqlx::query(
+            "UPDATE engine.chat_messages SET reaction = $3, reacted_at = now() \
+             WHERE id = $2 AND session_id = $1 AND role = 'user' AND reaction IS NULL",
+        )
+        .bind(session_id)
+        .bind(message_id)
+        .bind(emoji)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(written > 0)
+    }
+
     /// Clear the reaction on an assistant row. Idempotent.
     pub async fn clear_reaction(&self, message_id: Uuid) -> Result<(), sqlx::Error> {
         sqlx::query(
@@ -549,7 +588,7 @@ impl<'a> ChatRepo<'a> {
         Ok(())
     }
 
-    /// Reactions set in `session_id` after the newest user row sent
+    /// Reactions set in `session_id`, the user's and hers, after the newest user row sent
     /// strictly before `user_message_id`'s row, and at or before that row's
     /// `sent_at` — the ones this turn has not seen and no later turn should
     /// (spec §6.1). Session-wide, not bounded by the history window. With no
@@ -565,7 +604,14 @@ impl<'a> ChatRepo<'a> {
             "WITH cur AS ( \
                  SELECT sent_at FROM engine.chat_messages WHERE id = $2 AND session_id = $1 \
              ) \
-             SELECT m.content, COALESCE(m.metadata ? 'image', false) AS is_image, m.reaction \
+             SELECT m.role, \
+                    CASE WHEN m.role = 'user' \
+                         THEN COALESCE(NULLIF(btrim(m.pre_filter_content), ''), m.content) \
+                         ELSE m.content END AS content, \
+                    COALESCE(m.metadata ? 'image', false) AS is_image, \
+                    COALESCE(m.metadata ? 'action', false) AS is_action, \
+                    COALESCE(m.metadata ? 'image_url', false) AS has_image_url, \
+                    m.reaction \
              FROM engine.chat_messages m, cur \
              WHERE m.session_id = $1 \
                AND m.reaction IS NOT NULL \
@@ -6746,32 +6792,127 @@ mod tests {
         assert_eq!((r, t), (None, None));
     }
 
+    /// The user's reaction lives on her rows, and half a reaction on none.
     #[sqlx::test(migrations = "./migrations")]
-    async fn reactions_live_on_assistant_rows_only(pool: PgPool) {
+    async fn a_user_reaction_lives_on_assistant_rows_only(pool: PgPool) {
         let s = throwaway_session(&pool).await;
         let u = insert_row(&pool, s.id, "user", "hi", "2026-10-01T10:00:00Z").await;
         let repo = ChatRepo { pool: &pool };
         assert!(repo.set_reaction(u, "👍").await.unwrap().is_none());
-        let err = sqlx::query(
-            "UPDATE engine.chat_messages SET reaction = '👍', reacted_at = now() WHERE id = $1",
-        )
-        .bind(u)
-        .execute(&pool)
-        .await
-        .unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("chat_messages_reaction_assistant_only"),
-            "{err}"
-        );
         let half = sqlx::query("UPDATE engine.chat_messages SET reaction = '👍' WHERE id = $1")
             .bind(u)
             .execute(&pool)
             .await
             .unwrap_err();
         assert!(
-            half.to_string().contains("chat_messages_reaction"),
+            half.to_string().contains("chat_messages_reaction_pair"),
             "{half}"
+        );
+    }
+
+    async fn reaction_of(pool: &PgPool, id: Uuid) -> Option<String> {
+        sqlx::query_scalar("SELECT reaction FROM engine.chat_messages WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Spec 2026-12-05-chat-reaction-design.md §7: her reaction is written
+    /// once, on a user row that has none.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn her_reaction_lands_on_a_user_row_once(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let u = insert_row(&pool, s.id, "user", "我升职了", "2026-10-01T10:00:00Z").await;
+        let repo = ChatRepo { pool: &pool };
+        assert!(repo
+            .set_character_reaction_if_live(s.id, u, "🎉")
+            .await
+            .unwrap());
+        let at: Option<chrono::DateTime<chrono::Utc>> =
+            sqlx::query_scalar("SELECT reacted_at FROM engine.chat_messages WHERE id = $1")
+                .bind(u)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(at.is_some());
+        assert!(!repo
+            .set_character_reaction_if_live(s.id, u, "❤️")
+            .await
+            .unwrap());
+        assert_eq!(reaction_of(&pool, u).await.as_deref(), Some("🎉"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn her_reaction_never_lands_on_an_assistant_row(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let a = insert_row(&pool, s.id, "assistant", "早", "2026-10-01T10:00:00Z").await;
+        assert!(!ChatRepo { pool: &pool }
+            .set_character_reaction_if_live(s.id, a, "🎉")
+            .await
+            .unwrap());
+        assert_eq!(reaction_of(&pool, a).await, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn her_reaction_skips_an_archived_session(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let u = insert_row(&pool, s.id, "user", "hi", "2026-10-01T10:00:00Z").await;
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(s.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!ChatRepo { pool: &pool }
+            .set_character_reaction_if_live(s.id, u, "🎉")
+            .await
+            .unwrap());
+        assert_eq!(reaction_of(&pool, u).await, None);
+    }
+
+    /// Spec 2026-12-05-chat-reaction-design.md §9: the window returns the
+    /// user's reactions and hers, each with the side its row is on; a user
+    /// row's text is the effective one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn reactions_since_reads_both_sides(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let u1 = insert_row(&pool, s.id, "user", "原话", "2026-10-01T10:00:00Z").await;
+        sqlx::query(
+            "UPDATE engine.chat_messages SET pre_filter_content = '我升职了', \
+             metadata = '{\"action\": {\"type\": \"hug\"}, \"image_url\": \"https://x/y.png\"}' \
+             WHERE id = $1",
+        )
+        .bind(u1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let a1 = insert_row(&pool, s.id, "assistant", "恭喜", "2026-10-01T10:00:05Z").await;
+        let u2 = insert_row(&pool, s.id, "user", "这一条", "2026-10-01T11:00:00Z").await;
+        react_at(&pool, u1, "🎉", "2026-10-01T10:00:06Z").await;
+        react_at(&pool, a1, "❤️", "2026-10-01T10:20:00Z").await;
+
+        let got = ChatRepo { pool: &pool }
+            .reactions_since_previous_user_row(s.id, u2)
+            .await
+            .unwrap();
+        let seen: Vec<(&str, &str, &str, bool, bool)> = got
+            .iter()
+            .map(|r| {
+                (
+                    r.role.as_str(),
+                    r.content.as_str(),
+                    r.reaction.as_str(),
+                    r.is_action,
+                    r.has_image_url,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("user", "我升职了", "🎉", true, true),
+                ("assistant", "恭喜", "❤️", false, false),
+            ]
         );
     }
 
