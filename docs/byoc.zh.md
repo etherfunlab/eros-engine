@@ -24,7 +24,7 @@ BYOC 实例上接受卡片的路由：
 - `POST /persona/{instance_id}/image/compose`——composer 的角色输入。
 - `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`——图片编辑的角色输入。
 
-不需要卡片、也不需要 caller secret 就能在 BYOC 实例上工作的路由，因为它们只读引擎自己拥有的行：带 `instance_id` 的 `POST /comp/chat/start`、历史、会话列表、已读回执、reaction、会话 effects、`GET …/image-request`、角色与用户 insight、角色 profile、物品，以及归档。之后即使撤掉 secret，它们照常工作。`GET /v2/comp/instance/{instance_id}/items` 只列出实例自己的行；预设的 `possessions` 和 `wardrobe` 在卡片里，下游本来就持有。物品的 `POST` 和 `DELETE` 不变。
+不需要卡片、也不需要 caller secret 就能在 BYOC 实例上工作的路由，因为它们只读引擎自己拥有的行：带 `instance_id` 的 `POST /comp/chat/start`、历史、会话列表、已读回执、reaction、会话 effects、`GET …/image-request`、视频提示词路由、角色与用户 insight、角色 profile、物品，以及归档。之后即使撤掉 secret，它们照常工作。`GET /v2/comp/instance/{instance_id}/items` 只列出实例自己的行；预设的 `possessions` 和 `wardrobe` 在卡片里，下游本来就持有。物品的 `POST` 和 `DELETE` 不变。
 
 拒绝 BYOC 实例的路由，在写入任何内容之前返回 `400 byoc_unsupported`，message 里写明路由名：
 
@@ -153,7 +153,7 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
   - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定和衣柜清单，即 `inputs.wardrobe.brief` 和 `inputs.wardrobe.items`。
   - `engine.chat_scene_events` 在每一行的 `payload.role` 里保留卡片的名字、性别、年龄和世界设定，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)和场景秘书看到的样子。
-- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供被接受的 `ask_wear` 的 `topless` 那一句（它的下半身取自她的上一张图），以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
+- 引擎会从 `engine.chat_images_events` 回读一张图的穿着、它的来源、`ask_wear` 指定的款式和它的时间，供被接受的 `ask_wear` 的 `topless` 那一句（它的下半身取自她的上一张图），以及在水里的一起做的事件让她穿着什么使用；这些是引擎自己的输出或调用方的输入，卡片的任何字段都不会被回读。[视频提示词任务](model-config.zh.md#taskschat_video_prompt_compose--视频提示词合成器opt-in)还会回读两个：那张图的 `inputs.current_state` 和 `inputs.intimacy`，同样是引擎自己写的文字；它自己的表 `engine.chat_video_events` 保存这两项、她随图说的话、配文、用户的要求和 composer 的画面主体，不含卡片的任何字段。其余审计字段都不参与生成。`GET …/image-request` 读取 `chat_images_events`，只是把已存的 prompt 原样交还给调用方。想让角色的 `appearance` 驱动生成的功能，要从请求的卡片里取，绝不能从这张表里取。
 - `engine.chat_scene_events` 从不回读。她所在的地方和她上次的穿着存在 `engine.chat_scene_state` 里，每个实例一行，BYOC 实例和其他实例一样：地方是场景主管或场景秘书的答案，穿着是一张图的穿着、它的来源和 `ask_wear` 指定的款式，各带它的时间。这些是引擎自己的输出或调用方的输入，卡片的任何字段都不存在那里。它们供两个场景任务的 `[上次所在]`、reply prompt 里的 `刚才所在` 那一行、合成器的 `[刚才所在]`、服装管家的 `[上次穿着]` 和之后各轮回复带入的穿着使用。
 
 ## 安全

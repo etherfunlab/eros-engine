@@ -163,8 +163,8 @@ session, then instance.
 
 A group session sent to a 1:1 route returns `409`. The 1:1 stream and async
 send routes, `/v2/comp/session/{id}/open`, `/events` and `/effects` answer with
-`code: wrong_channel`. The reaction route and image edit answer with their
-plain body, `{"error": "conflict", "message": …}`, whose `message` contains
+`code: wrong_channel`. The reaction route, image edit and the video prompt
+routes answer with their plain body, `{"error": "conflict", "message": …}`, whose `message` contains
 `wrong_channel`. `GET /comp/chat/{user_id}/sessions` leaves groups out;
 `/v2/comp/groups` lists them. Dreaming (the relationship scan) skips group
 sessions, and group turns do not count toward it.
@@ -449,7 +449,7 @@ none.
 - Async send, voice, and user image upload (vision).
 - User actions, gifts and tips.
 - The persona's lingering effects, needs and life events: a speaker's prompt and the director's context carry none of them. Only a speaker's picture reads her own events, for the composer's `[此刻状态]`.
-- Reactions and image edit.
+- Reactions, in either direction, image edit and the video prompt composer.
 - BYOK on the group route.
 - Proactive group messages: the director only answers the user.
 - More than one round per user turn: each member speaks at most once.

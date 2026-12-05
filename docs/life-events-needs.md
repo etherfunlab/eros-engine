@@ -1243,7 +1243,13 @@ The judge's line says what each answer means:
 composer, it is a picture turn, as an accepted `ask_dancing` is: her words, then one
 `image_request`. Without them it is a text reply and changes nothing after it. Her
 `[此刻穿着]` in that picture is the ask's, over any event under way (naked in a bath, the swim
-ladder in a swim, her side of sex), for that one picture:
+ladder in a swim, her side of sex), for that one picture. Neither the composer nor the wardrobe
+steward is shown anything from before the change on that picture: `[最近场景]` is `（无）`, and
+`[此刻状态]` ends with the engine's sentence `刚换上对方想看的这一身，正在给对方看`
+([the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)),
+so the picture shows her in the new outfit, showing it, and not the action of the turn before.
+Her place is the [scene director's](model-config.md#taskspde_scene--the-scene-director-opt-in);
+with the director off the composer sets the background of this picture itself. What dresses her:
 
 | style | wardrobe steward on | wardrobe steward off |
 |---|---|---|

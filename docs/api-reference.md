@@ -1047,6 +1047,112 @@ Requires `[tasks.chat_image_edit_compose]` **or** `[tasks.chat_image_prompt_comp
 with only the latter, edits run on the chat composer's chain using the engine's
 built-in edit prompt.
 
+### `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`
+
+Start a job that writes an image-to-video prompt for a picture the character
+sent. `{message_id}` is an image turn — a message whose history entry carries
+`"image": true`. The consumer feeds the prompt and the picture to its own
+image-to-video model: the engine draws no video and stores none. The job
+writes no message and changes nothing about the session — no affinity, no
+memory, no scene state, no unread count — and she does not know a video was
+made.
+
+```json
+{ "image_url": "https://cdn.example/drawn.png", "content": "让她转过来笑一下" }
+```
+
+Both fields are optional; a request with neither sends `{}`.
+
+- `image_url` — the picture as drawn: an absolute http(s) URL with a host,
+  the rule of the chat body's `image_url`. It is passed to the model as an
+  image and is not stored. Without it the model is told the picture's
+  composed subject instead, which may differ from what the image model drew.
+- `content` — what the user wants to see happen, in their words. Trimmed; at
+  most 4096 chars; a blank one is none.
+
+```json
+{ "job_id": "…", "status": "pending" }
+```
+
+`202`. The job runs on after the response; read it with
+[the route below](#get-v2compsessionsession_idmessagemessage_idvideocomposejob_id).
+Each request is a new job: there is no idempotency key, and a repeat for the
+same picture runs, and is billed, again.
+
+The video model sees the picture, so the prompt says only what the picture
+cannot show. The job reads:
+
+| Read | From |
+|---|---|
+| the event she was in the middle of, and in an intimate scene which side led | the picture's own audit row: what its composer was given as `[此刻状态]` and `[亲密]` |
+| what she said with the picture | the image row's own text, and the picture's caption |
+| what the user asks to see | `content` |
+| the picture | `image_url`; without it, the picture's composed subject |
+
+It reads neither her persona nor the conversation before or after the
+picture, and nothing of the session as it is now. Under the built-in prompt
+the answer is one short line of plain English: the action that comes next,
+how she moves, and the camera
+([model-config.md](model-config.md#taskschat_video_prompt_compose--video-prompt-composer-opt-in)).
+
+The job holds one of the user's three in-flight slots (shared with chat,
+voice, compose and image edit) until it ends, so three running jobs answer
+the user's next streamed chat turn with `429`.
+
+A [date](activities.md)'s sub-session is accepted, ended or not. A BYOC
+instance needs no card and no caller secret here: the persona is not loaded.
+
+| Status | Meaning |
+|---|---|
+| 401 | missing or invalid bearer |
+| 403 | not your session |
+| 404 | unknown session, or no such message in it; or the session was archived, or its user erased |
+| **409** | the message exists but is not an image turn; or the session is a group session (`message` contains `wrong_channel`) |
+| 422 | `image_url` is not an absolute http(s) URL with a host, or `content` is over 4096 chars |
+| 501 | `[tasks.chat_video_prompt_compose]` is not configured |
+| 429 | per-user in-flight cap reached (3, shared with chat/voice/compose) |
+
+The checks run in this order: the session and the message (`403`, `404`,
+`409`), the body (`422`), the task (`501`), the slot (`429`). A body that
+fails to deserialize is rejected by axum's extractors before any of them,
+with a framework-shaped plain-text 400/422.
+
+### `GET /v2/comp/session/{session_id}/message/{message_id}/video/compose/{job_id}`
+
+Read a job the route above started.
+
+```json
+{ "job_id": "…", "status": "ok", "prompt": "<base64>",
+  "created_at": "2026-12-05T12:00:00Z", "finished_at": "2026-12-05T12:00:41Z" }
+```
+
+- `status` — `pending`, `ok` or `failed`.
+- `prompt` — on `ok` only: base64(STANDARD) of the UTF-8 prompt, the encoding
+  of `composed_prompt` on the image routes. It is the model's own text: the
+  engine adds no appearance or style to it, since the reference picture
+  carries those.
+- `error` — on `failed` only, one short tag: `upstream_error` or
+  `gateway_error` (the last model failed in transport or ran past its limit),
+  `empty` or `empty_prompt` (it answered with nothing), or `abandoned` (the
+  engine stopped while the job ran). The caller's choice is only whether to
+  ask again; the typed failures stay in the job's row
+  ([llm-audit.md](llm-audit.md#enginechat_video_events)).
+- `finished_at` — absent while the job runs, and on an abandoned one.
+
+Nothing pushes the result; poll. A `pending` job older than every attempt's
+limit plus a minute — `(1 + retry_depth) × timeout_secs + 60` seconds, 5
+minutes with the defaults — reads `failed` / `abandoned`: a job is a task in
+the engine's process, and a restart drops it. That reading is derived when
+the job is read; the row stays `pending`.
+
+| Status | Meaning |
+|---|---|
+| 401 | missing or invalid bearer |
+| 403 | not your session |
+| 404 | unknown session, no such message in it, or no such job on that message |
+| **409** | the message is not an image turn; or the session is a group session (`message` contains `wrong_channel`) |
+| 501 | `[tasks.chat_video_prompt_compose]` is not configured |
+
 ### Streaming `/open`, `/events` and `/life-choices`
 
 The three routes below each generate one of her messages. By default they
@@ -1903,6 +2009,14 @@ replaces it; re-sending the current one changes nothing.
 reactions set since the user's previous message on the next text reply turn;
 a reaction never triggers a reply and never moves affinity.
 
+She reacts too, where the deployment configures
+[`[tasks.chat_reaction]`](model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in):
+after a 1:1 chat turn she answered, she may tap one emoji from the same range
+onto the user's message. Hers is stored on the user's row and read through
+[history](#get-compchatsession_idhistorylimit20offset0); no frame announces
+it, it moves no affinity, and this route neither sets nor clears it (`409` on
+a user row).
+
 Errors: `400` (not exactly one standard emoji, or not allowed), `403` (not your
 session), `404` (session or message not found), `409` (not an assistant message;
 or a group session, with a `message` containing `wrong_channel`).
@@ -1972,7 +2086,12 @@ settled with an event, the receipt also carries `effective_deltas_computed` and
 [end route](#post-v2compsessionsession_idactivitiesactivity_idend) returns as
 `activity`.
 
-`reaction` (assistant rows only, omitted otherwise) is `{emoji, reacted_at}`.
+`reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the other
+side's reaction to the row: the user's on an assistant row, and on a user row
+hers, written after the turn by the
+[`chat_reaction`](model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in)
+task. Hers lands after the turn's `final` frame, so a page read right after a
+turn may not carry it yet.
 
 `speaker_session_id` (assistant rows of a group session only, omitted otherwise) is the member session that spoke the line; resolve a departed speaker's name through session, then instance.
 
@@ -3036,7 +3155,7 @@ echoes the quote a `user` row was sent with (see the stream route's
 session; omitted on ordinary turns and on turns whose anchor failed to resolve,
 so a cold mount can re-render the quote without keeping local state.
 `action` (user rows only, omitted otherwise) is the action the row was sent
-with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `reaction` (assistant rows only, omitted otherwise) is `{emoji, reacted_at}`. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. Same auth, ownership check, and
+with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. Same auth, ownership check, and
 `limit ∈ [1, 50]` clamp as the canonical history route. **Intentional
 divergence:** the default `limit` is 50 (the canonical route defaults to 20),
 because the BFF exists for a cold mount that wants a full backscroll in one
@@ -3566,7 +3685,7 @@ on whichever route it comes from, as does the caller-secret refusal
 | 401 | — | Missing / malformed / expired / wrong-secret JWT. The body is empty: the auth layer answers before any handler |
 | 403 | `forbidden` | Path-user vs JWT-user mismatch, or trying to read a session you don't own; or a `/svc/v1/*` secret header (`x-insights-export-secret`, `x-facts-export-secret`, `x-user-erase-secret`, `x-genome-write-secret`) missing or wrong |
 | 404 | `not_found` | Unknown session / persona / message id |
-| 409 | `conflict` | The resource's state does not permit the action. The reaction route and image edit return it for a group session, with a `message` containing `wrong_channel`. The 1:1 stream and async send routes, `/open`, `/events`, `/effects` and the life-choice route refuse a group session with the coded body instead (`code: wrong_channel`), as the group routes refuse a non-group session. A [date](activities.md)'s refusals use the coded body too, on whichever route they come from: `activity_in_progress`, `activity_ended`, `activity_settling`, `choice_pending`, and `activity_not_found` (a `404`) |
+| 409 | `conflict` | The resource's state does not permit the action. The reaction route, image edit and the video prompt routes return it for a group session, with a `message` containing `wrong_channel`. The 1:1 stream and async send routes, `/open`, `/events`, `/effects` and the life-choice route refuse a group session with the coded body instead (`code: wrong_channel`), as the group routes refuse a non-group session. A [date](activities.md)'s refusals use the coded body too, on whichever route they come from: `activity_in_progress`, `activity_ended`, `activity_settling`, `choice_pending`, and `activity_not_found` (a `404`) |
 | 422 | `unprocessable` | A well-formed request whose values are not acceptable |
 | 429 | `too_many_requests` | A per-user concurrency cap was reached |
 | 500 | `internal` | Anything else (DB error, LLM API error, etc.) |
@@ -3584,7 +3703,8 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/life_choices.rs` — the user's answer to one of her life choices: accept or decline (`v2/comp/session/{session_id}/life-choices/{choice_id}`)
 - `crates/eros-engine-server/src/routes/activities.rs` — ending and settling a date (`v2/comp/session/{session_id}/activities/{activity_id}/end`); `crates/eros-engine-server/src/pipeline/activity.rs` holds who may send during a date and the settlement
 - `crates/eros-engine-server/src/routes/group.rs` — group management and the group send route (`v2/comp/group*`)
-- `crates/eros-engine-server/src/routes/reaction.rs` — message reactions: set, clear and the allowlist (`v2/comp/session/{session_id}/message/{message_id}/reaction`, `v2/comp/reactions`)
+- `crates/eros-engine-server/src/routes/reaction.rs` — message reactions: set, clear and the allowlist (`v2/comp/session/{session_id}/message/{message_id}/reaction`, `v2/comp/reactions`); `crates/eros-engine-server/src/pipeline/reaction.rs` holds her own reaction, the `chat_reaction` task
+- `crates/eros-engine-server/src/routes/video_compose.rs` — the video prompt job: start and read (`v2/comp/session/{session_id}/message/{message_id}/video/compose`); `crates/eros-engine-server/src/pipeline/video.rs` holds what the job reads and its model chain
 - `crates/eros-engine-server/src/routes/insight.rs` — v2 relationship-scoped insight profiles (`v2/comp/instance/{instance_id}/insight/character`, `.../insight/user`)
 - `crates/eros-engine-server/src/pipeline/chat_queue.rs` — async chat-turn queue worker
 - `crates/eros-engine-server/src/routes/voice.rs` — voice-channel turn (`voice/{session_id}/turn/stream`)

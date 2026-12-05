@@ -338,6 +338,7 @@ genome 写入子树创建、覆盖角色 genome，不导出任何东西；本节
 | `companion_decision_events` | `payload` |
 | `chat_images_events` | `inputs`、`subject`、`caption`、`composed_prompt`、`last_failure` |
 | `chat_vision_events` | `vision`、`image_url`、`last_failure` |
+| `chat_video_events` | `inputs`、`prompt`、`last_failure`（经该用户各会话的消息限定范围） |
 | `user_insights_events`、`character_insights_events` | `payload`（通过该用户的角色实例限定范围） |
 | `chat_scene_events` | `scene`、`payload`（通过该用户的角色实例限定范围）；行保留失败列 |
 | `companion_affinity` | `feeling_clause`、`feeling_clause_at`；数值是关系，不是人 |
@@ -349,7 +350,7 @@ genome 写入子树创建、覆盖角色 genome，不导出任何东西；本节
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 0，并把 `erased_at` 往前移，让错过第一次的镜像在删除流上再次收到通知。
 - **顺序。** 在删除该用户的 session 或角色实例**之前**调用。几条 insight 链和关系扫描的表只以实例为键，所以只有实例行还在时才够得着它们。
-- **抹除守得住。** `engine.user_erasures` 里有的用户就是已不在的用户。从第一次调用起，引擎不再为该用户写入事实、画像、记忆、按关系分开的 insight、关系扫描，以及存下的地方和穿着，也不新建好感度行，dreaming 回填不再读他留下的聊天历史。所以保留聊天历史的部署不会把抹掉的数据重新生成出来，无论回填或清扫器什么时候再跑。该用户之后发来的消息照常回复，后处理不派生任何东西，也不发起模型调用。那一轮的审计行（`companion_decision_events`、场景主管的 `chat_scene_events` 行、画图与识图事件）照常写入，再调用一次抹除即可清空。墓碑提交时链还在跑的场景秘书不写行。
+- **抹除守得住。** `engine.user_erasures` 里有的用户就是已不在的用户。从第一次调用起，引擎不再为该用户写入事实、画像、记忆、按关系分开的 insight、关系扫描，以及存下的地方和穿着，也不新建好感度行，dreaming 回填不再读他留下的聊天历史。所以保留聊天历史的部署不会把抹掉的数据重新生成出来，无论回填或清扫器什么时候再跑。该用户之后发来的消息照常回复，后处理不派生任何东西，也不发起模型调用。那一轮的审计行（`companion_decision_events`、场景主管的 `chat_scene_events` 行、画图与识图事件）照常写入，再调用一次抹除即可清空。墓碑提交时链还在跑的场景秘书不写行。[视频提示词路由](api-reference.zh.md#post-v2compsessionsession_idmessagemessage_idvideocompose)不为已抹除的用户启动任务（`404`），当时还在跑的任务也不会关闭它的行。
 - **永久。** 没有任何路由能撤销抹除。要让某个用户回来，只能由运维方删除 `engine.user_erasures` 里他的那一行。
 - **进行中的写入。** 已经拿到 session 锁的受保护写入会先完成，之后的删除会连它写下的一起带走。进行中的重建写不回画像：它在状态行的锁下写入，而抹除最先拿这把锁，之后它会发现用户已不在。仍然敞开的只有一条语句的宽度：一次写入的检查恰好在墓碑提交之前开始。调用前先停掉该用户的流量可以避开它，再调用一次抹除会删掉这样的行；此后不会再有新的写入。
 - **调用失败。** 如果一次调用在第一个事务之后失败，墓碑已经在了：再调用一次即可把抹除做完。

@@ -91,7 +91,7 @@ System message: `filter_prompt`. User message, sections in this order:
 
 | Section | Body |
 |---|---|
-| `[角色人格]` | the block the PDE judge reads under that name: her name, age, MBTI, speech style and quirks |
+| `[角色人格]` | the block the PDE judge reads under that name: her name, gender, age, MBTI, speech style, verbal tics and tip personality |
 | `[最近对话]` | the judge's transcript: the eight rows before the driving one |
 | `[对方这条消息]` | the user's line as the scene secretary reads it: the text with its action marker, the description of a picture the user sent in front when the turn made one |
 | `[她的回复]` | the turn's messages joined by a newline; the picture's caption on a picture-only turn |

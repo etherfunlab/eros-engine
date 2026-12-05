@@ -91,9 +91,12 @@ spawn post_process     tokio::spawn — runs concurrent with response return:
                          LLM notes where she is now → chat_scene_events, and
                          the place to chat_scene_state in the same
                          transaction, read by the next turn)
-                       (the six run concurrently via tokio::join!)
+                       - reaction (opt-in [tasks.chat_reaction]: on a dice
+                         hit, LLM picks an emoji for the user's message →
+                         that user row's reaction, read by the next turn)
+                       (the seven run concurrently via tokio::join!)
                        - relationship scan: the turn counts toward its
-                         relationship before the six; once 20 turns wait,
+                         relationship before the seven; once 20 turns wait,
                          the scan runs inline after them (dreaming)
 ```
 
@@ -154,7 +157,8 @@ eros-engine-server :8080
                        human_facts / human_profile_state / human_insights
                        user_erasures
                        companion_decision_events
-                       chat_images_events / chat_vision_events
+                       chat_images_events / chat_vision_events /
+                       chat_video_events
                        chat_scene_events / chat_scene_state
                        llm_generations (every LLM call, audit)
 ```
@@ -257,7 +261,7 @@ crates/
         ├── auth/             # AuthValidator trait + Supabase impl + middleware
         ├── pipeline/         # stream (run_stream) / group + group_director / reasoning_call / handlers / post_process / dreaming / …
         ├── prompt.rs         # system-prompt builder (affinity → directives)
-        ├── routes/           # health / companion / companion_stream / companion_async / insight / image_edit / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc (service-to-service export, `/svc/v1/*`) / genomes (genome write, `/svc/v1/genomes`) / bff / dto / mod
+        ├── routes/           # health / companion / companion_stream / companion_async / insight / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc (service-to-service export, `/svc/v1/*`) / genomes (genome write, `/svc/v1/genomes`) / bff / dto / mod
         └── openapi.rs        # utoipa ApiDoc spec metadata
 ```
 

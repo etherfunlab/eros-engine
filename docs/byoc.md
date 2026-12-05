@@ -50,8 +50,8 @@ Routes that take a card, on a BYOC instance:
 Routes that work on a BYOC instance with no card and no caller secret, because
 they read only rows the engine owns: `POST /comp/chat/start` with an
 `instance_id`, history, session lists, read receipts, reactions, session
-effects, `GET …/image-request`, character and user insight, the character
-profile, items, and archive. They keep working if the secret is later unset.
+effects, `GET …/image-request`, the video prompt routes, character and user
+insight, the character profile, items, and archive. They keep working if the secret is later unset.
 `GET /v2/comp/instance/{instance_id}/items` lists the instance's own rows only;
 the preset `possessions` and `wardrobe` live in the card, which the downstream
 already holds. `POST` and `DELETE` on items are unchanged.
@@ -241,8 +241,13 @@ nothing else of the character.
   slot, its source, the outfit style an `ask_wear` named and its time, for the
   `topless` line of an accepted `ask_wear` (its lower half comes from her last
   picture) and what a wet together event keeps on her; these are the engine's own output or the
-  caller's input, and no field of the card is read back. No other audit field
-  feeds generation.
+  caller's input, and no field of the card is read back. The
+  [video prompt job](model-config.md#taskschat_video_prompt_compose--video-prompt-composer-opt-in)
+  reads back two more, the picture's `inputs.current_state` and
+  `inputs.intimacy`, which are the engine's own text as well; its own table,
+  `engine.chat_video_events`, keeps those two, her words with the picture, the
+  caption, the user's request and the composer's subject, and no field of the
+  card. No other audit field feeds generation.
   `GET …/image-request` reads `chat_images_events` only to hand a stored prompt
   back to its caller verbatim. A feature that wants a character's `appearance`
   to drive generation takes it from the request's card, never from this table.
