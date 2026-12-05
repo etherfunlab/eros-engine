@@ -81,11 +81,12 @@ BYOC does not serve life events yet.
 
 ## Versions
 
-The current version is [1.3](eros-character-v1.3.md). [1.1](eros-character-v1.1.md)
+The current version is [1.4](eros-character-v1.4.md). [1.1](eros-character-v1.1.md)
 added the `gluttony` habit key and the `setting`, `hygienic`, `employed`,
 `outdoorsy` and `moody` keys; [1.2](eros-character-v1.2.md) added the `sugar`,
 `salty` and `spicy` habit keys, the `diet` key, and the `dance`, `naturism` and
-`risky` keys; 1.3 adds the `clothing` key.
+`risky` keys; [1.3](eros-character-v1.3.md) added the `clothing` key; 1.4 adds
+the `hotpot` and `ice` habit keys and the `lucky_color` key.
 
 The engine reads `spec` and `spec_version` first and rejects a pair it does
 not know. A later version of this format raises `spec_version`; a card in

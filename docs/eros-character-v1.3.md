@@ -92,6 +92,8 @@ tone. BYOC does not serve life events yet.
 
 ## Versions
 
+The current version is 1.4: [eros-character-v1.4.md](eros-character-v1.4.md).
+
 - **1.3** adds the `clothing` key. Nothing else about the document changes.
 - **1.2** added the `sugar`, `salty` and `spicy` habit keys, the `diet` key, and
   the `dance`, `naturism` and `risky` keys. It is documented in
