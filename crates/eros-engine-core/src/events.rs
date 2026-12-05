@@ -71,6 +71,17 @@ pub enum ActionGroup {
     Sex,
 }
 
+/// How far the `fkk` flag undresses a together kind (spec 2026-12-05-fkk-and-
+/// thrill-moves-design.md §6): `Half` is what a kind that has a naturism
+/// counterpart gets, the clothes staying on but loosened (the counterpart is
+/// the naked version); `Naked` is what a together kind without one gets, both
+/// of them bare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undress {
+    Half,
+    Naked,
+}
+
 /// What happens to the persona.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -821,8 +832,12 @@ impl EventKind {
     }
 
     /// The group of a kind a together action places (spec 2026-11-27-
-    /// together-action-groups-design.md §4.1). `None` for every kind no
-    /// together action places.
+    /// together-action-groups-design.md §4.1; spec 2026-12-05-fkk-and-thrill-
+    /// moves-design.md §4). The thrill group holds the adventure, crime, play
+    /// with fire, fight, toilet, weed, scuba, surf and ski kinds; the naturism
+    /// counterparts of the last three (free diving, naked surf, naked ski)
+    /// stay in the naturism group. `None` for every kind no together action
+    /// places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {
@@ -843,15 +858,17 @@ impl EventKind {
             AdventuringTogether
             | CommittingCrimeTogether
             | PlayingWithFireTogether
-            | FightingTogether => Some(ActionGroup::Thrill),
+            | FightingTogether
+            | UsingToiletTogether
+            | SmokingWeedTogether
+            | ScubaDivingTogether
+            | SurfingTogether
+            | SkiingTogether => Some(ActionGroup::Thrill),
             WalkingTogether | JoggingTogether | YogaTogether | StargazingTogether
-            | HorseRidingTogether | DrinkingTogether | SmokingTogether | SmokingWeedTogether
-            | UsingToiletTogether | AsleepTogether | WorkingOutTogether | SwimmingTogether
-            | ScubaDivingTogether | SurfingTogether | CyclingTogether | HikingTogether
-            | SkiingTogether | FishingTogether | DancingTogether | SingingTogether
-            | HotSpringTogether | SaunaTogether | MassagingTogether | CustomTogether => {
-                Some(ActionGroup::General)
-            }
+            | HorseRidingTogether | DrinkingTogether | SmokingTogether | AsleepTogether
+            | WorkingOutTogether | SwimmingTogether | CyclingTogether | HikingTogether
+            | FishingTogether | DancingTogether | SingingTogether | HotSpringTogether
+            | SaunaTogether | MassagingTogether | CustomTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -893,6 +910,31 @@ impl EventKind {
             NakedDancingTogether => Some(DancingTogether),
             NakedMassagingTogether => Some(MassagingTogether),
             _ => None,
+        }
+    }
+
+    /// Whether a naturism-group kind is the naked version of this one: the
+    /// kinds `clothed_counterpart` returns.
+    pub fn has_naturism_counterpart(self) -> bool {
+        EventKind::SPECIAL
+            .into_iter()
+            .any(|k| k.clothed_counterpart() == Some(self))
+    }
+
+    /// How far a user's `fkk` undresses this together kind (spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` without `fkk`,
+    /// for a kind no together action places and for the naturism and passion
+    /// groups, which are bare or intimate already. A kind with a naturism
+    /// counterpart goes half-and-half when the pair is romance-compatible and
+    /// stays clothed otherwise; every other kind has both of them bare.
+    pub fn undressed_by_fkk(self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
+        if !fkk {
+            return None;
+        }
+        match self.together_group()? {
+            ActionGroup::Nude | ActionGroup::Sex => None,
+            _ if self.has_naturism_counterpart() => romance_compatible.then_some(Undress::Half),
+            _ => Some(Undress::Naked),
         }
     }
 
@@ -4396,11 +4438,43 @@ mod tests {
         );
         for (nude, clothed) in pairs {
             assert_eq!(nude.together_group(), Some(ActionGroup::Nude));
-            assert_eq!(clothed.together_group(), Some(ActionGroup::General));
+            // Scuba, surf and ski are thrill (spec 2026-12-05-fkk-and-thrill-
+            // moves-design.md §4); every other clothed counterpart is general.
+            let group = if matches!(
+                clothed,
+                ScubaDivingTogether | SurfingTogether | SkiingTogether
+            ) {
+                ActionGroup::Thrill
+            } else {
+                ActionGroup::General
+            };
+            assert_eq!(clothed.together_group(), Some(group), "{clothed:?}");
         }
         for k in [Bathing, Showering, TravelingTogether, OnADate] {
             assert_eq!(k.together_group(), None, "{k:?}");
             assert!(!k.is_wet(), "{k:?}");
+        }
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: five kinds the
+    /// general group held read as thrill; their naturism counterparts stay.
+    #[test]
+    fn five_general_kinds_moved_to_thrill() {
+        for k in [
+            UsingToiletTogether,
+            SmokingWeedTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            SkiingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
+        }
+        for k in [
+            FreeDivingTogether,
+            NakedSurfingTogether,
+            NakedSkiingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
         }
     }
 
@@ -5643,8 +5717,8 @@ mod tests {
 
     /// Six together kinds that mirror existing ones (spec
     /// 2026-11-28-dives-ski-and-surf-together-design.md): each has every
-    /// property of its model but its name and, for a nude kind, its clothed
-    /// counterpart.
+    /// property of its model but its name, for a nude kind its clothed
+    /// counterpart and, for a clothed kind, its group (thrill).
     #[test]
     fn the_dives_the_ski_and_the_surf_mirror_their_models() {
         use EventKind::*;
@@ -5680,7 +5754,15 @@ mod tests {
                 "{kind:?} is placed, never drawn"
             );
             assert!(!EventKind::ALL.contains(&kind), "{kind:?} is never drawn");
-            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            // The one property the three clothed kinds do not take from their
+            // model: they are thrill (spec 2026-12-05-fkk-and-thrill-moves-
+            // design.md §4).
+            let group = if matches!(kind, ScubaDivingTogether | SurfingTogether | SkiingTogether) {
+                Some(ActionGroup::Thrill)
+            } else {
+                model.together_group()
+            };
+            assert_eq!(kind.together_group(), group, "{kind:?}");
             assert_eq!(kind.category(), model.category(), "{kind:?}");
             assert_eq!(kind.slot(), model.slot(), "{kind:?}");
             assert_eq!(kind.place(), model.place(), "{kind:?}");
@@ -5724,7 +5806,57 @@ mod tests {
         );
         for clothed in [ScubaDivingTogether, SurfingTogether, SkiingTogether] {
             assert_eq!(clothed.clothed_counterpart(), None);
-            assert_eq!(clothed.together_group(), Some(ActionGroup::General));
+            assert_eq!(clothed.together_group(), Some(ActionGroup::Thrill));
+        }
+    }
+
+    #[test]
+    fn fkk_undresses_by_kind_and_pair() {
+        use Undress::*;
+        let cases = [
+            (JoggingTogether, true, Some(Half)),
+            (JoggingTogether, false, None),
+            (WalkingTogether, true, Some(Naked)),
+            (WalkingTogether, false, Some(Naked)),
+            (ScubaDivingTogether, true, Some(Half)),
+            (CommittingCrimeTogether, false, Some(Naked)),
+            (UsingToiletTogether, false, Some(Naked)),
+            (CustomTogether, false, Some(Naked)),
+            (SkinnyDippingTogether, true, None),
+            (HavingSexTogether, true, None),
+            (Reading, true, None),
+        ];
+        for (kind, compatible, want) in cases {
+            assert_eq!(
+                kind.undressed_by_fkk(true, compatible),
+                want,
+                "{kind:?} {compatible}"
+            );
+            assert_eq!(kind.undressed_by_fkk(false, compatible), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_naturism_counterparts_are_the_eleven() {
+        let have: Vec<_> = EventKind::SPECIAL
+            .into_iter()
+            .filter(|k| k.has_naturism_counterpart())
+            .collect();
+        assert_eq!(have.len(), 11);
+        for k in [
+            JoggingTogether,
+            HikingTogether,
+            SkiingTogether,
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+            YogaTogether,
+            HorseRidingTogether,
+            DancingTogether,
+            MassagingTogether,
+        ] {
+            assert!(k.has_naturism_counterpart(), "{k:?}");
         }
     }
 }

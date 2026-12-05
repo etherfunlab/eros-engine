@@ -20,7 +20,7 @@ use eros_engine_store::chat_queue::{ChatQueueRepo, ClaimedTurn};
 
 use crate::pipeline::stream::{run_stream_with, PersistedUserMessage, ProtocolFrame};
 use crate::routes::companion_async::QueuedTurnParams;
-use crate::routes::companion_stream::AffinityScopeDto;
+use crate::routes::companion_stream::{AffinityScopeDto, UserActionDto};
 use crate::state::AppState;
 
 #[derive(Debug)]
@@ -365,6 +365,7 @@ async fn drive_turn(
         // a plain turn rather than failing it.
         action: params.action.as_ref().and_then(|a| a.to_core().ok()),
         outfit: params.outfit.clone(),
+        fkk: params.action.as_ref().is_some_and(UserActionDto::fkk),
     };
 
     drive_to_exhaustion(Arc::new(state.clone()), user_msg, None, tap, None).await

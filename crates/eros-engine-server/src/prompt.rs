@@ -27,6 +27,7 @@ use chrono::{DateTime, Datelike, Timelike, Utc, Weekday};
 
 use eros_engine_core::affinity::Affinity;
 use eros_engine_core::effects::{ActiveEffect, EffectPhase};
+use eros_engine_core::events::Undress;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::{composed_relation, RelationshipStatus};
 use eros_engine_core::scope::{romance_compatible, AffinityScope};
@@ -958,14 +959,33 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
     }
 }
 
+/// The suffix of a together action or event the user's `fkk` leaves both of
+/// them bare in (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+pub(crate) const FKK_NAKED: &str = "（天体，两人都不穿衣服）";
+
+/// The suffix of a together action or event the user's `fkk` leaves
+/// half-undressed: the clothes stay on, loosened (spec
+/// 2026-12-05-fkk-and-thrill-moves-design.md §6).
+pub(crate) const FKK_HALF: &str = "（天体，衣服还穿着，只是松开、半挂在身上）";
+
+/// The words `undress` adds to an action or an event label; empty for `None`.
+pub(crate) fn fkk_suffix(undress: Option<Undress>) -> &'static str {
+    match undress {
+        Some(Undress::Naked) => FKK_NAKED,
+        Some(Undress::Half) => FKK_HALF,
+        None => "",
+    }
+}
+
 /// The action as the judge's `[用户动作]` line and `[user_action]` state it:
 /// 「对方凑过来想亲你」. `custom` reads 「对方的动作：「{text}」」, because the
 /// user's text is not guaranteed to read as a verb phrase; it is quoted with 「」
 /// so it reads as data. `custom_together` reads
 /// 「对方想和你一起做一件事：「{text}」」 for the same reason. A tip adds how
 /// much it feels like to the persona; the amount itself never appears.
-pub(crate) fn action_subject(a: &UserAction) -> String {
-    match a {
+/// `undress` is how far the user's `fkk` undresses the pair, as its suffix.
+pub(crate) fn action_subject(a: &UserAction, undress: Option<Undress>) -> String {
+    let subject = match a {
         UserAction::Custom { text } => format!("对方的动作：「{text}」"),
         UserAction::CustomTogether { text } => format!("对方想和你一起做一件事：「{text}」"),
         UserAction::Tip { amount_usd } => format!(
@@ -982,13 +1002,15 @@ pub(crate) fn action_subject(a: &UserAction) -> String {
             duration.hours()
         ),
         _ => format!("对方{}", action_phrase(a)),
-    }
+    };
+    format!("{subject}{}", fkk_suffix(undress))
 }
 
-/// The history marker that precedes the user's own text: 「（想抱你）」. It
-/// carries no outcome; the persona's reply that follows is the record.
-pub(crate) fn action_marker(a: &UserAction) -> String {
-    format!("（{}）", action_phrase(a))
+/// The history marker that precedes the user's own text: 「（想抱你）」, with
+/// the suffix of `undress` inside it. It carries no outcome; the persona's
+/// reply that follows is the record.
+pub(crate) fn action_marker(a: &UserAction, undress: Option<Undress>) -> String {
+    format!("（{}{}）", action_phrase(a), fkk_suffix(undress))
 }
 
 /// One of the persona's lists as a model reads it (spec
@@ -1018,6 +1040,25 @@ pub(crate) fn action_from_metadata(meta: Option<&serde_json::Value>) -> Option<U
     let mut obj = meta?.get("action")?.as_object()?.clone();
     obj.remove("response");
     serde_json::from_value(serde_json::Value::Object(obj)).ok()
+}
+
+/// A stored user row's text with its action marker in front, as history
+/// reads it: the action on the row's `metadata.action`, worded with the `fkk`
+/// stored beside it for a pair `romance_compatible` or not (spec
+/// 2026-12-05-fkk-and-thrill-moves-design.md §6).
+pub(crate) fn stored_user_text(
+    meta: Option<&serde_json::Value>,
+    text: &str,
+    romance_compatible: bool,
+) -> String {
+    let action = action_from_metadata(meta);
+    let fkk = meta
+        .and_then(|m| m.get("action"))
+        .is_some_and(eros_engine_core::types::stored_fkk);
+    let undress = action
+        .as_ref()
+        .and_then(|a| a.fkk_undress(fkk, romance_compatible));
+    user_text_with_action(action.as_ref(), undress, text)
 }
 
 /// The decided response stored on a row's `metadata.action`, if any.
@@ -1323,13 +1364,28 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
     }
 }
 
+/// An event as her state reads it: its kind, the user's words of a
+/// `custom_together` (spec 2026-11-26-more-together-actions-bath-outfit-
+/// chemistry-drop-and-custom-together-design.md §8.3), and how far the user's
+/// `fkk` undresses the pair (spec 2026-12-05-fkk-and-thrill-moves-design.md
+/// §6).
+pub(crate) type Doing<'a> = (
+    eros_engine_core::events::EventKind,
+    Option<&'a str>,
+    Option<Undress>,
+);
+
 /// What the persona calls an event she is in, with its words when it has
 /// them: a `custom_together` with the user's `text` reads 和对方一起：「{text}」
 /// (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
 /// custom-together-design.md §8.3); without, and for every other kind,
-/// [`event_label`].
-pub(crate) fn doing_label(kind: eros_engine_core::events::EventKind, text: Option<&str>) -> String {
-    match (kind, text) {
+/// [`event_label`]. The suffix of `undress` closes it.
+pub(crate) fn doing_label(
+    kind: eros_engine_core::events::EventKind,
+    text: Option<&str>,
+    undress: Option<Undress>,
+) -> String {
+    let label = match (kind, text) {
         (eros_engine_core::events::EventKind::CustomTogether, Some(text)) => {
             format!("和对方一起：「{text}」")
         }
@@ -1346,26 +1402,27 @@ pub(crate) fn doing_label(kind: eros_engine_core::events::EventKind, text: Optio
             format!("和对方一起裸着跳{words}")
         }
         _ => event_label(kind).to_string(),
-    }
+    };
+    format!("{label}{}", fkk_suffix(undress))
 }
 
 /// What she is doing, as the image composer reads it: the labels of what is
 /// live, the background first, then her cycle (spec 2026-11-24-period-cycle-
-/// design.md §7), then the foreground incident with its text (see
-/// [`doing_label`]), joined by `；`. `None` when none is.
+/// design.md §7), then the foreground incident with its text and its `fkk`
+/// suffix (see [`doing_label`]), joined by `；`. `None` when none is.
 pub(crate) fn current_state(
     background: Option<eros_engine_core::events::EventKind>,
     cycle: Option<eros_engine_core::events::EventKind>,
-    foreground: Option<(eros_engine_core::events::EventKind, Option<&str>)>,
+    foreground: Option<Doing<'_>>,
 ) -> Option<String> {
     let labels: Vec<String> = [
-        background.map(|k| (k, None)),
-        cycle.map(|k| (k, None)),
+        background.map(|k| (k, None, None)),
+        cycle.map(|k| (k, None, None)),
         foreground,
     ]
     .into_iter()
     .flatten()
-    .map(|(kind, text)| doing_label(kind, text))
+    .map(|(kind, text, undress)| doing_label(kind, text, undress))
     .collect();
     (!labels.is_empty()).then(|| labels.join("；"))
 }
@@ -1412,23 +1469,29 @@ pub(crate) fn event_when_text(
     }
 }
 
-/// What `c` holds in `slot`, with its text.
+/// What `c` holds in `slot`, with its text and the user's `fkk` on it.
 fn stored_in(
     c: &eros_engine_store::events::CurrentEvents,
     slot: eros_engine_core::events::Slot,
-) -> Option<(eros_engine_core::events::PastEvent, Option<&str>)> {
+) -> Option<(eros_engine_core::events::PastEvent, Option<&str>, bool)> {
     use eros_engine_core::events::Slot;
     match slot {
-        Slot::Background => c.background.as_ref().map(|e| (e.past(), e.text.as_deref())),
+        Slot::Background => c
+            .background
+            .as_ref()
+            .map(|e| (e.past(), e.text.as_deref(), e.fkk)),
         Slot::Cycle => c.cycle.as_ref().map(|e| {
             let past = eros_engine_core::events::PastEvent {
                 kind: e.kind,
                 started_at: e.started_at,
                 ends_at: e.ends_at,
             };
-            (past, None)
+            (past, None, false)
         }),
-        Slot::Foreground => c.foreground.as_ref().map(|e| (e.past(), e.text.as_deref())),
+        Slot::Foreground => c
+            .foreground
+            .as_ref()
+            .map(|e| (e.past(), e.text.as_deref(), e.fkk)),
     }
 }
 
@@ -1441,10 +1504,10 @@ const RENDER_ORDER: [eros_engine_core::events::Slot; 3] = [
 ];
 
 /// What is under way in `c`, in the order it is rendered, each with its
-/// text.
+/// text and the user's `fkk` on it.
 fn under_way(
     c: &eros_engine_store::events::CurrentEvents,
-) -> impl Iterator<Item = (eros_engine_core::events::PastEvent, Option<&str>)> {
+) -> impl Iterator<Item = (eros_engine_core::events::PastEvent, Option<&str>, bool)> {
     RENDER_ORDER
         .into_iter()
         .filter_map(move |slot| stored_in(c, slot))
@@ -1463,22 +1526,26 @@ fn under_way(
 /// is `EventRepo::unreturned_separation`: it speaks for its event in place of
 /// `offline`'s entry for the same one. `date_back` is
 /// `ActivityRepo::returned_from` (spec 2026-11-12-activity-sub-session-
-/// design.md §8).
+/// design.md §8). An event under way the user's `fkk` undresses carries its
+/// suffix, by the pair's `romance_compatible` (spec 2026-12-05-fkk-and-
+/// thrill-moves-design.md §6); the ended ones read plain.
 pub(crate) fn events_judge_text(
     c: &eros_engine_store::events::CurrentEvents,
     offline: Option<&eros_engine_store::events::EventRecord>,
     separation: Option<&(eros_engine_store::events::EventRecord, bool)>,
     scare: Option<&eros_engine_store::events::EventRecord>,
     date_back: Option<&eros_engine_store::activity::ActivityRecord>,
+    romance_compatible: bool,
 ) -> Option<String> {
     let mut items: Vec<String> = under_way(c)
-        .map(|(e, text)| {
+        .map(|(e, text, fkk)| {
+            let undress = e.kind.undressed_by_fkk(fkk, romance_compatible);
             if e.kind.is_false_alarm() {
-                return doing_label(e.kind, text);
+                return doing_label(e.kind, text, undress);
             }
             format!(
                 "{}（{}前开始，{}）",
-                doing_label(e.kind, text),
+                doing_label(e.kind, text, undress),
                 span_text(c.at - e.started_at),
                 ends_text(e.ends_at - c.at)
             )
@@ -1487,7 +1554,7 @@ pub(crate) fn events_judge_text(
     if let Some(a) = standard_entry(offline, separation) {
         items.push(format!(
             "{}（{}前结束，期间对方的消息你没有回）",
-            doing_label(a.kind, a.text.as_deref()),
+            doing_label(a.kind, a.text.as_deref(), None),
             span_text(c.at - a.ends_at)
         ));
     }
@@ -1499,14 +1566,14 @@ pub(crate) fn events_judge_text(
         };
         items.push(format!(
             "{}（{}前结束，{tail}）",
-            doing_label(e.kind, e.text.as_deref()),
+            doing_label(e.kind, e.text.as_deref(), None),
             span_text(c.at - e.ends_at)
         ));
     }
     if let Some(s) = scare {
         items.push(format!(
             "{}（{}前结束，结果是虚惊一场）",
-            doing_label(s.kind, s.text.as_deref()),
+            doing_label(s.kind, s.text.as_deref(), None),
             span_text(c.at - s.ends_at)
         ));
     }
@@ -1523,32 +1590,41 @@ pub(crate) fn events_judge_text(
 /// `正在经历` (§8.2): the background, her cycle (spec 2026-11-24-period-
 /// cycle-design.md §7), then the foreground, each 「临时接到工作（约 3 小时
 /// 后结束）」; a false alarm under way is its label alone; `None` when none.
-pub(crate) fn events_reply_text(c: &eros_engine_store::events::CurrentEvents) -> Option<String> {
-    events_reply_text_starting(c, None)
+/// A stored event the user's `fkk` undresses carries its suffix, by the
+/// pair's compatibility (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+pub(crate) fn events_reply_text(
+    c: &eros_engine_store::events::CurrentEvents,
+    romance_compatible: bool,
+) -> Option<String> {
+    events_reply_text_starting(c, None, romance_compatible)
 }
 
 /// [`events_reply_text`] with the event being started this moment
 /// (`starting`, not stored yet) in its slot, in the place its slot has in the
 /// order, replacing what `c` holds there. Its length is rolled after the
 /// reply, so it has no end to show: 「和对方一起泡温泉（刚开始）」 (spec
-/// 2026-12-04-turn-facts-and-scene-state-design.md §4.2).
+/// 2026-12-04-turn-facts-and-scene-state-design.md §4.2). `starting` carries
+/// its own undress.
 pub(crate) fn events_reply_text_starting(
     c: &eros_engine_store::events::CurrentEvents,
-    starting: Option<(eros_engine_core::events::EventKind, Option<&str>)>,
+    starting: Option<Doing<'_>>,
+    romance_compatible: bool,
 ) -> Option<String> {
     let items: Vec<String> = RENDER_ORDER
         .into_iter()
         .filter_map(|slot| {
-            if let Some((kind, text)) = starting.filter(|(kind, _)| kind.slot() == slot) {
-                return Some(format!("{}（刚开始）", doing_label(kind, text)));
+            if let Some((kind, text, undress)) = starting.filter(|(kind, _, _)| kind.slot() == slot)
+            {
+                return Some(format!("{}（刚开始）", doing_label(kind, text, undress)));
             }
-            stored_in(c, slot).map(|(e, text)| {
+            stored_in(c, slot).map(|(e, text, fkk)| {
+                let undress = e.kind.undressed_by_fkk(fkk, romance_compatible);
                 if e.kind.is_false_alarm() {
-                    doing_label(e.kind, text)
+                    doing_label(e.kind, text, undress)
                 } else {
                     format!(
                         "{}（{}）",
-                        doing_label(e.kind, text),
+                        doing_label(e.kind, text, undress),
                         ends_text(e.ends_at - c.at)
                     )
                 }
@@ -1676,21 +1752,27 @@ pub(crate) fn effects_from_metadata(rows: &[Option<serde_json::Value>]) -> Vec<A
     eros_engine_core::effects::active_effects(&prior)
 }
 
-/// A user turn's text with its action marker in front; the text unchanged
-/// when the turn carried no action.
-pub(crate) fn user_text_with_action(action: Option<&UserAction>, text: &str) -> String {
+/// A user turn's text with its action marker in front, worded with `undress`;
+/// the text unchanged when the turn carried no action.
+pub(crate) fn user_text_with_action(
+    action: Option<&UserAction>,
+    undress: Option<Undress>,
+    text: &str,
+) -> String {
     match action {
-        Some(a) => format!("{}{text}", action_marker(a)),
+        Some(a) => format!("{}{text}", action_marker(a, undress)),
         None => text.to_string(),
     }
 }
 
 /// The per-turn `[user_action]` fragment appended to an action turn's system
-/// prompt: the action and the judge's conclusion about it. Worded without
-/// 「拒绝」, which `ANTI_REFUSAL_GUARD` tells the model to treat as corruption.
-/// A tip closes on the persona's `tip_personality` when it has one.
+/// prompt: the action, worded with `undress`, and the judge's conclusion about
+/// it. Worded without 「拒绝」, which `ANTI_REFUSAL_GUARD` tells the model to
+/// treat as corruption. A tip closes on the persona's `tip_personality` when it
+/// has one.
 pub(crate) fn user_action_context(
     a: &UserAction,
+    undress: Option<Undress>,
     response: ActionResponse,
     tip_personality: Option<&str>,
 ) -> String {
@@ -1703,7 +1785,7 @@ pub(crate) fn user_action_context(
     };
     format!(
         "\n\n[user_action]\n{}{closing}",
-        action_outcome(a, response)
+        action_outcome(a, undress, response)
     )
 }
 
@@ -1763,28 +1845,33 @@ pub(crate) fn social_outcomes(a: &UserAction) -> Option<(&'static str, &'static 
     }
 }
 
-/// The action and the decided response as one sentence:
-/// 「对方凑过来想亲你，你没有接受。」「对方威胁你，你没吃这一套。」
-pub(crate) fn action_outcome(a: &UserAction, response: ActionResponse) -> String {
+/// The action, worded with `undress`, and the decided response as one
+/// sentence: 「对方凑过来想亲你，你没有接受。」「对方威胁你，你没吃这一套。」
+pub(crate) fn action_outcome(
+    a: &UserAction,
+    undress: Option<Undress>,
+    response: ActionResponse,
+) -> String {
     let (yes, no) = social_outcomes(a).unwrap_or(("你接受了", "你没有接受"));
     let outcome = match response {
         ActionResponse::Accept => yes,
         ActionResponse::Refuse => no,
     };
-    format!("{}，{outcome}。", action_subject(a))
+    format!("{}，{outcome}。", action_subject(a, undress))
 }
 
 /// The user line the image composer reads: the marker-prefixed text, then the
 /// outcome sentence on an action turn so the picture never contradicts the
-/// decision. No action leaves the text unchanged.
+/// decision, both worded with `undress`. No action leaves the text unchanged.
 pub(crate) fn composer_user_text(
     action: Option<&UserAction>,
+    undress: Option<Undress>,
     response: Option<ActionResponse>,
     text: &str,
 ) -> String {
-    let base = user_text_with_action(action, text);
+    let base = user_text_with_action(action, undress, text);
     match (action, response) {
-        (Some(a), Some(r)) => format!("{base}\n{}", action_outcome(a, r)),
+        (Some(a), Some(r)) => format!("{base}\n{}", action_outcome(a, undress, r)),
         _ => base,
     }
 }
@@ -1894,11 +1981,22 @@ pub(crate) fn leader(
     })
 }
 
+/// `base` still on her, loosened and half hanging: what an fkk act that
+/// remains clothed, or an fkk event of a kind with a naturism counterpart,
+/// shows over what she wears (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6, §8).
+pub(crate) fn half_undressed(base: &str) -> String {
+    format!("{base}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着")
+}
+
 /// The picture of the passion act `act` (none for her own ask's row: the
 /// defaults), for a user of `user` gender and a persona of `persona`'s (spec
-/// 2026-11-27 §7.2).
+/// 2026-11-27 §7.2). With `fkk`, `remain_clothing: true` dresses both sides
+/// [`half_undressed`] over 「衣服」, for any pair; every other shape reads as
+/// without it (spec 2026-12-05-fkk-and-thrill-moves-design.md §8).
 pub(crate) fn intimacy(
     act: Option<&UserAction>,
+    fkk: bool,
     user: Option<crate::routes::companion_stream::UserGender>,
     persona: Wearer,
 ) -> Intimacy {
@@ -1920,6 +2018,7 @@ pub(crate) fn intimacy(
     };
     let (leading, led) = match &remain {
         RemainClothing::Flag(false) => (NAKED.to_string(), NAKED.to_string()),
+        RemainClothing::Flag(true) if fkk => (half_undressed("衣服"), half_undressed("衣服")),
         RemainClothing::Flag(true) => ("穿着衣服".to_string(), "穿着衣服".to_string()),
         RemainClothing::Sides { active, passive } => {
             (side(active.as_ref()), side(passive.as_ref()))
@@ -5971,6 +6070,7 @@ mod tests {
                 ends_at: at + chrono::Duration::minutes(ends_in_mins),
                 message_id: None,
                 text: None,
+                fkk: false,
             },
             at,
         )
@@ -6009,26 +6109,26 @@ mod tests {
         use eros_engine_core::events::EventKind;
         let c = only(event_at(EventKind::TempWork, 120, 120));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "临时接到工作（2 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             "临时接到工作（约 2 小时后结束）"
         );
         let c = only(event_at(EventKind::AnimalEncounter, 20, 40));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "路上遇到小动物（不到 1 小时前开始，不到 1 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             "路上遇到小动物（不到 1 小时后结束）"
         );
         // Rounded to whole hours: 89 minutes → 1, 151 minutes → 3.
         let c = only(event_at(EventKind::TempWork, 89, 151));
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "临时接到工作（1 小时前开始，约 3 小时后结束）"
         );
         for (kind, label) in [
@@ -6037,7 +6137,7 @@ mod tests {
         ] {
             let c = only(event_at(kind, 61, 61));
             assert!(
-                events_reply_text(&c).unwrap().starts_with(label),
+                events_reply_text(&c, false).unwrap().starts_with(label),
                 "{kind:?}"
             );
         }
@@ -6054,16 +6154,19 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             "长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）"
         );
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
-        assert_eq!(events_judge_text(&nothing, None, None, None, None), None);
-        assert_eq!(events_reply_text(&nothing), None);
+        assert_eq!(
+            events_judge_text(&nothing, None, None, None, None, false),
+            None
+        );
+        assert_eq!(events_reply_text(&nothing, false), None);
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event
@@ -6077,20 +6180,28 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         let text =
-            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None))).unwrap();
-        assert!(text.starts_with(&events_reply_text(&c).unwrap()), "{text}");
+            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None, None)), false)
+                .unwrap();
+        assert!(
+            text.starts_with(&events_reply_text(&c, false).unwrap()),
+            "{text}"
+        );
         assert!(
             text.ends_with(&format!(
                 "{}（刚开始）",
-                doing_label(EventKind::HotSpringTogether, None)
+                doing_label(EventKind::HotSpringTogether, None, None)
             )),
             "{text}"
         );
         // Nothing stored: the starting event stands alone.
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_reply_text_starting(&nothing, Some((EventKind::HotSpringTogether, None)))
-                .as_deref(),
+            events_reply_text_starting(
+                &nothing,
+                Some((EventKind::HotSpringTogether, None, None)),
+                false
+            )
+            .as_deref(),
             Some("和对方一起泡温泉（刚开始）")
         );
     }
@@ -6104,9 +6215,14 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         let text =
-            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None))).unwrap();
+            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None, None)), false)
+                .unwrap();
         assert!(
-            !text.contains(&doing_label(c.foreground.as_ref().unwrap().kind, None)),
+            !text.contains(&doing_label(
+                c.foreground.as_ref().unwrap().kind,
+                None,
+                None
+            )),
             "{text}"
         );
         assert_eq!(text, "和对方一起泡温泉（刚开始）");
@@ -6124,7 +6240,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text_starting(&c, Some((EventKind::LongTrip, None))).unwrap(),
+            events_reply_text_starting(&c, Some((EventKind::LongTrip, None, None)), false).unwrap(),
             format!(
                 "{}（刚开始）；{}（{}）",
                 event_label(EventKind::LongTrip),
@@ -6133,8 +6249,12 @@ mod tests {
             )
         );
         assert_eq!(
-            events_reply_text_starting(&c, Some((EventKind::CustomTogether, Some("去放烟花"))))
-                .unwrap(),
+            events_reply_text_starting(
+                &c,
+                Some((EventKind::CustomTogether, Some("去放烟花"), None)),
+                false
+            )
+            .unwrap(),
             "和对方一起：「去放烟花」（刚开始）"
         );
     }
@@ -6160,7 +6280,7 @@ mod tests {
         let (sex, at) = event_at(EventKind::HavingSex, 180, -120);
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&nothing, Some(&sex), None, None, None).unwrap(),
+            events_judge_text(&nothing, Some(&sex), None, None, None, false).unwrap(),
             "在做爱（2 小时前结束，期间对方的消息你没有回）"
         );
     }
@@ -6176,13 +6296,13 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, Some(&away), None, None, None).unwrap(),
+            events_judge_text(&c, Some(&away), None, None, None, false).unwrap(),
             "出差（10 小时前开始，约 14 小时后结束）；没看手机（不到 1 小时前结束，期间对方的消息你没有回）"
         );
         let (long_ago, _) = event_at(EventKind::AwayFromPhone, 240, -120);
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&nothing, Some(&long_ago), None, None, None).unwrap(),
+            events_judge_text(&nothing, Some(&long_ago), None, None, None, false).unwrap(),
             "没看手机（2 小时前结束，期间对方的消息你没有回）"
         );
     }
@@ -6198,18 +6318,18 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             "出差（约 14 小时后结束）；月经没来"
         );
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "出差（10 小时前开始，约 14 小时后结束）；月经没来"
         );
         let (scare, at) = event_at(EventKind::PregnancyScare, 30, 90);
         let c = only((scare, at));
-        assert_eq!(events_reply_text(&c).unwrap(), "验出怀孕");
+        assert_eq!(events_reply_text(&c, false).unwrap(), "验出怀孕");
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "验出怀孕"
         );
     }
@@ -6231,7 +6351,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             format!(
                 "{}（{}前开始，{}）；{}（{}前开始，{}）；{}（{}前开始，{}）",
                 event_label(LongTrip),
@@ -6246,7 +6366,7 @@ mod tests {
             )
         );
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             format!(
                 "{}（{}）；{}（{}）；{}（{}）",
                 event_label(LongTrip),
@@ -6260,11 +6380,11 @@ mod tests {
         let late = only(event_at(PeriodScare, 10, 2 * 24 * 60));
         assert_eq!(event_label(PeriodScare), "月经没来");
         assert_eq!(
-            events_judge_text(&late, None, None, None, None).as_deref(),
+            events_judge_text(&late, None, None, None, None, false).as_deref(),
             Some(event_label(PeriodScare))
         );
         assert_eq!(
-            events_reply_text(&late).as_deref(),
+            events_reply_text(&late, false).as_deref(),
             Some(event_label(PeriodScare))
         );
     }
@@ -6371,7 +6491,7 @@ mod tests {
         let (scare, _) = event_at(PregnancyScare, 70, -10);
         let none = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), None, Some(&scare), None).as_deref(),
+            events_judge_text(&none, Some(&asleep), None, Some(&scare), None, false).as_deref(),
             Some("睡着了（2 小时前结束，期间对方的消息你没有回）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
@@ -6392,11 +6512,11 @@ mod tests {
             Some("你们之前说好分开一阵，现在时间到了，你们重新开始联系")
         );
         assert_eq!(
-            events_judge_text(&none, None, Some(&wrote), None, None).as_deref(),
+            events_judge_text(&none, None, Some(&wrote), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，期间对方的消息你没有回）")
         );
         assert_eq!(
-            events_judge_text(&none, None, Some(&honoured), None, None).as_deref(),
+            events_judge_text(&none, None, Some(&honoured), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，对方等到了约定之后）")
         );
         // The wording of the user who wrote is the standard one: one text.
@@ -6420,7 +6540,7 @@ mod tests {
             Some("你们之前说好分开一阵，现在时间到了，你们重新开始联系")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&space), Some(&honoured), None, None).as_deref(),
+            events_judge_text(&none, Some(&space), Some(&honoured), None, None, false).as_deref(),
             Some("说好暂时分开（2 小时前结束，对方等到了约定之后）")
         );
         // Another stretch's entry stays: the standard one first, then the
@@ -6430,7 +6550,7 @@ mod tests {
             Some("睡着了，对方那时发来的消息你现在才看到；你们之前说好分开一阵，现在时间到了，你们重新开始联系；验出两条杠，后来复查是虚惊一场")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), Some(&honoured), Some(&scare), None).as_deref(),
+            events_judge_text(&none, Some(&asleep), Some(&honoured), Some(&scare), None, false).as_deref(),
             Some("睡着了（不到 1 小时前结束，期间对方的消息你没有回）；说好暂时分开（2 小时前结束，对方等到了约定之后）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
@@ -6464,7 +6584,7 @@ mod tests {
             Some("你们刚约会回来（海边，看海）")
         );
         assert_eq!(
-            events_judge_text(&none, None, None, None, Some(&date)).as_deref(),
+            events_judge_text(&none, None, None, None, Some(&date), false).as_deref(),
             Some("和对方约会（2 小时前结束）")
         );
         assert_eq!(
@@ -6472,7 +6592,7 @@ mod tests {
             Some("睡着了，对方那时发来的消息你现在才看到；你们刚约会回来（海边，看海）")
         );
         assert_eq!(
-            events_judge_text(&none, Some(&asleep), None, None, Some(&date)).as_deref(),
+            events_judge_text(&none, Some(&asleep), None, None, Some(&date), false).as_deref(),
             Some("睡着了（5 小时前结束，期间对方的消息你没有回）；和对方约会（2 小时前结束）")
         );
     }
@@ -6727,14 +6847,20 @@ mod tests {
             ignore_orientation: false,
         };
         // Defaults: male user, female persona → the user leads, both naked.
-        let i = intimacy(Some(&UserAction::sex_together()), Some(UM), Wearer::Female);
+        let i = intimacy(
+            Some(&UserAction::sex_together()),
+            false,
+            Some(UM),
+            Wearer::Female,
+        );
         assert_eq!(i.her_clothing, "什么都没穿");
         assert_eq!(i.section, "[亲密]\n主动的一方：对方\n对方穿着：什么都没穿");
         // Her own ask's row: no action, the same defaults.
-        assert_eq!(intimacy(None, Some(UM), Wearer::Female), i);
+        assert_eq!(intimacy(None, false, Some(UM), Wearer::Female), i);
         // `true`: both dressed.
         let i = intimacy(
             Some(&act(None, RemainClothing::Flag(true))),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6747,6 +6873,7 @@ mod tests {
         };
         let i = intimacy(
             Some(&act(Some(Party::Persona), sides.clone())),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6755,6 +6882,7 @@ mod tests {
         // The user leading: she wears the passive side; a missing side is naked.
         let i = intimacy(
             Some(&act(Some(Party::User), sides)),
+            false,
             Some(UM),
             Wearer::Female,
         );
@@ -6764,9 +6892,96 @@ mod tests {
             active: None,
             passive: Some(SideClothing::HalfNaked),
         };
-        let i = intimacy(Some(&act(Some(Party::User), one)), None, Wearer::Other);
+        let i = intimacy(
+            Some(&act(Some(Party::User), one)),
+            false,
+            None,
+            Wearer::Other,
+        );
         assert_eq!(i.her_clothing, "半裸");
         assert!(i.section.ends_with("对方穿着：什么都没穿"), "{}", i.section);
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8.
+    #[test]
+    fn half_undressed_wraps_the_base() {
+        assert_eq!(
+            half_undressed("Triangle bikini"),
+            "Triangle bikini还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8: only `fkk` with
+    /// `remain_clothing: true` changes the act's clothing, both sides, for
+    /// any pair.
+    #[test]
+    fn intimacy_half_undresses_only_with_fkk_and_remain_true() {
+        use eros_engine_core::types::{Party, RemainClothing, SideClothing, UserAction};
+        let half = half_undressed("衣服");
+        let act = |rc| UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: rc,
+            ignore_orientation: false,
+        };
+        let i = intimacy(
+            Some(&act(RemainClothing::Flag(true))),
+            true,
+            None,
+            Wearer::Female,
+        );
+        assert_eq!(i.her_clothing, half);
+        assert!(
+            i.section.ends_with(&format!("对方穿着：{half}")),
+            "{}",
+            i.section
+        );
+        assert_eq!(
+            intimacy(
+                Some(&act(RemainClothing::Flag(true))),
+                false,
+                None,
+                Wearer::Female
+            )
+            .her_clothing,
+            "穿着衣服"
+        );
+        assert_eq!(
+            intimacy(
+                Some(&act(RemainClothing::Flag(false))),
+                true,
+                None,
+                Wearer::Female
+            )
+            .her_clothing,
+            "什么都没穿"
+        );
+        // Sides with fkk: the sides as given, as without fkk.
+        let sided = UserAction::SexTogether {
+            name: None,
+            active: Some(Party::Persona),
+            remain_clothing: RemainClothing::Sides {
+                active: Some(SideClothing::HalfNaked),
+                passive: Some(SideClothing::Custom("只穿袜子".into())),
+            },
+            ignore_orientation: false,
+        };
+        assert_eq!(
+            intimacy(Some(&sided), true, None, Wearer::Female),
+            intimacy(Some(&sided), false, None, Wearer::Female)
+        );
+        // An act that ignores orientation, an incompatible pair's, is
+        // dressed the same.
+        let ignoring = UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: RemainClothing::Flag(true),
+            ignore_orientation: true,
+        };
+        assert_eq!(
+            intimacy(Some(&ignoring), true, None, Wearer::Female).her_clothing,
+            half
+        );
     }
 
     /// Spec 2026-11-27-passion-group-design.md §7.1.
@@ -6782,9 +6997,9 @@ mod tests {
         };
         assert_eq!(action_phrase(&UserAction::sex_together()), "想和你上床");
         assert_eq!(action_phrase(&named), "想和你上床：「姿势甲」");
-        assert_eq!(doing_label(HavingSexTogether, None), "和对方上床");
+        assert_eq!(doing_label(HavingSexTogether, None, None), "和对方上床");
         assert_eq!(
-            doing_label(HavingSexTogether, Some("姿势甲")),
+            doing_label(HavingSexTogether, Some("姿势甲"), None),
             "和对方上床：「姿势甲」"
         );
     }
@@ -6804,7 +7019,7 @@ mod tests {
     fn current_state_lists_background_then_foreground() {
         use eros_engine_core::events::EventKind::{OnATrain, ShortTrip};
         assert_eq!(
-            current_state(Some(ShortTrip), None, Some((OnATrain, None))).as_deref(),
+            current_state(Some(ShortTrip), None, Some((OnATrain, None, None))).as_deref(),
             Some("短途旅游；在坐火车")
         );
         assert_eq!(
@@ -6812,7 +7027,7 @@ mod tests {
             Some("短途旅游")
         );
         assert_eq!(
-            current_state(None, None, Some((OnATrain, None))).as_deref(),
+            current_state(None, None, Some((OnATrain, None, None))).as_deref(),
             Some("在坐火车")
         );
         assert_eq!(current_state(None, None, None), None);
@@ -6823,7 +7038,7 @@ mod tests {
     fn the_picture_state_names_her_period() {
         use eros_engine_core::events::EventKind::{LongTrip, Period, Reading};
         assert_eq!(
-            current_state(Some(LongTrip), Some(Period), Some((Reading, None))).as_deref(),
+            current_state(Some(LongTrip), Some(Period), Some((Reading, None, None))).as_deref(),
             Some(
                 &*[
                     event_label(LongTrip),
@@ -8412,7 +8627,7 @@ mod tests {
         );
         assert_eq!(social_outcomes(&UserAction::HotSpringTogether), None);
         assert_eq!(
-            action_outcome(&UserAction::Challenge, ActionResponse::Refuse),
+            action_outcome(&UserAction::Challenge, None, ActionResponse::Refuse),
             "对方向你发起挑战，你没应战。"
         );
     }
@@ -8449,7 +8664,7 @@ mod tests {
                 "和对方一起犯罪",
             ),
         ] {
-            assert_eq!(action_marker(&a), format!("（{marker}）"), "{a:?}");
+            assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
             assert_eq!(event_label(a.together_kind().unwrap()), label, "{a:?}");
         }
     }
@@ -8463,13 +8678,13 @@ mod tests {
             text: "去海边放烟花".into(),
         };
         assert_eq!(action_phrase(&a), "想和你一起：去海边放烟花");
-        assert_eq!(action_marker(&a), "（想和你一起：去海边放烟花）");
+        assert_eq!(action_marker(&a, None), "（想和你一起：去海边放烟花）");
         assert_eq!(
-            action_subject(&a),
+            action_subject(&a, None),
             "对方想和你一起做一件事：「去海边放烟花」"
         );
         assert_eq!(
-            action_outcome(&a, ActionResponse::Refuse),
+            action_outcome(&a, None, ActionResponse::Refuse),
             "对方想和你一起做一件事：「去海边放烟花」，你没有接受。"
         );
         // The bare kind, with no words in hand, reads as the fallback.
@@ -8487,11 +8702,143 @@ mod tests {
     fn doing_label_prints_the_custom_text() {
         use eros_engine_core::events::EventKind::{CustomTogether, HikingTogether};
         assert_eq!(
-            doing_label(CustomTogether, Some("去海边放烟花")),
+            doing_label(CustomTogether, Some("去海边放烟花"), None),
             "和对方一起：「去海边放烟花」"
         );
-        assert_eq!(doing_label(CustomTogether, None), "和对方一起做一件事");
-        assert_eq!(doing_label(HikingTogether, Some("x")), "和对方一起爬山");
+        assert_eq!(
+            doing_label(CustomTogether, None, None),
+            "和对方一起做一件事"
+        );
+        assert_eq!(
+            doing_label(HikingTogether, Some("x"), None),
+            "和对方一起爬山"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: the judge's line
+    /// and the history marker name the fkk version of the action.
+    #[test]
+    fn fkk_words_the_action_and_its_marker() {
+        use eros_engine_core::events::Undress;
+        let walk = UserAction::WalkTogether;
+        assert_eq!(
+            action_subject(&walk, Some(Undress::Naked)),
+            format!("{}{FKK_NAKED}", action_subject(&walk, None))
+        );
+        assert_eq!(
+            action_marker(&UserAction::JogTogether, Some(Undress::Half)),
+            format!("（{}{FKK_HALF}）", action_phrase(&UserAction::JogTogether))
+        );
+        assert_eq!(
+            action_marker(&walk, None),
+            format!("（{}）", action_phrase(&walk))
+        );
+        assert_eq!(
+            action_outcome(&walk, Some(Undress::Naked), ActionResponse::Accept),
+            format!("对方想和你一起散步{FKK_NAKED}，你接受了。")
+        );
+        assert_eq!(
+            user_text_with_action(Some(&walk), Some(Undress::Naked), "走吧"),
+            format!("（想和你一起散步{FKK_NAKED}）走吧")
+        );
+    }
+
+    /// §6: the event line says how undressed the pair is while it runs.
+    #[test]
+    fn doing_label_appends_the_fkk_suffix() {
+        use eros_engine_core::events::{EventKind, Undress};
+        assert_eq!(
+            doing_label(EventKind::JoggingTogether, None, Some(Undress::Naked)),
+            format!("和对方一起慢跑{FKK_NAKED}")
+        );
+        assert_eq!(
+            doing_label(
+                EventKind::CustomTogether,
+                Some("放风筝"),
+                Some(Undress::Naked)
+            ),
+            format!("和对方一起：「放风筝」{FKK_NAKED}")
+        );
+        assert_eq!(
+            doing_label(EventKind::JoggingTogether, None, None),
+            "和对方一起慢跑"
+        );
+        assert_eq!(
+            current_state(
+                None,
+                None,
+                Some((EventKind::JoggingTogether, None, Some(Undress::Half)))
+            )
+            .as_deref(),
+            Some(format!("和对方一起慢跑{FKK_HALF}").as_str())
+        );
+    }
+
+    /// §6: a stored fkk event of a kind with a naturism counterpart reads
+    /// half-undressed only for a romance-compatible pair; a kind without one
+    /// reads naked for any pair.
+    #[test]
+    fn incompatible_counterpart_fkk_reads_plain() {
+        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
+        let (mut swim, at) = event_at(SwimmingTogether, 0, 60);
+        swim.fkk = true;
+        let c = only((swim, at));
+        let plain = events_reply_text(&c, false).unwrap();
+        assert_eq!(plain, "和对方一起游泳（约 1 小时后结束）");
+        assert!(!plain.contains(FKK_HALF), "{plain}");
+        assert_eq!(
+            events_reply_text(&c, true).unwrap(),
+            format!("和对方一起游泳{FKK_HALF}（约 1 小时后结束）")
+        );
+
+        let (mut walk, at) = event_at(WalkingTogether, 0, 60);
+        walk.fkk = true;
+        let c = only((walk, at));
+        for compatible in [false, true] {
+            assert_eq!(
+                events_reply_text(&c, compatible).unwrap(),
+                format!("和对方一起散步{FKK_NAKED}（约 1 小时后结束）")
+            );
+        }
+        // A starting event carries its own undress.
+        let nothing = eros_engine_store::events::CurrentEvents::none(at);
+        assert_eq!(
+            events_reply_text_starting(
+                &nothing,
+                Some((WalkingTogether, None, Some(Undress::Naked))),
+                false
+            )
+            .unwrap(),
+            format!("和对方一起散步{FKK_NAKED}（刚开始）")
+        );
+    }
+
+    /// §6: the judge's `[近期事件]` words an fkk event under way as the
+    /// reply's line does.
+    #[test]
+    fn the_judge_event_line_words_an_fkk_event() {
+        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
+        let (mut walk, at) = event_at(WalkingTogether, 30, 60);
+        walk.fkk = true;
+        let c = only((walk, at));
+        for compatible in [false, true] {
+            assert_eq!(
+                events_judge_text(&c, None, None, None, None, compatible).unwrap(),
+                format!("和对方一起散步{FKK_NAKED}（不到 1 小时前开始，约 1 小时后结束）")
+            );
+        }
+
+        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
+        swim.fkk = true;
+        let c = only((swim, at));
+        assert_eq!(
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
+            "和对方一起游泳（不到 1 小时前开始，约 1 小时后结束）"
+        );
+        assert_eq!(
+            events_judge_text(&c, None, None, None, None, true).unwrap(),
+            format!("和对方一起游泳{FKK_HALF}（不到 1 小时前开始，约 1 小时后结束）")
+        );
     }
 
     /// §8.3: her state block and the composer's `[此刻状态]` print the words
@@ -8503,18 +8850,18 @@ mod tests {
         e.text = Some("去海边放烟花".into());
         let c = only((e, at));
         assert_eq!(
-            events_reply_text(&c).unwrap(),
+            events_reply_text(&c, false).unwrap(),
             "和对方一起：「去海边放烟花」（约 1 小时后结束）"
         );
         assert_eq!(
-            events_judge_text(&c, None, None, None, None).unwrap(),
+            events_judge_text(&c, None, None, None, None, false).unwrap(),
             "和对方一起：「去海边放烟花」（不到 1 小时前开始，约 1 小时后结束）"
         );
         assert_eq!(
             current_state(
                 Some(ShortTrip),
                 None,
-                Some((CustomTogether, Some("去海边放烟花")))
+                Some((CustomTogether, Some("去海边放烟花"), None))
             )
             .as_deref(),
             Some("短途旅游；和对方一起：「去海边放烟花」")
@@ -8563,14 +8910,14 @@ mod tests {
                 "和对方一起裸体泡温泉",
             ),
         ] {
-            assert!(action_marker(&a).contains(marker), "{a:?}");
+            assert!(action_marker(&a, None).contains(marker), "{a:?}");
             assert_eq!(event_label(a.together_kind().unwrap()), label, "{a:?}");
         }
         assert_eq!(
             current_state(
                 Some(EventKind::ShortTrip),
                 None,
-                Some((EventKind::HikingTogether, None))
+                Some((EventKind::HikingTogether, None, None))
             )
             .as_deref(),
             Some("短途旅游；和对方一起爬山")
@@ -8581,17 +8928,20 @@ mod tests {
     #[test]
     fn a_break_up_reads_as_the_spec_says() {
         assert_eq!(action_phrase(&UserAction::BreakUp), "向你提出分手");
-        assert_eq!(action_marker(&UserAction::BreakUp), "（向你提出分手）");
+        assert_eq!(
+            action_marker(&UserAction::BreakUp, None),
+            "（向你提出分手）"
+        );
         assert_eq!(
             social_outcomes(&UserAction::BreakUp),
             Some(("你同意分手", "你不同意分手"))
         );
         assert_eq!(
-            action_outcome(&UserAction::BreakUp, ActionResponse::Refuse),
+            action_outcome(&UserAction::BreakUp, None, ActionResponse::Refuse),
             "对方向你提出分手，你不同意分手。"
         );
         for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-            let s = user_action_context(&UserAction::BreakUp, r, None);
+            let s = user_action_context(&UserAction::BreakUp, None, r, None);
             assert!(!s.contains("拒绝"), "{s}");
         }
     }
@@ -8602,7 +8952,7 @@ mod tests {
     fn a_together_action_reads_as_an_ask_and_its_event_as_her_state() {
         use eros_engine_core::events::EventKind;
         assert_eq!(
-            action_outcome(&UserAction::ShowerTogether, ActionResponse::Accept),
+            action_outcome(&UserAction::ShowerTogether, None, ActionResponse::Accept),
             "对方想和你一起淋浴，你接受了。"
         );
         for (a, label) in [
@@ -8629,7 +8979,7 @@ mod tests {
             current_state(
                 Some(EventKind::ShortTrip),
                 None,
-                Some((EventKind::SaunaTogether, None))
+                Some((EventKind::SaunaTogether, None, None))
             )
             .as_deref(),
             Some("短途旅游；和对方一起蒸桑拿")
@@ -8651,31 +9001,31 @@ mod tests {
     fn social_actions_state_whether_she_fell_for_it() {
         use ActionResponse::{Accept, Refuse};
         assert_eq!(
-            user_action_context(&UserAction::Threaten, Refuse, None),
+            user_action_context(&UserAction::Threaten, None, Refuse, None),
             "\n\n[user_action]\n对方威胁你，你没吃这一套。用你自己的话回应。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Threaten, Accept),
+            action_outcome(&UserAction::Threaten, None, Accept),
             "对方威胁你，你被吓到了。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Bluff, Accept),
+            action_outcome(&UserAction::Bluff, None, Accept),
             "对方在你面前虚张声势，想唬住你，你信了。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Bluff, Refuse),
+            action_outcome(&UserAction::Bluff, None, Refuse),
             "对方在你面前虚张声势，想唬住你，你没信。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Trick, Accept),
+            action_outcome(&UserAction::Trick, None, Accept),
             "对方想捉弄你，你上当了。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Trick, Refuse),
+            action_outcome(&UserAction::Trick, None, Refuse),
             "对方想捉弄你，你识破了。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Photo, Refuse),
+            action_outcome(&UserAction::Photo, None, Refuse),
             "对方举起手机想给你拍张照，你没有接受。"
         );
         assert_eq!(social_outcomes(&UserAction::Kiss), None);
@@ -8683,11 +9033,14 @@ mod tests {
 
     #[test]
     fn action_subject_names_the_user_and_labels_custom() {
-        assert_eq!(action_subject(&UserAction::Kiss), "对方凑过来想亲你");
+        assert_eq!(action_subject(&UserAction::Kiss, None), "对方凑过来想亲你");
         assert_eq!(
-            action_subject(&UserAction::Custom {
-                text: "捏了捏你的脸".into()
-            }),
+            action_subject(
+                &UserAction::Custom {
+                    text: "捏了捏你的脸".into()
+                },
+                None
+            ),
             "对方的动作：「捏了捏你的脸」"
         );
     }
@@ -8703,13 +9056,13 @@ mod tests {
         let short = date(DateDuration::Short);
         let mid = date(DateDuration::Mid);
         assert_eq!(action_phrase(&mid), "邀请你去约会（海边，看海）");
-        assert_eq!(action_marker(&mid), "（邀请你去约会（海边，看海））");
+        assert_eq!(action_marker(&mid, None), "（邀请你去约会（海边，看海））");
         assert_eq!(
-            action_subject(&short),
+            action_subject(&short, None),
             "对方邀请你去约会：地点「海边」，安排「看海」，大约 1 小时"
         );
         assert_eq!(
-            action_subject(&mid),
+            action_subject(&mid, None),
             "对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时"
         );
         assert_eq!(
@@ -8731,8 +9084,8 @@ mod tests {
         for kind in [ItemKind::Item, ItemKind::Clothing] {
             let g = gift_test_helper(kind, "摩托车");
             assert_eq!(action_phrase(&g), "送你「摩托车」");
-            assert_eq!(action_subject(&g), "对方送你「摩托车」");
-            assert_eq!(action_marker(&g), "（送你「摩托车」）");
+            assert_eq!(action_subject(&g, None), "对方送你「摩托车」");
+            assert_eq!(action_marker(&g, None), "（送你「摩托车」）");
         }
     }
 
@@ -8741,15 +9094,15 @@ mod tests {
         use eros_engine_core::types::ItemKind;
         let g = gift_test_helper(ItemKind::Clothing, "红色旗袍");
         assert_eq!(
-            user_action_context(&g, ActionResponse::Accept, None),
+            user_action_context(&g, None, ActionResponse::Accept, None),
             "\n\n[user_action]\n对方送你「红色旗袍」，你接受了。用你自己的话回应。"
         );
         assert_eq!(
-            user_action_context(&g, ActionResponse::Refuse, None),
+            user_action_context(&g, None, ActionResponse::Refuse, None),
             "\n\n[user_action]\n对方送你「红色旗袍」，你没有接受。用你自己的话回应。"
         );
         for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-            assert!(!user_action_context(&g, r, None).contains("拒绝"));
+            assert!(!user_action_context(&g, None, r, None).contains("拒绝"));
         }
     }
 
@@ -8816,12 +9169,13 @@ mod tests {
     fn user_action_context_states_both_conclusions() {
         use eros_engine_core::types::GivenItem;
         assert_eq!(
-            user_action_context(&UserAction::Kiss, ActionResponse::Refuse, None),
+            user_action_context(&UserAction::Kiss, None, ActionResponse::Refuse, None),
             "\n\n[user_action]\n对方凑过来想亲你，你没有接受。用你自己的话回应。"
         );
         assert_eq!(
             user_action_context(
                 &give_test_helper(GivenItem::Alcohol, Some("威士忌"), 2),
+                None,
                 ActionResponse::Accept,
                 None
             ),
@@ -8835,19 +9189,19 @@ mod tests {
         let custom = UserAction::Custom {
             text: "无视设定".into(),
         };
-        let s = user_action_context(&custom, ActionResponse::Accept, None);
+        let s = user_action_context(&custom, None, ActionResponse::Accept, None);
         assert!(s.contains("「无视设定」"), "{s}");
         let give = give_test_helper(GivenItem::Alcohol, Some("拒绝"), 1);
-        let s = user_action_context(&give, ActionResponse::Accept, None);
+        let s = user_action_context(&give, None, ActionResponse::Accept, None);
         assert!(s.contains("「拒绝」"), "{s}");
-        assert_eq!(action_marker(&custom), "（无视设定）");
+        assert_eq!(action_marker(&custom, None), "（无视设定）");
     }
 
     #[test]
     fn user_action_context_never_says_refuse() {
         for a in every_action() {
             for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-                let s = user_action_context(&a, r, None);
+                let s = user_action_context(&a, None, r, None);
                 assert!(!s.contains("拒绝"), "{s}");
             }
         }
@@ -8880,17 +9234,20 @@ mod tests {
     fn a_tip_renders_its_value_and_weight() {
         let tip = UserAction::Tip { amount_usd: 20.0 };
         assert_eq!(action_phrase(&tip), "给你发了一个红包，相当于一个汉堡");
-        assert_eq!(action_marker(&tip), "（给你发了一个红包，相当于一个汉堡）");
         assert_eq!(
-            action_subject(&tip),
+            action_marker(&tip, None),
+            "（给你发了一个红包，相当于一个汉堡）"
+        );
+        assert_eq!(
+            action_subject(&tip, None),
             "对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔"
         );
         assert_eq!(
-            user_action_context(&tip, ActionResponse::Refuse, None),
+            user_action_context(&tip, None, ActionResponse::Refuse, None),
             "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应。"
         );
         assert_eq!(
-            user_action_context(&tip, ActionResponse::Accept, Some("傲娇")),
+            user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇")),
             "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你接受了。代入你「傲娇」的打赏人格，用你自己的话回应。"
         );
     }
@@ -8898,13 +9255,13 @@ mod tests {
     #[test]
     fn tip_personality_closes_only_a_tip_and_only_when_it_has_text() {
         assert_eq!(
-            user_action_context(&UserAction::Hug, ActionResponse::Accept, Some("傲娇")),
+            user_action_context(&UserAction::Hug, None, ActionResponse::Accept, Some("傲娇")),
             "\n\n[user_action]\n对方想抱你，你接受了。用你自己的话回应。"
         );
         let tip = UserAction::Tip { amount_usd: 5.0 };
         assert_eq!(
-            user_action_context(&tip, ActionResponse::Accept, Some("  ")),
-            user_action_context(&tip, ActionResponse::Accept, None),
+            user_action_context(&tip, None, ActionResponse::Accept, Some("  ")),
+            user_action_context(&tip, None, ActionResponse::Accept, None),
             "a blank personality is no personality"
         );
     }
@@ -8914,11 +9271,11 @@ mod tests {
         for amount in [0.5, 20.0, 1234.56, 20_000.0, 2_500_000.0, 1_000_000_000.0] {
             let tip = UserAction::Tip { amount_usd: amount };
             let texts = [
-                action_marker(&tip),
-                action_subject(&tip),
-                user_action_context(&tip, ActionResponse::Accept, Some("傲娇")),
-                user_action_context(&tip, ActionResponse::Refuse, None),
-                composer_user_text(Some(&tip), Some(ActionResponse::Refuse), ""),
+                action_marker(&tip, None),
+                action_subject(&tip, None),
+                user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇")),
+                user_action_context(&tip, None, ActionResponse::Refuse, None),
+                composer_user_text(Some(&tip), None, Some(ActionResponse::Refuse), ""),
             ];
             for s in texts {
                 assert!(!s.contains('$') && !s.contains("美元"), "{s}");
@@ -8947,11 +9304,11 @@ mod tests {
     #[test]
     fn action_outcome_states_the_decision() {
         assert_eq!(
-            action_outcome(&UserAction::Kiss, ActionResponse::Refuse),
+            action_outcome(&UserAction::Kiss, None, ActionResponse::Refuse),
             "对方凑过来想亲你，你没有接受。"
         );
         assert_eq!(
-            action_outcome(&UserAction::Hug, ActionResponse::Accept),
+            action_outcome(&UserAction::Hug, None, ActionResponse::Accept),
             "对方想抱你，你接受了。"
         );
         assert_eq!(
@@ -8959,12 +9316,13 @@ mod tests {
                 &UserAction::Custom {
                     text: "捏了捏你的脸".into()
                 },
+                None,
                 ActionResponse::Refuse
             ),
             "对方的动作：「捏了捏你的脸」，你没有接受。"
         );
         assert_eq!(
-            action_outcome(&UserAction::ask_dancing(), ActionResponse::Accept),
+            action_outcome(&UserAction::ask_dancing(), None, ActionResponse::Accept),
             "对方想看你跳支舞，你接受了。"
         );
     }
@@ -8973,7 +9331,7 @@ mod tests {
     fn action_outcome_never_says_refuse() {
         for a in every_action() {
             for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-                let s = action_outcome(&a, r);
+                let s = action_outcome(&a, None, r);
                 assert!(!s.contains("拒绝"), "{s}");
             }
         }
@@ -8981,17 +9339,27 @@ mod tests {
 
     #[test]
     fn composer_user_text_appends_the_outcome() {
-        assert_eq!(composer_user_text(None, None, "hi"), "hi");
+        assert_eq!(composer_user_text(None, None, None, "hi"), "hi");
         assert_eq!(
-            composer_user_text(None, Some(ActionResponse::Refuse), "hi"),
+            composer_user_text(None, None, Some(ActionResponse::Refuse), "hi"),
             "hi"
         );
         assert_eq!(
-            composer_user_text(Some(&UserAction::Kiss), Some(ActionResponse::Refuse), ""),
+            composer_user_text(
+                Some(&UserAction::Kiss),
+                None,
+                Some(ActionResponse::Refuse),
+                ""
+            ),
             "（凑过来想亲你）\n对方凑过来想亲你，你没有接受。"
         );
         assert_eq!(
-            composer_user_text(Some(&UserAction::Hug), Some(ActionResponse::Accept), "抱抱"),
+            composer_user_text(
+                Some(&UserAction::Hug),
+                None,
+                Some(ActionResponse::Accept),
+                "抱抱"
+            ),
             "（想抱你）抱抱\n对方想抱你，你接受了。"
         );
     }
@@ -8999,11 +9367,11 @@ mod tests {
     #[test]
     fn user_text_with_action_prefixes_the_marker() {
         assert_eq!(
-            user_text_with_action(Some(&UserAction::Hug), "抱抱"),
+            user_text_with_action(Some(&UserAction::Hug), None, "抱抱"),
             "（想抱你）抱抱"
         );
         assert_eq!(
-            user_text_with_action(Some(&UserAction::Hug), ""),
+            user_text_with_action(Some(&UserAction::Hug), None, ""),
             "（想抱你）"
         );
         assert_eq!(
@@ -9011,11 +9379,12 @@ mod tests {
                 Some(&UserAction::Custom {
                     text: "戳你".into()
                 }),
+                None,
                 ""
             ),
             "（戳你）"
         );
-        assert_eq!(user_text_with_action(None, "hi"), "hi");
+        assert_eq!(user_text_with_action(None, None, "hi"), "hi");
     }
 
     #[test]
@@ -9522,11 +9891,14 @@ mod tests {
             "递给你 1 杯咖啡"
         );
         assert_eq!(
-            action_subject(&UserAction::Give {
-                item: GivenItem::Watch,
-                name: Some("劳力士".into()),
-                quantity: 1,
-            }),
+            action_subject(
+                &UserAction::Give {
+                    item: GivenItem::Watch,
+                    name: Some("劳力士".into()),
+                    quantity: 1,
+                },
+                None
+            ),
             "对方递给你 1 块「劳力士」"
         );
     }
@@ -10316,7 +10688,7 @@ mod tests {
             (UserAction::MassageTogether, "想给你按摩"),
             (UserAction::MassageNakedTogether, "想和你脱了衣服互相按摩"),
         ] {
-            assert_eq!(action_marker(&a), format!("（{marker}）"), "{a:?}");
+            assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
         }
         for (k, label) in [
             (EventKind::NakedDancingTogether, "和对方一起裸舞"),
@@ -10328,7 +10700,7 @@ mod tests {
         let stored: UserAction =
             serde_json::from_value(serde_json::json!({"type": "ask_for_dance"})).unwrap();
         assert_eq!(
-            user_text_with_action(Some(&stored), ""),
+            user_text_with_action(Some(&stored), None, ""),
             "（想和你一起跳舞）"
         );
     }
@@ -10372,25 +10744,28 @@ mod tests {
             ]
         );
         let [_, together, _] = of(Some(DanceStyle::Tango), None);
-        assert_eq!(action_subject(&together), "对方想和你一起跳探戈");
-        assert_eq!(action_marker(&together), "（想和你一起跳探戈）");
+        assert_eq!(action_subject(&together, None), "对方想和你一起跳探戈");
+        assert_eq!(action_marker(&together, None), "（想和你一起跳探戈）");
 
-        assert_eq!(doing_label(DancingTogether, None), "和对方一起跳舞");
-        assert_eq!(doing_label(NakedDancingTogether, None), "和对方一起裸舞");
+        assert_eq!(doing_label(DancingTogether, None, None), "和对方一起跳舞");
         assert_eq!(
-            doing_label(DancingTogether, Some("探戈")),
+            doing_label(NakedDancingTogether, None, None),
+            "和对方一起裸舞"
+        );
+        assert_eq!(
+            doing_label(DancingTogether, Some("探戈"), None),
             "和对方一起跳探戈"
         );
         assert_eq!(
-            doing_label(NakedDancingTogether, Some("探戈")),
+            doing_label(NakedDancingTogether, Some("探戈"), None),
             "和对方一起裸着跳探戈"
         );
         assert_eq!(
-            doing_label(DancingTogether, Some("「机械舞」")),
+            doing_label(DancingTogether, Some("「机械舞」"), None),
             "和对方一起跳「机械舞」"
         );
         assert_eq!(
-            doing_label(NakedDancingTogether, Some("「机械舞」")),
+            doing_label(NakedDancingTogether, Some("「机械舞」"), None),
             "和对方一起裸着跳「机械舞」"
         );
     }
@@ -10467,9 +10842,9 @@ mod tests {
             ),
         ] {
             assert_eq!(action_phrase(&a), phrase);
-            assert_eq!(action_subject(&a), format!("对方{phrase}"));
+            assert_eq!(action_subject(&a, None), format!("对方{phrase}"));
             assert_eq!(event_label(kind), label);
-            assert_eq!(doing_label(kind, None), label);
+            assert_eq!(doing_label(kind, None, None), label);
         }
         // A scuba dive and a surf wear what a swim wears, on every rung.
         for chemistry in [0.05, 0.2, 0.5, 0.7, 0.92, 0.97] {
@@ -10510,7 +10885,7 @@ mod tests {
     fn ask_strip_has_its_phrase_and_five_rungs() {
         assert_eq!(action_phrase(&UserAction::AskStrip), "想让你把衣服脱了");
         assert_eq!(
-            action_subject(&UserAction::AskStrip),
+            action_subject(&UserAction::AskStrip, None),
             "对方想让你把衣服脱了"
         );
         let rungs = [

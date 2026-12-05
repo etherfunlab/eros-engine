@@ -216,14 +216,16 @@ pub(crate) fn build_image_preamble(vision: &serde_json::Value) -> Option<String>
 /// sent but not described) folded onto `effective_user_text(msg)`. A plain text
 /// turn (no `vision`, no `image_url`) returns the effective text unchanged.
 /// An action turn's marker (spec 2026-10-05 §5.3) sits in front of the text,
-/// after any image preamble.
-pub(crate) fn model_facing_user_text(msg: &eros_engine_store::chat::ChatMessage) -> String {
+/// after any image preamble, worded with the `fkk` stored on the row's action
+/// and the turn's `romance_compatible` (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6).
+pub(crate) fn model_facing_user_text(
+    msg: &eros_engine_store::chat::ChatMessage,
+    romance_compatible: bool,
+) -> String {
     let meta = msg.metadata.as_ref();
     // An action turn reads with its marker in front (spec 2026-10-05 §5.3).
-    let base = crate::prompt::user_text_with_action(
-        crate::prompt::action_from_metadata(meta).as_ref(),
-        effective_user_text(msg),
-    );
+    let base = crate::prompt::stored_user_text(meta, effective_user_text(msg), romance_compatible);
     let image = meta
         .and_then(|m| m.get("vision"))
         .filter(|v| build_image_preamble(v).is_some())
@@ -277,9 +279,11 @@ pub(crate) fn recall_query_text(msg: &eros_engine_store::chat::ChatMessage) -> S
 ///
 /// Split out of `assemble_chat_request` so echo cancellation can key on the
 /// exact string the provider receives — no other layer can compute it.
+/// `romance_compatible` is the turn's, for the user rows' stored `fkk`.
 pub(crate) fn model_facing_history(
     history: Vec<eros_engine_store::chat::ChatMessage>,
     strip: bool,
+    romance_compatible: bool,
 ) -> Vec<crate::repetition::Injected> {
     let mut out = Vec::with_capacity(history.len());
     for msg in history {
@@ -287,7 +291,7 @@ pub(crate) fn model_facing_history(
             continue;
         }
         let (role, text) = match msg.role.as_str() {
-            "user" => ("user", model_facing_user_text(&msg)),
+            "user" => ("user", model_facing_user_text(&msg, romance_compatible)),
             "assistant" => {
                 // Spec §4.3: the leading sentence is the noise carrier, and
                 // `model_facing_assistant_text` removes it from the prose
@@ -1076,8 +1080,9 @@ pub(crate) async fn build_reply_request_with(
     // 2026-10-13-persona-needs-design.md §6.2), her events (spec
     // 2026-10-15-life-events-v2-design.md §8.2) and the clothing the engine
     // or an accepted `ask_wear` gives her. Only the 1:1 text turn and an
-    // event message carry any; a group reply passes only `before`, and an
-    // edited picture's text reply passes `TurnFacts::default()`.
+    // event message carry any; a group reply passes only `before` and
+    // `undress`, and an edited picture's text reply passes
+    // `TurnFacts::default()`.
     facts: &TurnFacts,
     group: Option<&crate::pipeline::group::GroupSpeakerView>,
     tone: eros_engine_core::tone::Tone,
@@ -1435,15 +1440,21 @@ pub(crate) async fn build_reply_request_with(
         system_prompt.push_str(&crate::prompt::reactions_context(&lines));
     }
 
+    // The turn's pair compatibility words the user's `fkk`, this turn's and
+    // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+    let compatible = eros_engine_core::scope::romance_compatible(affinity_scope);
     if let (
         Event::UserMessage {
-            action: Some(a), ..
+            action: Some(a),
+            fkk,
+            ..
         },
         Some(response),
     ) = (&input.event, plan.action_response)
     {
         system_prompt.push_str(&crate::prompt::user_action_context(
             a,
+            a.fkk_undress(*fkk, compatible),
             response,
             input.persona.genome.tip_personality.as_deref(),
         ));
@@ -1464,9 +1475,12 @@ pub(crate) async fn build_reply_request_with(
             .iter()
             .map(|m| (m.id, m.speaker_session_id))
             .collect();
-        let raw = model_facing_history(history.clone(), false);
-        let stripped =
-            model_facing_history(history, !state.config.chat_noise_cancellation_disabled);
+        let raw = model_facing_history(history.clone(), false, compatible);
+        let stripped = model_facing_history(
+            history,
+            !state.config.chat_noise_cancellation_disabled,
+            compatible,
+        );
         apply_echo_cancellation(
             crate::pipeline::group::speaker_view(raw, stripped, &speakers, g),
             user_message_id,
@@ -1475,7 +1489,7 @@ pub(crate) async fn build_reply_request_with(
         )
     } else if state.config.chat_noise_cancellation_disabled {
         apply_echo_cancellation(
-            model_facing_history(history, false),
+            model_facing_history(history, false, compatible),
             user_message_id,
             state.config.chat_echo_cancellation_disabled,
             session_id,
@@ -1491,7 +1505,7 @@ pub(crate) async fn build_reply_request_with(
             .iter()
             .filter(|m| m.channel.is_none() && m.role == "assistant")
             .count();
-        let faced = model_facing_history(history, true);
+        let faced = model_facing_history(history, true, compatible);
         let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
         let stripped_empty = assistant_before - assistant_after;
         let before = faced.len();
@@ -1712,12 +1726,20 @@ pub(crate) async fn build_emotional_reply_request(
     let (mut req, injected_tags) =
         build_emotional_system_request(state, input, plan, user_id, instance_id, now, facts, tone)
             .await?;
-    let (content, action) = match &input.event {
+    let (content, action, fkk, affinity_scope) = match &input.event {
         Event::UserMessage {
-            content, action, ..
-        } => (content.as_str(), action.as_ref()),
-        _ => ("", None),
+            content,
+            action,
+            fkk,
+            affinity_scope,
+            ..
+        } => (content.as_str(), action.as_ref(), *fkk, *affinity_scope),
+        _ => ("", None, false, AffinityScope::default()),
     };
+    // The turn's pair compatibility words the user's `fkk`, this turn's and
+    // the driving row's (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+    let compatible = eros_engine_core::scope::romance_compatible(affinity_scope);
+    let undress = action.and_then(|a| a.fkk_undress(fkk, compatible));
     // An action turn tells her what the user did and what she decided, as
     // the default request does (spec
     // 2026-11-12-emotional-action-replies-design.md §4).
@@ -1726,6 +1748,7 @@ pub(crate) async fn build_emotional_reply_request(
             .content
             .push_str(&crate::prompt::user_action_context(
                 a,
+                undress,
                 response,
                 input.persona.genome.tip_personality.as_deref(),
             ));
@@ -1737,15 +1760,16 @@ pub(crate) async fn build_emotional_reply_request(
     let rows = ChatRepo { pool: &state.pool }
         .history_up_to(session_id, user_message_id, 1)
         .await?;
-    let mut injected: Vec<crate::repetition::Injected> = model_facing_history(rows, false)
-        .into_iter()
-        .filter(|m| m.id == user_message_id && m.role == "user")
-        .collect();
+    let mut injected: Vec<crate::repetition::Injected> =
+        model_facing_history(rows, false, compatible)
+            .into_iter()
+            .filter(|m| m.id == user_message_id && m.role == "user")
+            .collect();
     if injected.is_empty() {
         injected.push(crate::repetition::Injected {
             id: user_message_id,
             role: "user".to_string(),
-            text: crate::prompt::user_text_with_action(action, content),
+            text: crate::prompt::user_text_with_action(action, undress, content),
         });
     }
 
@@ -2848,6 +2872,7 @@ mod tests {
                     quote: Default::default(),
                     action: None,
                     outfit: None,
+                    fkk: false,
                 },
                 affinity,
                 persona: ladder_test_persona(instance_id, owner),
@@ -2913,6 +2938,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let extracted = audit_from_event(&ev);
         assert_eq!(extracted, Some(&audit));
@@ -3021,7 +3047,7 @@ mod tests {
                 "vision": { "description": "一只猫", "ocr_text": "", "people": "", "scene": "客厅" }
             }),
         );
-        let t = model_facing_user_text(&row);
+        let t = model_facing_user_text(&row, false);
         assert!(t.contains("[用户发送了一张图片]"));
         assert!(t.contains("画面：一只猫"));
         assert!(t.contains("场景：客厅"));
@@ -3035,7 +3061,7 @@ mod tests {
             "",
             serde_json::json!({ "image_url": "https://x/y.png", "vision": { "description": "日落" } }),
         );
-        let t = model_facing_user_text(&row);
+        let t = model_facing_user_text(&row, false);
         assert!(t.contains("画面：日落"));
         assert!(t.ends_with("[用户未附文字]"));
     }
@@ -3043,7 +3069,7 @@ mod tests {
     #[test]
     fn model_facing_text_undescribed_image_placeholder() {
         let row = user_row_meta("hi", serde_json::json!({ "image_url": "https://x/y.png" }));
-        let t = model_facing_user_text(&row);
+        let t = model_facing_user_text(&row, false);
         assert!(t.contains("无法识别"));
         assert!(t.ends_with("hi"));
     }
@@ -3051,7 +3077,7 @@ mod tests {
     #[test]
     fn model_facing_text_plain_turn_unchanged() {
         let row = user_row("普通消息", None);
-        assert_eq!(model_facing_user_text(&row), "普通消息");
+        assert_eq!(model_facing_user_text(&row, false), "普通消息");
     }
 
     #[test]
@@ -3082,7 +3108,7 @@ mod tests {
         let req = assemble_chat_request(
             resolved,
             "SYS".into(),
-            model_facing_history(vec![tip, plain, assistant], true),
+            model_facing_history(vec![tip, plain, assistant], true, false),
             None,
         );
 
@@ -3136,7 +3162,11 @@ mod tests {
         let req = assemble_chat_request(
             resolved,
             "SYS".into(),
-            model_facing_history(vec![product_qa_user, product_qa_assistant, plain], true),
+            model_facing_history(
+                vec![product_qa_user, product_qa_assistant, plain],
+                true,
+                false,
+            ),
             None,
         );
 
@@ -3328,7 +3358,7 @@ mod tests {
         b.role = "assistant".into();
         b.metadata = Some(serde_json::json!({ "image": { "caption": "厨房里的猫" } }));
 
-        let out = model_facing_history(vec![a, b], true);
+        let out = model_facing_history(vec![a, b], true, false);
         assert_eq!(out.len(), 2);
         assert_ne!(
             out[0].text, out[1].text,
@@ -3345,7 +3375,7 @@ mod tests {
         // contagion carrier. The leading-sentence strip (§4.3) runs first, then
         // the action-block strip cleans the remainder.
         let row = assistant_row("好呀。我等你（凑近你耳边）别迟到哦。", None);
-        let out = model_facing_history(vec![row], true);
+        let out = model_facing_history(vec![row], true, false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "我等你别迟到哦。");
     }
@@ -3355,14 +3385,14 @@ mod tests {
         // Prose that strips to nothing (leading sentence gone, remainder all
         // action block) rides the existing stripped-empty drop path…
         let bare = assistant_row("嗯。（转身离开）", None);
-        assert!(model_facing_history(vec![bare], true).is_empty());
+        assert!(model_facing_history(vec![bare], true, false).is_empty());
         // …unless a photo marker exists: it is folded in AFTER the strip, so
         // parentheses inside a caption are never touched.
         let photo = assistant_row(
             "嗯。（转身离开）",
             Some(serde_json::json!({ "image": { "caption": "海边（自拍）" } })),
         );
-        let out = model_facing_history(vec![photo], true);
+        let out = model_facing_history(vec![photo], true, false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "[你的照片：海边（自拍）]");
     }
@@ -3372,7 +3402,7 @@ mod tests {
         // strip=false is the operator opt-out AND the persisted-transcript
         // rendering path — both must see the row whole.
         let row = assistant_row("好呀。我等你（凑近你耳边）别迟到哦。", None);
-        let out = model_facing_history(vec![row], false);
+        let out = model_facing_history(vec![row], false, false);
         assert_eq!(out[0].text, "好呀。我等你（凑近你耳边）别迟到哦。");
     }
 
@@ -3386,7 +3416,7 @@ mod tests {
         tip.metadata = Some(serde_json::json!({"action": {"type": "tip", "amount_usd": 5.0}}));
         let plain = user_row("普通消息", None);
 
-        let out = model_facing_history(vec![qa, tip, plain], true);
+        let out = model_facing_history(vec![qa, tip, plain], true, false);
         let texts: Vec<&str> = out.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(
             texts,
@@ -3443,7 +3473,7 @@ mod tests {
         let current_id = current.id;
 
         let kept = apply_echo_cancellation(
-            model_facing_history(vec![a, b, current], true),
+            model_facing_history(vec![a, b, current], true, false),
             current_id,
             false,
             uuid::Uuid::new_v4(),
@@ -3483,7 +3513,7 @@ mod tests {
             chat_row("user", "在吗"),
             chat_row("assistant", "唔。我在呢，刚洗完澡。"),
         ];
-        let out = model_facing_history(rows, true);
+        let out = model_facing_history(rows, true, false);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "在吗", "user rows are untouched");
         assert_eq!(out[1].text, "我在呢，刚洗完澡。");
@@ -3496,7 +3526,7 @@ mod tests {
             chat_row("assistant", "唔。"),
             chat_row("user", "怎么了"),
         ];
-        let out = model_facing_history(rows, true);
+        let out = model_facing_history(rows, true, false);
         let texts: Vec<&str> = out.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, vec!["在吗", "怎么了"]);
     }
@@ -3511,7 +3541,7 @@ mod tests {
             chat_row("assistant", "。。。"),
             chat_row("user", "hi"),
         ];
-        for m in model_facing_history(rows, true) {
+        for m in model_facing_history(rows, true, false) {
             assert!(
                 !m.text.trim().is_empty(),
                 "empty injected row: role={}",
@@ -3523,7 +3553,7 @@ mod tests {
     #[test]
     fn user_rows_are_never_stripped_even_when_single_sentence() {
         let rows = vec![chat_row("user", "在吗？")];
-        let out = model_facing_history(rows, true);
+        let out = model_facing_history(rows, true, false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "在吗？");
     }
@@ -3537,7 +3567,7 @@ mod tests {
             chat_row("user", "在吗"),
             chat_row("assistant", "唔。我在呢，刚洗完澡。"),
         ];
-        let out = model_facing_history(rows, false);
+        let out = model_facing_history(rows, false, false);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].text, "在吗");
         assert_eq!(
@@ -3565,7 +3595,7 @@ mod tests {
             .iter()
             .filter(|m| m.channel.is_none() && m.role == "assistant")
             .count();
-        let faced = model_facing_history(rows, true);
+        let faced = model_facing_history(rows, true, false);
         let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
         assert_eq!(assistant_before, 2, "the product_qa row is out of scope");
         assert_eq!(assistant_after, 1);
@@ -3594,7 +3624,7 @@ mod tests {
         // no member inside the marker, so stripping the folded string erased
         // the row — and 68.7% of turns inject only three rows, of which this
         // is one.
-        let out = model_facing_history(vec![photo_row("", Some("海边的黄昏"))], true);
+        let out = model_facing_history(vec![photo_row("", Some("海边的黄昏"))], true, false);
         assert_eq!(out.len(), 1, "the photo row must not be dropped: {out:?}");
         assert_eq!(out[0].text, "[你的照片：海边的黄昏]");
         assert_eq!(out[0].role, "assistant");
@@ -3602,7 +3632,7 @@ mod tests {
 
     #[test]
     fn a_pure_image_row_without_a_caption_keeps_the_bare_marker() {
-        let out = model_facing_history(vec![photo_row("", None)], true);
+        let out = model_facing_history(vec![photo_row("", None)], true, false);
         assert_eq!(out.len(), 1, "the photo row must not be dropped: {out:?}");
         assert_eq!(out[0].text, "[你的照片]");
     }
@@ -3616,7 +3646,7 @@ mod tests {
             photo_row("", Some("好美啊！夕阳下的海边")),
             photo_row("", Some("在沙滩上~")),
         ];
-        let out = model_facing_history(rows, true);
+        let out = model_facing_history(rows, true, false);
         assert_eq!(out.len(), 2, "neither photo row may be dropped: {out:?}");
         assert_eq!(out[0].text, "[你的照片：好美啊！夕阳下的海边]");
         assert_eq!(out[1].text, "[你的照片：在沙滩上~]");
@@ -3624,7 +3654,8 @@ mod tests {
 
     #[test]
     fn prose_before_a_marker_loses_only_its_first_sentence() {
-        let out = model_facing_history(vec![photo_row("唔。你看这个。", Some("海边"))], true);
+        let out =
+            model_facing_history(vec![photo_row("唔。你看这个。", Some("海边"))], true, false);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "你看这个。\n\n[你的照片：海边]");
     }
@@ -3633,7 +3664,7 @@ mod tests {
     fn prose_that_strips_to_empty_still_leaves_the_photo() {
         // One sentence of prose ⇒ the strip empties it. The row still survives
         // because the photo IS the content.
-        let out = model_facing_history(vec![photo_row("给你看~", Some("海边"))], true);
+        let out = model_facing_history(vec![photo_row("给你看~", Some("海边"))], true, false);
         assert_eq!(out.len(), 1, "the photo must survive: {out:?}");
         assert_eq!(out[0].text, "[你的照片：海边]");
     }
@@ -3649,7 +3680,7 @@ mod tests {
             .iter()
             .filter(|m| m.channel.is_none() && m.role == "assistant")
             .count();
-        let faced = model_facing_history(rows, true);
+        let faced = model_facing_history(rows, true, false);
         let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
         assert_eq!(assistant_before - assistant_after, 0);
     }
@@ -4097,6 +4128,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -4221,6 +4253,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             // No persona timezone ⇒ the persona clock falls back to the user's.
@@ -4359,6 +4392,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(member, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -4513,6 +4547,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -4982,6 +5017,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -5219,11 +5255,11 @@ mod tests {
             serde_json::json!({"action": {"type": "give", "item": "alcohol", "name": "威士忌", "quantity": 2, "response": "accept"}}),
         );
         assert_eq!(
-            model_facing_user_text(&row),
+            model_facing_user_text(&row, false),
             "（递给你 2 杯「威士忌」）来，陪我喝点"
         );
         let row = user_row_meta("", serde_json::json!({"action": {"type": "kiss"}}));
-        assert_eq!(model_facing_user_text(&row), "（凑过来想亲你）");
+        assert_eq!(model_facing_user_text(&row, false), "（凑过来想亲你）");
     }
 
     #[test]
@@ -5233,8 +5269,27 @@ mod tests {
             serde_json::json!({"action": {"type": "hug"}, "vision": {"description": "一只猫"}}),
         );
         assert_eq!(
-            model_facing_user_text(&row),
+            model_facing_user_text(&row, false),
             "[用户发送了一张图片]\n画面：一只猫\n\n（想抱你）"
+        );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: a history row reads
+    /// the `fkk` stored on its own action with the turn's compatibility.
+    #[test]
+    fn model_facing_user_text_words_a_stored_fkk() {
+        use crate::prompt::FKK_HALF;
+        let row = user_row_meta(
+            "跑吧",
+            serde_json::json!({"action": {"type": "jog_together", "fkk": true, "response": "accept"}}),
+        );
+        assert_eq!(
+            model_facing_user_text(&row, true),
+            format!("（想和你一起慢跑{FKK_HALF}）跑吧")
+        );
+        assert_eq!(
+            model_facing_user_text(&row, false),
+            "（想和你一起慢跑）跑吧"
         );
     }
 
@@ -5300,6 +5355,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -5513,6 +5569,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity,
             persona,
@@ -5853,6 +5910,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -6059,7 +6117,7 @@ mod tests {
             .unwrap()
             .pop()
             .expect("the driving row");
-        let want = model_facing_user_text(&row);
+        let want = model_facing_user_text(&row, false);
         assert!(
             want.contains("一只猫"),
             "the fixture has a preamble: {want}"
@@ -6176,6 +6234,7 @@ mod tests {
                 quote: Default::default(),
                 action: None,
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona: ladder_test_persona(instance_id, owner),
@@ -6247,6 +6306,7 @@ mod tests {
                 quote: Default::default(),
                 action: Some(action),
                 outfit: None,
+                fkk: false,
             },
             affinity: ladder_test_affinity(session_id, owner, instance_id),
             persona,
@@ -6400,6 +6460,7 @@ mod tests {
                 quote: Default::default(),
                 action,
                 outfit: None,
+                fkk: false,
             },
             affinity,
             persona: ladder_test_persona(instance_id, owner),

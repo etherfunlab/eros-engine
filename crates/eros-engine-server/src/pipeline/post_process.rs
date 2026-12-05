@@ -170,9 +170,11 @@ pub async fn run_with(
         _ => None,
     };
 
-    // The marker rides the user text into every consumer below — the affinity
-    // judge, memory, insights — so an action-only turn is never empty to them
-    // (spec 2026-10-05 §5.3).
+    // The marker rides the user text into every consumer below — the insight
+    // extractors, the memory write, the affinity eval and the scene secretary's
+    // user line — so an action-only turn is never empty to them (spec
+    // 2026-10-05 §5.3). It names the plain action, with no `fkk` suffix: they
+    // keep what she did with the user, not how undressed the two were.
     let (user_msg, user_message_id, action_turn) = match &event {
         Event::UserMessage {
             content,
@@ -180,7 +182,7 @@ pub async fn run_with(
             action,
             ..
         } => (
-            crate::prompt::user_text_with_action(action.as_ref(), content),
+            crate::prompt::user_text_with_action(action.as_ref(), None, content),
             Some(*message_id),
             action.is_some(),
         ),
@@ -342,6 +344,7 @@ pub async fn run_with(
             &user,
             &reply,
             &now,
+            eros_engine_core::scope::romance_compatible(affinity_scope),
         )
         .await;
     };
@@ -2596,6 +2599,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         // Only `user` is taken; session_id/metadata are ignored by design.
         assert_eq!(client_id_from_event(&event).as_deref(), Some("u_abc"));
@@ -2614,6 +2618,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         assert_eq!(client_id_from_event(&event), None);
     }
@@ -2868,6 +2873,7 @@ mod tests {
             quote: None,
             action,
             outfit: None,
+            fkk: false,
         };
         let plan = |r: Option<ActionResponse>| ActionPlan {
             action_type: ActionType::ReplyText,
@@ -2937,6 +2943,7 @@ mod tests {
             quote: None,
             action: Some(a),
             outfit: None,
+            fkk: false,
         };
         let refused = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3002,6 +3009,7 @@ mod tests {
             quote: None,
             action: Some(a),
             outfit: None,
+            fkk: false,
         };
         let refused = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3053,6 +3061,7 @@ mod tests {
             quote: None,
             action: Some(UserAction::sex_together()),
             outfit: None,
+            fkk: false,
         };
         let refused = |refusal_free: bool| ActionPlan {
             action_type: ActionType::ReplyText,
@@ -3112,6 +3121,7 @@ mod tests {
             quote: None,
             action: Some(UserAction::Tip { amount_usd: 20.0 }),
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -4085,6 +4095,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
 
         // Mirrors what `pde::decide` would compute for a short user message
@@ -4253,6 +4264,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyImage,
@@ -4390,6 +4402,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyImage,
@@ -5065,6 +5078,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -5207,6 +5221,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         };
         let plan = ActionPlan {
             action_type: ActionType::ReplyText,
@@ -5740,6 +5755,7 @@ mod tests {
             quote: Default::default(),
             action: None,
             outfit: None,
+            fkk: false,
         }
     }
 
@@ -6589,7 +6605,11 @@ mod tests {
         let label = crate::prompt::current_state(
             None,
             None,
-            Some((eros_engine_core::events::EventKind::HikingTogether, None)),
+            Some((
+                eros_engine_core::events::EventKind::HikingTogether,
+                None,
+                None,
+            )),
         )
         .expect("a label for the hike");
         let mock = wiremock::MockServer::start().await;

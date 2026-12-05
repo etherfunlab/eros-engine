@@ -1333,6 +1333,8 @@ Dress the character in what they are wearing right now unless the partner's late
 \n\
 CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used. Describe the face, hair, body and build from the appearance section, and state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\
 \n\
+When [此刻穿着] or [亲密] says a garment is still worn but loosened and half hanging (还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着), keep that garment on and write the concrete state it is in for that kind of garment — a strap slipped off the shoulder, buttons undone with the front hanging open, a waistband pushed low. Never write only \"half undressed\", and never draw the garment fully on or fully off.\n\
+\n\
 When the bodily state section is not （无）, let it show in the character's expression, complexion and posture.\n\
 \n\
 When a [此刻状态] section is present, the picture must show what it says: the character's activity, posture and surroundings follow it. Where it disagrees with what the character is wearing right now, the state wins, and the character is dressed as that state has them.\n\
@@ -4025,6 +4027,16 @@ mod tests {
         assert!(DEFAULT_COMPOSE_PROMPT.contains(
             "When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\n"
         ));
+    }
+
+    /// The built-in composer prompt turns the half-undressed line the engine
+    /// writes into `[此刻穿着]` and `[亲密]` into a concrete garment state.
+    #[test]
+    fn the_built_in_composer_turns_the_half_undressed_line_into_a_state() {
+        assert!(
+            DEFAULT_COMPOSE_PROMPT.contains("还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着")
+        );
+        assert!(DEFAULT_COMPOSE_PROMPT.contains("Never write only \"half undressed\""));
     }
 
     use super::*;

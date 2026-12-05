@@ -28,7 +28,7 @@ use eros_engine_store::session_archive::lock_live_session;
 
 use super::dreaming::parse::LLM_KINDS;
 use crate::error::{AppError, StreamPreError};
-use crate::prompt::{action_from_metadata, action_subject, user_text_with_action};
+use crate::prompt::{action_from_metadata, action_subject, stored_user_text};
 use crate::routes::dto::ActivityView;
 use crate::state::AppState;
 
@@ -530,7 +530,7 @@ async fn current_affinity(
 
 /// The invitation as her action line states it, and her answer: the
 /// assistant rows replying to it, in order, one per line. Both are empty once
-/// the invitation row is gone.
+/// the invitation row is gone. A date takes no `fkk`, so it reads plain.
 async fn invitation_and_reply(
     state: &AppState,
     activity: &ActivityRecord,
@@ -543,7 +543,7 @@ async fn invitation_and_reply(
         .message_by_id_in_session(activity.session_id, id)
         .await?
         .and_then(|m| action_from_metadata(m.metadata.as_ref()))
-        .map(|a| action_subject(&a))
+        .map(|a| action_subject(&a, None))
         .unwrap_or_default();
     let reply = chat
         .replay_chain(id)
@@ -558,17 +558,19 @@ async fn invitation_and_reply(
 
 /// The date's rows as the judge reads them, one line each in the per-turn
 /// evaluator's style: 「对方：」 with any action marker for the user, her name
-/// for her. A row with nothing to read is left out.
+/// for her. A row with nothing to read is left out. A stored `fkk` is worded
+/// for the default scope: settlement runs on the date's clock, with no
+/// request scope in hand.
 fn render_transcript(rows: &[chat::ChatMessage], persona_name: &str) -> String {
+    let compatible = eros_engine_core::scope::romance_compatible(
+        eros_engine_core::scope::AffinityScope::default(),
+    );
     rows.iter()
         .filter_map(|m| {
             let (speaker, text) = match m.role.as_str() {
                 "user" => (
                     "对方",
-                    user_text_with_action(
-                        action_from_metadata(m.metadata.as_ref()).as_ref(),
-                        &m.content,
-                    ),
+                    stored_user_text(m.metadata.as_ref(), &m.content, compatible),
                 ),
                 "assistant" => (persona_name, m.content.clone()),
                 _ => return None,

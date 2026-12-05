@@ -16,7 +16,9 @@ use crate::prompt::{
 ///
 /// A user row that carries an action reads as the chat prompt shows it (marker
 /// before the text) and, once the action has a decided response, closes with
-/// the outcome sentence. Voice assistant rows lose their TTS audio tags.
+/// the outcome sentence. The action is the plain one: memory keeps the
+/// activity, not the `fkk` undress (spec 2026-12-05-fkk-and-thrill-moves-
+/// design.md §6). Voice assistant rows lose their TTS audio tags.
 pub(crate) fn render_transcript(rows: &[ScanRow], tz: Tz) -> Vec<String> {
     rows.iter()
         .enumerate()
@@ -42,9 +44,9 @@ fn user_text(row: &ScanRow) -> String {
     let Some(action) = action_from_metadata(meta) else {
         return row.content.clone();
     };
-    let text = user_text_with_action(Some(&action), &row.content);
+    let text = user_text_with_action(Some(&action), None, &row.content);
     match action_response_from_metadata(meta) {
-        Some(response) => format!("{text} {}", action_outcome(&action, response)),
+        Some(response) => format!("{text} {}", action_outcome(&action, None, response)),
         None => text,
     }
 }
@@ -120,5 +122,35 @@ mod tests {
                 "[#3 2026-10-01 10:02] 用户：（想抱你） 对方想抱你，你接受了。",
             ]
         );
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: a stored `fkk` is
+    /// not read into the scan: memory keeps the activity, not the undress.
+    #[test]
+    fn transcript_keeps_the_activity_of_an_fkk_action_not_the_undress() {
+        use crate::prompt::{FKK_HALF, FKK_NAKED};
+        let mut walk = row("user", "", None, "2026-10-01T10:00:00Z");
+        walk.metadata = serde_json::json!({"action": {
+            "type": "walk_together", "fkk": true, "response": "accept"
+        }});
+        let mut jog = row("user", "走", None, "2026-10-01T10:01:00Z");
+        jog.metadata = serde_json::json!({"action": {
+            "type": "jog_together", "fkk": true, "response": "accept"
+        }});
+
+        let lines = render_transcript(&[walk, jog], chrono_tz::UTC);
+        assert_eq!(
+            lines,
+            vec![
+                "[#1 2026-10-01 10:00] 用户：（想和你一起散步） 对方想和你一起散步，你接受了。",
+                "[#2 2026-10-01 10:01] 用户：（想和你一起慢跑）走 对方想和你一起慢跑，你接受了。",
+            ]
+        );
+        for line in &lines {
+            assert!(
+                !line.contains(FKK_NAKED) && !line.contains(FKK_HALF),
+                "{line}"
+            );
+        }
     }
 }

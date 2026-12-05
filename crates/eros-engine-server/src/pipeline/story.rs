@@ -655,6 +655,7 @@ mod tests {
                 ends_at,
                 message_id: None,
                 text: None,
+                fkk: false,
             },
             told: told.map(str::to_string),
         }
