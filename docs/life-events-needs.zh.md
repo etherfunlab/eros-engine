@@ -865,7 +865,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 ### 请她自己脱
 
 `ask_strip` 是 `strip` 动作的被动态：用户请她脱衣服，她自己动手。它的规则全部照 `strip`：性向不相容的一对在判官之前就被拒
-（这一行以 `，这次你不会答应` 结尾），其余由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
+（这一行以 `，这次你不会答应` 结尾；[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)），其余由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
 被接受且有合成器时回她的图。它不写事件，也不是 `erotic` 语气的固定时刻。
 
 被接受时脱到哪一步由这一对的 chemistry 档位决定，写成她这一轮的穿着，进回复也进图，盖过判官的 `clothing` 和指定的 `outfit`：
@@ -880,11 +880,11 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 判官读得到对这一对来说答应意味着什么：档 2 时它的那一行是
 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）`。决定脱到哪一步的只有档位：不读 `is_virgin`、
-bond 线和她的需求。下一轮她照计划里的穿着。
+bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了门槛，脱到第 3 档那一步（见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。下一轮她照计划里的穿着。
 
 ### 请她换衣服
 
-`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是二十九种固定款式之一，
+`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是三十种固定款式之一，
 或 `custom` 加一个用户自己说的 `name`（1 到 32 个字符）；不带款式时，换什么由她挑。它不写事件，也没有哪个款式会因她的世界、
 种族或性别被排除。
 
@@ -919,6 +919,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | `gentleman` | 绅士服 | 一般组 |
 | `jk_uniform` | 日式校服（JK 制服） | 一般组 |
 | `jersey` | 球衣 | 一般组 |
+| `yukata` | 日式浴衣 | 一般组 |
 | `custom` | 「{name}」 | 一般组 |
 
 不带款式的 `ask_wear` 属于一般组。这里的分组就是一起做的动作的那套分组（见[一起做的动作的分组](#一起做的动作的分组)），
@@ -929,7 +930,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 | 一般组 | 由判官决定 |
 | 天然组 | 没有性向门槛；判官之前 [`naturism` 键](#她爱什么不爱什么)会掷一次；语气开启时她的回复用 `emotional`，接受、拒绝都一样 |
 | 刺激组 | 判官之前 `risky` 键会掷一次 |
-| 激情组 | 性向不相容的一对和 `strip` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官；没有任何办法越过这道门槛（`ignore_orientation` 只属于 `sex_together`）；语气开启时她的回复用 `emotional` |
+| 激情组 | 性向不相容的一对和 `strip` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官（[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)）；此外没有任何办法越过这道门槛（`ignore_orientation` 只属于 `sex_together`）；语气开启时她的回复用 `emotional` |
 
 被拒时（包括门槛上的拒绝）降一条线的一档：`topless` 降 bond，和被拒的刺激组动作一样；其余款式降 chemistry，和被拒的
 `ask_dancing` 一样。`topless` 没有性向门槛，也不用 `emotional` 语气。被接受的 `ask_wear`（包括 `lingerie` 和 `sexy_pajamas`）不是 `erotic` 语气的固定时刻，
@@ -956,7 +957,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 |---|---|---|
 | `swimsuit` | 按她的 `gender`、这一对、她是否处女和 chemistry 档位取[泳装阶梯](#她在水里穿什么)上的那一件，但没有 什么都没穿 那一级：chemistry 到 0.95 起仍是第 5 档的泳装。不问服装管家 | 相同 |
 | `swimsuit`，角色的 `gender` 既不是 `female` 也不是 `male` | 服装管家的答案 | 泳衣 |
-| `towel` | 桑拿那条浴巾：性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾。不问服装管家 | 相同 |
+| `towel` | 性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾。不问服装管家 | 相同 |
 | `topless` | 服装管家的答案；它从 `[上次穿着]` 读她原来穿的 | 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}；上一张图本身就是 `topless` 时，照用那张图的那一句；没有上一张图，或那张图穿着一格为空时，上身什么都没穿 |
 | `favorite`，或不带款式 | 服装管家的答案 | 判官的 `clothing`，没有就是 `（无）` |
 | 其余款式 | 服装管家的答案 | 款式的措辞；自定义的名字带引号，「{name}」 |
@@ -969,11 +970,19 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 右边写 `（无）` 的就没有这一行。开启服装管家时，不问服装管家的那几行用左边那一栏，其余几行用右边那一栏，只是 `favorite`
 和不带款式时没有这一行：不使用判官的 `clothing`，服装管家的答案只进图。
 
+**松开半挂。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成松开半挂的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
+它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless`，这个键被忽略，请求照不带它的来。
+请求的措辞带上 fkk 动作的那个后缀，判官的那一行、她回复里的动作语境、合成器的用户行和历史行都一样：
+`想让你换上女仆装（天体，衣服还穿着，只是松开、半挂在身上）`。被接受时，图里她的 `[此刻穿着]` 和她回复的穿着一行读作
+`{那一身}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`，那一身照上面两张表来，表里没有时读 衣服。
+它只管这一轮：这张图存下的穿着、它的 `inputs.clothing`，以及之后读她穿着的每一处，记的都只是那一身本身。
+款式的分组、门槛和掷骰、被拒的代价、语气，都照不带它的请求。
+
 **之后。** 这张图把她换上的那一身连同款式存为她的穿着，它的审计行也记下款式（`inputs.wear`，见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
 这张图之后的 45 分钟里，在更新的图存下另一身之前，这一回合自己没有穿着的回复把它当作穿着一行带上，开不开服装管家都一样
 （见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。开启服装管家时，下一张图的服装管家在 `[上次穿着]` 里读到它，
 由它判断她还穿不穿着。请求让穿着那一格空着的图（`favorite` 或不带款式，又没有别的来源给她定穿着）什么都不带，并且结束它之前的穿着。
-由 engine 给她定穿着的事件的图（游泳、洗澡、性）不结束它。泳衣、浴巾和浴袍还会带进水里（见[她先换了衣服](#她先换了衣服)）。
+由 engine 给她定穿着的事件的图（游泳、洗澡、性）不结束它。泳衣、浴巾、浴袍和日式浴衣还会带进水里（见[她先换了衣服](#她先换了衣服)）。
 
 ### 脱给你看
 
@@ -989,7 +998,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 （见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有三十八种一起做的动作，请她和用户一起做别的事（见下表）；除了字段全部可选的 `sex_together`（见[激情组](#激情组)），都不带字段。
 `custom_together` 请她做用户用话说出来的事（见[用用户自己的话一起做](#用用户自己的话一起做)）。每个一起做的动作都属于一个组，engine 怎么处理它，由它所在的组和它是不是在水里做来决定（见[一起做的动作的分组](#一起做的动作的分组)）。
 和任何动作一样，由判官决定。在判官之前，
-性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`：不管判官怎么答，也不管有没有 LLM 判官，她都拒绝。
+性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`，或这一对的 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)：不管判官怎么答，也不管有没有 LLM 判官，她都拒绝。
 机器角色（见[角色设置](#角色设置)）收到的 `toilet_together` 同样如此，
 写入的事件不属于她那个世界（见[她的世界](#她的世界)）的动作也一样：不是 `fantasy` 的角色收到的 `fight_together`，`fantasy` 的角色收到的 `cycle_together`。
 其余一起做的动作都不因这一对的 scope 被判掉，天然组的也一样：天然组不是浪漫行为。没有 LLM 判官、或判官调用失败时，规则引擎接受这样的动作，性向不相容的一对发来的天然组动作也接受。
@@ -1126,7 +1135,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 
 | | 一般组 | 天然组 | 刺激组 | 激情组 |
 |---|---|---|---|---|
-| 性向不相容的一对在判官之前被拒 | 否 | 否 | 否 | 是，除非带 `ignore_orientation` |
+| 性向不相容的一对在判官之前被拒 | 否 | 否 | 否 | 是，除非带 `ignore_orientation` 或 [chemistry 到第 5 档](#chemistry-到第-5-档的一对) |
 | 她的回复用 `emotional` 语气（语气开启时） | 否 | 是 | 否 | 是 |
 | chemistry 下降时结束（[见下](#亲密事件提前结束)） | 否 | 是 | 否 | 是 |
 | 进故事导演读的事件 | 是，`asleep_together` 和 `custom_together` 除外 | 否 | 是，`using_toilet_together` 除外 | 否 |
@@ -1169,7 +1178,7 @@ bond 线和她的需求。下一轮她照计划里的穿着。
 engine 不自带任何名称：客户端每次请求时传它想要的那个，engine 只把它带进提示词和图里，别处不用。像
 `{"type": "sex_together", "name": "姿势甲", "active": "persona"}` 这样的例子里，`"姿势甲"` 只是占位。
 
-- **门槛。** 性向不相容的一对发来的 `sex_together` 和 `strip` 一样在判官之前被拒，除非 `ignore_orientation` 为 `true`；这时判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。
+- **门槛。** 性向不相容的一对发来的 `sex_together` 和 `strip` 一样在判官之前被拒，除非 `ignore_orientation` 为 `true`；这时判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)。
 - **被拒时**（包括门槛上的拒绝），带了名称的降 bond 和 chemistry，没带的降 chemistry（见[被拒的代价](#被拒的代价)）。`ignore_orientation` 不改变这一点。
 - **谁主动。** 给了 `active` 就按它。否则看这一回合的 `user_gender` 和角色的 `art_metadata.gender`：男性用户、女性角色，用户主动；女性用户、男性角色，角色主动；其余情形用户主动。用到时才推算，从不存下。
 - **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
@@ -1202,7 +1211,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 `strip`、`kiss` 和 `hug_from_behind` 不带这个属性；`strip` 有自己的门槛，规则相同，[`ask_strip`](#请她自己脱) 用的是同一道门槛。
 
 - **门槛。** 性向不相容的一对发来的这类动作，和 `sex_together` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官；
-  判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。没有任何办法越过这道门槛：`ignore_orientation` 只属于 `sex_together`。被拒时降 chemistry，和被判官拒绝一样。
+  判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)；此外没有任何办法越过这道门槛：`ignore_orientation` 只属于 `sex_together`。被拒时降 chemistry，和被判官拒绝一样。
 - **她的回复。** 被接受时，她的回复是 `erotic` 语气的一个固定时刻（见[她想要你的时候](#她想要你的时候)）。被拒，或没掷中、某个条件不满足时，
   回复和没有 `tones.erotic` 时一样：部署的 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，`french_kiss`、`tease` 和 `touch` 用 `emotional`，接受、拒绝都一样；
   `lick` 和 `ask_massage` 没有自己的语气。
@@ -1221,6 +1230,26 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 被接受的这一回合（约会里也一样）里，这段话取自手头的这个动作。事件视图以 `text` 带出它。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。
 这个种类不进故事导演读的事件：它装的是什么不得而知，它的 `message_id` 也不是她的讲述。它既不是 chemistry 下降会结束的种类，也不让她压住自己的请求。
 
+### chemistry 到第 5 档的一对
+
+chemistry 对每一对都计分，不看 scope，所以性向不相容的一对也能到第 5 档（0.90 及以上）。到了这一档，凡是用户发起的事，都把这一对当作
+chemistry 第 3 档的性向相容的一对来读：
+
+| 规则 | 对这一对 |
+|---|---|
+| `sex_together`、`strip`、`ask_strip`、激情属性的动作、`lingerie` 或 `sexy_pajamas` 的 `ask_wear` 在判官之前的门槛 | 不拒：由判官按这一对自己的 affinity 决定 |
+| 被接受的 `ask_strip` 脱到哪一步 | 第 3 档那一步 |
+| 她的泳装（[见下](#她在水里穿什么)），`swimsuit` 的 `ask_wear` 也算 | 性向相容的第 3 档那一行，处女那一栏照用 |
+| 桑拿的阶梯 | 第 3 档那一句，身上只松松地裹着一条浴巾 |
+| 浴巾：`towel` 的 `ask_wear`、泡温泉时的退路 | 身上只松松地裹着一条浴巾 |
+| 有天然组对应动作的种类上的 `fkk`，和 `ask_wear` 上的 `fkk` | 松开半挂 |
+
+不到第 5 档，这一对照原样读。分数取这一回合或这张图手上的那个（衰减之后、本轮 delta 之前），每次都重新读：进行中的事件每一轮按当时读到的这一对来措辞和穿着，
+历史行按读它的那一回合来措辞。
+
+她自己发起的事只读 scope，不看 chemistry：她的 `strip` 和 `streaking` 事件（见[门槛](#门槛)）、她的浪漫选择、她约上床和约洗澡的请求、`erotic` 语气，
+还有提示词里这段关系的称呼。所以在第 5 档过了门槛的动作，被她接受时不是 `erotic` 语气的固定时刻。
+
 ### 她在水里穿什么
 
 图的前景是下面这些种类时，engine 自己写合成器的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：
@@ -1230,9 +1259,8 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 | 天然组的种类 | 什么都没穿 |
 | `having_sex_together` | 什么都没穿；1:1 聊天的图写她那一方的穿着（见[激情组](#激情组)） |
 | `swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` | 她的泳装（见下） |
-| `hot_spring_together`，角色的 `gender` 既不是 `female` 也不是 `male` | 桑拿那条浴巾 |
-| `sauna_together`，性向相容 | 身上只松松地裹着一条浴巾 |
-| `sauna_together`，性向不相容 | 身上只裹着一条浴巾 |
+| `hot_spring_together`，角色的 `gender` 既不是 `female` 也不是 `male` | 一条浴巾：性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾 |
+| `sauna_together` | 桑拿的阶梯（见下） |
 | 被用户的 `fkk` 脱到两人都不穿的种类（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 什么都没穿，盖过上面每一行 |
 | 有天然组对应动作、被用户的 `fkk` 松开半挂的种类 | 不带 `fkk` 时它读的那一行，没有时读 衣服，后面接 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着；已经是 什么都没穿 的那一行保持原样 |
 
@@ -1258,8 +1286,17 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 | 第 5 档，0.95 以下 | `swim briefs` |
 | 0.95 及以上 | 什么都没穿 |
 
-性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，不看 chemistry。其他 `gender` 或没写：游泳时什么都不写，合成器读判官的穿着，开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时读服装管家的；
-泡温泉时裹桑拿那条浴巾，性向相容的一对裹得松松的。
+性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，第 5 档以下不看 chemistry；到第 5 档，穿性向相容的第 3 档那一行（见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。其他 `gender` 或没写：游泳时什么都不写，合成器读判官的穿着，开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时读服装管家的；
+泡温泉时裹一条浴巾，性向相容的一对裹得松松的。
+
+**桑拿的阶梯**看这一对是否性向相容和 chemistry 档位，不分 `gender`：
+
+| chemistry | 性向相容 | 性向不相容 |
+|---|---|---|
+| 第 1 档 | 身上只穿着一件浴袍 | 身上只穿着一件浴袍 |
+| 第 2 档 | 身上只裹着一条浴巾 | 身上只穿着一件浴袍 |
+| 第 3、4 档 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+| 第 5 档 | 什么都没穿 | 身上只松松地裹着一条浴巾 |
 
 - **第 1 档挑哪一件**按事件定：从写入这个事件的那条用户消息取，所以她的回复和这个事件的每张图（群聊的图也算）写的是同一件。
   没有用户消息写入的事件每张图各挑一次，被接受的 `swimsuit` 的 `ask_wear` 在它自己那一轮挑一次。
@@ -1269,7 +1306,8 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   只在答案能改变这一行时才去读（女性角色、性向相容、写了 `is_virgin`、第 3 档及以下）；读失败时记一条日志，按卡上的值。
 - **衣物名称**照上表的英文原样写进这一格。
 - **性向相容**的判法和 `strip` 一样：scope 里有暧昧感轴。图读它自己请求的 scope：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、
-  事件请求的 `affinity_scope`。请求没带 scope 时按不相容读。
+  事件请求的 `affinity_scope`。请求没带 scope 时按不相容读。不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿
+  （见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。
 - **哪些图。** 聊天流水线在这些事件进行期间画的每一张图：被接受这一轮自己的图（正在写入的种类算进行中），事件持续期间之后的每张图，
   以及约会里被接受这一轮的图（那里这个种类只是这一回合她的状态）。
 - **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，事件的每一轮都是，不论画不画图；群聊发言人的回复和事件消息的文字仍用它们自己的。判官的 `clothing` 和她的衣柜都不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这一行不存为她的穿着：45 分钟内，之后的回复带的是事件之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），服装管家的 `[上次穿着]` 也读它，除非有一张图留着的是她换上的那一身（见下），那一身会存下。
@@ -1283,7 +1321,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 |---|---|---|
 | `swimsuit` | 留着 | 留着 |
 | `towel` | 留着 | 留着 |
-| `bathrobe` | 照上面那一句 | 留着 |
+| `bathrobe`、`yukata` | 照上面那一句 | 留着 |
 | 其余款式，包括 `topless` | 照上面那一句 | 照上面那一句 |
 
 - **读取。** 事件的每张图都读写入这个事件的那条用户消息之前 45 分钟内她最新的那张图：写入事件的那一回合读这一回合自己的消息，
@@ -1857,7 +1895,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - `crates/eros-engine-server/src/pipeline/proactive.rs`：事件消息和选择相关的消息、它们的舞台提示和写入（`kind_cue`、`find_cue`）。
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`：冷战、各种触发与她的请求、不理会的转换、冷战的增长缩放。
 - `crates/eros-engine-core/src/relationship.rs`：关系状态、`settle`、`leading_line`、冷战的连续规则与 `sleep_ask_is_sex`。
-- `crates/eros-engine-core/src/scope.rs`：`romance_compatible`，浪漫选择读的那条判据。
+- `crates/eros-engine-core/src/scope.rs`：`romance_compatible`，浪漫选择读的那条判据；`pair_read`，用户发起的事读到的这一对（不相容的一对到 chemistry 第 5 档，读作第 3 档的相容一对）。
 - `crates/eros-engine-core/src/pde.rs::taste_roll`：`dance`、`naturism`、`risky` 三个键在判官之前的那一掷，以及哪个动作归哪个键管。
 - `crates/eros-engine-core/src/types.rs`：`DanceStyle` 与 `dance_words`，各舞风和它们的措辞。
 - `crates/eros-engine-server/src/prompt.rs`：`strip_rung` 与 `self_stripped_clothing`，被接受的 `ask_strip` 脱到哪一步。

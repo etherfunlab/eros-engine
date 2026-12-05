@@ -430,23 +430,30 @@ model_name_display_override = true
 # yoga, hike, hot spring, dance or massage), 什么都没穿; a swim or a hot
 # spring, a swimsuit from a fixed ladder by the persona's gender, romance
 # compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
-# a hot spring for a persona whose gender is neither female nor male, and a
-# sauna, a towel (身上只松松地裹着一条浴巾 for a romance-compatible pair,
-# 身上只裹着一条浴巾 otherwise); sex, 什么都没穿 unless a 1:1 picture's act
-# says otherwise (below). A swimsuit, a towel or (in a hot spring or a sauna)
-# a bathrobe she changed into for an accepted ask_wear before the user placed
+# a hot spring for a persona whose gender is neither female nor male, a
+# towel (身上只松松地裹着一条浴巾 for a romance-compatible pair,
+# 身上只裹着一条浴巾 otherwise); a sauna, a ladder by romance compatibility
+# and chemistry tier (身上只穿着一件浴袍, then the towel, the loose towel, and
+# 什么都没穿 for a compatible pair at tier 5); sex, 什么都没穿 unless a 1:1
+# picture's act says otherwise (below). A pair that is not romance-compatible,
+# at chemistry tier 5, is dressed as a compatible pair at tier 3. A swimsuit,
+# a towel or (in a hot spring or a sauna) a bathrobe or a yukata she changed
+# into for an accepted ask_wear before the user placed
 # a swim, scuba dive, surf, hot spring or sauna together is kept instead. The
 # picture of an accepted ask_wear is itself dressed for the ask, over any event
 # under way (see docs/model-config.md, "the wardrobe steward").
 # An fkk event (the fkk flag on a together action) is likewise written into
 # [此刻穿着]: a kind with no naturism counterpart, 什么都没穿, for any pair; a
 # kind with one (jog, hike, ski, swim, scuba dive, surf, hot spring, yoga,
-# horse riding, dance, massage), for a romance-compatible pair, what she wears
+# horse riding, dance, massage), for a romance-compatible pair or one at
+# chemistry tier 5, what she wears
 # followed by 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着 (衣服 when
 # nothing else says what she wears; a base that is already 什么都没穿, the swim
-# ladder's top step, stays so). For a pair that is not romance-compatible, fkk
+# ladder's top step, stays so). For any other pair, fkk
 # on such a kind is ignored. An accepted ask_wear turn of an fkk event is
-# dressed as asked: neither 什么都没穿 nor that line applies. A sex together
+# dressed as asked: neither 什么都没穿 nor that line applies; an ask_wear that
+# carries fkk itself writes that line over the outfit it asks for, on its own
+# picture. A sex together
 # with fkk and remain_clothing: true writes that line, with 衣服, for her
 # [此刻穿着] and for the partner in [亲密], for any pair. A custom prompt
 # should turn that line into a concrete state of the garment, as the built-in

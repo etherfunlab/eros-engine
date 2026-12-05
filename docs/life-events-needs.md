@@ -1142,7 +1142,7 @@ her talk says so in her persona text.
 
 `ask_strip` is the passive form of the `strip` action: the user asks her to undress, and she does
 it herself. It has every rule of `strip`: a pair that is not romance-compatible is refused before
-the judge (the line ends `，这次你不会答应`), the judge decides otherwise, a refusal drops chemistry,
+the judge (the line ends `，这次你不会答应`; [at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)), the judge decides otherwise, a refusal drops chemistry,
 her reply is `emotional` while that tone is on, and an accept with the composer shows her picture.
 It places no event and is no fixed moment of the `erotic` tone.
 
@@ -1159,13 +1159,15 @@ in her reply and in the picture, over the judge's `clothing` and a named `outfit
 
 The judge reads what a yes means for this pair: its line is
 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）` at tier 2. Nothing but the
-tier sets the rung: `is_virgin`, the bond line and her needs are not read. The next turn she is
+tier sets the rung: `is_virgin`, the bond line and her needs are not read. A pair that is not
+romance-compatible gets past the gate only at tier 5, and goes as far as tier 3's rung
+([a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5)). The next turn she is
 dressed as the plan says.
 
 ### Asking her to change
 
 `ask_wear` asks her to change clothes ([the send route](api-reference.md#post-compchatsession_idmessagestream)).
-Its optional `style` is one of twenty-nine fixed styles, or `custom` with a `name` in the user's own
+Its optional `style` is one of thirty fixed styles, or `custom` with a `name` in the user's own
 words (1 to 32 characters); without a style she changes into whatever she likes. It places no
 event, and no style is ruled out by her world, her species or her gender.
 
@@ -1200,6 +1202,7 @@ event, and no style is ruled out by her world, her species or her gender.
 | `gentleman` | 绅士服 | general |
 | `jk_uniform` | 日式校服（JK 制服） | general |
 | `jersey` | 球衣 | general |
+| `yukata` | 日式浴衣 | general |
 | `custom` | 「{name}」 | general |
 
 An `ask_wear` without a style is general. The group is the one the together actions have
@@ -1211,7 +1214,7 @@ read it for `ask_wear` as for a together action:
 | general | the judge decides |
 | naturism | no romance gate; the [`naturism` key](#what-she-loves-and-dislikes) rolls before the judge; her reply is `emotional` while that tone is on, accepted or refused |
 | thrill | the `risky` key rolls before the judge |
-| passion | refused before the judge for a pair that is not romance-compatible, as `strip` is, whatever the judge answers and with or without the LLM judge; nothing takes it past the gate (`ignore_orientation` is `sex_together`'s alone); her reply is `emotional` while that tone is on |
+| passion | refused before the judge for a pair that is not romance-compatible, as `strip` is, whatever the judge answers and with or without the LLM judge ([at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)); nothing else takes it past the gate (`ignore_orientation` is `sex_together`'s alone); her reply is `emotional` while that tone is on |
 
 A refusal, the gate's included, drops one tier of one line: bond for `topless`, as a refused
 thrill action does, and chemistry for every other style, as a refused `ask_dancing` does.
@@ -1246,7 +1249,7 @@ ladder in a swim, her side of sex), for that one picture:
 |---|---|---|
 | `swimsuit` | the [swim ladder's](#what-she-wears-in-the-water) line for her `gender`, the pair, her virginity and the chemistry tier, without its 什么都没穿: from chemistry 0.95 it stays on tier 5's suit. The steward is not asked | the same |
 | `swimsuit`, a persona whose `gender` is neither `female` nor `male` | the steward's answer | 泳衣 |
-| `towel` | the sauna's towel: 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
+| `towel` | 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
 | `topless` | the steward's answer; it reads what she had on in `[上次穿着]` | 上身什么都没穿，下半身还是原来的：{her last picture's clothing}; over a last picture that was itself `topless`, that picture's line; with no last picture, or one whose slot was empty, 上身什么都没穿 |
 | `favorite`, or no style | the steward's answer | the judge's `clothing`, else `（无）` |
 | any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
@@ -1265,6 +1268,20 @@ column on the rows where the steward is not asked and the right-hand column on t
 that `favorite` and no style have no line: the judge's `clothing` is not used, and the steward's
 answer reaches only the picture.
 
+**Half undressed.** `fkk: true` on an `ask_wear` asks for the outfit half undressed
+([the send route](api-reference.md#post-compchatsession_idmessagestream)). It takes a
+romance-compatible pair, or [a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5); for any
+other pair, and on `topless`, the key is ignored and the ask is the plain one. The ask's words
+take the suffix an fkk action takes, in the judge's line, her reply's action context, the
+composer's user line and the history rows:
+`想让你换上女仆装（天体，衣服还穿着，只是松开、半挂在身上）`. Accepted, her `[此刻穿着]` in the
+picture and her reply's outfit line read
+`{the outfit}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`, the outfit being the one the
+tables above give, and 衣服 where they give none. It lasts that turn: what the picture stores as
+her outfit, its `inputs.clothing` and everything that reads her outfit afterwards hold the
+outfit alone. The style's group, its gate and rolls, what a refusal costs and the tones are those
+of the ask without it.
+
 **Afterwards.** The picture stores what she changed into as her outfit, with the style, and its
 audit row names the style too (`inputs.wear`,
 [LLM audit](llm-audit.md#enginechat_images_events)). For the
@@ -1274,8 +1291,8 @@ own this turn carries it as her outfit line, with the wardrobe steward on or off
 steward on, the next picture's steward reads it in `[上次穿着]` and decides whether she still has
 it on. A picture whose slot the ask left empty (`favorite` or no style, with nothing to dress
 her) carries nothing and ends the outfit before it. A picture of an event she is dressed for by
-the engine (a swim, a bath, sex) does not end it. A swimsuit, a towel or a bathrobe is also kept
-into the water ([when she changed first](#when-she-changed-first)).
+the engine (a swim, a bath, sex) does not end it. A swimsuit, a towel, a bathrobe or a yukata is
+also kept into the water ([when she changed first](#when-she-changed-first)).
 
 ### She undresses for you
 
@@ -1300,7 +1317,8 @@ field but `sex_together`, whose fields are optional ([the passion group](#the-pa
 the engine does with it follows from its group and from whether it happens in water
 ([together-action groups](#together-action-groups)). The
 judge decides, as for any action. Before it, a `sex_together` is ruled out for a pair whose
-`affinity_scope` is not romance-compatible, as `strip` is, unless it says `ignore_orientation`;
+`affinity_scope` is not romance-compatible, as `strip` is, unless it says `ignore_orientation`
+or the pair is [at chemistry tier 5](#a-pair-at-chemistry-tier-5);
 so is a `toilet_together` for a machine persona ([persona settings](#persona-settings)),
 and an action whose event does not fit her world ([her world](#her-world)): a `fight_together`
 for a persona that is not `fantasy`, a `cycle_together` for one that is. She refuses whatever
@@ -1482,7 +1500,7 @@ places is in its kind's group: the shower or bath of her `bathe_together` is nat
 
 | | general | naturism | thrill | passion |
 |---|---|---|---|---|
-| refused before the judge for an incompatible pair | no | no | no | yes, unless `ignore_orientation` |
+| refused before the judge for an incompatible pair | no | no | no | yes, unless `ignore_orientation` or [chemistry tier 5](#a-pair-at-chemistry-tier-5) |
 | her reply `emotional` (when the tone is on) | no | yes | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | no |
@@ -1535,7 +1553,8 @@ carries it into the prompts and the picture and nowhere else. In an example such
 
 - **The gate.** A `sex_together` from a pair that is not romance-compatible is refused before the
   judge, as `strip` is, unless `ignore_orientation` is `true`; the judge's `[用户动作]` line then
-  ends with `，这次你不会答应`.
+  ends with `，这次你不会答应`. [A pair at chemistry tier 5](#a-pair-at-chemistry-tier-5) is not
+  refused.
 - **A refusal**, the gate's included, drops bond and chemistry when the action names its act, and
   chemistry when it does not ([what a refusal costs](#what-a-refusal-costs)). `ignore_orientation`
   changes nothing here.
@@ -1590,8 +1609,8 @@ gate.
 
 - **The gate.** One from a pair that is not romance-compatible is refused before the judge, as a
   `sex_together` is, whatever the judge answers and with or without the LLM judge; the judge's
-  `[用户动作]` line then ends with `，这次你不会答应`. Nothing takes it past the gate:
-  `ignore_orientation` is `sex_together`'s alone. The refusal drops chemistry, as the judge's would.
+  `[用户动作]` line then ends with `，这次你不会答应`. [A pair at chemistry tier 5](#a-pair-at-chemistry-tier-5) is not
+  refused; nothing else takes it past the gate: `ignore_orientation` is `sex_together`'s alone. The refusal drops chemistry, as the judge's would.
 - **Her reply.** Accepted, her reply is a fixed moment of the `erotic` tone
   ([when she wants you](#when-she-wants-you)). Refused, or with the roll lost or a condition
   failing, it is what it is without `tones.erotic`: `emotional` for `french_kiss`, `tease` and `touch`
@@ -1619,6 +1638,30 @@ The event view carries it as `text`. Once the message is gone, `text` is `null` 
 and its `message_id` is not her telling. It is neither one of the kinds a chemistry drop ends nor
 one that holds her asks back.
 
+### A pair at chemistry tier 5
+
+Chemistry is scored for every pair, whatever its scopes, so a pair that is not romance-compatible
+can still reach tier 5 (0.90 and above). What the user starts then reads that pair as a
+romance-compatible pair at chemistry tier 3:
+
+| rule | for that pair |
+|---|---|
+| the gate before the judge on `sex_together`, `strip`, `ask_strip`, a passion gesture and an `ask_wear` of `lingerie` or `sexy_pajamas` | not refused: the judge decides, on the pair's own affinity |
+| how far an accepted `ask_strip` goes | tier 3's rung |
+| her swimsuit ([below](#what-she-wears-in-the-water)), an `ask_wear` of `swimsuit` included | the romance-compatible tier-3 row, its virgin column included |
+| the sauna's ladder | tier 3's line, 身上只松松地裹着一条浴巾 |
+| the towel: an `ask_wear` of `towel`, a hot spring's fallback | 身上只松松地裹着一条浴巾 |
+| `fkk` on a kind with a naturism counterpart, and on `ask_wear` | half undressed |
+
+Below tier 5 the pair is read as it is. The score is the one the turn or the picture holds
+(after decay, before the turn's own deltas), read each time: an event under way is worded and
+dressed by the pair as it reads on each turn, and a history row by the turn that reads it.
+
+What she starts herself reads the scopes alone, at any chemistry: her `strip` and `streaking`
+events ([gates](#gates)), her romantic choices, her asks to bed and to bathe, the `erotic` tone
+and the name her prompt gives the relationship. So an action the gate let through at tier 5 is
+no `erotic` moment when she accepts it.
+
 ### What she wears in the water
 
 While the foreground of a picture is one of these kinds, the engine writes the composer's
@@ -1629,9 +1672,8 @@ While the foreground of a picture is one of these kinds, the engine writes the c
 | a naturism kind | 什么都没穿 |
 | `having_sex_together` | 什么都没穿; on a 1:1 chat picture, her side of the act ([the passion group](#the-passion-group)) |
 | `swimming_together`, `scuba_diving_together`, `surfing_together`, `hot_spring_together` | her swimsuit (below) |
-| `hot_spring_together`, a persona whose `gender` is neither `female` nor `male` | the sauna's towel |
-| `sauna_together`, romance-compatible | 身上只松松地裹着一条浴巾 |
-| `sauna_together`, not romance-compatible | 身上只裹着一条浴巾 |
+| `hot_spring_together`, a persona whose `gender` is neither `female` nor `male` | a towel: 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise |
+| `sauna_together` | the sauna's ladder (below) |
 | a kind the user's `fkk` leaves both naked ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | 什么都没穿, over every row above |
 | a kind with a naturism counterpart that the user's `fkk` half undresses | the line it would read without `fkk`, or 衣服 when it reads none, followed by 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着; a line that is already 什么都没穿 stays |
 
@@ -1659,10 +1701,21 @@ A male persona of a romance-compatible pair:
 | 0.95 and above | 什么都没穿 |
 
 A pair that is not romance-compatible: `plain one-piece swimsuit` for a female persona and
-`board shorts` for a male one, at any chemistry. Any other `gender`, or none: a swim writes
-nothing and the composer reads the judge's clothing, or the
-[wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) when it is on; a hot spring wears the sauna's towel, loose
+`board shorts` for a male one, at any chemistry below tier 5; at tier 5, the romance-compatible
+tier-3 row ([a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5)). Any other `gender`, or
+none: a swim writes nothing and the composer reads the judge's clothing, or the
+[wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) when it is on; a hot spring wears a towel, loose
 for a compatible pair.
+
+**The sauna's ladder** follows the pair's romance compatibility and the chemistry tier, for any
+`gender`:
+
+| chemistry | romance-compatible | not romance-compatible |
+|---|---|---|
+| tier 1 | 身上只穿着一件浴袍 | 身上只穿着一件浴袍 |
+| tier 2 | 身上只裹着一条浴巾 | 身上只穿着一件浴袍 |
+| tiers 3 and 4 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
+| tier 5 | 什么都没穿 | 身上只松松地裹着一条浴巾 |
 
 - **The tier-1 pick** is the event's: it is taken from the user message that placed the event, so
   her reply and every picture of the event, a group picture included, name the same garment. An
@@ -1679,7 +1732,9 @@ for a compatible pair.
 - **Garment names** go into the slot in English, as written above.
 - **Romance-compatible** is the test `strip` uses: a chemistry axis in the scopes. A picture reads
   its request's own: the turn's `affinity_scope`, a group speaker's `member_scopes`, an event
-  request's `affinity_scope`. A request that names none reads as not compatible.
+  request's `affinity_scope`. A request that names none reads as not compatible. At chemistry
+  tier 5 a pair that is not is dressed as a compatible pair at tier 3
+  ([a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5)).
 - **Which pictures.** Every picture the chat pipeline draws while one of these kinds is under way:
   the accepted turn's own (the kind being placed counts as under way), any later picture while
   the event lasts, and the accepted turn's picture inside a date, where the kind is her state for
@@ -1704,7 +1759,7 @@ line above:
 |---|---|---|
 | `swimsuit` | kept | kept |
 | `towel` | kept | kept |
-| `bathrobe` | the line above | kept |
+| `bathrobe`, `yukata` | the line above | kept |
 | any other style, `topless` included | the line above | the line above |
 
 - **The read.** Each picture of the event reads her newest picture in the 45 minutes before the
@@ -2479,6 +2534,8 @@ choice's session with the two wordings in
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
   the passion gate and a machine's toilet; `romance_ruled_out`, the gate of `strip`, of the
   passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
+- `crates/eros-engine-core/src/scope.rs::pair_read`: the pair as what the user starts reads it,
+  an incompatible pair at chemistry tier 5 as a compatible one at tier 3.
 - `crates/eros-engine-core/src/events.rs`: categories and kinds, per-kind rules, gates, the
   needs and persona factors, `is_offline` and `is_told`, `slot`, `draw`, `lookback`; the
   together-action properties `together_group`, `is_wet`, `clothed_counterpart` and

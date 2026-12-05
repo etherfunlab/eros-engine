@@ -289,7 +289,9 @@ roll can refuse whatever the judge says
   ([the passion attribute](life-events-needs.md#the-passion-attribute)), an `ask_strip` from such a
   pair, and an `ask_wear` of `lingerie` or `sexy_pajamas` from such a pair
   ([asking her to change](life-events-needs.md#asking-her-to-change)), each dropping Chemistry; so is a
-  `toilet_together` to a machine persona. A
+  `toilet_together` to a machine persona. None of the refusals for the pair's scope is made when
+  its Chemistry is at tier 5
+  ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
   `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together` to one
   whose `setting` is, are refused the same way and drop no line. The other together actions,
   the naturism ones included, have no such rule. A `smoke_together` or
