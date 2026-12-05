@@ -7,7 +7,7 @@
 No migration, and nothing on the wire changes: no route, frame, field, action, card key or config key. On the turn where she accepts an `ask_wear`, the picture's two model calls no longer read the conversation from before the change, and the engine states what the picture is about. The picture then shows her in the outfit asked for; before, it sometimes showed the outfit from before, or the previous turn's action.
 **Design:** [`2026-12-05-ask-wear-turn-picture-inputs-design.md`](../superpowers/specs/2026-12-05-ask-wear-turn-picture-inputs-design.md)
 
-The other notes for this release are [`chat_reaction`](v2-10-1-chat-reaction.md) and [the video prompt composer](v2-10-1-video-prompt-compose.md).
+The other notes for this release are [`chat_reaction`](v2-10-1-chat-reaction.md), [the video prompt composer](v2-10-1-video-prompt-compose.md) and [the half undress of an fkk event](v2-10-1-fkk-half-undress.md).
 
 The rules are in:
 - [asking her to change](../life-events-needs.md#asking-her-to-change);

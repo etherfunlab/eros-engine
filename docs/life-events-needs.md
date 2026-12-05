@@ -1278,11 +1278,12 @@ answer reaches only the picture.
 ([the send route](api-reference.md#post-compchatsession_idmessagestream)). It takes a
 romance-compatible pair, or [a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5); for any
 other pair, and on `topless`, the key is ignored and the ask is the plain one. The ask's words
-take the suffix an fkk action takes, in the judge's line, her reply's action context, the
-composer's user line and the history rows:
-`想让你换上女仆装（天体，衣服还穿着，只是松开、半挂在身上）`. Accepted, her `[此刻穿着]` in the
+take the suffix an fkk action takes, by who reads it: the judge's line reads
+`想让你换上女仆装（天体，衣服还穿着，只解开一半）`, her reply's action context and its history
+rows read `想让你换上女仆装（天体）`, and the composer's user line and a transcript read the plain
+ask. Accepted, her `[此刻穿着]` in the
 picture and her reply's outfit line read
-`{the outfit}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`, the outfit being the one the
+`{the outfit}，解开了一半`, the outfit being the one the
 tables above give, and 衣服 where they give none. It lasts that turn: what the picture stores as
 her outfit, its `inputs.clothing` and everything that reads her outfit afterwards hold the
 outfit alone. The style's group, its gate and rolls, what a refusal costs and the tones are those
@@ -1681,7 +1682,7 @@ While the foreground of a picture is one of these kinds, the engine writes the c
 | `hot_spring_together`, a persona whose `gender` is neither `female` nor `male` | a towel: 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise |
 | `sauna_together` | the sauna's ladder (below) |
 | a kind the user's `fkk` leaves both naked ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | 什么都没穿, over every row above |
-| a kind with a naturism counterpart that the user's `fkk` half undresses | the line it would read without `fkk`, or 衣服 when it reads none, followed by 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着; a line that is already 什么都没穿 stays |
+| a kind with a naturism counterpart that the user's `fkk` half undresses | the line it would read without `fkk`, or 衣服 when it reads none, followed by ，解开了一半; a line that is already 什么都没穿 stays |
 
 **Her swimsuit** follows `art_metadata.gender`, the pair's romance compatibility, her virginity and
 the chemistry tier. A female persona of a romance-compatible pair:

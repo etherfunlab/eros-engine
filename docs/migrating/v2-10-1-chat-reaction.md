@@ -9,7 +9,7 @@
 Migration `0094` drops one check constraint of `engine.chat_messages`. No route, frame or request field is added. With `[tasks.chat_reaction]` configured, the history routes' `reaction` field, which a client already reads on her rows, also appears on a user row she reacted to. Until the task is configured nothing changes.
 **Design:** [`2026-12-05-chat-reaction-design.md`](../superpowers/specs/2026-12-05-chat-reaction-design.md)
 
-The other notes for this release are [the picture of an accepted `ask_wear`](v2-10-1-ask-wear-picture.md) and [the video prompt composer](v2-10-1-video-prompt-compose.md).
+The other notes for this release are [the picture of an accepted `ask_wear`](v2-10-1-ask-wear-picture.md), [the video prompt composer](v2-10-1-video-prompt-compose.md) and [the half undress of an fkk event](v2-10-1-fkk-half-undress.md).
 
 The rules are in:
 - [`[tasks.chat_reaction]`](../model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in);

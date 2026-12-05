@@ -9,7 +9,7 @@
 Migration `0095` creates `engine.chat_video_events`. Two routes are new: one starts a job that writes an image-to-video prompt for a picture she sent, the other reads the job. The engine draws no video, and a job writes no message and changes nothing about the session. Until `[tasks.chat_video_prompt_compose]` is configured both routes answer `501`; no existing route, frame or field changes. The erase response's `blanked` map gains one key, `chat_video_events`.
 **Design:** [`2026-12-05-video-prompt-compose-design.md`](../superpowers/specs/2026-12-05-video-prompt-compose-design.md)
 
-The other notes for this release are [the picture of an accepted `ask_wear`](v2-10-1-ask-wear-picture.md) and [`chat_reaction`](v2-10-1-chat-reaction.md).
+The other notes for this release are [the picture of an accepted `ask_wear`](v2-10-1-ask-wear-picture.md), [`chat_reaction`](v2-10-1-chat-reaction.md) and [the half undress of an fkk event](v2-10-1-fkk-half-undress.md).
 
 The rules are in:
 - [the two routes](../api-reference.md#post-v2compsessionsession_idmessagemessage_idvideocompose);

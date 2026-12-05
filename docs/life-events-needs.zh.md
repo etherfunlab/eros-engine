@@ -976,11 +976,11 @@ composer 自己定。她穿什么：
 右边写 `（无）` 的就没有这一行。开启服装管家时，不问服装管家的那几行用左边那一栏，其余几行用右边那一栏，只是 `favorite`
 和不带款式时没有这一行：不使用判官的 `clothing`，服装管家的答案只进图。
 
-**松开半挂。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成松开半挂的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
+**解开一半。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成解开一半的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
 它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless`，这个键被忽略，请求照不带它的来。
-请求的措辞带上 fkk 动作的那个后缀，判官的那一行、她回复里的动作语境、合成器的用户行和历史行都一样：
-`想让你换上女仆装（天体，衣服还穿着，只是松开、半挂在身上）`。被接受时，图里她的 `[此刻穿着]` 和她回复的穿着一行读作
-`{那一身}还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`，那一身照上面两张表来，表里没有时读 衣服。
+请求的措辞带上 fkk 动作的那个后缀，按谁来读而不同：判官的那一行读到
+`想让你换上女仆装（天体，衣服还穿着，只解开一半）`，她回复里的动作语境和它的历史行读到 `想让你换上女仆装（天体）`，合成器的用户行和对话记录读到不带后缀的请求。被接受时，图里她的 `[此刻穿着]` 和她回复的穿着一行读作
+`{那一身}，解开了一半`，那一身照上面两张表来，表里没有时读 衣服。
 它只管这一轮：这张图存下的穿着、它的 `inputs.clothing`，以及之后读她穿着的每一处，记的都只是那一身本身。
 款式的分组、门槛和掷骰、被拒的代价、语气，都照不带它的请求。
 
@@ -1146,7 +1146,7 @@ composer 自己定。她穿什么：
 | chemistry 下降时结束（[见下](#亲密事件提前结束)） | 否 | 是 | 否 | 是 |
 | 进故事导演读的事件 | 是，`asleep_together` 和 `custom_together` 除外 | 否 | 是，`using_toilet_together` 除外 | 否 |
 | 图里的 `[此刻穿着]`（[见下](#她在水里穿什么)） | 游泳、温泉、桑拿由 engine 写，或用她事先换上的那一身；其余用判官的，开启服装管家时用服装管家的 | 什么都没穿 | 水肺潜水、冲浪由 engine 写，或用她事先换上的那一身；其余用判官的，开启服装管家时用服装管家的 | 什么都没穿，或按动作写 |
-| 动作上的 `fkk: true`（[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 松开半挂或两人都不穿 | 忽略 | 松开半挂或两人都不穿 | 带 `remain_clothing: true` 的 `sex_together`：双方松开半挂 |
+| 动作上的 `fkk: true`（[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 解开一半或两人都不穿 | 忽略 | 解开一半或两人都不穿 | 带 `remain_clothing: true` 的 `sex_together`：双方解开一半 |
 
 前两行、三个喜好键和[被拒的代价](#被拒的代价)读的是动作的分组，所以对 `ask_wear` 同样成立，只是它的激情组门槛没有
 `ignore_orientation`。其余几行读的是事件的种类，而 `ask_wear` 不写任何种类。
@@ -1248,7 +1248,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | 她的泳装（[见下](#她在水里穿什么)），`swimsuit` 的 `ask_wear` 也算 | 性向相容的第 3 档那一行，处女那一栏照用 |
 | 桑拿的阶梯 | 第 3 档那一句，身上只松松地裹着一条浴巾 |
 | 浴巾：`towel` 的 `ask_wear`、泡温泉时的退路 | 身上只松松地裹着一条浴巾 |
-| 有天然组对应动作的种类上的 `fkk`，和 `ask_wear` 上的 `fkk` | 松开半挂 |
+| 有天然组对应动作的种类上的 `fkk`，和 `ask_wear` 上的 `fkk` | 解开一半 |
 
 不到第 5 档，这一对照原样读。分数取这一回合或这张图手上的那个（衰减之后、本轮 delta 之前），每次都重新读：进行中的事件每一轮按当时读到的这一对来措辞和穿着，
 历史行按读它的那一回合来措辞。
@@ -1268,7 +1268,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `hot_spring_together`，角色的 `gender` 既不是 `female` 也不是 `male` | 一条浴巾：性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾 |
 | `sauna_together` | 桑拿的阶梯（见下） |
 | 被用户的 `fkk` 脱到两人都不穿的种类（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 什么都没穿，盖过上面每一行 |
-| 有天然组对应动作、被用户的 `fkk` 松开半挂的种类 | 不带 `fkk` 时它读的那一行，没有时读 衣服，后面接 还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着；已经是 什么都没穿 的那一行保持原样 |
+| 有天然组对应动作、被用户的 `fkk` 解开一半的种类 | 不带 `fkk` 时它读的那一行，没有时读 衣服，后面接 ，解开了一半；已经是 什么都没穿 的那一行保持原样 |
 
 **她的泳装**看 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位。性向相容的一对里的女性角色：
 
@@ -1893,7 +1893,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`、`undressed_by_fkk`，以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP` 和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`stored_action`，用户行存下的带 `fkk` 的动作；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited` 与 `keeps_into_the_water`，她把什么穿进在水里的一起做的事件。
-- `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着；`shown_clothing`，天体事件加在它上面的松开半挂。
+- `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着；`shown_clothing`，天体事件加在它上面的解开一半。
 - `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start` 与各常量。
 - `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛。
 - `crates/eros-engine-server/src/routes/life_choices.rs`：结算端点。
