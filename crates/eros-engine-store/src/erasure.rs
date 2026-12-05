@@ -45,6 +45,12 @@ const BY_OWNER: &str = "owner_uid = $1";
 const BY_INSTANCE: &str = "instance_id IN (SELECT id FROM engine.persona_instances \
                            WHERE owner_uid = $1)";
 
+/// A video-prompt job hangs off the picture's message and carries no id of
+/// its own that leads to the user.
+const BY_MESSAGE: &str = "message_id IN (SELECT m.id FROM engine.chat_messages m \
+                          JOIN engine.chat_sessions s ON s.id = m.session_id \
+                          WHERE s.user_id = $1)";
+
 /// Derived rows: conversation-derived content that has no life apart from the
 /// user. Children precede their parents so a cascade never removes rows the
 /// report should have counted.
@@ -127,6 +133,12 @@ const BLANKS: &[Blank] = &[
         scope: BY_USER,
         carries_content: "inputs <> '{}'::jsonb OR subject IS NOT NULL OR caption IS NOT NULL \
                           OR composed_prompt IS NOT NULL OR last_failure IS NOT NULL",
+    },
+    Blank {
+        table: "chat_video_events",
+        clear: "inputs = '{}'::jsonb, prompt = NULL, last_failure = NULL",
+        scope: BY_MESSAGE,
+        carries_content: "inputs <> '{}'::jsonb OR prompt IS NOT NULL OR last_failure IS NOT NULL",
     },
     Blank {
         table: "chat_vision_events",
@@ -374,6 +386,12 @@ mod tests {
             "scene IS NOT NULL OR payload IS NOT NULL",
         ),
         (
+            "chat_video_events",
+            "message_id IN (SELECT m.id FROM engine.chat_messages m \
+             JOIN engine.chat_sessions s ON s.id = m.session_id WHERE s.user_id = $1)",
+            "inputs <> '{}'::jsonb OR prompt IS NOT NULL OR last_failure IS NOT NULL",
+        ),
+        (
             "companion_affinity",
             "user_id = $1",
             "feeling_clause IS NOT NULL OR feeling_clause_at IS NOT NULL",
@@ -434,6 +452,9 @@ mod tests {
               last_failure, attempts) \
          SELECT 'compose_endpoint', p.u, p.s, 'ok', '{\"slot\":\"x\"}', 'subject', 'caption', \
                 'prompt', 'upstream_error', 1",
+        "INSERT INTO engine.chat_video_events \
+             (message_id, status, inputs, prompt, last_failure, finished_at) \
+         SELECT p.m, 'ok', '{\"said\":\"x\"}', 'she turns', 'empty', now()",
         "INSERT INTO engine.chat_vision_events \
              (user_id, session_id, message_id, status, image_url, vision, last_failure, attempts) \
          SELECT p.u, p.s, p.m, 'ok', 'https://example.test/a.png', '{\"seen\":\"x\"}', \
