@@ -679,11 +679,13 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | `scene_extraction` | `pipeline::scene::note`，由 `pipeline::post_process::run_with` 经 `resolve_scene_secretary()` 调用（场景秘书：约会之外的 1:1 聊天回合结束后，记下她此刻在哪，供下一轮的场景主管读；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#tasksscene_extraction--场景秘书opt-in)） | live（opt-in） |
 | `chat_image_prompt_compose` | `pipeline::stream`，以及生活事件的图走 `pipeline::proactive`（出图 prompt 合成器；**图片轮次必需** —— PDE judge 不再写种子，未配置该任务时引擎报 可发图=否 并把图片动作降级为纯文本。它从当轮上下文生成 prompt，返回 JSON `{prompt, caption}`；`caption` 落到 `metadata.image.caption`，是聊天历史与 judge transcript 实际读取的字段） | live（图片必需） |
 | `chat_image_edit_compose` | `routes::image_edit`，通过 `resolve_image_edit_compose()`（`POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` 的图片-EDIT 合成器；根据一条指令改写角色已发过的图。**即便对该端点本身也是可选的**——块缺失时端点走 `[tasks.chat_image_prompt_compose]` 的模型链与参数，配上引擎内置的编辑 prompt；两块都缺失时端点回 501） | live（可选） |
+| `chat_video_prompt_compose` | `pipeline::video::run`，由 `routes::video_compose` 通过 `resolve_video_prompt_compose()` 启动（`POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 的视频提示词合成器：为她发过的一张图写一行简短的图生视频指示，只写图给不了的东西；需要能看图的模型。`filter_prompt` 可选，不写用内置提示词；任务块缺失时两条路由都返回 501。见[下文](#taskschat_video_prompt_compose--视频提示词合成器opt-in)） | live（opt-in） |
 | `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
 | `group_director` | `pipeline::group`，通过 `resolve_group_director()`（群聊导演：一次流式调用为群聊轮次选出发言者；缺失 ⇒ 所有成员按加入顺序依次发言；任务块存在但 `filter_prompt` 为空白则拒绝启动） | live（opt-in） |
 | `chat_product_qa` | `pipeline::stream`，通过 `resolve_product_qa()`（PDE `product_qa` 动作的出戏产品问答执行器；任务块缺失或 `filter_prompt` 为空白时关闭；还需要 LLM PDE 已启用） | live（opt-in） |
 | `affinity_evaluation` | `pipeline::post_process`（每轮好感度裁决——四个档位线轴加 warmth/patience 两个 1..3 绝对档，由引擎侧换算；每个 Reply 轮次后以 fire-and-forget 方式运行；**不接受 `filter_prompt`** —— 该 prompt 由引擎持有，设置该键会拒绝启动——**任何写法都算，包括显式留空**。与这里其它任务不同，空白在这里不等于"关闭"，请直接不写这个键。见 issue #210） | live |
 | `affinity_summary` | `pipeline::post_process::summarize_feeling`（改写 `companion_affinity.feeling_clause`——即 `[feelings]` 块的第一人称叙述——依据档位标签与近期判官理由；仅在好感度写入之后、"移动回合"上运行（任意判官档位不为零、端点档位偏离基线，或动作被拒绝而降档；ghost 轮次不会进入 post-process），且仅当本次请求确实注入了好感度轴；按当轮请求计费给当前用户，不是 sweeper。**不接受 `filter_prompt`**——该 prompt 由引擎持有，与 `affinity_evaluation` 同样处理，设置该键会拒绝启动。块缺失 ⇒ `feeling_clause` 保持 `NULL`，`[feelings]` 永不渲染） | live（opt-in） |
+| `chat_reaction` | `pipeline::reaction::react`，由 `pipeline::post_process::run_with` 通过 `resolve_reaction()` 调用（她给用户消息按的表情：在她回复过的 1:1 聊天回合之后，引擎先掷骰（`probability`），掷中才调用一次，由模型挑一个 emoji 或不按，结果存在用户那一行上；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskschat_reaction--她给用户消息按表情opt-in)） | live（opt-in） |
 | `activity_judge` | `pipeline::activity`，通过 `resolve_activity_judge()`（结算一场[约会](activities.zh.md)：约会结束后调用一次，返回对整场约会的结论（和逐轮评估器同样的 ordinal 形状）、约会的片段和其中的纪事时刻。**只配参数，不接受 `filter_prompt`**——prompt 由引擎持有，设置该键会拒绝启动，**任何写法都一样，显式留空也算**——与 `affinity_evaluation` 同样处理。块缺失 ⇒ 判官用 `affinity_evaluation` 的模型和预算（那个块也缺失时才落到全局默认值）；不论哪种情况，`max_tokens` 都至少抬到 1200。见[下文](#tasksactivity_judge--约会判官)） | live |
 | `character_insight_extraction` | `pipeline::post_process`（角色链 stage 1 —— 实验特性 —— 针对 AI **角色**的逐轮事实挖掘，是 `insight_extraction` 人类侧挖掘的镜像。持有 prompt，与 `insight_extraction` / `dreaming_scan` 共用同一个必填-`filter_prompt` 闸门。这个块是整条链（两个 stage）的总开关——任务块缺失即关闭） | experimental（opt-in） |
 | `character_insight_structuring` | `pipeline::post_process`（角色链 stage 2 —— 实验特性 —— 把 stage 1 挖掘出的事实加上已有的 `character_insights` 行，转成类型化的十列对象。**仅参数，不接受 `filter_prompt`** —— 它的 prompt 写在 `prompt.rs` 里，必须与它要填的 `character_insights` 列保持同步，所以设置该键会拒绝启动，**任何写法都算，包括显式留空**——与 `affinity_evaluation` 同样处理。块缺失时 stage 2 会退回到 stage 1 的模型/预算，绝不退到全局默认） | experimental（opt-in） |
@@ -705,7 +707,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 - `crates/eros-engine-server/src/pipeline/group.rs` → `group_director`，通过 `resolve_group_director()`（群聊导演，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`，每位发言者各一次
 - `crates/eros-engine-server/src/pipeline/handlers.rs` → `chat_companion`
-- `crates/eros-engine-server/src/pipeline/post_process.rs` → `insight_extraction`、`affinity_evaluation`、`affinity_summary`、`character_insight_extraction`、`character_insight_structuring`、`user_insight_extraction`、`user_insight_structuring`；`scene_extraction`，通过 `resolve_scene_secretary()`（场景秘书，opt-in，只在 1:1 聊天回合）
+- `crates/eros-engine-server/src/pipeline/post_process.rs` → `insight_extraction`、`affinity_evaluation`、`affinity_summary`、`character_insight_extraction`、`character_insight_structuring`、`user_insight_extraction`、`user_insight_structuring`；`scene_extraction`，通过 `resolve_scene_secretary()`（场景秘书，opt-in，只在 1:1 聊天回合）；`chat_reaction`，通过 `resolve_reaction()`（她给用户消息按的表情，opt-in，只在 1:1 聊天回合，并且只在这一轮按得上时才解析）
 - `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` → `profile_rebuild`，通过 `resolve_profile_rebuild()`（按计划的画像重建）
 - `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision`，通过 `run_stream` 内的 `run_pde_decision`（仅当设置了 `filter_prompt`）；`pde_scene`，通过 `resolve_scene_director()`（场景主管，opt-in，约会之外的每个 1:1 聊天回合都解析）；`chat_image_prompt_compose`，通过 `resolve_image_prompt_compose()`（出图 prompt 合成器，图片轮次必需，仅在图片轮次按需解析）；`pde_wardrobe`，通过 `build_delegated_image_prompt_for` 里的 `resolve_wardrobe()`（服装管家，opt-in，只为还没有别的来源定穿着的图解析）；`chat_vision`，通过 `resolve_vision()`（视觉预处理阶段，opt-in）；`chat_product_qa`，通过 `resolve_product_qa()`（产品问答执行器，opt-in）；`chat_input_filter`，通过 `resolve_input_filter()`（输入改写，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
@@ -715,6 +717,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan`，通过 `resolve_dreaming_scan()`；`arc_rewrite`，通过 `resolve_arc_rewrite()`（关系扫描和它发起的弧线改写；入口有三个：待扫轮数到 20 时的 post-process、dreaming 清扫器、`backfill-dreaming` 子命令）
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose`，通过 `build_delegated_image_prompt_for`（`taking_selfie` 事件的图，events 请求带 `image` 时；审计 `source = event`）
 - `crates/eros-engine-server/src/routes/image_edit.rs` → `chat_image_edit_compose`，通过 `resolve_image_edit_compose()`（图片-EDIT 合成器，编辑端点每次请求都会解析；编辑块缺失时回退到 `[tasks.chat_image_prompt_compose]` 的模型链——详见下文）
+- `crates/eros-engine-server/src/routes/video_compose.rs` → `chat_video_prompt_compose`，通过 `resolve_video_prompt_compose()`（视频提示词合成器，opt-in，启动路由每接受一个任务解析一次）
 
 `embedding` 不走上面这条通用 `resolve()` 路径——它有自己的解析器
 `ModelConfig::resolve_embedding()`，在 `main.rs` 启动时调用一次来构建
@@ -914,7 +917,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | `[此刻所在]` | composer 自己的那一段，原样照发：[场景主管](#taskspde_scene--场景主管opt-in)给这一轮定的她所在的地方；composer 没有这一段时这里也没有 |
 | `[刚才所在]` | composer 自己的那一段，原样照发：这一轮没有场景主管给的场景时，从之前带过来的地方；composer 没有这一段时这里也没有 |
 | `[此刻时间]` | 她当地的日期、星期和时间，用 `[now]` 给她用的那个时钟：`2026-11-28（周六）21:05，傍晚` |
-| `[最近场景]` | composer 自己的那一段，原样照发 |
+| `[最近场景]` | composer 自己的那一段，原样照发；被接受的 `ask_wear` 的图上为 `（无）`，与 composer 的相同 |
 | `[对方最新消息]` | composer 自己的那一段，原样照发 |
 
 载荷里没有她的身体状态，也没有群聊双人图里的第二个人。示例提示词里有一句管 `[对方想让她换上]`：照着换，用她自己的方式穿；写着上空就只脱上身，下半身照 `[上次穿着]`。自定义的 `filter_prompt` 也应补一句；不补的话，服装管家仍会收到这一段，却没人告诉它怎么用。示例还让它按 `[此刻所在]`（没有 `[此刻所在]` 时按 `[刚才所在]`）连同 `[此刻状态]` 和 `[此刻时间]` 来穿；自定义的 `filter_prompt` 也应写上 `[刚才所在]`。
@@ -1018,6 +1021,46 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 示例配置块以注释形式放在 `examples/model_config.d/affinity.toml` 和 `examples/model_config.toml` 里，排在 `affinity_evaluation` 之后。调用点：`crates/eros-engine-server/src/pipeline/scene.rs::note`，由 `pipeline::post_process::run_with` 调用。
 
+### `[tasks.chat_reaction]` — 她给用户消息按表情（opt-in）
+
+在她回复过的 1:1 聊天回合之后，她可能给用户刚发的那条消息按一个 emoji，就像用户可以给她的消息按一样（[reaction 路由](api-reference.zh.md#put-v2compsessionsession_idmessagemessage_idreaction)）。它是好感度评估旁边的一个任务，在回复之后运行：不会拖慢回合，也不会让回合失败。按得多频繁由引擎掷骰决定；按哪个 emoji、或者不按，由模型决定。
+
+- **开启条件**：块存在、`filter_prompt` 是非空白的纯字符串；没有内置提示词。它不依赖任何其他任务。
+- **字段**：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数、`filter_prompt` 和 `probability`。不支持 tier，也不读 `timeout_secs`。
+- **`probability`**（可选，默认 `0.25`），只在这个块上读：按得上的回合去问模型的概率。均匀抽一个数，严格小于这个值才算掷中，所以 `0.0` 永远不问，`1.0` 每次都问。没掷中就不调用、不写入。值在 `[0.0, 1.0]` 之外时拒绝启动，不论有没有 `filter_prompt`。
+- **什么时候调用。** 在聊天回合的 post-process 里，与好感度评估并列，在 1:1 聊天回合之后运行（[约会](activities.zh.md)里的回合也算，流式路由和异步队列都算），条件是她用回复或图回应了这一轮，并且用户这一行不是空白。ghost 回合和跳出角色的产品问答到不了 post-process，所以不按；群聊回合、语音回合、她主动发的消息、改图端点的回合之后也不运行。和 post-process 的其余部分一样，会话已归档或用户已被抹除时它不开始。
+- **调用。** system 消息是 `filter_prompt`，user 消息是下面的载荷。沿 `[model] + fallback` 每个模型试一次，每次限 15 秒。只有模型报错或超时才转到下一个模型：只要有答案回来就算数，不论答的是什么。
+- **答案**是 JSON `{"emoji": "…"}`；外面包着代码围栏或夹着别的文字都能读。emoji 的校验与用户按的相同：恰好一个标准 emoji，部署设了 `CHAT_REACTION_EMOJI` 时必须在范围内，按完整限定形式存。emoji 为空、没通过校验，或答案里没有这样的对象，都算不按，也不再问下一个模型。
+- **写入。** 她的 reaction 写在用户那一行的 `reaction` 和 `reacted_at` 上，也就是她自己的行上记用户 reaction 的那两列。只写在 `role = 'user'` 且还没有 reaction 的行上，所以一条用户消息最多有一个，写了就不会被替换；也只在会话仍然有效时写入：调用跑着的时候会话被归档、或用户被抹除，就不写。`reacted_at` 是写入的那一刻。
+
+**它读什么。**
+
+| 段 | 正文 |
+|---|---|
+| `[角色人格]` | 判官读的同名那一段：她的名字、年龄、MBTI、说话风格和小习惯；卡片上这些都没有时不出现 |
+| `[最近对话]` | 判官读的那份对话记录：用户这条消息之前的八行；为空时为 `（无）` |
+| `[对方这条消息]` | 用户这一行，与场景秘书的 `[用户消息]` 相同：文字带上动作标记，用户发了图时前面先放这张图的前导 |
+| `[她的回复]` | 她的回复，多条消息用换行连接；只发图的回合是这张图的 caption |
+| `[可用表情]` | `CHAT_REACTION_EMOJI` 里的基础形 emoji，按部署配置的顺序，用空格分隔；允许全部 emoji 时不出现 |
+
+**之后她知道什么。** 下一个文字回复的 `[reactions]` 段把她按的和用户按的列在一起，按时间从早到晚：
+
+```
+[reactions]
+你说的「今晚想吃什么…」，对方回了 ❤️
+对方说的「我升职了…」，你回了 🎉
+```
+
+她按的 reaction 只被读一次，由紧接着的下一轮读到：这一段的窗口是从上一条用户消息到当前这条，而她的 reaction 的时间在它所在的那条消息之后。引文是用户那一行的文字，截取方式与她自己的台词相同。没有文字的行，用户发了图时读作 `对方发的图片，你回了 {emoji}`，只有动作时读作 `对方的动作，你回了 {emoji}`。别的地方都不读她的 reaction：好感度评估、判官、各种抽取都不读，它也不影响亲密度。
+
+**客户端看到什么。** 历史路由把它作为用户那一行的 `reaction` 返回（[历史](api-reference.zh.md#get-compchatsession_idhistorylimit20offset0)）。没有帧带它：调用在这一轮的 `final` 之后才结束。reaction 路由碰不到它；`PUT` 和 `DELETE` 对用户行返回 `409`。
+
+**费用。** 每个这样的回合最多一次调用，而且只在掷中时；某次尝试在传输上失败时每个模型再多一次。不在回复路径上。
+
+**审计。** 每次得到回答的调用都在 `engine.llm_generations` 里记一行，任务名为 `chat_reaction`。没有事件表：她的 reaction 就是带着 reaction 的那些用户行。这个任务名在 engine 已知的任务名之列。
+
+示例配置块以注释形式放在 `examples/model_config.d/affinity.toml` 和 `examples/model_config.toml` 里，排在 `scene_extraction` 之后。它的提示词让模型在这条消息不值得按、或她的回复已经把意思说尽时回答 `{"emoji":""}`。调用点：`crates/eros-engine-server/src/pipeline/reaction.rs::react`，由 `pipeline::post_process::run_with` 调用。
+
 ### `[tasks.chat_image_prompt_compose]` — 出图 prompt 合成器（图片轮次必需）
 
 PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_state`，以及（图片动作时）参考图/宽高比这类输入。真正产出图片 prompt 完全是这个任务的工作：图片动作一旦决定，引擎会在**决定之后、生成之前**跑一次合成器，把人格外观、此刻穿着、身体状态、有事件进行时她此刻在做什么、场景主管定下的她此刻所在（没定时是她刚才所在）、她和对方一起做时对方的性别、最近场景、对方最新消息、所选 style、目标宽高比交给它。合成器**从这份上下文生成** prompt——它不再扩写种子，因为种子已经不存在了。
@@ -1052,7 +1095,7 @@ PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_s
 
 **外观里的穿着。** 最终的图片 prompt 由三部分组成：风格预设、原样的卡片 `appearance`、合成器给出的主体（`pipeline/handlers.rs` 里的 `compose_image_prompt`）。内置提示词不让外观里写的穿着进主体：它把外观当作她的脸、头发、身体和体格，穿着只写一次，按 `[此刻穿着]` 和盖过它的那几段来定，只在外观里出现的衣物、腿上穿的和鞋都不写，她什么都没穿（`什么都没穿`）时写成全裸，只有 `[此刻穿着]` 为 `（无）` 时才用外观里的那身穿着。自定义的 `filter_prompt` 应写上同样的规则。这条规则只管主体：卡片 `appearance` 里写了的穿着，每张图都照样送到画图模型那里，不管 `[此刻穿着]` 写的是什么。卡片的 `appearance` 只写脸、头发、身体和体格，她的衣服写进 `clothing` 和 `wardrobe`，由[服装管家](#taskspde_wardrobe--服装管家opt-in)读取（见[角色卡 1.3](eros-character-v1.3.md#art_metadata)）。
 
-`[此刻状态]` 是有事件进行时她此刻在做什么：依次是背景、她的经期或月经推迟、进行中的插曲的标签（每种事件一个固定的中文名），用 `；` 连接，如 `短途旅游；在坐火车`；`custom_together` 读作 和对方一起：「{用户的话}」，天体事件的标签末尾带 `（天体，两人都不穿衣服）` 或 `（天体，衣服还穿着，只是松开、半挂在身上）`（被接受的 `ask_wear` 的图里没有）。它排在 `[身体状态]` 之后、`[最近场景]` 之前，出现在聊天流水线画的每一张图里：聊天回合的图（判官选的、强制的，或被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、一起做的动作所出的图）、事件消息自己的图，以及群聊回合的图（写发言人自己的状态）。正在开始的事件即使还没落库也算进行中，所以事件消息的图，以及被接受的一起做的动作的图，画的就是它们开始的那个事件。约会中被接受的一起做的动作不开始事件，它的种类只作为那一张图里她的状态。没有进行中的事件时载荷里没有这一段。独立的 compose 端点和改图端点不发这一段。在这些种类之外引擎不改写 `[此刻穿着]`：内置提示词点出这一段，要求图里必须画出它，并说明状态与她的穿着冲突时以状态为准。自定义的 `filter_prompt` 应补一句相应的话；不补的话，模型仍会读到这一段，却没人告诉它怎么用。审计行的 `inputs` 以 `current_state` 记录它（[LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。穿着要看这一对时，按请求自己的 scope 读（这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`；没带就按性向不相容读），审计行的 `inputs.clothing` 记下发出去的穿着（[规则](life-events-needs.zh.md#她在水里穿什么)）。
+`[此刻状态]` 是有事件进行时她此刻在做什么：依次是背景、她的经期或月经推迟、进行中的插曲的标签（每种事件一个固定的中文名），用 `；` 连接，如 `短途旅游；在坐火车`；`custom_together` 读作 和对方一起：「{用户的话}」，天体事件的标签末尾带 `（天体，两人都不穿衣服）` 或 `（天体，衣服还穿着，只是松开、半挂在身上）`（被接受的 `ask_wear` 的图里没有）。被接受的 `ask_wear` 的图上，这一段末尾有一句引擎写的话 `刚换上对方想看的这一身，正在给对方看`，排在各标签之后、用同样的方式连接，没有进行中的事件时这一段就只有这句话；这张图的 `[最近场景]` 是 `（无）`，因为它本来要放的每一行都在换衣服之前。它排在 `[身体状态]` 之后、`[最近场景]` 之前，出现在聊天流水线画的每一张图里：聊天回合的图（判官选的、强制的，或被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、一起做的动作所出的图）、事件消息自己的图，以及群聊回合的图（写发言人自己的状态）。正在开始的事件即使还没落库也算进行中，所以事件消息的图，以及被接受的一起做的动作的图，画的就是它们开始的那个事件。约会中被接受的一起做的动作不开始事件，它的种类只作为那一张图里她的状态。没有进行中的事件时载荷里没有这一段，被接受的 `ask_wear` 的图除外。独立的 compose 端点和改图端点不发这一段。在这些种类之外引擎不改写 `[此刻穿着]`：内置提示词点出这一段，要求图里必须画出它，并说明状态与她的穿着冲突时以状态为准。自定义的 `filter_prompt` 应补一句相应的话；不补的话，模型仍会读到这一段，却没人告诉它怎么用。审计行的 `inputs` 以 `current_state` 记录它（[LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。穿着要看这一对时，按请求自己的 scope 读（这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`；没带就按性向不相容读），审计行的 `inputs.clothing` 记下发出去的穿着（[规则](life-events-needs.zh.md#她在水里穿什么)）。
 
 `[此刻所在]` 是[场景主管](#taskspde_scene--场景主管opt-in)给这一轮定的她所在的地方，紧跟在 `[此刻状态]` 之后，没有 `[此刻状态]` 时紧跟在 `[身体状态]` 之后。只有场景主管给出了答案的 1:1 聊天回合的图才带这一段；群聊回合和事件消息的图、独立的 compose 端点和改图端点都不带，关闭场景主管时载荷与原来一样。内置提示词把图里的场景设在这里，压过最近场景所暗示的地方，和 `[此刻状态]` 对不上时以 `[此刻状态]` 为准；自定义的 `filter_prompt` 应该写上同样的话，不写的话，模型仍会读到这一段。审计行的 `inputs` 以 `place` 记录它，没有这一段时为空字符串。
 
@@ -1148,6 +1191,74 @@ prompt，而不是聊天合成器自己的 `filter_prompt`（那个是为从对�
 
 调用点：`crates/eros-engine-server/src/routes/image_edit.rs`，通过
 `model_config.rs` 中的 `resolve_image_edit_compose()`。
+
+### `[tasks.chat_video_prompt_compose]` — 视频提示词合成器（opt-in）
+
+为 `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 和读取任务的 `GET` 供电（见 [api-reference.zh.md](api-reference.zh.md#post-v2compsessionsession_idmessagemessage_idvideocompose)）：针对她发过的一张图，这个任务写出一行给图生视频模型的简短指示，由消费方去跑。视频模型看得到图，只给一句固定的「顺着动下去」就已经能出还行的片段；这个任务补上图给不了的东西。引擎不生成视频。
+
+```toml
+[tasks.chat_video_prompt_compose]
+model        = "x-ai/grok-4.7"
+fallback     = ["deepseek/deepseek-v4.1-flash-1017"]
+retry_depth  = 1
+temperature  = 0.7
+max_tokens   = 4000
+timeout_secs = 120
+#filter_prompt = """…"""    # 替换内置提示词
+
+[[providers.openrouter.body]]
+tasks  = ["chat_video_prompt_compose"]
+params = { reasoning = { effort = "medium" } }
+```
+
+- **开启条件**：块存在；块缺失时两条路由都返回 501。`filter_prompt` 可选：非空白的纯字符串替换内置提示词（见下），不写、空白或写成变体形态（数组或表）时用内置提示词。不支持提示词变体。
+- **字段**：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数、`filter_prompt` 和 `timeout_secs`。不支持 tier。
+- **`timeout_secs`**（可选，默认 `120`）：单次尝试的时限，从发起调用到读完响应共用一个截止时间。值在 `1..=3600` 之外时拒绝启动。
+- **模型必须能看图。** 带了实际出图的请求会把它作为图片发给模型；引擎不检查模型是否接受图片，不接受的模型在那一次尝试上失败。
+- **建议开推理**，写成限定到这个任务的 body 规则，如上；带不带图，规则都作用到这次调用上。推理 token 计入 `max_tokens`。如果有一条不限任务的规则把所有任务的推理都关了，就把这个任务的规则写在它后面：后面点名任务的规则会替换该任务的 `reasoning`。
+
+**它读什么。** user 消息的文字按下面的顺序放这些段，没有内容的段不出现；全都没有时文字是 `（无）`，模型只凭图片工作：
+
+| 段 | 正文 |
+|---|---|
+| `[此刻状态]` | 这张图合成时她正在经历的事件：这张图自己的审计行（[`engine.chat_images_events`](llm-audit.zh.md#enginechat_images_events)）的 `inputs.current_state` |
+| `[亲密]` | 亲密场景里哪一方主导：同一行的 `inputs.intimacy` |
+| `[她随图说的话]` | 图片那一行自己的文字（图文同发的回合把文字存在这一行上） |
+| `[配文]` | 图片的 caption |
+| `[对方想看到的]` | 请求的 `content` |
+| `[画面]` | 这张图合成时的画面主体；只在请求没带 `image_url` 时出现 |
+
+前两段是那张图的 composer 当时读到的场景，不是现在的场景。没有审计行的图，或者审计行里没有这两个键的图（改出来的图），就没有这两段。角色人格、身体状态、穿着、所在的地方、同框的第二个人、这张图前后的对话都不读：这些要么图里看得到，要么图本来就是从它们合成出来的。
+
+**调用。** system 消息是提示词。带 `image_url` 时 user 消息是一个 block 数组，先文字后图片，与[视觉预处理阶段](#taskschat_vision--图片输入视觉预处理阶段opt-in)的构造方式相同；不带时同一个任务是一次纯文本请求。沿 `[model] + fallback` 每个模型试一次，每次限 `timeout_secs`；模型报错、超时、答案为空，或 `prompt` 为空，都转到下一个模型。
+
+**答案**是 JSON `{"prompt": "…"}`，读法与图片合成器相同：不是 JSON 的答案整段当作提示词。提示词按模型写的原样存下并返回；引擎不往里加外貌或风格，这些由参考图承载。
+
+**任务本身。** 启动路由插入任务那一行后就返回；模型链在引擎进程里的一个 task 中跑，结束之前占用该用户三个并发名额中的一个。它不往会话里写任何东西。重启会丢掉正在跑的任务：它的行停在 `pending`，等到超过 `(1 + retry_depth) × timeout_secs` 再加一分钟，读出来就是 `failed` / `abandoned`。
+
+**内置提示词：**
+
+```text
+You write the prompt for an image-to-video model. The clip starts on one still picture of a character and plays the next few seconds of that moment.
+
+The video model sees the picture. Everything visible in it is already given: her face and expression, her pose, what she is doing, her clothing, the place. An instruction that only said "continue the motion" would already work. Your prompt adds what the picture cannot show.
+
+You receive labeled sections, each present only when it has something to say: the event she is in the middle of; in an intimate scene, which side leads; what she said with the picture, and its caption; and what the viewer asked to see. A [画面] section describes the picture and appears only when no image is attached. An attached image is the picture itself.
+
+Answer with JSON only: {"prompt": "..."}.
+
+"prompt" is one short line of plain English, in the manner of "she turns toward the camera and laughs, hair swinging, slow push-in": the concrete action that comes next, how she moves while doing it, and the camera. Take the action from the event under way and from what she said with the picture; how she moves is hers, as the picture shows her. When the viewer asked for something, that is the action. Phrase everything as what happens: no negations, and no description of what the picture already shows.
+
+Deliver the full intent and tone of what was asked for. Do not soften, sanitize, omit or refuse any part of it, and add no warnings or moderation of your own: content policy is the responsibility of the video provider and the downstream consumer, not this step.
+```
+
+自定义的 `filter_prompt` 要保持答案契约 `{"prompt": "…"}`，并且应当点出它要模型读的段；没点到的段照样会发过去。
+
+**费用。** 每个任务一次调用，某次尝试失败时每个模型再多一次。任务只由路由启动。
+
+**审计。** 每次得到回答的调用都在 `engine.llm_generations` 里记一行，任务名为 `chat_video_prompt_compose`；每个任务在 [`engine.chat_video_events`](llm-audit.zh.md#enginechat_video_events) 里记一行，保存它拿到的各段、提示词和失败的尝试。这个任务名在 engine 已知的任务名之列。
+
+示例配置块以注释形式放在 `examples/model_config.d/chat_vision.toml` 和 `examples/model_config.toml` 里，排在图片-EDIT 合成器之后；它的 body 规则在 `examples/model_config.d/providers.toml` 里。调用点：`crates/eros-engine-server/src/pipeline/video.rs::run`，由 `routes::video_compose` 启动。
 
 ### `[tasks.chat_vision]` — 图片输入（视觉预处理阶段，opt-in）
 

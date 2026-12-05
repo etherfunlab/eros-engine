@@ -848,6 +848,76 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 需要 `[tasks.chat_image_edit_compose]` **或** `[tasks.chat_image_prompt_compose]`：
 只配后者时，编辑走聊天合成器的模型链，用引擎内置的编辑提示词。
 
+### `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`
+
+为角色发过的一张图启动一个任务，写出图生视频（image-to-video）的提示词。`{message_id}` 指向一个图片回合 —— 历史里带 `"image": true` 的那条消息。消费方把提示词和图片交给自己的图生视频模型：引擎不生成视频，也不存视频。这个任务不落任何消息，也不改动会话的任何状态 —— 亲密度、记忆、场景状态、未读数都不变 —— 她也不知道有人做了视频。
+
+```json
+{ "image_url": "https://cdn.example/drawn.png", "content": "让她转过来笑一下" }
+```
+
+两个字段都可选；都不带时发 `{}`。
+
+- `image_url` —— 实际画出来的那张图：带 host 的绝对 http(s) URL，规则与聊天请求体的 `image_url` 相同。它作为图片传给模型，不落库。不带时，模型拿到的是这张图合成时的画面主体，它和画图模型实际画出来的可能不一样。
+- `content` —— 用户想看到发生什么，用户自己的话。会去掉首尾空白；最长 4096 字符；空白视为没带。
+
+```json
+{ "job_id": "…", "status": "pending" }
+```
+
+返回 `202`。任务在响应之后继续跑，用[下面的路由](#get-v2compsessionsession_idmessagemessage_idvideocomposejob_id)读结果。每次请求都是一个新任务：没有幂等键，对同一张图重复请求会再跑一次、再计一次费。
+
+视频模型看得到图，所以提示词只写图给不了的东西。任务读取：
+
+| 读什么 | 从哪里读 |
+|---|---|
+| 她当时正在经历的事件，以及亲密场景里哪一方主导 | 这张图自己的审计行：它的 composer 当时拿到的 `[此刻状态]` 和 `[亲密]` |
+| 她随图说的话 | 图片那一行自己的文字，以及图片的配文 |
+| 用户想看到什么 | `content` |
+| 图片 | `image_url`；不带时是这张图合成时的画面主体 |
+
+它不读角色人格，不读这张图前后的对话，也不读会话此刻的任何状态。用内置提示词时，答案是一行简短的英文：接下来发生的动作、她怎么动、镜头怎么走（[model-config.zh.md](model-config.zh.md#taskschat_video_prompt_compose--视频提示词合成器opt-in)）。
+
+任务在结束之前占用该用户三个并发名额中的一个（与 chat、voice、compose、改图共用），所以三个任务同时在跑时，该用户下一个流式聊天回合会得到 `429`。
+
+[约会](activities.zh.md)的子会话可以用，不论约会结束与否。BYOC 实例在这里不需要卡片，也不需要 caller secret：这条路由不载入角色。
+
+| 状态码 | 含义 |
+|---|---|
+| 401 | bearer 缺失或无效 |
+| 403 | 不是你的 session |
+| 404 | session 不存在，或该 session 里没有这条消息；或 session 已归档、用户已被抹除 |
+| **409** | 消息存在，但不是图片回合；或该 session 是群 session（`message` 里含 `wrong_channel`） |
+| 422 | `image_url` 不是带 host 的绝对 http(s) URL，或 `content` 超过 4096 字符 |
+| 501 | `[tasks.chat_video_prompt_compose]` 没配 |
+| 429 | 达到每用户并发上限（3，与 chat/voice/compose 共用） |
+
+检查的顺序：session 与消息（`403`、`404`、`409`），请求体（`422`），任务是否配置（`501`），并发名额（`429`）。反序列化失败的请求体在这些检查之前就被 axum 的 extractor 拒绝，返回框架自己的纯文本 400/422。
+
+### `GET /v2/comp/session/{session_id}/message/{message_id}/video/compose/{job_id}`
+
+读取上面那条路由启动的任务。
+
+```json
+{ "job_id": "…", "status": "ok", "prompt": "<base64>",
+  "created_at": "2026-12-05T12:00:00Z", "finished_at": "2026-12-05T12:00:41Z" }
+```
+
+- `status` —— `pending`、`ok` 或 `failed`。
+- `prompt` —— 只在 `ok` 时出现：UTF-8 提示词的 base64（STANDARD），与图片路由的 `composed_prompt` 编码相同。它是模型自己写的原文：引擎不往里加外貌或风格，这些由参考图承载。
+- `error` —— 只在 `failed` 时出现，一个简短的标签：`upstream_error` 或 `gateway_error`（最后一个模型在传输上失败，或超过了时限）、`empty` 或 `empty_prompt`（它什么都没答出来）、`abandoned`（任务跑着的时候引擎停了）。调用方能做的选择只有要不要重新请求；带类型的失败明细留在任务那一行里（[llm-audit.zh.md](llm-audit.zh.md#enginechat_video_events)）。
+- `finished_at` —— 任务还在跑时不出现，被放弃的任务上也不出现。
+
+结果不会推送，需要轮询。一个 `pending` 的任务，如果已经超过整条链所有尝试的时限之和再加一分钟 —— `(1 + retry_depth) × timeout_secs + 60` 秒，默认配置下是 5 分钟 —— 读出来就是 `failed` / `abandoned`：任务是引擎进程里的一个 task，重启会丢掉它。这个结果是读取时推出来的，那一行仍然是 `pending`。
+
+| 状态码 | 含义 |
+|---|---|
+| 401 | bearer 缺失或无效 |
+| 403 | 不是你的 session |
+| 404 | session 不存在、该 session 里没有这条消息，或这条消息上没有这个任务 |
+| **409** | 消息不是图片回合；或该 session 是群 session（`message` 里含 `wrong_channel`） |
+| 501 | `[tasks.chat_video_prompt_compose]` 没配 |
+
 ### `/open`、`/events`、`/life-choices` 的流式响应
 
 下面三个路由各生成一条她的消息。默认在消息落库后返回一个 JSON。它们也可以改用 server-sent event 流回答，
@@ -1424,6 +1494,8 @@ engine 不接收也不保存用户的性别或性取向。
 
 返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。
 
+部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，她也会按：在她回复过的 1:1 聊天回合之后，她可能从同一个范围里挑一个 emoji 按在用户那条消息上。她的 reaction 存在用户那一行上，通过[历史](#get-compchatsession_idhistorylimit20offset0)读取；没有流帧通知，不影响亲密度，本路由既不能设置也不能撤掉它（对用户行返回 `409`）。
+
 错误：`400`（不是恰好一个标准 emoji，或不在允许范围内）、`403`（不是你的会话）、`404`（会话或消息不存在）、`409`（不是 assistant 消息；或是群 session，`message` 里含 `wrong_channel`）。
 
 ### `DELETE /v2/comp/session/{session_id}/message/{message_id}/reaction`
@@ -1474,7 +1546,7 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 约会结算并写了事件之后，回执还带 `effective_deltas_computed` 和 `label_changes`（后者只在有档位变化时出现），与
 [结束路由](#post-v2compsessionsession_idactivitiesactivity_idend)返回的 `activity` 是同一个对象。
 
-`reaction`（只出现在 assistant 行上）为 `{emoji, reacted_at}`。
+`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，是对方对这一行的 reaction：assistant 行上是用户按的，用户行上是她按的，由 [`chat_reaction`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 任务在回合之后写入。她的 reaction 落在该回合的 `final` 帧之后，所以回合刚结束时读到的那一页可能还没有它。
 
 `speaker_session_id`（只出现在群 session 的 assistant 行上，其余省略）是说这句话的成员 session；已离群的发言者，其名字通过 session 再到 instance 解析。
 
@@ -2408,7 +2480,7 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 一节）——它引用的那条消息的 id，一定在同一个 session 里；
 普通轮次、以及锚点没解析成功的轮次都省略该字段，这样冷启动不必自己存状态
 就能把引用重新渲染出来。
-`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`reaction`（只出现在 assistant 行上）为 `{emoji, reacted_at}`。
+`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，assistant 行上是用户按的，用户行上是她按的，与规范路由一致。
 鑒權、ownership 檢查、`limit ∈ [1, 50]` 夾取
 都與 canonical history 路由相同。**刻意差異：** 默認 `limit` 是 50
 （canonical 默認 20），因為 BFF 是為「冷啟動一次拉一整屏 backscroll」設計的。
@@ -2865,7 +2937,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 | 401 | — | JWT 缺失 / 格式错 / 过期 / 密钥不符。响应体为空：认证层在任何 handler 之前就作答 |
 | 403 | `forbidden` | 路徑 user 跟 JWT user 不匹配，或想讀別人的 session；或 `/svc/v1/*` 的某个 secret header（`x-insights-export-secret`、`x-facts-export-secret`、`x-user-erase-secret`、`x-genome-write-secret`）缺失或錯誤 |
 | 404 | `not_found` | session / 人格 / 消息 id 不存在 |
-| 409 | `conflict` | 资源当前的状态不允许这个操作。reaction 路由和改图在收到群 session 时返回它，`message` 里含 `wrong_channel`。1:1 的流式与异步发送、`/open`、`/events`、`/effects` 和生活选择路由拒绝群 session 时改用带代码的响应体（`code: wrong_channel`），群路由拒绝非群 session 时也一样。[约会](activities.zh.md)的拒绝不论来自哪条路由，同样用带代码的响应体：`activity_in_progress`、`activity_ended`、`activity_settling`、`choice_pending`，以及 `activity_not_found`（`404`） |
+| 409 | `conflict` | 资源当前的状态不允许这个操作。reaction 路由、改图和视频提示词路由在收到群 session 时返回它，`message` 里含 `wrong_channel`。1:1 的流式与异步发送、`/open`、`/events`、`/effects` 和生活选择路由拒绝群 session 时改用带代码的响应体（`code: wrong_channel`），群路由拒绝非群 session 时也一样。[约会](activities.zh.md)的拒绝不论来自哪条路由，同样用带代码的响应体：`activity_in_progress`、`activity_ended`、`activity_settling`、`choice_pending`，以及 `activity_not_found`（`404`） |
 | 422 | `unprocessable` | 格式正确、但取值不可接受的请求 |
 | 429 | `too_many_requests` | 达到了每用户并发上限 |
 | 500 | `internal` | 其餘一切（DB 錯、LLM API 錯等） |
@@ -2883,7 +2955,8 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/life_choices.rs`——用户对她提出的某次生活选择的回答：接受或拒绝（`v2/comp/session/{session_id}/life-choices/{choice_id}`）
 - `crates/eros-engine-server/src/routes/activities.rs`——结束并结算一场约会（`v2/comp/session/{session_id}/activities/{activity_id}/end`）；约会期间谁能发送，以及结算本身，在 `crates/eros-engine-server/src/pipeline/activity.rs`
 - `crates/eros-engine-server/src/routes/group.rs`——群管理与群发送路由（`v2/comp/group*`）
-- `crates/eros-engine-server/src/routes/reaction.rs`——消息 reaction：设置、撤销与允许列表（`v2/comp/session/{session_id}/message/{message_id}/reaction`、`v2/comp/reactions`）
+- `crates/eros-engine-server/src/routes/reaction.rs`——消息 reaction：设置、撤销与允许列表（`v2/comp/session/{session_id}/message/{message_id}/reaction`、`v2/comp/reactions`）；她自己的 reaction（`chat_reaction` 任务）在 `crates/eros-engine-server/src/pipeline/reaction.rs`
+- `crates/eros-engine-server/src/routes/video_compose.rs`——视频提示词任务：启动与读取（`v2/comp/session/{session_id}/message/{message_id}/video/compose`）；任务读什么、怎么走模型链在 `crates/eros-engine-server/src/pipeline/video.rs`
 - `crates/eros-engine-server/src/routes/insight.rs`——按关系分开的 v2 画像端点（`v2/comp/instance/{instance_id}/insight/character`、`.../insight/user`）
 - `crates/eros-engine-server/src/pipeline/chat_queue.rs`——异步对话轮队列 worker
 - `crates/eros-engine-server/src/routes/voice.rs`——语音频道轮（`voice/{session_id}/turn/stream`）
