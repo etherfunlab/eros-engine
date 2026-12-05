@@ -127,7 +127,7 @@ instance 解析已离群发言者的名字。
 ### 拒绝群 session 的路由
 
 把群 session 发给 1:1 路由会返回 `409`。1:1 的流式与异步发送、`/v2/comp/session/{id}/open`、
-`/events` 和 `/effects` 的响应带 `code: wrong_channel`。reaction 路由和改图用它们的普通响应体
+`/events` 和 `/effects` 的响应带 `code: wrong_channel`。reaction 路由、改图和视频提示词路由用它们的普通响应体
 `{"error": "conflict", "message": …}`，`message` 里含 `wrong_channel`。
 `GET /comp/chat/{user_id}/sessions` 不列出群，群由 `/v2/comp/groups` 返回。
 dreaming（关系扫描）跳过群 session，群聊轮次也不计入扫描。
@@ -346,7 +346,7 @@ post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `fi
 - 异步发送、语音，以及用户上传图片（vision）。
 - 用户动作、礼物和打赏。
 - 角色的余效、需求和生活事件：发言者的 prompt 和导演的上下文都不带这些。只有发言者的图会读她自己的事件，用于合成器的 `[此刻状态]`。
-- Reaction 和改图。
+- Reaction（两个方向都没有）、改图和视频提示词合成器。
 - 群路由上的 BYOK。
 - 群里的主动消息：导演只回应用户。
 - 每个用户轮次多于一轮发言：每位成员最多说一次。

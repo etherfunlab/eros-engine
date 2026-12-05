@@ -1695,6 +1695,9 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
   都没写的配置才会读到它。
 - `[model_presets]` 与 `model_preset`（可选）：v2.9.4 新增。两者都没用到的
   配置载入结果不变。参见上文“模型预设”。
+- `[tasks.chat_reaction]`（新任务，带 `probability` 键）与
+  `[tasks.chat_video_prompt_compose]`（新任务）：v2.10.1 新增。默认都不存在，
+  两者都没配的配置载入结果不变。
 
 ## 此配置不控制的内容
 

@@ -84,8 +84,11 @@ spawn post_process     tokio::spawn——跟返回響應並行：
                         - 场景秘书（可选的 [tasks.scene_extraction]：LLM 记下
                           她此刻在哪 → chat_scene_events，并在同一个事务里把
                           地方存进 chat_scene_state，供下一轮读取）
-                        （六个 future 经 tokio::join! 并发执行）
-                        - 关系扫描：本轮先于这六个计入所在关系；待扫轮数到
+                        - reaction（可选的 [tasks.chat_reaction]：掷骰掷中时，
+                          LLM 给用户这条消息挑一个 emoji → 写在那条用户行的
+                          reaction 上，供下一轮读取）
+                        （七个 future 经 tokio::join! 并发执行）
+                        - 关系扫描：本轮先于这七个计入所在关系；待扫轮数到
                           20 时，在它们之后就地扫描（dreaming）
 ```
 
@@ -142,7 +145,8 @@ eros-engine-server :8080
                        human_facts / human_profile_state / human_insights
                        user_erasures
                        companion_decision_events
-                       chat_images_events / chat_vision_events
+                       chat_images_events / chat_vision_events /
+                       chat_video_events
                        chat_scene_events / chat_scene_state
                        llm_generations（每次 LLM 调用，审计）
 ```
@@ -238,7 +242,7 @@ crates/
         ├── auth/             # AuthValidator trait + Supabase 實現 + 中間件
         ├── pipeline/         # stream（run_stream）/ group + group_director / reasoning_call / handlers / post_process / dreaming / …
         ├── prompt.rs         # system prompt 構造（affinity → 行為指令）
-        ├── routes/           # health / companion / companion_stream / companion_async / insight / image_edit / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc（服务间导出，`/svc/v1/*`）/ genomes（genome 写入，`/svc/v1/genomes`）/ bff / dto / mod
+        ├── routes/           # health / companion / companion_stream / companion_async / insight / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc（服务间导出，`/svc/v1/*`）/ genomes（genome 写入，`/svc/v1/genomes`）/ bff / dto / mod
         └── openapi.rs        # utoipa ApiDoc 元數據
 ```
 
