@@ -8,6 +8,8 @@
 This change adds no migration, config key, route, frame, event kind or card key. One optional key on the action, `fkk`, valid on together actions (and on `ask_wear`: [the sauna's ladder and fkk on ask_wear](v2-9-5-sauna-ladder-and-ask-wear-fkk.md)). Five together actions move from the general group to the thrill group. The event row of every together action a user places now points at the user's message that asked, so the event routes return a `message_id` for every such kind. The built-in composer prompt gains one sentence.
 **Design:** [`2026-12-05-fkk-and-thrill-moves-design.md`](../superpowers/specs/2026-12-05-fkk-and-thrill-moves-design.md)
 
+The other notes for this release are [the sauna's ladder, a pair at chemistry tier 5 and fkk on ask_wear](v2-9-5-sauna-ladder-and-ask-wear-fkk.md) and [one set of facts per turn](v2-9-5-turn-facts-and-scene-state.md).
+
 The rules are in:
 - [the send route](../api-reference.md#post-compchatsession_idmessagestream) (the `fkk` key, what it undresses, the 422);
 - [the together-action groups](../life-events-needs.md#together-action-groups), [what a refusal costs](../life-events-needs.md#what-a-refusal-costs) and [what she wears in the water](../life-events-needs.md#what-she-wears-in-the-water);
