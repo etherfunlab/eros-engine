@@ -309,6 +309,21 @@ pub enum EventKind {
     /// She and the user undress and massage each other: written when she
     /// accepts the user's `massage_naked_together` (spec 2026-11-28 §5).
     NakedMassagingTogether,
+    /// She and the user go to a disco, climb rock, eat magic mushrooms,
+    /// sunbathe, view a house, eat hot pot or ride a high-speed train:
+    /// written when she accepts the user's `disco_together`,
+    /// `rock_climb_together`, `mushroom_together`, `sunbathe_together`,
+    /// `view_house_together`, `hotpot_together` or
+    /// `high_speed_rail_together` (spec 2026-12-06-together-actions-dances-
+    /// items-habits-and-lucky-color-design.md §2). The disco, the house and
+    /// the train only in a `modern` world.
+    DiscoTogether,
+    RockClimbingTogether,
+    EatingMushroomsTogether,
+    SunbathingTogether,
+    HouseViewingTogether,
+    EatingHotpotTogether,
+    OnHighSpeedRailTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -416,7 +431,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 46] = [
+    pub const SPECIAL: [EventKind; 53] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -462,6 +477,13 @@ impl EventKind {
         EventKind::NakedDancingTogether,
         EventKind::MassagingTogether,
         EventKind::NakedMassagingTogether,
+        EventKind::DiscoTogether,
+        EventKind::RockClimbingTogether,
+        EventKind::EatingMushroomsTogether,
+        EventKind::SunbathingTogether,
+        EventKind::HouseViewingTogether,
+        EventKind::EatingHotpotTogether,
+        EventKind::OnHighSpeedRailTogether,
         EventKind::CustomTogether,
     ];
 
@@ -650,6 +672,13 @@ impl EventKind {
             EventKind::MassagingTogether => "massaging_together",
             EventKind::NakedMassagingTogether => "naked_massaging_together",
             EventKind::CustomTogether => "custom_together",
+            EventKind::DiscoTogether => "disco_together",
+            EventKind::RockClimbingTogether => "rock_climbing_together",
+            EventKind::EatingMushroomsTogether => "eating_mushrooms_together",
+            EventKind::SunbathingTogether => "sunbathing_together",
+            EventKind::HouseViewingTogether => "house_viewing_together",
+            EventKind::EatingHotpotTogether => "eating_hotpot_together",
+            EventKind::OnHighSpeedRailTogether => "on_high_speed_rail_together",
         }
     }
 
@@ -738,9 +767,14 @@ impl EventKind {
             | NakedDancingTogether
             | MassagingTogether
             | NakedMassagingTogether
+            | SunbathingTogether
+            | HouseViewingTogether
+            | EatingHotpotTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether | FightingTogether | HikingTogether | SkiingTogether
             | AdventuringTogether | FishingTogether | NakedHikingTogether | NakedSkiingTogether
+            | DiscoTogether | RockClimbingTogether | EatingMushroomsTogether
+            | OnHighSpeedRailTogether
             | TempWork | ExMessage | GotHitByStranger | GotHitBySuperior | GotHitByClient
             | Breakup | WorkingOut | Reading | Gaming | AwayFromPhone | Unwell | Irritable
             | Busy | InBattle | Asleep | OutShopping | BrosGathering | SisGathering | OnTheRoad
@@ -834,9 +868,11 @@ impl EventKind {
     /// The group of a kind a together action places (spec 2026-11-27-
     /// together-action-groups-design.md §4.1; spec 2026-12-05-fkk-and-thrill-
     /// moves-design.md §4). The thrill group holds the adventure, crime, play
-    /// with fire, fight, toilet, weed, scuba, surf and ski kinds; the naturism
-    /// counterparts of the last three (free diving, naked surf, naked ski)
-    /// stay in the naturism group. `None` for every kind no together action
+    /// with fire, fight, toilet, weed, scuba, surf and ski kinds, and the
+    /// disco, rock-climbing and mushroom kinds (spec 2026-12-06-together-
+    /// actions-dances-items-habits-and-lucky-color-design.md §2); the naturism
+    /// counterparts of scuba, surf and ski (free diving, naked surf, naked
+    /// ski) stay in the naturism group. `None` for every kind no together action
     /// places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
@@ -863,12 +899,18 @@ impl EventKind {
             | SmokingWeedTogether
             | ScubaDivingTogether
             | SurfingTogether
-            | SkiingTogether => Some(ActionGroup::Thrill),
+            | SkiingTogether
+            | DiscoTogether
+            | RockClimbingTogether
+            | EatingMushroomsTogether => Some(ActionGroup::Thrill),
             WalkingTogether | JoggingTogether | YogaTogether | StargazingTogether
             | HorseRidingTogether | DrinkingTogether | SmokingTogether | AsleepTogether
             | WorkingOutTogether | SwimmingTogether | CyclingTogether | HikingTogether
             | FishingTogether | DancingTogether | SingingTogether | HotSpringTogether
-            | SaunaTogether | MassagingTogether | CustomTogether => Some(ActionGroup::General),
+            | SaunaTogether | MassagingTogether | CustomTogether | SunbathingTogether
+            | HouseViewingTogether | EatingHotpotTogether | OnHighSpeedRailTogether => {
+                Some(ActionGroup::General)
+            }
             _ => None,
         }
     }
@@ -983,8 +1025,11 @@ impl EventKind {
     /// modern life fit only `modern`, among them the five modern-life ones
     /// (`saw_bag`, `saw_clothes`, `out_shopping`, `want_to_quit_job`,
     /// `admiring_art`; spec 2026-11-24-focused-tone-four-together-actions-
-    /// and-user-gender-design.md §4) and `cycling_together` (§6);
-    /// `on_the_road` fits only `fantasy`, where the vehicles do not exist
+    /// and-user-gender-design.md §4), `cycling_together` (§6), and
+    /// `disco_together`, `house_viewing_together` and
+    /// `on_high_speed_rail_together` (spec 2026-12-06-together-actions-dances-
+    /// items-habits-and-lucky-color-design.md §2.1); `on_the_road` fits only
+    /// `fantasy`, where the vehicles do not exist
     /// (spec 2026-11-19-vehicles-actions-species-design.md §3), and so does
     /// `fighting_together` (spec 2026-11-23-hot-spring-fight-challenge-bet-
     /// design.md §5); every other kind fits both.
@@ -1012,6 +1057,9 @@ impl EventKind {
                 | WantToQuitJob
                 | AdmiringArt
                 | CyclingTogether
+                | DiscoTogether
+                | HouseViewingTogether
+                | OnHighSpeedRailTogether
         );
         if modern_only {
             setting == Setting::Modern
@@ -1175,6 +1223,13 @@ fn rule(kind: EventKind) -> Rule {
         MassagingTogether => (0.0, 0, Lasts::Minutes(30)),
         NakedMassagingTogether => (0.0, 0, Lasts::Minutes(30)),
         CustomTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        DiscoTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        RockClimbingTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        EatingMushroomsTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        SunbathingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        HouseViewingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        EatingHotpotTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        OnHighSpeedRailTogether => (0.0, 0, Lasts::Hours(2, 3)),
     };
     Rule {
         weight,
@@ -3144,7 +3199,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 78);
-        assert_eq!(EventKind::SPECIAL.len(), 46);
+        assert_eq!(EventKind::SPECIAL.len(), 53);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -4482,7 +4537,7 @@ mod tests {
     /// 2026-11-16-prune-life-events-design.md §4.3; spec
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6.
-    const MODERN_ONLY: [EventKind; 20] = [
+    const MODERN_ONLY: [EventKind; 23] = [
         OnACruise,
         OnABus,
         OnATrain,
@@ -4503,6 +4558,9 @@ mod tests {
         WantToQuitJob,
         AdmiringArt,
         CyclingTogether,
+        DiscoTogether,
+        HouseViewingTogether,
+        OnHighSpeedRailTogether,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3.
@@ -5858,5 +5916,56 @@ mod tests {
         ] {
             assert!(k.has_naturism_counterpart(), "{k:?}");
         }
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §2: each of the seven has every property of the kind it
+    /// mirrors, but the ones the spec names. None has a naturism twin, so
+    /// `fkk` leaves both of them bare whatever the pair.
+    #[test]
+    fn the_seven_together_kinds_of_v2_10_2_mirror_their_models() {
+        for (kind, model, wire) in [
+            (DiscoTogether, AdventuringTogether, "disco_together"),
+            (RockClimbingTogether, SkiingTogether, "rock_climbing_together"),
+            (EatingMushroomsTogether, AdventuringTogether, "eating_mushrooms_together"),
+            (SunbathingTogether, SwimmingTogether, "sunbathing_together"),
+            (HouseViewingTogether, WalkingTogether, "house_viewing_together"),
+            (EatingHotpotTogether, DrinkingTogether, "eating_hotpot_together"),
+            (OnHighSpeedRailTogether, HikingTogether, "on_high_speed_rail_together"),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
+            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            assert_eq!(kind.category(), model.category(), "{kind:?}");
+            assert_eq!(kind.slot(), model.slot(), "{kind:?}");
+            assert_eq!(kind.place(), model.place(), "{kind:?}");
+            assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
+            assert_eq!(kind.speaks_emotionally(), model.speaks_emotionally(), "{kind:?}");
+            for roll in [0.0, 0.5, 1.0] {
+                assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
+            }
+            assert_eq!(kind.clothed_counterpart(), None);
+            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            for compatible in [true, false] {
+                assert_eq!(kind.undressed_by_fkk(true, compatible), Some(Undress::Naked));
+                assert_eq!(kind.undressed_by_fkk(false, compatible), None);
+            }
+            assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind));
+            assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&kind));
+            let modern_only = matches!(
+                kind,
+                DiscoTogether | HouseViewingTogether | OnHighSpeedRailTogether
+            );
+            assert!(kind.fits(Setting::Modern), "{kind:?}");
+            assert_eq!(kind.fits(Setting::Fantasy), !modern_only, "{kind:?}");
+            // Sunbathing is dressed as a swim but is no water kind.
+            assert!(!kind.is_wet(), "{kind:?}");
+        }
+        assert_eq!(DiscoTogether.together_group(), Some(ActionGroup::Thrill));
+        assert_eq!(SunbathingTogether.together_group(), Some(ActionGroup::General));
+        assert!(SwimmingTogether.is_wet());
+        assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
+        assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
     }
 }

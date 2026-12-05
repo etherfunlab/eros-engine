@@ -143,10 +143,13 @@ pub(crate) async fn last_worn(
 /// engine dressing her for it: every wet kind outside the naturism group,
 /// whether general (swim, hot spring, sauna) or thrill (scuba, surf) (spec
 /// 2026-12-01-ask-wear-design.md §10; spec 2026-12-05-fkk-and-thrill-moves-
-/// design.md §4).
+/// design.md §4), and sunbathing, which is dry but dressed as a swim (spec
+/// 2026-12-06-together-actions-dances-items-habits-and-lucky-color-design.md
+/// §2.1).
 pub(crate) fn keeps_into_the_water(kind: eros_engine_core::events::EventKind) -> bool {
-    use eros_engine_core::events::ActionGroup;
-    kind.is_wet() && kind.together_group() != Some(ActionGroup::Nude)
+    use eros_engine_core::events::{ActionGroup, EventKind};
+    (kind.is_wet() || kind == EventKind::SunbathingTogether)
+        && kind.together_group() != Some(ActionGroup::Nude)
 }
 
 /// What she changed into before the wet together event `kind` (one that
@@ -928,6 +931,7 @@ mod tests {
             SurfingTogether,
             HotSpringTogether,
             SaunaTogether,
+            SunbathingTogether,
         ] {
             assert!(keeps_into_the_water(k), "{k:?}");
         }

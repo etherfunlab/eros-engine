@@ -945,6 +945,13 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         },
         UserAction::MassageTogether => "想给你按摩".into(),
         UserAction::MassageNakedTogether => "想和你脱了衣服互相按摩".into(),
+        UserAction::DiscoTogether => "想和你一起去蹦迪".into(),
+        UserAction::RockClimbTogether => "想和你一起攀岩".into(),
+        UserAction::MushroomTogether => "想和你一起吃迷幻蘑菇".into(),
+        UserAction::SunbatheTogether => "想和你一起晒日光浴".into(),
+        UserAction::ViewHouseTogether => "想和你一起去看房".into(),
+        UserAction::HotpotTogether => "想和你一起吃火锅".into(),
+        UserAction::HighSpeedRailTogether => "想和你一起坐高铁".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
@@ -1135,6 +1142,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Cuisine => ("道", "菜"),
         GivenItem::Dessert => ("份", "甜点"),
         GivenItem::Soup => ("碗", "汤"),
+        GivenItem::IceTreat => ("份", "冰品"),
         GivenItem::Watch => ("块", "手表"),
         GivenItem::Gem => ("颗", "宝石"),
         GivenItem::Gold => ("块", "黄金"),
@@ -1150,6 +1158,12 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Motorcycle => ("辆", "摩托车"),
         GivenItem::Boat => ("艘", "船"),
         GivenItem::Horse => ("匹", "马"),
+        GivenItem::Bicycle => ("辆", "单车"),
+        GivenItem::SportsCar => ("辆", "跑车"),
+        GivenItem::OffRoadVehicle => ("辆", "越野车"),
+        GivenItem::Truck => ("辆", "货车"),
+        GivenItem::Necklace => ("条", "项链"),
+        GivenItem::Handbag => ("个", "皮包"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1173,6 +1187,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
     const CUISINE: [&str; 4] = ["回味还在", "吃得挺满足", "吃得正香", "吃撑了"];
     const DESSERT: [&str; 4] = ["嘴里还留着甜", "吃得挺开心", "甜得正满足", "甜得发腻"];
     const SOUP: [&str; 4] = ["胃里还暖着", "喝得挺舒服", "浑身暖和", "喝得肚子发胀"];
+    const ICE_TREAT: [&str; 4] = ["嘴里还凉丝丝的", "吃得挺凉快", "凉得正舒服", "冰得头疼"];
     let words = match item {
         GivenItem::Cigarette => &CIGARETTE,
         GivenItem::Alcohol => &ALCOHOL,
@@ -1185,6 +1200,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         GivenItem::Cuisine => &CUISINE,
         GivenItem::Dessert => &DESSERT,
         GivenItem::Soup => &SOUP,
+        GivenItem::IceTreat => &ICE_TREAT,
         // A valuable has an empty curve, so no effect ever names one.
         GivenItem::Watch
         | GivenItem::Gem
@@ -1200,7 +1216,13 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::Car
         | GivenItem::Motorcycle
         | GivenItem::Boat
-        | GivenItem::Horse => return "",
+        | GivenItem::Horse
+        | GivenItem::Bicycle
+        | GivenItem::SportsCar
+        | GivenItem::OffRoadVehicle
+        | GivenItem::Truck
+        | GivenItem::Necklace
+        | GivenItem::Handbag => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -1258,6 +1280,8 @@ pub(crate) fn needs_line(
         (habits.sugar, "很想吃点甜的"),
         (habits.salty, "很想吃点咸的"),
         (habits.spicy, "很想吃点辣的"),
+        (habits.hotpot, "很想吃顿火锅"),
+        (habits.ice, "很想吃点冰的"),
     ]
     .into_iter()
     .filter_map(|(set, words)| (set == Some(true)).then_some(words))
@@ -1412,6 +1436,13 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         NakedDancingTogether => "和对方一起裸舞",
         MassagingTogether => "让对方给自己按摩",
         NakedMassagingTogether => "和对方脱了衣服互相按摩",
+        DiscoTogether => "和对方一起蹦迪",
+        RockClimbingTogether => "和对方一起攀岩",
+        EatingMushroomsTogether => "和对方一起吃迷幻蘑菇",
+        SunbathingTogether => "和对方一起晒日光浴",
+        HouseViewingTogether => "和对方一起看房",
+        EatingHotpotTogether => "和对方一起吃火锅",
+        OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
 }
@@ -2172,6 +2203,7 @@ impl WaterWear {
             foreground,
             Some(
                 eros_engine_core::events::EventKind::SwimmingTogether
+                    | eros_engine_core::events::EventKind::SunbathingTogether
                     | eros_engine_core::events::EventKind::ScubaDivingTogether
                     | eros_engine_core::events::EventKind::SurfingTogether
                     | eros_engine_core::events::EventKind::HotSpringTogether
@@ -2205,8 +2237,8 @@ pub(crate) fn water_clothing(
     use eros_engine_core::events::{
         ActionGroup,
         EventKind::{
-            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
-            SwimmingTogether,
+            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
+            SurfingTogether, SwimmingTogether,
         },
     };
     let towel = || Some(towel_line(wear.romance_compatible));
@@ -2216,6 +2248,9 @@ pub(crate) fn water_clothing(
         // §7): nothing on unless a 1:1 picture's action says otherwise.
         eros_engine_core::events::EventKind::HavingSexTogether => Some("什么都没穿"),
         SwimmingTogether => swimsuit(wear, true),
+        // Dressed as a swim, though dry (spec 2026-12-06-together-actions-
+        // dances-items-habits-and-lucky-color-design.md §2.1).
+        SunbathingTogether => swimsuit(wear, true),
         ScubaDivingTogether => swimsuit(wear, true),
         SurfingTogether => swimsuit(wear, true),
         HotSpringTogether => swimsuit(wear, true).or_else(towel),
@@ -2377,9 +2412,10 @@ pub(crate) fn persona_traits(
 /// food, has a taste for sweet, salt or spice, and whether she is on a diet
 /// (spec 2026-10-28-outing-indulgence-needs-and-habits-design.md §3,
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
-/// design.md §5): `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`,
-/// `gluttony`, `sugar`, `salty`, `spicy`, `diet`; a key that is not a boolean
-/// reads as unset.
+/// design.md §5; 2026-12-06-together-actions-dances-items-habits-and-lucky-
+/// color-design.md §5): `art_metadata.smoking`, `alcoholic`, `drug`,
+/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `diet`;
+/// a key that is not a boolean reads as unset.
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
     let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
     eros_engine_core::needs::Habits {
@@ -2391,6 +2427,8 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
         sugar: key("sugar"),
         salty: key("salty"),
         spicy: key("spicy"),
+        hotpot: key("hotpot"),
+        ice: key("ice"),
         diet: key("diet"),
     }
 }
@@ -6005,6 +6043,35 @@ mod tests {
         }
     }
 
+    /// `hotpot` and `ice` each name their own craving (spec 2026-12-06-
+    /// together-actions-dances-items-habits-and-lucky-color-design.md §5).
+    #[test]
+    fn hotpot_and_ice_name_their_cravings() {
+        use eros_engine_core::needs::{Habits, NeedLevel::*, Needs};
+        let n = Needs {
+            social: Mid,
+            emotional: Mid,
+            outing: Mid,
+            indulgence: High,
+        };
+        let hotpot = Habits {
+            hotpot: Some(true),
+            ..Habits::default()
+        };
+        let ice = Habits {
+            ice: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(needs_line(&n, hotpot, 0.5).as_deref(), Some("很想吃顿火锅"));
+        assert_eq!(needs_line(&n, ice, 0.5).as_deref(), Some("很想吃点冰的"));
+        let both = Habits {
+            hotpot: Some(true),
+            ..ice
+        };
+        assert_eq!(needs_line(&n, both, 0.0).as_deref(), Some("很想吃顿火锅"));
+        assert_eq!(needs_line(&n, both, 0.99).as_deref(), Some("很想吃点冰的"));
+    }
+
     /// A high `indulgence` names one habit that is `true`, `pick` choosing
     /// in the order smoking, alcoholic, drug, coffee.
     #[test]
@@ -7484,6 +7551,10 @@ mod tests {
             (None, Some(true), Some(false), None)
         );
         assert_eq!(with(serde_json::json!({"diet": true})).diet, Some(true));
+        let h = with(serde_json::json!({"hotpot": true, "ice": false}));
+        assert_eq!((h.hotpot, h.ice), (Some(true), Some(false)));
+        let h = with(serde_json::json!({"hotpot": "true", "ice": 0}));
+        assert_eq!((h.hotpot, h.ice), (None, None));
         assert_eq!(
             with(serde_json::json!({"gluttony": false})).gluttony,
             Some(false)
@@ -10201,6 +10272,14 @@ mod tests {
             words(GivenItem::Soup),
             ["胃里还暖着", "喝得挺舒服", "浑身暖和", "喝得肚子发胀"]
         );
+        assert_eq!(
+            words(GivenItem::IceTreat),
+            ["嘴里还凉丝丝的", "吃得挺凉快", "凉得正舒服", "冰得头疼"]
+        );
+        assert_eq!(
+            given_phrase(GivenItem::IceTreat, Some("哈根达斯"), 1),
+            "1 份「哈根达斯」"
+        );
     }
 
     #[test]
@@ -10219,6 +10298,12 @@ mod tests {
             GivenItem::Motorcycle,
             GivenItem::Boat,
             GivenItem::Horse,
+            GivenItem::Bicycle,
+            GivenItem::SportsCar,
+            GivenItem::OffRoadVehicle,
+            GivenItem::Truck,
+            GivenItem::Necklace,
+            GivenItem::Handbag,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -10250,6 +10335,13 @@ mod tests {
             (GivenItem::Motorcycle, "辆", "摩托车"),
             (GivenItem::Boat, "艘", "船"),
             (GivenItem::Horse, "匹", "马"),
+            (GivenItem::IceTreat, "份", "冰品"),
+            (GivenItem::Bicycle, "辆", "单车"),
+            (GivenItem::SportsCar, "辆", "跑车"),
+            (GivenItem::OffRoadVehicle, "辆", "越野车"),
+            (GivenItem::Truck, "辆", "货车"),
+            (GivenItem::Necklace, "条", "项链"),
+            (GivenItem::Handbag, "个", "皮包"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(
@@ -11062,6 +11154,13 @@ mod tests {
             (UserAction::AskMassage, "想让你帮忙按摩"),
             (UserAction::MassageTogether, "想给你按摩"),
             (UserAction::MassageNakedTogether, "想和你脱了衣服互相按摩"),
+            (UserAction::DiscoTogether, "想和你一起去蹦迪"),
+            (UserAction::RockClimbTogether, "想和你一起攀岩"),
+            (UserAction::MushroomTogether, "想和你一起吃迷幻蘑菇"),
+            (UserAction::SunbatheTogether, "想和你一起晒日光浴"),
+            (UserAction::ViewHouseTogether, "想和你一起去看房"),
+            (UserAction::HotpotTogether, "想和你一起吃火锅"),
+            (UserAction::HighSpeedRailTogether, "想和你一起坐高铁"),
         ] {
             assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
         }
@@ -11069,6 +11168,13 @@ mod tests {
             (EventKind::NakedDancingTogether, "和对方一起裸舞"),
             (EventKind::MassagingTogether, "让对方给自己按摩"),
             (EventKind::NakedMassagingTogether, "和对方脱了衣服互相按摩"),
+            (EventKind::DiscoTogether, "和对方一起蹦迪"),
+            (EventKind::RockClimbingTogether, "和对方一起攀岩"),
+            (EventKind::EatingMushroomsTogether, "和对方一起吃迷幻蘑菇"),
+            (EventKind::SunbathingTogether, "和对方一起晒日光浴"),
+            (EventKind::HouseViewingTogether, "和对方一起看房"),
+            (EventKind::EatingHotpotTogether, "和对方一起吃火锅"),
+            (EventKind::OnHighSpeedRailTogether, "和对方一起坐高铁"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }
@@ -11231,7 +11337,7 @@ mod tests {
                     chemistry,
                     coin: false,
                 };
-                for k in [ScubaDivingTogether, SurfingTogether] {
+                for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
                     assert_eq!(
                         water_clothing(Some(k), &wear),
                         water_clothing(Some(SwimmingTogether), &wear),

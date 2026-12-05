@@ -189,6 +189,13 @@ pub enum EventKindDto {
     NakedDancingTogether,
     MassagingTogether,
     NakedMassagingTogether,
+    DiscoTogether,
+    RockClimbingTogether,
+    EatingMushroomsTogether,
+    SunbathingTogether,
+    HouseViewingTogether,
+    EatingHotpotTogether,
+    OnHighSpeedRailTogether,
     CustomTogether,
 }
 
@@ -334,6 +341,13 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::NakedDancingTogether => EventKind::NakedDancingTogether,
             EventKindDto::MassagingTogether => EventKind::MassagingTogether,
             EventKindDto::NakedMassagingTogether => EventKind::NakedMassagingTogether,
+            EventKindDto::DiscoTogether => EventKind::DiscoTogether,
+            EventKindDto::RockClimbingTogether => EventKind::RockClimbingTogether,
+            EventKindDto::EatingMushroomsTogether => EventKind::EatingMushroomsTogether,
+            EventKindDto::SunbathingTogether => EventKind::SunbathingTogether,
+            EventKindDto::HouseViewingTogether => EventKind::HouseViewingTogether,
+            EventKindDto::EatingHotpotTogether => EventKind::EatingHotpotTogether,
+            EventKindDto::OnHighSpeedRailTogether => EventKind::OnHighSpeedRailTogether,
             EventKindDto::CustomTogether => EventKind::CustomTogether,
         }
     }
@@ -465,6 +479,13 @@ impl From<EventKind> for EventKindDto {
             EventKind::NakedDancingTogether => EventKindDto::NakedDancingTogether,
             EventKind::MassagingTogether => EventKindDto::MassagingTogether,
             EventKind::NakedMassagingTogether => EventKindDto::NakedMassagingTogether,
+            EventKind::DiscoTogether => EventKindDto::DiscoTogether,
+            EventKind::RockClimbingTogether => EventKindDto::RockClimbingTogether,
+            EventKind::EatingMushroomsTogether => EventKindDto::EatingMushroomsTogether,
+            EventKind::SunbathingTogether => EventKindDto::SunbathingTogether,
+            EventKind::HouseViewingTogether => EventKindDto::HouseViewingTogether,
+            EventKind::EatingHotpotTogether => EventKindDto::EatingHotpotTogether,
+            EventKind::OnHighSpeedRailTogether => EventKindDto::OnHighSpeedRailTogether,
             EventKind::CustomTogether => EventKindDto::CustomTogether,
         }
     }
@@ -3084,6 +3105,33 @@ mod tests {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
             assert_eq!(EventKind::from(dto), kind);
+            assert!(
+                serde_json::from_value::<DrawEventRequest>(
+                    json!({"event_key": "k", "kinds": [wire]})
+                )
+                .is_err(),
+                "{wire}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §2: placed, never drawn.
+    #[test]
+    fn the_seven_together_kinds_of_v2_10_2_are_placed_kinds_on_the_wire() {
+        for (kind, wire) in [
+            (EventKind::DiscoTogether, "disco_together"),
+            (EventKind::RockClimbingTogether, "rock_climbing_together"),
+            (EventKind::EatingMushroomsTogether, "eating_mushrooms_together"),
+            (EventKind::SunbathingTogether, "sunbathing_together"),
+            (EventKind::HouseViewingTogether, "house_viewing_together"),
+            (EventKind::EatingHotpotTogether, "eating_hotpot_together"),
+            (EventKind::OnHighSpeedRailTogether, "on_high_speed_rail_together"),
+        ] {
+            let dto = EventKindDto::from(kind);
+            assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
+            assert_eq!(EventKind::from(dto), kind);
+            assert_eq!(EventKind::parse(wire), Some(kind));
             assert!(
                 serde_json::from_value::<DrawEventRequest>(
                     json!({"event_key": "k", "kinds": [wire]})

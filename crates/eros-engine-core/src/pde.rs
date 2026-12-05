@@ -49,19 +49,19 @@ pub const UNUSED_SUBSTANCE_ACCEPT: f64 = 1.0 / 3.0;
 
 /// Whether the habit roll refuses this turn's give: a `give` the persona's
 /// keys roll on (`Habits::rolls_on`: an item whose habit key is explicitly
-/// `false`, or food, a dish or a dessert while she is on a diet), with `roll`
-/// (uniform in [0, 1)) at or above `UNUSED_SUBSTANCE_ACCEPT`. Rolled before the judge,
-/// so the judge can be told. A `smoke_together`, `smoke_weed_together` or
-/// `drink_together` is rolled as a give of its item is (spec 2026-11-23-
-/// twelve-together-actions-and-propose-design.md §5).
+/// `false`, or food, a dish, a dessert or an ice treat while she is on a
+/// diet), with `roll` (uniform in [0, 1)) at or above
+/// `UNUSED_SUBSTANCE_ACCEPT`. Rolled before the judge, so the judge can be
+/// told. A `smoke_together`, `smoke_weed_together` or `drink_together` is
+/// rolled as a give of its item is (spec 2026-11-23-twelve-together-actions-
+/// and-propose-design.md §5); a `hotpot_together` on `hotpot` and `diet`
+/// (`Habits::rolls_on_action`).
 pub fn refuses_give(event: &Event, habits: Habits, roll: f64) -> bool {
     match event {
         Event::UserMessage {
             action: Some(action),
             ..
-        } => action
-            .consumed()
-            .is_some_and(|(item, _)| habits.rolls_on(item) && roll >= UNUSED_SUBSTANCE_ACCEPT),
+        } => habits.rolls_on_action(action) && roll >= UNUSED_SUBSTANCE_ACCEPT,
         _ => false,
     }
 }
@@ -2124,5 +2124,128 @@ mod tests {
         assert!(!together_ruled_out(&sex, false, tier5));
         let toilet = action_msg(UserAction::ToiletTogether);
         assert!(together_ruled_out(&toilet, true, 1.0));
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §2: each of the seven is asked and refused as the action it
+    /// mirrors; the disco, the house and the train are out of a `fantasy`
+    /// world; the three thrill ones are read by `risky`.
+    #[test]
+    fn the_seven_together_actions_of_v2_10_2_mirror_their_models() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        let risky = |t: Taste| PersonaTraits {
+            risky: t,
+            ..PersonaTraits::default()
+        };
+        for (action, model) in [
+            (UserAction::DiscoTogether, UserAction::AdventureTogether),
+            (UserAction::RockClimbTogether, UserAction::SkiTogether),
+            (UserAction::MushroomTogether, UserAction::AdventureTogether),
+            (UserAction::SunbatheTogether, UserAction::SwimTogether),
+            (UserAction::ViewHouseTogether, UserAction::WalkTogether),
+            (UserAction::HotpotTogether, UserAction::DrinkTogether),
+            (UserAction::HighSpeedRailTogether, UserAction::WalkTogether),
+        ] {
+            assert!(action.together_kind().is_some(), "{action:?}");
+            assert_eq!(action.group(), model.group(), "{action:?}");
+            assert_eq!(action.refusal_lines(), model.refusal_lines(), "{action:?}");
+            assert_eq!(action.speaks_emotionally(), model.speaks_emotionally());
+            assert!(!action.is_passion());
+            assert_eq!(action.fkk_undress(true, true), Some(crate::events::Undress::Naked));
+            for taste in [Taste::Love, Taste::Dislike] {
+                assert_eq!(
+                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.0),
+                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.0),
+                    "{action:?}"
+                );
+                assert_eq!(
+                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.9),
+                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.9),
+                    "{action:?}"
+                );
+            }
+            let modern_only = matches!(
+                action,
+                UserAction::DiscoTogether
+                    | UserAction::ViewHouseTogether
+                    | UserAction::HighSpeedRailTogether
+            );
+            assert_eq!(
+                world_ruled_out(&action_msg(action.clone()), Setting::Fantasy),
+                modern_only,
+                "{action:?}"
+            );
+            assert!(!world_ruled_out(&action_msg(action.clone()), Setting::Modern));
+        }
+        assert_eq!(
+            UserAction::MushroomTogether.refusal_lines(),
+            [crate::affinity::AffinityLine::Bond]
+        );
+        assert_eq!(
+            UserAction::HighSpeedRailTogether.refusal_lines(),
+            [crate::affinity::AffinityLine::Chemistry]
+        );
+        assert_eq!(UserAction::MushroomTogether.consumed(), None);
+    }
+
+    /// Spec 2026-12-06 §2.2: a hot pot is a dish she takes, but the habit
+    /// roll reads it on `hotpot` and `diet`, never on `gluttony`.
+    #[test]
+    fn a_hotpot_rolls_on_hotpot_and_diet() {
+        use crate::needs::Habits;
+        let hotpot = action_msg(UserAction::HotpotTogether);
+        assert_eq!(
+            UserAction::HotpotTogether.consumed(),
+            Some((crate::types::GivenItem::Cuisine, 1))
+        );
+        let with = |h: Habits| refuses_give(&hotpot, h, 0.99);
+        assert!(with(Habits {
+            hotpot: Some(false),
+            ..Habits::default()
+        }));
+        assert!(with(Habits {
+            diet: Some(true),
+            hotpot: Some(true),
+            ..Habits::default()
+        }));
+        assert!(!with(Habits {
+            gluttony: Some(false),
+            ..Habits::default()
+        }));
+        assert!(!with(Habits {
+            hotpot: Some(true),
+            ..Habits::default()
+        }));
+        assert!(!with(Habits::default()));
+        assert!(!refuses_give(
+            &hotpot,
+            Habits {
+                hotpot: Some(false),
+                ..Habits::default()
+            },
+            0.1
+        ));
+        // A give of a dish still reads `gluttony`, not `hotpot`.
+        let dish = action_msg(UserAction::Give {
+            item: crate::types::GivenItem::Cuisine,
+            name: None,
+            quantity: 1,
+        });
+        assert!(!refuses_give(
+            &dish,
+            Habits {
+                hotpot: Some(false),
+                ..Habits::default()
+            },
+            0.99
+        ));
+        assert!(refuses_give(
+            &dish,
+            Habits {
+                gluttony: Some(false),
+                ..Habits::default()
+            },
+            0.99
+        ));
     }
 }
