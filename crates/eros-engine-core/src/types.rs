@@ -3430,7 +3430,10 @@ mod tests {
             (UserAction::SunbatheTogether, "sunbathe_together"),
             (UserAction::ViewHouseTogether, "view_house_together"),
             (UserAction::HotpotTogether, "hotpot_together"),
-            (UserAction::HighSpeedRailTogether, "high_speed_rail_together"),
+            (
+                UserAction::HighSpeedRailTogether,
+                "high_speed_rail_together",
+            ),
         ] {
             let json = serde_json::json!({ "type": wire });
             assert_eq!(serde_json::to_value(&action).unwrap(), json);

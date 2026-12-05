@@ -6439,7 +6439,10 @@ mod validate_payload_tests {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
                 .unwrap_or_else(|e| panic!("{wire}: {e}"));
             assert_eq!(dto.to_core().unwrap(), want, "{wire}");
-            assert_eq!(serde_json::to_value(&want).unwrap(), serde_json::json!({"type": wire}));
+            assert_eq!(
+                serde_json::to_value(&want).unwrap(),
+                serde_json::json!({"type": wire})
+            );
             let view = UserActionView::from_metadata_action(
                 &serde_json::json!({"type": wire, "response": "accept"}),
             )

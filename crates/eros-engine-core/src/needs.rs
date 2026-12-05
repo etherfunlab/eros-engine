@@ -107,10 +107,7 @@ impl Habits {
             || (self.diet == Some(true)
                 && matches!(
                     item,
-                    GivenItem::Food
-                        | GivenItem::Cuisine
-                        | GivenItem::Dessert
-                        | GivenItem::IceTreat
+                    GivenItem::Food | GivenItem::Cuisine | GivenItem::Dessert | GivenItem::IceTreat
                 ))
     }
 

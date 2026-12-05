@@ -3122,11 +3122,17 @@ mod tests {
         for (kind, wire) in [
             (EventKind::DiscoTogether, "disco_together"),
             (EventKind::RockClimbingTogether, "rock_climbing_together"),
-            (EventKind::EatingMushroomsTogether, "eating_mushrooms_together"),
+            (
+                EventKind::EatingMushroomsTogether,
+                "eating_mushrooms_together",
+            ),
             (EventKind::SunbathingTogether, "sunbathing_together"),
             (EventKind::HouseViewingTogether, "house_viewing_together"),
             (EventKind::EatingHotpotTogether, "eating_hotpot_together"),
-            (EventKind::OnHighSpeedRailTogether, "on_high_speed_rail_together"),
+            (
+                EventKind::OnHighSpeedRailTogether,
+                "on_high_speed_rail_together",
+            ),
         ] {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));

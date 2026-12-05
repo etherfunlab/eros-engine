@@ -17,7 +17,8 @@ use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
 use super::turn::{TurnFacts, WINDOW_MINUTES};
 use crate::prompt::{
-    item_list, meta_str, persona_local_time, swimsuit, towel_line, NowContext, WaterWear,
+    item_list, lucky_color, meta_str, persona_local_time, swimsuit, towel_line, NowContext,
+    WaterWear,
 };
 use crate::state::AppState;
 
@@ -187,7 +188,10 @@ pub(crate) async fn inherited(
 /// secretary-design.md §5); so is `[刚才所在]`, right after `[此刻所在]` (spec
 /// 2026-12-04-turn-facts-and-scene-state-design.md §4.3).
 /// `[对方想让她换上]`, after `[上次穿着]`, is `asked`, and absent without an
-/// accepted `ask_wear` (spec 2026-12-01-ask-wear-design.md §8). Pure.
+/// accepted `ask_wear` (spec 2026-12-01-ask-wear-design.md §8). `[幸运色]`,
+/// right after `[穿搭设定]`, is the card's `lucky_color`, and absent without
+/// it (spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+/// design.md §6). Pure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn steward_payload(
     persona: &CompanionPersona,
@@ -212,8 +216,11 @@ pub(crate) fn steward_payload(
     let last_place = present(last_place)
         .map(|s| format!("[刚才所在]\n{s}\n\n"))
         .unwrap_or_default();
+    let lucky = lucky_color(persona)
+        .map(|c| format!("[幸运色]\n{c}\n\n"))
+        .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n[衣柜]\n{items}\n\n\
+        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n{lucky}[衣柜]\n{items}\n\n\
          [上次穿着]\n{last_worn}\n\n{asked}{state}{place}{last_place}[此刻时间]\n{now}\n\n\
          [最近场景]\n{scene}\n\n[对方最新消息]\n{latest}",
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
@@ -230,7 +237,8 @@ pub(crate) fn steward_payload(
 /// attempt answered, and the payload sections the picture's row does not
 /// already hold, each as sent, the empty string where the payload wrote
 /// `（无）`; `asked` only when the payload has `[对方想让她换上]` (spec
-/// 2026-12-01-ask-wear-design.md §8). Pure.
+/// 2026-12-01-ask-wear-design.md §8), `lucky_color` only when it has
+/// `[幸运色]`. Pure.
 fn steward_audit(
     persona: &CompanionPersona,
     worn: Option<&LastWorn>,
@@ -248,6 +256,9 @@ fn steward_audit(
     });
     if let Some(asked) = asked {
         v["asked"] = asked.into();
+    }
+    if let Some(c) = lucky_color(persona) {
+        v["lucky_color"] = c.into();
     }
     if let Some(id) = generation_id {
         v["generation_id"] = id.into();
@@ -470,6 +481,59 @@ mod tests {
             "LATEST",
         );
         assert_eq!(s, EVERY_SECTION);
+    }
+
+    /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
+    /// design.md §6: `[幸运色]` right after `[穿搭设定]`, in the audit too;
+    /// without the key, or with a blank or wrong-shaped one, neither changes.
+    #[test]
+    fn the_lucky_color_follows_the_brief() {
+        let worn = LastWorn {
+            clothing: "米色开衫".into(),
+            source: Some("steward".into()),
+            wear: None,
+            minutes: 10,
+        };
+        let build = |p: &CompanionPersona| {
+            steward_payload(
+                p,
+                Some(&worn),
+                None,
+                Some("短途旅游；在坐火车"),
+                None,
+                None,
+                &taipei_evening(),
+                "SCENE",
+                "LATEST",
+            )
+        };
+        let meta = [
+            ("appearance", "auburn hair"),
+            ("clothing", "平时穿白衬衫配百褶裙"),
+            ("timezone", "Asia/Taipei"),
+        ];
+        let mut with = test_persona_with_meta(&meta);
+        with.genome.art_metadata["lucky_color"] = serde_json::json!(" 红色 ");
+        assert_eq!(
+            build(&with),
+            EVERY_SECTION.replace(
+                "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                "平时穿白衬衫配百褶裙\n\n[幸运色]\n红色\n\n[衣柜]"
+            )
+        );
+        let now = taipei_evening();
+        assert_eq!(
+            steward_audit(&with, Some(&worn), None, &now, "ok", None)["lucky_color"],
+            "红色"
+        );
+        for absent in [serde_json::json!(""), serde_json::json!(7)] {
+            let mut p = test_persona_with_meta(&meta);
+            p.genome.art_metadata["lucky_color"] = absent;
+            assert_eq!(build(&p), EVERY_SECTION);
+            assert!(steward_audit(&p, Some(&worn), None, &now, "ok", None)
+                .get("lucky_color")
+                .is_none());
+        }
     }
 
     /// The payload [`payload_has_every_section_in_order`] builds.

@@ -2151,7 +2151,10 @@ mod tests {
             assert_eq!(action.refusal_lines(), model.refusal_lines(), "{action:?}");
             assert_eq!(action.speaks_emotionally(), model.speaks_emotionally());
             assert!(!action.is_passion());
-            assert_eq!(action.fkk_undress(true, true), Some(crate::events::Undress::Naked));
+            assert_eq!(
+                action.fkk_undress(true, true),
+                Some(crate::events::Undress::Naked)
+            );
             for taste in [Taste::Love, Taste::Dislike] {
                 assert_eq!(
                     taste_roll(&action_msg(action.clone()), &risky(taste), 0.0),
@@ -2175,7 +2178,10 @@ mod tests {
                 modern_only,
                 "{action:?}"
             );
-            assert!(!world_ruled_out(&action_msg(action.clone()), Setting::Modern));
+            assert!(!world_ruled_out(
+                &action_msg(action.clone()),
+                Setting::Modern
+            ));
         }
         assert_eq!(
             UserAction::MushroomTogether.refusal_lines(),

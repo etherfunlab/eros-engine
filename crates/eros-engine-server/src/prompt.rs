@@ -2529,6 +2529,16 @@ fn species_labels(persona: &CompanionPersona) -> Option<(String, String)> {
 
 /// `来自 X 星，故乡是 Y。` from whichever of `planet` and `hometown` is set.
 /// Earth (`earth` in any case, or `地球`) is no planet; `星` is not doubled.
+/// Her lucky colour (spec 2026-12-06-together-actions-dances-items-habits-
+/// and-lucky-color-design.md §6): `art_metadata.lucky_color`, trimmed; empty
+/// or of the wrong shape reads as absent. Read by the reply prompt's identity
+/// sentence and by the wardrobe steward.
+pub(crate) fn lucky_color(persona: &CompanionPersona) -> Option<&str> {
+    meta_str(persona, "lucky_color")
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+}
+
 fn origin_sentence(persona: &CompanionPersona) -> String {
     let set = |key: &str| {
         meta_str(persona, key)
@@ -2736,8 +2746,11 @@ fn render_prompt(
     .map(|label| format!("{label}，"))
     .collect();
     let identity = format!(
-        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}",
+        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}",
         origin = origin_sentence(persona),
+        lucky = lucky_color(persona)
+            .map(|c| format!("你的幸运色是{c}。"))
+            .unwrap_or_default(),
     );
     // Iron rule ⓪. Human (or no species) keeps the original text byte for byte.
     let rule0 = match &species {
@@ -9935,6 +9948,36 @@ mod tests {
             s.contains("你是 Aria，半神，女性，24 岁，INFP 性格。\n"),
             "unknown species renders verbatim, trimmed: {s}"
         );
+    }
+
+    #[test]
+    fn the_lucky_color_follows_the_identity_sentence() {
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        let render = |p: &CompanionPersona| prompt_for(p, None);
+        let plain = render(&with(serde_json::json!({"hometown": "台南"})));
+        assert!(plain.contains("故乡是 台南。\n"), "{plain}");
+        let lucky = render(&with(
+            serde_json::json!({"hometown": "台南", "lucky_color": " 薄荷绿 "}),
+        ));
+        assert!(
+            lucky.contains("故乡是 台南。你的幸运色是薄荷绿。\n"),
+            "{lucky}"
+        );
+        assert_eq!(lucky.replace("你的幸运色是薄荷绿。", ""), plain);
+        for absent in [
+            serde_json::json!(""),
+            serde_json::json!("  "),
+            serde_json::json!(3),
+            serde_json::json!(["红色"]),
+        ] {
+            let p = with(serde_json::json!({"hometown": "台南", "lucky_color": absent}));
+            assert_eq!(lucky_color(&p), None);
+            assert_eq!(render(&p), plain, "{absent}");
+        }
     }
 
     #[test]

@@ -4,8 +4,8 @@
 - **Status:** Approved
 - **Type:** Engine change. No migration. Wire change: additive (seven
   together action types and the seven event kinds they place, thirteen
-  dance styles, seven give items, card `spec_version` `"1.4"` with three
-  keys) and one removal (`give` no longer takes `cash`). No new route,
+  dance styles, eight give items, three `ask_wear` styles, card
+  `spec_version` `"1.4"` with three keys) and one removal (`give` no longer takes `cash`). No new route,
   frame or config key.
 - **Owner:** enriquephl (sole dev)
 - **Release:** v2.10.2
@@ -113,12 +113,13 @@ Added to the styles an `ask_dancing`, a `dance_together` and a
 | `taike` | 台客舞 |
 | `belly` | 埃及肚皮舞 |
 
-`pole`, `arabic` and `hiphop` exist and stay as they are. `custom` stays
-last. Thirty-six named styles and `custom`.
+`pole`, `arabic`, `hiphop` and `flamenco` (弗拉明戈, which is also
+弗拉明格) exist and stay as they are. `custom` stays last. Thirty-six named
+styles and `custom`.
 
-## 4. Give items
+## 4. Give items and outfits
 
-### 4.1 Six valuables
+### 4.1 Seven valuables
 
 | item | unit, word |
 |---|---|
@@ -128,6 +129,7 @@ last. Thirty-six named styles and `custom`.
 | `truck` | 辆, 货车 |
 | `necklace` | 条, 项链 |
 | `handbag` | 个, 皮包 |
+| `book` | 本, 书 |
 
 Valuables as the existing ones: no curve, no need move, no habit key.
 `car`, `motorcycle` and `jewelry` stay.
@@ -158,6 +160,18 @@ Handing over cash and a `tip` were the same act; `tip` stays.
   published schema therefore still lists `cash`; its description says it
   is returned for old rows and refused on a request. The request and
   response enums are not split.
+
+### 4.4 Three `ask_wear` styles
+
+| style | words | group |
+|---|---|---|
+| `leaves` | 树叶做的衣服 | naturism |
+| `ninja` | 忍者服 | general |
+| `samurai` | 日本武士服 | general |
+
+`leaves` covers about as much as `towel`, so it has the naturism group's
+rules: read by the `naturism` key, an `emotional` reply, a refusal drops
+chemistry. None is kept into the water. `custom` stays last.
 
 ## 5. Two habit keys: `hotpot` and `ice`
 
@@ -216,12 +230,16 @@ For `cash`: dropping the core item too would make stored rows unreadable
 **Owner's:** the seven actions and their groups; mushrooms in the thrill
 group; the dance list, with eight street styles beside `hiphop`;
 `soft_drink` unchanged; no dance habit; the six valuables, `cash` out;
-the ice treat; the `hotpot` and `ice` keys; card 1.4; the lucky colour
-read by both the reply prompt and the steward.
+the ice treat; the book; the `leaves`, `ninja` and `samurai` outfits; the
+`hotpot` and `ice` keys; card 1.4; the lucky colour read by both the reply
+prompt and the steward.
 
 **Engine's calls** (open to overturn): every name and wording above; the
 mirrors and durations of §2; the three `modern`-only actions; mushrooms
-reading `risky` alone; sunbathing dressed as a swim but dry; hot pot
+reading `risky` alone; sunbathing dressed as a swim but dry, and a
+swimsuit or towel she changed into kept into it; the book a valuable;
+`leaves` in the naturism group, `ninja` and `samurai` general, and their
+words; no second flamenco; hot pot
 taken and lingering as one unnamed dish; `diet` rolling on hot pot and on
 an ice treat; the ice treat's unit, curve and effect words; stored `cash`
 kept readable, the one shared `item` enum still listing it, the rejection

@@ -771,15 +771,49 @@ impl EventKind {
             | HouseViewingTogether
             | EatingHotpotTogether
             | CustomTogether => EventCategory::Short,
-            AsleepTogether | FightingTogether | HikingTogether | SkiingTogether
-            | AdventuringTogether | FishingTogether | NakedHikingTogether | NakedSkiingTogether
-            | DiscoTogether | RockClimbingTogether | EatingMushroomsTogether
+            AsleepTogether
+            | FightingTogether
+            | HikingTogether
+            | SkiingTogether
+            | AdventuringTogether
+            | FishingTogether
+            | NakedHikingTogether
+            | NakedSkiingTogether
+            | DiscoTogether
+            | RockClimbingTogether
+            | EatingMushroomsTogether
             | OnHighSpeedRailTogether
-            | TempWork | ExMessage | GotHitByStranger | GotHitBySuperior | GotHitByClient
-            | Breakup | WorkingOut | Reading | Gaming | AwayFromPhone | Unwell | Irritable
-            | Busy | InBattle | Asleep | OutShopping | BrosGathering | SisGathering | OnTheRoad
-            | WatchingShow | HavingSex | WantToGoOut | WantToGoHome | TakingSpace | FellOut
-            | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving => EventCategory::Mid,
+            | TempWork
+            | ExMessage
+            | GotHitByStranger
+            | GotHitBySuperior
+            | GotHitByClient
+            | Breakup
+            | WorkingOut
+            | Reading
+            | Gaming
+            | AwayFromPhone
+            | Unwell
+            | Irritable
+            | Busy
+            | InBattle
+            | Asleep
+            | OutShopping
+            | BrosGathering
+            | SisGathering
+            | OnTheRoad
+            | WatchingShow
+            | HavingSex
+            | WantToGoOut
+            | WantToGoHome
+            | TakingSpace
+            | FellOut
+            | OnABoat
+            | OnACruise
+            | OnABus
+            | OnATrain
+            | OnAPlane
+            | Driving => EventCategory::Mid,
             Sick | Period | Hospitalized | PostSurgery => EventCategory::Body,
             BusinessTrip | ShortTrip | LongTrip | HometownVisit | TravelingTogether => {
                 EventCategory::Trip
@@ -903,14 +937,29 @@ impl EventKind {
             | DiscoTogether
             | RockClimbingTogether
             | EatingMushroomsTogether => Some(ActionGroup::Thrill),
-            WalkingTogether | JoggingTogether | YogaTogether | StargazingTogether
-            | HorseRidingTogether | DrinkingTogether | SmokingTogether | AsleepTogether
-            | WorkingOutTogether | SwimmingTogether | CyclingTogether | HikingTogether
-            | FishingTogether | DancingTogether | SingingTogether | HotSpringTogether
-            | SaunaTogether | MassagingTogether | CustomTogether | SunbathingTogether
-            | HouseViewingTogether | EatingHotpotTogether | OnHighSpeedRailTogether => {
-                Some(ActionGroup::General)
-            }
+            WalkingTogether
+            | JoggingTogether
+            | YogaTogether
+            | StargazingTogether
+            | HorseRidingTogether
+            | DrinkingTogether
+            | SmokingTogether
+            | AsleepTogether
+            | WorkingOutTogether
+            | SwimmingTogether
+            | CyclingTogether
+            | HikingTogether
+            | FishingTogether
+            | DancingTogether
+            | SingingTogether
+            | HotSpringTogether
+            | SaunaTogether
+            | MassagingTogether
+            | CustomTogether
+            | SunbathingTogether
+            | HouseViewingTogether
+            | EatingHotpotTogether
+            | OnHighSpeedRailTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -5926,12 +5975,32 @@ mod tests {
     fn the_seven_together_kinds_of_v2_10_2_mirror_their_models() {
         for (kind, model, wire) in [
             (DiscoTogether, AdventuringTogether, "disco_together"),
-            (RockClimbingTogether, SkiingTogether, "rock_climbing_together"),
-            (EatingMushroomsTogether, AdventuringTogether, "eating_mushrooms_together"),
+            (
+                RockClimbingTogether,
+                SkiingTogether,
+                "rock_climbing_together",
+            ),
+            (
+                EatingMushroomsTogether,
+                AdventuringTogether,
+                "eating_mushrooms_together",
+            ),
             (SunbathingTogether, SwimmingTogether, "sunbathing_together"),
-            (HouseViewingTogether, WalkingTogether, "house_viewing_together"),
-            (EatingHotpotTogether, DrinkingTogether, "eating_hotpot_together"),
-            (OnHighSpeedRailTogether, HikingTogether, "on_high_speed_rail_together"),
+            (
+                HouseViewingTogether,
+                WalkingTogether,
+                "house_viewing_together",
+            ),
+            (
+                EatingHotpotTogether,
+                DrinkingTogether,
+                "eating_hotpot_together",
+            ),
+            (
+                OnHighSpeedRailTogether,
+                HikingTogether,
+                "on_high_speed_rail_together",
+            ),
         ] {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(EventKind::parse(wire), Some(kind));
@@ -5941,14 +6010,21 @@ mod tests {
             assert_eq!(kind.slot(), model.slot(), "{kind:?}");
             assert_eq!(kind.place(), model.place(), "{kind:?}");
             assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
-            assert_eq!(kind.speaks_emotionally(), model.speaks_emotionally(), "{kind:?}");
+            assert_eq!(
+                kind.speaks_emotionally(),
+                model.speaks_emotionally(),
+                "{kind:?}"
+            );
             for roll in [0.0, 0.5, 1.0] {
                 assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
             }
             assert_eq!(kind.clothed_counterpart(), None);
             assert!(!kind.has_naturism_counterpart(), "{kind:?}");
             for compatible in [true, false] {
-                assert_eq!(kind.undressed_by_fkk(true, compatible), Some(Undress::Naked));
+                assert_eq!(
+                    kind.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked)
+                );
                 assert_eq!(kind.undressed_by_fkk(false, compatible), None);
             }
             assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind));
@@ -5963,7 +6039,10 @@ mod tests {
             assert!(!kind.is_wet(), "{kind:?}");
         }
         assert_eq!(DiscoTogether.together_group(), Some(ActionGroup::Thrill));
-        assert_eq!(SunbathingTogether.together_group(), Some(ActionGroup::General));
+        assert_eq!(
+            SunbathingTogether.together_group(),
+            Some(ActionGroup::General)
+        );
         assert!(SwimmingTogether.is_wet());
         assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
         assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
