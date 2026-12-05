@@ -516,7 +516,13 @@ pub(crate) fn run_group_turn(
                 instance_id: c.instance_id,
             });
             let seat_scopes = turn.scopes(seat.member_session_id);
-            let compatible = eros_engine_core::scope::romance_compatible(seat_scopes.1);
+            // The speaker's pair as what the user starts reads it (spec
+            // 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5).
+            let pair = eros_engine_core::scope::pair_read(
+                seat_scopes.1,
+                seat.affinity.chemistry_score(),
+            );
+            let compatible = pair.compatible;
             let draws = matches!(
                 plan.action_type,
                 ActionType::ReplyImage | ActionType::ReplyTextImage
@@ -535,11 +541,7 @@ pub(crate) fn run_group_turn(
                     chrono::Utc::now(),
                     None,
                     crate::prompt::persona_traits(&seat.persona).cycle_health(),
-                    crate::prompt::WaterWear::of(
-                        &seat.persona,
-                        compatible,
-                        seat.affinity.chemistry_score(),
-                    ),
+                    crate::prompt::WaterWear::of(&seat.persona, pair),
                 )
                 .await
             } else {

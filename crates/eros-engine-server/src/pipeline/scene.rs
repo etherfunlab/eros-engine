@@ -503,6 +503,9 @@ pub(crate) struct SecretaryTurn {
     pub scene: Option<String>,
     pub user_image: Option<crate::pipeline::turn::UserImage>,
     pub stored_place: Option<StoredPlace>,
+    /// The pair's compatibility as the turn read it (`scope::pair_read`),
+    /// which words a stored `fkk` in the secretary's `[此刻状态]`.
+    pub romance_compatible: bool,
 }
 
 /// Ask the secretary where she is now that the turn is over, and record its

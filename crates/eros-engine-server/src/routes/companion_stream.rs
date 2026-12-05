@@ -523,7 +523,7 @@ pub struct UserActionDto {
     /// `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,
     /// `hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,
     /// `hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,
-    /// or `custom` with `name`. It names the outfit to her and in the picture;
+    /// `yukata`, or `custom` with `name`. It names the outfit to her and in the picture;
     /// `underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put
     /// the ask under the rules of their group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,8 +573,10 @@ pub struct UserActionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(max_length = 120)]
     pub content: Option<String>,
-    /// Together actions only (`422` on any other action): `true` makes the
-    /// event an fkk (天体) event. A naturism-group action ignores it.
+    /// Together actions and `ask_wear` only (`422` on any other action). On a
+    /// together action `true` makes the event an fkk (天体) event; a
+    /// naturism-group action ignores it. On `ask_wear` `true` asks for the
+    /// outfit half undressed, for that turn; `topless` ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fkk: Option<bool>,
 }
@@ -851,8 +853,11 @@ impl UserActionDto {
                     .ok_or("action.content is required for date")?,
             },
         };
-        if self.fkk.is_some() && action.together_kind().is_none() {
-            return Err("action.fkk is only for together actions".into());
+        if self.fkk.is_some()
+            && action.together_kind().is_none()
+            && !matches!(action, UserAction::AskWear { .. })
+        {
+            return Err("action.fkk is only for together actions and ask_wear".into());
         }
         Ok(action)
     }
@@ -6597,12 +6602,16 @@ mod validate_payload_tests {
         serde_json::from_value(action).unwrap()
     }
 
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §5.1; spec 2026-12-05-
+    /// sauna-ladder-and-ask-wear-fkk-design.md §7.1.
     #[test]
-    fn fkk_is_for_together_actions_only() {
+    fn fkk_is_for_together_actions_and_ask_wear() {
         for bad in [
             serde_json::json!({"type": "kiss", "fkk": true}),
             serde_json::json!({"type": "kiss", "fkk": false}),
-            serde_json::json!({"type": "ask_wear", "fkk": true}),
+            serde_json::json!({"type": "ask_strip", "fkk": true}),
+            serde_json::json!({"type": "strip", "fkk": true}),
+            serde_json::json!({"type": "ask_dancing", "fkk": true}),
         ] {
             let err = dto(bad.clone()).to_core().unwrap_err();
             assert!(err.contains("action.fkk"), "{bad}: {err}");
@@ -6612,6 +6621,12 @@ mod validate_payload_tests {
             serde_json::json!({"type": "yoga_naked_together", "fkk": false}),
             serde_json::json!({"type": "custom_together", "text": "放风筝", "fkk": true}),
             serde_json::json!({"type": "sex_together", "remain_clothing": true, "fkk": true}),
+            serde_json::json!({"type": "ask_wear", "fkk": true}),
+            serde_json::json!({"type": "ask_wear", "fkk": false}),
+            serde_json::json!({"type": "ask_wear", "style": "maid", "fkk": true}),
+            serde_json::json!({"type": "ask_wear", "style": "yukata", "fkk": true}),
+            serde_json::json!({"type": "ask_wear", "style": "topless", "fkk": true}),
+            serde_json::json!({"type": "ask_wear", "style": "custom", "name": "白衬衫", "fkk": true}),
         ] {
             assert!(dto(ok.clone()).to_core().is_ok(), "{ok}");
         }
@@ -6647,6 +6662,14 @@ mod validate_payload_tests {
         assert_eq!(
             action_of(serde_json::json!({"type": "jog_together", "fkk": true})),
             serde_json::json!({"type": "jog_together", "fkk": true})
+        );
+        assert_eq!(
+            action_of(serde_json::json!({"type": "ask_wear", "style": "maid", "fkk": true})),
+            serde_json::json!({"type": "ask_wear", "style": "maid", "fkk": true})
+        );
+        assert_eq!(
+            action_of(serde_json::json!({"type": "ask_wear", "style": "maid", "fkk": false})),
+            serde_json::json!({"type": "ask_wear", "style": "maid"})
         );
         for plain in [
             serde_json::json!({"type": "jog_together"}),

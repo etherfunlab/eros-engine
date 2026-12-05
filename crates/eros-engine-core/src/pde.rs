@@ -124,7 +124,10 @@ pub fn taste_roll(
 /// passion-actions-design.md §6.1) or an `ask_wear` of the passion group
 /// (spec 2026-12-01-ask-wear-design.md §5) from a pair whose scopes are not
 /// romance-compatible. Not a roll, and no bypass: such a pair always refuses.
-pub fn romance_ruled_out(event: &Event) -> bool {
+/// The pair is read through `scope::pair_read` with its `chemistry` score, so
+/// at chemistry tier 5 no pair is ruled out (spec 2026-12-05-sauna-ladder-and-
+/// ask-wear-fkk-design.md §5).
+pub fn romance_ruled_out(event: &Event, chemistry: f64) -> bool {
     match event {
         Event::UserMessage {
             action: Some(a),
@@ -138,7 +141,7 @@ pub fn romance_ruled_out(event: &Event) -> bool {
                     if s.group() == crate::events::ActionGroup::Sex
             ) =>
         {
-            !crate::scope::romance_compatible(*affinity_scope)
+            !crate::scope::pair_read(*affinity_scope, chemistry).compatible
         }
         _ => false,
     }
@@ -150,8 +153,9 @@ pub fn romance_ruled_out(event: &Event) -> bool {
 /// pair that is not romance-compatible unless it says `ignore_orientation`
 /// (spec 2026-11-27-passion-group-design.md §4, §5.4). No naturism action is
 /// ruled out for compatibility (spec 2026-11-27-together-action-groups-
-/// design.md §5.1).
-pub fn together_ruled_out(event: &Event, machine: bool) -> bool {
+/// design.md §5.1). The pair is read through `scope::pair_read` with its
+/// `chemistry` score, as [`romance_ruled_out`] reads it.
+pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool {
     match event {
         Event::UserMessage {
             action: Some(UserAction::ToiletTogether),
@@ -167,7 +171,7 @@ pub fn together_ruled_out(event: &Event, machine: bool) -> bool {
                 }),
             affinity_scope,
             ..
-        } => !crate::scope::romance_compatible(*affinity_scope),
+        } => !crate::scope::pair_read(*affinity_scope, chemistry).compatible,
         _ => false,
     }
 }
@@ -1146,7 +1150,7 @@ mod tests {
         use crate::scope::{AffinityScope, MemoryScope};
         let strip = action_msg(UserAction::Strip);
         assert!(
-            romance_ruled_out(&strip),
+            romance_ruled_out(&strip, 0.0),
             "engine defaults are not compatible"
         );
         let mut romantic = strip.clone();
@@ -1159,7 +1163,7 @@ mod tests {
             *memory_scope = MemoryScope::Full;
             *affinity_scope = AffinityScope::full();
         }
-        assert!(!romance_ruled_out(&romantic));
+        assert!(!romance_ruled_out(&romantic, 0.0));
         let mut neutral_fallback = strip.clone();
         if let Event::UserMessage {
             memory_scope,
@@ -1170,9 +1174,9 @@ mod tests {
             *memory_scope = MemoryScope::NeutralOnly;
             *affinity_scope = AffinityScope::full();
         }
-        assert!(!romance_ruled_out(&neutral_fallback));
-        assert!(!romance_ruled_out(&action_msg(UserAction::Kiss)));
-        assert!(!romance_ruled_out(&user_msg("hi")));
+        assert!(!romance_ruled_out(&neutral_fallback, 0.0));
+        assert!(!romance_ruled_out(&action_msg(UserAction::Kiss), 0.0));
+        assert!(!romance_ruled_out(&user_msg("hi"), 0.0));
     }
 
     /// No naturism action is ruled out before the judge for romance
@@ -1202,7 +1206,7 @@ mod tests {
         for a in [UserAction::ShowerTogether, UserAction::BathTogether] {
             for (memory, affinity, _) in scopes {
                 assert!(
-                    !together_ruled_out(&scoped(a.clone(), memory, affinity), false),
+                    !together_ruled_out(&scoped(a.clone(), memory, affinity), false, 0.0),
                     "{a:?} {memory:?} {affinity:?}"
                 );
             }
@@ -1210,12 +1214,21 @@ mod tests {
         for (memory, affinity, _) in scopes {
             assert!(!together_ruled_out(
                 &scoped(UserAction::SaunaTogether, memory, affinity),
-                false
+                false,
+                0.0
             ));
         }
-        assert!(!together_ruled_out(&action_msg(UserAction::Strip), false));
-        assert!(!together_ruled_out(&action_msg(UserAction::Kiss), false));
-        assert!(!together_ruled_out(&user_msg("hi"), false));
+        assert!(!together_ruled_out(
+            &action_msg(UserAction::Strip),
+            false,
+            0.0
+        ));
+        assert!(!together_ruled_out(
+            &action_msg(UserAction::Kiss),
+            false,
+            0.0
+        ));
+        assert!(!together_ruled_out(&user_msg("hi"), false, 0.0));
     }
 
     /// A machine never goes to the toilet, and no naturism action is refused
@@ -1256,7 +1269,7 @@ mod tests {
             for compatible in [false, true] {
                 for machine in [false, true] {
                     assert!(
-                        !together_ruled_out(&scoped(a.clone(), compatible), machine),
+                        !together_ruled_out(&scoped(a.clone(), compatible), machine, 0.0),
                         "{a:?} compatible {compatible} machine {machine}"
                     );
                 }
@@ -1264,8 +1277,8 @@ mod tests {
         }
         for compatible in [false, true] {
             let toilet = scoped(UserAction::ToiletTogether, compatible);
-            assert!(together_ruled_out(&toilet, true));
-            assert!(!together_ruled_out(&toilet, false));
+            assert!(together_ruled_out(&toilet, true, 0.0));
+            assert!(!together_ruled_out(&toilet, false, 0.0));
         }
         for a in [
             UserAction::SaunaTogether,
@@ -1282,7 +1295,7 @@ mod tests {
         ] {
             for compatible in [false, true] {
                 assert!(
-                    !together_ruled_out(&scoped(a.clone(), compatible), true),
+                    !together_ruled_out(&scoped(a.clone(), compatible), true, 0.0),
                     "{a:?}"
                 );
             }
@@ -1464,8 +1477,8 @@ mod tests {
             e
         };
         let dip = |compatible| scoped(UserAction::SkinnyDipTogether, compatible);
-        assert!(!together_ruled_out(&dip(false), false));
-        assert!(!together_ruled_out(&dip(true), false));
+        assert!(!together_ruled_out(&dip(false), false, 0.0));
+        assert!(!together_ruled_out(&dip(true), false, 0.0));
         assert!(period_refuses(
             &action_msg(UserAction::SkinnyDipTogether),
             true,
@@ -1485,7 +1498,7 @@ mod tests {
             UserAction::FishTogether,
         ] {
             assert!(
-                !together_ruled_out(&scoped(a.clone(), false), true),
+                !together_ruled_out(&scoped(a.clone(), false), true, 0.0),
                 "{a:?}"
             );
             assert!(!period_refuses(&action_msg(a.clone()), true, 0.9), "{a:?}");
@@ -1499,8 +1512,8 @@ mod tests {
         ));
         // The naked ride is dry, so never rolled.
         let ride = |compatible| scoped(UserAction::RideHorseNakedTogether, compatible);
-        assert!(!together_ruled_out(&ride(false), false));
-        assert!(!together_ruled_out(&ride(true), false));
+        assert!(!together_ruled_out(&ride(false), false, 0.0));
+        assert!(!together_ruled_out(&ride(true), false, 0.0));
         assert!(!period_refuses(
             &action_msg(UserAction::RideHorseNakedTogether),
             true,
@@ -1546,17 +1559,27 @@ mod tests {
         };
         assert!(together_ruled_out(
             &scoped(UserAction::sex_together(), false),
-            false
+            false,
+            0.0
         ));
         assert!(!together_ruled_out(
             &scoped(UserAction::sex_together(), true),
-            false
+            false,
+            0.0
         ));
-        assert!(!together_ruled_out(&scoped(bypass.clone(), false), false));
-        assert!(!together_ruled_out(&scoped(bypass.clone(), true), false));
+        assert!(!together_ruled_out(
+            &scoped(bypass.clone(), false),
+            false,
+            0.0
+        ));
+        assert!(!together_ruled_out(
+            &scoped(bypass.clone(), true),
+            false,
+            0.0
+        ));
         for a in [UserAction::ShowerTogether, UserAction::StreakTogether] {
             assert!(
-                !together_ruled_out(&scoped(a.clone(), false), false),
+                !together_ruled_out(&scoped(a.clone(), false), false, 0.0),
                 "{a:?}"
             );
         }
@@ -1574,8 +1597,8 @@ mod tests {
         };
         // The default scopes are not romance-compatible.
         let e = action_msg(a);
-        assert!(!together_ruled_out(&e, false));
-        assert!(!together_ruled_out(&e, true));
+        assert!(!together_ruled_out(&e, false, 0.0));
+        assert!(!together_ruled_out(&e, true, 0.0));
         assert!(!period_refuses(&e, true, 0.99));
         for s in [Setting::Modern, Setting::Fantasy] {
             assert!(!world_ruled_out(&e, s), "{s:?}");
@@ -1788,8 +1811,8 @@ mod tests {
             UserAction::AskMassage,
             UserAction::Strip,
         ] {
-            assert!(romance_ruled_out(&action_msg(a.clone())), "{a:?}");
-            assert!(!romance_ruled_out(&compatible(a.clone())), "{a:?}");
+            assert!(romance_ruled_out(&action_msg(a.clone()), 0.0), "{a:?}");
+            assert!(!romance_ruled_out(&compatible(a.clone()), 0.0), "{a:?}");
         }
         for a in [
             UserAction::Kiss,
@@ -1799,7 +1822,7 @@ mod tests {
             UserAction::dance_naked_together(),
             UserAction::dance_together(),
         ] {
-            assert!(!romance_ruled_out(&action_msg(a.clone())), "{a:?}");
+            assert!(!romance_ruled_out(&action_msg(a.clone()), 0.0), "{a:?}");
         }
     }
 
@@ -1967,8 +1990,8 @@ mod tests {
                 e
             };
             assert_eq!(
-                romance_ruled_out(&event(UserAction::AskStrip)),
-                romance_ruled_out(&event(UserAction::Strip)),
+                romance_ruled_out(&event(UserAction::AskStrip), 0.0),
+                romance_ruled_out(&event(UserAction::Strip), 0.0),
                 "{scope:?}"
             );
         }
@@ -1977,7 +2000,7 @@ mod tests {
             *affinity_scope = AffinityScope::default();
         }
         assert_eq!(
-            romance_ruled_out(&incompatible),
+            romance_ruled_out(&incompatible, 0.0),
             !crate::scope::romance_compatible(AffinityScope::default())
         );
         // No taste key reads it.
@@ -2056,18 +2079,50 @@ mod tests {
         let styles = WearStyle::ALL.map(Some).into_iter().chain([None]);
         for style in styles {
             assert_eq!(
-                romance_ruled_out(&event(style, AffinityScope::default())),
+                romance_ruled_out(&event(style, AffinityScope::default()), 0.0),
                 matches!(style, Some(WearStyle::Lingerie | WearStyle::SexyPajamas)),
                 "{style:?}"
             );
             assert!(
-                !romance_ruled_out(&event(style, AffinityScope::full())),
+                !romance_ruled_out(&event(style, AffinityScope::full()), 0.0),
                 "{style:?}"
             );
             assert!(
-                !together_ruled_out(&event(style, AffinityScope::default()), false),
+                !together_ruled_out(&event(style, AffinityScope::default()), false, 0.0),
                 "{style:?}"
             );
         }
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: at
+    /// chemistry tier 5 the passion gate is open to a pair that is not
+    /// romance-compatible, for each of its five actions; just below it the
+    /// gate is shut; a machine's toilet is ruled out at any chemistry.
+    #[test]
+    fn the_passion_gate_opens_at_chemistry_tier_five() {
+        use crate::affinity::tier_floor;
+        use crate::types::WearStyle;
+        let tier5 = tier_floor(5);
+        let wear = |style| UserAction::AskWear {
+            style: Some(style),
+            name: None,
+        };
+        for a in [
+            UserAction::Strip,
+            UserAction::AskStrip,
+            UserAction::FrenchKiss,
+            wear(WearStyle::Lingerie),
+            wear(WearStyle::SexyPajamas),
+        ] {
+            let e = action_msg(a.clone());
+            assert!(romance_ruled_out(&e, tier5 - 1e-9), "{a:?}");
+            assert!(!romance_ruled_out(&e, tier5), "{a:?}");
+            assert!(!romance_ruled_out(&e, 1.0), "{a:?}");
+        }
+        let sex = action_msg(UserAction::sex_together());
+        assert!(together_ruled_out(&sex, false, tier5 - 1e-9));
+        assert!(!together_ruled_out(&sex, false, tier5));
+        let toilet = action_msg(UserAction::ToiletTogether);
+        assert!(together_ruled_out(&toilet, true, 1.0));
     }
 }

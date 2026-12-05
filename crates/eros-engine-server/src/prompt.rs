@@ -2048,6 +2048,9 @@ pub(crate) const SWIM_NAKED_CHEMISTRY: f64 = 0.95;
 
 /// What the water clothing reads besides the kind (spec 2026-11-27 §4).
 /// `virgin` starts as the card's `is_virgin`; `coin` picks tier 1's swimsuit.
+/// `romance_compatible` and `chemistry` are the pair as
+/// `scope::pair_read` reads it (spec 2026-12-05-sauna-ladder-and-ask-wear-
+/// fkk-design.md §5).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WaterWear {
     pub romance_compatible: bool,
@@ -2059,13 +2062,13 @@ pub(crate) struct WaterWear {
 
 impl WaterWear {
     /// The persona's gender and card virginity, the pair's compatibility and
-    /// chemistry, and a fair coin.
-    pub(crate) fn of(persona: &CompanionPersona, romance_compatible: bool, chemistry: f64) -> Self {
+    /// chemistry as `pair` reads them, and a fair coin.
+    pub(crate) fn of(persona: &CompanionPersona, pair: eros_engine_core::scope::PairRead) -> Self {
         WaterWear {
-            romance_compatible,
+            romance_compatible: pair.compatible,
             wearer: wearer(persona),
             virgin: persona_traits(persona).is_virgin,
-            chemistry,
+            chemistry: pair.chemistry,
             coin: rand::thread_rng().gen(),
         }
     }
@@ -2103,8 +2106,9 @@ impl WaterWear {
 /// nude kind, nothing on; a swim or a hot spring, the swimsuit of her
 /// gender, compatibility, virginity and chemistry tier (spec 2026-11-27-
 /// swim-outfit-ladder-and-fish-together-design.md §4), a hot spring falling
-/// back to the sauna's towel where the ladder writes nothing; a sauna, a
-/// towel, loose for a compatible pair. `None` for any other foreground.
+/// back to the towel, loose for a compatible pair, where the ladder writes
+/// nothing; a sauna, its own ladder ([`sauna_line`]). `None` for any other
+/// foreground.
 pub(crate) fn water_clothing(
     foreground: Option<eros_engine_core::events::EventKind>,
     wear: &WaterWear,
@@ -2126,12 +2130,29 @@ pub(crate) fn water_clothing(
         ScubaDivingTogether => swimsuit(wear, true),
         SurfingTogether => swimsuit(wear, true),
         HotSpringTogether => swimsuit(wear, true).or_else(towel),
-        SaunaTogether => towel(),
+        SaunaTogether => Some(sauna_line(wear)),
         _ => None,
     }
 }
 
-/// The sauna's towel: loose for a romance-compatible pair.
+/// The sauna's ladder over the pair's chemistry tier (spec 2026-12-05-sauna-
+/// ladder-and-ask-wear-fkk-design.md §4). A compatible pair: a bathrobe, a
+/// towel, a loose towel on tiers 3 and 4, nothing on tier 5. Any other pair
+/// climbs later and stops at the towel; its loose towel at tier 5 is the
+/// compatible tier 3 that `scope::pair_read` reads it as.
+pub(crate) fn sauna_line(wear: &WaterWear) -> &'static str {
+    const BATHROBE: &str = "身上只穿着一件浴袍";
+    let tier = eros_engine_core::affinity::tier_index(wear.chemistry);
+    match (wear.romance_compatible, tier) {
+        (true, 1) | (false, 1 | 2) => BATHROBE,
+        (true, 2) | (false, _) => towel_line(false),
+        (true, 3 | 4) => towel_line(true),
+        (true, _) => "什么都没穿",
+    }
+}
+
+/// The towel she is asked into and the hot spring's fallback: loose for a
+/// romance-compatible pair.
 pub(crate) fn towel_line(romance_compatible: bool) -> &'static str {
     if romance_compatible {
         "身上只松松地裹着一条浴巾"
@@ -6651,6 +6672,121 @@ mod tests {
 
     const NAVY: &str = "navy one-piece swimsuit with name patch and a front drain flap";
 
+    /// What `WaterWear::of` reads for a pair of `scope` at `chemistry`.
+    fn wear_read(
+        scope: eros_engine_core::scope::AffinityScope,
+        chemistry: f64,
+        wearer: Wearer,
+        virgin: bool,
+    ) -> WaterWear {
+        let pair = eros_engine_core::scope::pair_read(scope, chemistry);
+        wear(pair.compatible, wearer, virgin, pair.chemistry, true)
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §4: the sauna's
+    /// ladder for both pairs on all five chemistry tiers, any gender.
+    #[test]
+    fn the_sauna_ladder_by_pair_and_chemistry_tier() {
+        use eros_engine_core::affinity::tier_floor;
+        use eros_engine_core::events::EventKind::SaunaTogether;
+        use eros_engine_core::scope::AffinityScope;
+        const ROBE: &str = "身上只穿着一件浴袍";
+        const TOWEL: &str = "身上只裹着一条浴巾";
+        const LOOSE: &str = "身上只松松地裹着一条浴巾";
+        const NAKED: &str = "什么都没穿";
+        let table = [
+            (1, ROBE, ROBE),
+            (2, TOWEL, ROBE),
+            (3, LOOSE, TOWEL),
+            (4, LOOSE, TOWEL),
+            (5, NAKED, LOOSE),
+        ];
+        for w in [Wearer::Female, Wearer::Male, Wearer::Other] {
+            for (tier, compatible, other) in table {
+                let top = if tier == 5 {
+                    1.0
+                } else {
+                    tier_floor(tier + 1) - 1e-9
+                };
+                for chemistry in [tier_floor(tier), top] {
+                    for virgin in [false, true] {
+                        let line = |scope| {
+                            water_clothing(
+                                Some(SaunaTogether),
+                                &wear_read(scope, chemistry, w, virgin),
+                            )
+                        };
+                        assert_eq!(
+                            line(AffinityScope::full()),
+                            Some(compatible),
+                            "compatible, tier {tier}, {w:?}"
+                        );
+                        assert_eq!(
+                            line(AffinityScope::bond()),
+                            Some(other),
+                            "not compatible, tier {tier}, {w:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: a pair that
+    /// is not compatible wears the compatible tier-3 row of the swim ladder
+    /// and the loose towel once its chemistry is in tier 5, and what it wore
+    /// just below.
+    #[test]
+    fn an_incompatible_pair_at_tier_five_is_dressed_as_compatible_tier_three() {
+        use eros_engine_core::affinity::tier_floor;
+        use eros_engine_core::events::EventKind::*;
+        use eros_engine_core::scope::AffinityScope;
+        let bond = AffinityScope::bond();
+        let below = tier_floor(5) - 1e-9;
+        let at = |k, chemistry, w, virgin| {
+            water_clothing(Some(k), &wear_read(bond, chemistry, w, virgin))
+        };
+        for k in [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            HotSpringTogether,
+        ] {
+            for chemistry in [tier_floor(5), 0.97, 1.0] {
+                assert_eq!(
+                    at(k, chemistry, Wearer::Female, false),
+                    Some("Bandeau bikini"),
+                    "{k:?}"
+                );
+                assert_eq!(at(k, chemistry, Wearer::Female, true), Some(NAVY), "{k:?}");
+                assert_eq!(
+                    at(k, chemistry, Wearer::Male, false),
+                    Some("swim trunks"),
+                    "{k:?}"
+                );
+            }
+            assert_eq!(
+                at(k, below, Wearer::Female, true),
+                Some("plain one-piece swimsuit"),
+                "{k:?}"
+            );
+            assert_eq!(
+                at(k, below, Wearer::Male, false),
+                Some("board shorts"),
+                "{k:?}"
+            );
+        }
+        // The hot spring's towel, for a gender the ladder does not dress.
+        assert_eq!(
+            at(HotSpringTogether, tier_floor(5), Wearer::Other, false),
+            Some("身上只松松地裹着一条浴巾")
+        );
+        assert_eq!(
+            at(HotSpringTogether, below, Wearer::Other, false),
+            Some("身上只裹着一条浴巾")
+        );
+    }
+
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §5; spec 2026-11-27-swim-outfit-ladder-and-
     /// fish-together-design.md §4, §5.
@@ -6683,13 +6819,14 @@ mod tests {
                     );
                 }
             }
-            // A sauna: a towel, loose for a compatible pair.
+            // A sauna on chemistry tier 3: a towel, loose for a compatible
+            // pair (its whole ladder is pinned below).
             assert_eq!(
-                at(SaunaTogether, wear(true, w, false, 0.97, true)),
+                at(SaunaTogether, wear(true, w, false, 0.5, true)),
                 Some(LOOSE)
             );
             assert_eq!(
-                at(SaunaTogether, wear(false, w, false, 0.97, true)),
+                at(SaunaTogether, wear(false, w, false, 0.5, true)),
                 Some(TOWEL)
             );
         }

@@ -2375,7 +2375,9 @@ mod tests {
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §5: a group picture during her sauna reads
-    /// the speaker's own scopes from the send.
+    /// the speaker's own scopes from the send, and her seat's chemistry
+    /// (tier 3 here) for the sauna's ladder (spec 2026-12-05-sauna-ladder-
+    /// and-ask-wear-fkk-design.md §4).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_picture_in_a_sauna_reads_the_speakers_scopes(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
@@ -2396,6 +2398,16 @@ mod tests {
                      now() + interval '50 minutes')",
         )
         .bind(instance_of(&f.pool, f.a).await)
+        .bind(f.a)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.companion_affinity \
+               (session_id, user_id, instance_id, intimacy, tension) \
+             SELECT id, user_id, instance_id, 0.5, 0.5 FROM engine.chat_sessions WHERE id = $1 \
+             ON CONFLICT (session_id) DO UPDATE SET intimacy = 0.5, tension = 0.5",
+        )
         .bind(f.a)
         .execute(&f.pool)
         .await

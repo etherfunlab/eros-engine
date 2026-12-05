@@ -135,16 +135,18 @@ pub(crate) struct TurnFacts {
     pub action: Option<UserAction>,
     /// How far the user's `fkk` on that action undresses the pair, by the
     /// turn's compatibility (spec 2026-12-05-fkk-and-thrill-moves-design.md
-    /// §6).
+    /// §6; for an `ask_wear`, spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-
+    /// design.md §7.2).
     pub action_undress: Option<Undress>,
     /// Her answer to the user's action.
     pub action_response: Option<ActionResponse>,
-    /// How far the user's `fkk` on the event under way undresses her this
-    /// turn, by the turn's compatibility: the foreground's, `None` on a turn
-    /// an accepted `ask_wear` or a passion act dresses. It shows over her
-    /// clothing in the picture and the reply ([`Self::shown_clothing`]); the
-    /// scene state keeps the clothing itself (spec 2026-12-05-fkk-and-thrill-
-    /// moves-design.md §6).
+    /// How far the user's `fkk` undresses her this turn, by the turn's
+    /// compatibility: the foreground's on the event under way; on a turn an
+    /// accepted `ask_wear` dresses, that ask's own, the event's never (spec
+    /// 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3); `None` on a
+    /// turn a passion act dresses. It shows over her clothing in the picture
+    /// and the reply ([`Self::shown_clothing`]); the scene state keeps the
+    /// clothing itself (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
     pub undress: Option<Undress>,
 }
 
@@ -507,6 +509,91 @@ mod tests {
             );
             assert_eq!(plain.shown_clothing(None), None);
         }
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3, §7.4: an
+    /// accepted `ask_wear` with `fkk` is shown half undressed over whichever
+    /// source dressed her, while `worn`, what the scene state and the picture
+    /// row keep, is the outfit alone.
+    #[test]
+    fn an_asked_outfit_with_fkk_is_shown_half_undressed_over_its_base() {
+        let asked = |engine: Option<&str>, fallback: Option<&str>| TurnFacts {
+            engine_clothing: engine.map(str::to_string),
+            asked: Some(AskedWear {
+                wear: "maid",
+                engine: None,
+                asked: "女仆装".into(),
+                fallback: fallback.map(str::to_string),
+            }),
+            undress: Some(Undress::Half),
+            ..Default::default()
+        };
+        let no_clothing = plan(None);
+        // The steward's answer.
+        let f = asked(None, Some("女仆装"));
+        let (base, by) = f.worn(&no_clothing, Some("黑白女仆装")).unwrap();
+        assert_eq!((base, by), ("黑白女仆装", BY_STEWARD));
+        assert_eq!(
+            f.shown_clothing(Some(base)),
+            Some(half_undressed("黑白女仆装"))
+        );
+        // The engine's line (a swimsuit from the ladder).
+        let f = asked(Some("Bandeau bikini"), None);
+        let (base, by) = f.worn(&no_clothing, None).unwrap();
+        assert_eq!((base, by), ("Bandeau bikini", BY_ENGINE));
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("旧衣服".into())),
+            Some(half_undressed("Bandeau bikini"))
+        );
+        // The style's words where no steward answers.
+        let f = asked(None, Some("女仆装"));
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("旧衣服".into())),
+            Some(half_undressed("女仆装"))
+        );
+        // The judge's clothing, for an ask that names no garment.
+        let f = asked(None, None);
+        assert_eq!(
+            f.reply_outfit(&plan(Some("白衬衫")), None),
+            Some(half_undressed("白衬衫"))
+        );
+        // No base at all: over 「衣服」, and the old outfit is not carried.
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("旧衣服".into())),
+            Some(half_undressed("衣服"))
+        );
+        // Without `fkk` the same turn is shown as it is.
+        let plain = TurnFacts {
+            undress: None,
+            ..asked(None, Some("女仆装"))
+        };
+        assert_eq!(
+            plain.reply_outfit(&plan(None), Some("旧衣服".into())),
+            Some("女仆装".into())
+        );
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3: the
+    /// user's line words an `ask_wear` with its half undress.
+    #[test]
+    fn the_user_line_words_an_ask_wear_with_fkk() {
+        use crate::prompt::FKK_HALF;
+        use eros_engine_core::types::WearStyle;
+        let f = TurnFacts {
+            user_text: "换上吧".into(),
+            action: Some(UserAction::AskWear {
+                style: Some(WearStyle::Maid),
+                name: None,
+            }),
+            action_undress: Some(Undress::Half),
+            action_response: Some(ActionResponse::Accept),
+            ..Default::default()
+        };
+        let line = f.user_line();
+        assert!(
+            line.starts_with(&format!("（想让你换上女仆装{FKK_HALF}）换上吧")),
+            "{line}"
+        );
     }
 
     #[test]

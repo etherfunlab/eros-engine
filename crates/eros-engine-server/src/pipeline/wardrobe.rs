@@ -58,7 +58,7 @@ const TOPLESS: &str = "上身什么都没穿";
 /// How an accepted `ask_wear` of `style` (with `name` for `custom`) dresses
 /// its picture, by the table of spec 2026-12-01-ask-wear-design.md §8: a
 /// swimsuit by the swim ladder without its naked rung, 泳衣 for a gender it
-/// does not dress; a towel by the sauna's lines; `topless` over `last`, the
+/// does not dress; a towel by the two towel lines; `topless` over `last`, the
 /// turn's last picture; the style's words, a custom name quoted. A `custom`
 /// without a name reads as an ask without a style. Pure.
 pub(crate) fn asked_wear(
@@ -755,6 +755,40 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §4, §6: an
+    /// asked-for towel reads compatibility alone, never the sauna's ladder,
+    /// and a yukata is its words.
+    #[test]
+    fn an_asked_for_towel_is_off_the_sauna_ladder_and_a_yukata_is_its_words() {
+        for chemistry in [0.0, 0.2, 0.5, 0.97] {
+            let ask = |compatible| {
+                asked_wear(
+                    Some(WearStyle::Towel),
+                    None,
+                    &water(Wearer::Female, compatible, chemistry),
+                    None,
+                )
+                .engine
+            };
+            assert_eq!(ask(true).as_deref(), Some("身上只松松地裹着一条浴巾"));
+            assert_eq!(ask(false).as_deref(), Some("身上只裹着一条浴巾"));
+        }
+        assert_eq!(
+            asked_wear(
+                Some(WearStyle::Yukata),
+                None,
+                &water(Wearer::Female, true, 0.5),
+                None
+            ),
+            AskedWear {
+                wear: "yukata",
+                engine: None,
+                asked: "日式浴衣".into(),
+                fallback: Some("日式浴衣".into()),
+            }
+        );
+    }
+
     /// Spec 2026-12-01-ask-wear-design.md §8, the table.
     #[test]
     fn asked_wear_by_style() {
@@ -777,7 +811,7 @@ mod tests {
         assert_eq!(a.fallback.as_deref(), Some("泳衣"));
         assert_eq!(a.asked, "泳衣");
 
-        // A towel: the sauna's two lines.
+        // A towel: the two towel lines.
         let a = ask(Some(Towel), None, &her);
         assert_eq!(a.engine.as_deref(), Some("身上只松松地裹着一条浴巾"));
         assert_eq!(a.fallback, a.engine);

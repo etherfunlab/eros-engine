@@ -576,10 +576,19 @@ impl UserAction {
         }
     }
 
-    /// How far the user's `fkk` undresses the kind this action places (spec
-    /// 2026-12-05-fkk-and-thrill-moves-design.md §6); `None` for every other
-    /// action.
+    /// How far the user's `fkk` undresses the pair: for a together action,
+    /// the kind it places (spec 2026-12-05-fkk-and-thrill-moves-design.md
+    /// §6); for an `ask_wear`, the outfit asked for half undressed, never
+    /// naked, when the pair reads as compatible and the style is not
+    /// `topless`, which is a way of wearing what she has on (spec 2026-12-05-
+    /// sauna-ladder-and-ask-wear-fkk-design.md §7.2). `None` for every other
+    /// action. `romance_compatible` is the pair as `scope::pair_read` reads
+    /// it.
     pub fn fkk_undress(&self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
+        if let UserAction::AskWear { style, .. } = self {
+            return (fkk && romance_compatible && *style != Some(WearStyle::Topless))
+                .then_some(Undress::Half);
+        }
         self.together_kind()?
             .undressed_by_fkk(fkk, romance_compatible)
     }
@@ -910,12 +919,13 @@ pub enum WearStyle {
     Gentleman,
     JkUniform,
     Jersey,
+    Yukata,
     Custom,
 }
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 30] = [
+    pub const ALL: [WearStyle; 31] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -945,6 +955,7 @@ impl WearStyle {
         WearStyle::Gentleman,
         WearStyle::JkUniform,
         WearStyle::Jersey,
+        WearStyle::Yukata,
         WearStyle::Custom,
     ];
 
@@ -980,6 +991,7 @@ impl WearStyle {
             WearStyle::Gentleman => "gentleman",
             WearStyle::JkUniform => "jk_uniform",
             WearStyle::Jersey => "jersey",
+            WearStyle::Yukata => "yukata",
             WearStyle::Custom => "custom",
         }
     }
@@ -1021,6 +1033,7 @@ impl WearStyle {
             WearStyle::Gentleman => "绅士服",
             WearStyle::JkUniform => "日式校服（JK 制服）",
             WearStyle::Jersey => "球衣",
+            WearStyle::Yukata => "日式浴衣",
             WearStyle::Custom => return None,
         })
     }
@@ -1042,7 +1055,8 @@ impl WearStyle {
     /// Whether she keeps this outfit into an event of `kind` instead of the
     /// engine dressing her for it (spec 2026-12-01-ask-wear-design.md §10): a
     /// swimsuit or a towel into any of the five clothed wet kinds, a bathrobe
-    /// into the hot spring and the sauna.
+    /// or a yukata into the hot spring and the sauna (spec 2026-12-05-sauna-
+    /// ladder-and-ask-wear-fkk-design.md §6).
     pub fn kept_in(self, kind: EventKind) -> bool {
         use EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SurfingTogether,
@@ -1057,7 +1071,9 @@ impl WearStyle {
                     | HotSpringTogether
                     | SaunaTogether
             ),
-            WearStyle::Bathrobe => matches!(kind, HotSpringTogether | SaunaTogether),
+            WearStyle::Bathrobe | WearStyle::Yukata => {
+                matches!(kind, HotSpringTogether | SaunaTogether)
+            }
             _ => false,
         }
     }
@@ -3015,6 +3031,7 @@ mod tests {
                 General,
             ),
             (WearStyle::Jersey, "jersey", Some("球衣"), General),
+            (WearStyle::Yukata, "yukata", Some("日式浴衣"), General),
             (WearStyle::Custom, "custom", None, General),
         ];
         assert_eq!(
@@ -3156,7 +3173,9 @@ mod tests {
             for k in kinds {
                 let want = match s {
                     WearStyle::Swimsuit | WearStyle::Towel => wet5.contains(&k),
-                    WearStyle::Bathrobe => matches!(k, HotSpringTogether | SaunaTogether),
+                    WearStyle::Bathrobe | WearStyle::Yukata => {
+                        matches!(k, HotSpringTogether | SaunaTogether)
+                    }
                     _ => false,
                 };
                 assert_eq!(s.kept_in(k), want, "{s:?} in {k:?}");
@@ -3243,5 +3262,27 @@ mod tests {
         );
         assert_eq!(UserAction::WalkTogether.fkk_undress(false, true), None);
         assert_eq!(UserAction::Kiss.fkk_undress(true, true), None);
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.2: `fkk` on
+    /// an `ask_wear` is the outfit half undressed for a pair that reads as
+    /// compatible, never naked, and nothing on `topless`.
+    #[test]
+    fn fkk_on_ask_wear_is_half_undressed() {
+        use crate::events::Undress;
+        let ask = |style| UserAction::AskWear { style, name: None };
+        for style in WearStyle::ALL {
+            let named = UserAction::AskWear {
+                style: Some(style),
+                name: (style == WearStyle::Custom).then(|| "白衬衫".to_string()),
+            };
+            let want = (style != WearStyle::Topless).then_some(Undress::Half);
+            assert_eq!(named.fkk_undress(true, true), want, "{style:?}");
+            assert_eq!(named.fkk_undress(true, false), None, "{style:?}");
+            assert_eq!(named.fkk_undress(false, true), None, "{style:?}");
+        }
+        assert_eq!(ask(None).fkk_undress(true, true), Some(Undress::Half));
+        assert_eq!(ask(None).fkk_undress(true, false), None);
+        assert_eq!(UserAction::AskStrip.fkk_undress(true, true), None);
     }
 }

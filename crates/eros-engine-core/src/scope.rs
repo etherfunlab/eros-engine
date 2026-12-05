@@ -330,6 +330,42 @@ pub fn romance_compatible(affinity: AffinityScope) -> bool {
     affinity.any_chemistry_axis()
 }
 
+/// A pair as the rules for what the user starts read it: what she wears in
+/// the water and in a towel, how far `fkk` undresses her, the passion gate
+/// (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairRead {
+    pub compatible: bool,
+    /// The chemistry line's score, as read.
+    pub chemistry: f64,
+}
+
+impl PairRead {
+    /// The chemistry tier, as read.
+    pub fn tier(self) -> u8 {
+        crate::affinity::tier_index(self.chemistry)
+    }
+}
+
+/// The pair of `affinity` scope and `chemistry` score as what the user starts
+/// reads it: a pair that is not romance-compatible, with its chemistry in
+/// tier 5, reads as a compatible pair at the floor of tier 3; every other
+/// pair reads as it is. What she starts herself reads [`romance_compatible`].
+pub fn pair_read(affinity: AffinityScope, chemistry: f64) -> PairRead {
+    let compatible = romance_compatible(affinity);
+    if !compatible && crate::affinity::tier_index(chemistry) == 5 {
+        PairRead {
+            compatible: true,
+            chemistry: crate::affinity::tier_floor(3),
+        }
+    } else {
+        PairRead {
+            compatible,
+            chemistry,
+        }
+    }
+}
+
 fn clamp01(x: f64) -> f64 {
     x.clamp(0.0, 1.0)
 }
@@ -623,6 +659,39 @@ mod tests {
         ];
         for (a, want) in cases {
             assert_eq!(romance_compatible(a), want, "{a:?}");
+        }
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: a pair that
+    /// is not compatible reads as a compatible pair at tier 3 once its
+    /// chemistry is in tier 5, and as itself below; a compatible pair always
+    /// reads as itself.
+    #[test]
+    fn pair_read_lifts_an_incompatible_pair_at_tier_five() {
+        use crate::affinity::{tier_floor, tier_index};
+        let tier5 = tier_floor(5);
+        for chemistry in [0.0, 0.2, 0.5, tier5 - 1e-9] {
+            let read = pair_read(AffinityScope::bond(), chemistry);
+            assert_eq!(
+                (read.compatible, read.chemistry),
+                (false, chemistry),
+                "{chemistry}"
+            );
+        }
+        for chemistry in [tier5, 0.95, 1.0] {
+            let read = pair_read(AffinityScope::bond(), chemistry);
+            assert!(read.compatible, "{chemistry}");
+            assert_eq!(read.tier(), 3, "{chemistry}");
+            assert_eq!(read.chemistry, tier_floor(3), "{chemistry}");
+        }
+        for chemistry in [0.0, 0.5, tier5, 0.97, 1.0] {
+            let read = pair_read(AffinityScope::full(), chemistry);
+            assert_eq!(
+                (read.compatible, read.chemistry),
+                (true, chemistry),
+                "{chemistry}"
+            );
+            assert_eq!(read.tier(), tier_index(chemistry));
         }
     }
 }

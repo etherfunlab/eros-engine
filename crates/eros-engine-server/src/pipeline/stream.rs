@@ -3150,11 +3150,11 @@ pub(crate) fn action_text(
         return None;
     };
     // The user's `fkk` words the action as asked (spec 2026-12-05-fkk-and-
-    // thrill-moves-design.md §6).
-    let undress = a.fkk_undress(
-        *fkk,
-        eros_engine_core::scope::romance_compatible(*affinity_scope),
-    );
+    // thrill-moves-design.md §6), for the pair as what the user starts reads
+    // it (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5).
+    let pair =
+        eros_engine_core::scope::pair_read(*affinity_scope, input.affinity.chemistry_score());
+    let undress = a.fkk_undress(*fkk, pair.compatible);
     Some(format!(
         "{}{}{}",
         crate::prompt::action_subject(a, undress),
@@ -3164,7 +3164,7 @@ pub(crate) fn action_text(
                 // (spec 2026-11-28-ask-strip-design.md §6).
                 matches!(a, eros_engine_core::types::UserAction::AskStrip).then(|| {
                     crate::prompt::ask_strip_outcomes(
-                        input.affinity.chem_tier(),
+                        pair.tier(),
                         crate::prompt::wearer(&input.persona),
                     )
                 })
@@ -5681,6 +5681,14 @@ pub(crate) fn run_stream_with(
             persona,
             signals,
         };
+        // The pair as what the user starts reads it (spec 2026-12-05-sauna-
+        // ladder-and-ask-wear-fkk-design.md §5): what she wears in the water
+        // and in a towel, how far `fkk` and an `ask_strip` undress her, and
+        // the passion gate. What she starts herself reads the scope alone.
+        let pair = eros_engine_core::scope::pair_read(
+            user_msg.affinity_scope,
+            input.affinity.chemistry_score(),
+        );
         // Lingering effects of accepted gives (spec 2026-10-12-given-item-
         // lingering-effects-design.md §5): read once and rendered once, so the
         // judge, the reply and the composer see the same text.
@@ -5840,7 +5848,7 @@ pub(crate) fn run_stream_with(
             separation.as_ref(),
             scare.as_ref(),
             date_back.as_ref(),
-            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+            pair.compatible,
         );
         // The reply's `刚才` and `约会`; its `正在经历`, `此刻所在` and `刚才所在`
         // are settled in the reply arm, on the turn's facts (spec 2026-12-04-
@@ -5934,7 +5942,7 @@ pub(crate) fn run_stream_with(
                 &chat_repo,
                 user_msg.session_id,
                 user_msg.user_message_id,
-                eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
+                pair.compatible,
             )
             .await
         } else {
@@ -5953,13 +5961,17 @@ pub(crate) fn run_stream_with(
         // for the outcome.
         // A passion gesture is gated the same way (spec 2026-11-28-dance-
         // massage-and-passion-actions-design.md §6.1).
-        let strip_refused = pde::romance_ruled_out(&input.event);
+        let strip_refused = pde::romance_ruled_out(&input.event, input.affinity.chemistry_score());
         // So is a together action the persona cannot have: a machine's toilet
         // (spec 2026-11-23-twelve-together-actions-and-propose-design.md
         // §4.1), and a sex_together from a pair that is not romance-compatible
         // unless it ignores orientation (spec 2026-11-27-passion-group-
         // design.md §4); no naturism action is.
-        let together_refused = pde::together_ruled_out(&input.event, traits.machine);
+        let together_refused = pde::together_ruled_out(
+            &input.event,
+            traits.machine,
+            input.affinity.chemistry_score(),
+        );
         // A together action her world does not have, a fight in a modern
         // one or a cycle in a fantasy one (spec 2026-11-23-hot-spring-fight-
         // challenge-bet-design.md §4, 2026-11-24-focused-tone-four-together-
@@ -6060,11 +6072,7 @@ pub(crate) fn run_stream_with(
                     let persona_c = input.persona.clone();
                     let session_id = user_msg.session_id;
                     let ask = crate::pipeline::scene::DirectorAsk {
-                        current_state: picture_state_of(
-                            &current,
-                            None,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                        ),
+                        current_state: picture_state_of(&current, None, pair.compatible),
                         just_now: event_lines.just_now.clone(),
                         now: crate::prompt::NowContext::for_user(
                             &user_msg.user_locale,
@@ -6279,7 +6287,7 @@ pub(crate) fn run_stream_with(
         ) = (&input.event, plan.action_response)
         {
             plan.clothing = Some(crate::prompt::self_stripped_clothing(
-                input.affinity.chem_tier(),
+                pair.tier(),
                 crate::prompt::wearer(&input.persona),
                 outfit.as_deref(),
             ));
@@ -7000,8 +7008,7 @@ pub(crate) fn run_stream_with(
                 // compatibility: the event line of the kind the action
                 // places, and the user's line (spec 2026-12-05-fkk-and-
                 // thrill-moves-design.md §6).
-                let compatible =
-                    eros_engine_core::scope::romance_compatible(user_msg.affinity_scope);
+                let compatible = pair.compatible;
                 let action_undress = user_msg
                     .action
                     .as_ref()
@@ -7072,11 +7079,7 @@ pub(crate) fn run_stream_with(
                         } else {
                             None
                         };
-                        let mut water = crate::prompt::WaterWear::of(
-                            &input.persona,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                            input.affinity.chemistry_score(),
-                        );
+                        let mut water = crate::prompt::WaterWear::of(&input.persona, pair);
                         if style == Some(WearStyle::Swimsuit) && water.could_be_virgin() {
                             narrow_virginity(&state.pool, user_msg.instance_id, &mut water).await;
                         }
@@ -7137,7 +7140,11 @@ pub(crate) fn run_stream_with(
                             .clone()
                             .filter(|_| !state.model_config.wardrobe_enabled())
                     });
-                    (clothing, None, None)
+                    // Asked for with `fkk`, the outfit is shown half
+                    // undressed on this turn, over whichever source dressed
+                    // her; the base alone is stored (spec 2026-12-05-sauna-
+                    // ladder-and-ask-wear-fkk-design.md §7.3, §7.4).
+                    (clothing, None, action_undress)
                 } else if let Some((i, _)) = &passion {
                     (Some(i.her_clothing.clone()), None, None)
                 } else {
@@ -7152,11 +7159,7 @@ pub(crate) fn run_stream_with(
                         foreground.map(|(kind, _, _)| kind),
                         placing,
                         undress,
-                        crate::prompt::WaterWear::of(
-                            &input.persona,
-                            eros_engine_core::scope::romance_compatible(user_msg.affinity_scope),
-                            input.affinity.chemistry_score(),
-                        ),
+                        crate::prompt::WaterWear::of(&input.persona, pair),
                     )
                     .await
                     .map_or((None, None), |d| (Some(d.clothing), d.wear));
@@ -7369,6 +7372,7 @@ pub(crate) fn run_stream_with(
                             scene: turn_scene.clone(),
                             user_image: facts.user_image.clone(),
                             stored_place: facts.stored_place().cloned(),
+                            romance_compatible: pair.compatible,
                         });
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -7541,9 +7545,7 @@ pub(crate) fn run_stream_with(
                                 &chat_repo,
                                 user_msg.session_id,
                                 user_msg.user_message_id,
-                                eros_engine_core::scope::romance_compatible(
-                                    user_msg.affinity_scope,
-                                ),
+                                pair.compatible,
                             )
                             .await
                             .transcript
@@ -7991,6 +7993,7 @@ pub(crate) fn run_stream_with(
                     scene: turn_scene.clone(),
                     user_image: facts.user_image.clone(),
                     stored_place: facts.stored_place().cloned(),
+                    romance_compatible: pair.compatible,
                 });
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
@@ -13013,11 +13016,14 @@ data: [DONE]\n\n";
             .filter(|b| b.contains("\"model\":\"deepseek/x\""))
             .collect::<Vec<_>>()
             .join("\n");
-        let clothing: String =
-            sqlx::query_scalar("SELECT inputs->>'clothing' FROM engine.chat_images_events")
-                .fetch_one(pool)
-                .await
-                .unwrap();
+        // The latest row: a test may run several turns on one pool.
+        let clothing: String = sqlx::query_scalar(
+            "SELECT inputs->>'clothing' FROM engine.chat_images_events \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
         let answer: String = sqlx::query_scalar(
             "SELECT metadata->'action'->>'response' FROM engine.chat_messages WHERE id = $1",
         )
@@ -13343,14 +13349,18 @@ data: [DONE]\n\n";
         assert_eq!(sauna(Some(Undress::Naked)).await, naked);
     }
 
-    /// §7: a sauna she accepted draws a compatible pair in a loose towel.
+    /// §7: a sauna she accepted draws a compatible pair in a loose towel, on
+    /// chemistry tier 3.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_sauna_draws_a_loose_towel_for_a_compatible_pair(pool: PgPool) {
-        let (_, payload, _, clothing, _) = water_picture_turn(
+        let (_, payload, _, clothing, _) = water_picture_turn_with(
             &pool,
             eros_engine_core::types::UserAction::SaunaTogether,
             "accept",
             true,
+            None,
+            Some(0.5),
+            &[],
             |_| {},
         )
         .await;
@@ -13379,14 +13389,17 @@ data: [DONE]\n\n";
     }
 
     /// §5: a sauna she accepted draws a pair that is not romance-compatible
-    /// in a towel.
+    /// in a towel, on chemistry tier 3.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_sauna_draws_a_towel_for_an_incompatible_pair(pool: PgPool) {
-        let (frames, payload, _, clothing, answer) = water_picture_turn(
+        let (frames, payload, _, clothing, answer) = water_picture_turn_with(
             &pool,
             eros_engine_core::types::UserAction::SaunaTogether,
             "accept",
             false,
+            None,
+            Some(0.5),
+            &[],
             |m| m.outfit = Some("红色旗袍".into()),
         )
         .await;
@@ -13519,9 +13532,33 @@ data: [DONE]\n\n";
     }
 
     /// §4: a pair that is not romance-compatible swims in a plain one-piece,
-    /// whatever the chemistry.
+    /// whatever the chemistry below tier 5.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incompatible_swim_draws_a_plain_one_piece(pool: PgPool) {
+        let (frames, payload, _, clothing, _) = water_picture_turn_with(
+            &pool,
+            eros_engine_core::types::UserAction::SwimTogether,
+            "accept",
+            false,
+            Some(serde_json::json!({"gender": "female"})),
+            Some(0.85),
+            &[],
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert!(
+            payload.contains("[此刻穿着]\nplain one-piece swimsuit\n"),
+            "{payload}"
+        );
+        assert_eq!(clothing, "plain one-piece swimsuit");
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: at
+    /// chemistry tier 5 a pair that is not romance-compatible swims in the
+    /// compatible tier-3 swimsuit, never with nothing on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_incompatible_swim_at_tier_five_draws_the_compatible_tier_three_suit(pool: PgPool) {
         let (frames, payload, _, clothing, _) = water_picture_turn_with(
             &pool,
             eros_engine_core::types::UserAction::SwimTogether,
@@ -13535,10 +13572,46 @@ data: [DONE]\n\n";
         .await;
         assert_eq!(action_response_of(&frames), "accept");
         assert!(
-            payload.contains("[此刻穿着]\nplain one-piece swimsuit\n"),
+            payload.contains("[此刻穿着]\nBandeau bikini\n"),
             "{payload}"
         );
-        assert_eq!(clothing, "plain one-piece swimsuit");
+        assert_eq!(clothing, "Bandeau bikini");
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §4, §5: the
+    /// sauna's ladder through a turn, for both pairs at the bottom and the
+    /// top of the chemistry line.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_sauna_is_dressed_by_its_ladder(pool: PgPool) {
+        for (compatible, chemistry, line) in [
+            (true, 0.05, "身上只穿着一件浴袍"),
+            (true, 0.20, "身上只裹着一条浴巾"),
+            (true, 0.97, "什么都没穿"),
+            (false, 0.20, "身上只穿着一件浴袍"),
+            (false, 0.97, "身上只松松地裹着一条浴巾"),
+        ] {
+            let (frames, payload, _, clothing, _) = water_picture_turn_with(
+                &pool,
+                eros_engine_core::types::UserAction::SaunaTogether,
+                "accept",
+                compatible,
+                None,
+                Some(chemistry),
+                &[],
+                |_| {},
+            )
+            .await;
+            assert_eq!(
+                action_response_of(&frames),
+                "accept",
+                "{compatible} {chemistry}"
+            );
+            assert!(
+                payload.contains(&format!("[此刻穿着]\n{line}\n")),
+                "{compatible} {chemistry}: {payload}"
+            );
+            assert_eq!(clothing, line, "{compatible} {chemistry}");
+        }
     }
 
     /// §4: a refused swim places no kind, so a forced picture wears the
@@ -14058,7 +14131,9 @@ data: [DONE]\n\n";
 
     /// §5: a picture's state read with the scopes its path holds: a sauna
     /// under way on the default (bond-only) scopes reads a towel, on
-    /// romance-compatible ones a loose towel.
+    /// romance-compatible ones a loose towel, on chemistry tier 3 (the
+    /// sauna's ladder, spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-
+    /// design.md §4).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_sauna_on_default_scopes_reads_a_towel(pool: PgPool) {
         use eros_engine_core::scope::{romance_compatible, AffinityScope};
@@ -14084,7 +14159,7 @@ data: [DONE]\n\n";
                     romance_compatible: compatible,
                     wearer: crate::prompt::Wearer::Other,
                     virgin: false,
-                    chemistry: 0.0,
+                    chemistry: 0.5,
                     coin: true,
                 },
             )
@@ -14245,7 +14320,8 @@ data: [DONE]\n\n";
     }
 
     /// [`state_for_picture`] at [`water_moment`], for a persona the swim
-    /// ladder does not dress and a pair that is not romance-compatible.
+    /// ladder does not dress and a pair that is not romance-compatible, on
+    /// chemistry tier 3.
     async fn water_picture(pool: &PgPool, instance_id: Uuid) -> PictureState {
         state_for_picture(
             pool,
@@ -14258,7 +14334,7 @@ data: [DONE]\n\n";
                 romance_compatible: false,
                 wearer: crate::prompt::Wearer::Other,
                 virgin: false,
-                chemistry: 0.0,
+                chemistry: 0.5,
                 coin: true,
             },
         )
@@ -14266,7 +14342,7 @@ data: [DONE]\n\n";
     }
 
     /// The engine's own line for `kind` in [`water_picture`]: no swimsuit,
-    /// the sauna's towel at a hot spring and in a sauna.
+    /// the towel at a hot spring and in a sauna.
     fn todays_water_line(kind: &str) -> Option<&'static str> {
         match kind {
             "hot_spring_together" | "sauna_together" => Some("身上只裹着一条浴巾"),
@@ -14275,7 +14351,8 @@ data: [DONE]\n\n";
     }
 
     /// Each cell of §10's table: a swimsuit and a towel are kept into all
-    /// five kinds, a bathrobe into the hot spring and the sauna; any other
+    /// five kinds, a bathrobe and a yukata into the hot spring and the sauna
+    /// (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §6); any other
     /// `wear`, `topless` and a style this build does not know included, leaves
     /// the event dressed as today (Review Focus 2).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -14285,6 +14362,7 @@ data: [DONE]\n\n";
             ("swimsuit", true, true),
             ("towel", true, true),
             ("bathrobe", false, true),
+            ("yukata", false, true),
             ("maid", false, false),
             ("topless", false, false),
             ("not_a_style", false, false),
@@ -34317,8 +34395,14 @@ data: [DONE]\n\n"
         use eros_engine_core::types::{ActionResponse, Event, UserAction};
         let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
-        if let Event::UserMessage { action, .. } = &mut input.event {
+        if let Event::UserMessage {
+            action,
+            affinity_scope,
+            ..
+        } = &mut input.event
+        {
             *action = Some(UserAction::AskStrip);
+            *affinity_scope = eros_engine_core::scope::AffinityScope::full();
         }
         for (chem, rung) in [
             (0.05, "脱了外套"),
@@ -34347,6 +34431,14 @@ data: [DONE]\n\n"
         );
         assert!(refused.contains("，这次你不会答应\n"), "{refused}");
         assert!(!refused.contains("这次你不会让对方这样做"), "{refused}");
+        // A pair that is not compatible, at chemistry tier 5, reads tier 3's
+        // rung (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5).
+        if let Event::UserMessage { affinity_scope, .. } = &mut input.event {
+            *affinity_scope = eros_engine_core::scope::AffinityScope::bond();
+        }
+        (input.affinity.intimacy, input.affinity.tension) = (0.95, 0.95);
+        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        assert!(open.contains("（accept：脱到只剩内裤"), "{open}");
     }
 
     /// Accepted at chemistry tier 2, she strips to her underwear: the reply
@@ -34396,7 +34488,8 @@ data: [DONE]\n\n"
         assert_eq!(action_response_of(&frames), "refuse");
         let system = companion_system(&mock.received_requests().await.unwrap());
         assert!(!system.contains("自己全脱了"), "{system}");
-        // An incompatible pair: refused before the judge, whatever it answers.
+        // An incompatible pair below chemistry tier 5: refused before the
+        // judge, whatever it answers.
         let (frames, mock, _) = run_together_turn_tweaked(
             &pool,
             UserAction::AskStrip,
@@ -34406,7 +34499,7 @@ data: [DONE]\n\n"
             &[],
             false,
             None,
-            Some(0.95),
+            Some(0.85),
             |_| {},
         )
         .await;
@@ -34414,6 +34507,48 @@ data: [DONE]\n\n"
         let judge = judge_request(&mock.received_requests().await.unwrap());
         assert!(judge.contains("对方想让你把衣服脱了"), "{judge}");
         assert!(judge.contains("，这次你不会答应"), "{judge}");
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: at
+    /// chemistry tier 5 a pair that is not romance-compatible is past the
+    /// passion gate, and the judge decides. Its `ask_strip` goes as far as a
+    /// compatible pair's at tier 3, in the judge's line and in her clothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_passion_gate_is_open_to_an_incompatible_pair_at_tier_five(pool: PgPool) {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        for answer in ["accept", "refuse"] {
+            for action in [
+                UserAction::AskStrip,
+                UserAction::Strip,
+                UserAction::FrenchKiss,
+                UserAction::sex_together(),
+                UserAction::AskWear {
+                    style: Some(WearStyle::Lingerie),
+                    name: None,
+                },
+            ] {
+                let (frames, mock, _) = run_together_turn_tweaked(
+                    &pool,
+                    action.clone(),
+                    Some(answer),
+                    "reply_text",
+                    false,
+                    &[],
+                    false,
+                    None,
+                    Some(0.95),
+                    |_| {},
+                )
+                .await;
+                assert_eq!(action_response_of(&frames), answer, "{action:?}");
+                let judge = judge_request(&mock.received_requests().await.unwrap());
+                assert!(!judge.contains("，这次你不会"), "{action:?}: {judge}");
+                if action == UserAction::AskStrip {
+                    // Tier 3's rung, not tier 5's 「全脱了，不遮不掩」.
+                    assert!(judge.contains("（accept：脱到只剩内裤"), "{judge}");
+                }
+            }
+        }
     }
 
     // ── `ask_wear` (spec 2026-12-01-ask-wear-design.md §5, §7, §8) ──
@@ -35521,6 +35656,144 @@ data: [DONE]\n\n"
         assert_eq!(inputs["wear"], "maid", "{inputs}");
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
         assert_eq!(inputs["wardrobe"]["asked"], "女仆装", "{inputs}");
+    }
+
+    /// The outfit the scene state holds for the instance of `session`.
+    async fn stored_outfit(pool: &PgPool, session: Uuid) -> Option<String> {
+        sqlx::query_scalar(
+            "SELECT st.outfit FROM engine.chat_scene_state st \
+             JOIN engine.chat_sessions cs ON cs.instance_id = st.instance_id \
+             WHERE cs.id = $1",
+        )
+        .bind(session)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .flatten()
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3, §7.4: an
+    /// accepted `ask_wear` with `fkk` from a compatible pair is asked of the
+    /// judge as such and shown half undressed in the picture and the reply,
+    /// over the steward's answer and the style's words; the picture row and
+    /// the scene state keep the outfit alone. From a pair that is not
+    /// compatible the turn is a plain `ask_wear`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ask_wear_with_fkk_is_shown_half_undressed_and_stored_whole(pool: PgPool) {
+        use crate::prompt::{half_undressed, FKK_HALF};
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        use eros_engine_core::types::WearStyle::Maid;
+        for compatible in [true, false] {
+            let (frames, mock, session) = steward_turn_seeded(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("steward", answers("gen_w", "黑白女仆装")),
+                    ("primary", primary_replies()),
+                ],
+                Some(ask_accepted()),
+                None,
+                &[],
+                |m| {
+                    asking(Some(Maid), None)(m);
+                    m.fkk = true;
+                    if compatible {
+                        m.memory_scope = MemoryScope::Full;
+                        m.affinity_scope = AffinityScope::full();
+                    }
+                },
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "{compatible}");
+            assert_eq!(image_requests(&frames), 1, "{compatible}");
+            // The steward is asked as for the ask without `fkk`.
+            let steward = payloads_to(&mock, "steward").await;
+            assert!(
+                steward[0].contains("[对方想让她换上]\n女仆装\n"),
+                "{}",
+                steward[0]
+            );
+            let judge = judge_request(&mock.received_requests().await.unwrap());
+            let reply = primary_system_prompt(&mock).await;
+            let slot = composer_slot(&mock).await;
+            if compatible {
+                assert!(
+                    judge.contains(&format!(
+                        "对方想让你换上女仆装{FKK_HALF}（accept：换上；refuse：不换）"
+                    )),
+                    "{judge}"
+                );
+                assert_eq!(slot, half_undressed("黑白女仆装"));
+                assert!(
+                    reply.contains(&format!("- 此刻的穿着：{}", half_undressed("女仆装"))),
+                    "{reply}"
+                );
+            } else {
+                assert!(!judge.contains(FKK_HALF), "{judge}");
+                assert_eq!(slot, "黑白女仆装");
+                assert!(reply.contains("- 此刻的穿着：女仆装"), "{reply}");
+                assert!(!reply.contains("没有脱掉"), "{reply}");
+            }
+            // Stored whole, whichever way it was shown.
+            let inputs = newest_inputs(&pool, session).await;
+            assert_eq!(inputs["clothing"], "黑白女仆装", "{inputs}");
+            assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+            assert_eq!(inputs["wear"], "maid", "{inputs}");
+            assert_eq!(
+                stored_outfit(&pool, session).await.as_deref(),
+                Some("黑白女仆装"),
+                "{compatible}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.2, §7.3:
+    /// with `fkk`, an ask that names no garment and finds no steward is shown
+    /// over 「衣服」, and `topless` is the ask without it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ask_wear_with_fkk_without_a_base_and_on_topless(pool: PgPool) {
+        use crate::prompt::{half_undressed, FKK_HALF};
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        use eros_engine_core::types::WearStyle::Topless;
+        let compatible = |m: &mut PersistedUserMessage| {
+            m.fkk = true;
+            m.memory_scope = MemoryScope::Full;
+            m.affinity_scope = AffinityScope::full();
+        };
+        let (frames, mock, _) = steward_turn_seeded(
+            &pool,
+            "",
+            vec![("primary", primary_replies())],
+            Some(ask_accepted()),
+            None,
+            &[],
+            |m| {
+                asking(None, None)(m);
+                compatible(m);
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        assert_eq!(composer_slot(&mock).await, half_undressed("衣服"));
+
+        let (frames, mock, _) = steward_turn(
+            &pool,
+            "",
+            vec![("primary", primary_replies())],
+            Some(ask_accepted()),
+            None,
+            Some(("女仆装", Some("steward"))),
+            |m| {
+                asking(Some(Topless), None)(m);
+                compatible(m);
+            },
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let slot = composer_slot(&mock).await;
+        assert_eq!(slot, "上身什么都没穿，下半身还是原来的：女仆装");
+        let judge = judge_request(&mock.received_requests().await.unwrap());
+        assert!(!judge.contains(FKK_HALF), "{judge}");
     }
 
     /// A swimsuit and a towel are the engine's, over the steward.
