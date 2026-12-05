@@ -1000,12 +1000,17 @@ pub enum WearStyle {
     JkUniform,
     Jersey,
     Yukata,
+    /// A few leaves for clothes: a naturism outfit (spec 2026-12-06-together-
+    /// actions-dances-items-habits-and-lucky-color-design.md §4.4).
+    Leaves,
+    Ninja,
+    Samurai,
     Custom,
 }
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 31] = [
+    pub const ALL: [WearStyle; 34] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -1036,6 +1041,9 @@ impl WearStyle {
         WearStyle::JkUniform,
         WearStyle::Jersey,
         WearStyle::Yukata,
+        WearStyle::Leaves,
+        WearStyle::Ninja,
+        WearStyle::Samurai,
         WearStyle::Custom,
     ];
 
@@ -1072,6 +1080,9 @@ impl WearStyle {
             WearStyle::JkUniform => "jk_uniform",
             WearStyle::Jersey => "jersey",
             WearStyle::Yukata => "yukata",
+            WearStyle::Leaves => "leaves",
+            WearStyle::Ninja => "ninja",
+            WearStyle::Samurai => "samurai",
             WearStyle::Custom => "custom",
         }
     }
@@ -1114,18 +1125,21 @@ impl WearStyle {
             WearStyle::JkUniform => "日式校服（JK 制服）",
             WearStyle::Jersey => "球衣",
             WearStyle::Yukata => "日式浴衣",
+            WearStyle::Leaves => "树叶做的衣服",
+            WearStyle::Ninja => "忍者服",
+            WearStyle::Samurai => "日本武士服",
             WearStyle::Custom => return None,
         })
     }
 
     /// The group of an `ask_wear` of this style (spec
     /// 2026-12-01-ask-wear-design.md §4; spec 2026-12-04-ask-wear-more-styles-
-    /// design.md): `underwear` and `towel` naturism, `lingerie` and
+    /// design.md): `underwear`, `towel` and `leaves` naturism, `lingerie` and
     /// `sexy_pajamas` passion, `topless` thrill, every other style, `custom`
     /// included, general.
     pub fn group(self) -> ActionGroup {
         match self {
-            WearStyle::Underwear | WearStyle::Towel => ActionGroup::Nude,
+            WearStyle::Underwear | WearStyle::Towel | WearStyle::Leaves => ActionGroup::Nude,
             WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
             _ => ActionGroup::General,
@@ -1218,6 +1232,7 @@ pub enum GivenItem {
     Truck,
     Necklace,
     Handbag,
+    Book,
 }
 
 /// Which of the persona's lists an item belongs to (spec
@@ -2653,6 +2668,7 @@ mod tests {
             (GivenItem::Truck, "truck"),
             (GivenItem::Necklace, "necklace"),
             (GivenItem::Handbag, "handbag"),
+            (GivenItem::Book, "book"),
         ] {
             assert_eq!(serde_json::to_value(item).unwrap(), wire);
             assert_eq!(
@@ -3145,6 +3161,9 @@ mod tests {
             ),
             (WearStyle::Jersey, "jersey", Some("球衣"), General),
             (WearStyle::Yukata, "yukata", Some("日式浴衣"), General),
+            (WearStyle::Leaves, "leaves", Some("树叶做的衣服"), Nude),
+            (WearStyle::Ninja, "ninja", Some("忍者服"), General),
+            (WearStyle::Samurai, "samurai", Some("日本武士服"), General),
             (WearStyle::Custom, "custom", None, General),
         ];
         assert_eq!(

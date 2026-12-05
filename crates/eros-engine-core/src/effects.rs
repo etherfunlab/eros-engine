@@ -64,7 +64,8 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::OffRoadVehicle
         | GivenItem::Truck
         | GivenItem::Necklace
-        | GivenItem::Handbag => None,
+        | GivenItem::Handbag
+        | GivenItem::Book => None,
     }
 }
 
@@ -344,7 +345,7 @@ mod tests {
     }
 
     /// Every valuable (spec 2026-10-13-give-categories-design.md §2).
-    const VALUABLES: [GivenItem; 21] = [
+    const VALUABLES: [GivenItem; 22] = [
         GivenItem::Watch,
         GivenItem::Gem,
         GivenItem::Gold,
@@ -366,6 +367,7 @@ mod tests {
         GivenItem::Truck,
         GivenItem::Necklace,
         GivenItem::Handbag,
+        GivenItem::Book,
     ];
 
     /// Each new consumable takes the rows of the existing item that has its

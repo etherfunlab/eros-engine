@@ -1164,6 +1164,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Truck => ("辆", "货车"),
         GivenItem::Necklace => ("条", "项链"),
         GivenItem::Handbag => ("个", "皮包"),
+        GivenItem::Book => ("本", "书"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1222,7 +1223,8 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::OffRoadVehicle
         | GivenItem::Truck
         | GivenItem::Necklace
-        | GivenItem::Handbag => return "",
+        | GivenItem::Handbag
+        | GivenItem::Book => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -10304,6 +10306,7 @@ mod tests {
             GivenItem::Truck,
             GivenItem::Necklace,
             GivenItem::Handbag,
+            GivenItem::Book,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -10342,6 +10345,7 @@ mod tests {
             (GivenItem::Truck, "辆", "货车"),
             (GivenItem::Necklace, "条", "项链"),
             (GivenItem::Handbag, "个", "皮包"),
+            (GivenItem::Book, "本", "书"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(

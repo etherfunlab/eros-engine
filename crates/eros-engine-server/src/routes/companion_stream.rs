@@ -230,8 +230,8 @@ pub enum UserActionKind {
 }
 
 /// What a `give` action hands over. Consumables (`cigarette` through
-/// `ice_treat`) linger on the persona; valuables (`watch` through `handbag`)
-/// do not. `cash` is refused on a request (the money action is `tip`); it is
+/// `ice_treat`) linger on the persona; valuables (`watch` through `book`) do
+/// not. `cash` is refused on a request (the money action is `tip`); it is
 /// still returned for a stored give of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -269,6 +269,7 @@ pub enum GivenItemDto {
     Truck,
     Necklace,
     Handbag,
+    Book,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -308,6 +309,7 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Truck => GivenItem::Truck,
             GivenItemDto::Necklace => GivenItem::Necklace,
             GivenItemDto::Handbag => GivenItem::Handbag,
+            GivenItemDto::Book => GivenItem::Book,
         }
     }
 }
@@ -349,6 +351,7 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Truck => GivenItemDto::Truck,
             GivenItem::Necklace => GivenItemDto::Necklace,
             GivenItem::Handbag => GivenItemDto::Handbag,
+            GivenItem::Book => GivenItemDto::Book,
         }
     }
 }
@@ -554,9 +557,10 @@ pub struct UserActionDto {
     /// `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,
     /// `hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,
     /// `hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,
-    /// `yukata`, or `custom` with `name`. It names the outfit to her and in the picture;
-    /// `underwear`, `towel`, `lingerie`, `sexy_pajamas` and `topless` also put
-    /// the ask under the rules of their group.
+    /// `yukata`, `leaves`, `ninja`, `samurai`, or `custom` with `name`. It
+    /// names the outfit to her and in the picture; `underwear`, `towel`,
+    /// `leaves`, `lingerie`, `sexy_pajamas` and `topless` also put the ask
+    /// under the rules of their group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     /// `sex_together` only: the act as base64 (STANDARD) of UTF-8 text,
@@ -5619,6 +5623,7 @@ mod validate_payload_tests {
             ("truck", GivenItem::Truck),
             ("necklace", GivenItem::Necklace),
             ("handbag", GivenItem::Handbag),
+            ("book", GivenItem::Book),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))
