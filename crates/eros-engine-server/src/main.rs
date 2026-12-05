@@ -397,6 +397,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // The reaction dice (spec 2026-12-05-chat-reaction-design.md §4): a
+    // probability outside [0, 1] is refused rather than clamped.
+    if let Err(msg) = model_config.validate_reaction() {
+        anyhow::bail!(msg);
+    }
+
     // Embedding routing (spec 2026-08-01): read/write backends resolved from
     // [tasks.embedding] + [providers]. validate_providers has already gated
     // every failure mode; from_config re-checks keys defensively.
