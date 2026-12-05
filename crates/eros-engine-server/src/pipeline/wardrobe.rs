@@ -280,8 +280,10 @@ fn worn_line(w: &LastWorn) -> Option<String> {
 /// The payload reads the turn's facts (spec 2026-12-04-turn-facts-and-scene-
 /// state-design.md §4.3, §6.4): `[上次穿着]` is the outfit the scene state
 /// held before the turn, inside the window, whoever dressed her; the ask, the
-/// place, the carried place and what she is doing are its sections;
-/// `[对方最新消息]` is `facts.user_line()`.
+/// place and the carried place are its sections; `[此刻状态]` is
+/// `facts.picture_state()`, and `recent_scene` is the caller's
+/// `facts.picture_scene` (spec 2026-12-05-ask-wear-turn-picture-inputs-
+/// design.md §4); `[对方最新消息]` is `facts.user_line()`.
 pub(crate) async fn dress(
     state: &AppState,
     c: &ResolvedWardrobe,
@@ -297,7 +299,7 @@ pub(crate) async fn dress(
         persona,
         worn.as_ref(),
         asked,
-        facts.doing.as_deref(),
+        facts.picture_state().as_deref(),
         facts.scene.as_deref(),
         facts.last_scene.as_deref(),
         &facts.now,
