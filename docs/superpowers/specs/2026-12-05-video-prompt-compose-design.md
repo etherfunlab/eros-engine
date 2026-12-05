@@ -230,6 +230,9 @@ CREATE INDEX idx_chat_video_events_generation ON engine.chat_video_events (gener
   stored.
 - `last_failure` is the coarse tag `chat_images_events.last_failure` holds.
 - The Supabase lockdown and RLS of `0092` apply.
+- Both writes, the insert and the close, run under the session-live guard,
+  and the close takes only a `pending` row of the session it locked. A user
+  erasure keeps the row and blanks `inputs`, `prompt` and `last_failure`.
 
 ## 8. Approaches
 

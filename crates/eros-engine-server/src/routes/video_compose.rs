@@ -220,9 +220,12 @@ async fn start_video_compose(
     )
     .await;
     let attached = image_url.is_some();
+    // Under the session-live guard: the session may have been archived, or
+    // its user erased, since the ownership check.
     let job_id = VideoEventRepo { pool: &state.pool }
-        .insert_pending(message_id, &inputs.to_json(attached))
-        .await?;
+        .insert_pending_if_live(session_id, message_id, &inputs.to_json(attached))
+        .await?
+        .ok_or_else(|| AppError::NotFound("session not found".into()))?;
     let payload = inputs.payload(attached);
     let job_state = state.clone();
     // The detached task owns the job and the slot: the caller has its answer
@@ -624,8 +627,9 @@ mod tests {
         .await
         .unwrap();
         let job = VideoEventRepo { pool: &pool }
-            .insert_pending(image, &json!({}))
+            .insert_pending_if_live(session, image, &json!({}))
             .await
+            .unwrap()
             .unwrap();
         let mock = MockServer::start().await;
         let mut app = build_router(with_task(test_state(pool.clone()), &mock.uri()));
@@ -646,10 +650,18 @@ mod tests {
     async fn a_stale_pending_job_reads_abandoned(pool: PgPool) {
         let (user, session, image, _) = seed(&pool).await;
         let repo = VideoEventRepo { pool: &pool };
-        let stale = repo.insert_pending(image, &json!({})).await.unwrap();
-        let fresh = repo.insert_pending(image, &json!({})).await.unwrap();
+        let mut jobs = Vec::new();
+        for _ in 0..2 {
+            jobs.push(
+                repo.insert_pending_if_live(session, image, &json!({}))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        let (stale, fresh) = (jobs[0], jobs[1]);
         // One model and one fallback at 120 s each, plus a minute: 300 s.
-        for (id, age) in [(stale, 301), (fresh, 299)] {
+        for (id, age) in [(stale, 301), (fresh, 240)] {
             sqlx::query(
                 "UPDATE engine.chat_video_events \
                  SET created_at = now() - make_interval(secs => $2) WHERE id = $1",

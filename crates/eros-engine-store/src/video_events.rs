@@ -40,26 +40,42 @@ pub struct VideoEventRepo<'a> {
 }
 
 impl VideoEventRepo<'_> {
-    /// Insert a job as `pending` on the picture's message and return its id.
-    pub async fn insert_pending(
+    /// Insert a job as `pending` on the picture's message and return its id,
+    /// in one transaction that holds the session row (see
+    /// `session_archive::lock_live_session`). `None` = nothing was written:
+    /// the session is archived or its owner erased, or the message is not the
+    /// session's. The guard is what keeps a job's inputs from landing after
+    /// an erasure has passed over the table.
+    pub async fn insert_pending_if_live(
         &self,
+        session_id: Uuid,
         message_id: Uuid,
         inputs: &serde_json::Value,
-    ) -> Result<Uuid, sqlx::Error> {
-        sqlx::query_scalar(
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !crate::session_archive::lock_live_session(&mut tx, session_id).await? {
+            return Ok(None);
+        }
+        let id = sqlx::query_scalar(
             "INSERT INTO engine.chat_video_events (message_id, status, inputs) \
-             VALUES ($1, 'pending', $2) RETURNING id",
+             SELECT m.id, 'pending', $3 FROM engine.chat_messages m \
+             WHERE m.id = $2 AND m.session_id = $1 \
+             RETURNING id",
         )
+        .bind(session_id)
         .bind(message_id)
         .bind(inputs)
-        .fetch_one(self.pool)
-        .await
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
     }
 
     /// End a `pending` job, in one transaction that holds the session row
     /// (see `session_archive::lock_live_session`). `false` = nothing was
-    /// written: the session is archived or its owner erased, the row is gone
-    /// with its message, or the job already ended.
+    /// written: the session is archived or its owner erased, the job is not
+    /// one of that session's messages', the row is gone with its message, or
+    /// the job already ended.
     pub async fn finish_if_live(
         &self,
         session_id: Uuid,
@@ -75,7 +91,9 @@ impl VideoEventRepo<'_> {
              SET status = $2, prompt = $3, generation_id = $4, attempts = $5, \
                  last_failure = $6, llm_attempts = $7, gateway_errors = $8, \
                  finished_at = clock_timestamp() \
-             WHERE id = $1 AND status = 'pending'",
+             WHERE id = $1 AND status = 'pending' \
+               AND message_id IN (SELECT m.id FROM engine.chat_messages m \
+                                   WHERE m.session_id = $9)",
         )
         .bind(id)
         .bind(f.status)
@@ -85,6 +103,7 @@ impl VideoEventRepo<'_> {
         .bind(f.last_failure)
         .bind(f.llm_attempts)
         .bind(f.gateway_errors)
+        .bind(session_id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -130,12 +149,14 @@ mod tests {
         seed_generation(&pool, "gen_video_1").await;
         let repo = VideoEventRepo { pool: &pool };
         let id = repo
-            .insert_pending(
+            .insert_pending_if_live(
+                session,
                 message,
                 &serde_json::json!({"said": "看我", "image_attached": true}),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a live session");
         let job = repo.get(id, message).await.unwrap().unwrap();
         assert_eq!(job.status, "pending");
         assert_eq!((job.prompt, job.finished_at), (None, None));
@@ -182,9 +203,10 @@ mod tests {
         let message = seed_chat_message(&pool, session).await;
         let repo = VideoEventRepo { pool: &pool };
         let id = repo
-            .insert_pending(message, &serde_json::json!({}))
+            .insert_pending_if_live(session, message, &serde_json::json!({}))
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a live session");
         let finish = VideoEventFinish {
             status: "exhausted",
             prompt: None,
@@ -214,9 +236,10 @@ mod tests {
         let message = seed_chat_message(&pool, session).await;
         let repo = VideoEventRepo { pool: &pool };
         let id = repo
-            .insert_pending(message, &serde_json::json!({}))
+            .insert_pending_if_live(session, message, &serde_json::json!({}))
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a live session");
         sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
             .bind(session)
             .execute(&pool)
@@ -224,6 +247,60 @@ mod tests {
             .unwrap();
         assert!(!repo
             .finish_if_live(session, id, ok("she turns", None))
+            .await
+            .unwrap());
+        assert_eq!(
+            repo.get(id, message).await.unwrap().unwrap().status,
+            "pending"
+        );
+    }
+
+    /// A job is not started on a session that is archived or whose user is
+    /// erased: its inputs would outlive the erasure.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_job_is_not_inserted_on_an_archived_session(pool: PgPool) {
+        let session = seed_chat_session(&pool, Uuid::new_v4()).await;
+        let message = seed_chat_message(&pool, session).await;
+        let other = seed_chat_session(&pool, Uuid::new_v4()).await;
+        let repo = VideoEventRepo { pool: &pool };
+        // The message must be the session's.
+        assert!(repo
+            .insert_pending_if_live(other, message, &serde_json::json!({"said": "x"}))
+            .await
+            .unwrap()
+            .is_none());
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(session)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo
+            .insert_pending_if_live(session, message, &serde_json::json!({"said": "x"}))
+            .await
+            .unwrap()
+            .is_none());
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.chat_video_events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// The closing write takes the session it locked: a job of another
+    /// session is not closed through a live one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_finish_is_bound_to_the_jobs_session(pool: PgPool) {
+        let session = seed_chat_session(&pool, Uuid::new_v4()).await;
+        let message = seed_chat_message(&pool, session).await;
+        let other = seed_chat_session(&pool, Uuid::new_v4()).await;
+        let repo = VideoEventRepo { pool: &pool };
+        let id = repo
+            .insert_pending_if_live(session, message, &serde_json::json!({}))
+            .await
+            .unwrap()
+            .expect("a live session");
+        assert!(!repo
+            .finish_if_live(other, id, ok("she turns", None))
             .await
             .unwrap());
         assert_eq!(
@@ -240,9 +317,10 @@ mod tests {
         let message = seed_chat_message(&pool, session).await;
         let repo = VideoEventRepo { pool: &pool };
         let id = repo
-            .insert_pending(message, &serde_json::json!({}))
+            .insert_pending_if_live(session, message, &serde_json::json!({}))
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a live session");
         sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
             .bind(message)
             .execute(&pool)
@@ -262,9 +340,10 @@ mod tests {
         let other = seed_chat_message(&pool, session).await;
         let repo = VideoEventRepo { pool: &pool };
         let id = repo
-            .insert_pending(message, &serde_json::json!({}))
+            .insert_pending_if_live(session, message, &serde_json::json!({}))
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a live session");
         assert!(repo.get(id, message).await.unwrap().is_some());
         assert!(repo.get(id, other).await.unwrap().is_none());
         assert!(repo.get(Uuid::new_v4(), message).await.unwrap().is_none());

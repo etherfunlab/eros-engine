@@ -529,8 +529,9 @@ mod tests {
         let inputs = gather(pool, p.session_id, &p.message, &p.marker, None).await;
         let attached = image_url.is_some();
         let job = VideoEventRepo { pool }
-            .insert_pending(p.message.id, &inputs.to_json(attached))
+            .insert_pending_if_live(p.session_id, p.message.id, &inputs.to_json(attached))
             .await
+            .unwrap()
             .unwrap();
         run(
             state,
