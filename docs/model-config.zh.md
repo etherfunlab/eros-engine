@@ -884,7 +884,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 **谁给她定穿着。** 聊天流水线画的每一张图——1:1 回合的图（判官选的、强制的，或被接受的动作出的图，约会里也一样）、群聊回合的图（给发言人定穿着）、事件消息的图——`[此刻穿着]` 取下面第一个有值的：
 
-1. 引擎自己写的穿着：天然组种类、性、泳装阶梯、浴巾、她穿进在水里的一起做的事件里的那一身（见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），以及被接受的 `ask_wear` 的泳衣或浴巾，关闭服装管家时还有它的那一句（见下）；
+1. 引擎自己写的穿着：天然组种类、性、泳装阶梯、桑拿的阶梯、浴巾、她穿进在水里的一起做的事件里的那一身（见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），以及被接受的 `ask_wear` 的泳衣或浴巾，关闭服装管家时还有它的那一句（见下）；
 2. 这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件；
 3. 服装管家的答案；
 4. 开启服装管家、它又没给出答案时，被接受的 `ask_wear` 的那一句（见下）；
@@ -894,11 +894,12 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 **被接受的 `ask_wear`。** 被接受的 [`ask_wear`](life-events-needs.zh.md#请她换衣服) 的图照这次请求穿，盖过正在进行的事件，只管这一张图：
 
-- **`swimsuit` 和 `towel`。** 由 engine 来写，不问服装管家：按这位角色和这一对取泳装阶梯上的那一件，但没有 什么都没穿 那一级（chemistry 到 0.95 起仍是第 5 档的泳装）；桑拿那条浴巾，性向相容的一对裹得松松的。角色的 `gender` 既不是 `female` 也不是 `male`、泳装阶梯不给她穿的 `swimsuit`，和下面的款式一样交给服装管家。
+- **`swimsuit` 和 `towel`。** 由 engine 来写，不问服装管家：按这位角色和这一对取泳装阶梯上的那一件，但没有 什么都没穿 那一级（chemistry 到 0.95 起仍是第 5 档的泳装）；浴巾，性向相容的一对裹得松松的；不相容的一对到 chemistry 第 5 档时，这两样都照第 3 档的相容一对来（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。角色的 `gender` 既不是 `female` 也不是 `male`、泳装阶梯不给她穿的 `swimsuit`，和下面的款式一样交给服装管家。
 - **其余款式和不带款式都问服装管家**，载荷里多一段 `[对方想让她换上]`（见下），由它的答案给她定穿着。
+- **请求带 `fkk` 时。** 问不问服装管家，和不带它的请求完全一样。松开半挂的那一行，是在写 `[此刻穿着]` 和她回复的穿着一行时，加在给她定下的那一身之上的；这一行的 `inputs.clothing` 和她存下的穿着记的只是那一身本身（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。
 - **这次请求的那一句。** engine 还会为这次请求写一句：款式的措辞（自定义的名字带引号，「{name}」；泳装阶梯不给穿的 `swimsuit` 写 `泳衣`），`topless` 写 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}（上一张图本身就是 `topless` 时照用那张图的那一句；没有上一张图，或那张图穿着一格为空时写 上身什么都没穿）。`favorite` 和不带款式没有这一句。开启服装管家时，这一句是整条链没给出答案时的兜底，所以 `favorite` 和不带款式这时读作 `（无）`：不使用判官的 `clothing`。关闭服装管家时，这一句直接给她定穿着；`favorite` 和不带款式由判官的 `clothing` 定，没有就是 `（无）`。
 
-这一行的 `clothing_source`：泳装阶梯、浴巾和这次请求的那一句记 `engine`，服装管家的答案记 `steward`，判官的 `clothing` 记 `plan`；款式记在 `inputs.wear`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
+这一行的 `clothing_source`：泳装阶梯、桑拿的阶梯、浴巾和这次请求的那一句记 `engine`，服装管家的答案记 `steward`，判官的 `clothing` 记 `plan`；款式记在 `inputs.wear`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
 
 **它读什么。** user 消息按下面的顺序排列各段，每段的写法与 composer 载荷相同（`[标签]`、换行、正文、空一行），正文为空时写 `（无）`：
 
@@ -1045,7 +1046,7 @@ PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_s
 **没有肖像回退**——整条链失败直接返回一个带 provider 自己状态码的 HTTP 错误
 （该端点兼作合成器的调试面，报告失败而不是掩盖失败）。
 
-`[此刻穿着]` 是本轮穿着，取自请求的 `outfit` 或判官的 `clothing`，都没有时为 `（无）`；compose 端点固定发 `（无）`。开启[服装管家](#taskspde_wardrobe--服装管家opt-in)时，由服装管家的答案代替判官的 `clothing`，而且只在还没有别的来源给她定穿着时才问它。被接受的 `ask_wear` 的图照这次请求穿，盖过下面的一切（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时由引擎来写，盖过指定的穿着和判官，引擎写了的地方不问服装管家：天然组种类和性写 `什么都没穿`（性的 1:1 聊天图改写动作里她那一方，见下）；游泳和泡温泉时写一件泳装，取自固定的阶梯，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，以英文写入（性向不相容时女性角色是 `plain one-piece swimsuit`、男性角色是 `board shorts`；性向相容时 chemistry 到 0.95 起是 `什么都没穿`；其他性别游泳时不写，合成器读判官的穿着，开启服装管家时读服装管家的）；蒸桑拿时性向相容的一对写 `身上只松松地裹着一条浴巾`，否则写 `身上只裹着一条浴巾`，角色性别既不是 `female` 也不是 `male` 时泡温泉也这样写（[表](life-events-needs.zh.md#她在水里穿什么)）。她在写入一起游泳、水肺潜水、冲浪、泡温泉或蒸桑拿的那条用户消息之前，为被接受的 `ask_wear` 换上了泳衣、浴巾或浴袍时，事件改穿那一身，原样照用，浴袍只在泡温泉和蒸桑拿时穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。被用户的 `fkk` 脱了的事件也由引擎写（见 [fkk](api-reference.zh.md#post-compchatsession_idmessagestream)）：两人都不穿的写 `什么都没穿`，盖过上面每一行；松开半挂的，写她不带 `fkk` 时会穿的那一行，后面接 `还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`（她没有那一行时先写 `衣服`；已经是 `什么都没穿` 的保持原样），这是写这一段时才加上去的，所以存下的穿着和审计行的 `inputs.clothing` 留的是它底下的那一行。被接受的 `ask_wear` 的图两者都不适用。带 `fkk: true` 和 `remain_clothing: true` 的 `sex_together`，她那一方和下面 `[亲密]` 里用户那一方，都写同样的一行，接在 `衣服` 之后。`[身体状态]` 是角色因被接受的 give 而带着的余效（见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)），没有时为 `（无）`；compose 端点固定发 `（无）`。
+`[此刻穿着]` 是本轮穿着，取自请求的 `outfit` 或判官的 `clothing`，都没有时为 `（无）`；compose 端点固定发 `（无）`。开启[服装管家](#taskspde_wardrobe--服装管家opt-in)时，由服装管家的答案代替判官的 `clothing`，而且只在还没有别的来源给她定穿着时才问它。被接受的 `ask_wear` 的图照这次请求穿，盖过下面的一切（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时由引擎来写，盖过指定的穿着和判官，引擎写了的地方不问服装管家：天然组种类和性写 `什么都没穿`（性的 1:1 聊天图改写动作里她那一方，见下）；游泳和泡温泉时写一件泳装，取自固定的阶梯，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，以英文写入（性向不相容时女性角色是 `plain one-piece swimsuit`、男性角色是 `board shorts`；性向相容时 chemistry 到 0.95 起是 `什么都没穿`；其他性别游泳时不写，合成器读判官的穿着，开启服装管家时读服装管家的）；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从 `身上只穿着一件浴袍`、`身上只裹着一条浴巾`、`身上只松松地裹着一条浴巾`，到性向相容的一对在第 5 档的 `什么都没穿`；角色性别既不是 `female` 也不是 `male` 时泡温泉裹浴巾，性向相容的一对裹得松松的（[表](life-events-needs.zh.md#她在水里穿什么)）。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。她在写入一起游泳、水肺潜水、冲浪、泡温泉或蒸桑拿的那条用户消息之前，为被接受的 `ask_wear` 换上了泳衣、浴巾、浴袍或日式浴衣时，事件改穿那一身，原样照用，浴袍和日式浴衣只在泡温泉和蒸桑拿时穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。被用户的 `fkk` 脱了的事件也由引擎写（见 [fkk](api-reference.zh.md#post-compchatsession_idmessagestream)）：两人都不穿的写 `什么都没穿`，盖过上面每一行；松开半挂的，写她不带 `fkk` 时会穿的那一行，后面接 `还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着`（她没有那一行时先写 `衣服`；已经是 `什么都没穿` 的保持原样），这是写这一段时才加上去的，所以存下的穿着和审计行的 `inputs.clothing` 留的是它底下的那一行。被接受的 `ask_wear` 的图两者都不适用；自己带 `fkk` 的 `ask_wear`，则在这张图上用同样的方式把它请她换上的那一身写成松开半挂。带 `fkk: true` 和 `remain_clothing: true` 的 `sex_together`，她那一方和下面 `[亲密]` 里用户那一方，都写同样的一行，接在 `衣服` 之后。`[身体状态]` 是角色因被接受的 give 而带着的余效（见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)），没有时为 `（无）`；compose 端点固定发 `（无）`。
 
 **松开半挂的那一行。** 上面那一行不点任何身体部位：它只说衣服还穿着、松开了、半挂在身上，所以对比基尼、泳裤、浴巾和瑜伽服都成立。它到的是合成器，一个文字模型，而画图模型自己的 prompt 扩写器还可能把合成器写的东西再改一遍；画图模型照着写明了的衣物状态画，否则会退回全穿或全裸。所以内置提示词为它备了一句：`When [此刻穿着] or [亲密] says a garment is still worn but loosened and half hanging (还穿在身上，没有脱掉，只是松开了，松垮地滑落、半挂着), keep that garment on and write the concrete state it is in for that kind of garment — a strap slipped off the shoulder, buttons undone with the front hanging open, a waistband pushed low. Never write only "half undressed", and never draw the garment fully on or fully off.` 自定义的 `filter_prompt`（它的每个变体）需要同样一句，和下面外观里的穿着那条规则一样；不加的话，这一行会被读到，但图里的她可能全穿或全裸。
 

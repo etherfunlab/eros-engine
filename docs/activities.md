@@ -158,7 +158,8 @@ date is `ongoing`. A date turn is a text turn with these differences:
 - **Actions keep their own rules.** A refused `give`, `gift` or physical action still drops its
   line or lines a tier on the parent, and `strip`, the gestures with the
   [passion attribute](life-events-needs.md#the-passion-attribute) and `sex_together` (unless it says
-  `ignore_orientation`) still need a romance-compatible pair. A together action she accepts inside a
+  `ignore_orientation`) still need a romance-compatible pair, or
+  [one at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5). A together action she accepts inside a
   date places no event: the date's
   `on_a_date` stays as it is and the date goes on, and the picture of the turn is drawn with the
   action as her state for that turn only
