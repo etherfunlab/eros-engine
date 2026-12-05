@@ -38,6 +38,10 @@ const NO_TEXT: &str = "[用户未附文字]";
 /// The clothing line of her with nothing on.
 const NAKED: &str = "什么都没穿";
 
+/// What `[此刻状态]` says of her on a turn that accepts an `ask_wear` (spec
+/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
+const CHANGED: &str = "刚换上对方想看的这一身，正在给对方看";
+
 /// What the turn knows of the picture the user sent (spec 2026-12-04-turn-
 /// facts-and-scene-state-design.md §4.4).
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +274,31 @@ impl TurnFacts {
             .filter(|o| o.wear.is_some() || (steward_on && o.source.as_deref() == Some(BY_STEWARD)))
             .map(|o| o.clothing.as_str())
             .filter(|c| !c.is_empty())
+    }
+
+    /// `[此刻状态]` as the composer and the steward read it: what she is
+    /// doing, and on a turn that accepts an `ask_wear` the change after it
+    /// (spec 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
+    pub(crate) fn picture_state(&self) -> Option<String> {
+        if self.asked.is_none() {
+            return self.doing.clone();
+        }
+        Some(match self.doing.as_deref() {
+            Some(doing) => format!("{doing}；{CHANGED}"),
+            None => CHANGED.to_string(),
+        })
+    }
+
+    /// `[最近场景]` as the composer and the steward read it: the judge's
+    /// transcript, and nothing on a turn that accepts an `ask_wear`, where
+    /// every row of it predates the change (spec 2026-12-05-ask-wear-turn-
+    /// picture-inputs-design.md §4.1).
+    pub(crate) fn picture_scene<'a>(&self, transcript: &'a str) -> &'a str {
+        if self.asked.is_some() {
+            ""
+        } else {
+            transcript
+        }
     }
 
     /// The user's line of the turn, as the composer and the steward read it:
@@ -711,5 +740,39 @@ mod tests {
                 date: Some("e".into()),
             }
         );
+    }
+
+    /// Spec 2026-12-05-ask-wear-turn-picture-inputs-design.md §4: the picture
+    /// of an accepted `ask_wear` turn states the change and reads no scene.
+    #[test]
+    fn an_accepted_ask_wear_states_the_change_and_drops_the_scene() {
+        let f = TurnFacts {
+            asked: Some(asked(None, Some("女仆装"))),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.picture_state().as_deref(),
+            Some("刚换上对方想看的这一身，正在给对方看")
+        );
+        assert_eq!(f.picture_scene("上一轮的事"), "");
+        let f = TurnFacts {
+            doing: Some("短途旅游；在坐火车".into()),
+            ..f
+        };
+        assert_eq!(
+            f.picture_state().as_deref(),
+            Some("短途旅游；在坐火车；刚换上对方想看的这一身，正在给对方看")
+        );
+    }
+
+    #[test]
+    fn a_turn_without_an_ask_keeps_its_state_and_scene() {
+        let f = TurnFacts {
+            doing: Some("在坐火车".into()),
+            ..Default::default()
+        };
+        assert_eq!(f.picture_state().as_deref(), Some("在坐火车"));
+        assert_eq!(f.picture_scene("上一轮的事"), "上一轮的事");
+        assert_eq!(TurnFacts::default().picture_state(), None);
     }
 }

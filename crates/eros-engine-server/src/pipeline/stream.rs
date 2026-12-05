@@ -4997,7 +4997,10 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// The composer reads from `facts` (spec 2026-12-04-turn-facts-and-scene-
 /// state-design.md §4.3): `[对方最新消息]` is `facts.user_line()`;
 /// `[此刻状态]`, `[此刻所在]`, `[刚才所在]`, the body state, the partner's
-/// gender (`[对方]`) and the passion section are its facts.
+/// gender (`[对方]`) and the passion section are its facts. `[此刻状态]` is
+/// `facts.picture_state()` and `[最近场景]` is `facts.picture_scene` of the
+/// transcript, for the composer, the steward and the audit row alike (spec
+/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
 ///
 /// The audit's `clothing` is `facts.worn` with the wardrobe steward's answer
 /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5): the engine's
@@ -5030,13 +5033,18 @@ pub(crate) async fn build_delegated_image_prompt_for(
     source: &'static str,
     facts: &crate::pipeline::turn::TurnFacts,
 ) -> DelegatedImagePrompt {
+    // What the picture reads of the scene and of what she is doing: nothing
+    // from before the change on a turn that accepts an `ask_wear` (spec
+    // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
+    let recent_scene = facts.picture_scene(pde_transcript);
+    let doing = facts.picture_state();
     let steward = facts
         .needs_steward(plan)
         .then(|| state.model_config.resolve_wardrobe())
         .flatten();
     let dressed = match steward {
         Some(c) => Some(
-            crate::pipeline::wardrobe::dress(state, &c, persona, session_id, facts, pde_transcript)
+            crate::pipeline::wardrobe::dress(state, &c, persona, session_id, facts, recent_scene)
                 .await,
         ),
         None => None,
@@ -5066,12 +5074,12 @@ pub(crate) async fn build_delegated_image_prompt_for(
                 &render_compose_payload_with(
                     persona,
                     shown.as_deref(),
-                    pde_transcript,
+                    recent_scene,
                     &latest_user_msg,
                     inputs.aspect_ratio.as_deref(),
                     &style_str,
                     facts.body_state.as_deref(),
-                    facts.doing.as_deref(),
+                    doing.as_deref(),
                     facts.scene.as_deref(),
                     facts.last_scene.as_deref(),
                     facts.partner_gender,
@@ -5158,12 +5166,12 @@ pub(crate) async fn build_delegated_image_prompt_for(
     let mut compose_inputs = compose_inputs_json_with(
         persona,
         clothing,
-        pde_transcript,
+        recent_scene,
         &latest_user_msg,
         &style_str,
         inputs.aspect_ratio.as_deref(),
         facts.body_state.as_deref(),
-        facts.doing.as_deref(),
+        doing.as_deref(),
         facts.scene.as_deref(),
         facts.last_scene.as_deref(),
         facts.partner_gender,
@@ -11894,6 +11902,86 @@ data: [DONE]\n\n";
         assert_eq!(inputs["partner_gender"], "男性", "{inputs}");
     }
 
+    /// Spec 2026-12-05-ask-wear-turn-picture-inputs-design.md §4: on a turn
+    /// that accepts an `ask_wear`, neither the steward nor the composer reads
+    /// the rows from before the change, and both read that she changed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_picture_reads_nothing_from_before_the_change(pool: PgPool) {
+        use wiremock::matchers::path as wm_path;
+        use wiremock::{Mock, MockServer};
+
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(composer_ok())
+            .mount(&mock)
+            .await;
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let mut persona = test_persona_with_appearance("freckled");
+        persona.instance.id = instance_id;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"primary\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+                 [tasks.pde_wardrobe]\nmodel = \"steward\"\nfilter_prompt = \"dress her\"\n",
+            )
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+
+        build_delegated_image_prompt(
+            &state,
+            &persona,
+            &img_plan(None),
+            None,
+            "AI: （上一轮的亲密动作）",
+            user_id,
+            session_id,
+            &crate::pipeline::turn::TurnFacts {
+                user_text: "换上给我看看".into(),
+                asked: Some(crate::pipeline::wardrobe::AskedWear {
+                    wear: "maid",
+                    engine: None,
+                    asked: "女仆装".into(),
+                    fallback: Some("女仆装".into()),
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+        let reqs = mock.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 2, "the steward, then the composer");
+        for r in &reqs {
+            let payload = composer_payload(r);
+            assert!(
+                payload.contains("[此刻状态]\n刚换上对方想看的这一身，正在给对方看\n\n"),
+                "{payload}"
+            );
+            assert!(
+                payload.contains("[最近场景]\n（无）\n\n[对方最新消息]\n"),
+                "{payload}"
+            );
+            assert!(payload.contains("换上给我看看"), "{payload}");
+            assert!(!payload.contains("上一轮的亲密动作"), "{payload}");
+        }
+        let inputs: serde_json::Value =
+            sqlx::query_scalar("SELECT inputs FROM engine.chat_images_events")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+        assert_eq!(
+            inputs["current_state"], "刚换上对方想看的这一身，正在给对方看",
+            "{inputs}"
+        );
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_chat_picture_with_nothing_live_has_no_state_section(pool: PgPool) {
         // An event that already ended is not live.
@@ -14089,7 +14177,15 @@ data: [DONE]\n\n";
             // event without its fkk note.
             let composer = payloads_to(&mock, "composer").await;
             let state = section(&composer[0], "此刻状态");
-            assert_eq!(state, doing.replace(FKK_HALF, "").replace(FKK_NAKED, ""));
+            // The event without its `fkk` note, then the change (spec
+            // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
+            assert_eq!(
+                state,
+                format!(
+                    "{}；刚换上对方想看的这一身，正在给对方看",
+                    doing.replace(FKK_HALF, "").replace(FKK_NAKED, "")
+                )
+            );
             assert!(!state.contains(FKK_HALF), "{kind}: {state}");
             assert!(!state.contains(FKK_NAKED), "{kind}: {state}");
             let reply = primary_system_prompt(&mock).await;
