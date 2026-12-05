@@ -4653,6 +4653,20 @@ fn picture_kinds<'a>(
     (background, cycle, foreground)
 }
 
+/// How far the user's `fkk` on the foreground `current` holds undresses her,
+/// by `romance_compatible`: what a reply that counts no starting event reads
+/// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` with no
+/// foreground under way.
+pub(crate) fn foreground_undress(
+    current: &eros_engine_store::events::CurrentEvents,
+    romance_compatible: bool,
+) -> Option<eros_engine_core::events::Undress> {
+    current
+        .foreground
+        .as_ref()
+        .and_then(|e| e.kind.undressed_by_fkk(e.fkk, romance_compatible))
+}
+
 /// What the composer's `[此刻状态]` says of the events `current` holds, with
 /// the event being started this moment (`starting`, not stored yet) counted
 /// as live in its slot, a stored foreground's `fkk` worded by

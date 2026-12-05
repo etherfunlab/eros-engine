@@ -3069,4 +3069,91 @@ mod tests {
             }
         }
     }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: during an fkk jog
+    /// the speaker's reply shows the cue's clothing half undressed for a
+    /// romance-compatible speaker, on a turn that draws and on one that does
+    /// not, and as it is for a speaker who is not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_reply_during_an_fkk_jog_half_undresses_her_clothing(pool: PgPool) {
+        let half = crate::prompt::half_undressed("运动背心");
+        for (action, compatible, client_msg_id) in [
+            ("reply_text", true, "01JGROUPFKKJOGTEXTFULLSSSG"),
+            ("reply_text_image", true, "01JGROUPFKKJOGIMAGEFULLSSG"),
+            ("reply_text", false, "01JGROUPFKKJOGTEXTBONDSSSG"),
+        ] {
+            let verdict = format!(
+                r#"{{"speakers":[{{"member":"m1","action":"{action}","inner_state":null,"reply_mode":null,"clothing":"运动背心"}}],"reason":null}}"#
+            );
+            let mut f = fixture_with(
+                pool.clone(),
+                Some(director_sse(&verdict)),
+                200,
+                None,
+                COMPOSE_TASK,
+                |_| {},
+            )
+            .await;
+            mount_composer(&f._server).await;
+            let asked: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'user', '', $2) RETURNING id",
+            )
+            .bind(f.a)
+            .bind(json!({"action": {"type": "jog_together", "fkk": true, "response": "accept"}}))
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+                 VALUES ($1, $2, 'k', 'jogging_together', now() - interval '10 minutes', \
+                         now() + interval '50 minutes', $3)",
+            )
+            .bind(instance_of(&f.pool, f.a).await)
+            .bind(f.a)
+            .bind(asked)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+            let mut body = json!({"content": "在干嘛", "client_msg_id": client_msg_id});
+            if compatible {
+                body["member_scopes"] = json!({f.a.to_string(): {"affinity_scope": "full"}});
+            }
+            if action == "reply_text_image" {
+                body["image"] = json!({});
+            }
+            let (s, resp) = send(&mut f, body).await;
+            assert_eq!(s, StatusCode::OK, "{resp}");
+            let bodies: Vec<Value> = f
+                ._server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter_map(|r| serde_json::from_slice::<Value>(&r.body).ok())
+                .collect();
+            assert_eq!(
+                bodies.iter().any(|b| b["model"] == "composer-model"),
+                action == "reply_text_image",
+                "{action}: the turn draws only when asked to"
+            );
+            let chat = bodies
+                .iter()
+                .find(|b| b["model"] == "chat-model")
+                .expect("the speaker's reply request");
+            let system = chat["messages"][0]["content"]
+                .as_str()
+                .expect("the reply's system prompt");
+            if compatible {
+                assert!(
+                    system.contains(&format!("- 此刻的穿着：{half}")),
+                    "{action}: {system}"
+                );
+            } else {
+                assert!(system.contains("- 此刻的穿着：运动背心"), "{system}");
+                assert!(!system.contains(&half), "{system}");
+            }
+        }
+    }
 }

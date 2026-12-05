@@ -45,9 +45,9 @@ use crate::pipeline::handlers::{
 };
 use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
-    build_image_request_frame, error_frame_fields_from_last, hop_display, recent_transcript,
-    split_failures, split_failures_typed, state_for_picture, ulid_string, FrameActionType,
-    ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
+    build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
+    recent_transcript, split_failures, split_failures_typed, state_for_picture, ulid_string,
+    FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
 use crate::prompt::NowContext;
@@ -727,14 +727,14 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     // The facts the reply renders (spec 2026-12-04-turn-facts-and-scene-state-
     // design.md §4.6): what the scene state held at the request's moment, the
     // stored events, not the event the message starts, which only her picture
-    // counts. The picture's own facts are built in `store`.
+    // counts, and how far the user's `fkk` on the stored foreground undresses
+    // her (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). The picture's
+    // own facts are built in `store`.
     let before = crate::pipeline::scene::before(state, g.instance_id, None, g.now.now).await;
+    let compatible = eros_engine_core::scope::romance_compatible(g.affinity_scope);
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
-        under_way: crate::prompt::events_reply_text(
-            &current,
-            eros_engine_core::scope::romance_compatible(g.affinity_scope),
-        ),
+        under_way: crate::prompt::events_reply_text(&current, compatible),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
             separation.as_ref(),
@@ -742,6 +742,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             date_back.as_ref(),
         ),
         date: None,
+        undress: foreground_undress(&current, compatible),
         ..Default::default()
     };
     // Her own messages neither ask the director nor the secretary: while the
@@ -2669,6 +2670,79 @@ mod stream_tests {
             ..Default::default()
         };
         assert_eq!(facts.carried_outfit(true), Some("米色开衫"));
+    }
+
+    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: her message during
+    /// an fkk jog shows the outfit she carries half undressed for a
+    /// romance-compatible pair, and as it is for a pair that is not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_message_during_an_fkk_jog_half_undresses_the_carried_outfit(pool: PgPool) {
+        let state = state_for(pool.clone(), "http://127.0.0.1:9");
+        let half = crate::prompt::half_undressed("女仆装");
+        for compatible in [true, false] {
+            let now = Utc::now();
+            let g = Greeting {
+                now: NowContext {
+                    now,
+                    ..Default::default()
+                },
+                affinity_scope: if compatible {
+                    AffinityScope::full()
+                } else {
+                    AffinityScope::default()
+                },
+                ..greeting(&state).await
+            };
+            let asked: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'user', '', $2) RETURNING id",
+            )
+            .bind(g.session_id)
+            .bind(json!({"action": {"type": "jog_together", "fkk": true, "response": "accept"}}))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+                 VALUES ($1, $2, 'k', 'jogging_together', now() - interval '10 minutes', \
+                         now() + interval '50 minutes', $3)",
+            )
+            .bind(g.instance_id)
+            .bind(g.session_id)
+            .bind(asked)
+            .execute(&pool)
+            .await
+            .unwrap();
+            crate::pipeline::scene::test_support::seed_picture(
+                &pool,
+                g.instance_id,
+                "女仆装",
+                Some("engine"),
+                Some("maid"),
+                now - chrono::Duration::minutes(5),
+            )
+            .await;
+
+            let prep = prepare(&state, &g).await.unwrap();
+            let system = prep
+                .chat_req
+                .messages
+                .iter()
+                .filter(|m| m.role == "system")
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            if compatible {
+                assert!(
+                    system.contains(&format!("- 此刻的穿着：{half}")),
+                    "{system}"
+                );
+            } else {
+                assert!(system.contains("- 此刻的穿着：女仆装"), "{system}");
+                assert!(!system.contains(&half), "{system}");
+            }
+        }
     }
 
     /// An event message for a fresh instance whose scene state holds the

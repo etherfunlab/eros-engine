@@ -32,9 +32,9 @@ use crate::pipeline::reasoning_call::JudgeStep;
 use crate::pipeline::stream::{
     build_delegated_image_marker_with, build_delegated_image_prompt_with, build_final_frame,
     build_image_request_frame_with, delegated_image_only_frames_with, drive_chat_burst_for,
-    frame_action_for, image_capability_available, sanitize_inner_state, split_failures_typed,
-    state_for_picture, ulid_string, AbortOnDrop, BurstOutcome, CastEntry, ImageCompanion,
-    ImageCompanionContext, PdeStatus, ProtocolFrame, StreamErrorCode,
+    foreground_undress, frame_action_for, image_capability_available, sanitize_inner_state,
+    split_failures_typed, state_for_picture, ulid_string, AbortOnDrop, BurstOutcome, CastEntry,
+    ImageCompanion, ImageCompanionContext, PdeStatus, ProtocolFrame, StreamErrorCode,
 };
 use crate::repetition::Injected;
 use crate::routes::companion_stream::ImageReplyParams;
@@ -516,16 +516,18 @@ pub(crate) fn run_group_turn(
                 instance_id: c.instance_id,
             });
             let seat_scopes = turn.scopes(seat.member_session_id);
+            let compatible = eros_engine_core::scope::romance_compatible(seat_scopes.1);
+            let draws = matches!(
+                plan.action_type,
+                ActionType::ReplyImage | ActionType::ReplyTextImage
+            );
             // What the speaker is doing, for the composer's `[此刻状态]`, and
             // what she wears in the water or naked by the speaker's scopes
             // and chemistry (spec 2026-11-26-more-together-actions-bath-
             // outfit-chemistry-drop-and-custom-together-design.md §5; spec
             // 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4);
             // read only for a turn that draws.
-            let picture = if matches!(
-                plan.action_type,
-                ActionType::ReplyImage | ActionType::ReplyTextImage
-            ) {
+            let picture = if draws {
                 state_for_picture(
                     &state.pool,
                     seat.instance_id,
@@ -535,7 +537,7 @@ pub(crate) fn run_group_turn(
                     crate::prompt::persona_traits(&seat.persona).cycle_health(),
                     crate::prompt::WaterWear::of(
                         &seat.persona,
-                        eros_engine_core::scope::romance_compatible(seat_scopes.1),
+                        compatible,
                         seat.affinity.chemistry_score(),
                     ),
                 )
@@ -543,20 +545,43 @@ pub(crate) fn run_group_turn(
             } else {
                 Default::default()
             };
+            // How far the user's `fkk` on her foreground undresses her, by
+            // the speaker's scopes, for her picture and her reply: the
+            // picture's read on a turn that draws, else her events at the
+            // user's message (spec 2026-12-05-fkk-and-thrill-moves-design.md
+            // §6). Fail-open: a failed read is warned and reads as none.
+            let undress = if draws {
+                picture.undress
+            } else {
+                match (eros_engine_store::events::EventRepo { pool: &state.pool })
+                    .current(
+                        seat.instance_id,
+                        Some(turn.user_message_id),
+                        chrono::Utc::now(),
+                        None,
+                    )
+                    .await
+                {
+                    Ok(current) => foreground_undress(&current, compatible),
+                    Err(e) => {
+                        tracing::warn!(instance_id = %seat.instance_id, "group: event read failed: {e}");
+                        None
+                    }
+                }
+            };
             // The speaker's picture: what she is doing, the engine's clothing,
             // the `wear` of the outfit she keeps into the water (spec
-            // 2026-12-01-ask-wear-design.md §10) and how far the user's `fkk`
-            // undresses her (spec 2026-12-05-fkk-and-thrill-moves-design.md
-            // §6); the write of her outfit checks her own 1:1 session, which
-            // an archive of her relationship ends while the group stays live
-            // (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
+            // 2026-12-01-ask-wear-design.md §10) and her `undress`; the write
+            // of her outfit checks her own 1:1 session, which an archive of
+            // her relationship ends while the group stays live (spec
+            // 2026-12-04-turn-facts-and-scene-state-design.md §6.2).
             let speaker_facts = crate::pipeline::turn::TurnFacts {
                 home_session: Some(seat.member_session_id),
                 before: before.clone(),
                 doing: picture.state,
                 engine_clothing: picture.clothing_override,
                 inherited: picture.wear,
-                undress: picture.undress,
+                undress,
                 ..picture_of_turn.clone()
             };
 
@@ -705,12 +730,16 @@ pub(crate) fn run_group_turn(
                 turn.user_message_id,
                 &now_ctx,
                 false,
-                // The group reply reads only what the scene state held, not
-                // the picture's `speaker_facts`: its outfit line stays the
-                // plan's clothing or the carried outfit (spec 2026-12-04-turn-
-                // facts-and-scene-state-design.md §4.6, §6.4).
+                // The group reply reads what the scene state held and her
+                // `undress`, not the rest of the picture's `speaker_facts`:
+                // its outfit line is the plan's clothing or the carried
+                // outfit (spec 2026-12-04-turn-facts-and-scene-state-
+                // design.md §4.6, §6.4), shown half undressed during an fkk
+                // event that leaves her so (spec 2026-12-05-fkk-and-thrill-
+                // moves-design.md §6).
                 &crate::pipeline::turn::TurnFacts {
                     before,
+                    undress,
                     ..Default::default()
                 },
                 Some(&view),

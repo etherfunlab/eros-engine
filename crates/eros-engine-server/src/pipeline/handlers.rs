@@ -1080,8 +1080,9 @@ pub(crate) async fn build_reply_request_with(
     // 2026-10-13-persona-needs-design.md §6.2), her events (spec
     // 2026-10-15-life-events-v2-design.md §8.2) and the clothing the engine
     // or an accepted `ask_wear` gives her. Only the 1:1 text turn and an
-    // event message carry any; a group reply passes only `before`, and an
-    // edited picture's text reply passes `TurnFacts::default()`.
+    // event message carry any; a group reply passes only `before` and
+    // `undress`, and an edited picture's text reply passes
+    // `TurnFacts::default()`.
     facts: &TurnFacts,
     group: Option<&crate::pipeline::group::GroupSpeakerView>,
     tone: eros_engine_core::tone::Tone,
