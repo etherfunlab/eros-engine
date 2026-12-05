@@ -9,6 +9,8 @@
 Migration `0093` creates `engine.chat_scene_state`, one row per persona instance holding where she is and what she last wore, and drops one index of `engine.chat_scene_events`. A 1:1 chat turn now builds its facts once, after the judge and the scene director, and the reply, the wardrobe steward, the image composer and the scene secretary all read them. Nothing on the wire changes: no route, frame, field, action, event kind, card key or config key, and the OpenAPI document is unchanged. Each picture's audit `inputs` gain one key, `last_place`, and the erase response's `deleted` map gains one key, `chat_scene_state`.
 **Design:** [`2026-12-04-turn-facts-and-scene-state-design.md`](../superpowers/specs/2026-12-04-turn-facts-and-scene-state-design.md)
 
+The other notes for this release are [fkk on together actions and five actions in the thrill group](v2-9-5-fkk-and-thrill-moves.md) and [the sauna's ladder, a pair at chemistry tier 5 and fkk on ask_wear](v2-9-5-sauna-ladder-and-ask-wear-fkk.md).
+
 The rules are in:
 - [the wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in), [the scene director](../model-config.md#taskspde_scene--the-scene-director-opt-in), [the scene secretary](../model-config.md#tasksscene_extraction--the-scene-secretary-opt-in) and [the composer](../model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns);
 - [asking her to change](../life-events-needs.md#asking-her-to-change) and [what she wears in the water](../life-events-needs.md#what-she-wears-in-the-water);
