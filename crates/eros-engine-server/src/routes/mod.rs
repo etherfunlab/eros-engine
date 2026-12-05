@@ -42,6 +42,7 @@ pub mod session_open;
 pub mod speech;
 pub mod svc;
 pub mod user_rows;
+pub mod video_compose;
 pub mod voice;
 pub mod world_town;
 
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(persona_items::router())
         .merge(insight::router())
         .merge(image_edit::router())
+        .merge(video_compose::router())
         .merge(session_effects::router())
         .merge(session_open::router())
         .merge(session_events::router())
@@ -123,6 +125,7 @@ pub fn router_for_openapi() -> OpenApiRouter<AppState> {
         .merge(persona_items::router())
         .merge(insight::router())
         .merge(image_edit::router())
+        .merge(video_compose::router())
         .merge(session_effects::router())
         .merge(session_open::router())
         .merge(session_events::router())

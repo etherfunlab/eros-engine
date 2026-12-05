@@ -138,6 +138,23 @@ impl ImageComposeEventRepo<'_> {
         .map(Option::flatten)
     }
 
+    /// What one compose call was given, scoped to the session that owns the
+    /// event as [`Self::composed_prompt_in_session`] is. `None` when the row is
+    /// gone or is another session's.
+    pub async fn inputs_in_session(
+        &self,
+        event_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<Option<serde_json::Value>, sqlx::Error> {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT inputs FROM engine.chat_images_events WHERE id = $1 AND session_id = $2",
+        )
+        .bind(event_id)
+        .bind(session_id)
+        .fetch_optional(self.pool)
+        .await
+    }
+
     /// Append one audit row and return its id. The caller stamps that id onto
     /// the assistant row (`metadata.image.compose_event_id`) — this table has
     /// no `message_id`, so the returned id IS the linkage.
@@ -1023,6 +1040,47 @@ mod tests {
         );
         assert_eq!(
             repo.last_worn(instance, None, None, 45).await.unwrap(),
+            None
+        );
+    }
+    /// The audit row's inputs are what its composer call was given; the
+    /// session predicate keeps another session's row out of reach.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn inputs_are_read_by_event_and_session(pool: PgPool) {
+        let repo = ImageComposeEventRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let session = seed_chat_session(&pool, user).await;
+        let other = seed_chat_session(&pool, user).await;
+        let inputs = serde_json::json!({"current_state": "在坐火车", "intimacy": ""});
+        let id = repo
+            .record(ImageComposeEventInsert {
+                source: "chat_reply_image",
+                user_id: user,
+                instance_id: None,
+                session_id: Some(session),
+                status: "ok",
+                inputs: inputs.clone(),
+                subject: Some("she waves"),
+                caption: None,
+                composed_prompt: Some("she waves"),
+                variant: None,
+                generation_id: None,
+                attempts: 1,
+                last_failure: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.inputs_in_session(id, session).await.unwrap(),
+            Some(inputs)
+        );
+        assert_eq!(repo.inputs_in_session(id, other).await.unwrap(), None);
+        assert_eq!(
+            repo.inputs_in_session(Uuid::new_v4(), session)
+                .await
+                .unwrap(),
             None
         );
     }

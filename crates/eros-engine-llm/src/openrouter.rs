@@ -95,9 +95,10 @@ pub struct ChatRequest {
     pub task: Option<String>,
 }
 
-/// One-shot multimodal *describe* request. Used only by the `chat_vision`
-/// pipeline stage. Builds an OpenRouter user message whose `content` is a block
-/// array (text instruction + one image_url). Keeps `ChatMessage` text-only.
+/// One-shot multimodal request: a system prompt, and a user message whose
+/// `content` is a block array (one text block, one image_url). Used by the
+/// `chat_vision` describe stage and by the video prompt composer. Keeps
+/// `ChatMessage` text-only.
 #[derive(Debug, Clone, Default)]
 pub struct VisionRequest {
     pub model: String,
@@ -111,11 +112,13 @@ pub struct VisionRequest {
     /// Optional sampling knobs (issue #246). The describe call is an ordinary
     /// chat/completions request in every respect but its `messages` shape.
     pub sampling: crate::model_config::Sampling,
+    /// The task the request runs under: it selects the provider body rules
+    /// and tags the request's failures. `None` is `chat_vision`. Never sent.
+    pub task: Option<String>,
 }
 
-/// Task name the vision pre-stage matches body rules under. `VisionRequest`
-/// carries no `task` field because the stage is single-purpose — there is
-/// exactly one task that posts this body shape.
+/// The task a `VisionRequest` runs under when it names none: the describe
+/// pre-stage.
 const VISION_TASK: &str = "chat_vision";
 
 /// Build the OpenRouter wire body for one vision attempt against `model`. Pure
@@ -962,9 +965,7 @@ impl OpenRouterClient {
             ));
         }
         let mut failures: Vec<crate::failure::AttemptFailure> = Vec::new();
-        // `VisionRequest` carries no `task` field (see `VISION_TASK` above) —
-        // the vision pre-stage is single-purpose, so its task name is fixed.
-        let task = VISION_TASK;
+        let task = req.task.as_deref().unwrap_or(VISION_TASK);
         // Latest recoverable garble, kept separate so a later non-garble failure
         // can't discard a repairable earlier garble (mirrors `execute`). Tuple:
         // (model, raw, finish_reason).
@@ -993,7 +994,7 @@ impl OpenRouterClient {
                     .unwrap_or(&[]),
             };
             if let Some(map) = body.as_object_mut() {
-                apply_body_rules(map, rules, Some(VISION_TASK));
+                apply_body_rules(map, rules, Some(task));
             }
             let mut builder = ep.http.post(ep.url).bearer_auth(ep.api_key);
             if let Some(h) = ep.headers {
@@ -3977,6 +3978,7 @@ data: [DONE]\n\n";
                 temperature: 0.0,
                 max_tokens: 64,
                 sampling: crate::model_config::Sampling::default(),
+                task: None,
             })
             .await
             .expect("garbled vision is repaired into Ok, not dropped");
@@ -4037,6 +4039,7 @@ data: [DONE]\n\n";
                 temperature: 0.0,
                 max_tokens: 64,
                 sampling: crate::model_config::Sampling::default(),
+                task: None,
             })
             .await
             .expect("fallback should recover");
@@ -4082,6 +4085,7 @@ data: [DONE]\n\n";
                 temperature: 0.0,
                 max_tokens: 64,
                 sampling: crate::model_config::Sampling::default(),
+                task: None,
             })
             .await
             .expect_err("all candidates fail");
@@ -4142,6 +4146,7 @@ data: [DONE]\n\n";
                 temperature: 0.0,
                 max_tokens: 64,
                 sampling: crate::model_config::Sampling::default(),
+                task: None,
             })
             .await
             .expect("earlier garble salvaged despite later non-garble failure");
@@ -4195,6 +4200,7 @@ data: [DONE]\n\n";
                 temperature: 0.0,
                 max_tokens: 64,
                 sampling: crate::model_config::Sampling::default(),
+                task: None,
             })
             .await
             .expect("vision call succeeds");
@@ -4320,6 +4326,7 @@ data: [DONE]\n\n";
             temperature: 0.5,
             max_tokens: 10,
             sampling: crate::model_config::Sampling::default(),
+            task: None,
         };
 
         let bare = build_vision_body(&base, "m");
@@ -4480,6 +4487,7 @@ data: [DONE]\n\n";
                 presence_penalty: Some(0.1),
                 repetition_penalty: Some(1.15),
             },
+            task: None,
         };
         let body = build_vision_body(&req, "m");
         const ALLOW: [&str; 11] = [
@@ -5086,6 +5094,7 @@ data: [DONE]\n\n";
             temperature: 0.0,
             max_tokens: 64,
             sampling: crate::model_config::Sampling::default(),
+            task: None,
         }
     }
 
@@ -5156,6 +5165,77 @@ data: [DONE]\n\n";
         assert_eq!(blocks[0]["text"], "a caption");
         assert_eq!(blocks[1]["type"], "image_url");
         assert_eq!(blocks[1]["image_url"]["url"], "https://x/y.png");
+    }
+
+    /// A vision request matches the body rules of the task it names, and
+    /// `chat_vision`'s without a name.
+    #[tokio::test]
+    async fn a_vision_request_applies_the_body_rules_of_its_task() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(vision_ok()))
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![
+            rule(
+                Some(&["chat_vision"]),
+                serde_json::json!({"reasoning_effort": "none"}),
+            ),
+            rule(
+                Some(&["chat_video_prompt_compose"]),
+                serde_json::json!({"reasoning": {"effort": "medium"}}),
+            ),
+        ]);
+        client
+            .execute_vision(VisionRequest {
+                task: Some("chat_video_prompt_compose".into()),
+                ..vision_req()
+            })
+            .await
+            .unwrap();
+        client.execute_vision(vision_req()).await.unwrap();
+        let sent = mock.received_requests().await.unwrap();
+        let named: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        assert_eq!(named["reasoning"]["effort"], "medium");
+        assert!(named.get("reasoning_effort").is_none(), "{named}");
+        let unnamed: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(unnamed["reasoning_effort"], "none");
+        assert!(unnamed.get("reasoning").is_none(), "{unnamed}");
+    }
+
+    /// A failed attempt is tagged with the task the request names.
+    #[tokio::test]
+    async fn a_vision_failure_carries_the_task_of_its_request() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("down"))
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        );
+        let err = client
+            .execute_vision(VisionRequest {
+                task: Some("chat_video_prompt_compose".into()),
+                ..vision_req()
+            })
+            .await
+            .unwrap_err();
+        let LlmError::Chain { failures } = err else {
+            panic!("a chain error: {err:?}");
+        };
+        match &failures[0] {
+            crate::failure::AttemptFailure::Upstream(a) => {
+                assert_eq!(a.task, "chat_video_prompt_compose")
+            }
+            other => panic!("an upstream failure: {other:?}"),
+        }
     }
 
     #[tokio::test]

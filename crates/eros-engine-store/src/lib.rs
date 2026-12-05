@@ -34,6 +34,7 @@ pub mod scene_state;
 pub mod session_archive;
 pub mod story;
 pub mod user_insight;
+pub mod video_events;
 pub mod world;
 pub mod world_town;
 

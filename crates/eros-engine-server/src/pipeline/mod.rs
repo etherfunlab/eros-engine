@@ -22,6 +22,7 @@ pub mod speech;
 pub mod story;
 pub mod stream;
 pub(crate) mod turn;
+pub(crate) mod video;
 pub mod voice;
 pub mod wardrobe;
 pub mod world;

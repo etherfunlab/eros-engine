@@ -1026,7 +1026,7 @@ pub struct StreamPreErrorBody {
 /// whitespace anywhere, and within the length cap. Dependency-free: we never
 /// dereference the URL (it is forwarded to the vision model), so we only require
 /// a plausible, whitespace-free absolute URL — not full RFC-3986 parsing.
-fn image_url_is_valid(url: &str) -> bool {
+pub(crate) fn image_url_is_valid(url: &str) -> bool {
     if url.is_empty() || url.len() > MAX_IMAGE_URL_LEN {
         return false;
     }

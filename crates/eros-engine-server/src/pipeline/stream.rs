@@ -3588,6 +3588,7 @@ async fn run_vision(
             temperature: v.temperature as f32,
             max_tokens: v.max_tokens,
             sampling: v.sampling,
+            task: None,
         };
         let resp = match tokio::time::timeout(FILTER_TIMEOUT, state.openrouter.execute_vision(req))
             .await

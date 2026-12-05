@@ -403,6 +403,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // The video prompt composer's per-attempt limit (spec 2026-12-05-video-
+    // prompt-compose-design.md §4).
+    if let Err(msg) = model_config.validate_video_prompt_compose() {
+        anyhow::bail!(msg);
+    }
+
     // Embedding routing (spec 2026-08-01): read/write backends resolved from
     // [tasks.embedding] + [providers]. validate_providers has already gated
     // every failure mode; from_config re-checks keys defensively.
