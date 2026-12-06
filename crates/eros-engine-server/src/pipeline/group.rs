@@ -27,7 +27,9 @@ use crate::pipeline::chat_queue::{classify_outcome, TurnOutcome};
 use crate::pipeline::group_director::{
     director_context, record_director_event, run_director, DirectorSeat,
 };
-use crate::pipeline::post_process::{GroupSpoken, ProducedMessage};
+use crate::pipeline::post_process::{
+    GroupReactionMember, GroupReactionTurn, GroupSpoken, ProducedMessage,
+};
 use crate::pipeline::reasoning_call::JudgeStep;
 use crate::pipeline::stream::{
     build_delegated_image_marker_with, build_delegated_image_prompt_with, build_final_frame,
@@ -124,6 +126,14 @@ pub(crate) fn group_block(title: Option<&str>, others: &[(String, Option<String>
     s
 }
 
+/// How many rows before the user's a member's reaction call reads: the input
+/// filter's window.
+const REACTION_CONTEXT_ROWS: usize = 8;
+
+/// What a member's message with no text but a picture reads as in a
+/// transcript, and in the reaction call's view of a turn.
+pub(crate) const PICTURE_ONLY: &str = "（发了一张照片）";
+
 /// The director's and the composer's plain-text transcript. An empty assistant
 /// row is a photo when it carries the `image` marker; any other empty row (a
 /// failed attempt's truncated bubble, an empty-reply ghost) said nothing.
@@ -145,7 +155,7 @@ pub(crate) fn transcript_text(rows: &[ChatMessage], names: &HashMap<Uuid, String
                     .as_ref()
                     .is_some_and(|md| md.get("image").is_some())
                 {
-                    "（发了一张照片）"
+                    PICTURE_ONLY
                 } else {
                     return None;
                 };
@@ -935,8 +945,34 @@ pub(crate) fn run_group_turn(
             turn.user_id,
             turn.content.clone(),
         );
+        // Every seat rolls for a reaction on the user's message; the call
+        // reads the eight newest rows before it, as the director does.
+        let reaction = GroupReactionTurn {
+            user_message_id: turn.user_message_id,
+            transcript: transcript_text(
+                &before_now[before_now.len().saturating_sub(REACTION_CONTEXT_ROWS)..],
+                &names,
+            ),
+            members: seats
+                .iter()
+                .map(|s| GroupReactionMember {
+                    member_session_id: s.member_session_id,
+                    persona: s.persona.clone(),
+                })
+                .collect(),
+            client_id: turn.audit.as_ref().and_then(|a| a.user.clone()),
+        };
         tokio::spawn(async move {
-            crate::pipeline::post_process::run_group(st, gid, uid, msg, members, spoken).await;
+            crate::pipeline::post_process::run_group(
+                st,
+                gid,
+                uid,
+                msg,
+                members,
+                spoken,
+                Some(reaction),
+            )
+            .await;
         });
     }
 }

@@ -14,7 +14,7 @@ use eros_engine_store::group::GroupRepo;
 use crate::state::AppState;
 
 /// The body a section writes when it has nothing.
-const NONE: &str = "（无）";
+pub(crate) const NONE: &str = "（无）";
 
 /// The user message of the call (spec 2026-12-05-chat-reaction-design.md §6;
 /// spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md §6):
