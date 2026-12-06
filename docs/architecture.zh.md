@@ -215,7 +215,7 @@ crates/
 │       ├── pool.rs           # PgPoolOptions 構造
 │       ├── chat.rs           # ChatRepo
 │       ├── events.rs         # EventRepo（persona_events：进行中的事件、历史、离线时段、虚惊）
-│       ├── group.rs          # GroupRepo（群聊会话、成员关系）
+│       ├── group.rs          # GroupRepo（群聊会话、成员关系、成员的 reaction）
 │       ├── life_choices.rs   # LifeChoiceRepo（角色的生活选择：选择行、待回答、结算、连续起算点）
 │       ├── activity.rs       # ActivityRepo（约会：开启、结算的认领、约会的对话记录）
 │       ├── affinity.rs       # AffinityRepo（persist_with_event、record_ghost、persist_life_choice_drop_in_tx、关系状态与冷战）
@@ -250,7 +250,7 @@ crates/
 
 - [好感度模型](affinity-model.zh.md)——6 個維度、档位写入管线、時間衰退、關係標籤、关系状态与冷战
 - [Ghost 機制](ghost-mechanics.zh.md)——評分公式 + 保護規則 + 實例計算
-- [群聊](group-chat.zh.md)——一位用户加至多三位角色、导演、发言者接力
+- [群聊](group-chat.zh.md)——一位用户加至多七位角色、导演、发言者接力
 - [生活事件与需求](life-events-needs.zh.md)——角色的需求及其漂移、事件抽取、背景事件、离线类、虚惊、生活选择与冷战
 - [活动：约会](activities.zh.md)——作为子会话的约会：邀约与门槛、约会回合、暂停的东西、结算、留下的记忆
 - [記憶層](memory-layers.zh.md)——profile vs relationship、Voyage、pgvector 檢索

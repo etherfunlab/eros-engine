@@ -51,7 +51,7 @@ A client that knows none of the new kinds degrades safely, as it did for `travel
 
 ## Persona authors
 
-Three optional `art_metadata` keys, part of [character card 1.1](../eros-character-v1.1.md):
+Three optional `art_metadata` keys, part of [character card 1.1](../eros-character/eros-character-v1.1.md):
 
 - `hygienic` (boolean): `true` makes showering, bathing, hot springs and saunas three times as likely and lets her ask for a bath at chemistry tier 2; `false` makes them a third as likely and she never asks.
 - `outdoorsy` (`"outdoor"`, `"neutral"`, `"indoor"`): `outdoor` makes the outdoor kinds three times as likely and the indoor ones a third as likely within their categories; `indoor` the reverse. Kinds that take her offline are neutral, so she is not out of reach more or less often. Absent or any other value reads as `neutral`. The place of each kind is in [outdoors or in](../life-events-needs.md#outdoors-or-in).

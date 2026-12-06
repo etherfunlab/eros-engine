@@ -277,7 +277,7 @@ without it.
 ## 11. Delivery
 
 One code PR into `dev`, then a docs PR (`docs/` reference pages in every
-language they exist in, `docs/eros-character-v1.4.md`, a migrating guide
+language they exist in, `docs/eros-character/eros-character-v1.4.md`, a migrating guide
 `docs/migrating/v2-10-2-*.md` that leads with the `cash` removal, the
 example config). A web-side issue covers the client: stop sending `cash`
 before the image goes up, the new actions, styles, items and card keys,

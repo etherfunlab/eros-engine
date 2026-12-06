@@ -2,7 +2,7 @@
 
 [English](group-chat.md) · [中文](group-chat.zh.md)
 
-一位用户和至多三位角色在同一场对话里聊天。用户说一句话，有理由回应的角色按顺序开口，
+一位用户和至多七位角色在同一场对话里聊天。用户说一句话，有理由回应的角色按顺序开口，
 每位都用自己的声音，带着自己和用户已有的关系。后面的发言者能听到前面的发言者刚说了什么。
 
 群不会自己建立关系。每位角色的好感度留在它的 1:1 会话里，群里只读取它。
@@ -11,7 +11,7 @@
 
 - 群是一条 `channel = 'group'` 的 chat session，没有角色实例（`instance_id` 为 NULL）。
   它沿用其他 session 的轮次队列、历史游标、已读标记、图片请求恢复和 `llm_generations` 归因。
-- 成员是调用者自己的 1:1 文本 session，**至多三个**（`MAX_GROUP_MEMBERS`）。成员顺序按
+- 成员是调用者自己的 1:1 文本 session，**至多七个**（`MAX_GROUP_MEMBERS`）。成员顺序按
   `joined_at`。同一个角色实例在一个群里只能出现一次。
 - 群有一个可空的 `title`：去掉首尾空白后 1 到 64 个字符，不含控制字符。没有标题的群仍然是群，
   客户端可以用成员名字拼一个显示名。`PATCH` 修改标题，`null` 清空。
@@ -19,8 +19,9 @@
 - 归档一段关系（`DELETE /comp/instance/{instance_id}/sessions`）会在同一个事务里把该角色从所有群里
   移除，连同它的好感度和记忆。之后的轮次只在剩下的成员里选发言者。
 - 群的存储是 `engine.chat_sessions`（`channel = 'group'`、`title`）、
-  `engine.chat_session_members`（群、成员、`joined_at`）和
-  `engine.chat_messages.speaker_session_id`（每条 assistant 消息是谁说的）。
+  `engine.chat_session_members`（群、成员、`joined_at`）、
+  `engine.chat_messages.speaker_session_id`（每条 assistant 消息是谁说的）和
+  `engine.chat_message_reactions`（成员给用户消息按的[表情](#成员按表情)）。
 
 ## 路由
 
@@ -31,7 +32,7 @@
 
 | 方法 | 路径 | 请求体 / 效果 |
 |---|---|---|
-| `POST` | `/v2/comp/group` | `{title?, member_session_ids: [1..=3]}` → 群 DTO |
+| `POST` | `/v2/comp/group` | `{title?, member_session_ids: [1..=7]}` → 群 DTO |
 | `GET` | `/v2/comp/groups` | 调用者未归档的群，按 `last_active_at` 倒序 |
 | `GET` | `/v2/comp/group/{group_id}` | 群 DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`；`null` 清空 |
@@ -62,7 +63,7 @@
 
 | 条件 | 响应 |
 |---|---|
-| 群里已有三位成员 | `409 group_full` |
+| 群里已有七位成员 | `409 group_full` |
 | 成员 session 不存在或不属于调用者 | `404 session_not_found` |
 | 成员 session 不是 `text` session | `409 wrong_channel` |
 | 成员 session 已归档 | `409 session_archived` |
@@ -122,7 +123,7 @@
 - `GET /comp/chat/{session_id}/messages/{message_id}/image-request`。
 
 群的历史条目里，assistant 行带 `speaker_session_id`（其余省略）。客户端通过 session 再到
-instance 解析已离群发言者的名字。
+instance 解析已离群发言者的名字。成员按过表情的用户行带 `reactions`（见[成员按表情](#成员按表情)）。
 
 ### 拒绝群 session 的路由
 
@@ -149,7 +150,8 @@ POST /v2/comp/group/{gid}/message/stream
             ├─ final
             ├─ 结算队列行
             └─ 启动 post-process：记忆（每位入座成员）、human insight（一次）、
-                                   character/user insight（每位发言者）；不碰好感度
+                                   character/user insight（每位发言者）、按表情
+                                   （每位入座成员各掷一次，opt-in）；不碰好感度
 ```
 
 轮次是分离执行的：客户端断线不会取消它，之后从历史里读结果。重发同一个 `client_msg_id` 时的响应见
@@ -273,7 +275,7 @@ params = { reasoning = { effort = "medium" } }
 - m1：{name}（{personality}）bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档
 - m2：{name} bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档   ← 没有 personality 就没有 （…）
 [图片能力] 本轮可发图={是|否}
-[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2/m3），独自一人或不发图时为 null   ← 仅在本轮可发图时
+[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2），独自一人或不发图时为 null   ← 仅在本轮可发图时；列的是本轮入座的代号
 [最近群聊]
 {transcript}                                           ← 为空时写 "（无）"
 [用户点名] {name}、{name}                               ← 仅在有点名时
@@ -341,12 +343,42 @@ post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `fi
   N 位发言者的一轮会发起 1 + 2N 次抽取调用。
 - **不运行：**好感度评估、感受分句摘要和 ghost streak 更新。
 
+## 成员按表情
+
+部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，
+群成员可以给用户的消息按一个 emoji，和她在 1:1 聊天里一样。群不需要另外的配置：用的就是 1:1 的那个块、
+那份提示词和那个 `probability`。
+
+- **谁来掷。** 这一轮入座的每位成员各掷一次，不管她这一轮有没有开口，所以一条消息可以有好几个 reaction。
+  入座名单是这一轮的快照：中途被踢的成员仍可能按上。它属于 post-process，所以只有至少一位成员回复了的轮次才掷。
+- **调用。** 每掷中一次，就是那位成员自己的一次模型调用，带她自己的人格。这些调用一起跑，一个失败不影响别的。
+  载荷是 1:1 的那一份，从群里读：`[最近对话]` 是用户这条消息之前群里的八行，写法和导演读的对话记录相同；
+  `[她的回复]` 是她这一轮说的话，没开口时为 `（无）`；`[群友的回复]` 是其他成员这一轮说的话，每行一条 `{name}：{text}`。
+- **存储。** 每个 reaction 在 `engine.chat_message_reactions` 里占一行：消息、成员的 session、emoji 和按下的时间。
+  一位成员对一条消息最多按一次，只按在这个群的用户行上，也只在群和她自己的 1:1 session 都仍然有效时写入。
+  reaction 跟着它的消息走，但活得比按它的成员久：她的 session 没了之后，这一行还在，只是不再指向谁。
+- **历史。** 群的用户行带 `reactions`，是 `{member_session_id, emoji, reacted_at}` 的数组，按时间从早到晚；
+  没有 reaction 的行不带这个键，那位成员的 session 没了之后 `member_session_id` 省略。没有帧通知 reaction：
+  任务在 `final` 之后才结束，客户端读历史来画它。群的 `last_message` 和 `unread_count` 不把 reaction 算进去。
+- **下一轮。** 下一轮的每位发言者都会在自己的 `[reactions]` 段里读到它们，只读一次：自己按的写作 `你回了`，
+  别的成员按的写那位成员的名字，已经不在的成员写作 `某位群友`。
+
+  ```
+  [reactions]
+  对方说的「我升职了…」，你回了 🎉
+  对方说的「我升职了…」，小美回了 ❤️
+  ```
+
+用户给成员的消息按表情不在其内：对群 session，`PUT` 和 `DELETE …/reaction` 仍然返回 `409`。导演不读 reaction，
+reaction 也不影响亲密度。`probability = 0.25` 时，七人群平均每条消息 1.75 个 reaction；想少一些就调低
+`probability`，1:1 和群一起变。
+
 ## v1 不包含
 
 - 异步发送、语音，以及用户上传图片（vision）。
 - 用户动作、礼物和打赏。
 - 角色的余效、需求和生活事件：发言者的 prompt 和导演的上下文都不带这些。只有发言者的图会读她自己的事件，用于合成器的 `[此刻状态]`。
-- Reaction（两个方向都没有）、改图和视频提示词合成器。
+- 用户给成员的消息按 reaction、改图和视频提示词合成器。
 - 群路由上的 BYOK。
 - 群里的主动消息：导演只回应用户。
 - 每个用户轮次多于一轮发言：每位成员最多说一次。

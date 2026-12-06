@@ -302,7 +302,7 @@ steward should hold to. The engine does not parse it.
   which gifts add to; `clothing` is the brief on how she dresses from
   them.
 - **Character card 1.3** adds this one key and changes nothing else,
-  following what 1.1 and 1.2 did: a `docs/eros-character-v1.3.md`, the
+  following what 1.1 and 1.2 did: a `docs/eros-character/eros-character-v1.3.md`, the
   engine accepting `"1.3"` beside `"1"`, `"1.1"` and `"1.2"`, the
   examples and references moved to 1.3. *(My call; the alternative is to
   add the key under 1.2, since `art_metadata` is an open object.)*

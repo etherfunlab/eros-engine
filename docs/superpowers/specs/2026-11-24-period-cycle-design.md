@@ -328,7 +328,7 @@ its event.
 ## 12. Documents and the downstream
 
 In a documents PR of its own, after the code PR: `docs/life-events-needs.md`
-and its `.zh`, `docs/eros-character-v1.1.md` (the `period` key),
+and its `.zh`, `docs/eros-character/eros-character-v1.1.md` (the `period` key),
 `docs/api-reference.md` and its `.zh`, and a migrating note for the release.
 
 The downstream gets one issue: the card switch (shown for a female persona

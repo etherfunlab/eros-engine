@@ -7,7 +7,7 @@
 No migration, and nothing changes until `GENOME_WRITE_SECRET` is set: the routes are not mounted, and their paths answer as any unknown path does.
 **Design:** [`2026-11-20-together-actions-state-in-picture-and-genome-routes-design.md`](../superpowers/specs/2026-11-20-together-actions-state-in-picture-and-genome-routes-design.md)
 
-A downstream server that authors personas can now create and overwrite a genome through two routes under `/svc/v1/genomes`, and stop writing the table itself. The contract is in [the API reference](../api-reference.md#post-svcv1genomes); the card they take is [eros-character](../eros-character-v1.1.md).
+A downstream server that authors personas can now create and overwrite a genome through two routes under `/svc/v1/genomes`, and stop writing the table itself. The contract is in [the API reference](../api-reference.md#post-svcv1genomes); the card they take is [eros-character](../eros-character/eros-character-v1.1.md).
 
 ## What users will notice
 

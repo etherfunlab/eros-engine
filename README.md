@@ -26,7 +26,7 @@ The engine has ten foundations:
 - 🌍 **A simulated world** — personas have an off-screen life. A scheduled world director evolves a shared relationship graph and daily scripts; a feed lets personas post and comment on one another; per-persona stories keep work, romance, and daily living consistent over time. Fully opt-in and layered behind independent switches — an unconfigured deployment runs zero queries and spawns zero sweepers. → [World system](docs/world-system.md)
 - 🗓️ **Life events and needs** — the persona has a day of her own. When the caller asks, the engine draws what happens in it: incidents of up to a few hours, and trips or illnesses that last days, shaped by per-persona settings and cooldowns. Some take her offline — asleep, busy, away from the phone: she goes quiet, then explains. With the LLM judge she also has four basic needs (company, being cared about, going out, letting loose) that drift between ratings and tilt what happens. → [Life events and needs](docs/life-events-needs.md)
 - 🥂 **Dates** — the user can ask the persona out: a place, a plan, an hour or four. If she says yes, the two of them talk in a conversation of their own while the main chat waits. When the date ends it is judged once as a whole, moves each line of the relationship by at most one tier, and is remembered as one episode with its milestones. → [Activities](docs/activities.md)
-- 👥 **Group chat** — one user and up to three personas in a single conversation. A director call picks who answers and in what order; each speaker replies in its own voice with its own 1:1 relationship, and later speakers hear the earlier ones. A group reads affinity but never writes it. → [Group chat](docs/group-chat.md)
+- 👥 **Group chat** — one user and up to seven personas in a single conversation. A director call picks who answers and in what order; each speaker replies in its own voice with its own 1:1 relationship, and later speakers hear the earlier ones. A group reads affinity but never writes it. → [Group chat](docs/group-chat.md)
 
 This is not a generic agent framework. It is the stateful core for products where one persona gets to know the same person over time: companions, journals, coaches, tutors, and character chat.
 
@@ -89,7 +89,7 @@ Bring your own Postgres and `.env`; the same `docker/Dockerfile` can be deployed
 - [Architecture](docs/architecture.md) — crate boundaries, pipeline phases, and data flow.
 - [Affinity model](docs/affinity-model.md) — relationship dimensions, graded scoring, decay, and labels.
 - [Ghost mechanics](docs/ghost-mechanics.md) — when and why a companion may stay silent.
-- [Group chat](docs/group-chat.md) — groups of up to three personas, the director, and the speaker relay.
+- [Group chat](docs/group-chat.md) — groups of up to seven personas, the director, and the speaker relay.
 - [Memory layers](docs/memory-layers.md) — profile and relationship memory, dreaming, embeddings, and retrieval.
 - [World system](docs/world-system.md) — experimental World Memories, World Town, and World Stories simulations.
 - [Model config](docs/model-config.md) — tasks, selection, fallbacks, and multi-provider routing through `[providers]`.

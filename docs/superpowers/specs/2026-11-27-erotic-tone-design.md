@@ -334,7 +334,7 @@ the code, then the docs.
 The docs: the tone sections of `docs/model-config.md` (+ `.zh`) and
 `docs/life-events-needs.md` (+ `.zh`), with the `sex_addict` and
 `is_virgin` rows of the persona-settings table;
-`docs/eros-character-v1.1.md`; `metadata.tone` in `docs/api-reference.md`
+`docs/eros-character/eros-character-v1.1.md`; `metadata.tone` in `docs/api-reference.md`
 (+ `.zh`); a migrating note for the Rust surface (`Tone`, `Tones`). No
 migration; rolling back is removing the key or redeploying the previous
 image.

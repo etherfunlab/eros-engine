@@ -159,7 +159,7 @@ document's shape changes: `art_metadata` was already an open object, so a
 1.0 card may carry `gluttony` too and the engine reads it. 1.1 is the
 version whose documentation lists the key.
 
-Docs: a new `docs/eros-character-v1.1.md` holds the full field tables as
+Docs: a new `docs/eros-character/eros-character-v1.1.md` holds the full field tables as
 `eros-character-v1.md` does, with `gluttony` in the habit row and a
 *Versions* section that says 1.1 adds the key and that `"1"` is still
 accepted. `eros-character-v1.md` gains one sentence in its *Versions*

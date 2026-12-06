@@ -303,18 +303,18 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `health` | `"weak"`、`"normal"`（默认）、`"strong"` | `body` 类别权重分别为 2 倍、1 倍、一半；她的月经分别持续 5、3、1 天（见[她的周期](#她的周期)） |
 | `prefer_trip` | `true`、`false`（默认） | `trip` 类别权重为 3 倍 |
 | `homesick` | `true`、`false`、不写（默认） | `trip` 内部：`true` 时 `hometown_visit` 3 倍、`short_trip` / `long_trip` 三分之一；`false` 时 `hometown_visit` 三分之一；`business_trip` 是工作，两种情况都不动 |
-| `is_virgin` | `true`、`false`（默认） | 她还是处女期间，`having_sex` 在 `mid` 内、`just_have_sex` 在 `short` 内权重为五分之一。卡上为 `true` 时，chemistry 在档 4 以下她的回复不会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)） |
+| `is_virgin` | `true`、`false`（默认） | 她还是处女期间，`having_sex` 在 `mid` 内、`just_have_sex` 在 `short` 内权重为五分之一。卡上为 `true` 时，chemistry 在档 4 以下她的回复不会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)）；不戴套的 `sex_together`，她三次里两次在判官之前就拒绝，除非 `risky` 是 `love`（见[激情组](#激情组)） |
 | `sex_addict` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `sudden_desire`、`strip`、`streaking` 与 `just_have_sex` 3 倍，`false` 时三分之一；它们的门槛两种情况都照旧。只有 `true` 才会抽到 `having_sex` 和 `masturbating`。`true` 还让她日常的回合有八分之一的机会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)） |
 | `hygienic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `showering`、`bathing`、`want_hot_spring` 与 `want_sauna` 3 倍，`false` 时三分之一；它也决定[一起洗澡](#一起洗澡)要 chemistry 到第几档 |
 | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（见[冲突的对象](#冲突的对象)）在各自类别内分别为三分之一、1 倍、3 倍；`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示她有事业心：`tones.focused` 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气（见[上班时](#上班时)） |
 | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | 每个类别内部：`outdoor` 时户外种类 3 倍、室内种类三分之一，`indoor` 反过来；中性种类不动（见[下文](#户外还是室内)）；其他值按 `neutral` 读 |
 | `moody` | `true`、`false`、不写（默认） | 各自类别内部：`true` 时十三种冲突类种类（见[冲突的对象](#冲突的对象)）3 倍，`false` 时三分之一；`got_bumped` 是意外，不动；不是布尔值的按不写读。`tones.emotional` 大于 0 时，它还决定日常回复用 `emotional` 语气的频率（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
 | `setting` | `"modern"`（默认）、`"fantasy"` | 她生活的世界（见[下文](#她的世界)）；不是 `fantasy` 的角色拒绝用户的 `fight_together`，`fantasy` 的角色拒绝用户的 `cycle_together`、`disco_together`、`view_house_together` 和 `high_speed_rail_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）；其他值按 `modern` 读 |
-| `species` | 任意词 | `"robot"` 和 `"android"` 是机器：她没有月经，不会抽到 `pregnancy_scare`、`using_toilet`，也拒绝用户的 `toilet_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"human"` 以外的其他词让她没有月经，除非 `period` 为 `true`；抽取的其余部分不受影响。这个词对 prompt 的作用见 [eros-character-v1.1.md](eros-character-v1.1.md) |
+| `species` | 任意词 | `"robot"` 和 `"android"` 是机器：她没有月经，不会抽到 `pregnancy_scare`、`using_toilet`，也拒绝用户的 `toilet_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"human"` 以外的其他词让她没有月经，除非 `period` 为 `true`；抽取的其余部分不受影响。这个词对 prompt 的作用见 [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的：决定 `indulgence` 回来得多快（见[漂移](#两次评定之间的漂移)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`salty`、`spicy` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒或吃火锅（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed` |
 | `diet` | `true`、`false`、不写（默认） | `true`：她在节食，递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，以及 `hotpot_together`，要过习惯那一掷（见下），不管其他键怎么写。它不是习惯：不影响 `indulgence`，也不会被点名 |
-| `dance`、`naturism`、`risky` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`、`towel`、`leaves` 的 `ask_wear`，以及刺激组的一起做的动作、`topless` 的 `ask_wear` 或打赌（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它们不进任何 prompt，生活事件也不读 |
+| `dance`、`naturism`、`risky` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`、`towel`、`leaves` 的 `ask_wear`，以及刺激组的一起做的动作、`topless` 的 `ask_wear` 或打赌（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。它们不进任何 prompt，生活事件也不读 |
 
 `prefer_trip` 管她动不动，`homesick` 管她动起来往哪去。两者都为 `true` 的空姐角色经常出行、照常出差，
 放假回家而不是去别处。
@@ -869,6 +869,8 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 什么都不写入。判官自己的回答留在它的审计 payload 里，被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
 它没有拒绝时才掷 `risky`。这三个键不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。
 
+不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
+
 ### 请她自己脱
 
 `ask_strip` 是 `strip` 动作的被动态：用户请她脱衣服，她自己动手。它的规则全部照 `strip`：性向不相容的一对在判官之前就被拒
@@ -1206,18 +1208,38 @@ composer 自己定。她穿什么：
 | `active` | `"user"` 或 `"persona"`：谁主动，另一方被动 |
 | `remain_clothing` | `false`（默认）：两人都全裸；`true`：两人都穿着原来的衣服；或 `{"active": …, "passive": …}`，每一方是 `"full_naked"`、`"half_naked"`、`{"custom": "…"}` 或 `{"custom_base64": "…"}`，没写的一方按 `"full_naked"`。自定义文字的长度和解码规则与 `name` 相同 |
 | `ignore_orientation` | `true` 时这个请求越过性向门槛，仍由判官决定。用于调试 |
+| `protection` | `true`（默认）：戴套；`false`：不戴套。不写按 `true` |
 
 engine 不自带任何名称：客户端每次请求时传它想要的那个，engine 只把它带进提示词和图里，别处不用。像
 `{"type": "sex_together", "name": "姿势甲", "active": "persona"}` 这样的例子里，`"姿势甲"` 只是占位。
 
 - **门槛。** 性向不相容的一对发来的 `sex_together` 和 `strip` 一样在判官之前被拒，除非 `ignore_orientation` 为 `true`；这时判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)。
 - **被拒时**（包括门槛上的拒绝），带了名称的降 bond 和 chemistry，没带的降 chemistry（见[被拒的代价](#被拒的代价)）。`ignore_orientation` 不改变这一点。
+- **不戴套。** `protection: false` 时，请求里写明了不戴套，并且要读两个角色卡键：`risky` 和 `is_virgin` 合成一个取值，
+  在判官之前掷[她爱什么、不爱什么](#她爱什么不爱什么)的那一掷。
+
+  | `risky` | `is_virgin` | 读作 | 判官之前 |
+  |---|---|---|---|
+  | `love` | `false` | love | 三次里两次她答应 |
+  | `love` | `true` | neutral | 不掷，由判官决定 |
+  | `neutral` | `false` | neutral | 不掷，由判官决定 |
+  | `neutral` | `true` | dislike | 三次里两次她拒绝 |
+  | `dislike` | `false` | dislike | 三次里两次她拒绝 |
+  | `dislike` | `true` | dislike | 三次里两次她拒绝 |
+
+  既爱冒险又是处女的角色，按两样都没有来读；`dislike` 加 `is_virgin` 不会比其中一样降得更多。这一掷排在判官之前就拒绝的规则
+  （上面的门槛、[她的经期](#她的周期)的那一掷）之后，所以爱冒险的角色照样会被它们拒掉。被这一掷拒绝，代价照这个动作被拒的代价算；
+  被这一掷接受，就是一次完整的被接受的 `sex_together`。每一掷剩下的那部分，以及 neutral 的几行，交给判官，判官读到的是不戴套的请求，
+  并据此决定：两个键都没有的角色，不戴套和戴套得到的回答也可能不同。这里的 `is_virgin` 只读卡上的值，和 [`erotic` 语气](#她想要你的时候)
+  的读法一样：第一次之后它也不失效。戴套时不读任何键；这两个键也不进任何 prompt。
 - **谁主动。** 给了 `active` 就按它。否则看这一回合的 `user_gender` 和角色的 `art_metadata.gender`：男性用户、女性角色，用户主动；女性用户、男性角色，角色主动；其余情形用户主动。用到时才推算，从不存下。
-- **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
+- **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 或
+  想和你上床，不戴套：「{name}」，掷出的结果在判官那一行上接在它后面（`[用户动作] 对方想和你上床，不戴套，这次你会答应`）。戴套时不写任何字。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
   `正在经历` 和判官的 `[近期事件]` 读作不带名称的 和对方上床，事件视图的 `text` 为 `null`：名称不从这些地方离开 engine。
-- **存在哪。** 动作存在用户那条消息上，和 `custom_together` 的文字一样：`metadata.action` 存着纯文本的名称、`active`、`remain_clothing` 和 `ignore_orientation`，没有任何列或表另存一份。
+- **存在哪。** 动作存在用户那条消息上，和 `custom_together` 的文字一样：`metadata.action` 存着纯文本的名称、`active`、`remain_clothing`、`ignore_orientation`，以及只在为 `false` 时才存的 `protection`，没有任何列或表另存一份。
   用户的 `sex_together` 写下的 `having_sex_together` 行指向那条消息（`message_id`），所以事件持续期间每张 1:1 的图都读同一个名称和穿着。
   她自己的 `sleep_together` 写下的行没有动作，按默认值读；消息没了的行也一样。不管客户端怎么发，历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本。
+  `protection` 只以 `false` 返回：戴套的请求没有这个键。
 
 **图。** 前景是 `having_sex_together` 的 1:1 聊天的图（包括被接受这一轮自己的图）：
 
@@ -1235,6 +1257,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 内置的合成器提示词会读这一段：她的穿着按 `[此刻穿着]`，用户的按 `[亲密]`，盖过 `[此刻状态]` 字面上的意思，构图跟着谁主动走
 （见[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。
 群聊的图和事件消息的图手上没有动作，也没有 `user_gender`：那里 `having_sex_together` 读作 什么都没穿 和不带名称的标签，没有 `[亲密]`。
+`protection` 不给图加任何东西：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，事件的标签仍是 和对方上床，合成器和服装管家只在引用用户那一行的地方读到这几个字。
 
 ### 激情属性
 
@@ -1928,7 +1951,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`：冷战、各种触发与她的请求、不理会的转换、冷战的增长缩放。
 - `crates/eros-engine-core/src/relationship.rs`：关系状态、`settle`、`leading_line`、冷战的连续规则与 `sleep_ask_is_sex`。
 - `crates/eros-engine-core/src/scope.rs`：`romance_compatible`，浪漫选择读的那条判据；`pair_read`，用户发起的事读到的这一对（不相容的一对到 chemistry 第 5 档，读作第 3 档的相容一对）。
-- `crates/eros-engine-core/src/pde.rs::taste_roll`：`dance`、`naturism`、`risky` 三个键在判官之前的那一掷，以及哪个动作归哪个键管。
+- `crates/eros-engine-core/src/pde.rs::taste_roll`：`dance`、`naturism`、`risky` 三个键在判官之前的那一掷，以及哪个动作归哪个键管；`unprotected_taste`：不戴套的 `sex_together` 掷的那个由 `risky` 和 `is_virgin` 合成的取值。
 - `crates/eros-engine-core/src/types.rs`：`DanceStyle` 与 `dance_words`，各舞风和它们的措辞。
 - `crates/eros-engine-server/src/prompt.rs`：`strip_rung` 与 `self_stripped_clothing`，被接受的 `ask_strip` 脱到哪一步。
 - `crates/eros-engine-core/src/tone.rs`：`at_work` 与 `focused_probability`，一轮落在 `focused` 语气的机会；`EroticGate`、`fixed_erotic_probability` 与 `everyday_erotic_probability`，一条消息用 `erotic` 语气的条件和机会；`mean_probability` 与 `drowsy_probability`，一轮落在 `mean`、`drowsy` 语气的机会。

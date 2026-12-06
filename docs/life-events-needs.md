@@ -409,18 +409,18 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `health` | `"weak"`, `"normal"` (default), `"strong"` | the `body` category weighs 2 times, 1 time, half as much; her period lasts 5, 3, 1 days ([her cycle](#her-cycle)) |
 | `prefer_trip` | `true`, `false` (default) | the `trip` category weighs 3 times as much |
 | `homesick` | `true`, `false`, absent (default) | within `trip`: `true` weighs `hometown_visit` 3 times and `short_trip` / `long_trip` a third; `false` weighs `hometown_visit` a third; `business_trip` is work and untouched either way |
-| `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)) |
+| `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)), and she turns down a `sex_together` asked without protection two times in three before the judge, unless `risky` is `love` ([the passion group](#the-passion-group)) |
 | `sex_addict` | `true`, `false`, absent (default) | within `short`: `true` weighs `sudden_desire`, `strip`, `streaking` and `just_have_sex` 3 times, `false` a third; their gates hold either way. Only `true` lets her draw `having_sex` and `masturbating`. `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone ([when she wants you](#when-she-wants-you)) |
 | `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; it also sets the chemistry tier [a bath together](#a-bath-together) needs |
 | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)); any other value reads as `neutral` |
 | `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)) |
 | `setting` | `"modern"` (default), `"fantasy"` | the world she lives in ([below](#her-world)); a persona that is not `fantasy` refuses the user's `fight_together`, and a `fantasy` one the user's `cycle_together`, `disco_together`, `view_house_together` and `high_speed_rail_together` ([together actions](#showering-bathing-and-the-sauna-together)); any other value reads as `modern` |
-| `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character-v1.1.md) |
+| `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold: how fast `indulgence` comes back ([drift](#drift-between-ratings)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `salty` and `spicy` are the key of no item), or the user's ask to smoke, smoke weed, drink or eat hot pot with her (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed` |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, and a `hotpot_together`, take the habit roll (below), whatever her other keys say. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear`, `towel` or `leaves`, and a thrill together action, an `ask_wear` of `topless` or a bet ([what she loves and dislikes](#what-she-loves-and-dislikes)). They reach no prompt, and no life event reads them |
+| `dance`, `naturism`, `risky` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear`, `towel` or `leaves`, and a thrill together action, an `ask_wear` of `topless` or a bet ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). They reach no prompt, and no life event reads them |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
 flight attendant with both `true` travels often, works her trips as before, and spends her
@@ -1148,6 +1148,9 @@ habit roll on `drug` first ([persona settings](#persona-settings)); the `risky` 
 when that did not refuse. The keys reach no prompt: a persona whose love of dancing should colour
 her talk says so in her persona text.
 
+A `sex_together` asked without protection takes the same roll, on one taste folded from `risky` and
+the card's `is_virgin` ([the passion group](#the-passion-group)).
+
 ### Asking her to strip
 
 `ask_strip` is the passive form of the `strip` action: the user asks her to undress, and she does
@@ -1593,6 +1596,7 @@ fields name the act, say who leads and say what each side still wears
 | `active` | `"user"` or `"persona"`: who leads; the other side is passive |
 | `remain_clothing` | `false` (the default), both fully naked; `true`, both keep what they wear; or `{"active": …, "passive": …}`, each side `"full_naked"`, `"half_naked"`, `{"custom": "…"}` or `{"custom_base64": "…"}`, a side left out reading `"full_naked"`. Custom text is bounded and decoded as `name` is |
 | `ignore_orientation` | `true` takes the ask past the romance gate; the judge still decides. Meant for debugging |
+| `protection` | `true` (the default), with protection; `false`, without. Absent reads `true` |
 
 The engine ships no act names: a client passes the one it wants with each request, and the engine
 carries it into the prompts and the picture and nowhere else. In an example such as
@@ -1605,22 +1609,47 @@ carries it into the prompts and the picture and nowhere else. In an example such
 - **A refusal**, the gate's included, drops bond and chemistry when the action names its act, and
   chemistry when it does not ([what a refusal costs](#what-a-refusal-costs)). `ignore_orientation`
   changes nothing here.
+- **Without protection.** With `protection: false` the ask says so, and two card keys are read:
+  `risky` and `is_virgin` fold into one taste, which takes
+  [the roll of what she loves and dislikes](#what-she-loves-and-dislikes) before the judge.
+
+  | `risky` | `is_virgin` | read as | before the judge |
+  |---|---|---|---|
+  | `love` | `false` | love | she takes it two times in three |
+  | `love` | `true` | neutral | no roll: the judge decides |
+  | `neutral` | `false` | neutral | no roll: the judge decides |
+  | `neutral` | `true` | dislike | she turns it down two times in three |
+  | `dislike` | `false` | dislike | she turns it down two times in three |
+  | `dislike` | `true` | dislike | she turns it down two times in three |
+
+  A persona who loves risk and is a virgin is read as one who is neither, and `dislike` with
+  `is_virgin` goes no further down than either alone. The roll comes after the rules that refuse
+  before the judge (the gate above, the roll of [her period](#her-cycle)), so a persona who loves risk is
+  still refused by those. A refusal by the roll costs what any refusal of the action costs; an
+  accept by the roll is an accepted `sex_together` in every respect. The rest of each roll, and
+  the neutral rows, go to the judge, which reads that the ask is without and decides on it: a
+  persona with neither key may be answered differently without protection than with.
+  `is_virgin` here is the card's value alone, as [the `erotic` tone](#when-she-wants-you) reads it:
+  her first time does not end it. With protection no key is read, and the keys reach no prompt.
 - **Who leads.** `active` when given. Otherwise the turn's `user_gender` and the persona's
   `art_metadata.gender` decide: a male user with a female persona, the user leads; a female user
   with a male persona, the persona leads; in any other case, the user leads. It is resolved when
   used and never stored.
 - **Words.** The action marker the history, the judge and the reply read is 想和你上床, or
-  想和你上床：「{name}」 with a name. On a 1:1 chat picture `[此刻状态]` reads 和对方上床：「{name}」;
+  想和你上床：「{name}」 with a name; without protection it is 想和你上床，不戴套, or
+  想和你上床，不戴套：「{name}」, and a roll's outcome follows it on the judge's line
+  (`[用户动作] 对方想和你上床，不戴套，这次你会答应`). With protection nothing says so. On a 1:1 chat picture `[此刻状态]` reads 和对方上床：「{name}」;
   `正在经历` and the judge's `[近期事件]` read the plain 和对方上床, and the event view's `text` is
   `null`: no act leaves the engine there.
 - **Where it lives.** The action is stored on the user's message, as `custom_together`'s text is:
-  `metadata.action` holds the act in plain text, `active`, `remain_clothing` and
-  `ignore_orientation`, and no column or table holds a copy. The `having_sex_together` row a user's
+  `metadata.action` holds the act in plain text, `active`, `remain_clothing`,
+  `ignore_orientation` and, only when it is `false`, `protection`, and no column or table holds a
+  copy. The `having_sex_together` row a user's
   `sex_together` places points at that message (`message_id`), so every 1:1 picture while the
   event lasts reads the same act and clothing. A row her own `sleep_together` placed has no act
   and reads the defaults, and so does a row whose message is gone. Whatever the client sent, the
   history routes return the act as `name_base64` and custom clothing as `custom_base64`, never in
-  plain text.
+  plain text. `protection` comes back only as `false`: an ask with protection carries no such key.
 
 **The picture.** On a 1:1 chat picture whose foreground is `having_sex_together`, the accepted
 turn's own included:
@@ -1643,7 +1672,10 @@ The built-in composer prompt reads it: her clothing is `[此刻穿着]`, the use
 over what `[此刻状态]` would imply, and the composition follows who leads
 ([the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)).
 A group picture and an event message's picture hold no action and no `user_gender`: there
-`having_sex_together` reads 什么都没穿 and the plain label, with no `[亲密]`.
+`having_sex_together` reads 什么都没穿 and the plain label, with no `[亲密]`. `protection` adds
+nothing to a picture: `[此刻穿着]` and `[亲密]` are as with protection, the event's label stays
+和对方上床, and the composer and the wardrobe steward meet the words only where they quote the
+user's row.
 
 ### The passion attribute
 
@@ -2614,7 +2646,8 @@ choice's session with the two wordings in
 - `crates/eros-engine-core/src/scope.rs`: `romance_compatible`, the criterion the romantic
   choices read.
 - `crates/eros-engine-core/src/pde.rs::taste_roll`: the roll of the `dance`, `naturism` and
-  `risky` keys before the judge, and which action reads which key.
+  `risky` keys before the judge, and which action reads which key; `unprotected_taste`, the fold
+  of `risky` and `is_virgin` a `sex_together` without protection is rolled on.
 - `crates/eros-engine-core/src/types.rs`: `DanceStyle` and `dance_words`, the styles and their
   words.
 - `crates/eros-engine-server/src/prompt.rs`: `strip_rung` and `self_stripped_clothing`, how far an

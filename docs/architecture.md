@@ -234,7 +234,7 @@ crates/
 │       ├── pool.rs           # PgPoolOptions builder
 │       ├── chat.rs           # ChatRepo
 │       ├── events.rs         # EventRepo (persona_events: life events under way, history, offline stretches, false alarms)
-│       ├── group.rs          # GroupRepo (group sessions, membership)
+│       ├── group.rs          # GroupRepo (group sessions, membership, member reactions)
 │       ├── life_choices.rs   # LifeChoiceRepo (the persona's life choices: rows, pending, resolve, streak anchor)
 │       ├── activity.rs       # ActivityRepo (dates: opening one, the settlement claim, the date's transcript)
 │       ├── affinity.rs       # AffinityRepo (persist_with_event, record_ghost, persist_life_choice_drop_in_tx, relationship status and cold war)
@@ -269,7 +269,7 @@ crates/
 
 - [Affinity model](affinity-model.md) — 6 dimensions, graded write pipeline, time decay, relationship labels, relationship status and cold war
 - [Ghost mechanics](ghost-mechanics.md) — score formula + protection rules + worked examples
-- [Group chat](group-chat.md) — one user, up to three personas, the director, the speaker relay
+- [Group chat](group-chat.md) — one user, up to seven personas, the director, the speaker relay
 - [Life events and needs](life-events-needs.md) — the persona's needs and their drift, the event draw, backgrounds, offline kinds, false alarms, the life choices and the cold war
 - [Activities](activities.md) — a date as a sub-session: the invitation and its gate, date turns, what pauses, settlement, the memory it leaves
 - [Memory layers](memory-layers.md) — profile vs relationship, Voyage, pgvector retrieval
