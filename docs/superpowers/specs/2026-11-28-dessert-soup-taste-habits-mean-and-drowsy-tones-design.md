@@ -182,7 +182,7 @@ object, so an older card may carry the four keys too and the engine reads
 them. 1.2 is the version whose documentation lists them. *(Owner's
 ruling.)*
 
-Docs: a new `docs/eros-character-v1.2.md` holds the full field tables as
+Docs: a new `docs/eros-character/eros-character-v1.2.md` holds the full field tables as
 `eros-character-v1.1.md` does, with the three tastes in the habit row, a
 row for `diet`, and a *Versions* section that says 1.2 adds the four keys
 and that `"1"` and `"1.1"` are still accepted. `eros-character-v1.1.md`

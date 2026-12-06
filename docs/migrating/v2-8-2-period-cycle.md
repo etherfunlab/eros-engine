@@ -11,7 +11,7 @@ Migration `0089` adds one index and changes no data; run it before the new image
 
 The other notes for this release are [her accepted bed and bath asks place their events](v2-8-2-life-choice-events.md), [Affinity 5.0, the relationship status and the cold war](v2-8-2-affinity-5-0.md), [the focused tone, four together actions and the user's gender in a picture](v2-8-2-focused-tone-together-actions-user-gender.md) and [fact groups](v2-8-2-fact-groups.md).
 
-The rules are in [her cycle](../life-events-needs.md#her-cycle), [false alarms](../life-events-needs.md#false-alarms), [persona settings](../life-events-needs.md#persona-settings), [together actions](../life-events-needs.md#showering-bathing-and-the-sauna-together), [the romantic choices](../life-events-needs.md#the-romantic-choices), [the card](../eros-character-v1.1.md#art_metadata) and [the effects route](../api-reference.md#get-v2compsessionsession_ideffects).
+The rules are in [her cycle](../life-events-needs.md#her-cycle), [false alarms](../life-events-needs.md#false-alarms), [persona settings](../life-events-needs.md#persona-settings), [together actions](../life-events-needs.md#showering-bathing-and-the-sauna-together), [the romantic choices](../life-events-needs.md#the-romantic-choices), [the card](../eros-character/eros-character-v1.1.md#art_metadata) and [the effects route](../api-reference.md#get-v2compsessionsession_ideffects).
 
 ## What users will notice
 

@@ -10,7 +10,7 @@ No migration and no route. Two new `give` items, seven new card keys, two new `m
 
 **Designs:** [`dessert, soup, taste habits, mean and drowsy`](../superpowers/specs/2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-design.md), [`dance styles and the taste keys`](../superpowers/specs/2026-11-28-dance-styles-design.md), [`ask_strip`](../superpowers/specs/2026-11-28-ask-strip-design.md), [`diving, skiing and surfing together`](../superpowers/specs/2026-11-28-dives-ski-and-surf-together-design.md)
 
-The rules are in [basic needs](../life-events-needs.md#persona-settings), [tones](../model-config.md#tones--chat-tones-chat-task-only) and the [character card](../eros-character-v1.2.md).
+The rules are in [basic needs](../life-events-needs.md#persona-settings), [tones](../model-config.md#tones--chat-tones-chat-task-only) and the [character card](../eros-character/eros-character-v1.2.md).
 
 ## What users will notice
 

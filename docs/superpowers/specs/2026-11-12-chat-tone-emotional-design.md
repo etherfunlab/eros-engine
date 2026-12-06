@@ -279,7 +279,7 @@ Every assistant row of a turn that drew carries the result:
 
 In a separate docs pull request after the code merges:
 `docs/model-config.md` (+ `.zh`), the persona-settings table in
-`docs/life-events-needs.md` (+ `.zh`), `docs/eros-character-v1.1.md`,
+`docs/life-events-needs.md` (+ `.zh`), `docs/eros-character/eros-character-v1.1.md`,
 `docs/api-reference.md` (+ `.zh`) where message metadata is described.
 The change is additive and off by default, so there is no migrating note.
 

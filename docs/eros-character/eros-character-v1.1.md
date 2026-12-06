@@ -2,16 +2,16 @@
 
 An Eros character card is a JSON document that describes one character. It is
 the plaintext a downstream seals and sends with each request against a
-bring-your-own-character (BYOC) instance; see [byoc.md](byoc.md) for the
+bring-your-own-character (BYOC) instance; see [byoc.md](../byoc.md) for the
 sealing and the routes.
 
 v1.1 has exactly the fields of a persona genome, so a persona seed file
-([`examples/personas/*.toml`](../examples/personas/)) converts to a card field
+([`examples/personas/*.toml`](../../examples/personas/)) converts to a card field
 for field: the top-level keys go into `data`, the `[art_metadata]` table into
 `data.art_metadata`.
 
 The same card is the body of the service routes that create and overwrite a persona genome
-([`POST /svc/v1/genomes`](api-reference.md#post-svcv1genomes)).
+([`POST /svc/v1/genomes`](../api-reference.md#post-svcv1genomes)).
 
 ## Document
 
@@ -55,7 +55,7 @@ value of the wrong shape reads as absent.
 |---|---|---|
 | `gender` | string | `male` or `female`; any other word is rendered as written. |
 | `age` | integer, or a string holding one | Her age. |
-| `species` | string | `human`, `alien`, `beastkin`, `elf`, `deity`, `cyborg`, `robot`, `android`, `zombie`, or any other word. Absent means human. `robot` and `android` are machines: the prompt calls her no AI assistant rather than no AI, and life events never give her a period or a visit to the toilet ([life-events-needs.md](life-events-needs.md#gates)), nor does she accept the user's `toilet_together`. Any other word but `human` gives her no period unless `period` is `true`. |
+| `species` | string | `human`, `alien`, `beastkin`, `elf`, `deity`, `cyborg`, `robot`, `android`, `zombie`, or any other word. Absent means human. `robot` and `android` are machines: the prompt calls her no AI assistant rather than no AI, and life events never give her a period or a visit to the toilet ([life-events-needs.md](../life-events-needs.md#gates)), nor does she accept the user's `toilet_together`. Any other word but `human` gives her no period unless `period` is `true`. |
 | `planet` | string | Free text. `earth` or absent renders no planet. |
 | `hometown` | string | Free text. |
 | `timezone` | string | IANA zone of her clock. Absent: the request's `user_timezone`, else `Asia/Singapore`. |
@@ -68,17 +68,17 @@ value of the wrong shape reads as absent.
 | `appearance` | string | Visual description seeded into image prompts. |
 | `possessions` | array of strings | Things she owns, merged with the instance's item rows. |
 | `wardrobe` | array of strings | Clothes she can wear, merged with the instance's item rows. |
-| `moody` | boolean | Whether her moods run high: `true` makes an emotional reply three times as likely, `false` a third as likely, and weighs the thirteen conflict life events the same way ([life-events-needs.md](life-events-needs.md#conflict-by-target)). Read by the chat tone draw ([model-config.md](model-config.md#tones--chat-tones-chat-task-only)) and by life events; it reaches no prompt. |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony` | boolean | Whether she smokes, drinks, uses weed, drinks coffee, loves good food: how she takes a `give` of each (and the user's ask to smoke, smoke weed or drink with her), how fast her craving for what she's hooked on builds, and what it names. `smoking`, `alcoholic` and `drug` set to `true` also let life events draw her smoking, drinking and smoking weed. See [life-events-needs.md](life-events-needs.md#persona-settings). |
+| `moody` | boolean | Whether her moods run high: `true` makes an emotional reply three times as likely, `false` a third as likely, and weighs the thirteen conflict life events the same way ([life-events-needs.md](../life-events-needs.md#conflict-by-target)). Read by the chat tone draw ([model-config.md](../model-config.md#tones--chat-tones-chat-task-only)) and by life events; it reaches no prompt. |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony` | boolean | Whether she smokes, drinks, uses weed, drinks coffee, loves good food: how she takes a `give` of each (and the user's ask to smoke, smoke weed or drink with her), how fast her craving for what she's hooked on builds, and what it names. `smoking`, `alcoholic` and `drug` set to `true` also let life events draw her smoking, drinking and smoking weed. See [life-events-needs.md](../life-events-needs.md#persona-settings). |
 | `health` | string | `weak`, `normal` or `strong`. Read by life events. |
-| `period` | boolean | Whether she has a period. Absent: a female human has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `female`, never has one. Read by life events, by the user's sex and water actions during her period, and by her asks ([her cycle](life-events-needs.md#her-cycle)). |
+| `period` | boolean | Whether she has a period. Absent: a female human has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `female`, never has one. Read by life events, by the user's sex and water actions during her period, and by her asks ([her cycle](../life-events-needs.md#her-cycle)). |
 | `prefer_trip` | boolean | Read by life events. |
 | `prefer_events` | array of strings | Read by life events. |
 | `homesick` | boolean | Read by life events. |
 | `is_virgin` | boolean | Read by life events, and by the chat tone: with `true` she is never answered in the `erotic` tone below chemistry tier 4. |
 | `sex_addict` | boolean | Read by life events: only `true` draws `having_sex` and `masturbating`. Read by the chat tone draw too: with `tones.erotic` above 0, `true` gives an everyday turn a 1 in 8 chance of the `erotic` tone from chemistry tier 3. |
 | `hygienic` | boolean | Whether she loves being clean. Read by life events, and by when she asks the user to take a bath together. |
-| `employed` | string | `free`, `part_time` or `full_time`: how much of her day is work. Absent or any other value reads as `part_time`. Read by life events, and by the chat tone draw: `full_time` is career-minded, so with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](life-events-needs.md#at-work)). |
+| `employed` | string | `free`, `part_time` or `full_time`: how much of her day is work. Absent or any other value reads as `part_time`. Read by life events, and by the chat tone draw: `full_time` is career-minded, so with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](../life-events-needs.md#at-work)). |
 | `outdoorsy` | string | `outdoor`, `neutral` or `indoor`: whether she leans outdoors or stays in. Absent or any other value reads as `neutral`. Read by life events. |
 | `setting` | string | `modern` or `fantasy`: the world she lives in, which decides the life events that fit her. Absent or any other value reads as `modern`. Read by life events, and by the user's `fight_together`, which only a `fantasy` persona accepts, and `cycle_together`, which only a `modern` one accepts. |
 

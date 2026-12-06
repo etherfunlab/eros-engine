@@ -202,7 +202,7 @@ character = base64url( nonce[12] ‖ AES-256-GCM(key, nonce, plaintext) ‖ tag[
 
 No associated data. A fresh random nonce for every seal. The plaintext is the
 UTF-8 JSON of an Eros character card v1 document,
-[`docs/eros-character-v1.md`](../../eros-character-v1.md): the four fields of
+[`docs/eros-character/eros-character-v1.md`](../../eros-character/eros-character-v1.md): the four fields of
 a genome inside a `{spec, spec_version, data}` envelope. Third-party formats
 are converted by the downstream.
 
@@ -334,7 +334,7 @@ platform fallback; the deployment has no character to fall back to.
 | `byoc_unavailable` recovery | `pipeline/chat_queue.rs` |
 | `BYOC_CALLER_SECRET` | `state.rs`, `main.rs`, `.env.example` |
 | OpenAPI | `openapi.json` (regenerated) |
-| docs | `docs/eros-character-v1.md`; `docs/byoc.md` / `.zh.md` (new: flow, a WebCrypto sealing example, admission, scope, security); `docs/api-reference.md` / `.zh.md`; README feature lists |
+| docs | `docs/eros-character/eros-character-v1.md`; `docs/byoc.md` / `.zh.md` (new: flow, a WebCrypto sealing example, admission, scope, security); `docs/api-reference.md` / `.zh.md`; README feature lists |
 
 ## 11. Configuration and rollback
 

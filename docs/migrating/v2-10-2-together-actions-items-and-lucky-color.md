@@ -14,7 +14,7 @@ No migration, route, frame or config key. A `give` of `cash` is refused: `tip` i
 The rules are in:
 - [the send route](../api-reference.md#post-compchatsession_idmessagestream) (the actions, the items, the styles and the `cash` 422);
 - [gives move needs](../life-events-needs.md#gives-move-needs), [persona settings](../life-events-needs.md#persona-settings), [dance styles](../life-events-needs.md#dance-styles), [asking her to change](../life-events-needs.md#asking-her-to-change), [the together-action groups](../life-events-needs.md#together-action-groups), [what she wears in the water](../life-events-needs.md#what-she-wears-in-the-water) and [her world](../life-events-needs.md#her-world);
-- [refused actions](../affinity-model.md#refused-actions), [the wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) and [the character card](../eros-character-v1.4.md).
+- [refused actions](../affinity-model.md#refused-actions), [the wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) and [the character card](../eros-character/eros-character-v1.4.md).
 
 ## Breaking: `give` no longer takes `cash`
 

@@ -12,7 +12,7 @@ Migration `0091` replaces an index on `engine.chat_images_events`; neither image
 
 The wardrobe steward is a task beside the judge whose one answer is what she is wearing in the picture about to be drawn. Its answer is the composer's `[此刻穿着]`, and for 45 minutes after that picture later replies carry it as her outfit. The rules are in:
 - [the wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) and [the composer](../model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns);
-- [the character card](../eros-character-v1.3.md);
+- [the character card](../eros-character/eros-character-v1.3.md);
 - [the picture's audit row](../llm-audit.md#enginechat_images_events) and [what BYOC stores](../byoc.md#what-is-stored).
 
 ## What users will notice

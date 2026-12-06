@@ -181,8 +181,8 @@ to a `fantasy` persona or to a vehicle kind.
 ## 8. Documentation
 
 A separate pull request after the code: `docs/life-events-needs.md`,
-`docs/api-reference.md`, `docs/eros-character-v1.md` and
-`docs/eros-character-v1.1.md` with their `.zh` twins where they exist (the
+`docs/api-reference.md`, `docs/eros-character/eros-character-v1.md` and
+`docs/eros-character/eros-character-v1.1.md` with their `.zh` twins where they exist (the
 catalog count, the kind tables, the trip-only list, the setting lists, the
 gates of the three kinds, the action table, the picture paragraph, the
 `species` row), and one migrating note for `on_the_road` and the machines.

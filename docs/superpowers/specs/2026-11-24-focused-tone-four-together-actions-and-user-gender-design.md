@@ -338,7 +338,7 @@ may land whole or split along §4 + §6, §5 and §7, one open at a time.
 The docs: the her-world table, the together-actions table, the tone
 section and the `employed` row of the persona-settings table in
 `docs/life-events-needs.md` (+ `.zh`); the `employed` key in
-`docs/eros-character-v1.1.md`; the action list, the
+`docs/eros-character/eros-character-v1.1.md`; the action list, the
 `user_gender` field and `metadata.tone` in `docs/api-reference.md`
 (+ `.zh`); `tones.focused` in `docs/model-config.md` (+ `.zh`); a
 migrating note under `v2.8.2` for the five kinds a fantasy

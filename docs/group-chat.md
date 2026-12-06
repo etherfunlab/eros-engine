@@ -2,7 +2,7 @@
 
 [English](group-chat.md) · [中文](group-chat.zh.md)
 
-One user talks with up to three personas in a single conversation. The user
+One user talks with up to seven personas in a single conversation. The user
 says something, and the personas who have a reason to answer do so in turn,
 each in their own voice and with the relationship it already has with the user.
 Later speakers hear what earlier speakers just said.
@@ -16,7 +16,7 @@ A group builds no relationship of its own. Each persona's affinity lives in its
   (`instance_id` is NULL). It reuses the turn queue, history cursors, read
   markers, image-request recovery and `llm_generations` attribution of any
   other session.
-- Its members are the caller's own 1:1 text sessions, **at most three**
+- Its members are the caller's own 1:1 text sessions, **at most seven**
   (`MAX_GROUP_MEMBERS`). Member order is `joined_at`. A persona instance can
   appear once per group.
 - It has a nullable `title`: trimmed, 1 to 64 characters, no control
@@ -27,8 +27,10 @@ A group builds no relationship of its own. Each persona's affinity lives in its
   removes that persona from every group in the same transaction, along with its
   affinity and memories. Later turns cast only the remaining members.
 - Group storage is `engine.chat_sessions` (`channel = 'group'`, `title`),
-  `engine.chat_session_members` (group, member, `joined_at`) and
-  `engine.chat_messages.speaker_session_id` (who spoke each assistant line).
+  `engine.chat_session_members` (group, member, `joined_at`),
+  `engine.chat_messages.speaker_session_id` (who spoke each assistant line) and
+  `engine.chat_message_reactions` (the members' [reactions](#reactions) to the
+  user's lines).
 
 ## Routes
 
@@ -40,7 +42,7 @@ Every route requires the JWT user to own the group; anything else is
 
 | Method | Path | Body / effect |
 |---|---|---|
-| `POST` | `/v2/comp/group` | `{title?, member_session_ids: [1..=3]}` → group DTO |
+| `POST` | `/v2/comp/group` | `{title?, member_session_ids: [1..=7]}` → group DTO |
 | `GET` | `/v2/comp/groups` | the caller's non-archived groups, newest `last_active_at` first |
 | `GET` | `/v2/comp/group/{group_id}` | group DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`; `null` clears |
@@ -78,7 +80,7 @@ Create and add-member refusals:
 
 | Condition | Response |
 |---|---|
-| The group already has three members | `409 group_full` |
+| The group already has seven members | `409 group_full` |
 | Member session is unknown or not the caller's | `404 session_not_found` |
 | Member session is not a `text` session | `409 wrong_channel` |
 | Member session is archived | `409 session_archived` |
@@ -157,7 +159,8 @@ These take a group session id as they are:
 
 History entries of a group carry `speaker_session_id` on assistant rows
 (omitted otherwise). A client resolves a departed speaker's name through
-session, then instance.
+session, then instance. A user row the members reacted to carries `reactions`
+([reactions](#reactions)).
 
 ### Routes that refuse a group session
 
@@ -186,7 +189,8 @@ POST /v2/comp/group/{gid}/message/stream
             ├─ final
             ├─ settle the queue row
             └─ spawn post-process: memory (every seated member), human insight (once),
-                                   character/user insight (per speaker); no affinity
+                                   character/user insight (per speaker), reactions
+                                   (every seated member rolls, opt-in); no affinity
 ```
 
 The turn runs detached: a client that disconnects does not cancel it, and reads
@@ -343,7 +347,7 @@ section is omitted when it has nothing to say.
 - m1：{name}（{personality}）bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档
 - m2：{name} bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档   ← no personality ⇒ no （…）
 [图片能力] 本轮可发图={是|否}
-[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2/m3），独自一人或不发图时为 null   ← only when a picture is available
+[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2），独自一人或不发图时为 null   ← only when a picture is available; the handles seated this turn
 [最近群聊]
 {transcript}                                           ← "（无）" when empty
 [用户点名] {name}、{name}                               ← only when mentions are present
@@ -444,12 +448,59 @@ none.
 - **Not run:** affinity evaluation, the feeling-clause summary and ghost-streak
   updates.
 
+## Reactions
+
+Where the deployment configures
+[`[tasks.chat_reaction]`](model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in),
+the members may tap an emoji onto the user's message, as she does in a 1:1
+chat. A group needs no configuration of its own: the block, its prompt and its
+`probability` are the 1:1 ones.
+
+- **Who rolls.** Every member seated for the turn rolls her own dice, whether
+  or not she spoke, so one message can carry several reactions. The seats are
+  the turn's snapshot: a member kicked mid-turn may still react to it. It is
+  part of post-process, so only a turn at least one member answered rolls.
+- **The call.** Each hit is one model call of that member's own, with her
+  persona. The calls run together, and one that fails takes nothing from the
+  others. The payload is the 1:1 one, read from the group: `[最近对话]` is the
+  eight group rows before the user's, worded as the director's transcript is;
+  `[她的回复]` is what she said this turn, `（无）` when she did not speak;
+  `[群友的回复]` is what the other members said this turn, one `{name}：{text}`
+  line each.
+- **Storage.** One row per reaction in `engine.chat_message_reactions`: the
+  message, the member's session, the emoji and when it was set. A member reacts
+  to a message at most once, only on a user row of the group, and only while
+  the group and her own 1:1 session are live. A reaction goes with its message
+  and outlives its member: once her session is gone the row stays and names no
+  one.
+- **History.** A user row of a group carries `reactions`, an array of
+  `{member_session_id, emoji, reacted_at}`, oldest first; the key is absent on
+  a row without any, and `member_session_id` is omitted once that session is
+  gone. No frame announces a reaction: the task ends after `final`, and a
+  client reads history to draw it. A group's `last_message` and `unread_count`
+  do not count reactions.
+- **The next turn.** Every speaker of the following turn reads them once, in
+  her `[reactions]` section: `你回了` for her own, the member's name for
+  another's, `某位群友` for a member who is gone.
+
+  ```
+  [reactions]
+  对方说的「我升职了…」，你回了 🎉
+  对方说的「我升职了…」，小美回了 ❤️
+  ```
+
+The user's reaction on a member's line is not part of this: `PUT` and `DELETE`
+`…/reaction` still answer `409` on a group session. The director does not read
+reactions, and they move no affinity. At `probability = 0.25` a group of seven
+averages 1.75 reactions a message; a deployment lowers `probability` to thin
+them, for 1:1 and groups alike.
+
 ## Not in v1
 
 - Async send, voice, and user image upload (vision).
 - User actions, gifts and tips.
 - The persona's lingering effects, needs and life events: a speaker's prompt and the director's context carry none of them. Only a speaker's picture reads her own events, for the composer's `[此刻状态]`.
-- Reactions, in either direction, image edit and the video prompt composer.
+- The user's reaction on a member's line, image edit and the video prompt composer.
 - BYOK on the group route.
 - Proactive group messages: the director only answers the user.
 - More than one round per user turn: each member speaks at most once.
