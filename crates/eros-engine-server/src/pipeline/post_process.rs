@@ -753,12 +753,14 @@ pub struct GroupSpoken {
 }
 
 /// A produced message as the reaction call reads it: its text; the picture
-/// wording when it is a picture with no text; `None` for any other message
-/// with no text (an empty completion's ghost row), which the call leaves out.
+/// wording when it has no text but its turn sends a picture (`ReplyImage`, or
+/// a `ReplyTextImage` whose text half came back empty); `None` for any other
+/// message with no text (an empty completion's ghost row), which the call
+/// leaves out.
 fn spoken_line(m: &ProducedMessage) -> Option<&str> {
     if !m.full_text.trim().is_empty() {
         Some(&m.full_text)
-    } else if m.action == ActionType::ReplyImage {
+    } else if m.action.promises_image() {
         Some(super::group::PICTURE_ONLY)
     } else {
         None
@@ -7214,6 +7216,22 @@ mod tests {
         assert_eq!(
             group_reply_lines(&spoken, a),
             ("早\n你好".to_string(), String::new())
+        );
+    }
+
+    /// A text-and-picture turn whose text half came back empty still sends
+    /// its picture, so its blank row reads as one.
+    #[test]
+    fn group_reply_lines_read_a_blank_text_and_picture_message_as_a_picture() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let spoken = vec![spoken_as(a, "A", &[("", ActionType::ReplyTextImage)])];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("（发了一张照片）".to_string(), String::new())
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（无）".to_string(), "A：（发了一张照片）".to_string())
         );
     }
 
