@@ -500,13 +500,13 @@ mod tests {
             "re-adding a present member"
         );
 
-        let b = text_session(&pool, user_id).await;
-        let c = text_session(&pool, user_id).await;
-        let d = text_session(&pool, user_id).await;
-        assert_eq!(repo.add_member(g.id, user_id, b).await.unwrap(), Ok(()));
-        assert_eq!(repo.add_member(g.id, user_id, c).await.unwrap(), Ok(()));
+        for _ in 1..MAX_GROUP_MEMBERS {
+            let m = text_session(&pool, user_id).await;
+            assert_eq!(repo.add_member(g.id, user_id, m).await.unwrap(), Ok(()));
+        }
+        let over = text_session(&pool, user_id).await;
         assert_eq!(
-            repo.add_member(g.id, user_id, d).await.unwrap(),
+            repo.add_member(g.id, user_id, over).await.unwrap(),
             Err(MemberRefusal::GroupFull)
         );
     }
@@ -554,11 +554,11 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn create_refuses_a_fourth_member_and_rolls_back(pool: PgPool) {
+    async fn create_refuses_one_past_the_cap_and_rolls_back(pool: PgPool) {
         let repo = GroupRepo { pool: &pool };
         let user_id = Uuid::new_v4();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..MAX_GROUP_MEMBERS + 1 {
             ids.push(text_session(&pool, user_id).await);
         }
         assert_eq!(
@@ -578,10 +578,12 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn concurrent_adds_respect_the_cap(pool: PgPool) {
         let user_id = Uuid::new_v4();
-        let a = text_session(&pool, user_id).await;
-        let b = text_session(&pool, user_id).await;
+        let mut seated = Vec::new();
+        for _ in 0..MAX_GROUP_MEMBERS - 1 {
+            seated.push(text_session(&pool, user_id).await);
+        }
         let g = GroupRepo { pool: &pool }
-            .create(user_id, None, &[a, b])
+            .create(user_id, None, &seated)
             .await
             .unwrap()
             .unwrap();

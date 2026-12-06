@@ -9580,7 +9580,7 @@
     },
     {
       "name": "group",
-      "description": "Group chat: the user and up to three personas, each an existing 1:1 session"
+      "description": "Group chat: the user and up to seven personas, each an existing 1:1 session"
     },
     {
       "name": "byoc",

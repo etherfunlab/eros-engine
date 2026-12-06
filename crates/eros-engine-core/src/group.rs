@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::types::{ActionType, ReplyMode};
 
 /// Personas per group, not counting the user.
-pub const MAX_GROUP_MEMBERS: usize = 3;
+pub const MAX_GROUP_MEMBERS: usize = 7;
 /// Longest group title, in chars, after trimming.
 pub const GROUP_TITLE_MAX_CHARS: usize = 64;
 /// Name for a line whose speaker session no longer exists.
@@ -69,7 +69,7 @@ pub enum LineSpeaker<'a> {
     Other(&'a str),
 }
 
-/// The director's name for a seat: `m1`, `m2`, `m3`.
+/// The director's name for a seat: `m1`…`m7`.
 pub fn handle(seat: usize) -> String {
     format!("m{}", seat + 1)
 }

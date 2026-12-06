@@ -1000,7 +1000,7 @@ mod tests {
     async fn full_group_and_empty_create_are_refused(pool: PgPool) {
         let user = Uuid::new_v4();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..MAX_GROUP_MEMBERS + 1 {
             ids.push(member(&pool, user).await);
         }
         let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
@@ -1028,6 +1028,29 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["code"], "unprocessable", "{body}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_of_seven_is_created(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_GROUP_MEMBERS {
+            ids.push(member(&pool, user).await);
+        }
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        let (s, body) = send_request(
+            &mut app,
+            req(
+                "POST",
+                "/v2/comp/group",
+                user,
+                Some(json!({"member_session_ids": ids})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(MAX_GROUP_MEMBERS, 7);
+        assert_eq!(body["members"].as_array().unwrap().len(), 7, "{body}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
