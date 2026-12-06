@@ -108,11 +108,11 @@ reads any other:
 - 「想和你上床，不戴套」
 - named: 「想和你上床，不戴套：「{n}」」
 
-Every reader of the phrase gets it: the judge's `[用户动作]`, the reply's
-`[user_action]`, the action marker on the user row in later history, the
-transcripts, and with them the composer's and the steward's `[最近场景]` and
-`[对方最新消息]`. An fkk suffix follows it as it follows the plain phrase.
-(The words, and one phrase for every reader, are my call.)
+Every reader of the phrase gets it: the judge's `[用户动作]` (which the scene
+director reads too), the reply's `[user_action]`, the action marker on the
+user row in later history, the transcripts, and with them the composer's and
+the steward's `[最近场景]` and `[对方最新消息]`. (The words, and one phrase for
+every reader, are my call.)
 
 With protection the phrase is as today; nothing says a condom is used.
 

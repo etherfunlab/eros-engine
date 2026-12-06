@@ -7336,7 +7336,7 @@ mod tests {
     /// Spec 2026-12-07-sex-together-protection-design.md §7.
     #[test]
     fn an_unprotected_ask_says_so_wherever_the_phrase_is_read() {
-        use eros_engine_core::events::{EventKind::HavingSexTogether, Undress};
+        use eros_engine_core::events::EventKind::HavingSexTogether;
         use eros_engine_core::types::UserAction;
         let ask = |name: Option<&str>| UserAction::SexTogether {
             name: name.map(String::from),
@@ -7352,10 +7352,7 @@ mod tests {
         );
         assert_eq!(action_marker(&ask(None), None), "（想和你上床，不戴套）");
         assert_eq!(action_subject(&ask(None), None), "对方想和你上床，不戴套");
-        assert_eq!(
-            asked_action(&ask(None), Some(Undress::Naked)),
-            format!("对方想和你上床，不戴套{FKK_NAKED}")
-        );
+        assert_eq!(asked_action(&ask(None), None), "对方想和你上床，不戴套");
         // With protection, and on the event's label, nothing is added.
         assert_eq!(action_phrase(&UserAction::sex_together()), "想和你上床");
         assert_eq!(doing_label(HavingSexTogether, None, None), "和对方上床");

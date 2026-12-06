@@ -3000,8 +3000,10 @@ fn apply_forced_refusal(plan: &mut eros_engine_core::types::ActionPlan, refused:
 }
 
 /// An action the taste roll took before the judge (a dance, a naturism or a
-/// thrill action, a bet she loves; spec 2026-11-28-dance-styles-design.md
-/// §7) is accepted, whatever the judge or the rule engine settled on.
+/// thrill action, a bet she loves, spec 2026-11-28-dance-styles-design.md
+/// §7; a `sex_together` without protection, spec 2026-12-07-sex-together-
+/// protection-design.md §6) is accepted, whatever the judge or the rule
+/// engine settled on.
 fn apply_forced_accept(plan: &mut eros_engine_core::types::ActionPlan, accepted: bool) {
     if accepted && plan.action_response.is_some() {
         plan.action_response = Some(eros_engine_core::types::ActionResponse::Accept);
@@ -6059,7 +6061,9 @@ pub(crate) fn run_stream_with(
         // The taste roll (spec 2026-11-28-dance-styles-design.md §7): only
         // when no rule above refused. A persona who dislikes what the action
         // is (`dance`, `naturism`, `risky`) refuses as the habit roll does;
-        // one who loves it accepts.
+        // one who loves it accepts. A `sex_together` without protection is
+        // rolled on `risky` and `is_virgin` together (spec 2026-12-07-sex-
+        // together-protection-design.md §6).
         let taste_roll = (!refused_by_rule)
             .then(|| pde::taste_roll(&input.event, &traits, rand::thread_rng().gen()))
             .flatten();

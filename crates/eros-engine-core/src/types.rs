@@ -211,9 +211,10 @@ pub enum UserAction {
     /// before and serialises as `{"type":"sex_together"}`. Gated for an
     /// incompatible pair unless `ignore_orientation`; a named act's refusal
     /// drops bond and chemistry. `protection` says whether it is with
-    /// protection, `true` by default and then not serialised; without it the
-    /// taste roll reads the card's `risky` and `is_virgin` (spec
-    /// 2026-12-07-sex-together-protection-design.md §5, §6).
+    /// protection: `true` by default, and then not serialised. Asked without
+    /// protection (`false`), the taste roll reads the card's `risky` and
+    /// `is_virgin` (spec 2026-12-07-sex-together-protection-design.md §5,
+    /// §6).
     SexTogether {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
