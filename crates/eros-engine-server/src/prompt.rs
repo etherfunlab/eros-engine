@@ -1918,10 +1918,10 @@ const REACTION_QUOTE_CHARS: usize = 20;
 /// The per-turn `[reactions]` fragment: the reactions set since the user's
 /// previous message, oldest first. A line names the persona with 「你」 and the
 /// user with 「对方」, whichever side reacted; in a group another member who
-/// reacted is named by `by_other`. The quote has its whitespace
-/// collapsed to single spaces before the cut. A row with no text reads as its
-/// picture, a user's also as its action, and otherwise gives no line. Empty
-/// when there is nothing to say.
+/// reacted is named by `by_other`. The quote has its whitespace collapsed to
+/// single spaces before the cut. A row with no text reads as its picture, a
+/// user's also as its action, and otherwise gives no line. Empty when there is
+/// nothing to say.
 pub(crate) fn reactions_context(lines: &[ReactionLine<'_>]) -> String {
     let body: Vec<String> = lines
         .iter()
