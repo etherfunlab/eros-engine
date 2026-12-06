@@ -1184,9 +1184,14 @@ mod tests {
                 "{uri}: a deleted reactor has no member_session_id: {}",
                 reactions[1]
             );
-            assert!(reactions.iter().all(|r| r["reacted_at"].is_string()));
+            let at = |r: &Value| -> DateTime<Utc> {
+                r["reacted_at"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| panic!("{uri}: reacted_at is not a timestamp: {r}"))
+            };
             assert!(
-                reactions[0]["reacted_at"].as_str() <= reactions[1]["reacted_at"].as_str(),
+                at(&reactions[0]) <= at(&reactions[1]),
                 "{uri}: oldest first"
             );
 
