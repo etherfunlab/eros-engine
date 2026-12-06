@@ -7159,6 +7159,7 @@ mod tests {
             active,
             remain_clothing: rc,
             ignore_orientation: false,
+            protection: true,
         };
         // Defaults: male user, female persona → the user leads, both naked.
         let i = intimacy(
@@ -7237,6 +7238,7 @@ mod tests {
             active: None,
             remain_clothing: rc,
             ignore_orientation: false,
+            protection: true,
         };
         let i = intimacy(
             Some(&act(RemainClothing::Flag(true))),
@@ -7279,6 +7281,7 @@ mod tests {
                 passive: Some(SideClothing::Custom("只穿袜子".into())),
             },
             ignore_orientation: false,
+            protection: true,
         };
         assert_eq!(
             intimacy(Some(&sided), true, None, Wearer::Female),
@@ -7291,6 +7294,7 @@ mod tests {
             active: None,
             remain_clothing: RemainClothing::Flag(true),
             ignore_orientation: true,
+            protection: true,
         };
         assert_eq!(
             intimacy(Some(&ignoring), true, None, Wearer::Female).her_clothing,
@@ -7308,6 +7312,7 @@ mod tests {
             active: None,
             remain_clothing: Default::default(),
             ignore_orientation: false,
+            protection: true,
         };
         assert_eq!(action_phrase(&UserAction::sex_together()), "想和你上床");
         assert_eq!(action_phrase(&named), "想和你上床：「姿势甲」");

@@ -1556,6 +1556,7 @@ mod tests {
             active: None,
             remain_clothing: Default::default(),
             ignore_orientation: true,
+            protection: true,
         };
         assert!(together_ruled_out(
             &scoped(UserAction::sex_together(), false),

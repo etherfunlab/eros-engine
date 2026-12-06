@@ -806,6 +806,7 @@ impl UserActionDto {
                     active: self.active.map(Into::into),
                     remain_clothing,
                     ignore_orientation: self.ignore_orientation.unwrap_or(false),
+                    protection: true,
                 }
             }
             UserActionKind::WalkTogether => UserAction::WalkTogether,

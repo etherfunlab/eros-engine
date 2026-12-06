@@ -13806,6 +13806,7 @@ data: [DONE]\n\n";
                     passive: Some(SideClothing::Custom("只穿袜子".into())),
                 },
                 ignore_orientation: false,
+                protection: true,
             },
             "accept",
             true,
@@ -13921,6 +13922,7 @@ data: [DONE]\n\n";
             active: None,
             remain_clothing: RemainClothing::Flag(true),
             ignore_orientation: false,
+            protection: true,
         };
         let none = EventRepo { pool: &pool }
             .current(instance_id, None, chrono::Utc::now(), None)
@@ -14964,6 +14966,7 @@ data: [DONE]\n\n";
                 active: None,
                 remain_clothing: Default::default(),
                 ignore_orientation: true,
+                protection: true,
             },
             None,
             false,
@@ -27923,6 +27926,7 @@ data: [DONE]\n\n"
                 active: None,
                 remain_clothing: RemainClothing::Flag(true),
                 ignore_orientation: false,
+                protection: true,
             },
             AffinityScope::full(),
         );
@@ -33468,6 +33472,7 @@ data: [DONE]\n\n"
                 active: None,
                 remain_clothing: RemainClothing::Flag(false),
                 ignore_orientation: true,
+                protection: true,
             }),
             false,
             ToneScene {
@@ -35385,6 +35390,7 @@ data: [DONE]\n\n"
                     passive: Some(SideClothing::Custom(String::new())),
                 },
                 ignore_orientation: false,
+                protection: true,
             },
             Some("accept"),
             "reply_text",
