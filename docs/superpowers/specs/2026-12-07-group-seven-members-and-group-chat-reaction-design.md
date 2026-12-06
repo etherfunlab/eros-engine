@@ -103,8 +103,8 @@ user message built by the engine, answer `{"emoji": "…"}`.
 | `[角色人格]` | her block, as in 1:1 |
 | `[最近对话]` | the group's rows before the user's, the eight newest, as the director's transcript words them: each line under its speaker's name, the user's under 「用户」 |
 | `[对方这条消息]` | the user's text |
-| `[她的回复]` | her messages of this turn joined by a newline, a message with no text read as 「（发了一张照片）」; `（无）` when she did not speak |
-| `[群友的回复]` | the other members' messages of this turn, in the order spoken, one `{name}：{text}` line each, a message with no text read as 「（发了一张照片）」; absent when nobody else spoke |
+| `[她的回复]` | her messages of this turn joined by a newline, a picture with no text read as 「（发了一张照片）」 and any other message with no text left out; `（无）` when nothing is left |
+| `[群友的回复]` | the other members' messages of this turn, in the order spoken, one `{name}：{text}` line each, read as `[她的回复]` reads hers; absent when nothing is left |
 | `[可用表情]` | as in 1:1 |
 
 The answer is handled as in 1:1: the same validation, an answer that came
