@@ -9199,7 +9199,7 @@
               "boolean",
               "null"
             ],
-            "description": "`sex_together` only: `false` asks for it without protection; absent or\n`true`, with. Without, her `risky` and `is_virgin` keys are rolled\nbefore the judge (`risky: \"love\"` accepts two times in three,\n`is_virgin: true` or `risky: \"dislike\"` refuses two times in three,\n`love` with `is_virgin: true` rolls nothing), and the judge and her\nreply read that the ask is without."
+            "description": "`sex_together` only: `false` asks for it without protection; absent or\n`true`, with. Without, and when no earlier rule has refused the ask\n(the romance gate, her period), her `risky` and `is_virgin` keys are\nrolled before the judge: `risky: \"love\"` accepts two times in three,\n`is_virgin: true` or `risky: \"dislike\"` refuses two times in three,\n`love` with `is_virgin: true` rolls nothing. The judge and her reply\nread that the ask is without."
           },
           "quantity": {
             "type": [

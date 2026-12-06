@@ -34534,6 +34534,12 @@ data: [DONE]\n\n"
         }
     }
 
+    /// The judge's `[用户动作]` line of that ask as the request body carries
+    /// it: left to the judge, and decided either way before it.
+    const UNPROTECTED_OPEN: &str = "[用户动作] 对方想和你上床，不戴套\\n";
+    const UNPROTECTED_YES: &str = "[用户动作] 对方想和你上床，不戴套，这次你会答应\\n";
+    const UNPROTECTED_NO: &str = "[用户动作] 对方想和你上床，不戴套，这次你不会答应\\n";
+
     /// How many `having_sex_together` events the user's message `umid` placed.
     async fn sex_placed_by(pool: &PgPool, umid: Uuid) -> i64 {
         sqlx::query_scalar(
@@ -34547,30 +34553,31 @@ data: [DONE]\n\n"
     }
 
     /// Spec 2026-12-07-sex-together-protection-design.md §6: without
-    /// protection `risky = love` takes what the judge refused two times in
-    /// three, and `is_virgin` or `risky = dislike` turns down what the judge
-    /// accepted two times in three, at the cost of any refusal. The roll is
-    /// random: each card runs until both outcomes show. No card carries a
-    /// gender, so no period is rolled.
+    /// protection, and with no rule refusing first, `risky = love` alone
+    /// takes what the judge refused two times in three, and `is_virgin` alone
+    /// or `risky = dislike` turns down what the judge accepted two times in
+    /// three, at the cost of any refusal. The roll is random: each card runs
+    /// until both outcomes show. No card carries a gender, so no period is
+    /// rolled.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_unprotected_ask_is_rolled_on_risky_and_is_virgin(pool: PgPool) {
         for (art, judged, forced_line, forced) in [
             (
                 serde_json::json!({"risky": "love"}),
                 "refuse",
-                "，这次你会答应",
+                UNPROTECTED_YES,
                 "accept",
             ),
             (
                 serde_json::json!({"is_virgin": true}),
                 "accept",
-                "，这次你不会答应",
+                UNPROTECTED_NO,
                 "refuse",
             ),
             (
                 serde_json::json!({"risky": "dislike"}),
                 "accept",
-                "，这次你不会答应",
+                UNPROTECTED_NO,
                 "refuse",
             ),
         ] {
@@ -34600,10 +34607,7 @@ data: [DONE]\n\n"
                     }
                 } else {
                     seen_judged = true;
-                    assert!(
-                        judge.contains("[用户动作] 对方想和你上床，不戴套\\n"),
-                        "{art}: {judge}"
-                    );
+                    assert!(judge.contains(UNPROTECTED_OPEN), "{art}: {judge}");
                     assert_eq!(action_response_of(&frames), judged, "{art}");
                 }
                 if seen_forced && seen_judged {
@@ -34694,7 +34698,7 @@ data: [DONE]\n\n"
             )
             .await;
             let judge = judge_request(&mock.received_requests().await.unwrap());
-            assert!(judge.contains("，这次你不会答应"), "{judge}");
+            assert!(judge.contains(UNPROTECTED_NO), "{judge}");
             assert_eq!(action_response_of(&frames), "refuse");
         }
         let (mut forced, mut judged) = (false, false);
@@ -34711,11 +34715,12 @@ data: [DONE]\n\n"
             )
             .await;
             let judge = judge_request(&mock.received_requests().await.unwrap());
-            if judge.contains("，这次你会答应") {
+            if judge.contains(UNPROTECTED_YES) {
                 forced = true;
                 assert_eq!(action_response_of(&frames), "accept");
             } else {
                 judged = true;
+                assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
                 assert_eq!(action_response_of(&frames), "refuse");
             }
             if forced && judged {
@@ -34745,7 +34750,7 @@ data: [DONE]\n\n"
             )
             .await;
             let judge = judge_request(&mock.received_requests().await.unwrap());
-            if judge.contains("，这次你不会答应") {
+            if judge.contains(UNPROTECTED_NO) {
                 by_period = true;
                 assert_eq!(action_response_of(&frames), "refuse");
                 let (context, _) = turn_affinity_row(&pool, umid).await;
@@ -34753,9 +34758,12 @@ data: [DONE]\n\n"
                     context.get("tier_drop").is_none(),
                     "her period's refusal is free: {context}"
                 );
-            } else if judge.contains("，这次你会答应") {
+            } else if judge.contains(UNPROTECTED_YES) {
                 by_roll = true;
                 assert_eq!(action_response_of(&frames), "accept");
+            } else {
+                assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
+                assert_eq!(action_response_of(&frames), "refuse");
             }
             if by_period && by_roll {
                 break;

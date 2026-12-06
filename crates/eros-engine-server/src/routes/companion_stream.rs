@@ -586,11 +586,12 @@ pub struct UserActionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_orientation: Option<bool>,
     /// `sex_together` only: `false` asks for it without protection; absent or
-    /// `true`, with. Without, her `risky` and `is_virgin` keys are rolled
-    /// before the judge (`risky: "love"` accepts two times in three,
+    /// `true`, with. Without, and when no earlier rule has refused the ask
+    /// (the romance gate, her period), her `risky` and `is_virgin` keys are
+    /// rolled before the judge: `risky: "love"` accepts two times in three,
     /// `is_virgin: true` or `risky: "dislike"` refuses two times in three,
-    /// `love` with `is_virgin: true` rolls nothing), and the judge and her
-    /// reply read that the ask is without.
+    /// `love` with `is_virgin: true` rolls nothing. The judge and her reply
+    /// read that the ask is without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection: Option<bool>,
     /// `give` only: 1–99, default 1.
