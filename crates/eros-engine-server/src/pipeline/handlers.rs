@@ -1444,10 +1444,14 @@ pub(crate) async fn build_reply_request_with(
                     is_action: r.is_action,
                     emoji: &r.reaction,
                     by_her,
+                    by_other: None,
                 }
             })
             .collect();
         system_prompt.push_str(&crate::prompt::reactions_context(&lines));
+    } else if let Some(g) = group {
+        // A group speaker reads the members' reactions her view carries.
+        system_prompt.push_str(&g.reactions);
     }
 
     // The turn's pair compatibility words the user's `fkk`, this turn's and
@@ -4426,6 +4430,7 @@ mod tests {
             speaker_session_id: member,
             names: HashMap::from([(member, "小美".to_string()), (other, "阿哲".to_string())]),
             block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+            reactions: String::new(),
         };
 
         let (req, _tags) = build_reply_request_with(
@@ -4464,6 +4469,117 @@ mod tests {
                 ("user", "阿哲：我想去香山"),
             ]
         );
+    }
+
+    /// A group speaker's `[reactions]` fragment is the one her view carries,
+    /// placed before the `[群聊]` block; `render_reactions = false` reads no
+    /// 1:1 reactions for her (spec 2026-12-07-group-seven-members-and-group-
+    /// chat-reaction-design.md §9).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn build_reply_request_with_renders_the_group_reactions(pool: sqlx::PgPool) {
+        use crate::pipeline::group::GroupSpeakerView;
+        use std::collections::HashMap;
+
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let member = make_session(&pool, owner, Some(instance_id)).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let u1: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', '早') RETURNING id",
+        )
+        .bind(group)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.config.chat_noise_cancellation_disabled = true;
+        let plan = ActionPlan {
+            action_type: eros_engine_core::types::ActionType::ReplyText,
+            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: vec![],
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: None,
+            image_caption: None,
+            image_ref: eros_engine_core::types::ImageRef::Face,
+            aspect_ratio: None,
+            action_response: None,
+            refusal_free: false,
+        };
+        let input = DecisionInput {
+            event: Event::UserMessage {
+                content: "早".into(),
+                message_id: u1,
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: MemoryScope::None,
+                affinity_scope: Default::default(),
+                quote: Default::default(),
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            affinity: ladder_test_affinity(member, owner, instance_id),
+            persona: ladder_test_persona(instance_id, owner),
+            signals: eros_engine_core::types::ConversationSignals {
+                message_count: 1,
+                hours_since_last_message: 0.1,
+                ghost_streak: 0,
+                hours_since_last_ghost: None,
+            },
+        };
+        let system = |reactions: &str| {
+            let (state, input, plan) = (&state, &input, &plan);
+            let view = GroupSpeakerView {
+                group_session_id: group,
+                speaker_session_id: member,
+                names: HashMap::from([(member, "小美".to_string())]),
+                block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+                reactions: reactions.to_string(),
+            };
+            async move {
+                let (req, _tags) = build_reply_request_with(
+                    state,
+                    input,
+                    plan,
+                    member,
+                    owner,
+                    instance_id,
+                    u1,
+                    &crate::prompt::NowContext::default(),
+                    false,
+                    &TurnFacts::default(),
+                    Some(&view),
+                    eros_engine_core::tone::Tone::Default,
+                    true,
+                )
+                .await
+                .expect("build_reply_request_with succeeds");
+                req.messages[0].content.clone()
+            }
+        };
+
+        let fragment = "\n\n[reactions]\n对方说的「早」，小美回了 ❤️";
+        let with = system(fragment).await;
+        assert_eq!(with.matches("[reactions]").count(), 1, "{with}");
+        assert!(with.contains(fragment), "{with}");
+        assert!(
+            with.ends_with(&format!("{fragment}\n\n[群聊]\nTEST-BLOCK")),
+            "the fragment sits right before the [群聊] block: {with}"
+        );
+        let without = system("").await;
+        assert!(!without.contains("[reactions]"), "{without}");
     }
 
     /// `CHAT_NOISE_CANCELLATION_DISABLED` must reach the actual wiring, not
@@ -5701,6 +5817,7 @@ mod tests {
             speaker_session_id: session_id,
             names: std::collections::HashMap::from([(session_id, "小美".to_string())]),
             block: String::new(),
+            reactions: String::new(),
         });
         let now = crate::prompt::NowContext {
             now: relationship_turn_now(),

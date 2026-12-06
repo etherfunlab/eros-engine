@@ -1906,6 +1906,10 @@ pub(crate) struct ReactionLine<'a> {
     pub emoji: &'a str,
     /// The row is the user's and the reaction hers.
     pub by_her: bool,
+    /// On a `by_her` line in a group, the name of the other member who
+    /// reacted; `None` reads as her own (spec 2026-12-07-group-seven-members-
+    /// and-group-chat-reaction-design.md §9).
+    pub by_other: Option<&'a str>,
 }
 
 /// How much of a message a reaction quotes.
@@ -1913,7 +1917,8 @@ const REACTION_QUOTE_CHARS: usize = 20;
 
 /// The per-turn `[reactions]` fragment: the reactions set since the user's
 /// previous message, oldest first. A line names the persona with 「你」 and the
-/// user with 「对方」, whichever side reacted. The quote has its whitespace
+/// user with 「对方」, whichever side reacted; in a group another member who
+/// reacted is named by `by_other`. The quote has its whitespace
 /// collapsed to single spaces before the cut. A row with no text reads as its
 /// picture, a user's also as its action, and otherwise gives no line. Empty
 /// when there is nothing to say.
@@ -1923,21 +1928,22 @@ pub(crate) fn reactions_context(lines: &[ReactionLine<'_>]) -> String {
         .filter_map(|l| {
             let text = l.content.split_whitespace().collect::<Vec<_>>().join(" ");
             let emoji = l.emoji;
+            let who = l.by_other.unwrap_or("你");
             if !text.is_empty() {
                 let mut quote: String = text.chars().take(REACTION_QUOTE_CHARS).collect();
                 if text.chars().count() > REACTION_QUOTE_CHARS {
                     quote.push('…');
                 }
                 return Some(if l.by_her {
-                    format!("对方说的「{quote}」，你回了 {emoji}")
+                    format!("对方说的「{quote}」，{who}回了 {emoji}")
                 } else {
                     format!("你说的「{quote}」，对方回了 {emoji}")
                 });
             }
             match (l.by_her, l.is_image, l.is_action) {
                 (false, true, _) => Some(format!("你发的照片，对方回了 {emoji}")),
-                (true, true, _) => Some(format!("对方发的图片，你回了 {emoji}")),
-                (true, false, true) => Some(format!("对方的动作，你回了 {emoji}")),
+                (true, true, _) => Some(format!("对方发的图片，{who}回了 {emoji}")),
+                (true, false, true) => Some(format!("对方的动作，{who}回了 {emoji}")),
                 _ => None,
             }
         })
@@ -9548,6 +9554,7 @@ mod tests {
             is_action,
             emoji,
             by_her: true,
+            ..Default::default()
         };
         assert_eq!(
             reactions_context(&[hers("我升职了", false, false, "🎉")]),
@@ -9587,6 +9594,45 @@ mod tests {
         assert_eq!(
             s,
             "\n\n[reactions]\n你说的「今晚想吃什么」，对方回了 ❤️\n对方说的「我升职了」，你回了 🎉\n你发的照片，对方回了 🔥"
+        );
+    }
+
+    #[test]
+    fn reactions_context_names_another_member() {
+        let by = |content, is_image, is_action, emoji, by_other| ReactionLine {
+            content,
+            is_image,
+            is_action,
+            emoji,
+            by_her: true,
+            by_other: Some(by_other),
+        };
+        assert_eq!(
+            reactions_context(&[by("我升职了", false, false, "❤️", "小美")]),
+            "\n\n[reactions]\n对方说的「我升职了」，小美回了 ❤️"
+        );
+        assert_eq!(
+            reactions_context(&[by("我升职了", false, false, "🎉", "某位群友")]),
+            "\n\n[reactions]\n对方说的「我升职了」，某位群友回了 🎉"
+        );
+        assert_eq!(
+            reactions_context(&[by("", true, false, "😍", "小美")]),
+            "\n\n[reactions]\n对方发的图片，小美回了 😍"
+        );
+        assert_eq!(
+            reactions_context(&[by("", false, true, "😳", "小美")]),
+            "\n\n[reactions]\n对方的动作，小美回了 😳"
+        );
+        // Her own and another member's on one row keep their order and names.
+        let own = ReactionLine {
+            content: "我升职了",
+            emoji: "🎉",
+            by_her: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            reactions_context(&[own, by("我升职了", false, false, "❤️", "小美")]),
+            "\n\n[reactions]\n对方说的「我升职了」，你回了 🎉\n对方说的「我升职了」，小美回了 ❤️"
         );
     }
 
