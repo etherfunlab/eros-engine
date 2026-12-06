@@ -1281,8 +1281,15 @@ mod tests {
             .add_reaction_if_live(g.id, Uuid::new_v4(), a, "🎉")
             .await
             .unwrap());
+        // A member session that does not exist writes nothing and is no FK error.
+        let live = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+        assert!(!repo
+            .add_reaction_if_live(g.id, live, Uuid::new_v4(), "🎉")
+            .await
+            .unwrap());
         assert_eq!(reaction_rows(&pool, assistant).await, 0);
         assert_eq!(reaction_rows(&pool, elsewhere).await, 0);
+        assert_eq!(reaction_rows(&pool, live).await, 0);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1403,8 +1410,9 @@ mod tests {
         let a = text_session(&pool, user_id).await;
         let b = text_session(&pool, user_id).await;
         let c = text_session(&pool, user_id).await;
+        let d = text_session(&pool, user_id).await;
         let g = repo
-            .create(user_id, Some("窗口"), &[a, b, c])
+            .create(user_id, Some("窗口"), &[a, b, c, d])
             .await
             .unwrap()
             .unwrap();
@@ -1421,8 +1429,10 @@ mod tests {
         let u2 = user_row(&pool, g.id, "这一条", "2026-10-01T11:00:00Z").await;
         let u3 = user_row(&pool, g.id, "下一条", "2026-10-01T12:00:00Z").await;
 
-        // Before u1: a later turn's, not u2's. After u2: the next turn's.
+        // Stamped before u1, or exactly at it: u1's window, not u2's. After
+        // u2: the next turn's.
         react_group_at(&pool, u1, c, "😂", "2026-10-01T09:59:00Z").await;
+        react_group_at(&pool, u1, d, "👏", "2026-10-01T10:00:00Z").await;
         react_group_at(&pool, u1, b, "🎉", "2026-10-01T10:30:00Z").await;
         react_group_at(&pool, u1, a, "❤️", "2026-10-01T10:10:00Z").await;
         react_group_at(&pool, u2, a, "🔥", "2026-10-01T11:00:00Z").await;
@@ -1459,8 +1469,11 @@ mod tests {
             .reactions_since_previous_user_row(g.id, u1)
             .await
             .unwrap();
-        assert_eq!(first.len(), 1);
-        assert_eq!(first[0].emoji, "😂");
+        assert_eq!(
+            first.iter().map(|r| r.emoji.as_str()).collect::<Vec<_>>(),
+            vec!["😂", "👏"],
+            "a reaction stamped exactly at the row's own sent_at is inside its window"
+        );
 
         // The next turn reads what landed after u2.
         let third = repo
