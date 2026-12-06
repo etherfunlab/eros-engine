@@ -1000,7 +1000,7 @@ mod tests {
     async fn full_group_and_empty_create_are_refused(pool: PgPool) {
         let user = Uuid::new_v4();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..MAX_GROUP_MEMBERS + 1 {
             ids.push(member(&pool, user).await);
         }
         let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
@@ -1028,6 +1028,29 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["code"], "unprocessable", "{body}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_of_seven_is_created(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_GROUP_MEMBERS {
+            ids.push(member(&pool, user).await);
+        }
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        let (s, body) = send_request(
+            &mut app,
+            req(
+                "POST",
+                "/v2/comp/group",
+                user,
+                Some(json!({"member_session_ids": ids})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(MAX_GROUP_MEMBERS, 7);
+        assert_eq!(body["members"].as_array().unwrap().len(), 7, "{body}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1089,6 +1112,103 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         let entry = &body["messages"][0];
         assert_eq!(entry["speaker_session_id"], a.to_string());
+    }
+
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §8: a group user row lists its members' reactions, oldest first, the
+    /// reactor of a deleted session without `member_session_id`; no other row
+    /// carries the key and the 1:1 `reaction` key never appears on a group.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_members_reactions_on_a_group_user_row(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = member(&pool, user).await;
+        let b = member(&pool, user).await;
+        let repo = eros_engine_store::group::GroupRepo { pool: &pool };
+        let g = repo.create(user, None, &[a, b]).await.unwrap().unwrap();
+        let insert = |role: &'static str, content: &'static str, at: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                     VALUES ($1, $2, $3, $4::timestamptz) RETURNING id",
+                )
+                .bind(g.id)
+                .bind(role)
+                .bind(content)
+                .bind(at)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let reacted = insert("user", "我升职了", "2026-10-01T10:00:00Z").await;
+        let bare = insert("user", "晚安", "2026-10-01T10:00:02Z").await;
+        let line = insert("assistant", "恭喜", "2026-10-01T10:00:01Z").await;
+        assert!(repo
+            .add_reaction_if_live(g.id, reacted, b, "🎉")
+            .await
+            .unwrap());
+        assert!(repo
+            .add_reaction_if_live(g.id, reacted, a, "❤️")
+            .await
+            .unwrap());
+        sqlx::query("DELETE FROM engine.chat_sessions WHERE id = $1")
+            .bind(a)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        for uri in [
+            format!("/comp/chat/{}/history", g.id),
+            format!("/bff/v1/comp/chat/{}/history", g.id),
+        ] {
+            let (s, body) = send_request(&mut app, req("GET", &uri, user, None)).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+            let rows = body["messages"].as_array().unwrap();
+            let row = |id: Uuid| {
+                rows.iter()
+                    .find(|m| m["id"] == id.to_string())
+                    .unwrap_or_else(|| panic!("{uri}: row {id} missing: {body}"))
+            };
+
+            let reactions = row(reacted)["reactions"].as_array().unwrap_or_else(|| {
+                panic!("{uri}: no reactions array: {}", row(reacted));
+            });
+            assert_eq!(reactions.len(), 2, "{uri}: {reactions:?}");
+            assert_eq!(reactions[0]["member_session_id"], b.to_string(), "{uri}");
+            assert_eq!(reactions[0]["emoji"], "🎉", "{uri}");
+            assert_eq!(reactions[1]["emoji"], "❤️", "{uri}");
+            assert!(
+                reactions[1].get("member_session_id").is_none(),
+                "{uri}: a deleted reactor has no member_session_id: {}",
+                reactions[1]
+            );
+            let at = |r: &Value| -> DateTime<Utc> {
+                r["reacted_at"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| panic!("{uri}: reacted_at is not a timestamp: {r}"))
+            };
+            assert!(
+                at(&reactions[0]) <= at(&reactions[1]),
+                "{uri}: oldest first"
+            );
+
+            for id in [bare, line] {
+                assert!(
+                    row(id).get("reactions").is_none(),
+                    "{uri}: a row without reactions omits the key: {}",
+                    row(id)
+                );
+            }
+            for m in rows {
+                assert!(
+                    m.get("reaction").is_none(),
+                    "{uri}: 1:1 key on a group: {m}"
+                );
+            }
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -2078,6 +2198,214 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
         let body: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(body["code"], "invalid_payload", "{body}");
+    }
+
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §5, §6, through the route: one of two seats speaks, and both seats
+    /// react to the user's row. Each call carries the request's audit user and
+    /// reads the eight rows before the user's, oldest first, then what the
+    /// turn's speaker said.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_turn_lets_both_seats_react_to_the_users_row(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture_with(
+            pool,
+            Some(director_sse(verdict)),
+            200,
+            None,
+            "[tasks.chat_reaction]\nmodel = \"reactor\"\nprobability = 1.0\n\
+             filter_prompt = \"pick one\"\n",
+            |_| {},
+        )
+        .await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"model": "reactor"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-react",
+                "model": "served/model",
+                "choices": [{"message": {"content": "{\"emoji\":\"🎉\"}"}}],
+                "usage": {"total_tokens": 10}
+            })))
+            .mount(&f._server)
+            .await;
+        // Ten rows before the user's: the call reads the newest eight.
+        for i in 1..=10 {
+            let (role, speaker) = if i % 2 == 1 {
+                ("user", None)
+            } else {
+                ("assistant", Some(f.a))
+            };
+            sqlx::query(
+                "INSERT INTO engine.chat_messages \
+                     (session_id, role, content, speaker_session_id, sent_at) \
+                 VALUES ($1, $2, $3, $4, '2026-01-01T00:00:00Z'::timestamptz \
+                                          + make_interval(mins => $5))",
+            )
+            .bind(f.group)
+            .bind(role)
+            .bind(format!("第{i}句"))
+            .bind(speaker)
+            .bind(i)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        }
+
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"我升职了","client_msg_id":"01JREACTIONSSSSSSSSSSSSSSG",
+                   "audit":{"user":"u_react"}}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body.matches("好呀").count(), 1, "one seat spoke: {body}");
+
+        let user_row: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE session_id = $1 AND content = '我升职了'",
+        )
+        .bind(f.group)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        // Post-process runs on the detached task; poll for both reactions.
+        let mut reactors: Vec<Uuid> = Vec::new();
+        for _ in 0..100 {
+            reactors = sqlx::query_scalar(
+                "SELECT member_session_id FROM engine.chat_message_reactions \
+                 WHERE message_id = $1 ORDER BY member_session_id",
+            )
+            .bind(user_row)
+            .fetch_all(&f.pool)
+            .await
+            .unwrap();
+            if reactors.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let mut seats = vec![f.a, f.b];
+        seats.sort();
+        assert_eq!(reactors, seats, "one reaction per seat on the user's row");
+
+        let bodies: Vec<Value> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"reactor\""))
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 2);
+        assert!(
+            bodies.iter().all(|b| b["user"] == "u_react"),
+            "the request's audit user rides each call: {bodies:?}"
+        );
+        let payloads: Vec<&str> = bodies
+            .iter()
+            .map(|b| b["messages"][1]["content"].as_str().unwrap())
+            .collect();
+        for p in &payloads {
+            let transcript = p
+                .split("[最近对话]\n")
+                .nth(1)
+                .and_then(|t| t.split("\n\n[对方这条消息]").next())
+                .unwrap_or_else(|| panic!("{p}"));
+            assert_eq!(
+                transcript,
+                "用户：第3句\n小美：第4句\n用户：第5句\n小美：第6句\n\
+                 用户：第7句\n小美：第8句\n用户：第9句\n小美：第10句",
+                "the eight newest rows before the user's, oldest first"
+            );
+            assert!(p.contains("[对方这条消息]\n我升职了"), "{p}");
+        }
+        let speaker = payloads
+            .iter()
+            .filter(|p| p.contains("[她的回复]\n好呀"))
+            .count();
+        let silent = payloads
+            .iter()
+            .filter(|p| p.contains("[她的回复]\n（无）\n\n[群友的回复]\n"))
+            .count();
+        assert_eq!((speaker, silent), (1, 1), "{payloads:?}");
+    }
+
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §9, through the route: the speaker's system prompt carries the
+    /// reactions on the user's previous row, oldest first, her own as 你, the
+    /// other seat and a member that is not seated by name.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_speakers_prompt_carries_the_members_reactions(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
+        // `c` is in neither the seats nor the window: only the reaction names her.
+        let c = member(&f.pool, f.user).await;
+        name_member(&f.pool, c, "老王").await;
+        let u0: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我升职了', '2026-01-01T00:00:00Z'::timestamptz) \
+             RETURNING id",
+        )
+        .bind(f.group)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        for (member, emoji, at) in [
+            (f.a, "🎉", "2026-01-01T00:01:00Z"),
+            (f.b, "❤️", "2026-01-01T00:02:00Z"),
+            (c, "😂", "2026-01-01T00:03:00Z"),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.chat_message_reactions \
+                     (message_id, member_session_id, emoji, reacted_at) \
+                 VALUES ($1, $2, $3, $4::timestamptz)",
+            )
+            .bind(u0)
+            .bind(member)
+            .bind(emoji)
+            .bind(at)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        }
+
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"周末去哪","client_msg_id":"01JGROUPREACTIONSPROMPTSSG"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body.matches("好呀").count(), 1, "one seat spoke: {body}");
+
+        let systems: Vec<String> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"chat-model\""))
+            .map(|r| {
+                let b: Value = serde_json::from_slice(&r.body).unwrap();
+                b["messages"][0]["content"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(systems.len(), 1, "one speaker, one chat request");
+        let system = &systems[0];
+        assert!(
+            system.contains(
+                "\n\n[reactions]\n对方说的「我升职了」，你回了 🎉\n\
+                 对方说的「我升职了」，阿哲回了 ❤️\n\
+                 对方说的「我升职了」，老王回了 😂"
+            ),
+            "{system}"
+        );
+        assert_eq!(system.matches("[reactions]").count(), 1, "{system}");
+        assert!(
+            system.find("[reactions]").unwrap() < system.find("[群聊]").unwrap(),
+            "the fragment comes before the group block: {system}"
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

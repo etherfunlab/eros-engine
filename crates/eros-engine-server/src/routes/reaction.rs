@@ -7,10 +7,13 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use std::collections::HashMap;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_store::chat::ChatRepo;
+use eros_engine_store::group::GroupRepo;
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
@@ -50,6 +53,40 @@ pub(crate) fn reaction_view(
         emoji: emoji?,
         reacted_at: at?,
     })
+}
+
+/// One group member's reaction on a user row of a group, as the history
+/// routes return it (spec 2026-12-07-group-seven-members-and-group-chat-
+/// reaction-design.md §8).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct GroupReactionView {
+    /// The member's 1:1 session — the id a group line carries as
+    /// `speaker_session_id`. Omitted once that session is gone; the reaction
+    /// stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_session_id: Option<Uuid>,
+    pub emoji: String,
+    pub reacted_at: DateTime<Utc>,
+}
+
+/// The reactions on these group messages, each message's oldest first.
+/// Messages with none are absent from the map.
+pub(crate) async fn group_reactions_for(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<GroupReactionView>>, AppError> {
+    let mut by_message: HashMap<Uuid, Vec<GroupReactionView>> = HashMap::new();
+    for r in (GroupRepo { pool }).reactions_for(ids).await? {
+        by_message
+            .entry(r.message_id)
+            .or_default()
+            .push(GroupReactionView {
+                member_session_id: r.member_session_id,
+                emoji: r.emoji,
+                reacted_at: r.reacted_at,
+            });
+    }
+    Ok(by_message)
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

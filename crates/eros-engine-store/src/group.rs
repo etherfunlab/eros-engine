@@ -55,6 +55,29 @@ pub struct Group {
     pub unread_count: i64,
 }
 
+/// One member's reaction on a user row of the group (spec 2026-12-07-group-
+/// seven-members-and-group-chat-reaction-design.md §7).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct GroupReaction {
+    pub message_id: Uuid,
+    /// The member's 1:1 session; `None` once that session is gone.
+    pub member_session_id: Option<Uuid>,
+    pub emoji: String,
+    pub reacted_at: DateTime<Utc>,
+}
+
+/// A reaction in a turn's window with the user row it is on (spec §9).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct GroupReactedMessage {
+    /// The row's effective text: `pre_filter_content` when not blank.
+    pub content: String,
+    pub is_action: bool,
+    pub has_image_url: bool,
+    /// The member's 1:1 session; `None` once that session is gone.
+    pub member_session_id: Option<Uuid>,
+    pub emoji: String,
+}
+
 /// Why a session cannot join a group. `NotFound` covers "not yours" too, so a
 /// caller never learns another user's session exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,6 +330,102 @@ impl<'a> GroupRepo<'a> {
         Ok(rows.into_iter().collect())
     }
 
+    /// Write a member's reaction on a user row of the group (spec 2026-12-07-
+    /// group-seven-members-and-group-chat-reaction-design.md §7), checked and
+    /// written in one transaction that holds the group session row (see
+    /// `session_archive::lock_live_session`). `false` = nothing was written:
+    /// the group is archived, its owner erased, or it is unknown; or the row
+    /// is not a user row of the group; or the member's own session is
+    /// archived or unknown; or the member already reacted on that row (the
+    /// first emoji stays). `reacted_at` is the time of the write, not of the
+    /// transaction's start, for the reason the 1:1 write has
+    /// (`ChatRepo::set_character_reaction_if_live`).
+    pub async fn add_reaction_if_live(
+        &self,
+        group_session_id: Uuid,
+        message_id: Uuid,
+        member_session_id: Uuid,
+        emoji: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !crate::session_archive::lock_live_session(&mut tx, group_session_id).await? {
+            return Ok(false);
+        }
+        let written = sqlx::query(
+            "INSERT INTO engine.chat_message_reactions \
+                 (message_id, member_session_id, emoji, reacted_at) \
+             SELECT $2, $3, $4, clock_timestamp() \
+              WHERE EXISTS (SELECT 1 FROM engine.chat_messages \
+                             WHERE id = $2 AND session_id = $1 AND role = 'user') \
+                AND EXISTS (SELECT 1 FROM engine.chat_sessions \
+                             WHERE id = $3 AND NOT archived) \
+             ON CONFLICT (message_id, member_session_id) DO NOTHING",
+        )
+        .bind(group_session_id)
+        .bind(message_id)
+        .bind(member_session_id)
+        .bind(emoji)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(written > 0)
+    }
+
+    /// The reactions on these messages, grouped by message, oldest first
+    /// within one.
+    pub async fn reactions_for(
+        &self,
+        message_ids: &[Uuid],
+    ) -> Result<Vec<GroupReaction>, sqlx::Error> {
+        sqlx::query_as::<_, GroupReaction>(
+            "SELECT message_id, member_session_id, emoji, reacted_at \
+             FROM engine.chat_message_reactions \
+             WHERE message_id = ANY($1) \
+             ORDER BY message_id, reacted_at, id",
+        )
+        .bind(message_ids)
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// Reactions on the group's user rows stamped after the newest user row
+    /// sent strictly before `user_message_id`'s row, and at or before that
+    /// row's `sent_at` — the ones this turn has not seen and no later turn
+    /// should (spec 2026-12-07-group-seven-members-and-group-chat-reaction-
+    /// design.md §9; the window of `ChatRepo::reactions_since_previous_user_row`).
+    /// With no previous user row the group's start is the lower bound; a
+    /// `user_message_id` outside the group yields nothing. Oldest first.
+    pub async fn reactions_since_previous_user_row(
+        &self,
+        group_session_id: Uuid,
+        user_message_id: Uuid,
+    ) -> Result<Vec<GroupReactedMessage>, sqlx::Error> {
+        sqlx::query_as::<_, GroupReactedMessage>(
+            "WITH cur AS ( \
+                 SELECT sent_at FROM engine.chat_messages WHERE id = $2 AND session_id = $1 \
+             ) \
+             SELECT COALESCE(NULLIF(btrim(m.pre_filter_content), ''), m.content) AS content, \
+                    COALESCE(m.metadata ? 'action', false) AS is_action, \
+                    COALESCE(m.metadata ? 'image_url', false) AS has_image_url, \
+                    r.member_session_id, r.emoji \
+             FROM engine.chat_message_reactions r \
+             JOIN engine.chat_messages m ON m.id = r.message_id AND m.session_id = $1, cur \
+             WHERE r.reacted_at <= cur.sent_at \
+               AND r.reacted_at > COALESCE( \
+                     (SELECT p.sent_at FROM engine.chat_messages p \
+                       WHERE p.session_id = $1 AND p.role = 'user' \
+                         AND p.sent_at < cur.sent_at \
+                       ORDER BY p.sent_at DESC LIMIT 1), \
+                     '-infinity'::timestamptz) \
+             ORDER BY r.reacted_at, r.id",
+        )
+        .bind(group_session_id)
+        .bind(user_message_id)
+        .fetch_all(self.pool)
+        .await
+    }
+
     async fn with_members(&self, r: GroupRow) -> Result<Group, sqlx::Error> {
         Ok(Group {
             members: self.active_members(r.id).await?,
@@ -500,13 +619,13 @@ mod tests {
             "re-adding a present member"
         );
 
-        let b = text_session(&pool, user_id).await;
-        let c = text_session(&pool, user_id).await;
-        let d = text_session(&pool, user_id).await;
-        assert_eq!(repo.add_member(g.id, user_id, b).await.unwrap(), Ok(()));
-        assert_eq!(repo.add_member(g.id, user_id, c).await.unwrap(), Ok(()));
+        for _ in 1..MAX_GROUP_MEMBERS {
+            let m = text_session(&pool, user_id).await;
+            assert_eq!(repo.add_member(g.id, user_id, m).await.unwrap(), Ok(()));
+        }
+        let over = text_session(&pool, user_id).await;
         assert_eq!(
-            repo.add_member(g.id, user_id, d).await.unwrap(),
+            repo.add_member(g.id, user_id, over).await.unwrap(),
             Err(MemberRefusal::GroupFull)
         );
     }
@@ -554,11 +673,11 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn create_refuses_a_fourth_member_and_rolls_back(pool: PgPool) {
+    async fn create_refuses_one_past_the_cap_and_rolls_back(pool: PgPool) {
         let repo = GroupRepo { pool: &pool };
         let user_id = Uuid::new_v4();
         let mut ids = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..MAX_GROUP_MEMBERS + 1 {
             ids.push(text_session(&pool, user_id).await);
         }
         assert_eq!(
@@ -578,10 +697,12 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn concurrent_adds_respect_the_cap(pool: PgPool) {
         let user_id = Uuid::new_v4();
-        let a = text_session(&pool, user_id).await;
-        let b = text_session(&pool, user_id).await;
+        let mut seated = Vec::new();
+        for _ in 0..MAX_GROUP_MEMBERS - 1 {
+            seated.push(text_session(&pool, user_id).await);
+        }
         let g = GroupRepo { pool: &pool }
-            .create(user_id, None, &[a, b])
+            .create(user_id, None, &seated)
             .await
             .unwrap()
             .unwrap();
@@ -1035,5 +1156,371 @@ mod tests {
         assert_eq!(count(g.id).await, 0);
         row(&pool, g.id, "assistant", "又来了", Some(a), None, none, 1).await;
         assert_eq!(count(g.id).await, 1);
+    }
+
+    /// A user row of `session` sent at `sent_at` (a fixed, microsecond-aligned
+    /// literal, so Postgres keeps it as written).
+    async fn user_row(pool: &PgPool, session: Uuid, content: &str, sent_at: &str) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', $2, $3::timestamptz) RETURNING id",
+        )
+        .bind(session)
+        .bind(content)
+        .bind(sent_at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn reaction_rows(pool: &PgPool, message: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_message_reactions WHERE message_id = $1",
+        )
+        .bind(message)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §7: one reaction per member per message, the first one stays.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn add_reaction_writes_once_per_member(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("庆祝"), &[a, b])
+            .await
+            .unwrap()
+            .unwrap();
+        let msg = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+
+        assert!(repo.add_reaction_if_live(g.id, msg, a, "🎉").await.unwrap());
+        assert!(!repo.add_reaction_if_live(g.id, msg, a, "❤️").await.unwrap());
+        assert!(repo.add_reaction_if_live(g.id, msg, b, "❤️").await.unwrap());
+
+        let got = repo.reactions_for(&[msg]).await.unwrap();
+        let seen: Vec<(Option<Uuid>, &str)> = got
+            .iter()
+            .map(|r| (r.member_session_id, r.emoji.as_str()))
+            .collect();
+        assert_eq!(seen, vec![(Some(a), "🎉"), (Some(b), "❤️")]);
+        assert!(got.iter().all(|r| r.message_id == msg));
+        assert!(got[0].reacted_at <= got[1].reacted_at);
+        assert!(repo.reactions_for(&[]).await.unwrap().is_empty());
+    }
+
+    /// `reactions_for` reads several messages in one call, grouped by message.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn reactions_for_reads_many_messages(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("多条"), &[a])
+            .await
+            .unwrap()
+            .unwrap();
+        let m1 = user_row(&pool, g.id, "一", "2026-10-01T10:00:00Z").await;
+        let m2 = user_row(&pool, g.id, "二", "2026-10-01T10:05:00Z").await;
+        let m3 = user_row(&pool, g.id, "三", "2026-10-01T10:10:00Z").await;
+        assert!(repo.add_reaction_if_live(g.id, m2, a, "🔥").await.unwrap());
+        assert!(repo.add_reaction_if_live(g.id, m1, a, "🎉").await.unwrap());
+
+        let got = repo.reactions_for(&[m1, m2, m3]).await.unwrap();
+        assert_eq!(got.len(), 2);
+        let mut ids = vec![m1, m2];
+        ids.sort();
+        assert_eq!(got.iter().map(|r| r.message_id).collect::<Vec<_>>(), ids);
+        let only_m3 = repo.reactions_for(&[m3]).await.unwrap();
+        assert!(only_m3.is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn add_reaction_only_on_a_user_row_of_the_group(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("只能点用户"), &[a])
+            .await
+            .unwrap()
+            .unwrap();
+        row(
+            &pool,
+            g.id,
+            "assistant",
+            "她的话",
+            Some(a),
+            None,
+            serde_json::json!({}),
+            10,
+        )
+        .await;
+        let assistant: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE session_id = $1 AND role = 'assistant'",
+        )
+        .bind(g.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let elsewhere = user_row(&pool, a, "单聊里的话", "2026-10-01T10:00:00Z").await;
+
+        assert!(!repo
+            .add_reaction_if_live(g.id, assistant, a, "🎉")
+            .await
+            .unwrap());
+        assert!(!repo
+            .add_reaction_if_live(g.id, elsewhere, a, "🎉")
+            .await
+            .unwrap());
+        assert!(!repo
+            .add_reaction_if_live(g.id, Uuid::new_v4(), a, "🎉")
+            .await
+            .unwrap());
+        // A member session that does not exist writes nothing and is no FK error.
+        let live = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+        assert!(!repo
+            .add_reaction_if_live(g.id, live, Uuid::new_v4(), "🎉")
+            .await
+            .unwrap());
+        assert_eq!(reaction_rows(&pool, assistant).await, 0);
+        assert_eq!(reaction_rows(&pool, elsewhere).await, 0);
+        assert_eq!(reaction_rows(&pool, live).await, 0);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn add_reaction_skips_an_archived_member_or_group(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let c = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("退群"), &[a, b, c])
+            .await
+            .unwrap()
+            .unwrap();
+        let msg = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(a)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!repo.add_reaction_if_live(g.id, msg, a, "🎉").await.unwrap());
+        assert_eq!(reaction_rows(&pool, msg).await, 0);
+        assert!(repo.add_reaction_if_live(g.id, msg, b, "🎉").await.unwrap());
+
+        // An erased user's group is no longer live either.
+        sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, now())")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!repo.add_reaction_if_live(g.id, msg, c, "🎉").await.unwrap());
+        sqlx::query("DELETE FROM engine.user_erasures WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert!(repo.archive(g.id, user_id).await.unwrap());
+        assert!(!repo.add_reaction_if_live(g.id, msg, c, "🎉").await.unwrap());
+        assert_eq!(reaction_rows(&pool, msg).await, 1);
+    }
+
+    /// The reaction outlives its member's session, as a line does: the
+    /// column goes null.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_reaction_outlives_its_member_session(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("注销"), &[a, b])
+            .await
+            .unwrap()
+            .unwrap();
+        let msg = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+        assert!(repo.add_reaction_if_live(g.id, msg, a, "🎉").await.unwrap());
+        assert!(repo.add_reaction_if_live(g.id, msg, b, "❤️").await.unwrap());
+
+        sqlx::query("DELETE FROM engine.chat_sessions WHERE id = $1")
+            .bind(a)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let got = repo.reactions_for(&[msg]).await.unwrap();
+        let seen: Vec<(Option<Uuid>, &str)> = got
+            .iter()
+            .map(|r| (r.member_session_id, r.emoji.as_str()))
+            .collect();
+        assert_eq!(seen, vec![(None, "🎉"), (Some(b), "❤️")]);
+    }
+
+    /// A reaction goes with its message.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_reaction_goes_with_its_message(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("删除"), &[a])
+            .await
+            .unwrap()
+            .unwrap();
+        let msg = user_row(&pool, g.id, "我升职了", "2026-10-01T10:00:00Z").await;
+        assert!(repo.add_reaction_if_live(g.id, msg, a, "🎉").await.unwrap());
+        sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+            .bind(msg)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.reactions_for(&[msg]).await.unwrap().is_empty());
+    }
+
+    async fn react_group_at(pool: &PgPool, message: Uuid, member: Uuid, emoji: &str, at: &str) {
+        sqlx::query(
+            "INSERT INTO engine.chat_message_reactions \
+                 (message_id, member_session_id, emoji, reacted_at) \
+             VALUES ($1, $2, $3, $4::timestamptz)",
+        )
+        .bind(message)
+        .bind(member)
+        .bind(emoji)
+        .bind(at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Spec §9: the window holds the reactions stamped after the previous
+    /// user row and at or before the current one, oldest first, each with the
+    /// effective text of the row it is on.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn group_reactions_since_previous_user_row_reads_the_window(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let c = text_session(&pool, user_id).await;
+        let d = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("窗口"), &[a, b, c, d])
+            .await
+            .unwrap()
+            .unwrap();
+        let u1 = user_row(&pool, g.id, "原话", "2026-10-01T10:00:00Z").await;
+        sqlx::query(
+            "UPDATE engine.chat_messages SET pre_filter_content = '我升职了', \
+             metadata = '{\"action\": {\"type\": \"hug\"}, \"image_url\": \"https://x/y.png\"}' \
+             WHERE id = $1",
+        )
+        .bind(u1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let u2 = user_row(&pool, g.id, "这一条", "2026-10-01T11:00:00Z").await;
+        let u3 = user_row(&pool, g.id, "下一条", "2026-10-01T12:00:00Z").await;
+
+        // Stamped before u1, or exactly at it: u1's window, not u2's. After
+        // u2: the next turn's.
+        react_group_at(&pool, u1, c, "😂", "2026-10-01T09:59:00Z").await;
+        react_group_at(&pool, u1, d, "👏", "2026-10-01T10:00:00Z").await;
+        react_group_at(&pool, u1, b, "🎉", "2026-10-01T10:30:00Z").await;
+        react_group_at(&pool, u1, a, "❤️", "2026-10-01T10:10:00Z").await;
+        react_group_at(&pool, u2, a, "🔥", "2026-10-01T11:00:00Z").await;
+        react_group_at(&pool, u2, b, "👍", "2026-10-01T11:30:00Z").await;
+
+        let got = repo
+            .reactions_since_previous_user_row(g.id, u2)
+            .await
+            .unwrap();
+        let seen: Vec<(&str, Option<Uuid>, &str, bool, bool)> = got
+            .iter()
+            .map(|r| {
+                (
+                    r.content.as_str(),
+                    r.member_session_id,
+                    r.emoji.as_str(),
+                    r.is_action,
+                    r.has_image_url,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("我升职了", Some(a), "❤️", true, true),
+                ("我升职了", Some(b), "🎉", true, true),
+                ("这一条", Some(a), "🔥", false, false),
+            ],
+            "the previous row's bound is exclusive, the current row's inclusive"
+        );
+
+        // With no previous user row the group's start is the lower bound.
+        let first = repo
+            .reactions_since_previous_user_row(g.id, u1)
+            .await
+            .unwrap();
+        assert_eq!(
+            first.iter().map(|r| r.emoji.as_str()).collect::<Vec<_>>(),
+            vec!["😂", "👏"],
+            "a reaction stamped exactly at the row's own sent_at is inside its window"
+        );
+
+        // The next turn reads what landed after u2.
+        let third = repo
+            .reactions_since_previous_user_row(g.id, u3)
+            .await
+            .unwrap();
+        assert_eq!(
+            third.iter().map(|r| r.emoji.as_str()).collect::<Vec<_>>(),
+            vec!["👍"]
+        );
+    }
+
+    /// A message id outside the group yields nothing; so does a group row
+    /// whose reaction sits on another session's message.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn group_reactions_since_previous_user_row_stays_in_the_group(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("边界"), &[a])
+            .await
+            .unwrap()
+            .unwrap();
+        let other = repo
+            .create(user_id, Some("别的群"), &[a])
+            .await
+            .unwrap()
+            .unwrap();
+        let mine = user_row(&pool, g.id, "这里", "2026-10-01T10:00:00Z").await;
+        let theirs = user_row(&pool, other.id, "那里", "2026-10-01T10:00:00Z").await;
+        react_group_at(&pool, theirs, a, "🎉", "2026-10-01T10:30:00Z").await;
+
+        assert!(repo
+            .reactions_since_previous_user_row(g.id, mine)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(repo
+            .reactions_since_previous_user_row(g.id, theirs)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(repo
+            .reactions_since_previous_user_row(g.id, Uuid::new_v4())
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

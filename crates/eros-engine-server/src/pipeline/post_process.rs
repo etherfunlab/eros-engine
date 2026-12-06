@@ -133,6 +133,23 @@ pub(crate) fn reaction_due(probability: f64, draw: f64) -> bool {
     draw < probability
 }
 
+/// What a group turn hands the reaction task (spec 2026-12-07-group-seven-
+/// members-and-group-chat-reaction-design.md §5, §6): the user's row, the
+/// transcript before it as the director words it, every seat of the turn and
+/// the client id the turn's calls are attributed to.
+pub(crate) struct GroupReactionTurn {
+    pub user_message_id: Uuid,
+    pub transcript: String,
+    pub members: Vec<GroupReactionMember>,
+    pub client_id: Option<String>,
+}
+
+/// One seat of the turn that rolls for a reaction.
+pub(crate) struct GroupReactionMember {
+    pub member_session_id: Uuid,
+    pub persona: CompanionPersona,
+}
+
 /// [`run`] for a 1:1 chat turn, which also asks the scene secretary where
 /// she is once the turn's reply or picture exists (spec
 /// 2026-12-03-scene-director-and-secretary-design.md §6). `secretary` carries
@@ -735,6 +752,55 @@ pub struct GroupSpoken {
     pub produced: Vec<ProducedMessage>,
 }
 
+/// A produced message as the reaction call reads it: its text; the picture
+/// wording when it has no text but its turn sends a picture (`ReplyImage`, or
+/// a `ReplyTextImage` whose text half came back empty); `None` for any other
+/// message with no text (an empty completion's ghost row), which the call
+/// leaves out.
+fn spoken_line(m: &ProducedMessage) -> Option<&str> {
+    if !m.full_text.trim().is_empty() {
+        Some(&m.full_text)
+    } else if m.action.promises_image() {
+        Some(super::group::PICTURE_ONLY)
+    } else {
+        None
+    }
+}
+
+/// The turn as one member's reaction call reads it (spec 2026-12-07-group-
+/// seven-members-and-group-chat-reaction-design.md §6): `(hers, others)`.
+/// `hers` is her messages joined by a newline, `（无）` when none is left
+/// (she did not speak, or all she produced was blank); `others` is the other
+/// members' messages in the order spoken, one `{name}：{text}` line each,
+/// empty when none is left.
+pub(crate) fn group_reply_lines(
+    spoken: &[GroupSpoken],
+    member_session_id: Uuid,
+) -> (String, String) {
+    let hers: Vec<&str> = spoken
+        .iter()
+        .filter(|s| s.speaker_session_id == member_session_id)
+        .flat_map(|s| s.produced.iter().filter_map(spoken_line))
+        .collect();
+    let hers = if hers.is_empty() {
+        super::reaction::NONE.to_string()
+    } else {
+        hers.join("\n")
+    };
+    let others = spoken
+        .iter()
+        .filter(|s| s.speaker_session_id != member_session_id)
+        .flat_map(|s| {
+            s.produced
+                .iter()
+                .filter_map(spoken_line)
+                .map(move |line| format!("{}：{line}", s.name))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (hers, others)
+}
+
 fn group_relationship_memory_content(user_msg: &str) -> String {
     format!("（群聊）{}", relationship_memory_content(user_msg))
 }
@@ -743,7 +809,9 @@ fn group_relationship_memory_content(user_msg: &str) -> String {
 /// streak. The user's line is embedded once and written to the profile layer
 /// and to every seated member's relationship layer; human_insights runs once;
 /// character/user insights run per speaker, and each writes only while the
-/// speaker's member session is live.
+/// speaker's member session is live. With a `reaction` turn, every seated
+/// member rolls for an emoji on the user's message (spec 2026-12-07-group-
+/// seven-members-and-group-chat-reaction-design.md §5).
 pub async fn run_group(
     state: AppState,
     group_session_id: Uuid,
@@ -751,6 +819,7 @@ pub async fn run_group(
     user_msg: String,
     members: Vec<(Uuid, Uuid)>,
     spoken: Vec<GroupSpoken>,
+    reaction: Option<GroupReactionTurn>,
 ) {
     if !session_still_live(&state, group_session_id).await || user_msg.trim().is_empty() {
         return;
@@ -865,7 +934,45 @@ pub async fn run_group(
         }
     };
 
-    tokio::join!(fut_memory, fut_human, fut_speakers);
+    // The cheap skips come first, as in the 1:1 turn: no reaction turn, or no
+    // `chat_reaction` task, rolls nothing. Each hit is its own call; the calls
+    // run together and one that fails takes nothing from the others.
+    let fut_reaction = async {
+        let Some(r) = &reaction else {
+            return;
+        };
+        let Some(c) = state.model_config.resolve_reaction() else {
+            return;
+        };
+        let hits = r
+            .members
+            .iter()
+            .filter(|_| reaction_due(c.probability, rand::random::<f64>()));
+        futures_util::future::join_all(hits.map(|m| {
+            let (reply, others) = group_reply_lines(&spoken, m.member_session_id);
+            let c = &c;
+            let (state, user_msg) = (&state, &user_msg);
+            async move {
+                super::reaction::react_in_group(
+                    state,
+                    c,
+                    &m.persona,
+                    group_session_id,
+                    m.member_session_id,
+                    r.user_message_id,
+                    &r.transcript,
+                    user_msg,
+                    &reply,
+                    &others,
+                    r.client_id.as_deref(),
+                )
+                .await;
+            }
+        }))
+        .await;
+    };
+
+    tokio::join!(fut_memory, fut_human, fut_speakers, fut_reaction);
 }
 
 // ─── Memory layer ──────────────────────────────────────────────────
@@ -5470,6 +5577,7 @@ mod tests {
             "我下周去爬山".into(),
             vec![(sa, ia), (sb, ib)],
             vec![], // nobody's insight chain runs without configured tasks anyway
+            None,
         )
         .await;
 
@@ -5585,6 +5693,7 @@ mod tests {
             "我下周去爬山".into(),
             vec![(sb, ib)],
             vec![spoke(sa, ia, "小美", ma), spoke(sb, ib, "阿哲", mb)],
+            None,
         )
         .await;
 
@@ -6166,6 +6275,7 @@ mod tests {
             "大家好".into(),
             vec![(sa, ia), (sb, ib)],
             vec![],
+            None,
         )
         .await;
 
@@ -6945,12 +7055,18 @@ mod tests {
     }
 
     async fn reactor_calls(mock: &wiremock::MockServer) -> usize {
+        reactor_bodies(mock).await.len()
+    }
+
+    /// The bodies of the requests sent to the model `reactor`.
+    async fn reactor_bodies(mock: &wiremock::MockServer) -> Vec<serde_json::Value> {
         mock.received_requests()
             .await
             .expect("recorded requests")
             .iter()
             .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"reactor\""))
-            .count()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect()
     }
 
     async fn her_reaction(pool: &sqlx::PgPool, s: &SecretaryScene) -> Option<String> {
@@ -7035,5 +7151,322 @@ mod tests {
         chat_turn(reaction_state(&pool, &mock, "1.0"), &s, produced).await;
         assert_eq!(reactor_calls(&mock).await, 0);
         assert_eq!(her_reaction(&pool, &s).await, None);
+    }
+
+    // ── chat_reaction in a group (spec 2026-12-07-group-seven-members-and-
+    //    group-chat-reaction-design.md §5, §6) ─────────────────────────────
+
+    /// A member's turn made of `messages`: each a text, with the action it
+    /// was produced under.
+    fn spoken_as(
+        speaker_session_id: Uuid,
+        name: &str,
+        messages: &[(&str, ActionType)],
+    ) -> GroupSpoken {
+        GroupSpoken {
+            speaker_session_id,
+            instance_id: Uuid::new_v4(),
+            name: name.into(),
+            produced: messages
+                .iter()
+                .map(|(text, action)| ProducedMessage {
+                    message_id: Uuid::new_v4(),
+                    full_text: (*text).into(),
+                    action: *action,
+                })
+                .collect(),
+        }
+    }
+
+    fn spoken_by(speaker_session_id: Uuid, name: &str, texts: &[&str]) -> GroupSpoken {
+        let messages: Vec<_> = texts.iter().map(|t| (*t, ActionType::ReplyText)).collect();
+        spoken_as(speaker_session_id, name, &messages)
+    }
+
+    /// A member whose turn was one picture with no text.
+    fn pictured(speaker_session_id: Uuid, name: &str) -> GroupSpoken {
+        spoken_as(speaker_session_id, name, &[("", ActionType::ReplyImage)])
+    }
+
+    #[test]
+    fn group_reply_lines_reads_hers_and_the_others() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let spoken = vec![spoken_by(a, "A", &["早"]), pictured(b, "B")];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("早".to_string(), "B：（发了一张照片）".to_string())
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（发了一张照片）".to_string(), "A：早".to_string())
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, c),
+            (
+                "（无）".to_string(),
+                "A：早\nB：（发了一张照片）".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn group_reply_lines_joins_her_messages_and_leaves_no_others_when_alone() {
+        let a = Uuid::new_v4();
+        let spoken = vec![spoken_by(a, "A", &["早", "你好"])];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("早\n你好".to_string(), String::new())
+        );
+    }
+
+    /// A text-and-picture turn whose text half came back empty still sends
+    /// its picture, so its blank row reads as one.
+    #[test]
+    fn group_reply_lines_read_a_blank_text_and_picture_message_as_a_picture() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let spoken = vec![spoken_as(a, "A", &[("", ActionType::ReplyTextImage)])];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("（发了一张照片）".to_string(), String::new())
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（无）".to_string(), "A：（发了一张照片）".to_string())
+        );
+    }
+
+    /// A blank message that is not a picture (an empty completion's ghost
+    /// row) is left out: of her lines, and of the others'.
+    #[test]
+    fn group_reply_lines_leave_out_a_blank_message_that_is_not_a_picture() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let spoken = vec![
+            spoken_as(
+                a,
+                "A",
+                &[("早", ActionType::ReplyText), (" ", ActionType::ReplyText)],
+            ),
+            spoken_as(b, "B", &[("", ActionType::ReplyText)]),
+        ];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("早".to_string(), String::new()),
+            "she has no line from B, whose only message was blank"
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（无）".to_string(), "A：早".to_string()),
+            "all she produced was blank: she reads as silent"
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, c),
+            ("（无）".to_string(), "A：早".to_string())
+        );
+    }
+
+    /// A group of seated members, each with her own 1:1 session, and the
+    /// user's row in the group.
+    struct ReactionGroup {
+        group: Uuid,
+        umid: Uuid,
+        user_id: Uuid,
+        /// Member session, instance, persona.
+        seats: Vec<(Uuid, Uuid, CompanionPersona)>,
+    }
+
+    async fn reaction_group(pool: &sqlx::PgPool, names: &[&str]) -> ReactionGroup {
+        let user_id = Uuid::new_v4();
+        let mut seats = Vec::new();
+        for name in names {
+            let instance = seed_persona_instance(pool, user_id).await;
+            let session = ChatRepo { pool }
+                .create_session(user_id, instance)
+                .await
+                .unwrap()
+                .id;
+            let mut persona = persona_named(name);
+            persona.instance_id = instance;
+            persona.instance.id = instance;
+            seats.push((session, instance, persona));
+        }
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let umid = row_at(pool, group, "user", "我升职了", "2026-12-07T10:00:00Z").await;
+        ReactionGroup {
+            group,
+            umid,
+            user_id,
+            seats,
+        }
+    }
+
+    impl ReactionGroup {
+        fn reaction_turn(&self) -> GroupReactionTurn {
+            GroupReactionTurn {
+                user_message_id: self.umid,
+                transcript: "用户：在吗\nAlice：在".into(),
+                members: self
+                    .seats
+                    .iter()
+                    .map(|(session, _, persona)| GroupReactionMember {
+                        member_session_id: *session,
+                        persona: persona.clone(),
+                    })
+                    .collect(),
+                client_id: Some("client-1".into()),
+            }
+        }
+
+        /// Seat `i` says `text` in the group.
+        async fn speaks(&self, pool: &sqlx::PgPool, i: usize, text: &str) -> GroupSpoken {
+            let (session, instance, persona) = &self.seats[i];
+            GroupSpoken {
+                speaker_session_id: *session,
+                instance_id: *instance,
+                name: persona.genome.name.clone(),
+                produced: vec![ProducedMessage {
+                    message_id: seed_assistant_message(pool, self.group).await,
+                    full_text: text.into(),
+                    action: ActionType::ReplyText,
+                }],
+            }
+        }
+
+        async fn run(
+            &self,
+            state: AppState,
+            spoken: Vec<GroupSpoken>,
+            reaction: Option<GroupReactionTurn>,
+        ) {
+            run_group(
+                state,
+                self.group,
+                self.user_id,
+                "我升职了".into(),
+                self.seats.iter().map(|(s, i, _)| (*s, *i)).collect(),
+                spoken,
+                reaction,
+            )
+            .await;
+        }
+
+        async fn reactors(&self, pool: &sqlx::PgPool) -> Vec<Uuid> {
+            sqlx::query_scalar(
+                "SELECT member_session_id FROM engine.chat_message_reactions \
+                 WHERE message_id = $1 ORDER BY member_session_id",
+            )
+            .bind(self.umid)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    /// Every seated member rolls, the one who spoke and the ones who did not;
+    /// each hit is its own call, which reads the turn as that member sees it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_lets_every_seated_member_react(pool: sqlx::PgPool) {
+        let g = reaction_group(&pool, &["Alice", "Bob", "Cara"]).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let spoken = vec![g.speaks(&pool, 0, "早").await];
+
+        g.run(
+            reaction_state(&pool, &mock, "1.0"),
+            spoken,
+            Some(g.reaction_turn()),
+        )
+        .await;
+
+        assert_eq!(reactor_calls(&mock).await, 3);
+        let mut seated: Vec<Uuid> = g.seats.iter().map(|(s, _, _)| *s).collect();
+        seated.sort();
+        assert_eq!(g.reactors(&pool).await, seated, "one row per member");
+
+        let bodies = reactor_bodies(&mock).await;
+        let payload_of = |name: &str| -> String {
+            let marker = format!("[角色人格] {name}");
+            bodies
+                .iter()
+                .map(|b| b["messages"][1]["content"].as_str().unwrap().to_string())
+                .find(|p| p.starts_with(&marker))
+                .unwrap_or_else(|| panic!("no call for {name}"))
+        };
+        for name in ["Alice", "Bob", "Cara"] {
+            let p = payload_of(name);
+            assert!(p.contains("[最近对话]\n用户：在吗\nAlice：在"), "{p}");
+            assert!(p.contains("[对方这条消息]\n我升职了"), "{p}");
+        }
+        let alice = payload_of("Alice");
+        assert!(alice.contains("[她的回复]\n早"), "{alice}");
+        assert!(!alice.contains("[群友的回复]"), "{alice}");
+        for name in ["Bob", "Cara"] {
+            let p = payload_of(name);
+            assert!(
+                p.contains("[她的回复]\n（无）\n\n[群友的回复]\nAlice：早"),
+                "{p}"
+            );
+        }
+        assert!(
+            bodies.iter().all(|b| b["user"] == "client-1"),
+            "the turn's client id rides every call"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_with_probability_zero_calls_nothing(pool: sqlx::PgPool) {
+        let g = reaction_group(&pool, &["Alice", "Bob", "Cara"]).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let spoken = vec![g.speaks(&pool, 0, "早").await];
+
+        g.run(
+            reaction_state(&pool, &mock, "0.0"),
+            spoken,
+            Some(g.reaction_turn()),
+        )
+        .await;
+
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert!(g.reactors(&pool).await.is_empty());
+    }
+
+    /// A caller with no reaction turn never reacts, whatever the dice.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_without_a_reaction_turn_never_reacts(pool: sqlx::PgPool) {
+        let g = reaction_group(&pool, &["Alice", "Bob", "Cara"]).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let spoken = vec![g.speaks(&pool, 0, "早").await];
+
+        g.run(reaction_state(&pool, &mock, "1.0"), spoken, None)
+            .await;
+
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert!(g.reactors(&pool).await.is_empty());
+    }
+
+    /// Without `[tasks.chat_reaction]` nothing rolls and nothing is called.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_without_the_task_never_reacts(pool: sqlx::PgPool) {
+        let g = reaction_group(&pool, &["Alice", "Bob"]).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let spoken = vec![g.speaks(&pool, 0, "早").await];
+
+        g.run(
+            secretary_state(&pool, &mock),
+            spoken,
+            Some(g.reaction_turn()),
+        )
+        .await;
+
+        assert_eq!(reactor_calls(&mock).await, 0);
+        assert!(g.reactors(&pool).await.is_empty());
     }
 }

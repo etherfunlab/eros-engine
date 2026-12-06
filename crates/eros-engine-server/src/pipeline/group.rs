@@ -16,7 +16,7 @@ use eros_engine_core::types::{
 };
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::{ChatMessage, ChatRepo};
-use eros_engine_store::group::{GroupMember, GroupRepo};
+use eros_engine_store::group::{GroupMember, GroupReactedMessage, GroupRepo};
 use eros_engine_store::persona::PersonaRepo;
 use rand::Rng as _;
 use ulid::Ulid;
@@ -27,7 +27,9 @@ use crate::pipeline::chat_queue::{classify_outcome, TurnOutcome};
 use crate::pipeline::group_director::{
     director_context, record_director_event, run_director, DirectorSeat,
 };
-use crate::pipeline::post_process::{GroupSpoken, ProducedMessage};
+use crate::pipeline::post_process::{
+    GroupReactionMember, GroupReactionTurn, GroupSpoken, ProducedMessage,
+};
 use crate::pipeline::reasoning_call::JudgeStep;
 use crate::pipeline::stream::{
     build_delegated_image_marker_with, build_delegated_image_prompt_with, build_final_frame,
@@ -36,6 +38,7 @@ use crate::pipeline::stream::{
     split_failures_typed, state_for_picture, ulid_string, AbortOnDrop, BurstOutcome, CastEntry,
     ImageCompanion, ImageCompanionContext, PdeStatus, ProtocolFrame, StreamErrorCode,
 };
+use crate::prompt::{reactions_context, ReactionLine};
 use crate::repetition::Injected;
 use crate::routes::companion_stream::ImageReplyParams;
 use crate::state::AppState;
@@ -48,6 +51,10 @@ pub(crate) struct GroupSpeakerView {
     pub names: HashMap<Uuid, String>,
     /// The `[群聊]` block appended to the system prompt.
     pub block: String,
+    /// The speaker's rendered `[reactions]` fragment, empty when the turn's
+    /// window holds none (spec 2026-12-07-group-seven-members-and-group-chat-
+    /// reaction-design.md §9).
+    pub reactions: String,
 }
 
 impl GroupSpeakerView {
@@ -124,6 +131,42 @@ pub(crate) fn group_block(title: Option<&str>, others: &[(String, Option<String>
     s
 }
 
+/// The `[reactions]` fragment one speaker reads: the reactions on the user's
+/// rows in the turn's window, each worded for her (spec 2026-12-07-group-
+/// seven-members-and-group-chat-reaction-design.md §9). Her own reads 「你回了」,
+/// another member's her name, and a reactor with no session or no name
+/// `UNKNOWN_SPEAKER`.
+pub(crate) fn group_reactions_fragment(
+    rows: &[GroupReactedMessage],
+    speaker: Uuid,
+    names: &HashMap<Uuid, String>,
+) -> String {
+    let lines: Vec<ReactionLine<'_>> = rows
+        .iter()
+        .map(|r| ReactionLine {
+            content: &r.content,
+            is_image: r.has_image_url,
+            is_action: r.is_action,
+            emoji: &r.emoji,
+            by_her: true,
+            by_other: match r.member_session_id {
+                Some(m) if m == speaker => None,
+                Some(m) => Some(names.get(&m).map_or(UNKNOWN_SPEAKER, String::as_str)),
+                None => Some(UNKNOWN_SPEAKER),
+            },
+        })
+        .collect();
+    reactions_context(&lines)
+}
+
+/// How many rows before the user's a member's reaction call reads: the input
+/// filter's window.
+const REACTION_CONTEXT_ROWS: usize = 8;
+
+/// What a member's message with no text but a picture reads as in a
+/// transcript, and in the reaction call's view of a turn.
+pub(crate) const PICTURE_ONLY: &str = "（发了一张照片）";
+
 /// The director's and the composer's plain-text transcript. An empty assistant
 /// row is a photo when it carries the `image` marker; any other empty row (a
 /// failed attempt's truncated bubble, an empty-reply ghost) said nothing.
@@ -145,7 +188,7 @@ pub(crate) fn transcript_text(rows: &[ChatMessage], names: &HashMap<Uuid, String
                     .as_ref()
                     .is_some_and(|md| md.get("image").is_some())
                 {
-                    "（发了一张照片）"
+                    PICTURE_ONLY
                 } else {
                     return None;
                 };
@@ -316,13 +359,32 @@ pub(crate) fn run_group_turn(
                 Vec::new()
             }
         };
+        // Reactions on the user's rows in this turn's window, read by every
+        // speaker (spec 2026-12-07-group-seven-members-and-group-chat-reaction-
+        // design.md §9). Non-fatal: a failed read omits the block.
+        let reacted = match (GroupRepo { pool: &state.pool })
+            .reactions_since_previous_user_row(turn.group_session_id, turn.user_message_id)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(
+                    group_session_id = %turn.group_session_id,
+                    "group: reactions read failed, [reactions] omitted: {e}"
+                );
+                Vec::new()
+            }
+        };
         let mut names: HashMap<Uuid, String> = seats
             .iter()
             .map(|s| (s.member_session_id, s.persona.genome.name.clone()))
             .collect();
+        // Speakers in the window and reactors whose names are not yet known:
+        // one lookup.
         let unknown: Vec<Uuid> = window
             .iter()
             .filter_map(|m| m.speaker_session_id)
+            .chain(reacted.iter().filter_map(|r| r.member_session_id))
             .filter(|s| !names.contains_key(s))
             .collect();
         if !unknown.is_empty() {
@@ -721,6 +783,7 @@ pub(crate) fn run_group_turn(
                 speaker_session_id: seat.member_session_id,
                 names: names.clone(),
                 block: group_block(turn.title.as_deref(), &others),
+                reactions: group_reactions_fragment(&reacted, seat.member_session_id, &names),
             };
             let (req, injected_tags) = match crate::pipeline::handlers::build_reply_request_with(
                 &state,
@@ -935,8 +998,35 @@ pub(crate) fn run_group_turn(
             turn.user_id,
             turn.content.clone(),
         );
+        // Every seat rolls for a reaction on the user's message; the call
+        // reads the eight newest rows before it, worded as the director's
+        // transcript is.
+        let reaction = GroupReactionTurn {
+            user_message_id: turn.user_message_id,
+            transcript: transcript_text(
+                &before_now[before_now.len().saturating_sub(REACTION_CONTEXT_ROWS)..],
+                &names,
+            ),
+            members: seats
+                .iter()
+                .map(|s| GroupReactionMember {
+                    member_session_id: s.member_session_id,
+                    persona: s.persona.clone(),
+                })
+                .collect(),
+            client_id: turn.audit.as_ref().and_then(|a| a.user.clone()),
+        };
         tokio::spawn(async move {
-            crate::pipeline::post_process::run_group(st, gid, uid, msg, members, spoken).await;
+            crate::pipeline::post_process::run_group(
+                st,
+                gid,
+                uid,
+                msg,
+                members,
+                spoken,
+                Some(reaction),
+            )
+            .await;
         });
     }
 }
@@ -1009,6 +1099,7 @@ mod tests {
             speaker_session_id: me,
             names: HashMap::from([(other, "小美".to_string())]),
             block: String::new(),
+            reactions: String::new(),
         };
         let out = speaker_view(raw, stripped, &speakers, &view);
         let pairs: Vec<(&str, &str)> = out
@@ -1027,6 +1118,73 @@ mod tests {
     }
 
     #[test]
+    fn group_reactions_fragment_words_each_reactor_for_the_speaker() {
+        let (s, m, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let names = HashMap::from([(s, "阿哲".to_string()), (m, "小美".to_string())]);
+        let reacted = |member: Option<Uuid>, emoji: &str| GroupReactedMessage {
+            content: "我升职了".into(),
+            is_action: false,
+            has_image_url: false,
+            member_session_id: member,
+            emoji: emoji.into(),
+        };
+        let rows = [
+            reacted(Some(s), "🎉"),
+            reacted(Some(m), "❤️"),
+            reacted(None, "👍"),
+            reacted(Some(gone), "😂"),
+        ];
+        assert_eq!(
+            group_reactions_fragment(&rows, s, &names),
+            "\n\n[reactions]\n对方说的「我升职了」，你回了 🎉\n\
+             对方说的「我升职了」，小美回了 ❤️\n\
+             对方说的「我升职了」，某位群友回了 👍\n\
+             对方说的「我升职了」，某位群友回了 😂"
+        );
+        // The same rows read from M's seat: hers is 你, S's is S's name.
+        assert_eq!(
+            group_reactions_fragment(&rows[..2], m, &names),
+            "\n\n[reactions]\n对方说的「我升职了」，阿哲回了 🎉\n\
+             对方说的「我升职了」，你回了 ❤️"
+        );
+        assert_eq!(group_reactions_fragment(&[], s, &names), "");
+    }
+
+    #[test]
+    fn group_reactions_fragment_reads_a_picture_and_an_action_row() {
+        let (s, m) = (Uuid::new_v4(), Uuid::new_v4());
+        let names = HashMap::from([(m, "小美".to_string())]);
+        let rows = [
+            GroupReactedMessage {
+                content: String::new(),
+                is_action: false,
+                has_image_url: true,
+                member_session_id: Some(m),
+                emoji: "😍".into(),
+            },
+            GroupReactedMessage {
+                content: " ".into(),
+                is_action: true,
+                has_image_url: false,
+                member_session_id: Some(m),
+                emoji: "😳".into(),
+            },
+            // No text, no picture, no action: nothing to quote.
+            GroupReactedMessage {
+                content: String::new(),
+                is_action: false,
+                has_image_url: false,
+                member_session_id: Some(m),
+                emoji: "👍".into(),
+            },
+        ];
+        assert_eq!(
+            group_reactions_fragment(&rows, s, &names),
+            "\n\n[reactions]\n对方发的图片，小美回了 😍\n对方的动作，小美回了 😳"
+        );
+    }
+
+    #[test]
     fn speaker_view_drops_own_lines_the_strip_emptied() {
         let me = Uuid::new_v4();
         let a = Uuid::new_v4();
@@ -1038,6 +1196,7 @@ mod tests {
             speaker_session_id: me,
             names: HashMap::new(),
             block: String::new(),
+            reactions: String::new(),
         };
         assert!(speaker_view(raw, stripped, &speakers, &view).is_empty());
     }

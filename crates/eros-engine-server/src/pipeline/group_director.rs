@@ -58,9 +58,10 @@ pub(crate) fn director_context(
         if image_available { "是" } else { "否" }
     ));
     if image_available {
-        s.push_str(
-            "[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2/m3），独自一人或不发图时为 null\n",
-        );
+        let handles = (0..seats.len()).map(handle).collect::<Vec<_>>().join("/");
+        s.push_str(&format!(
+            "[同框] 发图的发言人可用 with 指定一位同框成员（{handles}），独自一人或不发图时为 null\n"
+        ));
     }
     s.push_str("[最近群聊]\n");
     s.push_str(if transcript.trim().is_empty() {
@@ -246,7 +247,7 @@ mod tests {
 - m1：小美（活泼）bond=friend chemistry=crush 亲密度=第 2 档\n\
 - m2：阿哲 bond=acquaintance chemistry=spark 亲密度=第 1 档\n\
 [图片能力] 本轮可发图=是\n\
-[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2/m3），独自一人或不发图时为 null\n\
+[同框] 发图的发言人可用 with 指定一位同框成员（m1/m2），独自一人或不发图时为 null\n\
 [最近群聊]\n\
 用户：早\n小美：早呀\n\
 [用户点名] 阿哲\n\
@@ -254,6 +255,24 @@ mod tests {
 [用户最新消息]\n\
 去哪爬？";
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn director_context_names_seven_handles() {
+        let seats: Vec<DirectorSeat<'_>> = (0..7)
+            .map(|_| DirectorSeat {
+                name: "小美",
+                personality: None,
+                bond: BondLabel::Friend,
+                chemistry: ChemistryLabel::Spark,
+                rung: 1,
+            })
+            .collect();
+        let got = director_context(None, &seats, true, "", &[], "嗨");
+        assert!(
+            got.contains("指定一位同框成员（m1/m2/m3/m4/m5/m6/m7），"),
+            "{got}"
+        );
     }
 
     #[test]

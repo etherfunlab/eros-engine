@@ -90,6 +90,13 @@ pub struct BffHistoryEntry {
     /// was set. Omitted on rows without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<crate::routes::reaction::ReactionView>,
+    /// The group members' reactions to the user's message — set on a `user`
+    /// row of a group session that has any, oldest first; each names the
+    /// member's session (omitted once that session is gone), the emoji and
+    /// when it was set. Omitted on every other row and on every 1:1 session,
+    /// where `reaction` is the field; a group row never carries `reaction`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<Vec<crate::routes::reaction::GroupReactionView>>,
     /// Why the persona spoke on her own — set on the assistant rows she wrote
     /// unprompted (the row's `metadata.proactive`): a greeting, a life event,
     /// `life_choice` for her ask of a life choice (any kind) and what she
@@ -216,7 +223,7 @@ async fn bff_get_history(
     Extension(AuthUser(user_id)): Extension<AuthUser>,
     Query(query): Query<BffHistoryQuery>,
 ) -> Result<Json<BffHistoryResponse>, AppError> {
-    require_session_for_user(&state, session_id, user_id).await?;
+    let session = require_session_for_user(&state, session_id, user_id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 50);
     let offset = query.offset.unwrap_or(0).max(0);
 
@@ -237,6 +244,11 @@ async fn bff_get_history(
     let now = chrono::Utc::now();
     let mut receipts = crate::routes::life_choices::receipts_for(&state.pool, &ids, now).await?;
     let mut dates = crate::pipeline::activity::receipts_for(&state.pool, &ids, now).await?;
+    let mut reactions = if session.channel == "group" {
+        crate::routes::reaction::group_reactions_for(&state.pool, &ids).await?
+    } else {
+        Default::default()
+    };
 
     let messages: Vec<BffHistoryEntry> =
         rows.into_iter()
@@ -244,6 +256,7 @@ async fn bff_get_history(
                 id: r.id,
                 life_choice: receipts.remove(&r.id),
                 activity: dates.remove(&r.id),
+                reactions: reactions.remove(&r.id),
                 client_msg_id: r.client_msg_id,
                 role: r.role,
                 content: r.content,
@@ -320,6 +333,8 @@ async fn bff_start_chat(
                 id: r.id,
                 life_choice: receipts.remove(&r.id),
                 activity: dates.remove(&r.id),
+                // The start route resolves 1:1 sessions only.
+                reactions: None,
                 client_msg_id: r.client_msg_id,
                 role: r.role,
                 content: r.content,

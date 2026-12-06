@@ -4866,6 +4866,16 @@
               }
             ]
           },
+          "reactions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/GroupReactionView"
+            },
+            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a group row never carries `reaction`."
+          },
           "read_at": {
             "type": [
               "string",
@@ -5511,6 +5521,16 @@
                 "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
               }
             ]
+          },
+          "reactions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/GroupReactionView"
+            },
+            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a group row never carries `reaction`.\nThe BFF history entry carries the same field."
           },
           "read_at": {
             "type": [
@@ -6767,6 +6787,31 @@
           "member_session_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "GroupReactionView": {
+        "type": "object",
+        "description": "One group member's reaction on a user row of a group, as the history\nroutes return it (spec 2026-12-07-group-seven-members-and-group-chat-\nreaction-design.md §8).",
+        "required": [
+          "emoji",
+          "reacted_at"
+        ],
+        "properties": {
+          "emoji": {
+            "type": "string"
+          },
+          "member_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The member's 1:1 session — the id a group line carries as\n`speaker_session_id`. Omitted once that session is gone; the reaction\nstays."
+          },
+          "reacted_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -9580,7 +9625,7 @@
     },
     {
       "name": "group",
-      "description": "Group chat: the user and up to three personas, each an existing 1:1 session"
+      "description": "Group chat: the user and up to seven personas, each an existing 1:1 session"
     },
     {
       "name": "byoc",
