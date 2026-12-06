@@ -9,21 +9,25 @@ use uuid::Uuid;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_llm::model_config::{ResolvedReaction, REACTION_TASK};
 use eros_engine_store::chat::ChatRepo;
+use eros_engine_store::group::GroupRepo;
 
 use crate::state::AppState;
 
 /// The body a section writes when it has nothing.
 const NONE: &str = "（无）";
 
-/// The user message of the call (spec 2026-12-05-chat-reaction-design.md §6):
+/// The user message of the call (spec 2026-12-05-chat-reaction-design.md §6;
+/// spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md §6):
 /// the judge's persona block, which carries its own `[角色人格]` heading and
 /// is left out when blank, then `[最近对话]`, `[对方这条消息]`, `[她的回复]`,
-/// and `[可用表情]` only when the deployment narrows the range.
+/// `[群友的回复]` only when `others` (the other members' lines of this turn)
+/// is not blank, and `[可用表情]` only when the deployment narrows the range.
 pub(crate) fn payload(
     persona_brief: &str,
     transcript: &str,
     user_line: &str,
     reply: &str,
+    others: &str,
     allowed: Option<&[&'static str]>,
 ) -> String {
     let transcript = if transcript.trim().is_empty() {
@@ -38,6 +42,9 @@ pub(crate) fn payload(
     sections.push(format!("[最近对话]\n{transcript}"));
     sections.push(format!("[对方这条消息]\n{user_line}"));
     sections.push(format!("[她的回复]\n{reply}"));
+    if !others.trim().is_empty() {
+        sections.push(format!("[群友的回复]\n{others}"));
+    }
     if let Some(allowed) = allowed {
         sections.push(format!("[可用表情]\n{}", allowed.join(" ")));
     }
@@ -56,13 +63,8 @@ pub(crate) fn parse_emoji(answer: &str) -> Option<String> {
 }
 
 /// Ask the model which emoji she taps onto `user_message_id`, and write it.
-/// Returns the stored emoji; `None` when she taps none.
-///
-/// The fallback chain is walked only on a transport failure or a timeout.
-/// An answer that came back is definitive, as the input filter's is: a blank
-/// emoji, one that is not exactly one standard emoji within the deployment's
-/// range, or an answer that does not parse is "no reaction". Each answered
-/// call is recorded in `llm_generations`. Never fails the turn.
+/// Returns the stored emoji; `None` when she taps none. See `ask` for how the
+/// answer is handled. Never fails the turn.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn react(
     state: &AppState,
@@ -75,7 +77,6 @@ pub(crate) async fn react(
     romance_compatible: bool,
     client_id: Option<&str>,
 ) -> Option<String> {
-    use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
     let chat_repo = ChatRepo { pool: &state.pool };
     let transcript = super::stream::transcript_before(
         &chat_repo,
@@ -84,14 +85,90 @@ pub(crate) async fn react(
         romance_compatible,
     )
     .await;
-    let allow = state.config.reaction_emoji.as_ref();
     let user_payload = payload(
         &super::stream::build_persona_brief(persona),
         &transcript,
         user_line,
         reply,
-        allow.map(|a| a.listing()),
+        "",
+        state.config.reaction_emoji.as_ref().map(|a| a.listing()),
     );
+    let emoji = ask(state, c, &user_payload, session_id, client_id).await?;
+    match chat_repo
+        .set_character_reaction_if_live(session_id, user_message_id, emoji)
+        .await
+    {
+        Ok(true) => Some(emoji.to_string()),
+        Ok(false) => None,
+        Err(e) => {
+            tracing::warn!(%session_id, error = %e, "reaction: write failed");
+            None
+        }
+    }
+}
+
+/// Ask the model which emoji group member `member_session_id` taps onto the
+/// user's message `user_message_id` of the group, and write it (spec
+/// 2026-12-07-group-seven-members-and-group-chat-reaction-design.md §6, §7).
+/// `transcript` is the group's recent lines before the user's, as the caller
+/// words them; `reply` is her messages of the turn (`（无）` when she did not
+/// speak) and `others` the other members' lines. Returns the stored emoji;
+/// `None` when she taps none, or when the write refuses (the group or her own
+/// session archived, or she already reacted). The generation is recorded
+/// against `group_session_id`. Never fails the turn.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn react_in_group(
+    state: &AppState,
+    c: &ResolvedReaction,
+    persona: &CompanionPersona,
+    group_session_id: Uuid,
+    member_session_id: Uuid,
+    user_message_id: Uuid,
+    transcript: &str,
+    user_line: &str,
+    reply: &str,
+    others: &str,
+    client_id: Option<&str>,
+) -> Option<String> {
+    let user_payload = payload(
+        &super::stream::build_persona_brief(persona),
+        transcript,
+        user_line,
+        reply,
+        others,
+        state.config.reaction_emoji.as_ref().map(|a| a.listing()),
+    );
+    let emoji = ask(state, c, &user_payload, group_session_id, client_id).await?;
+    let repo = GroupRepo { pool: &state.pool };
+    match repo
+        .add_reaction_if_live(group_session_id, user_message_id, member_session_id, emoji)
+        .await
+    {
+        Ok(true) => Some(emoji.to_string()),
+        Ok(false) => None,
+        Err(e) => {
+            tracing::warn!(%group_session_id, %member_session_id, error = %e, "reaction: group write failed");
+            None
+        }
+    }
+}
+
+/// The model loop both calls share: the emoji she taps, validated against the
+/// deployment's range, or `None`.
+///
+/// The fallback chain is walked only on a transport failure or a timeout.
+/// An answer that came back is definitive, as the input filter's is: a blank
+/// emoji, one that is not exactly one standard emoji within the deployment's
+/// range, or an answer that does not parse is "no reaction". Each answered
+/// call is recorded in `llm_generations` against `session_id`.
+async fn ask(
+    state: &AppState,
+    c: &ResolvedReaction,
+    user_payload: &str,
+    session_id: Uuid,
+    client_id: Option<&str>,
+) -> Option<&'static str> {
+    use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
     for model_id in std::iter::once(&c.model).chain(&c.fallback_model) {
         let req = ChatRequest {
             model: model_id.clone(),
@@ -103,7 +180,7 @@ pub(crate) async fn react(
                 },
                 ChatMessage {
                     role: "user".into(),
-                    content: user_payload.clone(),
+                    content: user_payload.to_string(),
                 },
             ],
             temperature: c.temperature as f32,
@@ -142,18 +219,7 @@ pub(crate) async fn react(
         )
         .await;
         let emoji = parse_emoji(&resp.reply)?;
-        let emoji = crate::reaction::validate(emoji.trim(), allow).ok()?;
-        return match chat_repo
-            .set_character_reaction_if_live(session_id, user_message_id, emoji)
-            .await
-        {
-            Ok(true) => Some(emoji.to_string()),
-            Ok(false) => None,
-            Err(e) => {
-                tracing::warn!(%session_id, error = %e, "reaction: write failed");
-                None
-            }
-        };
+        return crate::reaction::validate(emoji.trim(), state.config.reaction_emoji.as_ref()).ok();
     }
     None
 }
@@ -179,22 +245,32 @@ mod tests {
                 "用户: 在吗\nAI: 在",
                 "我升职了",
                 "恭喜你呀",
+                "",
                 None
             ),
             "[角色人格] Mia，24岁\n\n[最近对话]\n用户: 在吗\nAI: 在\n\n\
              [对方这条消息]\n我升职了\n\n[她的回复]\n恭喜你呀"
         );
         assert_eq!(
-            payload("", " ", "我升职了", "恭喜你呀", None),
+            payload("", " ", "我升职了", "恭喜你呀", "", None),
             "[最近对话]\n（无）\n\n[对方这条消息]\n我升职了\n\n[她的回复]\n恭喜你呀"
         );
     }
 
     #[test]
     fn the_payload_lists_allowed_emoji_only_when_narrowed() {
-        let p = payload("", "", "hi", "嗨", Some(&["👍", "❤️"]));
+        let p = payload("", "", "hi", "嗨", "", Some(&["👍", "❤️"]));
         assert!(p.ends_with("[她的回复]\n嗨\n\n[可用表情]\n👍 ❤️"), "{p}");
-        assert!(!payload("", "", "hi", "嗨", None).contains("可用表情"));
+        assert!(!payload("", "", "hi", "嗨", "", None).contains("可用表情"));
+    }
+
+    #[test]
+    fn the_payload_carries_the_others_after_her_reply() {
+        assert!(
+            payload("", "", "我升职了", "（无）", "小美：恭喜！", Some(&["👍"]))
+                .ends_with("[她的回复]\n（无）\n\n[群友的回复]\n小美：恭喜！\n\n[可用表情]\n👍")
+        );
+        assert!(!payload("", "", "我升职了", "恭喜", " \n", None).contains("群友的回复"));
     }
 
     #[test]
@@ -411,5 +487,135 @@ mod tests {
         let state = state_for(&pool, &mock);
         assert_eq!(run(&state, &turn).await.as_deref(), Some("🎉"));
         assert_eq!(stored(&pool, turn.message_id).await.as_deref(), Some("🎉"));
+    }
+
+    /// A group of one seated member and a user row in it: the member's own
+    /// 1:1 session is `member_session_id`.
+    struct GroupTurn {
+        group_id: Uuid,
+        member_session_id: Uuid,
+        message_id: Uuid,
+        persona: CompanionPersona,
+    }
+
+    async fn seed_group_turn(pool: &PgPool) -> GroupTurn {
+        let member = seed_turn(pool).await;
+        let group = GroupRepo { pool }
+            .create(
+                member.persona.instance.owner_uid,
+                Some("庆祝"),
+                &[member.session_id],
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let message_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', '我升职了') RETURNING id",
+        )
+        .bind(group.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        GroupTurn {
+            group_id: group.id,
+            member_session_id: member.session_id,
+            message_id,
+            persona: member.persona,
+        }
+    }
+
+    async fn run_in_group(state: &AppState, turn: &GroupTurn) -> Option<String> {
+        let c = state.model_config.resolve_reaction().unwrap();
+        react_in_group(
+            state,
+            &c,
+            &turn.persona,
+            turn.group_id,
+            turn.member_session_id,
+            turn.message_id,
+            "用户: 在吗\nMia: 在",
+            "我升职了",
+            "（无）",
+            "小美：恭喜！",
+            None,
+        )
+        .await
+    }
+
+    async fn group_reactions(pool: &PgPool, message: Uuid) -> Vec<(Option<Uuid>, String)> {
+        sqlx::query_as(
+            "SELECT member_session_id, emoji FROM engine.chat_message_reactions \
+             WHERE message_id = $1",
+        )
+        .bind(message)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §6: the member's reaction lands in `chat_message_reactions`, the call
+    /// is recorded against the group session, and the payload carries what
+    /// the others said.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn react_in_group_writes_the_members_reaction(pool: PgPool) {
+        let turn = seed_group_turn(&pool).await;
+        let mock = answering(r#"{"emoji":"🎉"}"#).await;
+        let state = state_for(&pool, &mock);
+        assert_eq!(run_in_group(&state, &turn).await.as_deref(), Some("🎉"));
+        assert_eq!(
+            group_reactions(&pool, turn.message_id).await,
+            vec![(Some(turn.member_session_id), "🎉".to_string())]
+        );
+        assert_eq!(stored(&pool, turn.message_id).await, None);
+        let generations: Vec<(String, Option<Uuid>)> =
+            sqlx::query_as("SELECT task, session_id FROM engine.llm_generations")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            generations,
+            vec![("chat_reaction".to_string(), Some(turn.group_id))]
+        );
+        let reqs = mock.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        assert!(user.starts_with("[角色人格] Mia"), "{user}");
+        assert!(
+            user.contains("[最近对话]\n用户: 在吗\nMia: 在\n\n[对方这条消息]\n我升职了"),
+            "{user}"
+        );
+        assert!(
+            user.ends_with("[她的回复]\n（无）\n\n[群友的回复]\n小美：恭喜！"),
+            "{user}"
+        );
+    }
+
+    /// The first emoji a member puts on a message stays; a second call of the
+    /// same member returns nothing (spec §7).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn react_in_group_keeps_the_first_emoji_of_a_member(pool: PgPool) {
+        let turn = seed_group_turn(&pool).await;
+        let mock = answering(r#"{"emoji":"🎉"}"#).await;
+        let state = state_for(&pool, &mock);
+        assert_eq!(run_in_group(&state, &turn).await.as_deref(), Some("🎉"));
+        let mock = answering(r#"{"emoji":"❤️"}"#).await;
+        let state = state_for(&pool, &mock);
+        assert_eq!(run_in_group(&state, &turn).await, None);
+        assert_eq!(
+            group_reactions(&pool, turn.message_id).await,
+            vec![(Some(turn.member_session_id), "🎉".to_string())]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn react_in_group_writes_nothing_for_an_invalid_emoji(pool: PgPool) {
+        let turn = seed_group_turn(&pool).await;
+        let mock = answering(r#"{"emoji":"ok"}"#).await;
+        let state = state_for(&pool, &mock);
+        assert_eq!(run_in_group(&state, &turn).await, None);
+        assert!(group_reactions(&pool, turn.message_id).await.is_empty());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
     }
 }
