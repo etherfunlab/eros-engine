@@ -34350,6 +34350,40 @@ data: [DONE]\n\n"
         assert!(yes.contains("，这次你会答应\n"), "{yes}");
     }
 
+    /// Spec 2026-12-07-sex-together-protection-design.md §6, §7.
+    #[test]
+    fn the_judge_line_of_an_unprotected_ask() {
+        use eros_engine_core::types::{ActionResponse, Event, UserAction};
+        let t = JudgeTranscript::default();
+        let mut input = fixture_decision_input();
+        if let Event::UserMessage { action, .. } = &mut input.event {
+            *action = Some(UserAction::SexTogether {
+                name: None,
+                active: None,
+                remain_clothing: Default::default(),
+                ignore_orientation: false,
+                protection: false,
+            });
+        }
+        let line =
+            |decided| build_pde_ctx_decided(&t, &input, false, None, None, None, None, decided);
+        let open = line(None);
+        assert!(
+            open.contains("[用户动作] 对方想和你上床，不戴套\n"),
+            "{open}"
+        );
+        let yes = line(Some(ActionResponse::Accept));
+        assert!(
+            yes.contains("[用户动作] 对方想和你上床，不戴套，这次你会答应\n"),
+            "{yes}"
+        );
+        let no = line(Some(ActionResponse::Refuse));
+        assert!(
+            no.contains("[用户动作] 对方想和你上床，不戴套，这次你不会答应\n"),
+            "{no}"
+        );
+    }
+
     /// The roll is random: run the turn until both outcomes show, and check
     /// that each outcome's line and response agree.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -34482,6 +34516,251 @@ data: [DONE]\n\n"
                 "{action:?}: both outcomes within 64 turns"
             );
         }
+    }
+
+    /// A `sex_together` without protection (spec 2026-12-07-sex-together-
+    /// protection-design.md §5).
+    fn unprotected(ignore_orientation: bool) -> eros_engine_core::types::UserAction {
+        eros_engine_core::types::UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: Default::default(),
+            ignore_orientation,
+            protection: false,
+        }
+    }
+
+    /// How many `having_sex_together` events the user's message `umid` placed.
+    async fn sex_placed_by(pool: &PgPool, umid: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM engine.persona_events \
+              WHERE message_id = $1 AND kind = 'having_sex_together'",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2026-12-07-sex-together-protection-design.md §6: without
+    /// protection `risky = love` takes what the judge refused two times in
+    /// three, and `is_virgin` or `risky = dislike` turns down what the judge
+    /// accepted two times in three, at the cost of any refusal. The roll is
+    /// random: each card runs until both outcomes show. No card carries a
+    /// gender, so no period is rolled.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unprotected_ask_is_rolled_on_risky_and_is_virgin(pool: PgPool) {
+        for (art, judged, forced_line, forced) in [
+            (
+                serde_json::json!({"risky": "love"}),
+                "refuse",
+                "，这次你会答应",
+                "accept",
+            ),
+            (
+                serde_json::json!({"is_virgin": true}),
+                "accept",
+                "，这次你不会答应",
+                "refuse",
+            ),
+            (
+                serde_json::json!({"risky": "dislike"}),
+                "accept",
+                "，这次你不会答应",
+                "refuse",
+            ),
+        ] {
+            let (mut seen_forced, mut seen_judged) = (false, false);
+            for _ in 0..64 {
+                let (frames, mock, umid) = run_together_turn_mock(
+                    &pool,
+                    unprotected(false),
+                    Some(judged),
+                    "reply_text",
+                    true,
+                    &[],
+                    false,
+                    Some(art.clone()),
+                )
+                .await;
+                let judge = judge_request(&mock.received_requests().await.unwrap());
+                if judge.contains(forced_line) {
+                    seen_forced = true;
+                    assert_eq!(action_response_of(&frames), forced, "{art}");
+                    if forced == "refuse" {
+                        let (context, _) = turn_affinity_row(&pool, umid).await;
+                        assert_eq!(context["tier_drop"], "chemistry", "{art}: {context}");
+                        assert_eq!(sex_placed_by(&pool, umid).await, 0, "{art}");
+                    } else {
+                        assert_eq!(sex_placed_by(&pool, umid).await, 1, "{art}");
+                    }
+                } else {
+                    seen_judged = true;
+                    assert!(
+                        judge.contains("[用户动作] 对方想和你上床，不戴套\\n"),
+                        "{art}: {judge}"
+                    );
+                    assert_eq!(action_response_of(&frames), judged, "{art}");
+                }
+                if seen_forced && seen_judged {
+                    break;
+                }
+            }
+            assert!(
+                seen_forced && seen_judged,
+                "{art}: both outcomes within 64 turns"
+            );
+        }
+    }
+
+    /// Spec 2026-12-07-sex-together-protection-design.md §6: a persona who
+    /// loves risk and is a virgin is not rolled, nor one with a neutral key,
+    /// nor any ask with protection: the judge decides, the line has no ending.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn nothing_is_rolled_when_the_keys_cancel_or_with_protection(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        for (action, art, judged) in [
+            (
+                unprotected(false),
+                serde_json::json!({"risky": "love", "is_virgin": true}),
+                "refuse",
+            ),
+            (
+                unprotected(false),
+                serde_json::json!({"risky": "love", "is_virgin": true}),
+                "accept",
+            ),
+            (
+                unprotected(false),
+                serde_json::json!({"risky": "neutral"}),
+                "refuse",
+            ),
+            (
+                UserAction::sex_together(),
+                serde_json::json!({"risky": "love"}),
+                "refuse",
+            ),
+            (
+                UserAction::sex_together(),
+                serde_json::json!({"is_virgin": true}),
+                "accept",
+            ),
+        ] {
+            for _ in 0..12 {
+                let (frames, mock, _) = run_together_turn_mock(
+                    &pool,
+                    action.clone(),
+                    Some(judged),
+                    "reply_text",
+                    true,
+                    &[],
+                    false,
+                    Some(art.clone()),
+                )
+                .await;
+                let judge = judge_request(&mock.received_requests().await.unwrap());
+                for ending in ["这次你会答应", "这次你不会答应"] {
+                    assert!(!judge.contains(ending), "{action:?} {art}: {judge}");
+                }
+                assert_eq!(action_response_of(&frames), judged, "{action:?} {art}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-07-sex-together-protection-design.md §6: the rules that
+    /// refuse before the judge come before the roll. A pair that is not
+    /// romance-compatible is refused whatever `risky` says, and
+    /// `ignore_orientation` lets the roll run; during her period the period's
+    /// roll comes first, and its refusal stays free. A persona who loves risk
+    /// is never refused by the roll, so a refusal before the judge is the
+    /// gate's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_gates_come_before_the_unprotected_roll(pool: PgPool) {
+        let loves_risk = serde_json::json!({"risky": "love"});
+        for _ in 0..8 {
+            let (frames, mock, _) = run_together_turn_mock(
+                &pool,
+                unprotected(false),
+                Some("accept"),
+                "reply_text",
+                false,
+                &[],
+                false,
+                Some(loves_risk.clone()),
+            )
+            .await;
+            let judge = judge_request(&mock.received_requests().await.unwrap());
+            assert!(judge.contains("，这次你不会答应"), "{judge}");
+            assert_eq!(action_response_of(&frames), "refuse");
+        }
+        let (mut forced, mut judged) = (false, false);
+        for _ in 0..64 {
+            let (frames, mock, _) = run_together_turn_mock(
+                &pool,
+                unprotected(true),
+                Some("refuse"),
+                "reply_text",
+                false,
+                &[],
+                false,
+                Some(loves_risk.clone()),
+            )
+            .await;
+            let judge = judge_request(&mock.received_requests().await.unwrap());
+            if judge.contains("，这次你会答应") {
+                forced = true;
+                assert_eq!(action_response_of(&frames), "accept");
+            } else {
+                judged = true;
+                assert_eq!(action_response_of(&frames), "refuse");
+            }
+            if forced && judged {
+                break;
+            }
+        }
+        assert!(
+            forced && judged,
+            "ignore_orientation: both outcomes within 64 turns"
+        );
+        // Her period started 28 days and an hour ago: the next one began an
+        // hour before the turn.
+        let day = 24 * 60;
+        let period = [ev("period", 28 * day + 60, -(25 * day + 60))];
+        let on_period = serde_json::json!({"gender": "female", "risky": "love"});
+        let (mut by_period, mut by_roll) = (false, false);
+        for _ in 0..64 {
+            let (frames, mock, umid) = run_together_turn_mock(
+                &pool,
+                unprotected(false),
+                Some("refuse"),
+                "reply_text",
+                true,
+                &period,
+                false,
+                Some(on_period.clone()),
+            )
+            .await;
+            let judge = judge_request(&mock.received_requests().await.unwrap());
+            if judge.contains("，这次你不会答应") {
+                by_period = true;
+                assert_eq!(action_response_of(&frames), "refuse");
+                let (context, _) = turn_affinity_row(&pool, umid).await;
+                assert!(
+                    context.get("tier_drop").is_none(),
+                    "her period's refusal is free: {context}"
+                );
+            } else if judge.contains("，这次你会答应") {
+                by_roll = true;
+                assert_eq!(action_response_of(&frames), "accept");
+            }
+            if by_period && by_roll {
+                break;
+            }
+        }
+        assert!(
+            by_period && by_roll,
+            "her period: both rolls within 64 turns"
+        );
     }
 
     /// No key, or the naked dance: the judge decides, the line has no ending.
