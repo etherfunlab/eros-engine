@@ -752,21 +752,25 @@ pub struct GroupSpoken {
     pub produced: Vec<ProducedMessage>,
 }
 
-/// A produced message as the reaction call reads it: its text, or the
-/// picture wording when it has none.
-fn spoken_line(m: &ProducedMessage) -> &str {
-    if m.full_text.trim().is_empty() {
-        super::group::PICTURE_ONLY
+/// A produced message as the reaction call reads it: its text; the picture
+/// wording when it is a picture with no text; `None` for any other message
+/// with no text (an empty completion's ghost row), which the call leaves out.
+fn spoken_line(m: &ProducedMessage) -> Option<&str> {
+    if !m.full_text.trim().is_empty() {
+        Some(&m.full_text)
+    } else if m.action == ActionType::ReplyImage {
+        Some(super::group::PICTURE_ONLY)
     } else {
-        &m.full_text
+        None
     }
 }
 
 /// The turn as one member's reaction call reads it (spec 2026-12-07-group-
 /// seven-members-and-group-chat-reaction-design.md §6): `(hers, others)`.
-/// `hers` is her messages joined by a newline, `（无）` when she did not
-/// speak; `others` is the other members' messages in the order spoken, one
-/// `{name}：{text}` line each, empty when nobody else spoke.
+/// `hers` is her messages joined by a newline, `（无）` when none is left
+/// (she did not speak, or all she produced was blank); `others` is the other
+/// members' messages in the order spoken, one `{name}：{text}` line each,
+/// empty when none is left.
 pub(crate) fn group_reply_lines(
     spoken: &[GroupSpoken],
     member_session_id: Uuid,
@@ -774,7 +778,7 @@ pub(crate) fn group_reply_lines(
     let hers: Vec<&str> = spoken
         .iter()
         .filter(|s| s.speaker_session_id == member_session_id)
-        .flat_map(|s| s.produced.iter().map(spoken_line))
+        .flat_map(|s| s.produced.iter().filter_map(spoken_line))
         .collect();
     let hers = if hers.is_empty() {
         super::reaction::NONE.to_string()
@@ -787,7 +791,8 @@ pub(crate) fn group_reply_lines(
         .flat_map(|s| {
             s.produced
                 .iter()
-                .map(move |m| format!("{}：{}", s.name, spoken_line(m)))
+                .filter_map(spoken_line)
+                .map(move |line| format!("{}：{line}", s.name))
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -7048,12 +7053,18 @@ mod tests {
     }
 
     async fn reactor_calls(mock: &wiremock::MockServer) -> usize {
+        reactor_bodies(mock).await.len()
+    }
+
+    /// The bodies of the requests sent to the model `reactor`.
+    async fn reactor_bodies(mock: &wiremock::MockServer) -> Vec<serde_json::Value> {
         mock.received_requests()
             .await
             .expect("recorded requests")
             .iter()
             .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"reactor\""))
-            .count()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect()
     }
 
     async fn her_reaction(pool: &sqlx::PgPool, s: &SecretaryScene) -> Option<String> {
@@ -7143,29 +7154,49 @@ mod tests {
     // ── chat_reaction in a group (spec 2026-12-07-group-seven-members-and-
     //    group-chat-reaction-design.md §5, §6) ─────────────────────────────
 
-    fn spoken_by(speaker_session_id: Uuid, name: &str, texts: &[&str]) -> GroupSpoken {
+    /// A member's turn made of `messages`: each a text, with the action it
+    /// was produced under.
+    fn spoken_as(
+        speaker_session_id: Uuid,
+        name: &str,
+        messages: &[(&str, ActionType)],
+    ) -> GroupSpoken {
         GroupSpoken {
             speaker_session_id,
             instance_id: Uuid::new_v4(),
             name: name.into(),
-            produced: texts
+            produced: messages
                 .iter()
-                .map(|t| ProducedMessage {
+                .map(|(text, action)| ProducedMessage {
                     message_id: Uuid::new_v4(),
-                    full_text: (*t).into(),
-                    action: ActionType::ReplyText,
+                    full_text: (*text).into(),
+                    action: *action,
                 })
                 .collect(),
         }
     }
 
+    fn spoken_by(speaker_session_id: Uuid, name: &str, texts: &[&str]) -> GroupSpoken {
+        let messages: Vec<_> = texts.iter().map(|t| (*t, ActionType::ReplyText)).collect();
+        spoken_as(speaker_session_id, name, &messages)
+    }
+
+    /// A member whose turn was one picture with no text.
+    fn pictured(speaker_session_id: Uuid, name: &str) -> GroupSpoken {
+        spoken_as(speaker_session_id, name, &[("", ActionType::ReplyImage)])
+    }
+
     #[test]
     fn group_reply_lines_reads_hers_and_the_others() {
         let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let spoken = vec![spoken_by(a, "A", &["早"]), spoken_by(b, "B", &[""])];
+        let spoken = vec![spoken_by(a, "A", &["早"]), pictured(b, "B")];
         assert_eq!(
             group_reply_lines(&spoken, a),
             ("早".to_string(), "B：（发了一张照片）".to_string())
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（发了一张照片）".to_string(), "A：早".to_string())
         );
         assert_eq!(
             group_reply_lines(&spoken, c),
@@ -7179,10 +7210,39 @@ mod tests {
     #[test]
     fn group_reply_lines_joins_her_messages_and_leaves_no_others_when_alone() {
         let a = Uuid::new_v4();
-        let spoken = vec![spoken_by(a, "A", &["早", "", "你好"])];
+        let spoken = vec![spoken_by(a, "A", &["早", "你好"])];
         assert_eq!(
             group_reply_lines(&spoken, a),
-            ("早\n（发了一张照片）\n你好".to_string(), String::new())
+            ("早\n你好".to_string(), String::new())
+        );
+    }
+
+    /// A blank message that is not a picture (an empty completion's ghost
+    /// row) is left out: of her lines, and of the others'.
+    #[test]
+    fn group_reply_lines_leave_out_a_blank_message_that_is_not_a_picture() {
+        let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let spoken = vec![
+            spoken_as(
+                a,
+                "A",
+                &[("早", ActionType::ReplyText), (" ", ActionType::ReplyText)],
+            ),
+            spoken_as(b, "B", &[("", ActionType::ReplyText)]),
+        ];
+        assert_eq!(
+            group_reply_lines(&spoken, a),
+            ("早".to_string(), String::new()),
+            "she has no line from B, whose only message was blank"
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, b),
+            ("（无）".to_string(), "A：早".to_string()),
+            "all she produced was blank: she reads as silent"
+        );
+        assert_eq!(
+            group_reply_lines(&spoken, c),
+            ("（无）".to_string(), "A：早".to_string())
         );
     }
 
@@ -7287,17 +7347,6 @@ mod tests {
             .await
             .unwrap()
         }
-    }
-
-    /// The bodies of the requests sent to the model `reactor`.
-    async fn reactor_bodies(mock: &wiremock::MockServer) -> Vec<serde_json::Value> {
-        mock.received_requests()
-            .await
-            .expect("recorded requests")
-            .iter()
-            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"reactor\""))
-            .map(|r| serde_json::from_slice(&r.body).unwrap())
-            .collect()
     }
 
     /// Every seated member rolls, the one who spoke and the ones who did not;
