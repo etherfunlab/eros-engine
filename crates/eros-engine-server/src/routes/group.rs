@@ -1114,6 +1114,98 @@ mod tests {
         assert_eq!(entry["speaker_session_id"], a.to_string());
     }
 
+    /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+    /// §8: a group user row lists its members' reactions, oldest first, the
+    /// reactor of a deleted session without `member_session_id`; no other row
+    /// carries the key and the 1:1 `reaction` key never appears on a group.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_members_reactions_on_a_group_user_row(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = member(&pool, user).await;
+        let b = member(&pool, user).await;
+        let repo = eros_engine_store::group::GroupRepo { pool: &pool };
+        let g = repo.create(user, None, &[a, b]).await.unwrap().unwrap();
+        let insert = |role: &'static str, content: &'static str, at: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                     VALUES ($1, $2, $3, $4::timestamptz) RETURNING id",
+                )
+                .bind(g.id)
+                .bind(role)
+                .bind(content)
+                .bind(at)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let reacted = insert("user", "我升职了", "2026-10-01T10:00:00Z").await;
+        let bare = insert("user", "晚安", "2026-10-01T10:00:02Z").await;
+        let line = insert("assistant", "恭喜", "2026-10-01T10:00:01Z").await;
+        assert!(repo
+            .add_reaction_if_live(g.id, reacted, b, "🎉")
+            .await
+            .unwrap());
+        assert!(repo
+            .add_reaction_if_live(g.id, reacted, a, "❤️")
+            .await
+            .unwrap());
+        sqlx::query("DELETE FROM engine.chat_sessions WHERE id = $1")
+            .bind(a)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        for uri in [
+            format!("/comp/chat/{}/history", g.id),
+            format!("/bff/v1/comp/chat/{}/history", g.id),
+        ] {
+            let (s, body) = send_request(&mut app, req("GET", &uri, user, None)).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+            let rows = body["messages"].as_array().unwrap();
+            let row = |id: Uuid| {
+                rows.iter()
+                    .find(|m| m["id"] == id.to_string())
+                    .unwrap_or_else(|| panic!("{uri}: row {id} missing: {body}"))
+            };
+
+            let reactions = row(reacted)["reactions"].as_array().unwrap_or_else(|| {
+                panic!("{uri}: no reactions array: {}", row(reacted));
+            });
+            assert_eq!(reactions.len(), 2, "{uri}: {reactions:?}");
+            assert_eq!(reactions[0]["member_session_id"], b.to_string(), "{uri}");
+            assert_eq!(reactions[0]["emoji"], "🎉", "{uri}");
+            assert_eq!(reactions[1]["emoji"], "❤️", "{uri}");
+            assert!(
+                reactions[1].get("member_session_id").is_none(),
+                "{uri}: a deleted reactor has no member_session_id: {}",
+                reactions[1]
+            );
+            assert!(reactions.iter().all(|r| r["reacted_at"].is_string()));
+            assert!(
+                reactions[0]["reacted_at"].as_str() <= reactions[1]["reacted_at"].as_str(),
+                "{uri}: oldest first"
+            );
+
+            for id in [bare, line] {
+                assert!(
+                    row(id).get("reactions").is_none(),
+                    "{uri}: a row without reactions omits the key: {}",
+                    row(id)
+                );
+            }
+            for m in rows {
+                assert!(
+                    m.get("reaction").is_none(),
+                    "{uri}: 1:1 key on a group: {m}"
+                );
+            }
+        }
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_stranger_gets_404_and_changes_nothing(pool: PgPool) {
         let owner = Uuid::new_v4();

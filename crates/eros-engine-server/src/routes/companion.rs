@@ -165,6 +165,14 @@ pub struct ChatHistoryEntry {
     /// was set. Omitted on rows without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<crate::routes::reaction::ReactionView>,
+    /// The group members' reactions to the user's message — set on a `user`
+    /// row of a group session that has any, oldest first; each names the
+    /// member's session (omitted once that session is gone), the emoji and
+    /// when it was set. Omitted on every other row and on every 1:1 session,
+    /// where `reaction` is the field; a group row never carries `reaction`.
+    /// The BFF history entry carries the same field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<Vec<crate::routes::reaction::GroupReactionView>>,
     /// Why the persona spoke on her own — set on the assistant rows she wrote
     /// unprompted (the row's `metadata.proactive`): a greeting, a life event,
     /// `life_choice` for her ask of a life choice (any kind) and what she
@@ -790,7 +798,7 @@ async fn get_history(
     Extension(AuthUser(user_id)): Extension<AuthUser>,
     Query(query): Query<HistoryQuery>,
 ) -> Result<Json<HistoryResponse>, AppError> {
-    require_session_for_user(&state, session_id, user_id).await?;
+    let session = require_session_for_user(&state, session_id, user_id).await?;
 
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
     let offset = query.offset.unwrap_or(0).max(0);
@@ -801,6 +809,11 @@ async fn get_history(
     let now = chrono::Utc::now();
     let mut receipts = crate::routes::life_choices::receipts_for(&state.pool, &ids, now).await?;
     let mut dates = crate::pipeline::activity::receipts_for(&state.pool, &ids, now).await?;
+    let mut reactions = if session.channel == "group" {
+        crate::routes::reaction::group_reactions_for(&state.pool, &ids).await?
+    } else {
+        Default::default()
+    };
 
     let entries: Vec<ChatHistoryEntry> = rows
         .into_iter()
@@ -808,6 +821,7 @@ async fn get_history(
             id: m.id,
             life_choice: receipts.remove(&m.id),
             activity: dates.remove(&m.id),
+            reactions: reactions.remove(&m.id),
             user_message_id: m.user_message_id,
             image: m.metadata.as_ref().and_then(|md| md.get("image")).is_some(),
             reply_to_message_id: m
@@ -2912,6 +2926,61 @@ mod tests {
             "her own row omits the key: {}",
             messages[1]
         );
+    }
+
+    /// A 1:1 history carries `reaction` and never `reactions`, on either
+    /// history route (spec 2026-12-07-group-seven-members-and-group-chat-
+    /// reaction-design.md §8).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn one_to_one_history_has_no_reactions_key(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Nova").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        let user_row: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', 'I got the job', now() - interval '2 seconds') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'assistant', 'no way', now() - interval '1 second')",
+        )
+        .bind(session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(eros_engine_store::chat::ChatRepo { pool: &pool }
+            .set_character_reaction_if_live(session_id, user_row, "🎉")
+            .await
+            .unwrap());
+        let jwt = mint_test_jwt(user_id);
+        let mut router = build_router(test_state(pool.clone()));
+
+        for uri in [
+            format!("/comp/chat/{session_id}/history"),
+            format!("/bff/v1/comp/chat/{session_id}/history"),
+        ] {
+            let (status, body) = send_request(
+                &mut router,
+                Request::builder()
+                    .uri(&uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert_eq!(body["messages"].as_array().unwrap().len(), 2, "{uri}");
+            assert_eq!(body["messages"][0]["reaction"]["emoji"], "🎉", "{uri}");
+            assert!(
+                !body.to_string().contains("\"reactions\""),
+                "{uri}: a 1:1 history has no `reactions` key: {body}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
