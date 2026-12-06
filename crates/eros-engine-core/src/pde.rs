@@ -70,11 +70,27 @@ pub fn refuses_give(event: &Event, habits: Habits, roll: f64) -> bool {
 /// judge is asked (spec 2026-11-28-dance-styles-design.md §7).
 pub const LOVER_ACCEPT: f64 = 2.0 / 3.0;
 
+/// How she takes sex without protection (spec 2026-12-07-sex-together-
+/// protection-design.md §6): the card's `risky` and `is_virgin` folded into
+/// one taste. Loving risk raises it and being a virgin lowers it, so a
+/// persona who is both reads as neutral; disliking risk lowers it as being a
+/// virgin does, and the two do not add up.
+fn unprotected_taste(persona: &crate::events::PersonaTraits) -> crate::events::Taste {
+    use crate::events::Taste;
+    match (persona.risky, persona.is_virgin) {
+        (Taste::Love, false) => Taste::Love,
+        (Taste::Love, true) | (Taste::Neutral, false) => Taste::Neutral,
+        (Taste::Neutral, true) | (Taste::Dislike, _) => Taste::Dislike,
+    }
+}
+
 /// The card key an action reads in the taste roll: `dance` for an
 /// `ask_dancing` or a `dance_together`, `naturism` for a naturism-group
 /// together action (the naked dance included) or an `ask_wear` of the group,
 /// `risky` for a thrill-group together action, an `ask_wear` of the group and
-/// a `bet`. `None` for every other action.
+/// a `bet`. A `sex_together` without protection reads `risky` and `is_virgin`
+/// together ([`unprotected_taste`]); with protection it reads none. `None`
+/// for every other action.
 fn taste_of(
     action: &UserAction,
     persona: &crate::events::PersonaTraits,
@@ -83,6 +99,9 @@ fn taste_of(
     match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
         UserAction::Bet => Some(persona.risky),
+        UserAction::SexTogether {
+            protection: false, ..
+        } => Some(unprotected_taste(persona)),
         a => match a.group()? {
             ActionGroup::Nude => Some(persona.naturism),
             ActionGroup::Thrill => Some(persona.risky),
@@ -97,6 +116,9 @@ fn taste_of(
 /// `LOVER_ACCEPT`; one who dislikes it refuses as the habit roll does, when
 /// `roll` is at or above `UNUSED_SUBSTANCE_ACCEPT`. `None` leaves the turn to
 /// the judge: the rest of each roll, a neutral key, and every other action.
+/// A `sex_together` without protection is rolled on `risky` and `is_virgin`
+/// folded into one taste (spec 2026-12-07-sex-together-protection-design.md
+/// §6).
 pub fn taste_roll(
     event: &Event,
     persona: &crate::events::PersonaTraits,
@@ -1556,6 +1578,7 @@ mod tests {
             active: None,
             remain_clothing: Default::default(),
             ignore_orientation: true,
+            protection: true,
         };
         assert!(together_ruled_out(
             &scoped(UserAction::sex_together(), false),
@@ -1939,6 +1962,86 @@ mod tests {
                     assert_eq!(taste_roll(&e, p, roll), None, "{a:?}");
                 }
             }
+        }
+    }
+
+    /// Spec 2026-12-07-sex-together-protection-design.md §6: `risky` and
+    /// `is_virgin` fold into one taste, read only without protection.
+    #[test]
+    fn the_taste_roll_on_sex_without_protection() {
+        use crate::events::{PersonaTraits, Taste, Taste::*};
+        use crate::types::ActionResponse::*;
+        let unprotected = |ignore_orientation: bool| UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: Default::default(),
+            ignore_orientation,
+            protection: false,
+        };
+        let persona = |risky: Taste, is_virgin: bool| PersonaTraits {
+            risky,
+            is_virgin,
+            ..PersonaTraits::default()
+        };
+        // (risky, is_virgin, read as)
+        let rows = [
+            (Love, false, Love),
+            (Love, true, Neutral),
+            (Neutral, false, Neutral),
+            (Neutral, true, Dislike),
+            (Dislike, false, Dislike),
+            (Dislike, true, Dislike),
+        ];
+        for (risky, is_virgin, read) in rows {
+            let p = persona(risky, is_virgin);
+            for ignore in [false, true] {
+                let e = action_msg(unprotected(ignore));
+                let at = |roll: f64| taste_roll(&e, &p, roll);
+                let why = format!("{risky:?} virgin={is_virgin} ignore={ignore}");
+                match read {
+                    Love => {
+                        assert_eq!(at(0.0), Some(Accept), "{why}");
+                        assert_eq!(at(LOVER_ACCEPT - 1e-9), Some(Accept), "{why}");
+                        assert_eq!(at(LOVER_ACCEPT), None, "{why}");
+                        assert_eq!(at(0.99), None, "{why}");
+                    }
+                    Neutral => {
+                        for roll in [0.0, 0.5, 0.99] {
+                            assert_eq!(at(roll), None, "{why}");
+                        }
+                    }
+                    Dislike => {
+                        assert_eq!(at(0.0), None, "{why}");
+                        assert_eq!(at(UNUSED_SUBSTANCE_ACCEPT - 1e-9), None, "{why}");
+                        assert_eq!(at(UNUSED_SUBSTANCE_ACCEPT), Some(Refuse), "{why}");
+                        assert_eq!(at(0.99), Some(Refuse), "{why}");
+                    }
+                }
+            }
+            // With protection no key is read.
+            let named = UserAction::SexTogether {
+                name: Some("姿势甲".into()),
+                active: None,
+                remain_clothing: Default::default(),
+                ignore_orientation: false,
+                protection: true,
+            };
+            for a in [UserAction::sex_together(), named] {
+                let e = action_msg(a);
+                for roll in [0.0, 0.99] {
+                    assert_eq!(taste_roll(&e, &p, roll), None, "protected, {risky:?}");
+                }
+            }
+        }
+        // The other two taste keys do not bear on it.
+        let others = PersonaTraits {
+            dance: Dislike,
+            naturism: Dislike,
+            ..PersonaTraits::default()
+        };
+        let e = action_msg(unprotected(false));
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&e, &others, roll), None);
         }
     }
 

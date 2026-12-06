@@ -501,7 +501,9 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// for the pair's scopes. A `sex_together` may name the
 /// act (`name` or `name_base64`), say who leads (`active`) and what each side
 /// wears (`remain_clothing`); these shape her picture, and a read returns the
-/// act and custom clothing as base64. During her period a
+/// act and custom clothing as base64. A `sex_together` may also say it is
+/// without protection (`protection: false`); her `risky` and `is_virgin` keys
+/// are then rolled before the judge. During her period a
 /// `sex_together`, or a together action that happens in water
 /// (`swim_together`, `hot_spring_together`, `sauna_together`,
 /// `shower_together`, `bath_together`, `skinny_dip_together`,
@@ -583,6 +585,15 @@ pub struct UserActionDto {
     /// judge still decides. For debugging.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_orientation: Option<bool>,
+    /// `sex_together` only: `false` asks for it without protection; absent or
+    /// `true`, with. Without, and when no earlier rule has refused the ask
+    /// (the romance gate, her period), her `risky` and `is_virgin` keys are
+    /// rolled before the judge: `risky: "love"` accepts two times in three,
+    /// `is_virgin: true` or `risky: "dislike"` refuses two times in three,
+    /// `love` with `is_virgin: true` rolls nothing. The judge and her reply
+    /// read that the ask is without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<bool>,
     /// `give` only: 1–99, default 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(minimum = 1, maximum = 99)]
@@ -806,6 +817,7 @@ impl UserActionDto {
                     active: self.active.map(Into::into),
                     remain_clothing,
                     ignore_orientation: self.ignore_orientation.unwrap_or(false),
+                    protection: self.protection.unwrap_or(true),
                 }
             }
             UserActionKind::WalkTogether => UserAction::WalkTogether,
@@ -4684,6 +4696,52 @@ data: [DONE]\n\n";
         ));
     }
 
+    /// Spec 2026-12-07-sex-together-protection-design.md §5.
+    #[test]
+    fn sex_together_reads_protection() {
+        use eros_engine_core::types::UserAction;
+        let off = sex_dto(json!({"type": "sex_together", "protection": false})).unwrap();
+        assert!(matches!(
+            off,
+            UserAction::SexTogether {
+                protection: false,
+                ..
+            }
+        ));
+        for with in [
+            json!({"type": "sex_together"}),
+            json!({"type": "sex_together", "protection": true}),
+            json!({"type": "sex_together", "protection": null}),
+        ] {
+            assert_eq!(
+                sex_dto(with.clone()).unwrap(),
+                UserAction::sex_together(),
+                "{with}"
+            );
+        }
+        // On another action the field is ignored, as `ignore_orientation` is.
+        assert_eq!(
+            sex_dto(json!({"type": "kiss", "protection": false})).unwrap(),
+            UserAction::Kiss
+        );
+        assert!(sex_dto(json!({"type": "sex_together", "protection": "no"})).is_err());
+        // The history view returns it as sent, and nothing for a plain row.
+        let stored = json!({
+            "type": "sex_together", "protection": false, "fkk": true, "response": "refuse"
+        });
+        let v =
+            serde_json::to_value(UserActionView::from_metadata_action(&stored).expect("parses"))
+                .unwrap();
+        assert_eq!(v["protection"], json!(false), "{v}");
+        assert_eq!(v["fkk"], json!(true), "{v}");
+        assert_eq!(v["response"], json!("refuse"), "{v}");
+        let plain = serde_json::to_value(
+            UserActionView::from_metadata_action(&json!({"type": "sex_together"})).expect("parses"),
+        )
+        .unwrap();
+        assert!(plain.get("protection").is_none(), "{plain}");
+    }
+
     /// §5.1: each malformed name is refused.
     #[test]
     fn sex_together_rejects_bad_names() {
@@ -5502,6 +5560,7 @@ mod validate_payload_tests {
             active: None,
             remain_clothing: None,
             ignore_orientation: None,
+            protection: None,
             quantity,
             text: None,
             amount_usd: None,
@@ -5523,6 +5582,7 @@ mod validate_payload_tests {
             active: None,
             remain_clothing: None,
             ignore_orientation: None,
+            protection: None,
             quantity: None,
             text: None,
             amount_usd: None,
@@ -6070,6 +6130,7 @@ mod validate_payload_tests {
             active: None,
             remain_clothing: None,
             ignore_orientation: None,
+            protection: None,
             quantity: None,
             text: None,
             amount_usd: amount,
@@ -6108,6 +6169,7 @@ mod validate_payload_tests {
             active: None,
             remain_clothing: None,
             ignore_orientation: None,
+            protection: None,
             quantity: None,
             text: None,
             amount_usd: None,

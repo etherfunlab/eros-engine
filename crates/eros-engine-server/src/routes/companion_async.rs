@@ -730,6 +730,7 @@ mod tests {
                 active: None,
                 remain_clothing: None,
                 ignore_orientation: None,
+                protection: None,
                 quantity: None,
                 text: Some("捏了捏你的脸".into()),
                 amount_usd: None,

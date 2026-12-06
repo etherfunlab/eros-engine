@@ -901,6 +901,16 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::ToiletTogether => "想和你一起去上厕所".into(),
         UserAction::SmokeTogether => "想和你一起去抽根烟".into(),
         UserAction::FallAsleepTogether => "想和你一起睡觉".into(),
+        // Asked without protection, the phrase says so (spec 2026-12-07-sex-
+        // together-protection-design.md §7).
+        UserAction::SexTogether {
+            name: Some(n),
+            protection: false,
+            ..
+        } => format!("想和你上床，不戴套：「{n}」"),
+        UserAction::SexTogether {
+            protection: false, ..
+        } => "想和你上床，不戴套".into(),
         UserAction::SexTogether { name: Some(n), .. } => format!("想和你上床：「{n}」"),
         UserAction::SexTogether { .. } => "想和你上床".into(),
         UserAction::WalkTogether => "想和你一起散步".into(),
@@ -7159,6 +7169,7 @@ mod tests {
             active,
             remain_clothing: rc,
             ignore_orientation: false,
+            protection: true,
         };
         // Defaults: male user, female persona → the user leads, both naked.
         let i = intimacy(
@@ -7237,6 +7248,7 @@ mod tests {
             active: None,
             remain_clothing: rc,
             ignore_orientation: false,
+            protection: true,
         };
         let i = intimacy(
             Some(&act(RemainClothing::Flag(true))),
@@ -7279,6 +7291,7 @@ mod tests {
                 passive: Some(SideClothing::Custom("只穿袜子".into())),
             },
             ignore_orientation: false,
+            protection: true,
         };
         assert_eq!(
             intimacy(Some(&sided), true, None, Wearer::Female),
@@ -7291,6 +7304,7 @@ mod tests {
             active: None,
             remain_clothing: RemainClothing::Flag(true),
             ignore_orientation: true,
+            protection: true,
         };
         assert_eq!(
             intimacy(Some(&ignoring), true, None, Wearer::Female).her_clothing,
@@ -7308,6 +7322,7 @@ mod tests {
             active: None,
             remain_clothing: Default::default(),
             ignore_orientation: false,
+            protection: true,
         };
         assert_eq!(action_phrase(&UserAction::sex_together()), "想和你上床");
         assert_eq!(action_phrase(&named), "想和你上床：「姿势甲」");
@@ -7316,6 +7331,31 @@ mod tests {
             doing_label(HavingSexTogether, Some("姿势甲"), None),
             "和对方上床：「姿势甲」"
         );
+    }
+
+    /// Spec 2026-12-07-sex-together-protection-design.md §7.
+    #[test]
+    fn an_unprotected_ask_says_so_wherever_the_phrase_is_read() {
+        use eros_engine_core::events::EventKind::HavingSexTogether;
+        use eros_engine_core::types::UserAction;
+        let ask = |name: Option<&str>| UserAction::SexTogether {
+            name: name.map(String::from),
+            active: None,
+            remain_clothing: Default::default(),
+            ignore_orientation: false,
+            protection: false,
+        };
+        assert_eq!(action_phrase(&ask(None)), "想和你上床，不戴套");
+        assert_eq!(
+            action_phrase(&ask(Some("姿势甲"))),
+            "想和你上床，不戴套：「姿势甲」"
+        );
+        assert_eq!(action_marker(&ask(None), None), "（想和你上床，不戴套）");
+        assert_eq!(action_subject(&ask(None), None), "对方想和你上床，不戴套");
+        assert_eq!(asked_action(&ask(None), None), "对方想和你上床，不戴套");
+        // With protection, and on the event's label, nothing is added.
+        assert_eq!(action_phrase(&UserAction::sex_together()), "想和你上床");
+        assert_eq!(doing_label(HavingSexTogether, None, None), "和对方上床");
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4.

@@ -113,6 +113,16 @@ pub struct QuotedMessage {
     pub trigger: Option<String>,
 }
 
+/// The serde default of a flag that is on unless it says otherwise.
+fn default_true() -> bool {
+    true
+}
+
+/// Whether such a flag is on, so that it is not serialised.
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
 /// What a user's turn does to the persona besides talking (spec
 /// 2026-10-05-chat-user-actions-design.md). Stored verbatim as the user row's
 /// `metadata.action`, so the serde shape is a persisted contract.
@@ -200,7 +210,11 @@ pub enum UserAction {
     /// each side wears. All default, it is the plain `sex_together` of
     /// before and serialises as `{"type":"sex_together"}`. Gated for an
     /// incompatible pair unless `ignore_orientation`; a named act's refusal
-    /// drops bond and chemistry.
+    /// drops bond and chemistry. `protection` says whether it is with
+    /// protection: `true` by default, and then not serialised. Asked without
+    /// protection (`false`), the taste roll reads the card's `risky` and
+    /// `is_virgin` (spec 2026-12-07-sex-together-protection-design.md §5,
+    /// §6).
     SexTogether {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -210,6 +224,8 @@ pub enum UserAction {
         remain_clothing: RemainClothing,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ignore_orientation: bool,
+        #[serde(default = "default_true", skip_serializing_if = "is_true")]
+        protection: bool,
     },
     WalkTogether,
     SmokeWeedTogether,
@@ -467,6 +483,7 @@ impl UserAction {
             active: None,
             remain_clothing: RemainClothing::Flag(false),
             ignore_orientation: false,
+            protection: true,
         }
     }
 
@@ -1976,6 +1993,7 @@ mod tests {
                 active: None,
                 remain_clothing: RemainClothing::Flag(false),
                 ignore_orientation: false,
+                protection: true,
             }
         );
         let full = UserAction::SexTogether {
@@ -1986,6 +2004,7 @@ mod tests {
                 passive: Some(SideClothing::Custom("只穿袜子".into())),
             },
             ignore_orientation: true,
+            protection: true,
         };
         let v = serde_json::json!({
             "type": "sex_together",
@@ -2008,6 +2027,59 @@ mod tests {
         assert_eq!(serde_json::to_value(&a).unwrap(), dressed);
     }
 
+    /// Spec 2026-12-07-sex-together-protection-design.md §5.
+    #[test]
+    fn sex_together_protection_is_written_only_when_off() {
+        let plain = UserAction::sex_together();
+        assert!(matches!(
+            plain,
+            UserAction::SexTogether {
+                protection: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            serde_json::json!({ "type": "sex_together" })
+        );
+        let off = serde_json::json!({ "type": "sex_together", "protection": false });
+        let a = serde_json::from_value::<UserAction>(off.clone()).unwrap();
+        assert!(matches!(
+            a,
+            UserAction::SexTogether {
+                protection: false,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(&a).unwrap(), off);
+        // An explicit `true` is the plain action and is not written back.
+        let on = serde_json::json!({ "type": "sex_together", "protection": true });
+        assert_eq!(serde_json::from_value::<UserAction>(on).unwrap(), plain);
+        // Stored with `fkk` beside it, and read back as the action.
+        let stored = stored_action(&a, true);
+        assert_eq!(
+            stored,
+            serde_json::json!({ "type": "sex_together", "protection": false, "fkk": true })
+        );
+        assert_eq!(serde_json::from_value::<UserAction>(stored).unwrap(), a);
+        // What the action is does not move.
+        assert_eq!(a.together_kind(), Some(EventKind::HavingSexTogether));
+        assert_eq!(a.together_group(), Some(ActionGroup::Sex));
+        assert_eq!(a.refusal_lines(), [AffinityLine::Chemistry]);
+        assert_eq!(a.together_text(), None);
+        let named = UserAction::SexTogether {
+            name: Some("姿势甲".into()),
+            active: None,
+            remain_clothing: RemainClothing::default(),
+            ignore_orientation: false,
+            protection: false,
+        };
+        assert_eq!(
+            named.refusal_lines(),
+            [AffinityLine::Bond, AffinityLine::Chemistry]
+        );
+    }
+
     /// Spec 2026-11-27-passion-group-design.md §4, §6.
     #[test]
     fn sex_together_is_the_passion_group() {
@@ -2022,6 +2094,7 @@ mod tests {
             active: None,
             remain_clothing: RemainClothing::default(),
             ignore_orientation: false,
+            protection: true,
         };
         assert_eq!(
             named.refusal_lines(),
