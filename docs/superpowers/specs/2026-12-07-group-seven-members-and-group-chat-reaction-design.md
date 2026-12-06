@@ -116,7 +116,7 @@ The example prompt gains two lines, after the line that names the sections:
 
 ```
 群聊里还会有 [群友的回复]:别的角色这一轮说的话。
-[她的回复] 是(无),说明她这一轮没开口,表情就是她唯一的反应。
+[她的回复] 是（无）,说明她这一轮没开口,表情就是她唯一的反应。
 ```
 
 ## 7. Storage

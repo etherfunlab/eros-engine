@@ -7436,8 +7436,7 @@ mod tests {
         assert!(g.reactors(&pool).await.is_empty());
     }
 
-    /// A caller with no reaction turn (a test's, a future entrance's) never
-    /// reacts, whatever the dice.
+    /// A caller with no reaction turn never reacts, whatever the dice.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_group_without_a_reaction_turn_never_reacts(pool: sqlx::PgPool) {
         let g = reaction_group(&pool, &["Alice", "Bob", "Cara"]).await;

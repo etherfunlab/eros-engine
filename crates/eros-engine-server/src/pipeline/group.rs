@@ -999,7 +999,8 @@ pub(crate) fn run_group_turn(
             turn.content.clone(),
         );
         // Every seat rolls for a reaction on the user's message; the call
-        // reads the eight newest rows before it, as the director does.
+        // reads the eight newest rows before it, worded as the director's
+        // transcript is.
         let reaction = GroupReactionTurn {
             user_message_id: turn.user_message_id,
             transcript: transcript_text(
