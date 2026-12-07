@@ -41,7 +41,8 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Cuisine
         | GivenItem::Dessert
         | GivenItem::Soup
-        | GivenItem::IceTreat => Some(Shape::Front),
+        | GivenItem::IceTreat
+        | GivenItem::MilkTea => Some(Shape::Front),
         GivenItem::Alcohol => Some(Shape::Back),
         GivenItem::Medicine | GivenItem::Coffee | GivenItem::Herb => Some(Shape::Middle),
         GivenItem::Watch
@@ -67,6 +68,13 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Handbag
         | GivenItem::Book => None,
     }
+}
+
+/// Whether `item` is a valuable: no curve, so it never lingers. What a
+/// `loves_money` persona takes readily beside a `tip` (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2.3).
+pub fn is_valuable(item: GivenItem) -> bool {
+    shape(item).is_none()
 }
 
 /// Where a step sits on its row (§4.2).
@@ -388,6 +396,45 @@ mod tests {
             for q in (0..=7u8).chain([99]) {
                 assert_eq!(curve(item, q), curve(like, q), "{item:?} ×{q}");
             }
+        }
+    }
+
+    /// Milk tea lingers as a soft drink does, on its curve (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §3).
+    #[test]
+    fn milk_tea_lingers_as_a_soft_drink() {
+        for q in (0..=7u8).chain([99]) {
+            assert_eq!(
+                curve(GivenItem::MilkTea, q),
+                curve(GivenItem::SoftDrink, q),
+                "×{q}"
+            );
+        }
+        for q in 1..=3u8 {
+            assert!(!curve(GivenItem::MilkTea, q).is_empty(), "×{q}");
+        }
+    }
+
+    /// A valuable is an item with no curve; a consumable is not (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2.3).
+    #[test]
+    fn a_valuable_is_an_item_with_no_curve() {
+        assert!(is_valuable(GivenItem::Car));
+        assert!(is_valuable(GivenItem::Book));
+        assert!(!is_valuable(GivenItem::MilkTea));
+        assert!(!is_valuable(GivenItem::Coffee));
+        for item in VALUABLES {
+            assert!(is_valuable(item), "{item:?}");
+        }
+        for item in [
+            GivenItem::Cigarette,
+            GivenItem::Alcohol,
+            GivenItem::Food,
+            GivenItem::IceTreat,
+            GivenItem::Soup,
+        ] {
+            assert!(!is_valuable(item), "{item:?}");
         }
     }
 

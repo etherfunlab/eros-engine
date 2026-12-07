@@ -1153,6 +1153,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Dessert => ("份", "甜点"),
         GivenItem::Soup => ("碗", "汤"),
         GivenItem::IceTreat => ("份", "冰品"),
+        GivenItem::MilkTea => ("杯", "奶茶"),
         GivenItem::Watch => ("块", "手表"),
         GivenItem::Gem => ("颗", "宝石"),
         GivenItem::Gold => ("块", "黄金"),
@@ -1199,6 +1200,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
     const DESSERT: [&str; 4] = ["嘴里还留着甜", "吃得挺开心", "甜得正满足", "甜得发腻"];
     const SOUP: [&str; 4] = ["胃里还暖着", "喝得挺舒服", "浑身暖和", "喝得肚子发胀"];
     const ICE_TREAT: [&str; 4] = ["嘴里还凉丝丝的", "吃得挺凉快", "凉得正舒服", "冰得头疼"];
+    const MILK_TEA: [&str; 4] = ["嘴里还留着奶香", "喝得挺满足", "甜得正舒服", "喝得发腻"];
     let words = match item {
         GivenItem::Cigarette => &CIGARETTE,
         GivenItem::Alcohol => &ALCOHOL,
@@ -1212,6 +1214,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         GivenItem::Dessert => &DESSERT,
         GivenItem::Soup => &SOUP,
         GivenItem::IceTreat => &ICE_TREAT,
+        GivenItem::MilkTea => &MILK_TEA,
         // A valuable has an empty curve, so no effect ever names one.
         GivenItem::Watch
         | GivenItem::Gem
@@ -1294,6 +1297,7 @@ pub(crate) fn needs_line(
         (habits.spicy, "很想吃点辣的"),
         (habits.hotpot, "很想吃顿火锅"),
         (habits.ice, "很想吃点冰的"),
+        (habits.milk_tea, "很想喝杯奶茶"),
     ]
     .into_iter()
     .filter_map(|(set, words)| (set == Some(true)).then_some(words))
@@ -2389,7 +2393,9 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 
 /// The persona's event settings (spec 2026-10-15-life-events-v2-design.md
 /// §4), read leniently: a value of the wrong shape reads as absent, and
-/// `prefer_events` keeps only known `mid` kinds.
+/// `prefer_events` keeps only known `mid` kinds. The v1.5 booleans are `true`
+/// only for a JSON `true`, the v1.5 tastes read as `Taste::parse` does (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2454,6 +2460,16 @@ pub(crate) fn persona_traits(
         risky: meta_str(persona, "risky")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
+        reading: meta_str(persona, "reading")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        bet: meta_str(persona, "bet")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        loves_money: art.get("loves_money").and_then(|v| v.as_bool()) == Some(true),
+        fear_cold: art.get("fear_cold").and_then(|v| v.as_bool()) == Some(true),
+        fear_heat: art.get("fear_heat").and_then(|v| v.as_bool()) == Some(true),
+        narcissistic: art.get("narcissistic").and_then(|v| v.as_bool()) == Some(true),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2464,8 +2480,9 @@ pub(crate) fn persona_traits(
 /// (spec 2026-10-28-outing-indulgence-needs-and-habits-design.md §3,
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
 /// design.md §5; 2026-12-06-together-actions-dances-items-habits-and-lucky-
-/// color-design.md §5): `art_metadata.smoking`, `alcoholic`, `drug`,
-/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `diet`;
+/// color-design.md §5; 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
+/// coat-design.md §3): `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`,
+/// `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `diet`;
 /// a key that is not a boolean reads as unset.
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
     let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
@@ -2480,6 +2497,7 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
         spicy: key("spicy"),
         hotpot: key("hotpot"),
         ice: key("ice"),
+        milk_tea: key("milk_tea"),
         diet: key("diet"),
     }
 }
@@ -6136,6 +6154,44 @@ mod tests {
         assert_eq!(needs_line(&n, both, 0.99).as_deref(), Some("很想吃点冰的"));
     }
 
+    /// `milk_tea` names its own craving, after `ice` (spec 2026-12-08-card-
+    /// v1-5-persona-keys-weather-rides-and-coat-design.md §3).
+    #[test]
+    fn milk_tea_names_its_craving() {
+        use eros_engine_core::needs::{Habits, NeedLevel::*, Needs};
+        let n = Needs {
+            social: Mid,
+            emotional: Mid,
+            outing: Mid,
+            indulgence: High,
+        };
+        let milk_tea = Habits {
+            milk_tea: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(
+            needs_line(&n, milk_tea, 0.5).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let with_ice = Habits {
+            ice: Some(true),
+            ..milk_tea
+        };
+        assert_eq!(
+            needs_line(&n, with_ice, 0.0).as_deref(),
+            Some("很想吃点冰的")
+        );
+        assert_eq!(
+            needs_line(&n, with_ice, 0.99).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let off = Habits {
+            milk_tea: Some(false),
+            ..Habits::default()
+        };
+        assert_eq!(needs_line(&n, off, 0.5).as_deref(), Some("很想放纵一下"));
+    }
+
     /// A high `indulgence` names one habit that is `true`, `pick` choosing
     /// in the order smoking, alcoholic, drug, coffee.
     #[test]
@@ -7661,6 +7717,12 @@ mod tests {
                 dance: Default::default(),
                 naturism: Default::default(),
                 risky: Default::default(),
+                reading: Default::default(),
+                bet: Default::default(),
+                loves_money: false,
+                fear_cold: false,
+                fear_heat: false,
+                narcissistic: false,
                 machine: false,
                 period: true,
             }
@@ -7749,6 +7811,16 @@ mod tests {
         assert_eq!((h.hotpot, h.ice), (Some(true), Some(false)));
         let h = with(serde_json::json!({"hotpot": "true", "ice": 0}));
         assert_eq!((h.hotpot, h.ice), (None, None));
+        assert_eq!(
+            with(serde_json::json!({"milk_tea": true})).milk_tea,
+            Some(true)
+        );
+        assert_eq!(
+            with(serde_json::json!({"milk_tea": false})).milk_tea,
+            Some(false)
+        );
+        assert_eq!(with(serde_json::json!({})).milk_tea, None);
+        assert_eq!(with(serde_json::json!({"milk_tea": "yes"})).milk_tea, None);
         assert_eq!(
             with(serde_json::json!({"gluttony": false})).gluttony,
             Some(false)
@@ -10544,6 +10616,11 @@ mod tests {
             given_phrase(GivenItem::IceTreat, Some("哈根达斯"), 1),
             "1 份「哈根达斯」"
         );
+        assert_eq!(
+            words(GivenItem::MilkTea),
+            ["嘴里还留着奶香", "喝得挺满足", "甜得正舒服", "喝得发腻"]
+        );
+        assert_eq!(given_phrase(GivenItem::MilkTea, None, 2), "2 杯奶茶");
     }
 
     #[test]
@@ -10601,6 +10678,7 @@ mod tests {
             (GivenItem::Boat, "艘", "船"),
             (GivenItem::Horse, "匹", "马"),
             (GivenItem::IceTreat, "份", "冰品"),
+            (GivenItem::MilkTea, "杯", "奶茶"),
             (GivenItem::Bicycle, "辆", "单车"),
             (GivenItem::SportsCar, "辆", "跑车"),
             (GivenItem::OffRoadVehicle, "辆", "越野车"),
@@ -11544,6 +11622,39 @@ mod tests {
         p.genome.art_metadata = serde_json::json!({"naturism": false, "risky": "yes"});
         let t = persona_traits(&p);
         assert_eq!((t.naturism, t.risky), (Taste::Neutral, Taste::Neutral));
+    }
+
+    /// The v1.5 keys (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+    /// and-coat-design.md §2): a value of the wrong JSON shape reads as absent.
+    #[test]
+    fn persona_traits_reads_the_v1_5_keys() {
+        use eros_engine_core::events::Taste;
+        let mut p = fixture_persona();
+        p.genome.art_metadata = serde_json::json!({
+            "reading": "love",
+            "bet": "dislike",
+            "loves_money": true,
+            "fear_cold": true,
+            "fear_heat": true,
+            "narcissistic": true,
+        });
+        let t = persona_traits(&p);
+        assert_eq!((t.reading, t.bet), (Taste::Love, Taste::Dislike));
+        assert!(t.loves_money && t.fear_cold && t.fear_heat && t.narcissistic);
+        p.genome.art_metadata =
+            serde_json::json!({"reading": true, "fear_cold": "yes", "loves_money": 1});
+        let t = persona_traits(&p);
+        assert_eq!(t.reading, Taste::Neutral);
+        assert!(!t.fear_cold);
+        assert!(!t.loves_money);
+        p.genome.art_metadata = serde_json::json!({"bet": "LOVE", "fear_heat": false});
+        let t = persona_traits(&p);
+        assert_eq!(t.bet, Taste::Neutral);
+        assert!(!t.fear_heat && !t.narcissistic);
+        p.genome.art_metadata = serde_json::json!({});
+        let t = persona_traits(&p);
+        assert_eq!((t.reading, t.bet), (Taste::Neutral, Taste::Neutral));
+        assert!(!t.loves_money && !t.fear_cold && !t.fear_heat && !t.narcissistic);
     }
 
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md.

@@ -6584,7 +6584,7 @@
       },
       "GivenItemDto": {
         "type": "string",
-        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`ice_treat`) linger on the persona; valuables (`watch` through `book`) do\nnot. `cash` is refused on a request (the money action is `tip`); it is\nstill returned for a stored give of it.",
+        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`milk_tea`) linger on the persona; valuables (`watch` through `book`) do\nnot. `cash` is refused on a request (the money action is `tip`); it is\nstill returned for a stored give of it.",
         "enum": [
           "cigarette",
           "alcohol",
@@ -6598,6 +6598,7 @@
           "dessert",
           "soup",
           "ice_treat",
+          "milk_tea",
           "watch",
           "gem",
           "gold",

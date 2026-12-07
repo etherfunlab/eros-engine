@@ -1468,6 +1468,19 @@ pub struct PersonaTraits {
     pub dance: Taste,
     pub naturism: Taste,
     pub risky: Taste,
+    /// `art_metadata.reading` and `bet`: each reads a reply sentence; `reading`
+    /// also weighs the `reading` life event, `bet` is read by the taste roll
+    /// on a `bet` action (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+    /// and-coat-design.md §2).
+    pub reading: Taste,
+    pub bet: Taste,
+    /// `art_metadata.loves_money`, `fear_cold`, `fear_heat`, `narcissistic`:
+    /// each `true` only for a JSON `true`; a reply sentence, and what else the
+    /// spec's §2 says each moves.
+    pub loves_money: bool,
+    pub fear_cold: bool,
+    pub fear_heat: bool,
+    pub narcissistic: bool,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
