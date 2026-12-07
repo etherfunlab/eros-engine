@@ -60,7 +60,9 @@
 # while ago: it appears when the director gave no scene this turn, and on an
 # event message's picture when its text carries the place. A custom prompt
 # should set the picture there unless [此刻状态] or the recent scene says she
-# has moved; both win over it, as the built-in prompt says.
+# has moved; both win over it, as the built-in prompt says. Neither section
+# appears on a turn that starts a together event and gets no `after` from the
+# director: the place it has is from before the action.
 # While the state is one of these, the engine writes [此刻穿着] itself: a
 # naturism kind (a shower, a bath, a streak, a skinny dip, the naked ride,
 # yoga, hike, hot spring, dance or massage), 什么都没穿; a swim or a hot
