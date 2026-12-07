@@ -29,17 +29,36 @@ pub(crate) fn within_window(seconds_ago: i64) -> bool {
     seconds_ago <= i64::from(WINDOW_MINUTES) * 60
 }
 
-/// Her stored outfit when it is inside the window and not blank, whoever
-/// dressed her: what she had on before a passion act that keeps clothes on,
-/// when no event dressed her (spec 2026-12-07-sex-together-remain-clothing-
-/// reads-what-she-wears-design.md §4.3).
-pub(crate) fn stored_outfit(before: &SceneBefore) -> Option<&str> {
-    before
-        .outfit
-        .as_ref()
-        .filter(|o| within_window(o.seconds_ago))
-        .map(|o| o.clothing.trim())
-        .filter(|c| !c.is_empty())
+/// Her stored outfit as a passion act that keeps clothes on reads it: what
+/// she had on when no event dressed her, and when that was written (spec
+/// 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-design.md
+/// §4.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Worn<'a> {
+    pub clothing: &'a str,
+    pub written: chrono::DateTime<chrono::Utc>,
+}
+
+impl<'a> Worn<'a> {
+    /// The clothing, when it was inside the window at `moment`, the user's
+    /// message that asked for the act: an outfit written after it counts.
+    pub(crate) fn at(&self, moment: chrono::DateTime<chrono::Utc>) -> Option<&'a str> {
+        within_window((moment - self.written).num_seconds()).then_some(self.clothing)
+    }
+}
+
+/// Her stored outfit when it is not blank, whoever dressed her. `moment` is
+/// the turn's, the one `before` was read at, which its age counts back from.
+pub(crate) fn stored_outfit(
+    before: &SceneBefore,
+    moment: chrono::DateTime<chrono::Utc>,
+) -> Option<Worn<'_>> {
+    let outfit = before.outfit.as_ref()?;
+    let clothing = outfit.clothing.trim();
+    (!clothing.is_empty()).then(|| Worn {
+        clothing,
+        written: moment - chrono::Duration::seconds(outfit.seconds_ago),
+    })
 }
 
 /// The preamble of a picture the user sent that the vision run could not read.
@@ -533,10 +552,10 @@ mod tests {
     }
 
     /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
-    /// design.md §4.3: her stored outfit counts inside the window, its lower
-    /// edge included, and when it is not blank.
+    /// design.md §4.3: her stored outfit counts when it is not blank and was
+    /// inside the window, its lower edge included, at the moment asked of it.
     #[test]
-    fn stored_outfit_is_inside_the_window_and_not_blank() {
+    fn stored_outfit_is_inside_the_window_at_the_moment_and_not_blank() {
         let before = |clothing: &str, seconds_ago| SceneBefore {
             place: None,
             outfit: Some(StoredOutfit {
@@ -546,11 +565,28 @@ mod tests {
                 seconds_ago,
             }),
         };
-        assert_eq!(stored_outfit(&before("毛衣", 45 * 60)), Some("毛衣"));
-        assert_eq!(stored_outfit(&before("毛衣", 45 * 60 + 1)), None);
-        assert_eq!(stored_outfit(&before(" ", 60)), None);
-        assert_eq!(stored_outfit(&before("", 60)), None);
-        assert_eq!(stored_outfit(&SceneBefore::default()), None);
+        let turn = chrono::DateTime::parse_from_rfc3339("2026-12-07T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let second = chrono::Duration::seconds(1);
+        let at = |seconds_ago, moment| {
+            let before = before("毛衣", seconds_ago);
+            stored_outfit(&before, turn)
+                .and_then(|worn| worn.at(moment))
+                .map(str::to_string)
+        };
+        assert_eq!(at(45 * 60, turn).as_deref(), Some("毛衣"));
+        assert_eq!(at(45 * 60 + 1, turn), None);
+        // Asked a second before the turn, it was a second younger.
+        assert_eq!(at(45 * 60 + 1, turn - second).as_deref(), Some("毛衣"));
+        // Written after the moment asked of it.
+        assert_eq!(
+            at(60, turn - chrono::Duration::hours(1)).as_deref(),
+            Some("毛衣")
+        );
+        assert_eq!(stored_outfit(&before(" ", 60), turn), None);
+        assert_eq!(stored_outfit(&before("", 60), turn), None);
+        assert_eq!(stored_outfit(&SceneBefore::default(), turn), None);
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half

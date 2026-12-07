@@ -78,11 +78,11 @@ way at the user's message that asked for it.
 | that foreground | she had on |
 |---|---|
 | a naturism kind, or any kind the user's `fkk` leaves both naked in | 什么都没穿 |
-| a kind the engine dresses (swim, sunbathing, scuba dive, surf, hot spring, sauna) | the line `water_clothing_for` gives for that event, an outfit she kept into it included |
+| a kind the engine dresses (swim, sunbathing, scuba dive, surf, hot spring, sauna) | the line `water_clothing_for` gives for that event, an outfit she kept into it included, by her sex history as it stood at that message |
 | `having_sex_together` whose act has `remain_clothing` `false` or absent, or that has no act to read (her own ask's row, a message that is gone) | 什么都没穿 |
 | `having_sex_together` whose act gives sides | her side as given: 什么都没穿, 半裸 or the custom text |
-| `having_sex_together` whose act has `remain_clothing: true` | what that act showed her in: this section again at that act's message, then §4.1 with that act's `fkk` |
-| any other foreground, or none | her stored outfit when it is inside the 45-minute window and not empty; otherwise nothing known |
+| `having_sex_together` whose act has `remain_clothing: true` | what that act showed her in: this section again at that act's message, then §4.1 with that act's `fkk`. Nothing known there is nothing known here: the fixed line of §4.1 is not carried on as hers |
+| any other foreground, or none | her stored outfit when it is not empty and was inside the 45-minute window at that message; otherwise nothing known |
 
 Where that foreground is an event the user's `fkk` half undresses, the line is
 half undone as it was shown, 衣服，解开了一半 when there is no line.
@@ -91,6 +91,9 @@ The walk back through acts with `remain_clothing: true` stops after three
 acts. Past that, nothing is known.
 
 The pair's compatibility, wherever an `fkk` is worded by it, is the turn's own.
+
+Her sex history is read as it stood at the message: a first act asked during
+a swim does not change the swimsuit on its own later turns.
 
 ### 4.4 Where it is read
 
@@ -104,12 +107,14 @@ what it reads today.
   at that message; her cycle is not needed.
 - **A `having_sex_together` found there** takes one read of its act.
 - **A kind the engine dresses** takes the reads `water_clothing_for` makes.
-- **Her stored outfit** is the one the turn read at its start. It is not the
-  one from the moment she accepted, so an outfit she changes into during the
-  event shows on the turns after it, and one that passes the window reads as
-  nothing known.
+- **Her stored outfit** is the one the turn read at its start, so an outfit
+  she changes into during the event shows on the turns after it. Its age is
+  counted at the message the state is read at, not at the turn: an outfit
+  inside the window when the user asked stays her line for the whole event,
+  which outlasts the window.
 
-A failed read is warned and reads as nothing known.
+A failed read of the events is warned and reads as nothing known. A failed
+read of an act reads as no act, as it does today.
 
 ### 4.5 What is recorded
 
@@ -156,6 +161,8 @@ Not rulings; each can be overturned.
 - The user's side follows hers only when she is naked.
 - 半裸 from an act before is not half undone: it names no garment.
 - The walk stops after three acts.
+- Her stored outfit's age is counted at the asking message.
+- Nothing known stays nothing known through an act that kept clothes on.
 
 ## 8. Sequencing
 

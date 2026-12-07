@@ -4818,9 +4818,9 @@ pub(crate) struct WaterDress {
 /// message that asked for it ([`worn_before`]): the turn's own events when
 /// this turn places the act, else the events under way at that message, read
 /// again on every turn of the event. `stored` is her stored outfit as the
-/// turn read it and `wear` the pair as the turn reads it. No other act reads
-/// either (spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
-/// design.md §4.3, §4.4).
+/// turn read it, with when it was written, and `wear` the pair as the turn
+/// reads it. No other act reads either (spec 2026-12-07-sex-together-remain-
+/// clothing-reads-what-she-wears-design.md §4.3, §4.4).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn passion_scene(
     pool: &sqlx::PgPool,
@@ -4831,7 +4831,7 @@ pub(crate) async fn passion_scene(
     user_gender: Option<crate::routes::companion_stream::UserGender>,
     persona: &eros_engine_core::persona::CompanionPersona,
     instance_id: Uuid,
-    stored: Option<&str>,
+    stored: Option<crate::pipeline::turn::Worn<'_>>,
     wear: crate::prompt::WaterWear,
 ) -> Option<(crate::prompt::Intimacy, Option<String>)> {
     use eros_engine_core::events::EventKind::HavingSexTogether;
@@ -4927,9 +4927,11 @@ async fn events_at(
 /// `remain_clothing: true` (spec 2026-12-07-sex-together-remain-clothing-
 /// reads-what-she-wears-design.md §4.3). By the foreground there:
 ///
-/// - none, or a kind the engine does not dress: `stored`, her stored outfit;
-/// - a kind the engine dresses or the user's `fkk` leaves naked:
-///   [`water_clothing_for`]'s line for that event;
+/// - none, or a kind the engine does not dress: `stored`, her stored outfit,
+///   when it was inside the window at that message;
+/// - a kind the engine dresses or the user's `fkk` leaves naked: that
+///   event's line ([`water_clothing_at`]), by her sex history as it stood at
+///   that message, so the act asked there does not change it;
 /// - either of those half undone, when the user's `fkk` half undresses that
 ///   event for a pair of `wear`'s compatibility;
 /// - a passion act whose clothing is the defaults or given per side: her
@@ -4938,13 +4940,15 @@ async fn events_at(
 ///   in, read the same way at that act's message and half undone when that
 ///   act carried `fkk`, through [`ACTS_BACK`] such acts at most.
 ///
-/// `None` when nothing is known. Fail-open: a failed read is warned and reads
-/// as nothing known.
+/// `None` when nothing is known, and nothing known of what an act showed
+/// her in is nothing known to the act after it. Fail-open: a failed read of
+/// the events is warned and reads as nothing known; a failed read of an act
+/// reads as no act, as [`stored_action`] has it.
 pub(crate) async fn worn_before(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     at: &eros_engine_store::events::CurrentEvents,
-    stored: Option<&str>,
+    stored: Option<crate::pipeline::turn::Worn<'_>>,
     user_gender: Option<crate::routes::companion_stream::UserGender>,
     persona: &eros_engine_core::persona::CompanionPersona,
     wear: crate::prompt::WaterWear,
@@ -4956,16 +4960,25 @@ pub(crate) async fn worn_before(
     // The `fkk` of each act that kept clothes on, newest first.
     let mut kept: Vec<bool> = Vec::new();
     let base: Option<String> = loop {
+        let had = stored.and_then(|worn| worn.at(at.at)).map(str::to_string);
         let Some(foreground) = at.foreground.as_ref() else {
-            break stored.map(str::to_string);
+            break had;
         };
         let (kind, asked) = (foreground.kind, foreground.message_id);
         if kind != HavingSexTogether {
             let undress = kind.undressed_by_fkk(foreground.fkk, wear.romance_compatible);
-            let line = water_clothing_for(pool, instance_id, Some(kind), asked, undress, wear)
-                .await
-                .map(|dress| dress.clothing)
-                .or_else(|| stored.map(str::to_string));
+            let line = water_clothing_at(
+                pool,
+                instance_id,
+                Some(kind),
+                asked,
+                undress,
+                wear,
+                Some(at.at),
+            )
+            .await
+            .map(|dress| dress.clothing)
+            .or(had);
             break if undress == Some(Undress::Half) {
                 Some(crate::prompt::half_over(line.as_deref()))
             } else {
@@ -5031,7 +5044,23 @@ pub(crate) async fn water_clothing_for(
     foreground: Option<eros_engine_core::events::EventKind>,
     placing: Option<Uuid>,
     undress: Option<eros_engine_core::events::Undress>,
+    wear: crate::prompt::WaterWear,
+) -> Option<WaterDress> {
+    water_clothing_at(pool, instance_id, foreground, placing, undress, wear, None).await
+}
+
+/// [`water_clothing_for`] with her sex history as it stood at `by`, when one
+/// is given: what the event showed her in before anything that started after
+/// that moment (spec 2026-12-07-sex-together-remain-clothing-reads-what-she-
+/// wears-design.md §4.3).
+async fn water_clothing_at(
+    pool: &sqlx::PgPool,
+    instance_id: Uuid,
+    foreground: Option<eros_engine_core::events::EventKind>,
+    placing: Option<Uuid>,
+    undress: Option<eros_engine_core::events::Undress>,
     mut wear: crate::prompt::WaterWear,
+    by: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<WaterDress> {
     if undress == Some(eros_engine_core::events::Undress::Naked) {
         return Some(WaterDress {
@@ -5053,7 +5082,7 @@ pub(crate) async fn water_clothing_for(
         }
     }
     if wear.virginity_matters(foreground) {
-        narrow_virginity(pool, instance_id, &mut wear).await;
+        narrow_virginity(pool, instance_id, &mut wear, by).await;
     }
     crate::prompt::water_clothing(foreground, &wear).map(|line| WaterDress {
         clothing: line.into(),
@@ -5064,16 +5093,21 @@ pub(crate) async fn water_clothing_for(
 /// The card virginity in `wear` narrowed by the persona's sex history: a row
 /// of any `EventKind::SEX` kind, in any session, ends it, as the event draw
 /// reads it (spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md
-/// §4). Fail-open: a failed read is warned and the card stands.
+/// §4). With `by`, only the rows started by that moment count. Fail-open: a
+/// failed read is warned and the card stands.
 async fn narrow_virginity(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     wear: &mut crate::prompt::WaterWear,
+    by: Option<chrono::DateTime<chrono::Utc>>,
 ) {
-    match (eros_engine_store::events::EventRepo { pool })
-        .ever(instance_id, &eros_engine_core::events::EventKind::SEX)
-        .await
-    {
+    let repo = eros_engine_store::events::EventRepo { pool };
+    let kinds = &eros_engine_core::events::EventKind::SEX;
+    let read = match by {
+        Some(by) => repo.ever_by(instance_id, kinds, by).await,
+        None => repo.ever(instance_id, kinds).await,
+    };
+    match read {
         Ok(had_sex) => wear.virgin = !had_sex,
         Err(e) => {
             tracing::warn!(%instance_id, "image-compose: sex history read failed: {e}")
@@ -7296,7 +7330,7 @@ pub(crate) fn run_stream_with(
                     user_msg.user_gender,
                     &input.persona,
                     user_msg.instance_id,
-                    crate::pipeline::turn::stored_outfit(&scene_before),
+                    crate::pipeline::turn::stored_outfit(&scene_before, current.at),
                     crate::prompt::WaterWear::of(&input.persona, pair),
                 )
                 .await;
@@ -7344,7 +7378,8 @@ pub(crate) fn run_stream_with(
                         };
                         let mut water = crate::prompt::WaterWear::of(&input.persona, pair);
                         if style == Some(WearStyle::Swimsuit) && water.could_be_virgin() {
-                            narrow_virginity(&state.pool, user_msg.instance_id, &mut water).await;
+                            narrow_virginity(&state.pool, user_msg.instance_id, &mut water, None)
+                                .await;
                         }
                         Some(crate::pipeline::wardrobe::asked_wear(
                             style,
@@ -14348,15 +14383,43 @@ data: [DONE]\n\n";
         }
     }
 
-    /// The act's picture as `passion_scene` reads it now: `placed` is the act
-    /// accepted this turn with its `fkk`, none on a later turn of the event;
-    /// `stored` her stored outfit. Her clothing and the user's side.
+    /// A virgin's pair at tier 1, where her sex history picks the swimsuit.
+    fn virgin_wear() -> crate::prompt::WaterWear {
+        crate::prompt::WaterWear {
+            virgin: true,
+            chemistry: 0.1,
+            ..pair_wear(true)
+        }
+    }
+
+    /// [`act_with`] for [`pair_wear`], her stored outfit written this moment.
     async fn act_now(
         pool: &PgPool,
         instance_id: Uuid,
         placed: Option<(&eros_engine_core::types::UserAction, bool)>,
         stored: Option<&str>,
         romance_compatible: bool,
+    ) -> (String, String) {
+        act_with(
+            pool,
+            instance_id,
+            placed,
+            stored.map(|clothing| (clothing, 0)),
+            pair_wear(romance_compatible),
+        )
+        .await
+    }
+
+    /// The act's picture as `passion_scene` reads it now: `placed` is the act
+    /// accepted this turn with its `fkk`, none on a later turn of the event;
+    /// `stored` her stored outfit and how many minutes ago it was written;
+    /// `wear` the pair. Her clothing and the user's side.
+    async fn act_with(
+        pool: &PgPool,
+        instance_id: Uuid,
+        placed: Option<(&eros_engine_core::types::UserAction, bool)>,
+        stored: Option<(&str, i64)>,
+        wear: crate::prompt::WaterWear,
     ) -> (String, String) {
         use eros_engine_core::events::EventKind::HavingSexTogether;
         let mut persona = fixture_decision_input().persona;
@@ -14365,6 +14428,10 @@ data: [DONE]\n\n";
             .current(instance_id, None, chrono::Utc::now(), None)
             .await
             .unwrap();
+        let stored = stored.map(|(clothing, minutes)| crate::pipeline::turn::Worn {
+            clothing,
+            written: current.at - chrono::Duration::minutes(minutes),
+        });
         let (intimacy, _) = passion_scene(
             pool,
             &current,
@@ -14375,7 +14442,7 @@ data: [DONE]\n\n";
             &persona,
             instance_id,
             stored,
-            pair_wear(romance_compatible),
+            wear,
         )
         .await
         .expect("a sex foreground");
@@ -14735,11 +14802,18 @@ data: [DONE]\n\n";
         );
     }
 
-    /// §4.3: asked during a swim, she had on what the water gives her.
+    /// §4.3: asked during a swim, she had on that swim's suit, the one the
+    /// message that placed the swim picked.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_act_after_a_swim_reads_the_swimsuit(pool: PgPool) {
-        use eros_engine_core::events::EventKind::SwimmingTogether;
         let (_g, instance_id, session_id) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
+        let swim = seed_asked(
+            &pool,
+            session_id,
+            21,
+            serde_json::json!({"type": "swim_together", "response": "accept"}),
+        )
+        .await;
         seed_row(
             &pool,
             instance_id,
@@ -14747,31 +14821,212 @@ data: [DONE]\n\n";
             "swimming_together",
             20,
             -40,
-            None,
+            Some(swim),
         )
         .await;
-        let swimsuit = water_clothing_for(
+        // Tier 1, where the swim's message picks between two suits; the
+        // turn's own coin says the other one.
+        let odd = swim.as_u128() & 1 == 1;
+        let suit = if odd {
+            "Tankini top"
+        } else {
+            "Bralette bikini"
+        };
+        let wear = crate::prompt::WaterWear {
+            chemistry: 0.1,
+            coin: !odd,
+            ..pair_wear(true)
+        };
+        let act = remain_act();
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                Some((&act, true)),
+                Some(("米色开衫", 0)),
+                wear
+            )
+            .await,
+            lines(&format!("{suit}，解开了一半"), "衣服，解开了一半")
+        );
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                Some((&act, false)),
+                Some(("米色开衫", 0)),
+                wear
+            )
+            .await,
+            lines(suit, "穿着衣服")
+        );
+    }
+
+    /// §4.3: the swimsuit is the one her history gave her when the act was
+    /// asked, so her first act does not change it on a later turn of itself.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_first_act_after_a_swim_keeps_her_swimsuit_on_a_later_turn(pool: PgPool) {
+        const SUIT: &str =
+            "navy one-piece swimsuit with name patch and a front drain flap，解开了一半";
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
+        let swim = seed_asked(
+            &pool,
+            session_id,
+            41,
+            serde_json::json!({"type": "swim_together", "response": "accept"}),
+        )
+        .await;
+        seed_row(
             &pool,
             instance_id,
-            Some(SwimmingTogether),
-            None,
-            None,
-            pair_wear(true),
+            session_id,
+            "swimming_together",
+            40,
+            -20,
+            Some(swim),
         )
+        .await;
+        // The turn that asks.
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                Some((&remain_act(), true)),
+                None,
+                virgin_wear()
+            )
+            .await,
+            lines(SUIT, "衣服，解开了一半")
+        );
+        // Accepted: the swim ends where the act starts.
+        sqlx::query(
+            "UPDATE engine.persona_events SET ends_at = now() - make_interval(mins => 10) \
+              WHERE instance_id = $1",
+        )
+        .bind(instance_id)
+        .execute(&pool)
         .await
-        .expect("a swimsuit")
-        .clothing;
-        assert_ne!(swimsuit, "什么都没穿");
-        let (her, theirs) = act_now(
+        .unwrap();
+        let asked = seed_asked(&pool, session_id, 11, remain_json(true)).await;
+        seed_row(
             &pool,
             instance_id,
-            Some((&remain_act(), true)),
-            Some("米色开衫"),
-            true,
+            session_id,
+            "having_sex_together",
+            10,
+            -50,
+            Some(asked),
         )
         .await;
-        assert_eq!(her, crate::prompt::half_undressed(&swimsuit));
-        assert_eq!(theirs, "衣服，解开了一半");
+        assert_eq!(
+            act_with(&pool, instance_id, None, None, virgin_wear()).await,
+            lines(SUIT, "衣服，解开了一半")
+        );
+    }
+
+    /// §4.3: her stored outfit counts by its age at the message that asked,
+    /// however long the act has run since.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_outfit_inside_the_window_when_asked_stays_through_the_act(pool: PgPool) {
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
+        let asked = seed_asked(&pool, session_id, 31, remain_json(true)).await;
+        seed_row(
+            &pool,
+            instance_id,
+            session_id,
+            "having_sex_together",
+            30,
+            -30,
+            Some(asked),
+        )
+        .await;
+        // Written 20 minutes before the ask, 51 before this turn.
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                None,
+                Some(("米色开衫", 51)),
+                pair_wear(true)
+            )
+            .await,
+            lines("米色开衫，解开了一半", "衣服，解开了一半")
+        );
+        // Written 50 minutes before the ask.
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                None,
+                Some(("米色开衫", 81)),
+                pair_wear(true)
+            )
+            .await,
+            lines("衣服，解开了一半", "衣服，解开了一半")
+        );
+    }
+
+    /// §4.3: on the turn that asks, an outfit past the window is nothing
+    /// known.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_outfit_past_the_window_when_asked_is_nothing_known(pool: PgPool) {
+        let (_g, instance_id, _) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
+        let act = remain_act();
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                Some((&act, false)),
+                Some(("米色开衫", 44)),
+                pair_wear(true)
+            )
+            .await,
+            lines("米色开衫", "穿着衣服")
+        );
+        assert_eq!(
+            act_with(
+                &pool,
+                instance_id,
+                Some((&act, false)),
+                Some(("米色开衫", 46)),
+                pair_wear(true)
+            )
+            .await,
+            lines("穿着衣服", "穿着衣服")
+        );
+    }
+
+    /// §4.3: nothing known of what an act showed her in is nothing known to
+    /// the act after it: the fixed line is not carried on as hers.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn nothing_known_stays_so_through_an_act(pool: PgPool) {
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
+        let first = seed_asked(&pool, session_id, 31, remain_json(false)).await;
+        seed_row(
+            &pool,
+            instance_id,
+            session_id,
+            "having_sex_together",
+            30,
+            20,
+            Some(first),
+        )
+        .await;
+        let second = seed_asked(&pool, session_id, 21, remain_json(true)).await;
+        seed_row(
+            &pool,
+            instance_id,
+            session_id,
+            "having_sex_together",
+            20,
+            -40,
+            Some(second),
+        )
+        .await;
+        assert_eq!(
+            act_now(&pool, instance_id, None, None, true).await,
+            lines("衣服，解开了一半", "衣服，解开了一半")
+        );
     }
 
     /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
