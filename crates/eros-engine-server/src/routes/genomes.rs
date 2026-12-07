@@ -35,7 +35,8 @@ pub struct CreateGenomeRequest {
     /// one row. Omitted: the engine mints one.
     pub id: Option<Uuid>,
     /// An `eros-character` card (`spec`, `spec_version` `"1"`, `"1.1"`,
-    /// `"1.2"`, `"1.3"` or `"1.4"`, `data`), at most 64 KiB once serialised.
+    /// `"1.2"`, `"1.3"`, `"1.4"` or `"1.5"`, `data`), at most 64 KiB once
+    /// serialised.
     #[schema(value_type = Object)]
     pub card: serde_json::Value,
 }
@@ -44,7 +45,8 @@ pub struct CreateGenomeRequest {
 #[serde(deny_unknown_fields)]
 pub struct UpdateGenomeRequest {
     /// An `eros-character` card (`spec`, `spec_version` `"1"`, `"1.1"`,
-    /// `"1.2"`, `"1.3"` or `"1.4"`, `data`), at most 64 KiB once serialised.
+    /// `"1.2"`, `"1.3"`, `"1.4"` or `"1.5"`, `data`), at most 64 KiB once
+    /// serialised.
     #[schema(value_type = Object)]
     pub card: serde_json::Value,
 }

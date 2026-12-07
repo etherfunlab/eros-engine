@@ -1760,6 +1760,37 @@ mod tests {
         }
     }
 
+    /// The card 1.5 keys reach the text prompt's identity sentence only (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2.1): the voice prompt carries the authored prose and reads no card key.
+    #[test]
+    fn voice_prompt_reads_no_card_1_5_key() {
+        let mut g = genome();
+        g.art_metadata = serde_json::json!({
+            "reading": "love", "bet": "love", "traditional": true,
+            "loves_family": true, "loves_money": true, "fear_cold": true,
+            "fear_heat": true, "narcissistic": true, "decorum": "love",
+            "politics": "left",
+        });
+        let a = affinity_at(0.9, 0.2, 0.2, 0.9, 0.9);
+        let with = build_voice_prompt(&g, "DIRECTIVE", None, Some(&a), AffinityScope::full(), None);
+        for sentence in ["你怕冷", "你怕热", "你爱看书", "你很爱钱", "政治立场"] {
+            assert!(
+                !with.contains(sentence),
+                "{sentence} in a voice prompt: {with}"
+            );
+        }
+        let without = build_voice_prompt(
+            &genome(),
+            "DIRECTIVE",
+            None,
+            Some(&a),
+            AffinityScope::full(),
+            None,
+        );
+        assert_eq!(with, without);
+    }
+
     /// Deduplication runs before rendering: a fact present in both layers is
     /// kept in the profile section and dropped from `[shared_memories]`.
     #[test]

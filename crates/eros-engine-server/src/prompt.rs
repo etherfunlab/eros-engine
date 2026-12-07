@@ -2610,6 +2610,56 @@ pub(crate) fn lucky_color(persona: &CompanionPersona) -> Option<&str> {
         .filter(|c| !c.is_empty())
 }
 
+/// What the card says about her character, as the sentences that follow the
+/// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+/// and-coat-design.md §2, §2.1, §6), concatenated in this order and empty when
+/// none applies: `reading`, `bet`, `traditional`, `loves_family`,
+/// `loves_money`, `fear_cold`, `fear_heat`, `narcissistic`, `decorum`,
+/// `politics`. A boolean says something only as JSON `true`; a taste only as
+/// `love` or `dislike`; `politics` only as one of its five words. Anything
+/// else reads as absent. Read by the reply prompt only.
+pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
+    let art = &persona.genome.art_metadata;
+    let flag = |key: &str, sentence: &'static str| {
+        if art.get(key).and_then(|v| v.as_bool()) == Some(true) {
+            sentence
+        } else {
+            ""
+        }
+    };
+    let taste = |key: &str, love: &'static str, dislike: &'static str| match meta_str(persona, key)
+    {
+        Some("love") => love,
+        Some("dislike") => dislike,
+        _ => "",
+    };
+    let politics = match meta_str(persona, "politics") {
+        Some("left") => "你的政治立场偏左。",
+        Some("right") => "你的政治立场偏右。",
+        Some("anarchist") => "你共情无政府主义者。",
+        Some("utopian") => "你向往乌托邦。",
+        Some("apolitical") => "你不太懂政治。",
+        _ => "",
+    };
+    [
+        taste("reading", "你爱看书。", "你不爱看书。"),
+        taste("bet", "你爱打赌。", "你不爱打赌。"),
+        flag("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
+        flag("loves_family", "你很爱家人。"),
+        flag("loves_money", "你很爱钱。"),
+        flag("fear_cold", "你怕冷。"),
+        flag("fear_heat", "你怕热。"),
+        flag("narcissistic", "你很自恋。"),
+        taste(
+            "decorum",
+            "你爱体面，随时重视形象和专业。",
+            "你不在乎体面。",
+        ),
+        politics,
+    ]
+    .concat()
+}
+
 fn origin_sentence(persona: &CompanionPersona) -> String {
     let set = |key: &str| {
         meta_str(persona, key)
@@ -2817,11 +2867,12 @@ fn render_prompt(
     .map(|label| format!("{label}，"))
     .collect();
     let identity = format!(
-        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}",
+        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}{traits}",
         origin = origin_sentence(persona),
         lucky = lucky_color(persona)
             .map(|c| format!("你的幸运色是{c}。"))
             .unwrap_or_default(),
+        traits = trait_sentences(persona),
     );
     // Iron rule ⓪. Human (or no species) keeps the original text byte for byte.
     let rule0 = match &species {
@@ -10292,6 +10343,176 @@ mod tests {
             assert_eq!(lucky_color(&p), None);
             assert_eq!(render(&p), plain, "{absent}");
         }
+    }
+
+    /// Ten of the card 1.5 keys (`milk_tea` reads no sentence), all set.
+    fn all_trait_keys() -> serde_json::Value {
+        serde_json::json!({
+            "hometown": "台南",
+            "reading": "love",
+            "bet": "love",
+            "traditional": true,
+            "loves_family": true,
+            "loves_money": true,
+            "fear_cold": true,
+            "fear_heat": true,
+            "narcissistic": true,
+            "decorum": "love",
+            "politics": "left",
+        })
+    }
+
+    const ALL_TRAIT_SENTENCES: &str = "你爱看书。你爱打赌。你看重传统价值，比如一夫一妻、孝道。你很爱家人。你很爱钱。你怕冷。你怕热。你很自恋。你爱体面，随时重视形象和专业。你的政治立场偏左。";
+
+    #[test]
+    fn the_trait_sentences_follow_the_lucky_color() {
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        let render = |p: &CompanionPersona| prompt_for(p, None);
+
+        let mut art = all_trait_keys();
+        art["lucky_color"] = serde_json::json!("薄荷绿");
+        let p = with(art);
+        assert_eq!(trait_sentences(&p), ALL_TRAIT_SENTENCES);
+        let s = render(&p);
+        assert!(
+            s.contains(&format!(
+                "故乡是 台南。你的幸运色是薄荷绿。{ALL_TRAIT_SENTENCES}\n"
+            )),
+            "{s}"
+        );
+
+        // Without a lucky colour they follow the origin sentence.
+        let p = with(all_trait_keys());
+        let s = render(&p);
+        assert!(
+            s.contains(&format!("故乡是 台南。{ALL_TRAIT_SENTENCES}\n")),
+            "{s}"
+        );
+
+        // With neither, they follow the identity sentence's `性格。`.
+        let mut art = all_trait_keys();
+        art.as_object_mut().unwrap().remove("hometown");
+        let s = render(&with(art));
+        assert!(
+            s.contains(&format!("未知 岁，未知 性格。{ALL_TRAIT_SENTENCES}\n")),
+            "{s}"
+        );
+
+        // The other half of each taste key, and every political word.
+        let one = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            trait_sentences(&p)
+        };
+        for (key, val, want) in [
+            ("reading", "dislike", "你不爱看书。"),
+            ("bet", "dislike", "你不爱打赌。"),
+            ("decorum", "dislike", "你不在乎体面。"),
+            ("politics", "right", "你的政治立场偏右。"),
+            ("politics", "anarchist", "你共情无政府主义者。"),
+            ("politics", "utopian", "你向往乌托邦。"),
+            ("politics", "apolitical", "你不太懂政治。"),
+        ] {
+            assert_eq!(one(key, serde_json::json!(val)), want, "{key}: {val}");
+        }
+        for (key, want) in [
+            ("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
+            ("loves_family", "你很爱家人。"),
+            ("loves_money", "你很爱钱。"),
+            ("fear_cold", "你怕冷。"),
+            ("fear_heat", "你怕热。"),
+            ("narcissistic", "你很自恋。"),
+        ] {
+            assert_eq!(one(key, serde_json::json!(true)), want, "{key}");
+        }
+    }
+
+    #[test]
+    fn trait_sentences_read_only_the_listed_values() {
+        let one = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            trait_sentences(&p)
+        };
+        for key in ["reading", "bet", "decorum"] {
+            for val in [
+                serde_json::json!("neutral"),
+                serde_json::json!("Love"),
+                serde_json::json!(" love "),
+                serde_json::json!(""),
+                serde_json::json!(true),
+                serde_json::json!(3),
+                serde_json::json!(["love"]),
+                serde_json::Value::Null,
+            ] {
+                assert_eq!(one(key, val.clone()), "", "{key}: {val}");
+            }
+        }
+        for key in [
+            "traditional",
+            "loves_family",
+            "loves_money",
+            "fear_cold",
+            "fear_heat",
+            "narcissistic",
+        ] {
+            for val in [
+                serde_json::json!(false),
+                serde_json::json!("yes"),
+                serde_json::json!("true"),
+                serde_json::json!(1),
+                serde_json::json!(["true"]),
+                serde_json::Value::Null,
+            ] {
+                assert_eq!(one(key, val.clone()), "", "{key}: {val}");
+            }
+        }
+        for val in [
+            serde_json::json!("center"),
+            serde_json::json!("Left"),
+            serde_json::json!(" left "),
+            serde_json::json!(""),
+            serde_json::json!(3),
+            serde_json::json!(true),
+            serde_json::json!(["left"]),
+            serde_json::Value::Null,
+        ] {
+            assert_eq!(one("politics", val.clone()), "", "politics: {val}");
+        }
+        // Absent entirely.
+        assert_eq!(trait_sentences(&fixture_persona()), "");
+    }
+
+    #[test]
+    fn a_card_without_the_keys_is_byte_identical() {
+        let base = origin_prompt(&fixture_persona(), &NowContext::default());
+        assert!(base.contains("你是 Aria，24 岁，INFP 性格。\n"), "{base}");
+
+        let mut p = fixture_persona();
+        set_meta(&mut p, "politics", serde_json::Value::Null);
+        assert_eq!(origin_prompt(&p, &NowContext::default()), base);
+
+        // Every key present and saying nothing.
+        for (key, val) in [
+            ("reading", serde_json::json!("neutral")),
+            ("bet", serde_json::json!("neutral")),
+            ("decorum", serde_json::json!("neutral")),
+            ("traditional", serde_json::json!(false)),
+            ("loves_family", serde_json::json!(false)),
+            ("loves_money", serde_json::json!(false)),
+            ("fear_cold", serde_json::json!("yes")),
+            ("fear_heat", serde_json::json!(false)),
+            ("narcissistic", serde_json::json!(0)),
+            ("politics", serde_json::json!("center")),
+            ("milk_tea", serde_json::json!(true)),
+        ] {
+            set_meta(&mut p, key, val);
+        }
+        assert_eq!(origin_prompt(&p, &NowContext::default()), base);
     }
 
     #[test]
