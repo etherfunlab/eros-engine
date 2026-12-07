@@ -400,7 +400,9 @@ model_name_display_override = true
 # than expanding a seed) and must return JSON with two fields —
 #   {"prompt": "<image-generation prompt>", "caption": "<one short line>"}
 # `caption` is what the chat history and the judge transcript read back; the
-# long prompt is never injected into either. A reply that is not JSON is used
+# long prompt is never injected into either. The composer does not read its
+# earlier captions: its own [最近场景] shows an earlier picture as
+# （发送了一张图片）, as the wardrobe steward's does. A reply that is not JSON is used
 # as the prompt with no caption, so an old EXPAND-era filter_prompt still
 # produces images — but rewrite it, or you get no captions and a prompt aimed at
 # a seed that is now always empty.

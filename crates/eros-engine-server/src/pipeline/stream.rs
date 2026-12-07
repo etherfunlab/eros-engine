@@ -3724,6 +3724,11 @@ const INPUT_FILTER_CONTEXT_TURNS: i64 = 8;
 /// captions shipped, a composer reply that carried none, a failed compose) the
 /// marker stays bare rather than falling back to the prompt — the anti-spam
 /// brake rides on `[近期图片]`'s counts, which do not depend on this text.
+/// An assistant picture row with nothing said of the picture: a row without
+/// a caption in the judge's transcript, and every picture row in a picture's
+/// scene (spec 2026-12-07-composer-scene-without-captions-design.md §4.1).
+const PICTURE_SENT: &str = "（发送了一张图片）";
+
 fn assistant_transcript_line(content: &str, metadata: Option<&serde_json::Value>) -> String {
     if let Some(img) = metadata.and_then(|m| m.get("image")) {
         let caption = img
@@ -3736,7 +3741,7 @@ fn assistant_transcript_line(content: &str, metadata: Option<&serde_json::Value>
             .and_then(|v| v.as_str())
             .unwrap_or("");
         return match (caption, ar.is_empty()) {
-            (None, _) => "（发送了一张图片）".to_string(),
+            (None, _) => PICTURE_SENT.to_string(),
             (Some(c), true) => format!("（发送了一张图片：{c}）"),
             (Some(c), false) => format!("（发送了一张图片：{c}，画幅 {ar}）"),
         };
@@ -3748,7 +3753,15 @@ fn assistant_transcript_line(content: &str, metadata: Option<&serde_json::Value>
 /// facts the engine can compute exactly and the judge cannot count reliably.
 #[derive(Debug, Default, Clone)]
 struct JudgeTranscript {
+    /// What the judge, the input filter, the scene director and the
+    /// secretary read: an earlier picture with its caption and aspect ratio.
     transcript: String,
+    /// The same rows as a picture reads them, its composer's and its wardrobe
+    /// steward's `[最近场景]` and the row's `inputs.recent_scene`: an earlier
+    /// picture is [`PICTURE_SENT`], so its caption is not there to write
+    /// again (spec 2026-12-07-composer-scene-without-captions-design.md
+    /// §4.1).
+    scene: String,
     /// Assistant rows in the window carrying `metadata.image`.
     images_in_window: usize,
     /// The newest assistant row in the window is an image turn.
@@ -3760,6 +3773,8 @@ struct JudgeTranscript {
 #[derive(Debug, Default)]
 struct JudgeTranscriptAcc {
     lines: Vec<String>,
+    /// `lines` with every assistant picture row as [`PICTURE_SENT`].
+    scene: Vec<String>,
     images_in_window: usize,
     last_assistant_is_image: bool,
     /// The turn's pair compatibility, which words a user row's stored `fkk`
@@ -3772,10 +3787,13 @@ impl JudgeTranscriptAcc {
     /// channel-marked rows). Rows arrive oldest→newest, so the assistant flag
     /// is simply overwritten and ends up reflecting the newest assistant row.
     fn push(&mut self, role: &str, content: &str, metadata: Option<&serde_json::Value>) {
-        let (label, text): (&str, String) = match role {
+        // The line as the judge reads it, and as a picture does where that
+        // is another.
+        let (label, text, in_scene): (&str, String, Option<&str>) = match role {
             "user" => (
                 "用户",
                 crate::prompt::transcript_user_text(metadata, content, self.romance_compatible),
+                None,
             ),
             "assistant" => {
                 let is_image = metadata.and_then(|m| m.get("image")).is_some();
@@ -3783,16 +3801,23 @@ impl JudgeTranscriptAcc {
                     self.images_in_window += 1;
                 }
                 self.last_assistant_is_image = is_image;
-                ("AI", assistant_transcript_line(content, metadata))
+                (
+                    "AI",
+                    assistant_transcript_line(content, metadata),
+                    is_image.then_some(PICTURE_SENT),
+                )
             }
             _ => return,
         };
+        self.scene
+            .push(format!("{label}: {}", in_scene.unwrap_or(&text)));
         self.lines.push(format!("{label}: {text}"));
     }
 
     fn finish(self) -> JudgeTranscript {
         JudgeTranscript {
             transcript: self.lines.join("\n"),
+            scene: self.scene.join("\n"),
             images_in_window: self.images_in_window,
             last_assistant_is_image: self.last_assistant_is_image,
         }
@@ -3848,12 +3873,12 @@ pub(crate) async fn transcript_before(
         .transcript
 }
 
-/// The newest `INPUT_FILTER_CONTEXT_TURNS` rows of the session, folded as the
-/// judge's transcript: the scene for a picture no user row asked for (a life
-/// event's, spec 2026-10-26-event-message-image-design.md §4). Best-effort:
-/// empty on a DB error. `romance_compatible` is the request's, for the rows'
-/// stored `fkk`.
-pub(crate) async fn recent_transcript(
+/// The newest `INPUT_FILTER_CONTEXT_TURNS` rows of the session, folded as a
+/// picture's scene ([`JudgeTranscript::scene`]): the scene for a picture no
+/// user row asked for (a life event's, spec 2026-10-26-event-message-image-
+/// design.md §4). Best-effort: empty on a DB error. `romance_compatible` is
+/// the request's, for the rows' stored `fkk`.
+pub(crate) async fn recent_scene(
     chat_repo: &ChatRepo<'_>,
     session_id: Uuid,
     romance_compatible: bool,
@@ -3862,12 +3887,12 @@ pub(crate) async fn recent_transcript(
         .history(session_id, INPUT_FILTER_CONTEXT_TURNS, 0)
         .await
         .unwrap_or_default();
-    fold_transcript(rows, None, romance_compatible).transcript
+    fold_transcript(rows, None, romance_compatible).scene
 }
 
-/// Fold rows (oldest first) into the judge's transcript, leaving out `skip`
-/// and channel-marked rows; a user row's stored `fkk` is worded with
-/// `romance_compatible`.
+/// Fold rows (oldest first) into the judge's transcript and a picture's
+/// scene, one pass for both, leaving out `skip` and channel-marked rows; a
+/// user row's stored `fkk` is worded with `romance_compatible`.
 fn fold_transcript(
     rows: Vec<eros_engine_store::chat::ChatMessage>,
     skip: Option<Uuid>,
@@ -5189,7 +5214,7 @@ pub(crate) async fn build_delegated_image_prompt(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     facts: &crate::pipeline::turn::TurnFacts,
@@ -5199,7 +5224,7 @@ pub(crate) async fn build_delegated_image_prompt(
         persona,
         plan,
         req_image,
-        pde_transcript,
+        scene,
         user_id,
         session_id,
         None,
@@ -5218,7 +5243,7 @@ pub(crate) async fn build_delegated_image_prompt_with(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     companion: Option<&ImageCompanionContext>,
@@ -5229,7 +5254,7 @@ pub(crate) async fn build_delegated_image_prompt_with(
         persona,
         plan,
         req_image,
-        pde_transcript,
+        scene,
         user_id,
         session_id,
         companion,
@@ -5263,9 +5288,12 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// state-design.md §4.3): `[对方最新消息]` is `facts.user_line()`;
 /// `[此刻状态]`, `[此刻所在]`, `[刚才所在]`, the body state, the partner's
 /// gender (`[对方]`) and the passion section are its facts. `[此刻状态]` is
-/// `facts.picture_state()` and `[最近场景]` is `facts.picture_scene` of the
-/// transcript, for the composer, the steward and the audit row alike (spec
-/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
+/// `facts.picture_state()` and `[最近场景]` is `facts.picture_scene` of
+/// `scene`, for the composer, the steward and the audit row alike (spec
+/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4). `scene` is the
+/// conversation as a picture reads it, an earlier picture of hers without
+/// its caption (`JudgeTranscript::scene`, spec 2026-12-07-composer-scene-
+/// without-captions-design.md §4.1).
 ///
 /// The audit's `clothing` is `facts.worn` with the wardrobe steward's answer
 /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5): the engine's
@@ -5291,7 +5319,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     companion: Option<&ImageCompanionContext>,
@@ -5301,7 +5329,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // What the picture reads of the scene and of what she is doing: nothing
     // from before the change on a turn that accepts an `ask_wear` (spec
     // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
-    let recent_scene = facts.picture_scene(pde_transcript);
+    let recent_scene = facts.picture_scene(scene);
     let doing = facts.picture_state();
     let steward = facts
         .needs_steward(plan)
@@ -7543,7 +7571,7 @@ pub(crate) fn run_stream_with(
                         &input.persona,
                         &plan,
                         req_image,
-                        &pde_transcript.transcript,
+                        &pde_transcript.scene,
                         user_msg.user_id,
                         user_msg.session_id,
                         &facts,
@@ -7933,7 +7961,7 @@ pub(crate) fn run_stream_with(
                         let persona_c = input.persona.clone();
                         let plan_c = plan.clone();
                         let req_image_c = req_image.cloned();
-                        let scene_c = pde_transcript.transcript.clone();
+                        let scene_c = pde_transcript.scene.clone();
                         let user_id_c = user_msg.user_id;
                         let session_id_c = user_msg.session_id;
                         let facts_c = facts.clone();
@@ -8140,7 +8168,7 @@ pub(crate) fn run_stream_with(
                                     &input.persona,
                                     &plan,
                                     req_image,
-                                    &pde_transcript.transcript,
+                                    &pde_transcript.scene,
                                     user_msg.user_id,
                                     user_msg.session_id,
                                     &facts,
@@ -8153,7 +8181,7 @@ pub(crate) fn run_stream_with(
                                     &input.persona,
                                     &plan,
                                     req_image,
-                                    &pde_transcript.transcript,
+                                    &pde_transcript.scene,
                                     user_msg.user_id,
                                     user_msg.session_id,
                                     &facts,
@@ -9684,6 +9712,37 @@ mod tests {
         acc.finish()
     }
 
+    /// Spec 2026-12-07-composer-scene-without-captions-design.md §4.1.
+    #[test]
+    fn the_fold_gives_the_scene_without_captions() {
+        let rows = vec![
+            ("user", "发张照片", None),
+            (
+                "assistant",
+                "",
+                Some(serde_json::json!({"image":{
+                    "prompt":"p", "caption":"在沙滩看（日落）\n第二行", "aspect_ratio":"3:4"}})),
+            ),
+            ("assistant", "好看吗", None),
+            (
+                "assistant",
+                "",
+                Some(serde_json::json!({"image":{"prompt":"p"}})),
+            ),
+        ];
+        let t = judge_transcript_from_parts(&rows);
+        assert!(
+            t.transcript.contains("在沙滩看（日落）"),
+            "{}",
+            t.transcript
+        );
+        assert_eq!(
+            t.scene,
+            "用户: 发张照片\nAI: （发送了一张图片）\nAI: 好看吗\nAI: （发送了一张图片）"
+        );
+        assert_eq!(t.images_in_window, 2);
+    }
+
     #[test]
     fn judge_transcript_counts_images_and_last_flag() {
         // 3 assistant rows, 2 of them image turns, newest one an image.
@@ -9733,6 +9792,7 @@ mod tests {
         let input = fixture_decision_input();
         let t = JudgeTranscript {
             transcript: "用户：hi\nMia：hey".into(),
+            scene: String::new(),
             images_in_window: 2,
             last_assistant_is_image: true,
         };
@@ -9754,6 +9814,7 @@ mod tests {
         let input = fixture_decision_input();
         let t = JudgeTranscript {
             transcript: "用户：hi".into(),
+            scene: String::new(),
             images_in_window: 0,
             last_assistant_is_image: false,
         };
@@ -11460,7 +11521,7 @@ data: [DONE]\n\n";
     /// The scene for a picture no user row asked for (a life event's): the
     /// newest rows, folded as the judge's transcript folds them.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn recent_transcript_is_the_newest_rows_without_an_anchor(pool: PgPool) {
+    async fn recent_scene_is_the_newest_rows_without_an_anchor(pool: PgPool) {
         let user_id = Uuid::new_v4();
         let (_g, _instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
         // Oldest first, one minute apart; the product_qa row is the newest.
@@ -11493,12 +11554,28 @@ data: [DONE]\n\n";
 
         // The window is the newest eight rows; the product_qa row takes a
         // slot and is then left out, as in the judge's transcript.
-        let t = recent_transcript(&ChatRepo { pool: &pool }, session_id, false).await;
+        let t = recent_scene(&ChatRepo { pool: &pool }, session_id, false).await;
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines.len(), 7, "{t}");
         assert_eq!(lines[0], "AI: a3", "{t}");
         assert_eq!(lines[6], "AI: a9", "{t}");
         assert!(!t.contains("product answer"), "{t}");
+
+        // An earlier picture is in the scene without its caption (spec
+        // 2026-12-07-composer-scene-without-captions-design.md §4.1).
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'assistant', '', $2, now() - interval '30 seconds')",
+        )
+        .bind(session_id)
+        .bind(serde_json::json!({"image": {
+            "prompt": "p", "caption": "在沙滩看日落", "aspect_ratio": "3:4"}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let t = recent_scene(&ChatRepo { pool: &pool }, session_id, false).await;
+        assert_eq!(t.lines().last(), Some("AI: （发送了一张图片）"), "{t}");
+        assert!(!t.contains("在沙滩看日落"), "{t}");
     }
 
     /// Codex-review P1 regression (PR #216): a forced image turn with the PDE
@@ -36332,6 +36409,35 @@ data: [DONE]\n\n"
         placed: &[(&str, i64, Option<serde_json::Value>)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        steward_turn_after(
+            pool,
+            config,
+            models,
+            verdict,
+            art,
+            pictures,
+            placed,
+            &[],
+            tweak,
+        )
+        .await
+    }
+
+    /// [`steward_turn_placed_by`] with each `(minutes, metadata)` of `sent` a
+    /// message of hers in the session, sent `minutes` before the turn's and
+    /// carrying `metadata`.
+    #[allow(clippy::too_many_arguments)]
+    async fn steward_turn_after(
+        pool: &PgPool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        verdict: Option<serde_json::Value>,
+        art: Option<serde_json::Value>,
+        pictures: &[(i64, serde_json::Value)],
+        placed: &[(&str, i64, Option<serde_json::Value>)],
+        sent: &[(i64, serde_json::Value)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -36393,6 +36499,18 @@ data: [DONE]\n\n"
             .bind(role)
             .bind(content)
             .bind(moment - chrono::Duration::minutes(mins))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        for (mins, metadata) in sent {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'assistant', '', $2, $3)",
+            )
+            .bind(session_id)
+            .bind(metadata)
+            .bind(moment - chrono::Duration::minutes(*mins))
             .execute(pool)
             .await
             .unwrap();
@@ -36684,6 +36802,76 @@ data: [DONE]\n\n"
         assert_eq!(section(&steward[0], "最近场景"), scene);
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["wardrobe"]["brief"], "只穿裙子", "{inputs}");
+    }
+
+    /// One picture turn, the judge answering `action`, three minutes after
+    /// a picture of hers captioned 在沙滩看日落. Spec 2026-12-07-composer-
+    /// scene-without-captions-design.md §4.1: the judge reads the caption;
+    /// the composer, the steward and the picture row's `inputs.recent_scene`
+    /// read that a picture was sent.
+    async fn only_the_judge_reads_an_earlier_caption(pool: &PgPool, action: &str) {
+        let (frames, mock, session) = steward_turn_after(
+            pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "米色开衫")),
+                ("primary", primary_replies()),
+            ],
+            Some(serde_json::json!({ "action": action, "inner_state": "" })),
+            None,
+            &[],
+            &[],
+            &[(
+                3,
+                serde_json::json!({"image": {
+                    "prompt": "p", "caption": "在沙滩看日落", "aspect_ratio": "3:4"}}),
+            )],
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let judge: Vec<String> = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+            .filter(|body| body.contains("\"model\":\"pde/judge\""))
+            .collect();
+        assert_eq!(judge.len(), 1, "one judge call");
+        assert!(
+            judge[0].contains("AI: （发送了一张图片：在沙滩看日落，画幅 3:4）"),
+            "{}",
+            judge[0]
+        );
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert_eq!(sent.len(), 1, "one {model} call");
+            assert!(
+                section(&sent[0], "最近场景")
+                    .starts_with("AI: （发送了一张图片）\n用户: 我们去海边吧\n"),
+                "{model}: {}",
+                sent[0]
+            );
+            assert!(!sent[0].contains("在沙滩看日落"), "{model}: {}", sent[0]);
+        }
+        let inputs = newest_inputs(pool, session).await;
+        let scene = inputs["recent_scene"].as_str().expect("a scene");
+        assert!(
+            scene.starts_with("AI: （发送了一张图片）\n用户: 我们去海边吧\n"),
+            "{inputs}"
+        );
+        assert!(!scene.contains("在沙滩看日落"), "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
+        only_the_judge_reads_an_earlier_caption(&pool, "reply_image").await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_text_and_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
+        only_the_judge_reads_an_earlier_caption(&pool, "reply_text_image").await;
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

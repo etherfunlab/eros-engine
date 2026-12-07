@@ -46,7 +46,7 @@ use crate::pipeline::handlers::{
 use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
     build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
-    recent_transcript, split_failures, split_failures_typed, state_for_picture, ulid_string,
+    recent_scene, split_failures, split_failures_typed, state_for_picture, ulid_string,
     FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
@@ -876,17 +876,17 @@ async fn store(
                 Vec::new()
             });
         let body_state = crate::prompt::body_state(&effects);
-        let transcript = recent_transcript(
+        let earlier = recent_scene(
             &ChatRepo { pool: &state.pool },
             g.session_id,
             eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
         )
         .await;
         let her_line = format!("AI: {content}");
-        let scene = if transcript.is_empty() {
+        let scene = if earlier.is_empty() {
             her_line
         } else {
-            format!("{transcript}\n{her_line}")
+            format!("{earlier}\n{her_line}")
         };
         // The events at the instant the reply prompt read them; the event
         // itself is not stored yet, so the kind it starts counts as live.
