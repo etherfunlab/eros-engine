@@ -585,6 +585,26 @@ impl EventRepo<'_> {
         .await
     }
 
+    /// [`Self::ever`] as it stood at `by`: only the rows started by that
+    /// moment count, the moment itself included.
+    pub async fn ever_by(
+        &self,
+        instance_id: Uuid,
+        kinds: &[EventKind],
+        by: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        let kinds: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.persona_events \
+                             WHERE instance_id = $1 AND kind = ANY($2) AND started_at <= $3)",
+        )
+        .bind(instance_id)
+        .bind(kinds)
+        .bind(by)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// The events under way at `at_message`'s `sent_at`, or at `now` without
     /// one: the foreground and the background, started at or before that
     /// moment and ending after it, and, for a persona with a period
@@ -3180,6 +3200,39 @@ mod tests {
         assert!(repo.ever(a, &EventKind::SEX).await.unwrap());
         assert!(!repo.ever(a, &[HavingSex, JustHaveSex]).await.unwrap());
         assert!(!repo.ever(b, &EventKind::SEX).await.unwrap());
+    }
+
+    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+    /// design.md §4.3: her history as it stood at a moment counts the rows
+    /// started by then, that moment included.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn ever_by_counts_the_rows_started_by_the_moment(pool: PgPool) {
+        let repo = EventRepo { pool: &pool };
+        let (_, a, sa) = instance_and_session(&pool).await;
+        let then = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        repo.insert_preempting(&NewEvent {
+            instance_id: a,
+            session_id: sa,
+            event_key: "bed",
+            kind: HavingSexTogether,
+            started_at: then,
+            ends_at: then + chrono::Duration::hours(1),
+        })
+        .await
+        .unwrap();
+        let second = chrono::Duration::seconds(1);
+        assert!(!repo
+            .ever_by(a, &EventKind::SEX, then - second)
+            .await
+            .unwrap());
+        assert!(repo.ever_by(a, &EventKind::SEX, then).await.unwrap());
+        assert!(repo
+            .ever_by(a, &EventKind::SEX, then + second)
+            .await
+            .unwrap());
+        assert!(!repo.ever_by(a, &[HavingSex], then + second).await.unwrap());
     }
 
     #[sqlx::test(migrations = "./migrations")]

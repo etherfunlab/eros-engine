@@ -15,7 +15,7 @@ use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
 use super::handlers::build_image_preamble;
 use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
-use crate::prompt::{composer_user_text, half_undressed, EventLines, NowContext};
+use crate::prompt::{composer_user_text, half_over, EventLines, NowContext};
 
 /// How long after a write a stored place or outfit counts for the prompts
 /// that read it: the steward's `[上次穿着]`, the outfit a reply carries, and
@@ -29,14 +29,43 @@ pub(crate) fn within_window(seconds_ago: i64) -> bool {
     seconds_ago <= i64::from(WINDOW_MINUTES) * 60
 }
 
+/// Her stored outfit as a passion act that keeps clothes on reads it: what
+/// she had on when no event dressed her, and when that was written (spec
+/// 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-design.md
+/// §4.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Worn<'a> {
+    pub clothing: &'a str,
+    pub written: chrono::DateTime<chrono::Utc>,
+}
+
+impl<'a> Worn<'a> {
+    /// The clothing, when it was inside the window at `moment`, the user's
+    /// message that asked for the act: an outfit written after it counts.
+    pub(crate) fn at(&self, moment: chrono::DateTime<chrono::Utc>) -> Option<&'a str> {
+        within_window((moment - self.written).num_seconds()).then_some(self.clothing)
+    }
+}
+
+/// Her stored outfit when it is not blank, whoever dressed her. `moment` is
+/// the turn's, the one `before` was read at, which its age counts back from.
+pub(crate) fn stored_outfit(
+    before: &SceneBefore,
+    moment: chrono::DateTime<chrono::Utc>,
+) -> Option<Worn<'_>> {
+    let outfit = before.outfit.as_ref()?;
+    let clothing = outfit.clothing.trim();
+    (!clothing.is_empty()).then(|| Worn {
+        clothing,
+        written: moment - chrono::Duration::seconds(outfit.seconds_ago),
+    })
+}
+
 /// The preamble of a picture the user sent that the vision run could not read.
 const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]";
 
 /// The body a picture-only line carries in place of the user's text.
 const NO_TEXT: &str = "[用户未附文字]";
-
-/// The clothing line of her with nothing on.
-const NAKED: &str = "什么都没穿";
 
 /// What `[此刻状态]` says of her on a turn that accepts an `ask_wear` (spec
 /// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
@@ -218,19 +247,15 @@ impl TurnFacts {
     }
 
     /// What she is shown wearing for `line`, her clothing this turn: with a
-    /// half undress, `line` half undone ([`half_undressed`]),
-    /// over 「衣服」 when `line` is blank or missing, and 「什么都没穿」 left as
-    /// it is; otherwise `line` unchanged (spec 2026-12-05-fkk-and-thrill-
-    /// moves-design.md §6, §8).
+    /// half undress, `line` half undone ([`half_over`]: over 「衣服」 when
+    /// `line` is blank or missing, 「什么都没穿」 and a line already half
+    /// undone left as they are); otherwise `line` unchanged (spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6, §8).
     pub(crate) fn shown_clothing(&self, line: Option<&str>) -> Option<String> {
         if self.undress != Some(Undress::Half) {
             return line.map(str::to_string);
         }
-        match line.map(str::trim).filter(|l| !l.is_empty()) {
-            Some(NAKED) => Some(NAKED.to_string()),
-            Some(l) => Some(half_undressed(l)),
-            None => Some(half_undressed("衣服")),
-        }
+        Some(half_over(line))
     }
 
     /// `[上次所在]`: the stored place with its age, without a limit (spec
@@ -339,7 +364,7 @@ impl TurnFacts {
 mod tests {
     use super::*;
     use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
-    use crate::prompt::EventLines;
+    use crate::prompt::{half_undressed, EventLines};
     use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
     use eros_engine_store::scene_state::StoredOutfit;
 
@@ -526,6 +551,44 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+    /// design.md §4.3: her stored outfit counts when it is not blank and was
+    /// inside the window, its lower edge included, at the moment asked of it.
+    #[test]
+    fn stored_outfit_is_inside_the_window_at_the_moment_and_not_blank() {
+        let before = |clothing: &str, seconds_ago| SceneBefore {
+            place: None,
+            outfit: Some(StoredOutfit {
+                clothing: clothing.into(),
+                source: Some("plan".into()),
+                wear: None,
+                seconds_ago,
+            }),
+        };
+        let turn = chrono::DateTime::parse_from_rfc3339("2026-12-07T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let second = chrono::Duration::seconds(1);
+        let at = |seconds_ago, moment| {
+            let before = before("毛衣", seconds_ago);
+            stored_outfit(&before, turn)
+                .and_then(|worn| worn.at(moment))
+                .map(str::to_string)
+        };
+        assert_eq!(at(45 * 60, turn).as_deref(), Some("毛衣"));
+        assert_eq!(at(45 * 60 + 1, turn), None);
+        // Asked a second before the turn, it was a second younger.
+        assert_eq!(at(45 * 60 + 1, turn - second).as_deref(), Some("毛衣"));
+        // Written after the moment asked of it.
+        assert_eq!(
+            at(60, turn - chrono::Duration::hours(1)).as_deref(),
+            Some("毛衣")
+        );
+        assert_eq!(stored_outfit(&before(" ", 60), turn), None);
+        assert_eq!(stored_outfit(&before("", 60), turn), None);
+        assert_eq!(stored_outfit(&SceneBefore::default(), turn), None);
+    }
+
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half
     /// undress goes over the line, or over 「衣服」 without one, and leaves
     /// 「什么都没穿」 as it is; any other undress shows the line unchanged.
@@ -550,6 +613,13 @@ mod tests {
         assert_eq!(
             half.shown_clothing(Some(" ")).as_deref(),
             Some(half_undressed("衣服").as_str())
+        );
+        // A line already half undone is not half undone again (spec
+        // 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+        // design.md §4.1).
+        assert_eq!(
+            half.shown_clothing(Some("瑜伽服，解开了一半")).as_deref(),
+            Some("瑜伽服，解开了一半")
         );
         for plain in [
             TurnFacts::default(),
