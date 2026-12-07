@@ -106,6 +106,10 @@ pub(crate) struct TurnFacts {
     pub scene: Option<String>,
     /// `刚才所在`: the place carried from before, when the director gave none.
     pub last_scene: Option<String>,
+    /// Whether the turn starts a together event, set while the scene director
+    /// is on: the place it carries is from before the action (spec
+    /// 2026-12-07-together-turn-without-after-design.md §4.1).
+    pub starts_event: bool,
     /// The composer's `[此刻状态]`: what she is doing, an accepted together
     /// action included.
     pub doing: Option<String>,
@@ -298,6 +302,18 @@ impl TurnFacts {
             ""
         } else {
             transcript
+        }
+    }
+
+    /// `[刚才所在]` as the composer and the steward read it: the place carried
+    /// from before, and nothing on a turn that starts a together event, where
+    /// it predates the action (spec 2026-12-07-together-turn-without-after-
+    /// design.md §4.2).
+    pub(crate) fn picture_last_scene(&self) -> Option<&str> {
+        if self.starts_event {
+            None
+        } else {
+            self.last_scene.as_deref()
         }
     }
 
@@ -783,5 +799,30 @@ mod tests {
         assert_eq!(f.picture_state().as_deref(), Some("在坐火车"));
         assert_eq!(f.picture_scene("上一轮的事"), "上一轮的事");
         assert_eq!(TurnFacts::default().picture_state(), None);
+    }
+
+    /// Spec 2026-12-07-together-turn-without-after-design.md §4.2: on a turn
+    /// that starts a together event the reply keeps the place from before,
+    /// and the picture reads none.
+    #[test]
+    fn the_picture_reads_no_carried_place_on_a_turn_that_starts_an_event() {
+        let carried = TurnFacts {
+            last_scene: Some("在地铁上".into()),
+            ..Default::default()
+        };
+        assert_eq!(carried.picture_last_scene(), Some("在地铁上"));
+        assert_eq!(
+            carried.event_lines().last_scene.as_deref(),
+            Some("在地铁上")
+        );
+        let starting = TurnFacts {
+            starts_event: true,
+            ..carried
+        };
+        assert_eq!(starting.picture_last_scene(), None);
+        assert_eq!(
+            starting.event_lines().last_scene.as_deref(),
+            Some("在地铁上")
+        );
     }
 }

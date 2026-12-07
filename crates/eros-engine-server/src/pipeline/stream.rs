@@ -5098,7 +5098,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     facts.body_state.as_deref(),
                     doing.as_deref(),
                     facts.scene.as_deref(),
-                    facts.last_scene.as_deref(),
+                    facts.picture_last_scene(),
                     facts.partner_gender,
                     companion,
                     facts.intimacy.as_deref(),
@@ -5190,7 +5190,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
         facts.body_state.as_deref(),
         doing.as_deref(),
         facts.scene.as_deref(),
-        facts.last_scene.as_deref(),
+        facts.picture_last_scene(),
         facts.partner_gender,
         companion,
         facts.intimacy.as_deref(),
@@ -6985,7 +6985,10 @@ pub(crate) fn run_stream_with(
                 // an enabled director the reply and the picture carry the
                 // stored place inside the window (spec 2026-12-04-turn-facts-
                 // and-scene-state-design.md §4.3, §6.4).
-                let turn_scene: Option<String> = match director_call.join().await {
+                let turn_scene: Option<crate::pipeline::scene::TurnScene> = match director_call
+                    .join()
+                    .await
+                {
                     Some(Ok(d)) => {
                         let (scene, failures) = crate::pipeline::scene::settle(
                             &state,
@@ -6994,6 +6997,7 @@ pub(crate) fn run_stream_with(
                             user_msg.user_message_id,
                             d,
                             plan.action_response,
+                            false,
                         );
                         pde_failures.extend(failures);
                         scene
@@ -7214,6 +7218,16 @@ pub(crate) fn run_stream_with(
                 // `reply_image` turn reads the user's text as sent and leaves
                 // the sent picture unset, the describe not having run (§4.4);
                 // the text path sets both below.
+                // The director's answer as the turn reads it: her scene, or
+                // on a turn it leaves without one the place from before the
+                // action, which only the reply carries (spec 2026-12-07-
+                // together-turn-without-after-design.md §4.2).
+                let answered = turn_scene.is_some();
+                let (here, before) = match turn_scene {
+                    Some(crate::pipeline::scene::TurnScene::Here(scene)) => (Some(scene), None),
+                    Some(crate::pipeline::scene::TurnScene::Before(place)) => (None, Some(place)),
+                    None => (None, None),
+                };
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -7221,7 +7235,8 @@ pub(crate) fn run_stream_with(
                     ),
                     driving_message: Some(user_msg.user_message_id),
                     before: scene_before,
-                    scene: turn_scene.clone(),
+                    scene: here,
+                    last_scene: before,
                     doing: picture_state,
                     under_way: crate::prompt::events_reply_text_starting(
                         &current,
@@ -7244,7 +7259,7 @@ pub(crate) fn run_stream_with(
                     undress,
                     ..Default::default()
                 };
-                if scene_director.is_some() && turn_scene.is_none() {
+                if scene_director.is_some() && !answered {
                     facts.last_scene = facts.carried_place().map(str::to_string);
                 }
 
@@ -7396,7 +7411,7 @@ pub(crate) fn run_stream_with(
                     let locale_bg = user_msg.user_locale;
                     let secretary_bg =
                         (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
-                            scene: turn_scene.clone(),
+                            scene: facts.scene.clone(),
                             user_image: facts.user_image.clone(),
                             stored_place: facts.stored_place().cloned(),
                             romance_compatible: pair.compatible,
@@ -8021,7 +8036,7 @@ pub(crate) fn run_stream_with(
                 let persona_bg = input.persona.clone();
                 let locale_bg = user_msg.user_locale;
                 let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
-                    scene: turn_scene.clone(),
+                    scene: facts.scene.clone(),
                     user_image: facts.user_image.clone(),
                     stored_place: facts.stored_place().cloned(),
                     romance_compatible: pair.compatible,
