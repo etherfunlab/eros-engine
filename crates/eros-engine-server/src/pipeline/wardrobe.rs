@@ -191,7 +191,10 @@ pub(crate) async fn inherited(
 /// accepted `ask_wear` (spec 2026-12-01-ask-wear-design.md §8). `[幸运色]`,
 /// right after `[穿搭设定]`, is the card's `lucky_color`, and absent without
 /// it (spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
-/// design.md §6). Pure.
+/// design.md §6). `[穿衣倾向]`, right after `[幸运色]` (after `[穿搭设定]`
+/// without one), is [`leanings`], and absent without one (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.1).
+/// Pure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn steward_payload(
     persona: &CompanionPersona,
@@ -219,8 +222,11 @@ pub(crate) fn steward_payload(
     let lucky = lucky_color(persona)
         .map(|c| format!("[幸运色]\n{c}\n\n"))
         .unwrap_or_default();
+    let leanings = leanings(persona)
+        .map(|l| format!("[穿衣倾向]\n{l}\n\n"))
+        .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n{lucky}[衣柜]\n{items}\n\n\
+        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n{lucky}{leanings}[衣柜]\n{items}\n\n\
          [上次穿着]\n{last_worn}\n\n{asked}{state}{place}{last_place}[此刻时间]\n{now}\n\n\
          [最近场景]\n{scene}\n\n[对方最新消息]\n{latest}",
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
@@ -238,7 +244,10 @@ pub(crate) fn steward_payload(
 /// already hold, each as sent, the empty string where the payload wrote
 /// `（无）`; `asked` only when the payload has `[对方想让她换上]` (spec
 /// 2026-12-01-ask-wear-design.md §8), `lucky_color` only when it has
-/// `[幸运色]`. Pure.
+/// `[幸运色]`, and `fear_cold: true`, `fear_heat: true` and `decorum`
+/// (`"love"` or `"dislike"`) each only when `[穿衣倾向]` has its line (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.1).
+/// Pure.
 fn steward_audit(
     persona: &CompanionPersona,
     worn: Option<&LastWorn>,
@@ -260,10 +269,60 @@ fn steward_audit(
     if let Some(c) = lucky_color(persona) {
         v["lucky_color"] = c.into();
     }
+    for key in ["fear_cold", "fear_heat"] {
+        if leaning_flag(persona, key) {
+            v[key] = true.into();
+        }
+    }
+    if let Some(d) = decorum(persona) {
+        v["decorum"] = d.into();
+    }
     if let Some(id) = generation_id {
         v["generation_id"] = id.into();
     }
     v
+}
+
+/// `fear_cold` and `fear_heat` read `true` only as a JSON `true`.
+fn leaning_flag(persona: &CompanionPersona, key: &str) -> bool {
+    persona
+        .genome
+        .art_metadata
+        .get(key)
+        .and_then(|v| v.as_bool())
+        == Some(true)
+}
+
+/// `decorum` as `love` or `dislike`; any other value reads as absent.
+fn decorum(persona: &CompanionPersona) -> Option<&'static str> {
+    match meta_str(persona, "decorum") {
+        Some("love") => Some("love"),
+        Some("dislike") => Some("dislike"),
+        _ => None,
+    }
+}
+
+/// `[穿衣倾向]` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
+/// coat-design.md §8.1): one line per card key that says something, `\n`-joined,
+/// in this order: `怕冷` (`fear_cold: true`), `怕热` (`fear_heat: true`),
+/// `爱体面` (`decorum: love`) or `不在乎体面` (`decorum: dislike`). `None` when
+/// no key does.
+fn leanings(persona: &CompanionPersona) -> Option<String> {
+    let lines: Vec<&str> = [
+        leaning_flag(persona, "fear_cold").then_some("怕冷"),
+        leaning_flag(persona, "fear_heat").then_some("怕热"),
+        decorum(persona).map(|d| {
+            if d == "love" {
+                "爱体面"
+            } else {
+                "不在乎体面"
+            }
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// `[穿搭设定]`: the card's `art_metadata.clothing`; a value of the wrong
@@ -534,6 +593,153 @@ mod tests {
                 .get("lucky_color")
                 .is_none());
         }
+    }
+
+    /// The steward payload for `p`, with the sections of [`EVERY_SECTION`].
+    fn payload_for(p: &CompanionPersona) -> String {
+        let worn = LastWorn {
+            clothing: "米色开衫".into(),
+            source: Some("steward".into()),
+            wear: None,
+            minutes: 10,
+        };
+        steward_payload(
+            p,
+            Some(&worn),
+            None,
+            Some("短途旅游；在坐火车"),
+            None,
+            None,
+            &taipei_evening(),
+            "SCENE",
+            "LATEST",
+        )
+    }
+
+    fn audit_for(p: &CompanionPersona) -> serde_json::Value {
+        let worn = LastWorn {
+            clothing: "米色开衫".into(),
+            source: Some("steward".into()),
+            wear: None,
+            minutes: 10,
+        };
+        steward_audit(p, Some(&worn), None, &taipei_evening(), "ok", None)
+    }
+
+    const LEANINGS_META: [(&str, &str); 3] = [
+        ("appearance", "auburn hair"),
+        ("clothing", "平时穿白衬衫配百褶裙"),
+        ("timezone", "Asia/Taipei"),
+    ];
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.1: `[穿衣倾向]` right after `[幸运色]` (after `[穿搭设定]` without
+    /// one), one line per key in the table's order.
+    #[test]
+    fn the_leanings_follow_the_lucky_color() {
+        let mut with = test_persona_with_meta(&LEANINGS_META);
+        with.genome.art_metadata["lucky_color"] = serde_json::json!("红色");
+        with.genome.art_metadata["fear_cold"] = serde_json::json!(true);
+        with.genome.art_metadata["fear_heat"] = serde_json::json!(true);
+        with.genome.art_metadata["decorum"] = serde_json::json!("love");
+        assert_eq!(
+            payload_for(&with),
+            EVERY_SECTION.replace(
+                "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                "平时穿白衬衫配百褶裙\n\n[幸运色]\n红色\n\n[穿衣倾向]\n怕冷\n怕热\n爱体面\n\n[衣柜]"
+            )
+        );
+
+        // Without a lucky colour the section follows `[穿搭设定]`.
+        let mut plain = test_persona_with_meta(&LEANINGS_META);
+        plain.genome.art_metadata["fear_cold"] = serde_json::json!(true);
+        plain.genome.art_metadata["fear_heat"] = serde_json::json!(true);
+        plain.genome.art_metadata["decorum"] = serde_json::json!("love");
+        assert_eq!(
+            payload_for(&plain),
+            EVERY_SECTION.replace(
+                "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                "平时穿白衬衫配百褶裙\n\n[穿衣倾向]\n怕冷\n怕热\n爱体面\n\n[衣柜]"
+            )
+        );
+
+        // Each key alone, and `decorum: dislike`.
+        for (key, val, line) in [
+            ("fear_cold", serde_json::json!(true), "怕冷"),
+            ("fear_heat", serde_json::json!(true), "怕热"),
+            ("decorum", serde_json::json!("love"), "爱体面"),
+            ("decorum", serde_json::json!("dislike"), "不在乎体面"),
+        ] {
+            let mut p = test_persona_with_meta(&LEANINGS_META);
+            p.genome.art_metadata[key] = val;
+            assert_eq!(
+                payload_for(&p),
+                EVERY_SECTION.replace(
+                    "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                    &format!("平时穿白衬衫配百褶裙\n\n[穿衣倾向]\n{line}\n\n[衣柜]")
+                ),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            leanings(&with).as_deref(),
+            Some("怕冷\n怕热\n爱体面"),
+            "lines joined by a newline"
+        );
+    }
+
+    #[test]
+    fn no_leanings_no_section() {
+        let bare = test_persona_with_meta(&LEANINGS_META);
+        assert_eq!(payload_for(&bare), EVERY_SECTION);
+        assert_eq!(leanings(&bare), None);
+        for (key, val) in [
+            ("fear_cold", serde_json::json!(false)),
+            ("fear_cold", serde_json::json!("yes")),
+            ("fear_heat", serde_json::json!(false)),
+            ("fear_heat", serde_json::json!(1)),
+            ("decorum", serde_json::json!("neutral")),
+            ("decorum", serde_json::json!(true)),
+            ("decorum", serde_json::json!("Love")),
+            ("decorum", serde_json::json!("")),
+            ("decorum", serde_json::Value::Null),
+        ] {
+            let mut p = test_persona_with_meta(&LEANINGS_META);
+            p.genome.art_metadata[key] = val.clone();
+            assert_eq!(payload_for(&p), EVERY_SECTION, "{key}: {val}");
+            assert_eq!(leanings(&p), None, "{key}: {val}");
+            let audit = audit_for(&p);
+            for field in ["fear_cold", "fear_heat", "decorum"] {
+                assert!(audit.get(field).is_none(), "{key}: {val}: {audit}");
+            }
+        }
+    }
+
+    /// The audit records each key only when its line was sent.
+    #[test]
+    fn the_audit_records_the_leanings_it_sent() {
+        let mut all = test_persona_with_meta(&LEANINGS_META);
+        all.genome.art_metadata["fear_cold"] = serde_json::json!(true);
+        all.genome.art_metadata["fear_heat"] = serde_json::json!(true);
+        all.genome.art_metadata["decorum"] = serde_json::json!("love");
+        let audit = audit_for(&all);
+        assert_eq!(audit["fear_cold"], true);
+        assert_eq!(audit["fear_heat"], true);
+        assert_eq!(audit["decorum"], "love");
+
+        let mut p = test_persona_with_meta(&LEANINGS_META);
+        p.genome.art_metadata["decorum"] = serde_json::json!("dislike");
+        let audit = audit_for(&p);
+        assert_eq!(audit["decorum"], "dislike");
+        assert!(audit.get("fear_cold").is_none());
+        assert!(audit.get("fear_heat").is_none());
+
+        let mut p = test_persona_with_meta(&LEANINGS_META);
+        p.genome.art_metadata["fear_heat"] = serde_json::json!(true);
+        let audit = audit_for(&p);
+        assert_eq!(audit["fear_heat"], true);
+        assert!(audit.get("fear_cold").is_none());
+        assert!(audit.get("decorum").is_none());
     }
 
     /// The payload [`payload_has_every_section_in_order`] builds.
