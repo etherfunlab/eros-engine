@@ -462,12 +462,16 @@ model_name_display_override = true
 # on such a kind is ignored. An accepted ask_wear turn of an fkk event is
 # dressed as asked: neither 什么都没穿 nor that line applies; an ask_wear that
 # carries fkk itself writes that line over the outfit it asks for, on its own
-# picture. A sex together
-# with fkk and remain_clothing: true writes that line, with 衣服, for her
-# [此刻穿着] and for the partner in [亲密], for any pair. A custom prompt
-# should turn that line into one concrete state of that person's garment, as
-# the built-in does; an image model draws a named state, and otherwise
-# collapses to fully dressed or naked.
+# picture. A sex together with remain_clothing: true keeps her as she was
+# when the user asked for it: what the event then under way had her in
+# (什么都没穿 during a naturism event or an act with the defaults), else her
+# stored outfit, else 穿着衣服. With fkk as well, that is followed by
+# ，解开了一半 (衣服 when nothing is known; 什么都没穿 stays so). The partner
+# in [亲密] reads 什么都没穿 when she does, and otherwise 穿着衣服, or
+# 衣服，解开了一半 with fkk, for any pair. A custom prompt
+# should turn a half-undone line into one concrete state of that person's
+# garment, as the built-in does; an image model draws a named state, and
+# otherwise collapses to fully dressed or naked.
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.

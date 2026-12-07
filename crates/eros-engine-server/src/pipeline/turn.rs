@@ -29,6 +29,19 @@ pub(crate) fn within_window(seconds_ago: i64) -> bool {
     seconds_ago <= i64::from(WINDOW_MINUTES) * 60
 }
 
+/// Her stored outfit when it is inside the window and not blank, whoever
+/// dressed her: what she had on before a passion act that keeps clothes on,
+/// when no event dressed her (spec 2026-12-07-sex-together-remain-clothing-
+/// reads-what-she-wears-design.md §4.3).
+pub(crate) fn stored_outfit(before: &SceneBefore) -> Option<&str> {
+    before
+        .outfit
+        .as_ref()
+        .filter(|o| within_window(o.seconds_ago))
+        .map(|o| o.clothing.trim())
+        .filter(|c| !c.is_empty())
+}
+
 /// The preamble of a picture the user sent that the vision run could not read.
 const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]";
 
@@ -517,6 +530,27 @@ mod tests {
             line(UserAction::JogTogether, Some(Undress::Half)),
             "（想和你一起慢跑）走吧\n对方想和你一起慢跑，你接受了。"
         );
+    }
+
+    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+    /// design.md §4.3: her stored outfit counts inside the window, its lower
+    /// edge included, and when it is not blank.
+    #[test]
+    fn stored_outfit_is_inside_the_window_and_not_blank() {
+        let before = |clothing: &str, seconds_ago| SceneBefore {
+            place: None,
+            outfit: Some(StoredOutfit {
+                clothing: clothing.into(),
+                source: Some("plan".into()),
+                wear: None,
+                seconds_ago,
+            }),
+        };
+        assert_eq!(stored_outfit(&before("毛衣", 45 * 60)), Some("毛衣"));
+        assert_eq!(stored_outfit(&before("毛衣", 45 * 60 + 1)), None);
+        assert_eq!(stored_outfit(&before(" ", 60)), None);
+        assert_eq!(stored_outfit(&before("", 60)), None);
+        assert_eq!(stored_outfit(&SceneBefore::default()), None);
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half
