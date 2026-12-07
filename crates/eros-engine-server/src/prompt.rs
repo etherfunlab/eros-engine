@@ -2137,17 +2137,45 @@ pub(crate) fn half_undressed(base: &str) -> String {
 
 /// What she is shown wearing when `line`, her clothing, is half undone:
 /// [`half_undressed`] over it, over 「衣服」 when it is blank or missing. Three
-/// lines stay as they are: 「什么都没穿」, 「半裸」, which names no garment, and
-/// one already half undone (spec 2026-12-07-sex-together-remain-clothing-
-/// reads-what-she-wears-design.md §4.1).
+/// lines stay as they are: a naked one ([`is_naked_line`]), 「半裸」, which
+/// names no garment, and one already half undone (spec 2026-12-07-sex-
+/// together-remain-clothing-reads-what-she-wears-design.md §4.1; spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.2).
 pub(crate) fn half_over(line: Option<&str>) -> String {
     match line.map(str::trim).filter(|l| !l.is_empty()) {
         None => half_undressed("衣服"),
-        Some(l) if l == "什么都没穿" || l == "半裸" || l.ends_with("，解开了一半") => {
+        Some(l) if is_naked_line(l) || l == "半裸" || l.ends_with("，解开了一半") => {
             l.to_string()
         }
         Some(l) => half_undressed(l),
     }
+}
+
+/// The engine's naked line as a persona who fears the cold is shown in it:
+/// a coat over her shoulders and nothing under it (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2).
+pub(crate) const COAT_LINE: &str = "身上只披着一件外套，里面什么都没穿";
+
+/// Whether `line` says she is naked: 「什么都没穿」, or [`COAT_LINE`], which
+/// counts as naked wherever the engine asks (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2).
+pub(crate) fn is_naked_line(line: &str) -> bool {
+    line == "什么都没穿" || line == COAT_LINE
+}
+
+/// Whether a persona who fears the cold (`cold`) keeps a coat over `line`,
+/// the engine's clothing in the event `kind`: the line is 「什么都没穿」 and
+/// the event is neither wet nor sunbathing (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2). Whether she was
+/// stripped since the event began is the caller's read.
+pub(crate) fn coat_applies(
+    line: &str,
+    kind: eros_engine_core::events::EventKind,
+    cold: bool,
+) -> bool {
+    cold && line == "什么都没穿"
+        && !kind.is_wet()
+        && kind != eros_engine_core::events::EventKind::SunbathingTogether
 }
 
 /// The picture of the passion act `act` (none for her own ask's row: the
@@ -2155,10 +2183,12 @@ pub(crate) fn half_over(line: Option<&str>) -> String {
 /// 2026-11-27 §7.2). `remain_clothing: true` keeps her as she was: `had_on`,
 /// what she was shown wearing before the act, or 「穿着衣服」 when nothing is
 /// known; with `fkk` it is half undone ([`half_over`]), for any pair. The
-/// user's side is 「什么都没穿」 when hers is, and otherwise 「穿着衣服」, half
-/// undone over 「衣服」 with `fkk`. Every other shape reads neither `had_on`
-/// nor `fkk` (spec 2026-12-07-sex-together-remain-clothing-reads-what-she-
-/// wears-design.md §4.1, §4.2).
+/// user's side is 「什么都没穿」 when hers is naked ([`is_naked_line`], the
+/// coat included), and otherwise 「穿着衣服」, half undone over 「衣服」 with
+/// `fkk`. Every other shape reads neither `had_on` nor `fkk` (spec
+/// 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-design.md
+/// §4.1, §4.2; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+/// design.md §8.2).
 pub(crate) fn intimacy(
     act: Option<&UserAction>,
     fkk: bool,
@@ -2192,7 +2222,7 @@ pub(crate) fn intimacy(
                 (false, Some(line)) => line.to_string(),
                 (false, None) => DRESSED.to_string(),
             };
-            let theirs = match (her == NAKED, fkk) {
+            let theirs = match (is_naked_line(&her), fkk) {
                 (true, _) => NAKED.to_string(),
                 (false, true) => half_undressed("衣服"),
                 (false, false) => DRESSED.to_string(),
@@ -2229,7 +2259,8 @@ pub(crate) const SWIM_NAKED_CHEMISTRY: f64 = 0.95;
 /// `virgin` starts as the card's `is_virgin`; `coin` picks tier 1's swimsuit.
 /// `romance_compatible` and `chemistry` are the pair as
 /// `scope::pair_read` reads it (spec 2026-12-05-sauna-ladder-and-ask-wear-
-/// fkk-design.md §5).
+/// fkk-design.md §5). `cold` is the card's `fear_cold`, which keeps a coat
+/// over her naked line ([`coat_applies`]).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WaterWear {
     pub romance_compatible: bool,
@@ -2237,18 +2268,21 @@ pub(crate) struct WaterWear {
     pub virgin: bool,
     pub chemistry: f64,
     pub coin: bool,
+    pub cold: bool,
 }
 
 impl WaterWear {
-    /// The persona's gender and card virginity, the pair's compatibility and
-    /// chemistry as `pair` reads them, and a fair coin.
+    /// The persona's gender, card virginity and `fear_cold`, the pair's
+    /// compatibility and chemistry as `pair` reads them, and a fair coin.
     pub(crate) fn of(persona: &CompanionPersona, pair: eros_engine_core::scope::PairRead) -> Self {
+        let traits = persona_traits(persona);
         WaterWear {
             romance_compatible: pair.compatible,
             wearer: wearer(persona),
-            virgin: persona_traits(persona).is_virgin,
+            virgin: traits.is_virgin,
             chemistry: pair.chemistry,
             coin: rand::thread_rng().gen(),
+            cold: traits.fear_cold,
         }
     }
 
@@ -7013,6 +7047,7 @@ mod tests {
             virgin,
             chemistry,
             coin,
+            cold: false,
         }
     }
 
@@ -7389,6 +7424,99 @@ mod tests {
         );
         assert_eq!(i.her_clothing, "半裸");
         assert!(i.section.ends_with("对方穿着：什么都没穿"), "{}", i.section);
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: a persona who fears the cold keeps a coat over 「什么都没穿」 on
+    /// every dry naked event, a bare `fkk` one and sex included; never in the
+    /// water, the sauna or sunbathing, never over any other line, and never
+    /// without `fear_cold`.
+    #[test]
+    fn coat_applies_on_dry_naked_events() {
+        use eros_engine_core::events::EventKind::{
+            HavingSexTogether, NakedDancingTogether, NakedHikingTogether, NakedHorseRidingTogether,
+            NakedMassagingTogether, NakedSkiingTogether, NakedYogaTogether, SkiingTogether,
+            StreakingTogether, SunbathingTogether, WalkingTogether,
+        };
+        use eros_engine_core::events::{ActionGroup, EventKind};
+        const NAKED: &str = "什么都没穿";
+        for k in [
+            NakedSkiingTogether,
+            NakedYogaTogether,
+            NakedHikingTogether,
+            NakedHorseRidingTogether,
+            NakedDancingTogether,
+            NakedMassagingTogether,
+            StreakingTogether,
+            HavingSexTogether,
+            // Bare by `fkk`.
+            SkiingTogether,
+            WalkingTogether,
+        ] {
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+            assert!(!coat_applies(NAKED, k, false), "{k:?}");
+        }
+        let every = || EventKind::ALL.into_iter().chain(EventKind::SPECIAL);
+        for k in every().filter(|k| k.together_group() == Some(ActionGroup::Nude) && !k.is_wet()) {
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+        }
+        let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
+        assert_eq!(wet.len(), 11);
+        for k in wet {
+            assert!(!coat_applies(NAKED, k, true), "{k:?}");
+        }
+        assert!(!coat_applies(NAKED, SunbathingTogether, true));
+        let half = half_over(Some("瑜伽服"));
+        for line in [
+            "String bikini",
+            "plain one-piece swimsuit",
+            "半裸",
+            half.as_str(),
+            towel_line(true),
+            "身上只穿着一件浴袍",
+            COAT_LINE,
+            "",
+        ] {
+            assert!(!coat_applies(line, NakedSkiingTogether, true), "{line}");
+        }
+        // `WaterWear::of` reads the card's `fear_cold`: only a JSON `true`.
+        let pair = eros_engine_core::scope::pair_read(AffinityScope::default(), 0.5);
+        let mut p = fixture_persona();
+        assert!(!WaterWear::of(&p, pair).cold);
+        set_meta(&mut p, "fear_cold", serde_json::json!(true));
+        assert!(WaterWear::of(&p, pair).cold);
+        set_meta(&mut p, "fear_cold", serde_json::json!("yes"));
+        assert!(!WaterWear::of(&p, pair).cold);
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: the coat line counts as naked wherever the engine asks: a half
+    /// undress leaves it as it is, and the user's side of a passion act that
+    /// keeps her in it reads naked.
+    #[test]
+    fn the_coat_reads_as_naked() {
+        use eros_engine_core::types::{RemainClothing, UserAction};
+        assert!(is_naked_line("什么都没穿"));
+        assert!(is_naked_line(COAT_LINE));
+        assert!(!is_naked_line("半裸"));
+        assert!(!is_naked_line("上身什么都没穿"));
+        assert_eq!(half_over(Some(COAT_LINE)), COAT_LINE);
+        let act = UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: RemainClothing::Flag(true),
+            ignore_orientation: false,
+            protection: true,
+        };
+        for fkk in [false, true] {
+            let i = intimacy(Some(&act), fkk, Some(COAT_LINE), None, Wearer::Female);
+            assert_eq!(i.her_clothing, COAT_LINE, "fkk {fkk}");
+            assert!(
+                i.section.ends_with("对方穿着：什么都没穿"),
+                "fkk {fkk}: {}",
+                i.section
+            );
+        }
     }
 
     /// Spec 2026-12-05-fkk-half-undress-wording-design.md §3.
@@ -11957,6 +12085,7 @@ mod tests {
                     virgin,
                     chemistry,
                     coin: false,
+                    cold: false,
                 };
                 for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
                     assert_eq!(

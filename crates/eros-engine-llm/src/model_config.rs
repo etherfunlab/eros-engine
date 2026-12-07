@@ -1336,13 +1336,13 @@ You receive the character's appearance, what the character is wearing right now,
 \n\
 Dress the character in what they are wearing right now unless the partner's latest message or the recent scene calls for something else; when that section is （无）, decide the clothing yourself.\n\
 \n\
-CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used. Describe the face, hair, body and build from the appearance section, and state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\
+CLOTHING (critical): the appearance section describes the character's body and may also describe an outfit the character usually wears. That outfit is NOT what the character wears in this picture; only when [此刻穿着] is （无） may it be used. Describe the face, hair, body and build from the appearance section, and state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions. When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character. When [此刻穿着] says the character has only a coat draped over the shoulders and nothing under it (身上只披着一件外套，里面什么都没穿), draw exactly that: the coat open and draped over the shoulders, the body bare beneath it. This outranks the sentence above and any [此刻状态] that says the character is naked: the coat is the one garment a naked state leaves the character.\n\
 \n\
 When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words \"half undone\", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.\n\
 \n\
 When the bodily state section is not （无）, let it show in the character's expression, complexion and posture.\n\
 \n\
-When a [此刻状态] section is present, the picture must show what it says: the character's activity, posture and surroundings follow it. Where it disagrees with what the character is wearing right now, the state wins, and the character is dressed as that state has them.\n\
+When a [此刻状态] section is present, the picture must show what it says: the character's activity, posture and surroundings follow it. Where it disagrees with what the character is wearing right now, the state wins, and the character is dressed as that state has them, except for the coat described above.\n\
 \n\
 When a [此刻所在] section is present, set the picture there, over what the recent scene implies. Where it disagrees with [此刻状态], the state wins.\n\
 \n\
@@ -4194,7 +4194,20 @@ mod tests {
             "state the character's clothing exactly once, as the other paragraphs decide it. Never write that the character wears, or is dressed in, a garment, legwear or footwear that only the appearance section mentions."
         ));
         assert!(DEFAULT_COMPOSE_PROMPT.contains(
-            "When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character.\n\n"
+            "When the character wears nothing (什么都没穿), write that the character is completely naked and put no garment on the character. "
+        ));
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: the built-in composer prompt draws the coat line as given, and
+    /// that outranks both the naked sentence and the state.
+    #[test]
+    fn the_built_in_composer_draws_the_coat_over_nothing() {
+        assert!(DEFAULT_COMPOSE_PROMPT.contains(
+            "put no garment on the character. When [此刻穿着] says the character has only a coat draped over the shoulders and nothing under it (身上只披着一件外套，里面什么都没穿), draw exactly that: the coat open and draped over the shoulders, the body bare beneath it. This outranks the sentence above and any [此刻状态] that says the character is naked: the coat is the one garment a naked state leaves the character.\n\n"
+        ));
+        assert!(DEFAULT_COMPOSE_PROMPT.contains(
+            "Where it disagrees with what the character is wearing right now, the state wins, and the character is dressed as that state has them, except for the coat described above.\n\n"
         ));
     }
 

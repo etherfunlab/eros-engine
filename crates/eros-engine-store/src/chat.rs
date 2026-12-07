@@ -1316,6 +1316,33 @@ impl<'a> ChatRepo<'a> {
         tx.commit().await
     }
 
+    /// Whether she accepted an `ask_strip` or a `strip` on a user's message
+    /// of any session of `instance_id` sent from `since` to `by`, both
+    /// included: what takes her coat off for the rest of a naked event (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2). Any rung of an `ask_strip` counts. One statement.
+    pub async fn strip_accepted_between(
+        &self,
+        instance_id: Uuid,
+        since: DateTime<Utc>,
+        by: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.chat_messages m \
+                             WHERE m.session_id IN (SELECT s.id FROM engine.chat_sessions s \
+                                                     WHERE s.instance_id = $1) \
+                               AND m.role = 'user' \
+                               AND m.sent_at >= $2 AND m.sent_at <= $3 \
+                               AND m.metadata -> 'action' ->> 'type' IN ('ask_strip', 'strip') \
+                               AND m.metadata -> 'action' ->> 'response' = 'accept')",
+        )
+        .bind(instance_id)
+        .bind(since)
+        .bind(by)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Mark a user message as having received a `ghost` decision from the
     /// pipeline. Idempotent — re-marking is a no-op.
     pub async fn mark_user_message_ghosted(
@@ -2419,6 +2446,94 @@ mod tests {
         .await
         .unwrap();
         assert!(rls);
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: an accepted `ask_strip` or `strip` on a user's message of any
+    /// session of the instance, from `since` to `by` inclusive.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn strip_accepted_between_reads_the_instances_accepted_strips(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let since: DateTime<Utc> = "2026-12-08T12:00:00Z".parse().unwrap();
+        let by = since + chrono::Duration::minutes(30);
+        let at = |mins: i64| since + chrono::Duration::minutes(mins);
+        // One message of `role` with `action` as its `metadata.action`, sent
+        // at `sent_at` in a second session of a fresh instance; the read of
+        // that instance, or of another one with `elsewhere`.
+        let read = |role: &'static str,
+                    action: serde_json::Value,
+                    sent_at: DateTime<Utc>,
+                    elsewhere: bool| {
+            let pool = pool.clone();
+            async move {
+                let owner = Uuid::new_v4();
+                let instance_id = seed_persona_instance(&pool, owner).await;
+                ChatRepo { pool: &pool }
+                    .create_session(owner, instance_id)
+                    .await
+                    .unwrap();
+                let second: Uuid = sqlx::query_scalar(
+                    "INSERT INTO engine.chat_sessions (user_id, instance_id) \
+                     VALUES ($1, $2) RETURNING id",
+                )
+                .bind(owner)
+                .bind(instance_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                     VALUES ($1, $2, '', $3, $4)",
+                )
+                .bind(second)
+                .bind(role)
+                .bind(serde_json::json!({ "action": action }))
+                .bind(sent_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+                let read_for = if elsewhere {
+                    seed_persona_instance(&pool, owner).await
+                } else {
+                    instance_id
+                };
+                ChatRepo { pool: &pool }
+                    .strip_accepted_between(read_for, since, by)
+                    .await
+                    .unwrap()
+            }
+        };
+        let accepted = |kind: &str| serde_json::json!({"type": kind, "response": "accept"});
+        assert!(read("user", accepted("ask_strip"), at(10), false).await);
+        assert!(read("user", accepted("strip"), at(10), false).await);
+        assert!(read("user", accepted("ask_strip"), since, false).await);
+        assert!(read("user", accepted("strip"), by, false).await);
+        assert!(
+            !read(
+                "user",
+                serde_json::json!({"type": "ask_strip", "response": "refuse"}),
+                at(10),
+                false
+            )
+            .await
+        );
+        assert!(
+            !read(
+                "user",
+                serde_json::json!({"type": "ask_strip"}),
+                at(10),
+                false
+            )
+            .await
+        );
+        assert!(!read("user", accepted("ask_strip"), at(-1), false).await);
+        assert!(!read("user", accepted("strip"), at(31), false).await);
+        assert!(!read("user", accepted("ask_strip"), at(10), true).await);
+        assert!(!read("user", accepted("kiss"), at(10), false).await);
+        assert!(!read("assistant", accepted("strip"), at(10), false).await);
+        // Nothing in the instance at all.
+        let empty = seed_persona_instance(&pool, Uuid::new_v4()).await;
+        assert!(!repo.strip_accepted_between(empty, since, by).await.unwrap());
     }
 
     #[sqlx::test(migrations = "./migrations")]

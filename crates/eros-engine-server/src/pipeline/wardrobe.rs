@@ -1027,6 +1027,7 @@ mod tests {
             virgin: false,
             chemistry,
             coin: true,
+            cold: false,
         }
     }
 
