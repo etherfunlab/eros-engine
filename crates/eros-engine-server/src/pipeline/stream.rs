@@ -6252,11 +6252,7 @@ pub(crate) fn run_stream_with(
         let mut killswitch_hints: Vec<String> = Vec::new();
         // A give of something she does not use is rolled before the judge,
         // so the judge writes for the outcome (spec 2026-10-28 §3.1).
-        let give_refused = pde::refuses_give(
-            &input.event,
-            crate::prompt::persona_habits(&input.persona),
-            rand::thread_rng().gen(),
-        );
+        let give_refused = pde::refuses_give(&input.event, &traits, rand::thread_rng().gen());
         // A strip an incompatible pair cannot have (spec 2026-11-08-strip-and-
         // world-setting-design.md §2.1): decided here too, so the judge writes
         // for the outcome.

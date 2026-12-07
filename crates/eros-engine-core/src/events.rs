@@ -1468,18 +1468,36 @@ pub struct PersonaTraits {
     pub dance: Taste,
     pub naturism: Taste,
     pub risky: Taste,
-    /// `art_metadata.reading` and `bet`: each reads a reply sentence; `reading`
-    /// also weighs the `reading` life event, `bet` is read by the taste roll
-    /// on a `bet` action (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
-    /// and-coat-design.md §2).
+    /// `art_metadata.reading`: a reply sentence, and the weight of the
+    /// `reading` life event (spec 2026-12-08-card-v1-5-persona-keys-weather-
+    /// rides-and-coat-design.md §2).
     pub reading: Taste,
+    /// `art_metadata.bet`: a reply sentence, and what the taste roll reads on
+    /// a `bet` action when it is `love` or `dislike`, ahead of `risky` (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2.2).
     pub bet: Taste,
-    /// `art_metadata.loves_money`, `fear_cold`, `fear_heat`, `narcissistic`:
-    /// each `true` only for a JSON `true`; a reply sentence, and what else the
-    /// spec's §2 says each moves.
+    /// `art_metadata.loves_money`: `true` only for a JSON `true`. A reply
+    /// sentence, and the taste roll reads a `tip` and a `give` of a valuable as
+    /// `love` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+    /// design.md §2.3).
     pub loves_money: bool,
+    /// `art_metadata.fear_cold`: `true` only for a JSON `true`. A reply
+    /// sentence, and the taste roll lowers what it reads on `ski_together`
+    /// and `ski_naked_together` one step (spec 2026-12-08-card-v1-5-persona-
+    /// keys-weather-rides-and-coat-design.md §2.4).
     pub fear_cold: bool,
+    /// `art_metadata.fear_heat`: `true` only for a JSON `true`. A reply
+    /// sentence, and the taste roll lowers what it reads on `sauna_together`,
+    /// `hot_spring_together`, `hot_spring_naked_together` and
+    /// `sunbathe_together` one step, as a `dislike` where it reads none; the
+    /// habit roll takes it as a reason to refuse `hotpot_together` (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2.4).
     pub fear_heat: bool,
+    /// `art_metadata.narcissistic`: `true` only for a JSON `true`. A reply
+    /// sentence, and the weight of the `taking_selfie` life event (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
     pub narcissistic: bool,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
