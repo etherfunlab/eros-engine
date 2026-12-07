@@ -4845,6 +4845,7 @@ pub(crate) async fn passion_scene(
     let intimacy = crate::prompt::intimacy(
         act.as_ref(),
         fkk,
+        None,
         user_gender,
         crate::prompt::wearer(persona),
     );

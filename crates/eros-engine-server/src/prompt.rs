@@ -2144,17 +2144,23 @@ pub(crate) fn half_over(line: Option<&str>) -> String {
 
 /// The picture of the passion act `act` (none for her own ask's row: the
 /// defaults), for a user of `user` gender and a persona of `persona`'s (spec
-/// 2026-11-27 §7.2). With `fkk`, `remain_clothing: true` dresses both sides
-/// [`half_undressed`] over 「衣服」, for any pair; every other shape reads as
-/// without it (spec 2026-12-05-fkk-and-thrill-moves-design.md §8).
+/// 2026-11-27 §7.2). `remain_clothing: true` keeps her as she was: `had_on`,
+/// what she was shown wearing before the act, or 「穿着衣服」 when nothing is
+/// known; with `fkk` it is half undone ([`half_over`]), for any pair. The
+/// user's side is 「什么都没穿」 when hers is, and otherwise 「穿着衣服」, half
+/// undone over 「衣服」 with `fkk`. Every other shape reads neither `had_on`
+/// nor `fkk` (spec 2026-12-07-sex-together-remain-clothing-reads-what-she-
+/// wears-design.md §4.1, §4.2).
 pub(crate) fn intimacy(
     act: Option<&UserAction>,
     fkk: bool,
+    had_on: Option<&str>,
     user: Option<crate::routes::companion_stream::UserGender>,
     persona: Wearer,
 ) -> Intimacy {
     use eros_engine_core::types::{Party, RemainClothing, SideClothing};
     const NAKED: &str = "什么都没穿";
+    const DRESSED: &str = "穿着衣服";
     let (active, remain) = match act {
         Some(UserAction::SexTogether {
             active,
@@ -2169,18 +2175,30 @@ pub(crate) fn intimacy(
         Some(SideClothing::HalfNaked) => "半裸".to_string(),
         Some(SideClothing::Custom(t)) => t.clone(),
     };
-    let (leading, led) = match &remain {
+    let (her, theirs) = match &remain {
         RemainClothing::Flag(false) => (NAKED.to_string(), NAKED.to_string()),
-        RemainClothing::Flag(true) if fkk => (half_undressed("衣服"), half_undressed("衣服")),
-        RemainClothing::Flag(true) => ("穿着衣服".to_string(), "穿着衣服".to_string()),
-        RemainClothing::Sides { active, passive } => {
-            (side(active.as_ref()), side(passive.as_ref()))
+        RemainClothing::Flag(true) => {
+            let had_on = had_on.map(str::trim).filter(|l| !l.is_empty());
+            let her = match (fkk, had_on) {
+                (true, _) => half_over(had_on),
+                (false, Some(line)) => line.to_string(),
+                (false, None) => DRESSED.to_string(),
+            };
+            let theirs = match (her == NAKED, fkk) {
+                (true, _) => NAKED.to_string(),
+                (false, true) => half_undressed("衣服"),
+                (false, false) => DRESSED.to_string(),
+            };
+            (her, theirs)
         }
-    };
-    let (her, theirs) = if lead == Party::Persona {
-        (leading, led)
-    } else {
-        (led, leading)
+        RemainClothing::Sides { active, passive } => {
+            let (leading, led) = (side(active.as_ref()), side(passive.as_ref()));
+            if lead == Party::Persona {
+                (leading, led)
+            } else {
+                (led, leading)
+            }
+        }
     };
     Intimacy {
         her_clothing: her,
@@ -7190,17 +7208,19 @@ mod tests {
         let i = intimacy(
             Some(&UserAction::sex_together()),
             false,
+            None,
             Some(UM),
             Wearer::Female,
         );
         assert_eq!(i.her_clothing, "什么都没穿");
         assert_eq!(i.section, "[亲密]\n主动的一方：对方\n对方穿着：什么都没穿");
         // Her own ask's row: no action, the same defaults.
-        assert_eq!(intimacy(None, false, Some(UM), Wearer::Female), i);
+        assert_eq!(intimacy(None, false, None, Some(UM), Wearer::Female), i);
         // `true`: both dressed.
         let i = intimacy(
             Some(&act(None, RemainClothing::Flag(true))),
             false,
+            None,
             Some(UM),
             Wearer::Female,
         );
@@ -7214,6 +7234,7 @@ mod tests {
         let i = intimacy(
             Some(&act(Some(Party::Persona), sides.clone())),
             false,
+            None,
             Some(UM),
             Wearer::Female,
         );
@@ -7223,6 +7244,7 @@ mod tests {
         let i = intimacy(
             Some(&act(Some(Party::User), sides)),
             false,
+            None,
             Some(UM),
             Wearer::Female,
         );
@@ -7235,6 +7257,7 @@ mod tests {
         let i = intimacy(
             Some(&act(Some(Party::User), one)),
             false,
+            None,
             None,
             Wearer::Other,
         );
@@ -7284,6 +7307,7 @@ mod tests {
             Some(&act(RemainClothing::Flag(true))),
             true,
             None,
+            None,
             Wearer::Female,
         );
         assert_eq!(i.her_clothing, half);
@@ -7297,6 +7321,7 @@ mod tests {
                 Some(&act(RemainClothing::Flag(true))),
                 false,
                 None,
+                None,
                 Wearer::Female
             )
             .her_clothing,
@@ -7306,6 +7331,7 @@ mod tests {
             intimacy(
                 Some(&act(RemainClothing::Flag(false))),
                 true,
+                None,
                 None,
                 Wearer::Female
             )
@@ -7324,8 +7350,8 @@ mod tests {
             protection: true,
         };
         assert_eq!(
-            intimacy(Some(&sided), true, None, Wearer::Female),
-            intimacy(Some(&sided), false, None, Wearer::Female)
+            intimacy(Some(&sided), true, None, None, Wearer::Female),
+            intimacy(Some(&sided), false, None, None, Wearer::Female)
         );
         // An act that ignores orientation, an incompatible pair's, is
         // dressed the same.
@@ -7337,9 +7363,86 @@ mod tests {
             protection: true,
         };
         assert_eq!(
-            intimacy(Some(&ignoring), true, None, Wearer::Female).her_clothing,
+            intimacy(Some(&ignoring), true, None, None, Wearer::Female).her_clothing,
             half
         );
+    }
+
+    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+    /// design.md §4.1, §4.2: `remain_clothing: true` keeps what she had on,
+    /// `fkk` half undoes it, and the user's side follows hers only when she
+    /// is naked.
+    #[test]
+    fn intimacy_keeps_what_she_had_on() {
+        use eros_engine_core::types::{RemainClothing, UserAction};
+        let act = |rc| UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: rc,
+            ignore_orientation: false,
+            protection: true,
+        };
+        let read = |fkk, had_on: Option<&str>| {
+            let i = intimacy(
+                Some(&act(RemainClothing::Flag(true))),
+                fkk,
+                had_on,
+                None,
+                Wearer::Female,
+            );
+            let theirs = i.section.rsplit("对方穿着：").next().unwrap().to_string();
+            (i.her_clothing, theirs)
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // Without fkk: she stays as she was.
+        assert_eq!(
+            read(false, Some("什么都没穿")),
+            pair("什么都没穿", "什么都没穿")
+        );
+        assert_eq!(read(false, Some("米色开衫")), pair("米色开衫", "穿着衣服"));
+        assert_eq!(
+            read(false, Some("米色开衫，解开了一半")),
+            pair("米色开衫，解开了一半", "穿着衣服")
+        );
+        assert_eq!(read(false, None), pair("穿着衣服", "穿着衣服"));
+        assert_eq!(read(false, Some(" ")), pair("穿着衣服", "穿着衣服"));
+        // With fkk: that, half undone.
+        assert_eq!(
+            read(true, Some("什么都没穿")),
+            pair("什么都没穿", "什么都没穿")
+        );
+        assert_eq!(
+            read(true, Some("米色开衫")),
+            pair("米色开衫，解开了一半", "衣服，解开了一半")
+        );
+        assert_eq!(
+            read(true, Some("米色开衫，解开了一半")),
+            pair("米色开衫，解开了一半", "衣服，解开了一半")
+        );
+        assert_eq!(read(true, Some("半裸")), pair("半裸", "衣服，解开了一半"));
+        assert_eq!(
+            read(true, None),
+            pair("衣服，解开了一半", "衣服，解开了一半")
+        );
+        // The other shapes do not read it.
+        for rc in [
+            RemainClothing::Flag(false),
+            RemainClothing::Sides {
+                active: None,
+                passive: None,
+            },
+        ] {
+            assert_eq!(
+                intimacy(
+                    Some(&act(rc.clone())),
+                    true,
+                    Some("米色开衫"),
+                    None,
+                    Wearer::Female
+                ),
+                intimacy(Some(&act(rc)), true, None, None, Wearer::Female)
+            );
+        }
     }
 
     /// Spec 2026-11-27-passion-group-design.md §7.1.
