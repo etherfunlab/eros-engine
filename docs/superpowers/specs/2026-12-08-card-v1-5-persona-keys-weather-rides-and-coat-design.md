@@ -192,9 +192,12 @@ adds nothing.
 |---|---|
 | `left` | 你的政治立场偏左。 |
 | `right` | 你的政治立场偏右。 |
-| `anarchist` | 你是无政府主义者。 |
+| `anarchist` | 你共情无政府主义者。 |
 | `utopian` | 你向往乌托邦。 |
-| `apolitical` | 你不懂政治。 |
+| `apolitical` | 你不太懂政治。 |
+
+Each sentence leans and does not assert an identity: it is idealistic,
+not cynical, and looks forward.
 
 One sentence with the others of §2.1, last in the order. It is read
 nowhere else: not by the judge, the composer, the steward, life events or
@@ -346,7 +349,9 @@ effect at all.
 key plus a rule where a slot exists; `milk_tea` as an item and a habit;
 rain and snow as `short` kinds, rain in any month and snow only in
 December to February on her clock; the taxi and the carriage, on a trip
-only; the five political stances; no religious stance, ever; card v1.5;
+only; the five political stances, worded to lean and not assert, idealistic,
+not cynical, forward-looking, and `anarchist` as 你共情无政府主义者;
+no religious stance, ever; card v1.5;
 a cold-fearing persona often in a coat, a heat-fearing one in light
 clothes, both together as a coat over light clothes or nothing; a persona who
 loves decorum in formal wear, minding her image and professionalism at
@@ -362,7 +367,7 @@ weighing `want_hot_spring` and `want_sauna` a third; milk tea's unit,
 curve, need move and effect words, and `diet` letting it pass; the
 weights, cooldowns and lengths of the four kinds; rain and snow neutral
 in place, with no picture; the taxi `modern`-only and the carriage
-`fantasy`-only; `apolitical` worded as 你不懂政治; the sentences' order;
+`fantasy`-only; `apolitical` worded as 你不太懂政治; the sentences' order;
 the name `decorum`, its `dislike` sentence and line; one `[穿衣倾向]`
 section for the three keys, its lines and its audit fields; the coat line;
 sunbathing left out of the coat; any rung of an `ask_strip` removing it;
