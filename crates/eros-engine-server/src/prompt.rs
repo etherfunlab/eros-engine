@@ -1411,7 +1411,11 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         OnATrain => "在坐火车",
         OnAPlane => "在飞机上",
         Driving => "在开车",
+        OnATaxi => "在出租车上",
+        OnACarriage => "在马车上",
         UsingToilet => "上厕所中",
+        Raining => "外面在下雨",
+        Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
         UsingToiletTogether => "和对方一起上厕所",
@@ -6571,6 +6575,21 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4, §5.
+    #[test]
+    fn rain_snow_and_the_two_rides_have_labels() {
+        use eros_engine_core::events::EventKind::*;
+        for (k, label) in [
+            (Raining, "外面在下雨"),
+            (Snowing, "外面在下雪"),
+            (OnATaxi, "在出租车上"),
+            (OnACarriage, "在马车上"),
+        ] {
+            assert_eq!(event_label(k), label, "{k:?}");
+        }
+    }
+
     #[test]
     fn having_sex_judge_suffix() {
         use eros_engine_core::events::EventKind;
@@ -7681,7 +7700,11 @@ mod tests {
                 "在坐火车",
                 "在飞机上",
                 "在开车",
+                "在出租车上",
+                "在马车上",
                 "上厕所中",
+                "外面在下雨",
+                "外面在下雪",
             ]
         );
     }

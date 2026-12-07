@@ -179,6 +179,12 @@ pub enum EventKind {
     OnAPlane,
     /// She is driving: only on a trip.
     Driving,
+    /// She is in a taxi: only on a trip, in a modern world (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5).
+    OnATaxi,
+    /// She is in a carriage: only on a trip, in a fantasy world (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5).
+    OnACarriage,
     /// She and the user take a bath together: written when the user accepts
     /// her `bathe_together` ask, or she accepts the user's `bath_together`.
     BathingTogether,
@@ -187,6 +193,13 @@ pub enum EventKind {
     OnADate,
     /// She is in the bathroom for a few minutes: any world, not a machine.
     UsingToilet,
+    /// It is raining where she is (spec 2026-12-08-card-v1-5-persona-keys-
+    /// weather-rides-and-coat-design.md §4).
+    Raining,
+    /// It is snowing where she is: drawn only in December, January and
+    /// February on her clock (spec 2026-12-08-card-v1-5-persona-keys-weather-
+    /// rides-and-coat-design.md §4).
+    Snowing,
     /// She and the user shower together: written when she accepts the user's
     /// `shower_together`.
     ShoweringTogether,
@@ -349,7 +362,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 78] = [
+    pub const ALL: [EventKind; 82] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -427,7 +440,11 @@ impl EventKind {
         EventKind::OnATrain,
         EventKind::OnAPlane,
         EventKind::Driving,
+        EventKind::OnATaxi,
+        EventKind::OnACarriage,
         EventKind::UsingToilet,
+        EventKind::Raining,
+        EventKind::Snowing,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
@@ -630,7 +647,11 @@ impl EventKind {
             EventKind::OnATrain => "on_a_train",
             EventKind::OnAPlane => "on_a_plane",
             EventKind::Driving => "driving",
+            EventKind::OnATaxi => "on_a_taxi",
+            EventKind::OnACarriage => "on_a_carriage",
             EventKind::UsingToilet => "using_toilet",
+            EventKind::Raining => "raining",
+            EventKind::Snowing => "snowing",
             EventKind::ShoweringTogether => "showering_together",
             EventKind::SaunaTogether => "sauna_together",
             EventKind::UsingToiletTogether => "using_toilet_together",
@@ -735,6 +756,8 @@ impl EventKind {
             | Masturbating
             | MissedRide
             | UsingToilet
+            | Raining
+            | Snowing
             | ShoweringTogether
             | SaunaTogether
             | UsingToiletTogether
@@ -813,7 +836,9 @@ impl EventKind {
             | OnABus
             | OnATrain
             | OnAPlane
-            | Driving => EventCategory::Mid,
+            | Driving
+            | OnATaxi
+            | OnACarriage => EventCategory::Mid,
             Sick | Period | Hospitalized | PostSurgery => EventCategory::Body,
             BusinessTrip | ShortTrip | LongTrip | HometownVisit | TravelingTogether => {
                 EventCategory::Trip
@@ -847,9 +872,8 @@ impl EventKind {
             PoliceEncounter | AnimalEncounter | OnTheWay | GotBumped | AdmiringScenery
             | BirdEncounter | WantToSeeSea | WantHotSpring | GotLost | MissedRide | OnTheRoad
             | WantToGoOut | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving
-            | WantQuarrelStranger | ScoldedByStranger | HitStranger | GotHitByStranger => {
-                Place::Outdoor
-            }
+            | OnATaxi | OnACarriage | WantQuarrelStranger | ScoldedByStranger | HitStranger
+            | GotHitByStranger => Place::Outdoor,
             Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
             | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
             | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient => {
@@ -1077,11 +1101,13 @@ impl EventKind {
     /// and-user-gender-design.md §4), `cycling_together` (§6), and
     /// `disco_together`, `house_viewing_together` and
     /// `on_high_speed_rail_together` (spec 2026-12-06-together-actions-dances-
-    /// items-habits-and-lucky-color-design.md §2.1); `on_the_road` fits only
-    /// `fantasy`, where the vehicles do not exist
-    /// (spec 2026-11-19-vehicles-actions-species-design.md §3), and so does
-    /// `fighting_together` (spec 2026-11-23-hot-spring-fight-challenge-bet-
-    /// design.md §5); every other kind fits both.
+    /// items-habits-and-lucky-color-design.md §2.1) and `on_a_taxi` (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5);
+    /// `on_the_road` fits only `fantasy`, where the vehicles do not exist
+    /// (spec 2026-11-19-vehicles-actions-species-design.md §3), and so do
+    /// `on_a_carriage` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+    /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
+    /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
     pub fn fits(self, setting: Setting) -> bool {
         use EventKind::*;
         let modern_only = matches!(
@@ -1100,6 +1126,7 @@ impl EventKind {
                 | OnATrain
                 | OnAPlane
                 | Driving
+                | OnATaxi
                 | SawBag
                 | SawClothes
                 | OutShopping
@@ -1112,7 +1139,7 @@ impl EventKind {
         );
         if modern_only {
             setting == Setting::Modern
-        } else if matches!(self, OnTheRoad | FightingTogether) {
+        } else if matches!(self, OnTheRoad | OnACarriage | FightingTogether) {
             setting == Setting::Fantasy
         } else {
             true
@@ -1230,7 +1257,11 @@ fn rule(kind: EventKind) -> Rule {
         OnATrain => (1.0, 48, Lasts::Hours(2, 4)),
         OnAPlane => (1.0, 48, Lasts::Hours(2, 4)),
         Driving => (1.0, 48, Lasts::Hours(1, 3)),
+        OnATaxi => (1.0, 48, Lasts::Hours(1, 1)),
+        OnACarriage => (1.0, 48, Lasts::Hours(1, 3)),
         UsingToilet => (1.0, 12, Lasts::Minutes(30)),
+        Raining => (2.0, 24, Lasts::Hours(1, 1)),
+        Snowing => (1.0, 48, Lasts::Hours(1, 1)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
         SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -1468,8 +1499,9 @@ pub struct PersonaTraits {
     pub dance: Taste,
     pub naturism: Taste,
     pub risky: Taste,
-    /// `art_metadata.reading`: a reply sentence, and the weight of the
-    /// `reading` life event (spec 2026-12-08-card-v1-5-persona-keys-weather-
+    /// `art_metadata.reading`: a reply sentence, and what the draw reads on
+    /// the `reading` life event: three times as likely for `love`, a third as
+    /// likely for `dislike` (spec 2026-12-08-card-v1-5-persona-keys-weather-
     /// rides-and-coat-design.md §2).
     pub reading: Taste,
     /// `art_metadata.bet`: a reply sentence, and what the taste roll reads on
@@ -1491,13 +1523,15 @@ pub struct PersonaTraits {
     /// sentence, and the taste roll lowers what it reads on `sauna_together`,
     /// `hot_spring_together`, `hot_spring_naked_together` and
     /// `sunbathe_together` one step, as a `dislike` where it reads none; the
-    /// habit roll takes it as a reason to refuse `hotpot_together` (spec
+    /// habit roll takes it as a reason to refuse `hotpot_together`; the draw
+    /// reads `want_hot_spring` and `want_sauna` a third as likely (spec
     /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
-    /// §2.4).
+    /// §2, §2.4).
     pub fear_heat: bool,
     /// `art_metadata.narcissistic`: `true` only for a JSON `true`. A reply
-    /// sentence, and the weight of the `taking_selfie` life event (spec
-    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
+    /// sentence, and what the draw reads on the `taking_selfie` life event:
+    /// three times as likely (spec 2026-12-08-card-v1-5-persona-keys-weather-
+    /// rides-and-coat-design.md §2).
     pub narcissistic: bool,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
@@ -1828,6 +1862,26 @@ fn outdoorsy_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
+/// How the v1.5 card keys scale a kind within its category (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2):
+/// `reading` weighs the `reading` event three times for `love` and a third
+/// for `dislike`, `narcissistic` weighs `taking_selfie` three times, and
+/// `fear_heat` weighs the two kinds that go into the heat (`want_hot_spring`,
+/// `want_sauna`) a third.
+fn v1_5_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    use EventKind::*;
+    match kind {
+        Reading => match persona.reading {
+            Taste::Love => PREFERENCE_FACTOR,
+            Taste::Dislike => 1.0 / PREFERENCE_FACTOR,
+            Taste::Neutral => 1.0,
+        },
+        TakingSelfie if persona.narcissistic => PREFERENCE_FACTOR,
+        WantHotSpring | WantSauna if persona.fear_heat => 1.0 / PREFERENCE_FACTOR,
+        _ => 1.0,
+    }
+}
+
 /// The backgrounds a kind can happen only during, or `None` for a kind
 /// that needs none (spec 2026-11-11-stocks-lost-habit-events-and-just-have-
 /// sex-design.md §2.1): she gets lost only on a trip; she misses a ride on
@@ -1835,20 +1889,21 @@ fn outdoorsy_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
 /// ride-and-accept-ends-incident-design.md §3), and is on her way or on the
 /// road only then (spec 2026-11-16-prune-life-events-design.md §4.2). The
 /// vehicles ride on any trip, except a cruise, which is never business (spec
-/// 2026-11-19-vehicles-actions-species-design.md §2).
+/// 2026-11-19-vehicles-actions-species-design.md §2); so do a taxi and a
+/// carriage (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+/// design.md §5).
 fn needs_background(kind: EventKind) -> Option<&'static [EventKind]> {
     use EventKind::*;
     match kind {
         GotLost | OnACruise => Some(&[ShortTrip, LongTrip, HometownVisit, TravelingTogether]),
-        MissedRide | OnTheWay | OnTheRoad | OnABoat | OnABus | OnATrain | OnAPlane | Driving => {
-            Some(&[
-                BusinessTrip,
-                ShortTrip,
-                LongTrip,
-                HometownVisit,
-                TravelingTogether,
-            ])
-        }
+        MissedRide | OnTheWay | OnTheRoad | OnABoat | OnABus | OnATrain | OnAPlane | Driving
+        | OnATaxi | OnACarriage => Some(&[
+            BusinessTrip,
+            ShortTrip,
+            LongTrip,
+            HometownVisit,
+            TravelingTogether,
+        ]),
         _ => None,
     }
 }
@@ -1915,6 +1970,10 @@ pub struct PastEvent {
 /// What a draw reads.
 pub struct DrawInput<'a> {
     pub now: DateTime<Utc>,
+    /// The month (1–12) of `now` on her clock: `snowing` is drawn only in
+    /// December, January and February (spec 2026-12-08-card-v1-5-persona-keys-
+    /// weather-rides-and-coat-design.md §4).
+    pub month: u32,
     /// The persona's needs carried to now; `None` without a rating.
     pub needs: Option<Needs>,
     pub intimacy_rung: u8,
@@ -2012,6 +2071,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
         .filter(|k| match k {
             EventKind::Period => cycle.period.is_none(),
             EventKind::PeriodScare => scare_allowed,
+            EventKind::Snowing => matches!(input.month, 12 | 1 | 2),
             _ => true,
         })
         .filter(|k| {
@@ -2075,6 +2135,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
+                * v1_5_factor(k, input.persona)
                 * sex_before_period_factor(k, input.history, window);
             (k, weight)
         })
@@ -2179,7 +2240,7 @@ pub fn is_told(kind: EventKind, rung: u8, persona: &PersonaTraits) -> bool {
 mod tests {
     use super::EventKind::*;
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{Datelike, TimeZone};
 
     const E: f64 = 1e-9;
 
@@ -2253,6 +2314,7 @@ mod tests {
         draw(
             &DrawInput {
                 now: now(),
+                month: now().month(),
                 needs,
                 intimacy_rung: rung,
                 persona,
@@ -2272,6 +2334,7 @@ mod tests {
         draw(
             &DrawInput {
                 now: now(),
+                month: now().month(),
                 needs: None,
                 intimacy_rung: rung,
                 persona: &female(),
@@ -2303,6 +2366,7 @@ mod tests {
         draw(
             &DrawInput {
                 now: now(),
+                month: now().month(),
                 needs: None,
                 intimacy_rung: rung,
                 persona,
@@ -2694,6 +2758,7 @@ mod tests {
             draw(
                 &DrawInput {
                     now: now(),
+                    month: now().month(),
                     needs: None,
                     intimacy_rung: 3,
                     persona: &female(),
@@ -2748,7 +2813,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [41, 29, 4, 4],
+            [43, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -2777,7 +2842,11 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 48] = [
+    const ADDED: [EventKind; 52] = [
+        Raining,
+        Snowing,
+        OnATaxi,
+        OnACarriage,
         UsingToilet,
         OnABoat,
         OnACruise,
@@ -3188,6 +3257,7 @@ mod tests {
             draw(
                 &DrawInput {
                     now: now(),
+                    month: now().month(),
                     needs: None,
                     intimacy_rung: 3,
                     persona: &female(),
@@ -3269,7 +3339,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 78);
+        assert_eq!(EventKind::ALL.len(), 82);
     }
 
     #[test]
@@ -3278,7 +3348,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 78);
+        assert_eq!(EventKind::ALL.len(), 82);
         assert_eq!(EventKind::SPECIAL.len(), 53);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -3391,6 +3461,7 @@ mod tests {
             draw(
                 &DrawInput {
                     now: now(),
+                    month: now().month(),
                     needs: None,
                     intimacy_rung: 3,
                     persona: &female(),
@@ -3854,6 +3925,7 @@ mod tests {
         draw(
             &DrawInput {
                 now: now(),
+                month: now().month(),
                 needs: None,
                 intimacy_rung: 3,
                 persona,
@@ -4616,8 +4688,10 @@ mod tests {
     /// Spec 2026-11-08-strip-and-world-setting-design.md §4; spec
     /// 2026-11-16-prune-life-events-design.md §4.3; spec
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
-    /// §4, §6.
-    const MODERN_ONLY: [EventKind; 23] = [
+    /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+    /// design.md §5.
+    const MODERN_ONLY: [EventKind; 24] = [
+        OnATaxi,
         OnACruise,
         OnABus,
         OnATrain,
@@ -4643,8 +4717,9 @@ mod tests {
         OnHighSpeedRailTogether,
     ];
 
-    /// Spec 2026-11-19-vehicles-actions-species-design.md §3.
-    const FANTASY_ONLY: [EventKind; 2] = [OnTheRoad, FightingTogether];
+    /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5.
+    const FANTASY_ONLY: [EventKind; 3] = [OnTheRoad, OnACarriage, FightingTogether];
 
     #[test]
     fn the_shared_kinds_are_the_date_and_everything_done_together() {
@@ -4914,6 +4989,8 @@ mod tests {
             OnATrain,
             OnAPlane,
             Driving,
+            OnATaxi,
+            OnACarriage,
             WantQuarrelStranger,
             ScoldedByStranger,
             HitStranger,
@@ -5322,7 +5399,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 78);
+        assert_eq!(EventKind::ALL.len(), 82);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -5424,7 +5501,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 78);
+        assert_eq!(EventKind::ALL.len(), 82);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -5585,6 +5662,286 @@ mod tests {
         assert_eq!(EventKind::parse("on_the_road"), Some(OnTheRoad));
         assert!(!follows(BusinessTrip, OnTheRoad));
         assert!(follows(ShortTrip, OnTheRoad));
+    }
+
+    /// A draw in `month` on her clock for `persona` at rung 3 with no needs,
+    /// every other input permissive.
+    fn draw_in_month(
+        month: u32,
+        persona: &PersonaTraits,
+        history: &[PastEvent],
+        allowed: &[EventKind],
+        r: Rolls,
+    ) -> Option<EventKind> {
+        draw(
+            &DrawInput {
+                now: now(),
+                month,
+                needs: None,
+                intimacy_rung: 3,
+                persona,
+                history,
+                allowed,
+                ever_had_sex: false,
+                romance_compatible: true,
+                cycle: CycleRows::default(),
+            },
+            r,
+        )
+        .map(|d| d.kind)
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §5.
+    #[test]
+    fn the_two_rides_mirror_on_a_bus() {
+        let p = PersonaTraits::default();
+        for (k, name, lo, hi) in [
+            (OnATaxi, "on_a_taxi", 1, 1),
+            (OnACarriage, "on_a_carriage", 1, 3),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), OnABus.category(), "{k:?}");
+            assert_eq!(k.category(), EventCategory::Mid, "{k:?}");
+            assert!((rule(k).weight - rule(OnABus).weight).abs() < E, "{k:?}");
+            assert!((rule(k).weight - 1.0).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, rule(OnABus).cooldown_hours);
+            assert_eq!(rule(k).cooldown_hours, 48, "{k:?}");
+            assert_eq!(k.place(), OnABus.place(), "{k:?}");
+            assert_eq!(k.place(), Place::Outdoor, "{k:?}");
+            assert_eq!(needs_background(k), needs_background(OnABus), "{k:?}");
+            assert_eq!(needs_background(k), needs_background(MissedRide), "{k:?}");
+            assert_eq!(is_told(k, 0, &p), is_told(OnABus, 0, &p), "{k:?}");
+            assert!(is_told(k, 0, &p), "{k:?}");
+            assert_eq!(k.is_offline(&p), OnABus.is_offline(&p), "{k:?}");
+            assert!(!k.may_be_offline(), "{k:?}");
+            assert_eq!(k.is_photo(), OnABus.is_photo(), "{k:?}");
+            assert!(!k.is_photo(), "{k:?}");
+            assert_eq!(k.speaks_emotionally(), OnABus.speaks_emotionally());
+            assert!(!k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            assert_eq!(lasts(k, 0.0), Duration::hours(lo), "{k:?}");
+            assert_eq!(lasts(k, 0.999), Duration::hours(hi), "{k:?}");
+            // No gate, no `follows` row, ruled out by no background.
+            for rung in 0..=4 {
+                assert!(passes_gate(k, rung, &p, false), "{k:?} rung {rung}");
+            }
+            for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert!(!follows(other, k), "{other:?} -> {k:?}");
+                assert!(!rules_out(other, k), "{other:?} -> {k:?}");
+            }
+            // Nameable in `prefer_events`, as every `mid` kind is.
+            let fond = PersonaTraits {
+                prefer_events: vec![k],
+                ..Default::default()
+            };
+            assert!((preference_factor(k, &fond) - PREFERENCE_FACTOR).abs() < E);
+        }
+        assert!(OnATaxi.fits(Setting::Modern) && !OnATaxi.fits(Setting::Fantasy));
+        assert!(OnACarriage.fits(Setting::Fantasy) && !OnACarriage.fits(Setting::Modern));
+    }
+
+    #[test]
+    fn the_two_rides_come_up_on_any_trip_in_their_own_world() {
+        let fantasy = PersonaTraits {
+            setting: Setting::Fantasy,
+            ..Default::default()
+        };
+        for (k, p, other) in [
+            (OnATaxi, PersonaTraits::default(), &fantasy),
+            (OnACarriage, fantasy.clone(), &PersonaTraits::default()),
+        ] {
+            let at = |p: &PersonaTraits, h: &[PastEvent]| {
+                pick_with(p, None, 1, h, &[k], rolls(0.0, 0.0))
+            };
+            assert_eq!(at(&p, &[]), None, "{k:?} no background");
+            for bg in [
+                BusinessTrip,
+                ShortTrip,
+                LongTrip,
+                HometownVisit,
+                TravelingTogether,
+            ] {
+                assert_eq!(at(&p, &[past(bg, 1, 48)]), Some(k), "{k:?} {bg:?}");
+                assert_eq!(at(other, &[past(bg, 1, 48)]), None, "{k:?} {bg:?} other");
+            }
+            assert_eq!(at(&p, &[past(Sick, 1, 48)]), None, "{k:?} not a trip");
+            assert_eq!(
+                at(&p, &[past(ShortTrip, 72, 48)]),
+                None,
+                "{k:?} the trip is over"
+            );
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4.
+    #[test]
+    fn rain_and_snow_are_short_and_told() {
+        let p = PersonaTraits::default();
+        for (k, name, weight, cooldown) in
+            [(Raining, "raining", 2.0, 24), (Snowing, "snowing", 1.0, 48)]
+        {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.place(), Place::Neutral, "{k:?}");
+            assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
+            assert_eq!(needs_background(k), None, "{k:?}");
+            assert!((rule(k).weight - weight).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, cooldown, "{k:?}");
+            assert_eq!(lasts(k, 0.0), Duration::hours(1), "{k:?}");
+            assert_eq!(lasts(k, 0.999), Duration::hours(1), "{k:?}");
+            assert!(is_told(k, 0, &p), "{k:?}");
+            assert!(!k.is_offline(&p) && !k.may_be_offline(), "{k:?}");
+            assert!(!k.is_photo() && !k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            for rung in 0..=4 {
+                assert!(passes_gate(k, rung, &p, false), "{k:?} rung {rung}");
+            }
+            // Ruled out by no background (she sees it from a hospital window
+            // too), and no row leads to it.
+            for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert!(!follows(other, k), "{other:?} -> {k:?}");
+                assert!(!rules_out(other, k), "{other:?} -> {k:?}");
+            }
+            // The cooldown holds to the hour (in January, when snow is in season).
+            let at = |ago: i64| {
+                draw_in_month(1, &p, &[past(k, ago, 1)], &[k], rolls(0.0, 0.0)).is_some()
+            };
+            assert!(!at(cooldown - 1), "{k:?} cooling");
+            assert!(at(cooldown), "{k:?} cooled");
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4: snow is drawn only in December, January and February on her clock,
+    /// whatever the caller names; rain has no season.
+    #[test]
+    fn snow_falls_only_in_winter_months() {
+        let modern = PersonaTraits::default();
+        let fantasy = PersonaTraits {
+            setting: Setting::Fantasy,
+            ..Default::default()
+        };
+        for month in 1..=12 {
+            let winter = matches!(month, 12 | 1 | 2);
+            for p in [&modern, &fantasy] {
+                for r in [rolls(0.0, 0.0), rolls(0.99, 0.99)] {
+                    assert_eq!(
+                        draw_in_month(month, p, &[], &[Snowing], r),
+                        winter.then_some(Snowing),
+                        "month {month}"
+                    );
+                    assert_eq!(
+                        draw_in_month(month, p, &[], &[Raining], r),
+                        Some(Raining),
+                        "month {month}"
+                    );
+                }
+            }
+        }
+        // Naming both, out of season only the rain is left; in season they
+        // share the category by weight, 2 : 1 in `ALL` order.
+        for r in [rolls(0.0, 0.0), rolls(0.99, 0.99)] {
+            assert_eq!(
+                draw_in_month(7, &modern, &[], &[Snowing, Raining], r),
+                Some(Raining)
+            );
+        }
+        assert_eq!(
+            draw_in_month(12, &modern, &[], &[Snowing, Raining], rolls(0.99, 0.66)),
+            Some(Raining)
+        );
+        assert_eq!(
+            draw_in_month(12, &modern, &[], &[Snowing, Raining], rolls(0.99, 0.67)),
+            Some(Snowing)
+        );
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2: `reading` weighs `reading`, `narcissistic` weighs `taking_selfie`,
+    /// `fear_heat` weighs the two kinds that go into the heat.
+    #[test]
+    fn the_v1_5_factors() {
+        let with = |reading, narcissistic, fear_heat| PersonaTraits {
+            reading,
+            narcissistic,
+            fear_heat,
+            ..Default::default()
+        };
+        let third = 1.0 / PREFERENCE_FACTOR;
+        let f = v1_5_factor;
+        assert!((f(Reading, &with(Taste::Love, false, false)) - 3.0).abs() < E);
+        assert!((f(Reading, &with(Taste::Dislike, false, false)) - third).abs() < E);
+        assert!((f(Reading, &with(Taste::Neutral, false, false)) - 1.0).abs() < E);
+        assert!((f(TakingSelfie, &with(Taste::Neutral, true, false)) - 3.0).abs() < E);
+        assert!((f(TakingSelfie, &with(Taste::Neutral, false, false)) - 1.0).abs() < E);
+        for k in [WantHotSpring, WantSauna] {
+            assert!(
+                (f(k, &with(Taste::Neutral, false, true)) - third).abs() < E,
+                "{k:?}"
+            );
+            assert!(
+                (f(k, &with(Taste::Neutral, false, false)) - 1.0).abs() < E,
+                "{k:?}"
+            );
+        }
+        // Each key moves only its own kinds, and a default card moves none.
+        let all = with(Taste::Love, true, true);
+        let dislikes = with(Taste::Dislike, true, true);
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert!((f(k, &PersonaTraits::default()) - 1.0).abs() < E, "{k:?}");
+            if !matches!(k, Reading | TakingSelfie | WantHotSpring | WantSauna) {
+                assert!((f(k, &all) - 1.0).abs() < E, "{k:?}");
+                assert!((f(k, &dislikes) - 1.0).abs() < E, "{k:?}");
+            }
+        }
+        // The keys do not cross: `narcissistic` leaves `reading` alone, and
+        // `reading: love` leaves the selfie and the heat alone.
+        assert!((f(Reading, &with(Taste::Neutral, true, true)) - 1.0).abs() < E);
+        assert!((f(TakingSelfie, &with(Taste::Love, false, true)) - 1.0).abs() < E);
+        assert!((f(WantSauna, &with(Taste::Love, true, false)) - 1.0).abs() < E);
+    }
+
+    #[test]
+    fn the_v1_5_factors_reach_the_draw() {
+        let pick = |p: &PersonaTraits, allowed: &[EventKind], kind: f64| {
+            pick_with(p, None, 3, &[], allowed, rolls(0.0, kind))
+        };
+        // `reading` 2 and `gaming` 2, in `ALL` order: 2 : 2 neutral, 6 : 2
+        // with `love`, 2/3 : 2 with `dislike`.
+        let reader = |reading| PersonaTraits {
+            reading,
+            ..Default::default()
+        };
+        let both = [Reading, Gaming];
+        assert_eq!(pick(&reader(Taste::Neutral), &both, 0.6), Some(Gaming));
+        assert_eq!(pick(&reader(Taste::Love), &both, 0.6), Some(Reading));
+        assert_eq!(pick(&reader(Taste::Neutral), &both, 0.3), Some(Reading));
+        assert_eq!(pick(&reader(Taste::Dislike), &both, 0.3), Some(Gaming));
+        // `admiring_scenery` 2 then `taking_selfie` 2.
+        let vain = |narcissistic| PersonaTraits {
+            narcissistic,
+            ..Default::default()
+        };
+        let both = [AdmiringScenery, TakingSelfie];
+        assert_eq!(pick(&vain(false), &both, 0.3), Some(AdmiringScenery));
+        assert_eq!(pick(&vain(true), &both, 0.3), Some(TakingSelfie));
+        // `admiring_scenery` 2 then `want_hot_spring` 1: a third of it with
+        // `fear_heat`.
+        let wary = |fear_heat| PersonaTraits {
+            fear_heat,
+            ..Default::default()
+        };
+        let both = [AdmiringScenery, WantHotSpring];
+        assert_eq!(pick(&wary(false), &both, 0.7), Some(WantHotSpring));
+        assert_eq!(pick(&wary(true), &both, 0.7), Some(AdmiringScenery));
     }
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §5.

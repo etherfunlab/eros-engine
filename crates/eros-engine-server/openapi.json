@@ -5853,7 +5853,7 @@
               "string",
               "null"
             ],
-            "description": "As on `/open`: the user's IANA timezone, for `[now]`."
+            "description": "As on `/open`: the user's IANA timezone, for `[now]`, and for the month\n`snowing` is drawn by when the persona has no timezone of her own."
           }
         }
       },
@@ -6262,7 +6262,11 @@
           "on_a_train",
           "on_a_plane",
           "driving",
+          "on_a_taxi",
+          "on_a_carriage",
           "using_toilet",
+          "raining",
+          "snowing",
           "showering_together",
           "sauna_together",
           "using_toilet_together",
