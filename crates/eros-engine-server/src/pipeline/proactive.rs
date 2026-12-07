@@ -46,7 +46,7 @@ use crate::pipeline::handlers::{
 use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
     build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
-    recent_transcript, split_failures, split_failures_typed, state_for_picture, ulid_string,
+    recent_scene, split_failures, split_failures_typed, state_for_picture, ulid_string,
     FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
@@ -876,7 +876,7 @@ async fn store(
                 Vec::new()
             });
         let body_state = crate::prompt::body_state(&effects);
-        let transcript = recent_transcript(
+        let transcript = recent_scene(
             &ChatRepo { pool: &state.pool },
             g.session_id,
             eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
