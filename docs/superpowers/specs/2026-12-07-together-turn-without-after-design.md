@@ -85,9 +85,10 @@ carries onto its event: a `custom_together`'s text, a `sex_together`'s act,
 a dance's style.
 
 An action that places the kind and the words already under way continues
-it: the same action sent again, or another type of the same kind (a
-`hot_spring_naked_together` during a hot spring). On those turns `now`
-already describes the activity, and they are unchanged.
+it: the same action sent again. On those turns `now` already describes the
+activity, and they are unchanged. Each action type places a kind of its own,
+so another type always starts a new event (a `hot_spring_naked_together`
+during a hot spring).
 
 ### 4.2 What each reader gets
 
@@ -99,7 +100,7 @@ empty:
 | The turn's scene | `now` | none |
 | Reply prompt | `此刻所在：{now}` | `刚才所在：{now}`, no `此刻所在` |
 | Composer, steward | `[此刻所在]` with `now` | neither `[此刻所在]` nor `[刚才所在]` |
-| Picture row `inputs` | `place` | neither `place` nor `last_place` |
+| Picture row `inputs` | `place` | `place` and `last_place` both empty |
 | Scene state | `now` written as her place | nothing written by the turn |
 | Secretary | `[本轮场景]` with `now` | `[本轮场景]` `（无）` |
 
@@ -113,9 +114,10 @@ neither section. *(My call: that place is from before the action as well.)*
 
 ### 4.3 The director's row
 
-The row of such a turn has `status = 'ok'`, a `NULL` `scene`, and in its
-payload `now`, an empty `after` and `used: "before"`: `now` was read as
-where she was before the action. *(My call.)*
+The row of such a turn has `status = 'ok'`, an empty `scene` (`''`, as a
+secretary row that noted nothing; `NULL` stays the row without an answer),
+and in its payload `now`, an empty `after` and `used: "before"`: `now` was
+read as where she was before the action. *(My call.)*
 
 ### 4.4 An example
 
@@ -162,6 +164,9 @@ payloads. The counts above are the only measurement behind the choice.
   word; `TurnFacts` carries `scene` and `last_scene` and is what the reply
   and both picture entrances read; `picture_scene` and `picture_state` are
   the existing picture-only reads.
+- The words under way. A stored `custom_together` and a stored dance carry
+  theirs on the event as read; a stored `having_sex_together` carries none,
+  and its act is on the user's message the row points at.
 - Tests, on a turn that accepts a together action with the director
   answering an empty `after`:
   - nothing under way, and another kind under way: the reply has
