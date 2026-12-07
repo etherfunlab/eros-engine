@@ -406,16 +406,16 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | `gift` | `kind`：`item` \| `clothing`（必填）；`name`：必填，1–64 字 |
 | `date` | `duration`：`short`（1 小时）\| `mid`（4 小时），必填；`place`：必填，1–40 字；`content`：必填，1–120 字；两者都不能含换行或控制字符 |
 
-**`give` 能递什么。** 消耗品会在角色身上留下余效（见下）。贵重物没有余效，也不会进她的物品清单；想让她收着，用 `gift`。`cash` 是当面递过去的现金，按张数计，只用于读回：带金额的是 `tip`，所以 `cash` 的 `give` 在流开始之前被拒（`422 unprocessable`，`message` 为 `action.item cash is not accepted; use tip`），已经存下的照原样读，历史路由也一样。`cuisine` 是一道正经的菜或一顿饭，`food` 是吃的东西。`dessert` 是甜点，`ice_treat` 是冰的甜品，`soup` 是一碗汤。
+**`give` 能递什么。** 消耗品会在角色身上留下余效（见下）。贵重物没有余效，也不会进她的物品清单；想让她收着，用 `gift`。`cash` 是当面递过去的现金，按张数计，只用于读回：带金额的是 `tip`，所以 `cash` 的 `give` 在流开始之前被拒（`422 unprocessable`，`message` 为 `action.item cash is not accepted; use tip`），已经存下的照原样读，历史路由也一样。`cuisine` 是一道正经的菜或一顿饭，`food` 是吃的东西。`dessert` 是甜点，`ice_treat` 是冰的甜品，`soup` 是一碗汤，`milk_tea` 是一杯奶茶。
 
 | 分组 | `item`（单位） |
 |---|---|
-| 消耗品 | `cigarette`（支）、`alcohol`（杯）、`medicine`（片）、`food`（份）、`soft_drink`（瓶）、`tea`（杯）、`coffee`（杯）、`herb`（包）、`cuisine`（道）、`dessert`（份）、`soup`（碗）、`ice_treat`（份） |
+| 消耗品 | `cigarette`（支）、`alcohol`（杯）、`medicine`（片）、`food`（份）、`soft_drink`（瓶）、`tea`（杯）、`coffee`（杯）、`herb`（包）、`cuisine`（道）、`dessert`（份）、`soup`（碗）、`ice_treat`（份）、`milk_tea`（杯） |
 | 贵重物 | `watch`（块）、`gem`（颗）、`gold`（块）、`camera`（台）、`cash`（张）、`antique`（件）、`artwork`（件）、`handmade`（份）、`credit_card`（张）、`flower`（朵）、`jewelry`（件）、`car`（辆）、`motorcycle`（辆）、`boat`（艘）、`horse`（匹）、`bicycle`（辆）、`sports_car`（辆）、`off_road_vehicle`（辆）、`truck`（辆）、`necklace`（条）、`handbag`（个）、`book`（本） |
 
 **`give` 的余效。** 被接受的消耗品会在这个 session 之后的 `min(quantity, 5)` 个文字回合里继续影响角色；接受它的那一回合不算在内。每个回合角色处在曲线上的某一步，档位 1–4：
 
-| 回合数 | 前强：`cigarette`、`food`、`soft_drink`、`tea`、`cuisine`、`dessert`、`soup`、`ice_treat` | 后强：`alcohol` | 中间强：`medicine`、`coffee`、`herb` |
+| 回合数 | 前强：`cigarette`、`food`、`soft_drink`、`tea`、`cuisine`、`dessert`、`soup`、`ice_treat`、`milk_tea` | 后强：`alcohol` | 中间强：`medicine`、`coffee`、`herb` |
 |---|---|---|---|
 | 1 | 3 | 1 | 3 |
 | 2 | 3 1 | 1 3 | 3 3 |
@@ -424,21 +424,21 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | 5 | 3 3 2 2 1 | 1 2 2 3 3 | 1 2 3 2 1 |
 | 数量 > 5 | 4 3 3 2 1 | 1 2 3 4 4 | 1 3 4 2 1 |
 
-一个回合指文字 session 或它的约会子会话里的一条用户消息；产品咨询消息和语音通话不计数，也没有时间上限。这份状态会进判官、回复 prompt 和画图 composer，并经 `body_state` 帧和 [`GET /v2/comp/session/{session_id}/effects`](#get-v2compsessionsession_ideffects) 给到调用方。被拒绝的 give 没有余效。被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together` 按一次给 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine`、不带 `name` 的 give 留下余效。设计文档：[余效 spec](superpowers/specs/2026-10-12-given-item-lingering-effects-design.md)、[give 品类 spec](superpowers/specs/2026-10-13-give-categories-design.md)。
+一个回合指文字 session 或它的约会子会话里的一条用户消息；产品咨询消息和语音通话不计数，也没有时间上限。这份状态会进判官、回复 prompt 和画图 composer，并经 `body_state` 帧和 [`GET /v2/comp/session/{session_id}/effects`](#get-v2compsessionsession_ideffects) 给到调用方。每种消耗品用自己的词说出档位，从最轻到最强：`milk_tea` 是 嘴里还留着奶香、喝得挺满足、甜得正舒服、喝得发腻。被拒绝的 give 没有余效。被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together` 按一次给 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine`、不带 `name` 的 give 留下余效。设计文档：[余效 spec](superpowers/specs/2026-10-12-given-item-lingering-effects-design.md)、[give 品类 spec](superpowers/specs/2026-10-13-give-categories-design.md)。
 
-**递来她不用的东西。** 角色的 `art_metadata.smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`hotpot`、`ice` 表示她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、爱不爱吃火锅、爱不爱吃冰的，`art_metadata.diet` 表示她是不是在节食（表在[下文](#post-v2compsessionsession_idevents)）。递 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert` 或 `ice_treat` 而对应的键为 `false` 时，或者她的 `diet` 为 `true` 而递的是 `food`、`cuisine`、`dessert` 或 `ice_treat` 时，engine 在判官运行之前掷一次。三次里有一次，这一轮照常进行。其余情况回应就是 `refuse`，不管判官怎么答，也不管有没有 LLM 判官：`action_response` 帧和两套历史接口返回的 `response` 都是 `refuse`，这次 give 不留余效，并像任何被拒的 give 一样让 bond 线降一档。判官会被告知这个结果（见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。`smoke_together`、`smoke_weed_together` 或 `drink_together` 也这样掷，按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give；`hotpot_together` 在 `hotpot` 为 `false` 或 `diet` 为 `true` 时掷（`gluttony` 不管它）；被拒时，`smoke_together`、`drink_together` 和 `hotpot_together` 降 chemistry 线，`smoke_weed_together` 是刺激组动作，降 bond 线。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷，其他物品和其他动作也不掷；`soup` 从不掷。
+**递来她不用的东西。** 角色的 `art_metadata.smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`hotpot`、`ice`、`milk_tea` 表示她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶，`art_metadata.diet` 表示她是不是在节食（表在[下文](#post-v2compsessionsession_idevents)）。递 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea` 而对应的键为 `false` 时，或者她的 `diet` 为 `true` 而递的是 `food`、`cuisine`、`dessert` 或 `ice_treat` 时，engine 在判官运行之前掷一次。三次里有一次，这一轮照常进行。其余情况回应就是 `refuse`，不管判官怎么答，也不管有没有 LLM 判官：`action_response` 帧和两套历史接口返回的 `response` 都是 `refuse`，这次 give 不留余效，并像任何被拒的 give 一样让 bond 线降一档。判官会被告知这个结果（见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。`smoke_together`、`smoke_weed_together` 或 `drink_together` 也这样掷，按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give；`hotpot_together` 在 `hotpot` 为 `false`、`diet` 为 `true` 或 `fear_heat` 为 `true` 时掷（`gluttony` 不管它），不管几条理由成立都只掷一次；被拒时，`smoke_together`、`drink_together` 和 `hotpot_together` 降 chemistry 线，`smoke_weed_together` 是刺激组动作，降 bond 线。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷，其他物品和其他动作也不掷；`soup` 从不掷，`milk_tea` 只看它自己的键，节食时不掷。
 
 **社交动作。** `bluff`、`threaten`、`trick` 的回应表示她有没有中招：`accept` 是信了、被吓到了、上当了，`refuse` 是没信、没吃这一套、识破了。`challenge`、`bet` 的回应表示她接不接：`accept` 是应战了、答应打这个赌，`refuse` 是没应战、没答应。不判输赢；挑战或赌的是什么，由用户在这条消息里说。和所有动作一样，没有判定时算 `accept`。识破或不接都不降档，这一轮由亲密度判官照常评。
 
 **脱衣服。** `strip` 是用户脱她的衣服，只有性向相容的一对才可能被接受：这一轮的 `affinity_scope` 含暧昧感轴，`memory_scope` 是什么都不影响。其余的 `strip` 在判官运行之前就判为拒绝，不管判官怎么答，也不管有没有 LLM 判官，并像任何被拒的身体动作一样让 chemistry 线降一档；[chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)不拒，由判官决定。被接受的 `strip` 让她这一轮没穿衣服：穿着写成衣服被对方脱掉了，有指定 `outfit` 时写成「{outfit}」被对方脱掉了，进回复也进图。有出图能力时它像拍照一样回她的图（见下）。
 
-**请她自己脱。** `ask_strip` 是 `strip` 的被动态：用户请她脱衣服，她自己动手。规则全部照 `strip`：性向不相容的一对（chemistry 没到第 5 档）在判官之前就判为拒绝，其余由判官决定，被拒降 chemistry，被接受且有出图能力时回她的图。被接受时脱到哪一步由这一对的 chemistry 档位决定，写成她这一轮的穿着，进回复也进图：档 1 自己脱了外套（指定了 `outfit` 时是 自己脱了外套，里面还穿着「{outfit}」），档 2 自己脱到只剩内衣，档 3 自己脱到只剩内裤，上身用手遮着（非女性角色是 自己脱到只剩内裤），档 4 自己全脱了，用手遮着，档 5 自己全脱了，不遮不掩；性向不相容的一对只有到第 5 档才走得到这里，脱到档 3 那一步。下一轮她照常穿着。判官会被告知在这个档位答应意味着什么（见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。
+**请她自己脱。** `ask_strip` 是 `strip` 的被动态：用户请她脱衣服，她自己动手。规则全部照 `strip`：性向不相容的一对（chemistry 没到第 5 档）在判官之前就判为拒绝，其余由判官决定，被拒降 chemistry，被接受且有出图能力时回她的图。被接受时脱到哪一步由这一对的 chemistry 档位决定，写成她这一轮的穿着，进回复也进图：档 1 自己脱了外套（指定了 `outfit` 时是 自己脱了外套，里面还穿着「{outfit}」），档 2 自己脱到只剩内衣，档 3 自己脱到只剩内裤，上身用手遮着（非女性角色是 自己脱到只剩内裤），档 4 自己全脱了，用手遮着，档 5 自己全脱了，不遮不掩；性向不相容的一对只有到第 5 档才走得到这里，脱到档 3 那一步。下一轮她照常穿着。在陆地上让她光着身子的一起做的事里，被接受的 `ask_strip` 或 `strip` 让怕冷的角色脱掉她留着的那件外套，直到这件事结束（见下文她在水里穿什么）。判官会被告知在这个档位答应意味着什么（见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。
 
 **请她换衣服。** `ask_wear` 请她换上一身衣服：一个 `style`，`custom` 加用户自己说的 `name`，或者不带款式，换什么由她挑。款式按动作自己的那张表来核对：只属于舞风的名字放在 `ask_wear` 上是未知款式，只属于衣服款式的名字放在舞蹈动作上也是未知款式，都返回 `422`；`folk`（在舞蹈上是 民族舞，在 `ask_wear` 上是 民族服装）和 `custom` 两边都有效。不是 `custom` 却带了 `name`，以及 `ask_wear` 和非空白的 `outfit` 一起发，也返回 `422`（两者只能有一个给她定穿着）。每个款式属于一个动作分组，分组像一起做的动作那样决定它的规则：`underwear`、`towel` 和 `leaves` 属于天然组（`naturism` 键会掷，她的回复用 `emotional` 语气），`lingerie` 和 `sexy_pajamas` 属于激情组（性向不相容的一对在判官之前就被拒，判法和 `strip` 相同，除了 chemistry 到第 5 档没有办法越过；她的回复用 `emotional` 语气），`topless` 属于刺激组（`risky` 键会掷），其余款式、`custom` 和不带款式都属于一般组。被拒时降 chemistry，`topless` 降 bond。它不写事件，被接受也不是 `erotic` 时刻。有出图能力时，被接受的这一轮回她的图，图里照这次请求穿，盖过正在进行的事件。之后最多 45 分钟里，在更新的图存下另一身之前，她的回复都带着换上的这一身；这段时间里用户开始的一起游泳、晒日光浴、水肺潜水、冲浪、泡温泉或蒸桑拿，泳衣、浴巾会一直穿着，浴袍和日式浴衣则在泡温泉和蒸桑拿时穿着（见下文她在水里穿什么）。带 `fkk: true` 时，被接受的这一轮她把这一身穿成解开一半（见下文 fkk）。历史接口按发来的样子返回 `style` 和 `name`。各款式的措辞和分组见 [life-events-needs.zh.md](life-events-needs.zh.md#请她换衣服)；图里她穿什么由谁写，见 [model-config.zh.md](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)。
 
 **舞风。** `ask_dancing`、`dance_together`、`dance_naked_together` 可以用 `style` 说明跳哪种舞（`custom` 时再带 `name`）。舞风只进文案：它会告诉判官和她（想和你一起跳探戈、想看你跳「竹竿舞」），写在舞蹈事件持续期间的那一行和图的状态里，不改任何规则。历史接口按发来的样子返回 `style` 和 `name`。各舞风的措辞见 [life-events-needs.zh.md](life-events-needs.zh.md#舞风)。
 
-**她爱什么、不爱什么。** 三个角色卡键 `art_metadata.dance`、`naturism`、`risky`（各为 `"love"`、`"neutral"` 或 `"dislike"`）会在判官之前对它们管的动作掷一次：`dance` 管 `ask_dancing` 和 `dance_together`，`naturism` 管天然组的每个一起做的动作和 `underwear`、`towel`、`leaves` 的 `ask_wear`，`risky` 管刺激组的每个一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）、`topless` 的 `ask_wear` 和 `bet`。`love` 时三次里有两次她直接答应，不管判官怎么答；`dislike` 时三次里有两次她直接拒绝，和递来她不用的东西被拒一样，代价照该动作被拒的代价算。其余情况，以及 `neutral` 或没有这个键时，由判官决定。判官之前就拒绝的规则（性向不相容、她的世界、她的经期、她的关系状态）排在前面，`smoke_weed_together` 的习惯掷骰也一样：它没有拒绝时才掷 `risky`。不戴套的 `sex_together` 也照这样掷一次，掷的是 `risky` 和 `is_virgin` 合起来的结果（见下文的激情组）。见 [life-events-needs.zh.md](life-events-needs.zh.md#她爱什么不爱什么)。
+**她爱什么、不爱什么。** 四个角色卡键 `art_metadata.dance`、`naturism`、`risky`、`bet`（各为 `"love"`、`"neutral"` 或 `"dislike"`）会在判官之前对它们管的动作掷一次：`dance` 管 `ask_dancing` 和 `dance_together`，`naturism` 管天然组的每个一起做的动作和 `underwear`、`towel`、`leaves` 的 `ask_wear`，`risky` 管刺激组的每个一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）和 `topless` 的 `ask_wear`；`bet` 在为 `love` 或 `dislike` 时管打赌，否则打赌归 `risky`。`art_metadata.loves_money: true` 把 `tip` 和递来的贵重物品（见上）读作 `love`。`fear_cold: true` 让 `ski_together` 和 `ski_naked_together` 的取值降一级，`fear_heat: true` 让 `hot_spring_naked_together` 的取值降一级，并把 `sauna_together`、`hot_spring_together` 和 `sunbathe_together` 读作 `dislike`；`hotpot_together` 把 `fear_heat` 当作它习惯掷骰的又一条理由（见上）。不管谁管，一个动作只掷一次。`love` 时三次里有两次她直接答应，不管判官怎么答；`dislike` 时三次里有两次她直接拒绝，和递来她不用的东西被拒一样，代价照该动作被拒的代价算。其余情况，以及 `neutral` 或没有这个键时，由判官决定。判官之前就拒绝的规则（性向不相容、她的世界、她的经期、她的关系状态）排在前面，`smoke_weed_together` 的习惯掷骰也一样：它没有拒绝时才掷 `risky`。不戴套的 `sex_together` 也照这样掷一次，掷的是 `risky` 和 `is_virgin` 合起来的结果（见下文的激情组）。见 [life-events-needs.zh.md](life-events-needs.zh.md#她爱什么不爱什么)。
 
 **激情动作。** `french_kiss`、`tease`、`lick`、`touch` 和 `ask_massage`（用户请她给用户按摩）带激情属性。性向不相容的一对发来的这类动作，按和 `strip` 相同的标准判定，在判官运行之前就判为拒绝，不管判官怎么答，也不管有没有 LLM 判官，并像任何被拒的身体动作一样让 chemistry 线降一档；没有任何字段能让它越过这道门槛，只有 chemistry 到第 5 档才不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。被接受时，她的回复可能用 `erotic` 语气（见下）。这几种都不写事件，也都不是出图回合。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情属性)。
 
@@ -496,7 +496,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | `high_speed_rail_together` | `on_high_speed_rail_together` | 2–3 小时 |
 | `custom_together` | `custom_together` | 1 小时 |
 
-它开始时，正在进行的插曲结束，背景继续。这些事件都不让她离线：`asleep_together` 期间她也照常回复。在约会里被接受时什么都不写：约会的 `on_a_date` 保持原样，约会继续。事件持续期间在 [`GET …/effects`](#get-v2compsessionsession_ideffects) 里以 `event` 出现。有出图能力时，被接受的这一回合回她的图（见下），图里画的就是这个事件。被接受的 `smoke_together`、`smoke_weed_together` 或 `drink_together` 在习惯掷骰（见上）、挪动的需求和余效（见上）这三件事上算作给了 1 份 `cigarette`、`herb` 或 `alcohol` 的 `give`，此外都不算：被拒的 `smoke_together` 和 `drink_together` 降 chemistry，不降 bond，`smoke_weed_together` 是刺激组动作，被拒时降 bond。被接受的 `hotpot_together` 在挪动的需求和余效上算作给了 1 份 `cuisine` 的 `give`，它的习惯掷骰看 `hotpot` 和 `diet`（见上）。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#一起淋浴泡澡和蒸桑拿)。
+它开始时，正在进行的插曲结束，背景继续。这些事件都不让她离线：`asleep_together` 期间她也照常回复。在约会里被接受时什么都不写：约会的 `on_a_date` 保持原样，约会继续。事件持续期间在 [`GET …/effects`](#get-v2compsessionsession_ideffects) 里以 `event` 出现。有出图能力时，被接受的这一回合回她的图（见下），图里画的就是这个事件。被接受的 `smoke_together`、`smoke_weed_together` 或 `drink_together` 在习惯掷骰（见上）、挪动的需求和余效（见上）这三件事上算作给了 1 份 `cigarette`、`herb` 或 `alcohol` 的 `give`，此外都不算：被拒的 `smoke_together` 和 `drink_together` 降 chemistry，不降 bond，`smoke_weed_together` 是刺激组动作，被拒时降 bond。被接受的 `hotpot_together` 在挪动的需求和余效上算作给了 1 份 `cuisine` 的 `give`，它的习惯掷骰看 `hotpot`、`diet` 和 `fear_heat`（见上）。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#一起淋浴泡澡和蒸桑拿)。
 
 **fkk。** 一起做的动作可以带 `fkk: true`，请她和用户脱着做；`ask_wear` 也可以带，请她把那一身穿成解开一半；`false` 等同于不写。任何其他动作带这个键，不论取什么值，都在流开始之前被拒：`422 unprocessable`，`message` 为 `action.fkk is only for together actions and ask_wear`。被接受的请求把这个键存在用户行 `metadata.action` 里、紧挨着动作（`{"type": "jog_together", "fkk": true}`），只在值为 `true` 时才写；async 路由把它随队列带过去，两套历史路由都随动作一起返回。`fkk` 只改变判官、她的回复和出图这条线（场景主管、服装管家、合成器）被告知的内容，别的都不动：组、被拒的代价、taste 掷骰、判官之前就拒绝的每条规则、经期掷骰、语气门槛和事件时长，都和不带它的动作一样，她接不接受仍由判官决定。脱到什么程度，看这个动作和它写入的种类：
 
@@ -529,11 +529,11 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **用用户自己的话一起做。** `custom_together` 带一个 `text`，请她和用户一起做这件事。判官之前没有任何规则把它判掉，被拒时降 chemistry。被接受时写入一个 `custom_together` 事件，它的 `message_id` 是发出请求的那条用户消息，而她讲出来的事件的 `message_id` 是她自己的消息。用户的一起做的动作写下的每个事件同样如此，不论哪个种类；`dancing_together` 和 `naked_dancing_together` 的 `text` 是舞风的措辞（没有舞风的舞是 `null`）。用户的话从那条消息（`metadata.action.text`）里读，别处不存：事件视图以 `text` 带出（见下），她的状态块和图的 `[此刻状态]` 把它写成 和对方一起：「{text}」。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。按事件的 `message_id` 取消息或取 image request 的客户端，要跳过每个 `message_id` 是用户消息的种类（见[事件](#post-v2compsessionsession_idevents)）。
 
-**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
+**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
 
 **亲密的事件可以提前结束。** 每个天然组种类（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合，或用户拒绝了她的请求。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
-**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件除外（见上，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾六种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。
+**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件除外（见上，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾六种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。
 
 **上床与求婚。** `sex_together`、`fall_asleep_together` 和 `propose` 是请她上床、一起躺下睡觉、向她求婚：她自己提出的 `sleep_together`、`fall_asleep_together` 和 `propose`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）由用户反过来提。她在一个 session 或它的约会里答应过用户的 `sex_together` 之后，在这个 session 里不会再自己提出 `sleep_together`，答应过用户的 `fall_asleep_together` 之后不会再自己提出 `fall_asleep_together`；被拒的不算，她已经提出、还在等回答的请求保持原样。这一对在水里或在床上时（`swimming_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together` 或 `having_sex_together` 正在进行），她既不提 `sleep_together` 也不提 `bathe_together`：什么都不记为已定，冷却也不开始，事件结束后的下一个被判官评过的回合可以提。约会之外被接受的 `sex_together` 写入 `having_sex_together`，在抽取看来结束她的处女身份（见[事件](#post-v2compsessionsession_idevents)）。这几种用户都可以再提，每次都由判官决定。
 
@@ -1077,7 +1077,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | 字段 | 规则 |
 |---|---|
 | `event_key` | 必填：1–128 个 `[A-Za-z0-9_.:-]` 字符，只在本会话内有效。同一个 key 返回同一个事件 |
-| `kinds` | 选填。不带或 `null`：全部种类。数组：只抽列出的种类（`[]`：什么都不抽）。对象 `{"allow": […], "disallow": […]}`：`allow` 允许的种类（不带或 `null`：全部；`[]`：一种都没有）去掉 `disallow` 列出的种类；两边都列了的种类不抽，`{}` 等于全部种类。对象里出现未知的键，或出现未知种类，返回 `422`；写了 `taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、`custom_together` 或其余一起做的动作写入的三十八种之一，同样返回 `422`：它们由 engine 自己写入，从不抽取 |
+| `kinds` | 选填。不带或 `null`：全部种类。数组：只抽列出的种类（`[]`：什么都不抽）。对象 `{"allow": […], "disallow": […]}`：`allow` 允许的种类（不带或 `null`：全部；`[]`：一种都没有）去掉 `disallow` 列出的种类；两边都列了的种类不抽，`{}` 等于全部种类。对象里出现未知的键，或出现未知种类，返回 `422`；写了 `taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、`custom_together` 或其余一起做的动作写入的四十五种之一，同样返回 `422`：它们由 engine 自己写入，从不抽取 |
 | `user_timezone`、`user_country`、`user_region`、`tier`、`prompt_traits`、`memory_scope`、`affinity_scope`、`audit` | 与 `/open` 相同，用于生成这条消息 |
 | `image` | 选填：`{"style", "aspect_ratio", "prompt_variant"}`，各字段与聊天回合的 `image` 相同（没有 `force`；不支持的 `aspect_ratio` 返回 `422`）。表示调用方能处理图：部署配了 `[tasks.chat_image_prompt_compose]` 时，`taking_selfie` 或 `strip` 的消息会带上她的图（见下）。不带、或没配 composer：只有文字。其他种类忽略它 |
 | `outfit` | 选填：她穿什么，与聊天回合相同——通常是她衣橱里的一项，不做核对；去掉首尾空白后 1–64 个字符，空白等于不带，超长返回 `422`。她的话会跟着这身衣服，图也会。`strip` 时她刚把它脱了：刚把「{outfit}」脱了，不带时是刚把衣服脱了。不带：prompt 里没有穿着，composer 按场景给她穿；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时由服装管家给她的图定穿着，她的 prompt 带的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定；不论开不开服装管家，她存下的穿着是为被接受的 `ask_wear` 换上的那一身时，她的 prompt 都会带上它 |
@@ -1128,6 +1128,8 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `short` | `masturbating` | 30 分钟 | 自慰中（性瘾角色，档 3） |
 | `short` | `missed_ride` | 1 小时 | 没赶上车（只在旅行中，出差也算） |
 | `short` | `using_toilet` | 30 分钟 | 在上厕所（机器角色从不抽到） |
+| `short` | `raining` | 1 小时 | 外面在下雨 |
+| `short` | `snowing` | 1 小时 | 外面在下雪（只在她钟表上的十二月、一月和二月） |
 | `mid` | `temp_work` | 4 小时 | 临时接到工作 |
 | `mid` | `ex_message` | 3 小时 | 前任发来消息 |
 | `mid` | `got_hit_by_stranger` | 4 小时 | 被路人打了 |
@@ -1157,6 +1159,8 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `mid` | `on_a_train` | 2–4 小时 | 在坐火车（只在旅行中，出差也算；只限现代） |
 | `mid` | `on_a_plane` | 2–4 小时 | 在飞机上（只在旅行中，出差也算；只限现代） |
 | `mid` | `driving` | 1–3 小时 | 在开车（只在旅行中，出差也算；只限现代） |
+| `mid` | `on_a_taxi` | 1 小时 | 在出租车上（只在旅行中，出差也算；只限现代） |
+| `mid` | `on_a_carriage` | 1–3 小时 | 在马车上（只在旅行中；只限 `fantasy` 的角色） |
 | `body` | `sick` | 1–3 天 | 生病中 |
 | `body` | `period` | 1、3 或 5 天 | 月经中：她的第一次月经，只抽一次；时长按 `health`（`strong`、`normal`、`weak`），之后每 28 天来一次，不经抽取 |
 | `body` | `hospitalized` | 2–5 天 | 住院 |
@@ -1166,7 +1170,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `trip` | `long_trip` | 3–7 天 | 长途旅游 |
 | `trip` | `hometown_visit` | 72 小时 | 回老家 |
 
-时长写成区间的，在事件开始时从区间里抽定。以上共 78 种可抽取的种类。两种性别都会抽到两个聚会，权重相同，这是有意为之。
+时长写成区间的，在事件开始时从区间里抽定。以上共 82 种可抽取的种类。两种性别都会抽到两个聚会，权重相同，这是有意为之。
 
 冲突类的种类写明对方是谁：用户（`want_quarrel`）、路人、上级或客户。想吵架还没有发生：她正憋着。被骂、打人和被打已经发生。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#冲突的对象)。
 
@@ -1177,7 +1181,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 `sudden_desire`、`strip`、`streaking`、`having_sex`、`just_have_sex`、`masturbating` 与 `pregnancy_scare`（后者隐含性行为）带成人题材；只对部分用户提供这类内容的调用方，用
 `{"disallow": ["sudden_desire", "strip", "streaking", "having_sex", "just_have_sex", "masturbating", "pregnancy_scare"]}` 把它们排除。`having_sex_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together` 和 `naked_massaging_together` 也带成人题材，但只有写入它们的那个动作被接受时才会写入，所以这样的调用方不发这些动作。`want_quarrel_superior`、`scolded_by_superior`、`hit_superior` 与 `got_hit_by_superior`
 假定她有上级，`want_quarrel_client`、`scolded_by_client`、`hit_client` 与 `got_hit_by_client` 假定她有客户；角色没有上级或没有客户时，由调用方排除。`disallow` 列表之外的种类都照常抽取，engine 以后新增的种类也一样。
-数组或 `allow` 列表只抽它点名的种类：用白名单的调用方要把 `want_to_go_out` 和 `want_to_go_home` 加进去才会抽到。
+数组或 `allow` 列表只抽它点名的种类：用白名单的调用方要把 `want_to_go_out` 和 `want_to_go_home` 加进去才会抽到，`raining`、`snowing`、`on_a_taxi` 和 `on_a_carriage` 也一样。写了 `snowing` 也不解除它的季节。
 
 抽取规则：
 
@@ -1192,8 +1196,10 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   `traveling_together` 期间，不抽任何可能让她离线的种类，
   也不抽 `just_have_sex`：她和用户在一起。她的经期里不抽背景，也不抽 `period_scare` 与 `pregnancy_scare`。`got_lost` 和 `on_a_cruise` 只在 `short_trip`、`long_trip`、`hometown_visit` 或
   `traveling_together` 进行期间抽取；`missed_ride`、`on_the_way`、`on_the_road`、`on_a_boat`、`on_a_bus`、`on_a_train`、
-  `on_a_plane` 和 `driving` 在这几种或 `business_trip` 进行期间抽取。`on_the_road` 只属于 `fantasy` 的角色，除 `on_a_boat`
-  外的五种交通工具只属于 `modern` 的角色。
+  `on_a_plane`、`driving`、`on_a_taxi` 和 `on_a_carriage` 在这几种或 `business_trip` 进行期间抽取。`on_the_road` 和 `on_a_carriage`
+  只属于 `fantasy` 的角色，除 `on_a_boat` 和 `on_a_carriage` 外的六种交通工具只属于 `modern` 的角色。
+- **下雪有季节。** `snowing` 只在她钟表上的月份是十二月、一月或二月时抽取（她的钟表是 `art_metadata.timezone`，没有时用请求的 `user_timezone`，
+  再没有用 `Asia/Singapore`）。engine 不知道她在哪个半球：南半球或热带的角色在这几个月也会下雪。`raining` 没有季节。
 - **她在等回答时什么都不抽。** 从她提出请求（不论哪一种生活选择）起，到它被回答或过期（24 小时）为止，角色任何一个 session 的抽取都返回
   `{"event": null, "message": null}`。带着已经抽过的 `event_key` 来重复调用，照样返回那个事件。
 - **约会没结算时什么都不抽。** 从她答应一场约会起，到它结算为止（约会结束之后也一样），角色任何一个 session 的抽取都返回同样的空值
@@ -1230,10 +1236,15 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率分别是原来的三分之一 / 一倍 / 三倍，`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示有事业心：[`tones.focused`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气回复（见[上班时](life-events-needs.zh.md#上班时)） |
   | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | `outdoor`：户外种类在各自类别内被抽到的概率是原来的 3 倍，室内种类是三分之一；`indoor` 反过来。可能让她离线的种类算中性，不受影响；每种的场所见 [life-events-needs.zh.md](life-events-needs.zh.md#户外还是室内)；其他值按 `neutral` 读 |
   | `moody` | `true` / `false` / 不写 | 十三种冲突类种类（`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率是原来的三倍 / 三分之一；`got_bumped` 是意外，不受影响；不是布尔值的按不写读。`tones.emotional` 打开时，`moody` 还决定日常回复用 `emotional` 语气的频率（见 [`tones`](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
-  | `setting` | `"modern"`（默认）、`"fantasy"` | 她生活的世界：`fantasy` 的角色不会抽到 `police_encounter`、`showering`、`taking_selfie`、`gaming`、`watching_show`、`business_trip`、`hospitalized`、`post_surgery`、`temp_work`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`saw_bag`、`saw_clothes`、`out_shopping`、`want_to_quit_job`、`admiring_art`，不管 `kinds` 或 `prefer_events` 怎么写；不是 `fantasy` 的角色拒绝用户的 `fight_together`，`fantasy` 的角色拒绝用户的 `cycle_together`、`disco_together`、`view_house_together` 和 `high_speed_rail_together`（见[上文](#post-compchatsession_idmessagestream)）；其他值按 `modern` 读 |
-  | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice` | 各为 `true` / `false` / 不写 | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的：为 `true` 的越多，她的 `indulgence` 回到 `high` 越快，进而给抽取加权；为 `false` 的键可能让她拒收递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`salty`、`spicy` 不对应任何物品），或拒绝对应的一起做的动作（`smoking` 对应 `smoke_together`、`drug` 对应 `smoke_weed_together`、`alcoholic` 对应 `drink_together`、`hotpot` 对应 `hotpot_together`）（见[上文](#post-compchatsession_idmessagestream)）；`smoking`、`alcoholic`、`drug` 为 `true` 时她才会抽到 `smoking`、`drinking`、`smoking_weed` |
-  | `diet` | `true` / `false` / 不写 | `true`：她在节食，可能拒收递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，以及 `hotpot_together`（见[上文](#post-compchatsession_idmessagestream)）；它不是习惯，不影响 `indulgence` |
+  | `setting` | `"modern"`（默认）、`"fantasy"` | 她生活的世界：`fantasy` 的角色不会抽到 `police_encounter`、`showering`、`taking_selfie`、`gaming`、`watching_show`、`business_trip`、`hospitalized`、`post_surgery`、`temp_work`、`on_a_cruise`、`on_a_bus`、`on_a_train`、`on_a_plane`、`driving`、`on_a_taxi`、`saw_bag`、`saw_clothes`、`out_shopping`、`want_to_quit_job`、`admiring_art`，`modern` 的角色不会抽到 `on_the_road` 和 `on_a_carriage`，不管 `kinds` 或 `prefer_events` 怎么写；不是 `fantasy` 的角色拒绝用户的 `fight_together`，`fantasy` 的角色拒绝用户的 `cycle_together`、`disco_together`、`view_house_together` 和 `high_speed_rail_together`（见[上文](#post-compchatsession_idmessagestream)）；其他值按 `modern` 读 |
+  | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea` | 各为 `true` / `false` / 不写 | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶：为 `true` 的越多，她的 `indulgence` 回到 `high` 越快，进而给抽取加权；为 `false` 的键可能让她拒收递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy` 不对应任何物品），或拒绝对应的一起做的动作（`smoking` 对应 `smoke_together`、`drug` 对应 `smoke_weed_together`、`alcoholic` 对应 `drink_together`、`hotpot` 对应 `hotpot_together`）（见[上文](#post-compchatsession_idmessagestream)）；`smoking`、`alcoholic`、`drug` 为 `true` 时她才会抽到 `smoking`、`drinking`、`smoking_weed` |
+  | `diet` | `true` / `false` / 不写 | `true`：她在节食，可能拒收递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，以及 `hotpot_together`（见[上文](#post-compchatsession_idmessagestream)）；饮品（包括 `milk_tea`）不受影响；它不是习惯，不影响 `indulgence` |
   | `dance`、`naturism`、`risky` | 各为 `"love"` / `"neutral"`（默认）/ `"dislike"` | 她怎么对待一支舞（`ask_dancing`、`dance_together`）、天然组的一起做的动作或 `underwear`、`towel`、`leaves` 的 `ask_wear`，以及刺激组的一起做的动作、`topless` 的 `ask_wear` 或 `bet`：`love` 时三次里有两次在判官之前就答应，`dislike` 时三次里有两次直接拒绝（见[上文](#post-compchatsession_idmessagestream)）；不戴套的 `sex_together` 也这样读 `risky`，和 `is_virgin` 合起来算；生活事件不读它们 |
+  | `bet` | `"love"` / `"neutral"`（默认）/ `"dislike"` | 她怎么对待 `bet`，照上面那样掷；`neutral` 时打赌交给 `risky`。生活事件不读它 |
+  | `reading` | `"love"` / `"neutral"`（默认）/ `"dislike"` | `love`：`reading` 在 `mid` 内被抽到的概率是原来的三倍；`dislike` 是三分之一 |
+  | `narcissistic` | `true` / `false` / 不写 | `true`：`taking_selfie` 在 `short` 内被抽到的概率是原来的三倍 |
+  | `fear_heat` | `true` / `false` / 不写 | `true`：`want_hot_spring` 与 `want_sauna` 在 `short` 内被抽到的概率是三分之一；用户请她蒸桑拿、泡温泉、晒日光浴或吃火锅，她也三次里拒绝两次（见[上文](#post-compchatsession_idmessagestream)） |
+  | `fear_cold`、`loves_money` | `true` / `false` / 不写 | 生活事件不读它们：`fear_cold` 让她三次里两次拒绝和用户一起滑雪，并在陆地上光着身子时留着一件外套；`loves_money` 让她三次里两次在判官之前就收下 `tip` 或贵重物品（见[上文](#post-compchatsession_idmessagestream)） |
 
   取值形状不对、种类未知，或种类不在 `mid` 里，一律忽略。偏好不会绕过任何门槛。
 - **只要有符合条件的种类，抽取就一定得到一个事件。** 她的一天有多热闹，取决于调用方什么时候来要。
@@ -1933,7 +1944,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 
 ## 自带角色（BYOC）
 
-BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.4.md](eros-character/eros-character-v1.4.md)。
+BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.5.md](eros-character/eros-character-v1.5.md)。
 
 ### `POST /v2/comp/byoc/init`
 
@@ -2885,7 +2896,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-用一张 [eros-character](eros-character/eros-character-v1.4.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
+用一张 [eros-character](eros-character/eros-character-v1.5.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -2893,14 +2904,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.4",
+          "spec_version": "1.5",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"` 或 `"1.4"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
+`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"`、`"1.4"` 或 `"1.5"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
 
 | 状态码 | 响应体 | 何时 |
 |---|---|---|
@@ -2917,7 +2928,7 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.4", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.5", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 

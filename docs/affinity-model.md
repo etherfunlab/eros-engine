@@ -254,7 +254,7 @@ during an offline stretch moves none of them (see
 A chat turn can carry a user action (see the `action` field in
 [api-reference.md](api-reference.md)). The PDE judge decides before the reply
 whether the persona accepts it; without a definite refusal the engine accepts,
-except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert or an ice treat her persona does not take, or the
+except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert, an ice treat or a milk tea her persona does not take, or the
 user's ask to smoke, smoke weed, drink or eat hot pot with her when she does not, which a
 roll can refuse whatever the judge says
 ([persona settings](life-events-needs.md#persona-settings)).
