@@ -65,7 +65,7 @@ the reply keep reading them.
 | the judge and the input filter | `（发送了一张图片：{caption}，画幅 {ratio}）`, as today |
 | the scene director and the secretary (`[最近对话]`) | as today |
 | the reaction task, a date's transcript | as today |
-| the composer's `[最近场景]` on a 1:1 chat turn, a proactive message and an event's picture | `（发送了一张图片）` |
+| the composer's `[最近场景]` on a 1:1 chat turn and on an event message's picture | `（发送了一张图片）` |
 | the wardrobe steward's `[最近场景]` | as the composer's |
 | the picture row's `inputs.recent_scene` | as the composer's |
 
@@ -116,8 +116,8 @@ word, 25 within 0.8 similarity.
   `recent_transcript`'s callers ask for it.
 - Tests: the fold gives both forms from the same rows; on a 1:1 picture turn
   the judge's payload holds the caption while the composer's, the steward's
-  and `inputs.recent_scene` hold the bare line; the same for a proactive
-  message's and an event's picture.
+  and `inputs.recent_scene` hold the bare line; the scene an event message's
+  picture is composed from holds it too.
 - Docs, in their own PR: `docs/model-config.md` and `.zh.md` (the composer's
   sections, and the `[最近对话]` row that calls it the transcript the composer
   reads), the example config's composer notes. No migrating guide: nothing
