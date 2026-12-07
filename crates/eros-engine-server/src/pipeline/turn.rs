@@ -15,7 +15,7 @@ use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
 use super::handlers::build_image_preamble;
 use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
-use crate::prompt::{composer_user_text, half_undressed, EventLines, NowContext};
+use crate::prompt::{composer_user_text, half_over, EventLines, NowContext};
 
 /// How long after a write a stored place or outfit counts for the prompts
 /// that read it: the steward's `[上次穿着]`, the outfit a reply carries, and
@@ -34,9 +34,6 @@ const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]
 
 /// The body a picture-only line carries in place of the user's text.
 const NO_TEXT: &str = "[用户未附文字]";
-
-/// The clothing line of her with nothing on.
-const NAKED: &str = "什么都没穿";
 
 /// What `[此刻状态]` says of her on a turn that accepts an `ask_wear` (spec
 /// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
@@ -218,19 +215,15 @@ impl TurnFacts {
     }
 
     /// What she is shown wearing for `line`, her clothing this turn: with a
-    /// half undress, `line` half undone ([`half_undressed`]),
-    /// over 「衣服」 when `line` is blank or missing, and 「什么都没穿」 left as
-    /// it is; otherwise `line` unchanged (spec 2026-12-05-fkk-and-thrill-
-    /// moves-design.md §6, §8).
+    /// half undress, `line` half undone ([`half_over`]: over 「衣服」 when
+    /// `line` is blank or missing, 「什么都没穿」 and a line already half
+    /// undone left as they are); otherwise `line` unchanged (spec
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6, §8).
     pub(crate) fn shown_clothing(&self, line: Option<&str>) -> Option<String> {
         if self.undress != Some(Undress::Half) {
             return line.map(str::to_string);
         }
-        match line.map(str::trim).filter(|l| !l.is_empty()) {
-            Some(NAKED) => Some(NAKED.to_string()),
-            Some(l) => Some(half_undressed(l)),
-            None => Some(half_undressed("衣服")),
-        }
+        Some(half_over(line))
     }
 
     /// `[上次所在]`: the stored place with its age, without a limit (spec
@@ -339,7 +332,7 @@ impl TurnFacts {
 mod tests {
     use super::*;
     use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
-    use crate::prompt::EventLines;
+    use crate::prompt::{half_undressed, EventLines};
     use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
     use eros_engine_store::scene_state::StoredOutfit;
 
@@ -550,6 +543,13 @@ mod tests {
         assert_eq!(
             half.shown_clothing(Some(" ")).as_deref(),
             Some(half_undressed("衣服").as_str())
+        );
+        // A line already half undone is not half undone again (spec
+        // 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+        // design.md §4.1).
+        assert_eq!(
+            half.shown_clothing(Some("瑜伽服，解开了一半")).as_deref(),
+            Some("瑜伽服，解开了一半")
         );
         for plain in [
             TurnFacts::default(),

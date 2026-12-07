@@ -2127,6 +2127,21 @@ pub(crate) fn half_undressed(base: &str) -> String {
     format!("{base}，解开了一半")
 }
 
+/// What she is shown wearing when `line`, her clothing, is half undone:
+/// [`half_undressed`] over it, over 「衣服」 when it is blank or missing. Three
+/// lines stay as they are: 「什么都没穿」, 「半裸」, which names no garment, and
+/// one already half undone (spec 2026-12-07-sex-together-remain-clothing-
+/// reads-what-she-wears-design.md §4.1).
+pub(crate) fn half_over(line: Option<&str>) -> String {
+    match line.map(str::trim).filter(|l| !l.is_empty()) {
+        None => half_undressed("衣服"),
+        Some(l) if l == "什么都没穿" || l == "半裸" || l.ends_with("，解开了一半") => {
+            l.to_string()
+        }
+        Some(l) => half_undressed(l),
+    }
+}
+
 /// The picture of the passion act `act` (none for her own ask's row: the
 /// defaults), for a user of `user` gender and a persona of `persona`'s (spec
 /// 2026-11-27 §7.2). With `fkk`, `remain_clothing: true` dresses both sides
@@ -7234,6 +7249,21 @@ mod tests {
             half_undressed("Triangle bikini"),
             "Triangle bikini，解开了一半"
         );
+    }
+
+    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
+    /// design.md §4.1.
+    #[test]
+    fn half_over_reads_each_line() {
+        assert_eq!(half_over(None), "衣服，解开了一半");
+        assert_eq!(half_over(Some(" ")), "衣服，解开了一半");
+        assert_eq!(half_over(Some("什么都没穿")), "什么都没穿");
+        assert_eq!(half_over(Some("半裸")), "半裸");
+        assert_eq!(
+            half_over(Some("运动背心，解开了一半")),
+            "运动背心，解开了一半"
+        );
+        assert_eq!(half_over(Some(" 运动背心 ")), "运动背心，解开了一半");
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §8: only `fkk` with
