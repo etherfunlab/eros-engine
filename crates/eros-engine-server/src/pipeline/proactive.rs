@@ -876,17 +876,17 @@ async fn store(
                 Vec::new()
             });
         let body_state = crate::prompt::body_state(&effects);
-        let transcript = recent_scene(
+        let earlier = recent_scene(
             &ChatRepo { pool: &state.pool },
             g.session_id,
             eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
         )
         .await;
         let her_line = format!("AI: {content}");
-        let scene = if transcript.is_empty() {
+        let scene = if earlier.is_empty() {
             her_line
         } else {
-            format!("{transcript}\n{her_line}")
+            format!("{earlier}\n{her_line}")
         };
         // The events at the instant the reply prompt read them; the event
         // itself is not stored yet, so the kind it starts counts as live.

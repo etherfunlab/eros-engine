@@ -5214,7 +5214,7 @@ pub(crate) async fn build_delegated_image_prompt(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     facts: &crate::pipeline::turn::TurnFacts,
@@ -5224,7 +5224,7 @@ pub(crate) async fn build_delegated_image_prompt(
         persona,
         plan,
         req_image,
-        pde_transcript,
+        scene,
         user_id,
         session_id,
         None,
@@ -5243,7 +5243,7 @@ pub(crate) async fn build_delegated_image_prompt_with(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     companion: Option<&ImageCompanionContext>,
@@ -5254,7 +5254,7 @@ pub(crate) async fn build_delegated_image_prompt_with(
         persona,
         plan,
         req_image,
-        pde_transcript,
+        scene,
         user_id,
         session_id,
         companion,
@@ -5288,9 +5288,12 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// state-design.md §4.3): `[对方最新消息]` is `facts.user_line()`;
 /// `[此刻状态]`, `[此刻所在]`, `[刚才所在]`, the body state, the partner's
 /// gender (`[对方]`) and the passion section are its facts. `[此刻状态]` is
-/// `facts.picture_state()` and `[最近场景]` is `facts.picture_scene` of the
-/// transcript, for the composer, the steward and the audit row alike (spec
-/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
+/// `facts.picture_state()` and `[最近场景]` is `facts.picture_scene` of
+/// `scene`, for the composer, the steward and the audit row alike (spec
+/// 2026-12-05-ask-wear-turn-picture-inputs-design.md §4). `scene` is the
+/// conversation as a picture reads it, an earlier picture of hers without
+/// its caption (`JudgeTranscript::scene`, spec 2026-12-07-composer-scene-
+/// without-captions-design.md §4.1).
 ///
 /// The audit's `clothing` is `facts.worn` with the wardrobe steward's answer
 /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5): the engine's
@@ -5316,7 +5319,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     persona: &eros_engine_core::persona::CompanionPersona,
     plan: &eros_engine_core::types::ActionPlan,
     req_image: Option<&crate::routes::companion_stream::ImageReplyParams>,
-    pde_transcript: &str,
+    scene: &str,
     user_id: Uuid,
     session_id: Uuid,
     companion: Option<&ImageCompanionContext>,
@@ -5326,7 +5329,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // What the picture reads of the scene and of what she is doing: nothing
     // from before the change on a turn that accepts an `ask_wear` (spec
     // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
-    let recent_scene = facts.picture_scene(pde_transcript);
+    let recent_scene = facts.picture_scene(scene);
     let doing = facts.picture_state();
     let steward = facts
         .needs_steward(plan)
@@ -7568,7 +7571,7 @@ pub(crate) fn run_stream_with(
                         &input.persona,
                         &plan,
                         req_image,
-                        &pde_transcript.transcript,
+                        &pde_transcript.scene,
                         user_msg.user_id,
                         user_msg.session_id,
                         &facts,
@@ -7958,7 +7961,7 @@ pub(crate) fn run_stream_with(
                         let persona_c = input.persona.clone();
                         let plan_c = plan.clone();
                         let req_image_c = req_image.cloned();
-                        let scene_c = pde_transcript.transcript.clone();
+                        let scene_c = pde_transcript.scene.clone();
                         let user_id_c = user_msg.user_id;
                         let session_id_c = user_msg.session_id;
                         let facts_c = facts.clone();
@@ -8165,7 +8168,7 @@ pub(crate) fn run_stream_with(
                                     &input.persona,
                                     &plan,
                                     req_image,
-                                    &pde_transcript.transcript,
+                                    &pde_transcript.scene,
                                     user_msg.user_id,
                                     user_msg.session_id,
                                     &facts,
@@ -8178,7 +8181,7 @@ pub(crate) fn run_stream_with(
                                     &input.persona,
                                     &plan,
                                     req_image,
-                                    &pde_transcript.transcript,
+                                    &pde_transcript.scene,
                                     user_msg.user_id,
                                     user_msg.session_id,
                                     &facts,
@@ -36406,6 +36409,35 @@ data: [DONE]\n\n"
         placed: &[(&str, i64, Option<serde_json::Value>)],
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        steward_turn_after(
+            pool,
+            config,
+            models,
+            verdict,
+            art,
+            pictures,
+            placed,
+            &[],
+            tweak,
+        )
+        .await
+    }
+
+    /// [`steward_turn_placed_by`] with each `(minutes, metadata)` of `sent` a
+    /// message of hers in the session, sent `minutes` before the turn's and
+    /// carrying `metadata`.
+    #[allow(clippy::too_many_arguments)]
+    async fn steward_turn_after(
+        pool: &PgPool,
+        config: &str,
+        models: Vec<(&str, wiremock::ResponseTemplate)>,
+        verdict: Option<serde_json::Value>,
+        art: Option<serde_json::Value>,
+        pictures: &[(i64, serde_json::Value)],
+        placed: &[(&str, i64, Option<serde_json::Value>)],
+        sent: &[(i64, serde_json::Value)],
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -36467,6 +36499,18 @@ data: [DONE]\n\n"
             .bind(role)
             .bind(content)
             .bind(moment - chrono::Duration::minutes(mins))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        for (mins, metadata) in sent {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'assistant', '', $2, $3)",
+            )
+            .bind(session_id)
+            .bind(metadata)
+            .bind(moment - chrono::Duration::minutes(*mins))
             .execute(pool)
             .await
             .unwrap();
@@ -36758,6 +36802,76 @@ data: [DONE]\n\n"
         assert_eq!(section(&steward[0], "最近场景"), scene);
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["wardrobe"]["brief"], "只穿裙子", "{inputs}");
+    }
+
+    /// One picture turn, the judge answering `action`, three minutes after
+    /// a picture of hers captioned 在沙滩看日落. Spec 2026-12-07-composer-
+    /// scene-without-captions-design.md §4.1: the judge reads the caption;
+    /// the composer, the steward and the picture row's `inputs.recent_scene`
+    /// read that a picture was sent.
+    async fn only_the_judge_reads_an_earlier_caption(pool: &PgPool, action: &str) {
+        let (frames, mock, session) = steward_turn_after(
+            pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "米色开衫")),
+                ("primary", primary_replies()),
+            ],
+            Some(serde_json::json!({ "action": action, "inner_state": "" })),
+            None,
+            &[],
+            &[],
+            &[(
+                3,
+                serde_json::json!({"image": {
+                    "prompt": "p", "caption": "在沙滩看日落", "aspect_ratio": "3:4"}}),
+            )],
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        let judge: Vec<String> = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+            .filter(|body| body.contains("\"model\":\"pde/judge\""))
+            .collect();
+        assert_eq!(judge.len(), 1, "one judge call");
+        assert!(
+            judge[0].contains("AI: （发送了一张图片：在沙滩看日落，画幅 3:4）"),
+            "{}",
+            judge[0]
+        );
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert_eq!(sent.len(), 1, "one {model} call");
+            assert!(
+                section(&sent[0], "最近场景")
+                    .starts_with("AI: （发送了一张图片）\n用户: 我们去海边吧\n"),
+                "{model}: {}",
+                sent[0]
+            );
+            assert!(!sent[0].contains("在沙滩看日落"), "{model}: {}", sent[0]);
+        }
+        let inputs = newest_inputs(pool, session).await;
+        let scene = inputs["recent_scene"].as_str().expect("a scene");
+        assert!(
+            scene.starts_with("AI: （发送了一张图片）\n用户: 我们去海边吧\n"),
+            "{inputs}"
+        );
+        assert!(!scene.contains("在沙滩看日落"), "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
+        only_the_judge_reads_an_earlier_caption(&pool, "reply_image").await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_text_and_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
+        only_the_judge_reads_an_earlier_caption(&pool, "reply_text_image").await;
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

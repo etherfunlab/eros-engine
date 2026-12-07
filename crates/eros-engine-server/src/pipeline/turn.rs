@@ -318,15 +318,17 @@ impl TurnFacts {
         })
     }
 
-    /// `[最近场景]` as the composer and the steward read it: the judge's
-    /// transcript, and nothing on a turn that accepts an `ask_wear`, where
-    /// every row of it predates the change (spec 2026-12-05-ask-wear-turn-
-    /// picture-inputs-design.md §4.1).
-    pub(crate) fn picture_scene<'a>(&self, transcript: &'a str) -> &'a str {
+    /// `[最近场景]` as the composer and the steward read it: `scene`, the
+    /// conversation with her earlier pictures without their captions (spec
+    /// 2026-12-07-composer-scene-without-captions-design.md §4.1), and
+    /// nothing on a turn that accepts an `ask_wear`, where every row of it
+    /// predates the change (spec 2026-12-05-ask-wear-turn-picture-inputs-
+    /// design.md §4.1).
+    pub(crate) fn picture_scene<'a>(&self, scene: &'a str) -> &'a str {
         if self.asked.is_some() {
             ""
         } else {
-            transcript
+            scene
         }
     }
 
