@@ -1555,7 +1555,7 @@ places is in its kind's group: the shower or bath of her `bathe_together` is nat
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | no |
 | her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, sunbathing, a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿 | engine-written for a scuba dive and a surf, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says |
-| `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | `sex_together` with `remain_clothing: true`: both sides half undressed |
+| `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
 
 The first two rows, the taste keys and [what a refusal costs](#what-a-refusal-costs) read an
 action's group, so they hold for an `ask_wear` too, except that its passion gate has no
@@ -1594,7 +1594,7 @@ fields name the act, say who leads and say what each side still wears
 | `name` | the act, plain text, 1 to 100 characters after trimming |
 | `name_base64` | the same, as base64 (STANDARD) of UTF-8 text; not together with `name` |
 | `active` | `"user"` or `"persona"`: who leads; the other side is passive |
-| `remain_clothing` | `false` (the default), both fully naked; `true`, both keep what they wear; or `{"active": …, "passive": …}`, each side `"full_naked"`, `"half_naked"`, `{"custom": "…"}` or `{"custom_base64": "…"}`, a side left out reading `"full_naked"`. Custom text is bounded and decoded as `name` is |
+| `remain_clothing` | `false` (the default), both fully naked; `true`, she stays as she was when the user asked ([keeping clothes on](#the-passion-group)); or `{"active": …, "passive": …}`, each side `"full_naked"`, `"half_naked"`, `{"custom": "…"}` or `{"custom_base64": "…"}`, a side left out reading `"full_naked"`. Custom text is bounded and decoded as `name` is |
 | `ignore_orientation` | `true` takes the ask past the romance gate; the judge still decides. Meant for debugging |
 | `protection` | `true` (the default), with protection; `false`, without. Absent reads `true` |
 
@@ -1655,7 +1655,7 @@ carries it into the prompts and the picture and nowhere else. In an example such
 turn's own included:
 
 - `[此刻穿着]` is her side: 什么都没穿 for full naked, 半裸 for half naked, the text for custom,
-  and 穿着衣服 for `remain_clothing: true`;
+  and for `remain_clothing: true` what she had on when the user asked (below);
 - a `[亲密]` section follows `[对方]`, or `[此刻所在]` or `[刚才所在]` when there is no `[对方]`, or `[此刻状态]` when there is none of them:
 
   ```
@@ -1667,6 +1667,40 @@ turn's own included:
   `主动的一方` is 角色 (the persona) or 对方 (the user); `对方穿着` is the user's side, read as
   `[此刻穿着]` reads hers. A plain `sex_together` gets the section too, with both naked and the
   default leader.
+
+**Keeping clothes on.** `remain_clothing: true` keeps her as she was when the user asked for the
+act, and `fkk: true` on the same action half undoes that:
+
+| what she had on | her `[此刻穿着]` | with `fkk: true` |
+|---|---|---|
+| 什么都没穿 | 什么都没穿 | 什么都没穿 |
+| a line | that line | `{line}，解开了一半` |
+| a line already half undone, or 半裸 | that line | that line |
+| nothing known | 穿着衣服 | `衣服，解开了一半` |
+
+The user's side in `[亲密]` reads 什么都没穿 when hers does, and otherwise 穿着衣服, or
+`衣服，解开了一半` with `fkk`. Without `remain_clothing: true`, `fkk` changes nothing on a
+`sex_together`.
+
+What she had on is read from the event under way at the user's message that asked:
+
+| under way at that message | she had on |
+|---|---|
+| a naturism kind, or a kind the user's `fkk` left both naked in | 什么都没穿 |
+| a swim, sunbathing, a scuba dive, a surf, a hot spring or a sauna | what that event dressed her in ([what she wears in the water](#what-she-wears-in-the-water)), an outfit she kept into it included |
+| a `having_sex_together` with the defaults, or with no act to read | 什么都没穿 |
+| a `having_sex_together` with clothing given per side | her side |
+| a `having_sex_together` that itself had `remain_clothing: true` | what that act showed her in, through three such acts at most |
+| anything else, or nothing | her stored outfit, when it was inside the 45-minute window at that message |
+
+Where that event is one the user's `fkk` half undressed, her line is half undone as it was shown.
+Nothing is stored: the turn that accepts reads the events it already holds, and every later turn
+of the act's event reads the events under way at the asking message again, so the line holds for
+the whole event. The swimsuit is the one her history gave her at that message: her first act,
+asked during a swim, does not change it. Her stored outfit is the one the turn reads, so an
+outfit she changes into during the event shows on the turns after it. As for any act, the
+picture's `inputs.clothing` records her line as shown with `clothing_source` `engine`, her stored
+outfit is not written, and the wardrobe steward is not asked.
 
 The built-in composer prompt reads it: her clothing is `[此刻穿着]`, the user's is `[亲密]`'s,
 over what `[此刻状态]` would imply, and the composition follows who leads

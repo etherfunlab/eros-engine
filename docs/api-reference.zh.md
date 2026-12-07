@@ -512,18 +512,20 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 解开一半时，她的 `[此刻穿着]`（图里和回复的穿着一行都是）读作 `{base}，解开了一半`。base 是不带 `fkk` 时她会穿的：水给她的泳装或浴巾、她带进水里的那一身，干地上的种类则是判官、请求的 `outfit`、服装管家或她带着的穿着给出的衣服；这些都没有时读作 衣服；base 已经是 什么都没穿（游泳阶梯的最高一档）时保持原样。两人都不穿则在所有来源之上读作 什么都没穿，蒸桑拿的那一句也不例外。这一对相不相容，用的是 `strip` 用的那个判断，取自请求自己的 scope：解开一半只给性向相容的一对或 chemistry 到第 5 档的一对，两人都不穿则任何一对都行。这一行是图里唯一说到解开一半的地方，说的只是她：payload 里没有任何一处写对方穿什么，对方由合成器按这项活动来穿。这行字到的是文字模型，要靠它写成图像模型看得懂的具体衣物状态：内置的 composer prompt 已经带了这句话，用自己 composer prompt 的部署需要加上同样一句（见 [model-config.zh.md](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。
 
-带 fkk 的动作和事件，在模型读到的文字里带一个后缀。两人都不穿的，谁读都是 `（天体，两人都不穿衣服）`：判官的 `[用户动作]` 和 `[近期事件]`、她回复里对这个动作的转述、历史行和事件的标签（她的状态块和图的 `[此刻状态]`）。解开一半的，按谁来读而不同：判官的 `[用户动作]` 和 `[近期事件]` 读到 `（天体，衣服还穿着，只解开一半）`；她的回复在历史行的动作标记、对这个动作的转述和状态块里的事件标签上读到 `（天体）`，其余由她的穿着一行来说；图的 `[此刻状态]` 和 `[对方最新消息]`（服装管家读到的也一样），以及每一份对话记录（判官的那份，也就是图的 `[最近场景]`，和约会的那份），读到的是不带后缀的普通动作。做梦扫描和故事导演读到的是不带它的活动：记忆留下的是活动，不是脱不脱。事件行指向发出请求的那条用户消息，`fkk` 从那里读回，所以事件持续期间之后的每一轮和每张图，都按同样的方式写、同样的方式穿。群聊里发言者的回复和图，以及她自己发起的主动消息，也是如此，各按这一对自己的相容性：群聊里是该发言者的 `member_scopes` 条目，主动消息里是请求的 `affinity_scope`。对有天然组对应动作的种类，图的审计 `inputs.clothing` 和她存下的穿着留的是 base，从不是解开一半的那一行，那一行是读的时候才加上去的。带 `fkk` 和 `remain_clothing: true` 的 `sex_together`，那一行本身就是引擎给她写的穿着，所以 `inputs.clothing` 记的就是它，`clothing_source` 为 `engine`，她存下的穿着里没有它。事件进行中的一轮里被接受的 `ask_wear`，这一轮按所求的穿：两种穿法都不适用，`[此刻状态]` 这一轮也去掉后缀。
+带 fkk 的动作和事件，在模型读到的文字里带一个后缀。两人都不穿的，谁读都是 `（天体，两人都不穿衣服）`：判官的 `[用户动作]` 和 `[近期事件]`、她回复里对这个动作的转述、历史行和事件的标签（她的状态块和图的 `[此刻状态]`）。解开一半的，按谁来读而不同：判官的 `[用户动作]` 和 `[近期事件]` 读到 `（天体，衣服还穿着，只解开一半）`；她的回复在历史行的动作标记、对这个动作的转述和状态块里的事件标签上读到 `（天体）`，其余由她的穿着一行来说；图的 `[此刻状态]` 和 `[对方最新消息]`（服装管家读到的也一样），以及每一份对话记录（判官的那份、图的 `[最近场景]` 和约会的那份），读到的是不带后缀的普通动作。做梦扫描和故事导演读到的是不带它的活动：记忆留下的是活动，不是脱不脱。事件行指向发出请求的那条用户消息，`fkk` 从那里读回，所以事件持续期间之后的每一轮和每张图，都按同样的方式写、同样的方式穿。群聊里发言者的回复和图，以及她自己发起的主动消息，也是如此，各按这一对自己的相容性：群聊里是该发言者的 `member_scopes` 条目，主动消息里是请求的 `affinity_scope`。对有天然组对应动作的种类，图的审计 `inputs.clothing` 和她存下的穿着留的是 base，从不是解开一半的那一行，那一行是读的时候才加上去的。带 `remain_clothing: true` 的 `sex_together`，不论带不带 `fkk`，那一行本身就是引擎给她写的穿着，所以 `inputs.clothing` 记的就是图里的那一行，`clothing_source` 为 `engine`，她存下的穿着里没有它。事件进行中的一轮里被接受的 `ask_wear`，这一轮按所求的穿：两种穿法都不适用，`[此刻状态]` 这一轮也去掉后缀。
 
 放在 `ask_wear` 上，这个键不留下任何持续的东西。请求的措辞和别的动作一样带后缀：判官读到 想让你换上女仆装（天体，衣服还穿着，只解开一半），她的回复和它的历史行读到 想让你换上女仆装（天体），服装管家、合成器和对话记录读到不带后缀的请求；被接受时，这一轮的 `[此刻穿着]` 和她回复的穿着一行，读作请求给出的那一身后面接解开一半的那一行，请求没给出时读 衣服。图的 `inputs.clothing`、她存下的穿着和之后的每一轮记的都只是那一身本身，带进水里的那一身也是原样带进去（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。
 
-对 `sex_together`，`fkk` 不加后缀，而且只有和 `remain_clothing: true` 一起才有作用。它改变她的 `[此刻穿着]`（图里，以及 1:1 回合里她回复的穿着一行），和图的 `[亲密]` 里用户那一方（见[激情组](life-events-needs.zh.md#激情组)）：
+对 `sex_together`，`fkk` 不加后缀，而且只有和 `remain_clothing: true` 一起才有作用：`remain_clothing: true` 让她保持用户提出时的样子，`fkk` 把那一身解开一半。两者都写进她的 `[此刻穿着]`（图里，以及 1:1 回合里她回复的穿着一行），和图的 `[亲密]` 里用户那一方，任何一对都一样，带 `ignore_orientation` 的也是（见[激情组](life-events-needs.zh.md#激情组)）：
 
-| `fkk` | `remain_clothing` | 双方 |
-|---|---|---|
-| 不写或 `false` | 任何值 | 照 `remain_clothing` 本身 |
-| `true` | `false`（默认） | 什么都没穿 |
-| `true` | `true` | `衣服，解开了一半`，任何一对都一样，带 `ignore_orientation` 的也是 |
-| `true` | `{"active": …, "passive": …}` | 照给的各方 |
+| `remain_clothing` | `fkk` | 她 | 用户 |
+|---|---|---|---|
+| `false`（默认） | 任何值 | 什么都没穿 | 什么都没穿 |
+| `true` | 不写或 `false` | 她原来穿的；不知道时是 穿着衣服 | 她什么都没穿时也是 什么都没穿；否则是 穿着衣服 |
+| `true` | `true` | 她原来穿的，后面接 `，解开了一半`；什么都没穿、半裸 和已经解开一半的那一行保持原样；不知道时是 `衣服，解开了一半` | 她什么都没穿时也是 什么都没穿；否则是 `衣服，解开了一半` |
+| `{"active": …, "passive": …}` | 任何值 | 照给的她那一方 | 照给的用户那一方 |
+
+她原来穿的，从用户提出的那条消息发出时正在进行的事件里读，这件事的事件持续期间每一轮都重新读，不另存。天然组种类、被用户的 `fkk` 脱到两人都不穿的种类、按默认值的 `sex_together` 之后，是 什么都没穿；游泳、日光浴、水肺潜水、冲浪、泡温泉或蒸桑拿之后，是那个事件给她穿的；分别给了双方穿着的 `sex_together` 之后，是她那一方；本身就带 `remain_clothing: true` 的 `sex_together` 之后，是那一次图里她的样子；其余情形是她存下的穿着，前提是那条消息发出时它还在 45 分钟的窗口内。
 
 **用用户自己的话一起做。** `custom_together` 带一个 `text`，请她和用户一起做这件事。判官之前没有任何规则把它判掉，被拒时降 chemistry。被接受时写入一个 `custom_together` 事件，它的 `message_id` 是发出请求的那条用户消息，而她讲出来的事件的 `message_id` 是她自己的消息。用户的一起做的动作写下的每个事件同样如此，不论哪个种类；`dancing_together` 和 `naked_dancing_together` 的 `text` 是舞风的措辞（没有舞风的舞是 `null`）。用户的话从那条消息（`metadata.action.text`）里读，别处不存：事件视图以 `text` 带出（见下），她的状态块和图的 `[此刻状态]` 把它写成 和对方一起：「{text}」。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。按事件的 `message_id` 取消息或取 image request 的客户端，要跳过每个 `message_id` 是用户消息的种类（见[事件](#post-v2compsessionsession_idevents)）。
 
@@ -640,7 +642,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | `aspect_ratio` | `String` | 无 | 允许值：`1:1`、`3:4`、`4:3`、`9:16`、`16:9`；省略时不存在（PDE 计划 → 请求 → 不存在）。非法时返回 `422`。 |
 | `prompt_variant` | `String` | 无 | 选择 `[tasks.chat_image_prompt_compose].filter_prompt` 的一个变体：按下标（`"0"`、`"1"`）或按 key（`"a"`、`"b"`），取决于该任务的配置形态（见 [model-config.zh.md](model-config.zh.md)）。`"raw"` 不带任何特殊含义：只有当该部署把某个变体配置在这个字面量 key 下时才会命中，和其他任意变体名一样。下标/key 没命中——包括未配置的 `"raw"`——都会回退到引擎内置的合成器提示词，绝不报 `422` 或其他错误。该任务未配置，或配置为单一纯字符串提示词时，此字段被忽略。 |
 
-**参考图选择（`image_ref`）。** PDE verdict 带有 `image_ref`（`"face"` \| `"previous"`，默认 `"face"`），并附带在下方的 `image_request` 帧中——聊天流本身不会把它解析成实际 URL。`previous` 且无可用图时回退到 `face` 的规则，以及 `face_ref_url` / `prev_image_url` 参考图 URL，都属于消费方自己调用的图像供应商（引擎没有绘图端点）。持久化的 `metadata.image` 标记记录合成器决定的图片主题、画幅，以及它的 `caption`（合成器随 prompt 一起返回的一句话描述；没有则为 `None`——聊天历史和 judge transcript 只读回 caption，从不读回那段长 prompt），加上——仅当合成器 LLM 调用成功时——审计三元组 `compose_variant`（命中的 `filter_prompt` key/下标，纯字符串或内置提示词时缺省）、`compose_model` 和 `compose_generation_id`。三元组缺失意味着本轮没有成功合成（fail-open 降级，或合成器未配置）。只要审计写入本身成功，就会带一个 `compose_event_id` 指针——不管合成本身有没有成功——它是通往 `engine.chat_images_events` 的可达链接，拼装出的**线上 wire** prompt 实际存在那张表里（`metadata.image` 标记从不重复存它）；详见 [LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)。标记同时记录 `image_ref`（`"face"` \| `"previous"`），让完整的 `image_request` 载荷事后仍可取回（该键加入之前落库的旧行没有）。
+**参考图选择（`image_ref`）。** PDE verdict 带有 `image_ref`（`"face"` \| `"previous"`，默认 `"face"`），并附带在下方的 `image_request` 帧中——聊天流本身不会把它解析成实际 URL。`previous` 且无可用图时回退到 `face` 的规则，以及 `face_ref_url` / `prev_image_url` 参考图 URL，都属于消费方自己调用的图像供应商（引擎没有绘图端点）。持久化的 `metadata.image` 标记记录合成器决定的图片主题、画幅，以及它的 `caption`（合成器随 prompt 一起返回的一句话描述；没有则为 `None`——聊天历史和 judge transcript 只读回 caption，从不读回那段长 prompt；合成器自己的 `[最近场景]` 把之前的图写成 `（发送了一张图片）`，不带 caption），加上——仅当合成器 LLM 调用成功时——审计三元组 `compose_variant`（命中的 `filter_prompt` key/下标，纯字符串或内置提示词时缺省）、`compose_model` 和 `compose_generation_id`。三元组缺失意味着本轮没有成功合成（fail-open 降级，或合成器未配置）。只要审计写入本身成功，就会带一个 `compose_event_id` 指针——不管合成本身有没有成功——它是通往 `engine.chat_images_events` 的可达链接，拼装出的**线上 wire** prompt 实际存在那张表里（`metadata.image` 标记从不重复存它）；详见 [LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)。标记同时记录 `image_ref`（`"face"` \| `"previous"`），让完整的 `image_request` 载荷事后仍可取回（该键加入之前落库的旧行没有）。
 
 校验：`force` 而部署未配置
 `[tasks.chat_image_prompt_compose]` → `422`（合成器是唯一的提示词来源；没有它，
