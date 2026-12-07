@@ -315,7 +315,7 @@ pub(crate) async fn dress(
         asked,
         facts.picture_state().as_deref(),
         facts.scene.as_deref(),
-        facts.last_scene.as_deref(),
+        facts.picture_last_scene(),
         &facts.now,
         recent_scene,
         &facts.user_line(),

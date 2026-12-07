@@ -240,18 +240,34 @@ pub(crate) fn parse_direction(raw: &str) -> Option<(String, Option<String>)> {
     Some((now, after))
 }
 
+/// What the director's answer gives the turn.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TurnScene {
+    /// Where she is in this turn: `此刻所在`.
+    Here(String),
+    /// Where she was as the turn began, on a turn that starts a together
+    /// event without an `after`: the reply's `刚才所在` (spec 2026-12-07-
+    /// together-turn-without-after-design.md §4.2).
+    Before(String),
+}
+
 /// The turn's scene: `after` when the plan's action response is an accept and
 /// `after` is not empty, otherwise `now`; with the word for which one
 /// (`"after"` or `"now"`). Pure (spec 2026-12-03-scene-director-and-secretary-
-/// design.md §4.4).
+/// design.md §4.4). A turn that starts a together event (`starts`) and has no
+/// `after` has no scene, `now` being where she was before the action; its
+/// word is `"before"` (spec 2026-12-07-together-turn-without-after-design.md
+/// §4.2).
 pub(crate) fn chosen<'a>(
     now: &'a str,
     after: Option<&'a str>,
     response: Option<ActionResponse>,
-) -> (&'a str, &'static str) {
+    starts: bool,
+) -> (Option<&'a str>, &'static str) {
     match (response, after.filter(|a| !a.is_empty())) {
-        (Some(ActionResponse::Accept), Some(after)) => (after, "after"),
-        _ => (now, "now"),
+        (Some(ActionResponse::Accept), Some(after)) => (Some(after), "after"),
+        (Some(ActionResponse::Accept), None) if starts => (None, "before"),
+        _ => (Some(now), "now"),
     }
 }
 
@@ -438,10 +454,13 @@ pub(crate) async fn direct(
 
 /// Choose the turn's scene from the director's answer by the judge's verdict
 /// and record the director's row, spawned and not awaited (spec
-/// 2026-12-03-scene-director-and-secretary-design.md §4.4, §7.1). Returns the
-/// scene (`None` without an answer) and the failed attempts, for the turn's
-/// `final` frame. The row's `payload` is the request with `now`, `after` and
-/// `used` when the director answered.
+/// 2026-12-03-scene-director-and-secretary-design.md §4.4, §7.1). `starts`
+/// is whether the turn starts a together event. Returns what the answer
+/// gives the turn (`None` without an answer) and the failed attempts, for
+/// the turn's `final` frame. The row's `payload` is the request with `now`,
+/// `after` and `used` when the director answered; its `scene` is the turn's
+/// scene, empty on a turn the answer leaves without one (spec 2026-12-07-
+/// together-turn-without-after-design.md §4.3).
 pub(crate) fn settle(
     state: &AppState,
     instance_id: Uuid,
@@ -449,7 +468,8 @@ pub(crate) fn settle(
     message_id: Uuid,
     d: Directed,
     response: Option<ActionResponse>,
-) -> (Option<String>, Vec<AttemptFailure>) {
+    starts: bool,
+) -> (Option<TurnScene>, Vec<AttemptFailure>) {
     let Directed {
         request,
         answer,
@@ -458,15 +478,21 @@ pub(crate) fn settle(
     } = d;
     let mut payload = request.audit();
     let scene = answer.as_ref().map(|(now, after)| {
-        let (scene, used) = chosen(now, after.as_deref(), response);
+        let (scene, used) = chosen(now, after.as_deref(), response, starts);
         payload["now"] = now.as_str().into();
         payload["after"] = after.as_deref().unwrap_or_default().into();
         payload["used"] = used.into();
-        scene.to_string()
+        match scene {
+            Some(scene) => TurnScene::Here(scene.to_string()),
+            None => TurnScene::Before(now.clone()),
+        }
     });
     let (llm_attempts, gateway_errors) = split_failures(&failures);
     let pool = state.pool.clone();
-    let row_scene = scene.clone();
+    let row_scene = scene.as_ref().map(|scene| match scene {
+        TurnScene::Here(scene) => scene.clone(),
+        TurnScene::Before(_) => String::new(),
+    });
     tokio::spawn(async move {
         write_row(
             &pool,
@@ -1079,11 +1105,34 @@ mod tests {
     #[test]
     fn chosen_takes_after_only_on_an_accept() {
         use eros_engine_core::types::ActionResponse::{Accept, Refuse};
-        assert_eq!(chosen("N", Some("A"), Some(Accept)), ("A", "after"));
-        assert_eq!(chosen("N", Some("A"), Some(Refuse)), ("N", "now"));
-        assert_eq!(chosen("N", None, Some(Accept)), ("N", "now"));
-        assert_eq!(chosen("N", Some(""), Some(Accept)), ("N", "now"));
-        assert_eq!(chosen("N", Some("A"), None), ("N", "now"));
+        assert_eq!(
+            chosen("N", Some("A"), Some(Accept), false),
+            (Some("A"), "after")
+        );
+        assert_eq!(
+            chosen("N", Some("A"), Some(Refuse), false),
+            (Some("N"), "now")
+        );
+        assert_eq!(chosen("N", None, Some(Accept), false), (Some("N"), "now"));
+        assert_eq!(
+            chosen("N", Some(""), Some(Accept), false),
+            (Some("N"), "now")
+        );
+        assert_eq!(chosen("N", Some("A"), None, false), (Some("N"), "now"));
+        // A turn that starts a together event: `after` when written, else no
+        // scene (spec 2026-12-07-together-turn-without-after-design.md §4.2).
+        assert_eq!(
+            chosen("N", Some("A"), Some(Accept), true),
+            (Some("A"), "after")
+        );
+        assert_eq!(chosen("N", None, Some(Accept), true), (None, "before"));
+        assert_eq!(chosen("N", Some(""), Some(Accept), true), (None, "before"));
+        // Only an accept leaves `now` behind her.
+        assert_eq!(
+            chosen("N", Some("A"), Some(Refuse), true),
+            (Some("N"), "now")
+        );
+        assert_eq!(chosen("N", None, None, true), (Some("N"), "now"));
     }
 
     // ── The chain and the reads ──────────────────────────────────────────
@@ -1409,8 +1458,9 @@ mod tests {
             turn.message_id,
             answered,
             Some(ActionResponse::Accept),
+            false,
         );
-        assert_eq!(scene.as_deref(), Some("A"));
+        assert_eq!(scene, Some(TurnScene::Here("A".into())));
         assert!(failures.is_empty());
         let rows = wait_for_rows(&pool, turn.instance_id, ROLE_DIRECTOR, 1).await;
         let (status, scene, message, payload, attempts, _) = &rows[0];
@@ -1446,6 +1496,7 @@ mod tests {
             turn.message_id,
             failed,
             Some(ActionResponse::Accept),
+            false,
         );
         assert_eq!(scene, None);
         assert_eq!(failures.len(), 1, "the failures go back to the turn");
@@ -1476,8 +1527,9 @@ mod tests {
             turn.message_id,
             d,
             Some(ActionResponse::Refuse),
+            false,
         );
-        assert_eq!(scene.as_deref(), Some("N"));
+        assert_eq!(scene, Some(TurnScene::Here("N".into())));
         let rows = wait_for_rows(&pool, turn.instance_id, ROLE_DIRECTOR, 1).await;
         assert_eq!(rows[0].1.as_deref(), Some("N"));
         assert_eq!(rows[0].3["used"], "now");

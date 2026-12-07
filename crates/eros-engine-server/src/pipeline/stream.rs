@@ -4670,6 +4670,71 @@ fn picture_kinds<'a>(
     (background, cycle, foreground)
 }
 
+/// Whether the event an accepted together action places (`placed`, its kind
+/// and words) is another than the one under way in its slot (`under_way`):
+/// another kind, or the same kind with other words (spec 2026-12-07-together-
+/// turn-without-after-design.md §4.1). `false` when nothing is placed.
+fn starts_event(
+    placed: Option<(eros_engine_core::events::EventKind, Option<&str>)>,
+    under_way: Option<(eros_engine_core::events::EventKind, Option<&str>)>,
+) -> bool {
+    placed.is_some_and(|placed| under_way != Some(placed))
+}
+
+/// The event `current` holds in the slot `kind` takes, with its words as an
+/// action's `together_text` gives them (spec 2026-12-07-together-turn-
+/// without-after-design.md §4.1): the row's `text` for a `custom_together`
+/// and a dance; for a `having_sex_together`, read only when `kind` is one
+/// too, the act on the user's message the row points at. `None` with the
+/// slot empty. Fail-open: a failed read is warned and reads as no words.
+async fn under_way(
+    pool: &sqlx::PgPool,
+    current: &eros_engine_store::events::CurrentEvents,
+    kind: eros_engine_core::events::EventKind,
+) -> Option<(eros_engine_core::events::EventKind, Option<String>)> {
+    use eros_engine_core::events::{EventKind, Slot};
+    use eros_engine_core::types::UserAction;
+    let held = match kind.slot() {
+        Slot::Cycle => return current.cycle.as_ref().map(|e| (e.kind, None)),
+        Slot::Background => current.background.as_ref()?,
+        Slot::Foreground => current.foreground.as_ref()?,
+    };
+    if (held.kind, kind) != (EventKind::HavingSexTogether, EventKind::HavingSexTogether) {
+        return Some((held.kind, held.text.clone()));
+    }
+    let act = match held.message_id {
+        Some(id) => stored_action(pool, id).await.0,
+        None => None,
+    };
+    let name = act
+        .filter(|a| matches!(a, UserAction::SexTogether { .. }))
+        .as_ref()
+        .and_then(UserAction::together_text)
+        .map(|name| name.into_owned());
+    Some((held.kind, name))
+}
+
+/// The action on the user's message `id`, the one a together row points at,
+/// and its `fkk`. Fail-open: a failed read is warned and reads as no action.
+async fn stored_action(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+) -> (Option<eros_engine_core::types::UserAction>, bool) {
+    match (eros_engine_store::events::EventRepo { pool })
+        .action_of(id)
+        .await
+    {
+        Ok(v) => v.map_or((None, false), |v| {
+            let fkk = eros_engine_core::types::stored_fkk(&v);
+            (serde_json::from_value(v).ok(), fkk)
+        }),
+        Err(e) => {
+            tracing::warn!(message_id = %id, "image-compose: passion act read failed: {e}");
+            (None, false)
+        }
+    }
+}
+
 /// How far the user's `fkk` on the foreground `current` holds undresses her,
 /// by `romance_compatible`: what a reply that counts no starting event reads
 /// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` with no
@@ -4768,19 +4833,7 @@ pub(crate) async fn passion_scene(
         (action.cloned(), fkk)
     } else {
         match current.foreground.as_ref().and_then(|e| e.message_id) {
-            Some(id) => match (eros_engine_store::events::EventRepo { pool })
-                .action_of(id)
-                .await
-            {
-                Ok(v) => v.map_or((None, false), |v| {
-                    let fkk = eros_engine_core::types::stored_fkk(&v);
-                    (serde_json::from_value(v).ok(), fkk)
-                }),
-                Err(e) => {
-                    tracing::warn!(message_id = %id, "image-compose: passion act read failed: {e}");
-                    (None, false)
-                }
-            },
+            Some(id) => stored_action(pool, id).await,
             None => (None, false),
         }
     };
@@ -5098,7 +5151,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     facts.body_state.as_deref(),
                     doing.as_deref(),
                     facts.scene.as_deref(),
-                    facts.last_scene.as_deref(),
+                    facts.picture_last_scene(),
                     facts.partner_gender,
                     companion,
                     facts.intimacy.as_deref(),
@@ -5190,7 +5243,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
         facts.body_state.as_deref(),
         doing.as_deref(),
         facts.scene.as_deref(),
-        facts.last_scene.as_deref(),
+        facts.picture_last_scene(),
         facts.partner_gender,
         companion,
         facts.intimacy.as_deref(),
@@ -6976,34 +7029,6 @@ pub(crate) fn run_stream_with(
                 yield final_frame;
             }
             ActionType::ReplyText | ActionType::ReplyImage | ActionType::ReplyTextImage => {
-                // ── The turn's scene ──────────────────────────────────────────
-                // Joined once the plan is settled, before the reply prompt is
-                // built or the picture entrance is started: the director's
-                // answer by the verdict, its row spawned, its failed attempts
-                // after the judge's (spec 2026-12-03-scene-director-and-
-                // secretary-design.md §4.4, §4.5, §5). Without a scene from
-                // an enabled director the reply and the picture carry the
-                // stored place inside the window (spec 2026-12-04-turn-facts-
-                // and-scene-state-design.md §4.3, §6.4).
-                let turn_scene: Option<String> = match director_call.join().await {
-                    Some(Ok(d)) => {
-                        let (scene, failures) = crate::pipeline::scene::settle(
-                            &state,
-                            user_msg.instance_id,
-                            user_msg.session_id,
-                            user_msg.user_message_id,
-                            d,
-                            plan.action_response,
-                        );
-                        pde_failures.extend(failures);
-                        scene
-                    }
-                    Some(Err(e)) => {
-                        tracing::warn!("stream: scene director join failed: {e}");
-                        None
-                    }
-                    None => None,
-                };
                 // ── Image-reply wiring (delegate-only) ────────────────────────
                 // `resolved_image_gen` / `req_image` were resolved in the decision
                 // block above and are REUSED here. The chat stream never draws:
@@ -7041,6 +7066,53 @@ pub(crate) fn run_stream_with(
                     .as_ref()
                     .and_then(|a| a.fkk_undress(user_msg.fkk, compatible));
                 let doing = placed.map(|kind| (kind, doing_words.as_deref(), action_undress));
+                // ── The turn's scene ──────────────────────────────────────────
+                // Joined once the plan is settled, before the reply prompt is
+                // built or the picture entrance is started: the director's
+                // answer by the verdict, its row spawned, its failed attempts
+                // after the judge's (spec 2026-12-03-scene-director-and-
+                // secretary-design.md §4.4, §4.5, §5). Without a scene from
+                // an enabled director the reply and the picture carry the
+                // stored place inside the window (spec 2026-12-04-turn-facts-
+                // and-scene-state-design.md §4.3, §6.4).
+                //
+                // Whether the turn starts a together event is read first, and
+                // only while the director is on: the one thing it decides is
+                // the place (spec 2026-12-07-together-turn-without-after-
+                // design.md §4.1).
+                let starts = match doing {
+                    Some((kind, words, _)) if scene_director.is_some() => {
+                        let held = under_way(&state.pool, &current, kind).await;
+                        starts_event(
+                            Some((kind, words)),
+                            held.as_ref().map(|(kind, words)| (*kind, words.as_deref())),
+                        )
+                    }
+                    _ => false,
+                };
+                let turn_scene: Option<crate::pipeline::scene::TurnScene> = match director_call
+                    .join()
+                    .await
+                {
+                    Some(Ok(d)) => {
+                        let (scene, failures) = crate::pipeline::scene::settle(
+                            &state,
+                            user_msg.instance_id,
+                            user_msg.session_id,
+                            user_msg.user_message_id,
+                            d,
+                            plan.action_response,
+                            starts,
+                        );
+                        pde_failures.extend(failures);
+                        scene
+                    }
+                    Some(Err(e)) => {
+                        tracing::warn!("stream: scene director join failed: {e}");
+                        None
+                    }
+                    None => None,
+                };
                 // The foreground this turn, the kind the action places
                 // counted as live, and how far the user's `fkk` undresses her
                 // in it: the placed kind's by this turn's `fkk`, else the
@@ -7214,6 +7286,16 @@ pub(crate) fn run_stream_with(
                 // `reply_image` turn reads the user's text as sent and leaves
                 // the sent picture unset, the describe not having run (§4.4);
                 // the text path sets both below.
+                // The director's answer as the turn reads it: her scene, or
+                // on a turn it leaves without one the place from before the
+                // action, which only the reply carries (spec 2026-12-07-
+                // together-turn-without-after-design.md §4.2).
+                let answered = turn_scene.is_some();
+                let (here, before) = match turn_scene {
+                    Some(crate::pipeline::scene::TurnScene::Here(scene)) => (Some(scene), None),
+                    Some(crate::pipeline::scene::TurnScene::Before(place)) => (None, Some(place)),
+                    None => (None, None),
+                };
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -7221,7 +7303,9 @@ pub(crate) fn run_stream_with(
                     ),
                     driving_message: Some(user_msg.user_message_id),
                     before: scene_before,
-                    scene: turn_scene.clone(),
+                    scene: here,
+                    last_scene: before,
+                    starts_event: starts,
                     doing: picture_state,
                     under_way: crate::prompt::events_reply_text_starting(
                         &current,
@@ -7244,7 +7328,7 @@ pub(crate) fn run_stream_with(
                     undress,
                     ..Default::default()
                 };
-                if scene_director.is_some() && turn_scene.is_none() {
+                if scene_director.is_some() && !answered {
                     facts.last_scene = facts.carried_place().map(str::to_string);
                 }
 
@@ -7396,7 +7480,7 @@ pub(crate) fn run_stream_with(
                     let locale_bg = user_msg.user_locale;
                     let secretary_bg =
                         (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
-                            scene: turn_scene.clone(),
+                            scene: facts.scene.clone(),
                             user_image: facts.user_image.clone(),
                             stored_place: facts.stored_place().cloned(),
                             romance_compatible: pair.compatible,
@@ -8021,7 +8105,7 @@ pub(crate) fn run_stream_with(
                 let persona_bg = input.persona.clone();
                 let locale_bg = user_msg.user_locale;
                 let secretary_bg = (!on_date).then(|| crate::pipeline::scene::SecretaryTurn {
-                    scene: turn_scene.clone(),
+                    scene: facts.scene.clone(),
                     user_image: facts.user_image.clone(),
                     stored_place: facts.stored_place().cloned(),
                     romance_compatible: pair.compatible,
@@ -38064,6 +38148,424 @@ data: [DONE]\n\n"
         let steward = &payloads_to(&mock, "steward").await[0];
         assert!(steward.contains("[刚才所在]\n在地铁上"), "{steward}");
         assert_eq!(image_inputs(&pool, umid).await["last_place"], "在地铁上");
+    }
+
+    // ─── A turn that starts a together event (spec 2026-12-07-together-
+    // turn-without-after-design.md) ───
+
+    #[test]
+    fn starts_event_compares_the_kind_and_the_words() {
+        use eros_engine_core::events::EventKind::{
+            CustomTogether, HavingSexTogether, SaunaTogether, ShoweringTogether,
+        };
+        assert!(!starts_event(None, None));
+        assert!(!starts_event(None, Some((SaunaTogether, None))));
+        assert!(starts_event(Some((SaunaTogether, None)), None));
+        assert!(starts_event(
+            Some((SaunaTogether, None)),
+            Some((ShoweringTogether, None))
+        ));
+        assert!(!starts_event(
+            Some((SaunaTogether, None)),
+            Some((SaunaTogether, None))
+        ));
+        assert!(starts_event(
+            Some((CustomTogether, Some("a"))),
+            Some((CustomTogether, Some("b")))
+        ));
+        assert!(!starts_event(
+            Some((CustomTogether, Some("a"))),
+            Some((CustomTogether, Some("a")))
+        ));
+        assert!(starts_event(
+            Some((HavingSexTogether, Some("a"))),
+            Some((HavingSexTogether, None))
+        ));
+        assert!(!starts_event(
+            Some((HavingSexTogether, None)),
+            Some((HavingSexTogether, None))
+        ));
+    }
+
+    /// A together event under way for [`starting_turn`]: its kind as stored,
+    /// and the action on the user's message its row points at (`None` for a
+    /// row that points at none).
+    type Held = (&'static str, Option<eros_engine_core::types::UserAction>);
+
+    /// The action `json` reads as.
+    fn action_of(json: serde_json::Value) -> eros_engine_core::types::UserAction {
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// A 1:1 turn that accepts `action` and shows her picture: the judge
+    /// answering `accept`, scopes romance-compatible, chemistry 0.7, `config`
+    /// after the composer and the steward, the director answering
+    /// `director`, the secretary `（无）`, `notes` as [`scene_turn`] reads
+    /// them. `held` is under way from five minutes before the message to an
+    /// hour after it. Returns the frames, the mock, the user message id and
+    /// the instance id.
+    async fn starting_turn(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        config: &str,
+        director: wiremock::ResponseTemplate,
+        notes: &[(i64, &str)],
+        held: Option<Held>,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+        use futures_util::StreamExt;
+        let (state, msg, mock, umid, instance) = prepare_scene_turn(
+            pool,
+            0,
+            "hi",
+            Some(action),
+            Some(reply_verdict("accept")),
+            true,
+            &format!("{PICTURE_ON}{config}"),
+            vec![
+                ("director", director),
+                (
+                    "composer",
+                    answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                ),
+                ("steward", answers("gen_w", "西装")),
+                ("secretary", answers("gen_s", "（无）")),
+            ],
+            notes,
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO engine.companion_affinity \
+               (session_id, user_id, instance_id, intimacy, tension) \
+             VALUES ($1, $2, $3, 0.7, 0.7)",
+        )
+        .bind(msg.session_id)
+        .bind(msg.user_id)
+        .bind(msg.instance_id)
+        .execute(pool)
+        .await
+        .unwrap();
+        if let Some((kind, stored)) = held {
+            let since = scene_moment() - chrono::Duration::minutes(5);
+            let asked: Option<Uuid> = match stored {
+                Some(stored) => {
+                    let mut stored = serde_json::to_value(&stored).unwrap();
+                    stored["response"] = "accept".into();
+                    Some(
+                        sqlx::query_scalar(
+                            "INSERT INTO engine.chat_messages \
+                               (session_id, role, content, metadata, sent_at) \
+                             VALUES ($1, 'user', '', $2, $3) RETURNING id",
+                        )
+                        .bind(msg.session_id)
+                        .bind(serde_json::json!({ "action": stored }))
+                        .bind(since)
+                        .fetch_one(pool)
+                        .await
+                        .unwrap(),
+                    )
+                }
+                None => None,
+            };
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+                 VALUES ($1, $2, 'held', $3, $4, $5, $6)",
+            )
+            .bind(msg.instance_id)
+            .bind(msg.session_id)
+            .bind(kind)
+            .bind(since)
+            .bind(scene_moment() + chrono::Duration::minutes(60))
+            .bind(asked)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
+            .collect()
+            .await;
+        (frames, mock, umid, instance)
+    }
+
+    /// The director and the secretary of the starting-turn tests.
+    fn scene_tasks() -> String {
+        format!("{DIRECTOR_ON}{SECRETARY_ON}")
+    }
+
+    /// Spec §4.2, §4.3: with no `after`, the turn that starts a together
+    /// event has no scene. The reply reads the director's `now` as where she
+    /// was, the picture reads no place, nothing is stored as her place and
+    /// the secretary is handed no scene.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_turn_without_after_reads_no_place_in_its_picture(pool: PgPool) {
+        let (frames, mock, umid, instance) = starting_turn(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            &scene_tasks(),
+            answers("gen_d", r#"{"now":"在公司加班","after":""}"#),
+            &[(10, "在地铁上")],
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 刚才所在：在公司加班"), "{}", reply[0]);
+        assert!(!reply[0].contains("此刻所在"), "{}", reply[0]);
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert_eq!(sent.len(), 1, "{model}");
+            assert!(
+                !sent[0].contains("[此刻所在]") && !sent[0].contains("[刚才所在]"),
+                "{model}: {}",
+                sent[0]
+            );
+        }
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["place"], "", "{inputs}");
+        assert_eq!(inputs["last_place"], "", "{inputs}");
+        let (status, scene, payload) = director_row(&pool, umid).await;
+        assert_eq!((status.as_str(), scene.as_deref()), ("ok", Some("")));
+        assert_eq!(payload["used"], "before", "{payload}");
+        assert_eq!(payload["now"], "在公司加班", "{payload}");
+        assert_eq!(payload["after"], "", "{payload}");
+        let (status, _) = secretary_row(&pool, umid).await;
+        assert_eq!(status, "ok");
+        let noted = payloads_to(&mock, "secretary").await;
+        assert!(noted[0].contains("[本轮场景]\n（无）\n\n"), "{}", noted[0]);
+        assert_eq!(
+            state_place(&pool, instance).await.as_deref(),
+            Some("在地铁上")
+        );
+    }
+
+    /// Spec §4.1: an event of another kind under way does not make the turn a
+    /// continuation, and an answer with no `after` key reads as an empty one.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_kind_under_way_starts_a_together_event(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            &scene_tasks(),
+            answers("gen_d", r#"{"now":"在桑拿房里"}"#),
+            &[],
+            Some(("sauna_together", Some(UserAction::SaunaTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 刚才所在：在桑拿房里"), "{}", reply[0]);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            !composer.contains("[此刻所在]") && !composer.contains("[刚才所在]"),
+            "{composer}"
+        );
+        let (_, _, payload) = director_row(&pool, umid).await;
+        assert_eq!(payload["used"], "before", "{payload}");
+    }
+
+    /// Spec §4.1: the action already under way sent again continues it, and
+    /// the turn keeps the director's `now` as its scene, as before.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_event_under_way_keeps_its_scene(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, mock, umid, instance) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            &scene_tasks(),
+            answers("gen_d", r#"{"now":"和对方在山上","after":""}"#),
+            &[],
+            Some(("hiking_together", Some(UserAction::HikeTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(
+            reply[0].contains("- 此刻所在：和对方在山上"),
+            "{}",
+            reply[0]
+        );
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert!(
+                sent[0].contains("[此刻所在]\n和对方在山上\n\n"),
+                "{model}: {}",
+                sent[0]
+            );
+        }
+        assert_eq!(image_inputs(&pool, umid).await["place"], "和对方在山上");
+        let (status, scene, payload) = director_row(&pool, umid).await;
+        assert_eq!(
+            (status.as_str(), scene.as_deref()),
+            ("ok", Some("和对方在山上"))
+        );
+        assert_eq!(payload["used"], "now", "{payload}");
+        secretary_row(&pool, umid).await;
+        let noted = payloads_to(&mock, "secretary").await;
+        assert!(
+            noted[0].contains("[本轮场景]\n和对方在山上\n\n"),
+            "{}",
+            noted[0]
+        );
+        assert_eq!(
+            state_place(&pool, instance).await.as_deref(),
+            Some("和对方在山上")
+        );
+    }
+
+    /// Spec §4.1: within one kind the words decide. A `custom_together`'s
+    /// text, a `sex_together`'s act and a dance's style continue the event
+    /// under way only when they are the same; a stored sex row that leads to
+    /// no act reads as one without a name.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_words_under_way_decide_whether_an_event_starts(pool: PgPool) {
+        use serde_json::json;
+        let custom = |text: &str| action_of(json!({"type": "custom_together", "text": text}));
+        let sex = |name: &str| action_of(json!({"type": "sex_together", "name": name}));
+        let dance = |style: &str| action_of(json!({"type": "dance_together", "style": style}));
+        let unnamed = eros_engine_core::types::UserAction::sex_together;
+        for (n, kind, stored, action, used) in [
+            (
+                1,
+                "custom_together",
+                Some(custom("去海边放烟花")),
+                custom("去爬山"),
+                "before",
+            ),
+            (
+                2,
+                "custom_together",
+                Some(custom("去海边放烟花")),
+                custom("去海边放烟花"),
+                "now",
+            ),
+            (
+                3,
+                "having_sex_together",
+                Some(sex("姿势甲")),
+                sex("姿势乙"),
+                "before",
+            ),
+            (
+                4,
+                "having_sex_together",
+                Some(sex("姿势甲")),
+                sex("姿势甲"),
+                "now",
+            ),
+            (5, "having_sex_together", None, sex("姿势甲"), "before"),
+            (6, "having_sex_together", None, unnamed(), "now"),
+            (
+                7,
+                "dancing_together",
+                Some(dance("ballroom")),
+                dance("flamenco"),
+                "before",
+            ),
+        ] {
+            let (frames, mock, umid, _) = starting_turn(
+                &pool,
+                action,
+                &scene_tasks(),
+                answers("gen_d", r#"{"now":"在卧室","after":""}"#),
+                &[],
+                Some((kind, stored)),
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept", "case {n}");
+            let (_, _, payload) = director_row(&pool, umid).await;
+            assert_eq!(payload["used"], used, "case {n}: {payload}");
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert_eq!(
+                composer.contains("[此刻所在]\n在卧室\n\n"),
+                used == "now",
+                "case {n}: {composer}"
+            );
+        }
+    }
+
+    /// Spec §4.2: without an answer from the director, the turn that starts a
+    /// together event carries the stored place in the reply only.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_starting_turn_without_an_answer_carries_the_place_in_the_reply_only(pool: PgPool) {
+        let (frames, mock, umid, _) = starting_turn(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            &scene_tasks(),
+            wiremock::ResponseTemplate::new(500),
+            &[(10, "在地铁上")],
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 刚才所在：在地铁上"), "{}", reply[0]);
+        for model in ["composer", "steward"] {
+            let sent = &payloads_to(&mock, model).await[0];
+            assert!(
+                !sent.contains("[此刻所在]") && !sent.contains("[刚才所在]"),
+                "{model}: {sent}"
+            );
+        }
+        assert_eq!(image_inputs(&pool, umid).await["last_place"], "");
+        let (status, scene, _) = director_row(&pool, umid).await;
+        assert_eq!((status.as_str(), scene), ("exhausted", None));
+    }
+
+    /// Spec §2: an accepted action that places no event keeps the director's
+    /// `now` as the turn's scene.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_action_that_places_no_event_keeps_her_scene(pool: PgPool) {
+        let (frames, mock, umid, _) = scene_turn(
+            &pool,
+            "hi",
+            Some(eros_engine_core::types::UserAction::Hug),
+            Some(reply_verdict("accept")),
+            false,
+            DIRECTOR_ON,
+            vec![(
+                "director",
+                answers("gen_d", r#"{"now":"在公司加班","after":""}"#),
+            )],
+            &[],
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(reply[0].contains("- 此刻所在：在公司加班"), "{}", reply[0]);
+        let (_, _, payload) = director_row(&pool, umid).await;
+        assert_eq!(payload["used"], "now", "{payload}");
+    }
+
+    /// Spec §2: with the director off, the turn that starts a together event
+    /// sends what it sent before.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_the_director_a_starting_turn_is_unchanged(pool: PgPool) {
+        let (frames, mock, _, _) = starting_turn(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            "",
+            answers("gen_d", r#"{"now":"在公司加班","after":""}"#),
+            &[(10, "在地铁上")],
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        assert!(payloads_to(&mock, "director").await.is_empty());
+        for model in ["composer", "steward"] {
+            let sent = &payloads_to(&mock, model).await[0];
+            assert!(
+                !sent.contains("[此刻所在]") && !sent.contains("[刚才所在]"),
+                "{model}: {sent}"
+            );
+        }
+        let reply = system_sent_to(&mock, "deepseek/x").await;
+        assert!(!reply[0].contains("所在："), "{}", reply[0]);
     }
 
     /// A `reply_text_image` turn on a picture the user sent, the describe
