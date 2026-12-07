@@ -266,7 +266,7 @@ pub(crate) fn chosen<'a>(
 ) -> (Option<&'a str>, &'static str) {
     match (response, after.filter(|a| !a.is_empty())) {
         (Some(ActionResponse::Accept), Some(after)) => (Some(after), "after"),
-        _ if starts => (None, "before"),
+        (Some(ActionResponse::Accept), None) if starts => (None, "before"),
         _ => (Some(now), "now"),
     }
 }
@@ -1127,6 +1127,12 @@ mod tests {
         );
         assert_eq!(chosen("N", None, Some(Accept), true), (None, "before"));
         assert_eq!(chosen("N", Some(""), Some(Accept), true), (None, "before"));
+        // Only an accept leaves `now` behind her.
+        assert_eq!(
+            chosen("N", Some("A"), Some(Refuse), true),
+            (Some("N"), "now")
+        );
+        assert_eq!(chosen("N", None, None, true), (Some("N"), "now"));
     }
 
     // ── The chain and the reads ──────────────────────────────────────────
