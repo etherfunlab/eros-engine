@@ -20,6 +20,10 @@
 //! - `travel_together`: an accept starts a trip; a decline changes nothing.
 //! - `bathe_together`: an accept starts a 30-minute shower or bath together,
 //!   one or the other at even odds; a decline drops chemistry one tier.
+//! - `eat_together`: an accept starts an hour of eating together; a decline
+//!   changes nothing.
+//! - `formal_dinner`: an accept starts two to three hours of a formal dinner
+//!   together; a decline changes nothing.
 //! - `ask_for_space`: retired; a stored one is not answered (`409`).
 //!
 //! A status kind answered once the status is no longer one it is asked from
@@ -126,9 +130,11 @@ pub struct LifeChoiceRespondResponse {
     pub affinity: AffinitySnapshot,
     /// The trip a `travel_together` accept started, the shower or bath a
     /// `bathe_together` accept started, the `having_sex_together` a
-    /// `sleep_together` accept started, or the `asleep_together` a
-    /// `fall_asleep_together` accept started. `null` after any decline and
-    /// for every `confess`, `partner_up`, `propose` or `break_up` answer.
+    /// `sleep_together` accept started, the `asleep_together` a
+    /// `fall_asleep_together` accept started, the `eating_together` an
+    /// `eat_together` accept started, or the `formal_dinner_together` a
+    /// `formal_dinner` accept started. `null` after any decline and for every
+    /// `confess`, `partner_up`, `propose` or `break_up` answer.
     pub event: Option<EventView>,
 }
 
@@ -139,8 +145,9 @@ pub struct LifeChoiceRespondResponse {
 pub struct LifeChoiceReceiptDto {
     pub id: Uuid,
     /// `confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,
-    /// `fall_asleep_together`, `travel_together` or `bathe_together`; on
-    /// older rows, the retired `ask_for_space`.
+    /// `fall_asleep_together`, `travel_together`, `bathe_together`,
+    /// `eat_together` or `formal_dinner`; on older rows, the retired
+    /// `ask_for_space`.
     pub kind: String,
     /// `pending`, `accepted`, `declined`, `ignored`, or `expired` for a
     /// `pending` choice past its 24 hours.
@@ -245,11 +252,18 @@ fn invalid_payload(message: String) -> AppError {
 /// odds, costing nothing; an incident under way ends. A decline drops
 /// chemistry one tier.
 ///
+/// `eat_together`: an accept starts an `eating_together` incident of one hour
+/// now, costing nothing; an incident under way ends. A decline costs nothing.
+///
+/// `formal_dinner`: an accept starts a `formal_dinner_together` incident of
+/// two to three hours now, costing nothing; an incident under way ends. A
+/// decline costs nothing.
+///
 /// Either way she then answers in one proactive message, persisted like any
 /// reply and returned; if that generation fails the call still succeeds with
 /// `message: null`. `event` is `null` for every answer but a
-/// `travel_together`, `bathe_together`, `sleep_together` or
-/// `fall_asleep_together` accept.
+/// `travel_together`, `bathe_together`, `sleep_together`,
+/// `fall_asleep_together`, `eat_together` or `formal_dinner` accept.
 ///
 /// `409` when the choice is no longer pending: answered already (an ordinary
 /// message from the user counts, and the first writer wins), or lapsed 24
@@ -465,6 +479,14 @@ async fn resolve_choice(
             EventKind::AsleepTogether,
             events::lasts(EventKind::AsleepTogether, rand::random()),
         )),
+        (LifeChoiceKind::EatTogether, LifeChoiceAnswer::Accept) => Some((
+            EventKind::EatingTogether,
+            events::lasts(EventKind::EatingTogether, rand::random()),
+        )),
+        (LifeChoiceKind::FormalDinner, LifeChoiceAnswer::Accept) => Some((
+            EventKind::FormalDinnerTogether,
+            events::lasts(EventKind::FormalDinnerTogether, rand::random()),
+        )),
         _ => None,
     };
     let started = match placed {
@@ -530,7 +552,11 @@ async fn resolve_choice(
             Some(&[AffinityLine::Bond, AffinityLine::Chemistry])
         }
         (
-            LifeChoiceKind::TravelTogether | LifeChoiceKind::PartnerUp | LifeChoiceKind::BreakUp,
+            LifeChoiceKind::TravelTogether
+            | LifeChoiceKind::PartnerUp
+            | LifeChoiceKind::BreakUp
+            | LifeChoiceKind::EatTogether
+            | LifeChoiceKind::FormalDinner,
             LifeChoiceAnswer::Decline,
         ) => None,
         (LifeChoiceKind::AskForSpace, LifeChoiceAnswer::Decline) => {
@@ -820,6 +846,18 @@ mod tests {
             .bind(self.session_id)
             .bind(tier_gap)
             .bind(asked_at)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// How many user rows the session holds.
+        async fn user_rows(&self) -> i64 {
+            sqlx::query_scalar(
+                "SELECT count(*) FROM engine.chat_messages \
+                  WHERE session_id = $1 AND role = 'user'",
+            )
+            .bind(self.session_id)
             .fetch_one(&self.pool)
             .await
             .unwrap()
@@ -1291,6 +1329,169 @@ mod tests {
         assert_eq!(s.tiers().await, (3, 4));
         assert!(s.drops().await.is_empty());
         assert_eq!(out.message.expect("a reply").content, "好吧。");
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §4: an accepted meal places an hour of eating together now,
+    /// costs nothing and feeds her nothing: no user row, so no need moves and
+    /// nothing lingers.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_meal_places_eating_together_for_an_hour(pool: PgPool) {
+        let mock = companion_mock(Some("走吧！")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("eat_together", recent(30)).await;
+        let axes = s.axes().await;
+        let user_rows = s.user_rows().await;
+        let now = recent(0);
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "accepted");
+        let event = serde_json::to_value(out.event.expect("the meal")).unwrap();
+        assert_eq!(event["kind"], json!("eating_together"));
+        let events = s.events().await;
+        assert_eq!(events.len(), 1);
+        let (id, kind, key, _, started_at, ends_at, _) = events[0].clone();
+        assert_eq!(kind, "eating_together");
+        assert_eq!(key, format!("life_choice:{choice}:eating_together"));
+        assert_eq!(started_at, now);
+        assert_eq!(ends_at - started_at, Duration::hours(1));
+        assert_eq!(
+            s.row(choice).await,
+            ("accepted".into(), Some(now), Some(id))
+        );
+        assert_eq!(s.axes().await, axes);
+        assert!(s.drops().await.is_empty());
+        assert_eq!(s.user_rows().await, user_rows, "nothing taken");
+        assert_eq!(
+            last_user_turn(&calls(&mock).await[0]),
+            json!("（对方答应了和你一起吃饭，你们现在坐下来一起吃。）")
+        );
+    }
+
+    /// Spec 2026-12-08-card-v1-6 §4.1: an accepted formal dinner places two
+    /// to three hours of it now and costs nothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_formal_dinner_places_it_for_two_to_three_hours(pool: PgPool) {
+        let mock = companion_mock(Some("我去换衣服。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("formal_dinner", recent(30)).await;
+        let axes = s.axes().await;
+        let now = recent(0);
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        let event = serde_json::to_value(out.event.expect("the dinner")).unwrap();
+        assert_eq!(event["kind"], json!("formal_dinner_together"));
+        let events = s.events().await;
+        assert_eq!(events.len(), 1);
+        let (id, kind, _, _, started_at, ends_at, _) = events[0].clone();
+        assert_eq!(kind, "formal_dinner_together");
+        assert_eq!(started_at, now);
+        let hours = (ends_at - started_at).num_hours();
+        assert!((2..=3).contains(&hours), "{hours} hours");
+        assert_eq!(
+            s.row(choice).await,
+            ("accepted".into(), Some(now), Some(id))
+        );
+        assert_eq!(s.axes().await, axes);
+        assert!(s.drops().await.is_empty());
+        assert_eq!(
+            last_user_turn(&calls(&mock).await[0]),
+            json!("（对方答应了和你一起吃正式大餐，你们现在已经入座。）")
+        );
+    }
+
+    /// Spec 2026-12-08-card-v1-6 §4: a decline of either costs nothing,
+    /// the formal dinner included, though the other romantic kinds cost
+    /// chemistry.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn declining_a_meal_or_a_formal_dinner_costs_nothing(pool: PgPool) {
+        let mock = companion_mock(Some("好吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (kind, cue) in [
+            ("eat_together", "（对方没有答应和你一起吃饭，你有点失落。）"),
+            (
+                "formal_dinner",
+                "（对方没有答应和你一起吃正式大餐，你有点失落。）",
+            ),
+        ] {
+            let s = scene(&pool).await;
+            let choice = s.ask_kind(kind, recent(30)).await;
+            let axes = s.axes().await;
+            let now = recent(0);
+            let before = calls(&mock).await.len();
+
+            let out = s
+                .respond(&state, choice, LifeChoiceAnswer::Decline, now)
+                .await
+                .unwrap();
+
+            assert_eq!(out.status, "declined", "{kind}");
+            assert!(out.event.is_none(), "{kind}");
+            assert!(s.events().await.is_empty(), "{kind}");
+            assert_eq!(s.axes().await, axes, "{kind}");
+            assert!(s.drops().await.is_empty(), "{kind}");
+            assert_eq!(
+                last_user_turn(&calls(&mock).await[before]),
+                json!(cue),
+                "{kind}"
+            );
+        }
+    }
+
+    /// An accepted meal ends a together event under way, as every accept
+    /// that places one does; the trip she is on goes on under either.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_meal_ends_a_together_event_but_not_the_trip(pool: PgPool) {
+        let mock = companion_mock(Some("好呀。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (kind, placed) in [
+            ("eat_together", "eating_together"),
+            ("formal_dinner", "formal_dinner_together"),
+        ] {
+            let s = scene(&pool).await;
+            let choice = s.ask_kind(kind, recent(30)).await;
+            let now = recent(0);
+            let trip_ends = now + Duration::days(1);
+            s.put(
+                "eating_hotpot_together",
+                now - Duration::minutes(20),
+                now + Duration::minutes(40),
+            )
+            .await;
+            s.put("traveling_together", now - Duration::days(1), trip_ends)
+                .await;
+
+            let out = s
+                .respond(&state, choice, LifeChoiceAnswer::Accept, now)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                serde_json::to_value(out.event.expect("the meal")).unwrap()["kind"],
+                json!(placed),
+                "{kind}"
+            );
+            assert_eq!(
+                s.ends_at("eating_hotpot_together").await,
+                now,
+                "{kind}: the hot pot ends"
+            );
+            assert_eq!(
+                s.ends_at("traveling_together").await,
+                trip_ends,
+                "{kind}: the trip goes on"
+            );
+        }
     }
 
     /// An accepted bath places a 30-minute shower or bath together, one or

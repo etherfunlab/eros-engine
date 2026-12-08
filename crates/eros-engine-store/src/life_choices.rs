@@ -38,6 +38,11 @@ pub enum LifeChoiceKind {
     TravelTogether,
     /// She asks the user to take a bath with her.
     BatheTogether,
+    /// She invites the user to a meal (spec 2026-12-08-card-v1-6-cooking-
+    /// treats-and-meal-invitations-design.md §4).
+    EatTogether,
+    /// She invites the user to a formal dinner (§4).
+    FormalDinner,
 }
 
 impl LifeChoiceKind {
@@ -53,6 +58,8 @@ impl LifeChoiceKind {
             Self::BreakUp => "break_up",
             Self::TravelTogether => "travel_together",
             Self::BatheTogether => "bathe_together",
+            Self::EatTogether => "eat_together",
+            Self::FormalDinner => "formal_dinner",
         }
     }
 
@@ -67,6 +74,8 @@ impl LifeChoiceKind {
             "break_up" => Some(Self::BreakUp),
             "travel_together" => Some(Self::TravelTogether),
             "bathe_together" => Some(Self::BatheTogether),
+            "eat_together" => Some(Self::EatTogether),
+            "formal_dinner" => Some(Self::FormalDinner),
             _ => None,
         }
     }
@@ -99,8 +108,8 @@ impl LifeChoiceKind {
     }
 
     /// The kinds put only to a romantically compatible pair:
-    /// `sleep_together`, `fall_asleep_together`, `propose`, `confess` or
-    /// `bathe_together`.
+    /// `sleep_together`, `fall_asleep_together`, `propose`, `confess`,
+    /// `bathe_together` or `formal_dinner`.
     pub fn is_romantic(self) -> bool {
         matches!(
             self,
@@ -109,6 +118,7 @@ impl LifeChoiceKind {
                 | Self::Propose
                 | Self::Confess
                 | Self::BatheTogether
+                | Self::FormalDinner
         )
     }
 }
@@ -593,6 +603,8 @@ mod tests {
             LifeChoiceKind::Confess,
             LifeChoiceKind::PartnerUp,
             LifeChoiceKind::BreakUp,
+            LifeChoiceKind::EatTogether,
+            LifeChoiceKind::FormalDinner,
         ] {
             assert_eq!(k.user_ask(), None, "{k:?}");
         }
@@ -612,6 +624,8 @@ mod tests {
             (LifeChoiceKind::FallAsleepTogether, None),
             (LifeChoiceKind::TravelTogether, None),
             (LifeChoiceKind::BatheTogether, None),
+            (LifeChoiceKind::EatTogether, None),
+            (LifeChoiceKind::FormalDinner, None),
         ] {
             assert_eq!(kind.status_ask(), ask, "{kind:?}");
         }
@@ -633,6 +647,8 @@ mod tests {
                 "fall_asleep_together",
                 true,
             ),
+            (LifeChoiceKind::EatTogether, "eat_together", false),
+            (LifeChoiceKind::FormalDinner, "formal_dinner", true),
         ] {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(LifeChoiceKind::parse(wire), Some(kind));

@@ -186,6 +186,14 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::FallAsleepTogether,
                 ..
             } => "（你们最近越来越亲近，你很想今晚和对方睡在一起，只是躺在一起睡觉。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）".into(),
+            Self::Ask {
+                kind: LifeChoiceKind::EatTogether,
+                ..
+            } => "（你们最近相处得很舒服，你想和对方一起吃顿饭。你决定主动开口，约对方一起吃饭，希望对方给你一个答复。）".into(),
+            Self::Ask {
+                kind: LifeChoiceKind::FormalDinner,
+                ..
+            } => "（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）".into(),
             Self::TravelAgreed { hours } => format!(
                 "（对方答应了和你一起去旅行，你们接下来要一起玩 {}。）",
                 crate::prompt::span_text(chrono::Duration::hours(hours))
@@ -257,6 +265,22 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::FallAsleepTogether,
                 accepted: false,
             } => "（对方拒绝了你的邀请，你有点失落。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::EatTogether,
+                accepted: true,
+            } => "（对方答应了和你一起吃饭，你们现在坐下来一起吃。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::EatTogether,
+                accepted: false,
+            } => "（对方没有答应和你一起吃饭，你有点失落。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::FormalDinner,
+                accepted: true,
+            } => "（对方答应了和你一起吃正式大餐，你们现在已经入座。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::FormalDinner,
+                accepted: false,
+            } => "（对方没有答应和你一起吃正式大餐，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::AskForSpace,
                 ..
@@ -1853,6 +1877,16 @@ mod tests {
         assert_eq!(
             cue(answered(LifeChoiceKind::Propose, false)),
             "（对方拒绝了你的求婚，你心里很难受。）"
+        );
+        // Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+        // design.md §4.2.
+        assert_eq!(
+            cue(ask(LifeChoiceKind::EatTogether)),
+            "（你们最近相处得很舒服，你想和对方一起吃顿饭。你决定主动开口，约对方一起吃饭，希望对方给你一个答复。）"
+        );
+        assert_eq!(
+            cue(ask(LifeChoiceKind::FormalDinner)),
+            "（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）"
         );
     }
 
