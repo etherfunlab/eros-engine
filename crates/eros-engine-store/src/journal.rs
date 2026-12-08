@@ -306,7 +306,7 @@ pub(crate) fn accepted_moment(
 }
 
 /// `line`'s label on `a`: (rank, key, Chinese name).
-fn rung(line: AffinityLine, a: &Affinity) -> (u8, &'static str, &'static str) {
+fn rung(line: AffinityLine, a: &Affinity) -> (i8, &'static str, &'static str) {
     match line {
         AffinityLine::Bond => {
             let l = a.bond_label();
@@ -320,8 +320,8 @@ fn rung(line: AffinityLine, a: &Affinity) -> (u8, &'static str, &'static str) {
 }
 
 /// Keys of `line`'s labels ranked above `rank`.
-fn keys_above(line: AffinityLine, rank: u8) -> Vec<&'static str> {
-    (1..=5u8)
+fn keys_above(line: AffinityLine, rank: i8) -> Vec<&'static str> {
+    (1..=5i8)
         .filter_map(|tier| {
             let (r, key) = match line {
                 AffinityLine::Bond => {
@@ -339,10 +339,11 @@ fn keys_above(line: AffinityLine, rank: u8) -> Vec<&'static str> {
 }
 
 /// Journal the label moves between `before` and `after`, on the transaction
-/// that wrote `event_id`. A label first reached becomes a `tier_reached` row
-/// (a label reached before keeps its row: the key is taken). A line that falls
-/// takes back the rows of the labels it fell below, if they are under 24 hours
-/// old.
+/// that wrote `event_id`. A label first reached above the line's start becomes
+/// a `tier_reached` row (a label reached before keeps its row: the key is
+/// taken); a climb back to the start or within the negative labels writes
+/// nothing. A line that falls takes back the rows of the labels it fell below,
+/// if they are under 24 hours old.
 pub(crate) async fn record_label_moves(
     conn: &mut PgConnection,
     before: &Affinity,
@@ -353,7 +354,7 @@ pub(crate) async fn record_label_moves(
     for line in [AffinityLine::Bond, AffinityLine::Chemistry] {
         let (was, _, _) = rung(line, before);
         let (now, key, zh) = rung(line, after);
-        if now > was {
+        if now > was && now > 0 {
             insert_journal(
                 &mut *conn,
                 &tier_reached(after.instance_id, line, key, zh, event_id, on),

@@ -23,29 +23,37 @@ use eros_engine_store::affinity::{EventDeltas, LineDeltas};
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct AffinitySnapshot {
     pub warmth: f64,
+    /// −0.62..=1, as the bond line it feeds.
     pub trust: f64,
+    /// −0.62..=1, as the bond line it feeds.
     pub intrigue: f64,
+    /// −0.35..=1, as the chemistry line it feeds.
     pub intimacy: f64,
     pub patience: f64,
+    /// −0.35..=1, as the chemistry line it feeds.
     pub tension: f64,
     pub ghost_streak: i32,
     pub total_ghosts: i32,
     pub updated_at: String,
-    /// Friendship line score, 0..1 — the real stored composite, no display
-    /// curve (affinity 3.0 dropped the `bar()` projection; nonlinearity now
-    /// lives in the write-side tier decay, so the raw value already reads
+    /// Friendship line score, −0.62..=1 — the real stored composite, no
+    /// display curve (affinity 3.0 dropped the `bar()` projection; nonlinearity
+    /// now lives in the write-side tier decay, so the raw value already reads
     /// fast-early/slow-late).
     pub bond: f64,
-    /// Romance line score, 0..1 — real stored composite, no display curve.
+    /// Romance line score, −0.35..=1 — real stored composite, no display curve.
     pub chemistry: f64,
-    /// Friendship tier, 1..=5. Returned alongside the key so a client needs
-    /// neither the thresholds nor an ordered tier array.
-    pub bond_tier: u8,
-    /// Romance tier, 1..=5.
-    pub chem_tier: u8,
-    /// Friendship tier key (`acquaintance`/`friend`/`close_friend`/`confidant`/`soulmate`).
+    /// Friendship tier, −3..=5, never 0: −3, −2, −1 below zero, 1..=5 from
+    /// zero up. Returned alongside the key so a client needs neither the
+    /// thresholds nor an ordered tier array.
+    pub bond_tier: i8,
+    /// Romance tier, −2..=5, never 0.
+    pub chem_tier: i8,
+    /// Friendship tier key (`hatred`/`dislike`/`acquaintance`/`friend`/
+    /// `close_friend`/`confidant`/`soulmate`). Tier −1 has no name of its own
+    /// and keeps `acquaintance`.
     pub bond_label: String,
-    /// Romance tier key (`spark`/`flirtation`/`crush`/`lover`/`beloved`).
+    /// Romance tier key (`resentment`/`spark`/`flirtation`/`crush`/`lover`/
+    /// `beloved`). Tier −1 keeps `spark`.
     pub chemistry_label: String,
     /// The session's relationship status: `none`, `dating`, `partner`,
     /// `peer`, `fwb`, `situationship`, `engaged` or `ex`.
@@ -53,8 +61,8 @@ pub struct AffinitySnapshot {
     /// Whether a cold war is on.
     pub cold_war: bool,
     /// Key of what the two real tiers add up to (`best_buddy`,
-    /// `more_than_friends`, ...), or `null` at `(1, 1)`. The pair's
-    /// compatibility is not applied here.
+    /// `more_than_friends`, `arch_enemies`, ...), or `null` at `(1, 1)`; tier
+    /// −1 reads as tier 1. The pair's compatibility is not applied here.
     pub composed_relation: Option<String>,
 }
 
@@ -72,13 +80,13 @@ impl From<Affinity> for AffinitySnapshot {
             updated_at: a.updated_at.to_rfc3339(),
             bond: a.bond_score(),
             chemistry: a.chemistry_score(),
-            bond_tier: a.bond_tier(),
-            chem_tier: a.chem_tier(),
+            bond_tier: a.bond_tier_signed(),
+            chem_tier: a.chem_tier_signed(),
             bond_label: a.bond_label().as_key().to_string(),
             chemistry_label: a.chemistry_label().as_key().to_string(),
             relationship_status: a.relationship.status.as_str().to_string(),
             cold_war: a.relationship.cold_war(),
-            composed_relation: composed_relation(a.bond_tier(), a.chem_tier())
+            composed_relation: composed_relation(a.bond_tier_signed(), a.chem_tier_signed())
                 .map(|c| c.key.to_string()),
         }
     }
@@ -266,6 +274,27 @@ mod tests {
         assert_eq!(snap.chem_tier, 1);
         assert_eq!(snap.bond_label, "acquaintance");
         assert_eq!(snap.chemistry_label, "spark");
+    }
+
+    #[test]
+    fn snapshot_below_zero_serves_signed_tiers_and_new_keys() {
+        // bond −0.5 → tier −3 hatred; chemistry −0.3 → tier −2 resentment.
+        let json = serde_json::to_value(AffinitySnapshot::from(affinity(
+            0.0, -0.5, -0.5, -0.3, -0.3,
+        )))
+        .unwrap();
+        assert_eq!(json["bond_tier"], -3);
+        assert_eq!(json["chem_tier"], -2);
+        assert_eq!(json["bond_label"], "hatred");
+        assert_eq!(json["chemistry_label"], "resentment");
+        assert_eq!(json["composed_relation"], "estranged_couple");
+        assert!((json["bond"].as_f64().unwrap() + 0.5).abs() < 1e-9);
+        // Tier −1 is served as −1 and keeps tier 1's key.
+        let snap = AffinitySnapshot::from(affinity(0.0, -0.05, -0.05, 0.0, 0.0));
+        assert_eq!(
+            (snap.bond_tier, snap.bond_label.as_str()),
+            (-1, "acquaintance")
+        );
     }
 }
 

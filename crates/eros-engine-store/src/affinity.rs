@@ -40,7 +40,7 @@ pub struct AffinityRow {
     // `bond_tier` / `chem_tier` (migration 0049) are deliberately absent: this
     // struct is populated by `SELECT *`, and sqlx's derived FromRow ignores
     // columns it has no field for. Engine code always holds the score and
-    // derives the tier through `Affinity::bond_tier`; reading back its own
+    // derives the tier through `Affinity::bond_tier_signed`; reading back its own
     // projection would be a round-trip for nothing and would expose it to rows
     // written by an older engine. Those columns exist for SQL consumers that
     // cannot call Rust.
@@ -135,8 +135,8 @@ fn state_snapshot(a: &Affinity) -> serde_json::Value {
         "tension": a.tension,
         "bond": a.bond_score(),
         "chemistry": a.chemistry_score(),
-        "bond_tier": a.bond_tier(),
-        "chem_tier": a.chem_tier(),
+        "bond_tier": a.bond_tier_signed(),
+        "chem_tier": a.chem_tier_signed(),
         "warmth_grade": a.warmth_grade,
         "patience_grade": a.patience_grade,
         "ghost_streak": a.ghost_streak,
@@ -488,8 +488,8 @@ async fn write_graded(
     .bind(current.tension)
     .bind(current.warmth_grade)
     .bind(current.patience_grade)
-    .bind(i16::from(current.bond_tier()))
-    .bind(i16::from(current.chem_tier()))
+    .bind(i16::from(current.bond_tier_signed()))
+    .bind(i16::from(current.chem_tier_signed()))
     .bind(serde_json::to_value(pending_after).ok())
     .fetch_one(&mut *conn)
     .await?;
@@ -632,7 +632,8 @@ async fn write_graded(
     )
     .await?;
 
-    let chem_fell = current.chem_tier() < before_affinity.chem_tier();
+    // By label: tier 1 and tier −1 share one, so that move is no fall.
+    let chem_fell = current.chemistry_label().rank() < before_affinity.chemistry_label().rank();
     Ok((
         current,
         EventDeltas {
@@ -1271,8 +1272,8 @@ impl<'a> AffinityRepo<'a> {
         .bind(current.tension)
         .bind(current.warmth_grade)
         .bind(current.patience_grade)
-        .bind(i16::from(current.bond_tier()))
-        .bind(i16::from(current.chem_tier()))
+        .bind(i16::from(current.bond_tier_signed()))
+        .bind(i16::from(current.chem_tier_signed()))
         .bind(serde_json::to_value(pending_after).ok())
         .fetch_one(&mut **tx)
         .await?;
@@ -1311,7 +1312,7 @@ impl<'a> AffinityRepo<'a> {
         )
         .await?;
 
-        let chem_fell = current.chem_tier() < before.chem_tier();
+        let chem_fell = current.chemistry_label().rank() < before.chemistry_label().rank();
         Ok((current, chem_fell))
     }
 
@@ -1448,8 +1449,9 @@ impl<'a> AffinityRepo<'a> {
     /// turn, so `latest_turn_event` and `last_judged_endpoints` skip it, and
     /// its `reason` never reaches `[emotional_context]`. Its `context` carries
     /// `activity_id`, `turns`, `weight`, `reason`, and `capped` naming the
-    /// lines the cap held (absent when none). A label first reached becomes a
-    /// `tier_reached` journal row in the same transaction. Returns the state
+    /// lines the cap held (absent when none). A label first reached above the
+    /// line's start becomes a `tier_reached` journal row in the same
+    /// transaction. Returns the state
     /// after and what the event committed.
     pub async fn persist_activity_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -3497,6 +3499,47 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn negative_labels_and_climbing_back_write_no_journal_rows(pool: PgPool) {
+        use eros_engine_core::affinity::{BondLabel, ChemistryLabel};
+        let repo = AffinityRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, instance_id).await;
+        let mut a = repo
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        let lines = |bond: f64, chem: f64| AffinityDeltas {
+            trust: bond,
+            intrigue: bond,
+            intimacy: chem,
+            tension: chem,
+            ..Default::default()
+        };
+
+        // Both lines from 0 down through dislike / hatred and resentment, back
+        // up through dislike to acquaintance / spark, then to friend /
+        // flirtation.
+        for (bond_d, chem_d, bond, chem) in [
+            (0.05, 0.05, BondLabel::Acquaintance, ChemistryLabel::Spark),
+            (-0.25, -0.25, BondLabel::Dislike, ChemistryLabel::Resentment),
+            (-0.3, 0.0, BondLabel::Hatred, ChemistryLabel::Resentment),
+            (0.25, 0.0, BondLabel::Dislike, ChemistryLabel::Resentment),
+            (0.3, 0.25, BondLabel::Acquaintance, ChemistryLabel::Spark),
+            (0.15, 0.15, BondLabel::Friend, ChemistryLabel::Flirtation),
+        ] {
+            persist_rule(&repo, &mut a, lines(bond_d, chem_d)).await;
+            assert_eq!((a.bond_label(), a.chemistry_label()), (bond, chem));
+        }
+        let keys: Vec<String> = tier_rows(&pool, instance_id)
+            .await
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(keys, ["bond:friend", "chemistry:flirtation"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn effective_line_deltas_are_exact(pool: PgPool) {
         let repo = AffinityRepo { pool: &pool };
         let user_id = Uuid::new_v4();
@@ -3965,8 +4008,9 @@ mod tests {
     }
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.3: a two-line
-    /// refusal drops each line by its own rule; bond at tier 1 lands at 0,
-    /// chemistry one tier down, and the audit says `both`.
+    /// refusal drops each line by its own rule; bond at tier 1 lands in tier
+    /// −1 (affinity 5.1 §5.2), chemistry one tier down, and the audit says
+    /// `both`.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_two_line_refusal_drops_both_lines(pool: PgPool) {
         use eros_engine_core::affinity::{tier_drop_target, AffinityLine};
@@ -4013,10 +4057,14 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!((trust + intrigue) / 2.0, 0.0, "bond at tier 1 lands at 0");
+        let bond = (trust + intrigue) / 2.0;
+        assert!(
+            (bond - tier_drop_target(AffinityLine::Bond, 0.10)).abs() < 1e-9,
+            "bond {bond} at tier 1 lands in tier −1"
+        );
         let chem = (intimacy + tension) / 2.0;
         assert!(
-            (chem - tier_drop_target(0.80)).abs() < 1e-3,
+            (chem - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
             "chemistry {chem} lands one tier down"
         );
         let context: serde_json::Value = sqlx::query_scalar(
@@ -4093,7 +4141,7 @@ mod tests {
         // tension decays lazily by the minutes since seeding — negligible here.
         let line = (intimacy + tension) / 2.0;
         assert!(
-            (line - tier_drop_target(0.80)).abs() < 1e-3,
+            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
             "line {line} must land at the drop target, the judge's +3 discarded"
         );
         assert_eq!(chem_tier, 3);
@@ -4181,10 +4229,10 @@ mod tests {
         .bind(intrigue)
         .bind(intimacy)
         .bind(tension)
-        .bind(i16::from(eros_engine_core::affinity::tier_index(
+        .bind(i16::from(eros_engine_core::affinity::signed_tier(
             (trust + intrigue) / 2.0,
         )))
-        .bind(i16::from(eros_engine_core::affinity::tier_index(
+        .bind(i16::from(eros_engine_core::affinity::signed_tier(
             (intimacy + tension) / 2.0,
         )))
         .bind(days_ago)
@@ -4314,7 +4362,10 @@ mod tests {
         .unwrap();
 
         let line = (intimacy + tension) / 2.0;
-        assert!((line - tier_drop_target(0.80)).abs() < 1e-3, "line {line}");
+        assert!(
+            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
+            "line {line}"
+        );
         assert_eq!(chem_tier, 3);
         for (where_, p) in [("row", &pending), ("event", &context["pending_after"])] {
             assert_eq!(p["intimacy"].as_f64(), Some(0.0), "{where_}: {p}");
@@ -4929,6 +4980,164 @@ mod tests {
         );
     }
 
+    /// Affinity 5.1: every axis driven past its line's floor stops there, and
+    /// the generated `bond` / `chemistry` columns floor where the engine does.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn negative_axes_round_trip_and_generated_columns_floor(pool: PgPool) {
+        use eros_engine_core::affinity::{BOND_FLOOR, CHEM_FLOOR};
+        let repo = AffinityRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, instance_id).await;
+        let mut a = repo
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        persist_rule(
+            &repo,
+            &mut a,
+            AffinityDeltas {
+                trust: -1.0,
+                intrigue: -1.0,
+                intimacy: -1.0,
+                tension: -1.0,
+                ..Default::default()
+            },
+        )
+        .await;
+        let reloaded = repo.load(session_id).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                reloaded.trust,
+                reloaded.intrigue,
+                reloaded.intimacy,
+                reloaded.tension
+            ),
+            (BOND_FLOOR, BOND_FLOOR, CHEM_FLOOR, CHEM_FLOOR)
+        );
+        let lines: (f64, f64) = sqlx::query_as(
+            "SELECT bond, chemistry FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(lines, (-0.62, -0.35));
+        assert_eq!(stored_tiers(&pool, session_id).await, (-3, -2));
+    }
+
+    /// The stored signed tier, and the generated line column, agree with the
+    /// engine at every negative boundary and on both sides of it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn stored_tier_matches_core_below_zero(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        for score in [-1e-6, -0.15, -0.150001, -0.35, -0.350001, -0.62] {
+            let user_id = Uuid::new_v4();
+            let instance_id = seed_persona_instance(&pool, user_id).await;
+            let session_id = make_session(&pool, user_id, instance_id).await;
+            let mut a = repo
+                .load_or_create(session_id, user_id, instance_id)
+                .await
+                .unwrap();
+            // Chemistry parked at 0.5 (tier 3) so a bind mix-up cannot pass.
+            persist_rule(
+                &repo,
+                &mut a,
+                AffinityDeltas {
+                    trust: score,
+                    intrigue: score,
+                    intimacy: 0.5,
+                    tension: 0.5,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let reloaded = repo.load(session_id).await.unwrap().unwrap();
+            let (bond_tier, chem_tier) = stored_tiers(&pool, session_id).await;
+            assert_eq!(
+                bond_tier,
+                i16::from(reloaded.bond_tier_signed()),
+                "bond_tier column at score {score}"
+            );
+            assert_eq!(chem_tier, 3);
+            let bond: f64 = sqlx::query_scalar(
+                "SELECT bond FROM engine.companion_affinity WHERE session_id = $1",
+            )
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(
+                (bond - reloaded.bond_score()).abs() < 1e-12,
+                "bond column {bond} vs engine {} at score {score}",
+                reloaded.bond_score()
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refusal_at_tier_one_lands_in_tier_minus_one(pool: PgPool) {
+        use eros_engine_core::affinity::tier_drop_target;
+        let mut a = relationship_at(&pool, (0.1, 0.1, 0.1, 0.1), 0).await;
+        neutral_turn(&pool, &mut a, &[AffinityLine::Bond]).await;
+        assert_eq!(a.bond_tier_signed(), -1);
+        assert!((a.bond_score() - tier_drop_target(AffinityLine::Bond, 0.1)).abs() < 1e-9);
+        assert_eq!(stored_tiers(&pool, a.session_id).await, (-1, 1));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn state_after_carries_signed_tiers(pool: PgPool) {
+        let mut a = relationship_at(&pool, (0.1, 0.1, 0.1, 0.1), 0).await;
+        neutral_turn(&pool, &mut a, &[AffinityLine::Bond]).await;
+        let (before, after): (String, String) = sqlx::query_as(
+            "SELECT state_before->>'bond_tier', state_after->>'bond_tier' \
+               FROM engine.companion_affinity_events WHERE affinity_id = $1",
+        )
+        .bind(a.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((before.as_str(), after.as_str()), ("1", "-1"));
+    }
+
+    /// Spec §5.2: tier 1 and tier −1 share a label, so a chemistry refusal
+    /// from tier 1 is no fall; one from tier −1 into tier −2 is.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn chemistry_from_one_to_minus_one_is_no_fall_and_into_minus_two_is(pool: PgPool) {
+        let mut a = relationship_at(&pool, (0.0, 0.0, 0.1, 0.1), 0).await;
+        assert!(!neutral_turn(&pool, &mut a, &[AffinityLine::Chemistry]).await);
+        assert_eq!(a.chem_tier_signed(), -1);
+        let mut a = relationship_at(&pool, (0.0, 0.0, -0.1, -0.1), 0).await;
+        assert!(neutral_turn(&pool, &mut a, &[AffinityLine::Chemistry]).await);
+        assert_eq!(a.chem_tier_signed(), -2);
+    }
+
+    /// The same two checks through a life choice's drop.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_life_choice_drop_from_tier_one_is_no_chemistry_fall_and_into_minus_two_is(
+        pool: PgPool,
+    ) {
+        let repo = AffinityRepo { pool: &pool };
+        for (chem, fell, tier) in [(0.1, false, -1), (-0.1, true, -2)] {
+            let a = relationship_at(&pool, (0.0, 0.0, chem, chem), 0).await;
+            let (after, chem_fell) = repo
+                .persist_life_choice_drop(
+                    a.session_id,
+                    Uuid::new_v4(),
+                    "decline",
+                    &[AffinityLine::Chemistry],
+                    &AffinityTuning::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                (chem_fell, after.chem_tier_signed()),
+                (fell, tier),
+                "from {chem}"
+            );
+        }
+    }
+
     /// Seed a relationship whose chemistry sits at 0.80 (tier 4) and whose bond
     /// sits at 0.10 (tier 1), with something buffered on all four line axes.
     async fn seed_drop_relationship(pool: &PgPool) -> (Uuid, Affinity) {
@@ -4971,15 +5180,17 @@ mod tests {
             .unwrap();
 
         // Returned: chemistry one tier down at the same relative position,
-        // the tier-1 bond line at zero.
+        // the tier-1 bond line in tier −1 at the same relative position.
         assert!(
-            (after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-3,
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-3,
             "chemistry {}",
             after.chemistry_score()
         );
         assert_eq!(after.chem_tier(), 3);
-        assert_eq!(after.bond_score(), 0.0);
-        assert_eq!(after.bond_tier(), 1);
+        let bond_target = tier_drop_target(AffinityLine::Bond, 0.10);
+        assert!((after.bond_score() - bond_target).abs() < 1e-9);
+        assert_eq!(after.bond_tier_signed(), -1);
 
         // Stored: the same, with both lines' buffers cleared.
         let (trust, intrigue, bond_tier, chem_tier, pending): (
@@ -4996,8 +5207,8 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!((trust, intrigue), (0.0, 0.0));
-        assert_eq!((bond_tier, chem_tier), (1, 3));
+        assert!((trust - bond_target).abs() < 1e-9 && (intrigue - bond_target).abs() < 1e-9);
+        assert_eq!((bond_tier, chem_tier), (-1, 3));
         for axis in ["trust", "intrigue", "intimacy", "tension"] {
             assert_eq!(pending[axis].as_f64(), Some(0.0), "{axis}: {pending}");
         }
@@ -5027,9 +5238,10 @@ mod tests {
         assert!((before["chemistry"].as_f64().unwrap() - 0.80).abs() < 1e-3);
         assert_eq!(before["chem_tier"], 4);
         assert_eq!(state_after["chem_tier"], 3);
-        assert_eq!(state_after["bond"].as_f64(), Some(0.0));
+        assert!((state_after["bond"].as_f64().unwrap() - bond_target).abs() < 1e-9);
+        assert_eq!(state_after["bond_tier"], -1);
         let lines = e.effective_line_deltas.as_ref().expect("line deltas");
-        assert!((lines["bond"].as_f64().unwrap() + 0.10).abs() < 1e-9);
+        assert!((lines["bond"].as_f64().unwrap() - (bond_target - 0.10)).abs() < 1e-9);
         assert!(lines["chemistry"].as_f64().unwrap() < 0.0);
 
         let context: serde_json::Value = sqlx::query_scalar(
@@ -5064,7 +5276,10 @@ mod tests {
             .unwrap();
 
         // Chemistry one tier down; the tier-1 bond line is exactly as seeded.
-        assert!((after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-3);
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-3
+        );
         assert_eq!(after.chem_tier(), 3);
         assert_eq!((after.trust, after.intrigue), (0.10, 0.10));
         assert_eq!(after.bond_tier(), 1);

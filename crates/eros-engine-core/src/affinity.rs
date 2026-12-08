@@ -13,11 +13,11 @@ pub struct Affinity {
     pub user_id: Uuid,
     pub instance_id: Uuid,
     pub warmth: f64,   //  0.0 ..= 1.0 (derived cache, 4.0 — see refresh_endpoints)
-    pub trust: f64,    //  0.0 ..= 1.0
-    pub intrigue: f64, //  0.0 ..= 1.0
-    pub intimacy: f64, //  0.0 ..= 1.0
+    pub trust: f64,    //  BOND_FLOOR ..= 1.0
+    pub intrigue: f64, //  BOND_FLOOR ..= 1.0
+    pub intimacy: f64, //  CHEM_FLOOR ..= 1.0
     pub patience: f64, //  0.0 ..= 1.0 (derived cache, 4.0)
-    pub tension: f64,  //  0.0 ..= 1.0
+    pub tension: f64,  //  CHEM_FLOOR ..= 1.0
     /// Judge's last absolute warmth level (1..=3). Authoritative; `warmth` is
     /// a materialized cache of `endpoint_value` over it.
     pub warmth_grade: i16,
@@ -55,11 +55,11 @@ impl Affinity {
     /// exactly what it says.
     pub fn apply_deltas(&mut self, d: &AffinityDeltas) {
         self.warmth = clamp(self.warmth + d.warmth, 0.0, 1.0);
-        self.trust = clamp(self.trust + d.trust, 0.0, 1.0);
-        self.intrigue = clamp(self.intrigue + d.intrigue, 0.0, 1.0);
-        self.intimacy = clamp(self.intimacy + d.intimacy, 0.0, 1.0);
+        self.trust = clamp(self.trust + d.trust, BOND_FLOOR, 1.0);
+        self.intrigue = clamp(self.intrigue + d.intrigue, BOND_FLOOR, 1.0);
+        self.intimacy = clamp(self.intimacy + d.intimacy, CHEM_FLOOR, 1.0);
         self.patience = clamp(self.patience + d.patience, 0.0, 1.0);
-        self.tension = clamp(self.tension + d.tension, 0.0, 1.0);
+        self.tension = clamp(self.tension + d.tension, CHEM_FLOOR, 1.0);
         self.updated_at = Utc::now();
     }
 
@@ -67,14 +67,16 @@ impl Affinity {
     /// The old patience up-drift is retired: absence handling for the two
     /// endpoints lives in `refresh_endpoints`' multiplicative decay, which
     /// cools rather than heals — an old friend's resilience comes from
-    /// B(bond), not from a drift patch.
+    /// B(bond), not from a drift patch. Cooling stops at `0`; an axis below
+    /// zero is left as it is, so absence neither deepens nor heals it.
     pub fn apply_time_decay(&mut self) {
         let days = (Utc::now() - self.updated_at).num_minutes() as f64 / (60.0 * 24.0);
         if days <= 0.0 {
             return;
         }
-        self.intrigue = clamp(self.intrigue - 0.01 * days, 0.0, 1.0);
-        self.tension = clamp(self.tension - 0.005 * days, 0.0, 1.0);
+        let cool = |v: f64, by: f64| if v > 0.0 { (v - by).max(0.0) } else { v };
+        self.intrigue = cool(self.intrigue, 0.01 * days);
+        self.tension = cool(self.tension, 0.005 * days);
     }
 
     /// Recompute the two derived endpoints from the authoritative facts
@@ -145,16 +147,30 @@ fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
 // absolute levels amplified by the counterpart line (see endpoint derivation
 // below).
 //
-// Mirrored by the `bond`/`chemistry` GENERATED columns in store migration 0048.
+// Mirrored by the `bond`/`chemistry` GENERATED columns in store migration 0097.
 // Keep the formula in sync.
 
-/// Tier upper bounds on a line's 0..1 score. Widening by design: easy early, a
-/// grind near the top. Tier 1 = [0, T1), 2 = [T1, T2), 3 = [T2, T3),
-/// 4 = [T3, T4), 5 = [T4, 1]. Tunable.
+/// Tier upper bounds on a line's score from 0 up. Widening by design: easy
+/// early, a grind near the top. Tier 1 = [0, T1), 2 = [T1, T2), 3 = [T2, T3),
+/// 4 = [T3, T4), 5 = [T4, 1]. Tunable. The tiers below zero are in
+/// [`signed_tier`].
 const TIER1_HI: f64 = 0.15;
 const TIER2_HI: f64 = 0.35;
 const TIER3_HI: f64 = 0.62;
 const TIER4_HI: f64 = 0.9;
+
+/// Lower bounds of the tiers under tier 1, mirroring the cuts above it:
+/// tier −1 = [NEG1_LO, 0), −2 = [NEG2_LO, NEG1_LO), −3 = [BOND_FLOOR, NEG2_LO)
+/// (spec 2026-12-08-affinity-51-design.md §4.1).
+const NEG1_LO: f64 = -0.15;
+const NEG2_LO: f64 = -0.35;
+
+/// The lowest the bond line and its two axes (trust, intrigue) can go: the
+/// floor of tier −3.
+pub const BOND_FLOOR: f64 = -0.62;
+/// The lowest the chemistry line and its two axes (intimacy, tension) can go:
+/// the floor of tier −2, which chemistry closes at.
+pub const CHEM_FLOOR: f64 = NEG2_LO;
 
 /// Floor of the top intimacy rung, on `max(bond_score, chemistry_score)`. Sits
 /// *inside* tier 4 rather than on the tier-5 edge, deliberately loose: the rung
@@ -246,14 +262,52 @@ impl AffinityLine {
             AffinityLine::Chemistry => "chemistry",
         }
     }
+
+    /// The lowest score the line and each of its two axes can take.
+    pub fn floor(self) -> f64 {
+        match self {
+            AffinityLine::Bond => BOND_FLOOR,
+            AffinityLine::Chemistry => CHEM_FLOOR,
+        }
+    }
+
+    /// The line's lowest signed tier: −3 for bond, −2 for chemistry.
+    pub fn bottom_tier(self) -> i8 {
+        match self {
+            AffinityLine::Bond => -3,
+            AffinityLine::Chemistry => -2,
+        }
+    }
 }
 
-/// 1..=5 tier index for a 0..1 line score. The single authority for the tier
-/// ladder: the `bond_tier`/`chem_tier` columns are this function's result
-/// projected for SQL consumers, and clients read that rather than re-deriving
-/// (spec 2026-08-17-affinity-41-design.md §3.1). Adding a tier is a change
-/// here plus a backfill — the table's shape does not encode the tier count.
+/// The signed tier of a line score: −3, −2, −1, then 1..=5; never 0. The
+/// single authority for the tier ladder: the `bond_tier`/`chem_tier` columns
+/// are this function's result projected for SQL consumers, and clients read
+/// that rather than re-deriving (spec 2026-08-17-affinity-41-design.md §3.1).
+/// One ladder serves both lines; chemistry cannot score below `CHEM_FLOOR`,
+/// so it never reads −3.
+pub fn signed_tier(score: f64) -> i8 {
+    if score >= 0.0 {
+        tier_above_zero(score) as i8
+    } else if score >= NEG1_LO {
+        -1
+    } else if score >= NEG2_LO {
+        -2
+    } else {
+        -3
+    }
+}
+
+/// The tier as the readers that branch on it act on it: 1..=5, every tier
+/// below 1 reading as 1 (spec 2026-12-08-affinity-51-design.md §5.6). Gates,
+/// wear ladders, tone lines, recall and the grade pipeline's damping all read
+/// this; what is stored and served reads [`signed_tier`].
 pub fn tier_index(score: f64) -> u8 {
+    tier_above_zero(score)
+}
+
+/// Tiers 1..=5; a score below zero reads tier 1.
+fn tier_above_zero(score: f64) -> u8 {
     if score < TIER1_HI {
         1
     } else if score < TIER2_HI {
@@ -267,9 +321,13 @@ pub fn tier_index(score: f64) -> u8 {
     }
 }
 
-/// Lower and upper bound of each tier, index 0 = tier 1 — the same cuts as
-/// `tier_index`, with tier 5 closed at 1.0.
-const TIER_BOUNDS: [(f64, f64); 5] = [
+/// Lower and upper bound of each signed tier, index 0 = tier −3 through
+/// index 7 = tier 5 ([`tier_slot`]) — the same cuts as [`signed_tier`], with
+/// tier 5 closed at 1.0.
+const TIER_BOUNDS: [(f64, f64); 8] = [
+    (BOND_FLOOR, NEG2_LO),
+    (NEG2_LO, NEG1_LO),
+    (NEG1_LO, 0.0),
     (0.0, TIER1_HI),
     (TIER1_HI, TIER2_HI),
     (TIER2_HI, TIER3_HI),
@@ -277,9 +335,19 @@ const TIER_BOUNDS: [(f64, f64); 5] = [
     (TIER4_HI, 1.0),
 ];
 
+/// `TIER_BOUNDS` index of a signed tier: −3 is 0, −1 is 2, 1 is 3, 5 is 7.
+fn tier_slot(tier: i8) -> usize {
+    let t = tier.clamp(-3, 5);
+    if t < 0 {
+        (t + 3) as usize
+    } else {
+        (t + 2) as usize
+    }
+}
+
 /// The lowest score of `tier` (1..=5, clamped).
 pub fn tier_floor(tier: u8) -> f64 {
-    TIER_BOUNDS[usize::from(tier.clamp(1, 5)) - 1].0
+    TIER_BOUNDS[tier_slot(tier.clamp(1, 5) as i8)].0
 }
 
 /// Keeps a dropped line strictly inside the tier below, clear of float error
@@ -287,34 +355,38 @@ pub fn tier_floor(tier: u8) -> f64 {
 /// under it and cost a second tier.
 const TIER_DROP_EPS: f64 = 1e-6;
 
-/// Where a refused action leaves a line scored `score`: one tier down, at the
-/// same relative position inside the tier; tier 1 goes to 0 (spec
-/// 2026-10-05-chat-user-actions-design.md §6.2).
-pub fn tier_drop_target(score: f64) -> f64 {
-    let k = usize::from(tier_index(score));
-    if k == 1 {
-        return 0.0;
-    }
-    let (lo, hi) = TIER_BOUNDS[k - 1];
-    let (lower_lo, lower_hi) = TIER_BOUNDS[k - 2];
-    let pos = ((score - lo) / (hi - lo)).clamp(0.0, 1.0);
-    (lower_lo + pos * (lower_hi - lower_lo))
-        .clamp(lower_lo + TIER_DROP_EPS, lower_hi - TIER_DROP_EPS)
+/// The same relative position as `score` holds in `from`'s bounds, inside
+/// `to`'s, kept `TIER_DROP_EPS` clear of both of `to`'s edges.
+fn same_position(score: f64, from: (f64, f64), to: (f64, f64)) -> f64 {
+    let pos = ((score - from.0) / (from.1 - from.0)).clamp(0.0, 1.0);
+    (to.0 + pos * (to.1 - to.0)).clamp(to.0 + TIER_DROP_EPS, to.1 - TIER_DROP_EPS)
 }
 
-/// Where a line scored `score` stands after rising one tier: the same relative
-/// position inside the tier above. Tier 5 has nothing above it and goes to 1.0,
-/// so the axis clamp alone bounds it. The mirror of `tier_drop_target`.
+/// Where a refused action leaves `line` scored `score`: one signed tier down
+/// (tier 1 to tier −1), at the same relative position inside the tier; the
+/// line's bottom tier goes to the line's floor (spec
+/// 2026-10-05-chat-user-actions-design.md §6.2,
+/// 2026-12-08-affinity-51-design.md §5.2).
+pub fn tier_drop_target(line: AffinityLine, score: f64) -> f64 {
+    let k = signed_tier(score);
+    if k <= line.bottom_tier() {
+        return line.floor();
+    }
+    let i = tier_slot(k);
+    same_position(score, TIER_BOUNDS[i], TIER_BOUNDS[i - 1])
+}
+
+/// Where a line scored `score` stands after rising one signed tier: the same
+/// relative position inside the tier above (tier −1 rises into tier 1). Tier 5
+/// has nothing above it and goes to 1.0, so the axis clamp alone bounds it.
+/// The mirror of `tier_drop_target`.
 pub fn tier_raise_target(score: f64) -> f64 {
-    let k = usize::from(tier_index(score));
+    let k = signed_tier(score);
     if k == 5 {
         return 1.0;
     }
-    let (lo, hi) = TIER_BOUNDS[k - 1];
-    let (upper_lo, upper_hi) = TIER_BOUNDS[k];
-    let pos = ((score - lo) / (hi - lo)).clamp(0.0, 1.0);
-    (upper_lo + pos * (upper_hi - upper_lo))
-        .clamp(upper_lo + TIER_DROP_EPS, upper_hi - TIER_DROP_EPS)
+    let i = tier_slot(k);
+    same_position(score, TIER_BOUNDS[i], TIER_BOUNDS[i + 1])
 }
 
 /// Friendship-line tier (pure function of `bond_score`). Serialised snake_case
@@ -322,6 +394,8 @@ pub fn tier_raise_target(score: f64) -> f64 {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BondLabel {
+    Hatred,
+    Dislike,
     Acquaintance,
     Friend,
     CloseFriend,
@@ -332,6 +406,8 @@ pub enum BondLabel {
 impl BondLabel {
     pub fn as_key(self) -> &'static str {
         match self {
+            BondLabel::Hatred => "hatred",
+            BondLabel::Dislike => "dislike",
             BondLabel::Acquaintance => "acquaintance",
             BondLabel::Friend => "friend",
             BondLabel::CloseFriend => "close_friend",
@@ -343,6 +419,8 @@ impl BondLabel {
     /// Chinese display name, as the relationship journal words a tier moment.
     pub fn zh(self) -> &'static str {
         match self {
+            BondLabel::Hatred => "恨",
+            BondLabel::Dislike => "讨厌",
             BondLabel::Acquaintance => "刚认识",
             BondLabel::Friend => "朋友",
             BondLabel::CloseFriend => "密友",
@@ -351,9 +429,12 @@ impl BondLabel {
         }
     }
 
-    /// Position on the ladder, 0 (lowest) ..= 4.
-    pub fn rank(self) -> u8 {
+    /// Position on the ladder: −2 (hatred) ..= 4 (soulmate), with
+    /// acquaintance at 0.
+    pub fn rank(self) -> i8 {
         match self {
+            BondLabel::Hatred => -2,
+            BondLabel::Dislike => -1,
             BondLabel::Acquaintance => 0,
             BondLabel::Friend => 1,
             BondLabel::CloseFriend => 2,
@@ -362,12 +443,15 @@ impl BondLabel {
         }
     }
 
-    /// Name a tier index. Out-of-range clamps rather than panicking: the input
-    /// can come from a stored column written by a NEWER engine, one whose
-    /// ladder has more rungs than this build knows about.
-    pub fn from_tier(tier: u8) -> Self {
-        match tier.clamp(1, 5) {
-            1 => BondLabel::Acquaintance,
+    /// Name a signed tier ([`signed_tier`]); tier −1 is nameless and reads as
+    /// tier 1. Out-of-range clamps rather than panicking: the input can come
+    /// from a stored column written by a NEWER engine, one whose ladder has
+    /// more rungs than this build knows about.
+    pub fn from_tier(tier: i8) -> Self {
+        match tier {
+            ..=-3 => BondLabel::Hatred,
+            -2 => BondLabel::Dislike,
+            -1..=1 => BondLabel::Acquaintance,
             2 => BondLabel::Friend,
             3 => BondLabel::CloseFriend,
             4 => BondLabel::Confidant,
@@ -375,10 +459,10 @@ impl BondLabel {
         }
     }
 
-    /// Name the tier a raw 0..1 bond score falls in — for callers holding a
+    /// Name the tier a raw bond score falls in — for callers holding a
     /// score without an `Affinity` (e.g. a projection row).
     pub fn from_score(score: f64) -> Self {
-        Self::from_tier(tier_index(score))
+        Self::from_tier(signed_tier(score))
     }
 }
 
@@ -386,6 +470,7 @@ impl BondLabel {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChemistryLabel {
+    Resentment,
     Spark,
     Flirtation,
     Crush,
@@ -396,6 +481,7 @@ pub enum ChemistryLabel {
 impl ChemistryLabel {
     pub fn as_key(self) -> &'static str {
         match self {
+            ChemistryLabel::Resentment => "resentment",
             ChemistryLabel::Spark => "spark",
             ChemistryLabel::Flirtation => "flirtation",
             ChemistryLabel::Crush => "crush",
@@ -407,6 +493,7 @@ impl ChemistryLabel {
     /// Chinese display name; see [`BondLabel::zh`].
     pub fn zh(self) -> &'static str {
         match self {
+            ChemistryLabel::Resentment => "怨",
             ChemistryLabel::Spark => "心动",
             ChemistryLabel::Flirtation => "暧昧",
             ChemistryLabel::Crush => "迷恋",
@@ -415,9 +502,11 @@ impl ChemistryLabel {
         }
     }
 
-    /// Position on the ladder, 0 (lowest) ..= 4.
-    pub fn rank(self) -> u8 {
+    /// Position on the ladder: −1 (resentment) ..= 4 (beloved), with spark
+    /// at 0.
+    pub fn rank(self) -> i8 {
         match self {
+            ChemistryLabel::Resentment => -1,
             ChemistryLabel::Spark => 0,
             ChemistryLabel::Flirtation => 1,
             ChemistryLabel::Crush => 2,
@@ -426,10 +515,11 @@ impl ChemistryLabel {
         }
     }
 
-    /// Name a tier index; see [`BondLabel::from_tier`].
-    pub fn from_tier(tier: u8) -> Self {
-        match tier.clamp(1, 5) {
-            1 => ChemistryLabel::Spark,
+    /// Name a signed tier; see [`BondLabel::from_tier`].
+    pub fn from_tier(tier: i8) -> Self {
+        match tier {
+            ..=-2 => ChemistryLabel::Resentment,
+            -1..=1 => ChemistryLabel::Spark,
             2 => ChemistryLabel::Flirtation,
             3 => ChemistryLabel::Crush,
             4 => ChemistryLabel::Lover,
@@ -437,9 +527,9 @@ impl ChemistryLabel {
         }
     }
 
-    /// Name the tier a raw 0..1 chemistry score falls in.
+    /// Name the tier a raw chemistry score falls in.
     pub fn from_score(score: f64) -> Self {
-        Self::from_tier(tier_index(score))
+        Self::from_tier(signed_tier(score))
     }
 }
 
@@ -493,54 +583,81 @@ pub fn diff_labels(before: &Affinity, after: &Affinity) -> Option<TurnLabelChang
 }
 
 impl Affinity {
-    /// 0..1 friendship composite. Mirrors the `bond` generated column in
-    /// migration 0048.
+    /// `BOND_FLOOR..=1` friendship composite. Mirrors the `bond` generated
+    /// column in migration 0097.
     pub fn bond_score(&self) -> f64 {
-        clamp((self.trust + self.intrigue) / 2.0, 0.0, 1.0)
+        clamp((self.trust + self.intrigue) / 2.0, BOND_FLOOR, 1.0)
     }
 
-    /// 0..1 romance composite. Mirrors the `chemistry` generated column in
-    /// migration 0048.
+    /// `CHEM_FLOOR..=1` romance composite. Mirrors the `chemistry` generated
+    /// column in migration 0097.
     pub fn chemistry_score(&self) -> f64 {
-        clamp((self.intimacy + self.tension) / 2.0, 0.0, 1.0)
+        clamp((self.intimacy + self.tension) / 2.0, CHEM_FLOOR, 1.0)
     }
 
-    /// 1..=5 friendship-line tier. Persisted to `companion_affinity.bond_tier`
-    /// so SQL consumers get the engine's own result instead of re-deriving it.
+    /// 1..=5 friendship-line tier as readers act on it ([`tier_index`]).
     pub fn bond_tier(&self) -> u8 {
         tier_index(self.bond_score())
     }
 
-    /// 1..=5 romance-line tier; persisted to `companion_affinity.chem_tier`.
+    /// 1..=5 romance-line tier as readers act on it ([`tier_index`]).
     pub fn chem_tier(&self) -> u8 {
         tier_index(self.chemistry_score())
     }
 
+    /// Signed friendship-line tier ([`signed_tier`]). Persisted to
+    /// `companion_affinity.bond_tier` so SQL consumers get the engine's own
+    /// result instead of re-deriving it.
+    pub fn bond_tier_signed(&self) -> i8 {
+        signed_tier(self.bond_score())
+    }
+
+    /// Signed romance-line tier; persisted to `companion_affinity.chem_tier`.
+    pub fn chem_tier_signed(&self) -> i8 {
+        signed_tier(self.chemistry_score())
+    }
+
     /// Friendship-line tier label.
     pub fn bond_label(&self) -> BondLabel {
-        BondLabel::from_tier(self.bond_tier())
+        BondLabel::from_tier(self.bond_tier_signed())
     }
 
     /// Romance-line tier label.
     pub fn chemistry_label(&self) -> ChemistryLabel {
-        ChemistryLabel::from_tier(self.chem_tier())
+        ChemistryLabel::from_tier(self.chem_tier_signed())
     }
 
-    /// Set `line`'s two axes from `before` so the line sits one tier below
-    /// where `before` had it, both axes scaled by the same factor (spec
-    /// 2026-10-05 §6.2–6.3). Reads only `before`: whatever this turn already
-    /// did to the line is replaced, not stacked.
+    /// Set `line`'s two axes from `before` so the line sits one signed tier
+    /// below where `before` had it (spec 2026-10-05 §6.2–6.3,
+    /// 2026-12-08-affinity-51-design.md §5.2). A drop that stays at or above
+    /// zero scales both axes by one factor; one that ends below zero moves
+    /// both by one amount, and an axis that would pass the line's floor stops
+    /// there with the rest taken off the other. Reads only `before`: whatever
+    /// this turn already did to the line is replaced, not stacked.
     pub fn drop_line_tier(&mut self, before: &Affinity, line: AffinityLine) {
         let (score, a, b) = match line {
             AffinityLine::Bond => (before.bond_score(), before.trust, before.intrigue),
             AffinityLine::Chemistry => (before.chemistry_score(), before.intimacy, before.tension),
         };
-        let factor = if score > 0.0 {
-            tier_drop_target(score) / score
+        let target = tier_drop_target(line, score);
+        let floor = line.floor();
+        let (a, b) = if score > 0.0 && target >= 0.0 {
+            let factor = target / score;
+            (a * factor, b * factor)
         } else {
-            0.0
+            let d = target - score;
+            let (mut x, mut y) = (a + d, b + d);
+            if x < floor {
+                y -= floor - x;
+                x = floor;
+            }
+            if y < floor {
+                x -= floor - y;
+                y = floor;
+            }
+            (x, y)
         };
-        let (a, b) = (clamp(a * factor, 0.0, 1.0), clamp(b * factor, 0.0, 1.0));
+        let (a, b) = (clamp(a, floor, 1.0), clamp(b, floor, 1.0));
         match line {
             AffinityLine::Bond => {
                 self.trust = a;
@@ -564,7 +681,7 @@ impl Affinity {
             AffinityLine::Bond => (before.bond_score(), self.bond_score()),
             AffinityLine::Chemistry => (before.chemistry_score(), self.chemistry_score()),
         };
-        let (up, down) = (tier_raise_target(s0), tier_drop_target(s0));
+        let (up, down) = (tier_raise_target(s0), tier_drop_target(line, s0));
         let target = if s1 > up {
             up
         } else if s1 < down {
@@ -575,7 +692,8 @@ impl Affinity {
         // `s1` lies strictly past a cap that sits on the far side of `s0`, so
         // the divisor is never zero.
         let k = (target - s0) / (s1 - s0);
-        let scale = |from: f64, now: f64| clamp(from + (now - from) * k, 0.0, 1.0);
+        let floor = line.floor();
+        let scale = |from: f64, now: f64| clamp(from + (now - from) * k, floor, 1.0);
         match line {
             AffinityLine::Bond => {
                 self.trust = scale(before.trust, self.trust);
@@ -1051,7 +1169,7 @@ mod tests {
             tension: 0.0,
         });
         assert_eq!(a.warmth, 1.0, "warmth clamps to 1.0 (max)");
-        assert_eq!(a.trust, 0.0, "trust clamps to 0.0 (min)");
+        assert_eq!(a.trust, BOND_FLOOR, "trust clamps to the bond floor (min)");
         assert!((a.intrigue - 0.6).abs() < 1e-9);
     }
 
@@ -1261,7 +1379,7 @@ mod tests {
 
     #[test]
     fn label_rank_follows_tier_and_zh_names_each_rung() {
-        for tier in 1..=5u8 {
+        for tier in 1..=5i8 {
             assert_eq!(BondLabel::from_tier(tier).rank(), tier - 1);
             assert_eq!(ChemistryLabel::from_tier(tier).rank(), tier - 1);
         }
@@ -1269,6 +1387,62 @@ mod tests {
         assert_eq!(bond, ["刚认识", "朋友", "密友", "知己", "灵魂伴侣"]);
         let chem: Vec<&str> = (1..=5).map(|t| ChemistryLabel::from_tier(t).zh()).collect();
         assert_eq!(chem, ["心动", "暧昧", "迷恋", "恋人", "挚爱"]);
+    }
+
+    #[test]
+    fn negative_tiers_name_their_labels_and_tier_minus_one_borrows_tier_one() {
+        assert_eq!(BondLabel::from_tier(-1), BondLabel::Acquaintance);
+        assert_eq!(BondLabel::from_tier(-2), BondLabel::Dislike);
+        assert_eq!(BondLabel::from_tier(-3), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_tier(-1), ChemistryLabel::Spark);
+        assert_eq!(ChemistryLabel::from_tier(-2), ChemistryLabel::Resentment);
+        assert_eq!(
+            [
+                BondLabel::Dislike.as_key(),
+                BondLabel::Hatred.as_key(),
+                ChemistryLabel::Resentment.as_key()
+            ],
+            ["dislike", "hatred", "resentment"]
+        );
+        assert_eq!(
+            [
+                BondLabel::Dislike.zh(),
+                BondLabel::Hatred.zh(),
+                ChemistryLabel::Resentment.zh()
+            ],
+            ["讨厌", "恨", "怨"]
+        );
+        assert!(BondLabel::Hatred.rank() < BondLabel::Dislike.rank());
+        assert!(BondLabel::Dislike.rank() < BondLabel::Acquaintance.rank());
+        assert!(ChemistryLabel::Resentment.rank() < ChemistryLabel::Spark.rank());
+        assert_eq!(BondLabel::from_score(-0.5), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_score(-0.3), ChemistryLabel::Resentment);
+        // Out of range clamps to the ends of each ladder.
+        assert_eq!(BondLabel::from_tier(-9), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_tier(-9), ChemistryLabel::Resentment);
+        assert_eq!(ChemistryLabel::from_tier(-3), ChemistryLabel::Resentment);
+        assert_eq!(BondLabel::from_tier(9), BondLabel::Soulmate);
+    }
+
+    #[test]
+    fn a_line_below_zero_names_its_label() {
+        let a = line_affinity(-0.5, -0.5, -0.3, -0.3);
+        assert_eq!(a.bond_label(), BondLabel::Hatred);
+        assert_eq!(a.chemistry_label(), ChemistryLabel::Resentment);
+        let a = line_affinity(-0.2, -0.2, -0.05, -0.05);
+        assert_eq!(a.bond_label(), BondLabel::Dislike);
+        assert_eq!(a.chemistry_label(), ChemistryLabel::Spark);
+    }
+
+    #[test]
+    fn a_move_between_tier_one_and_minus_one_is_no_label_change() {
+        let before = line_affinity(0.05, 0.05, 0.05, 0.05);
+        let after = line_affinity(-0.05, -0.05, -0.05, -0.05);
+        assert!(diff_labels(&before, &after).is_none());
+        let deeper = line_affinity(-0.2, -0.2, -0.05, -0.05);
+        let moved = diff_labels(&after, &deeper).expect("bond fell into dislike");
+        assert_eq!(moved.bond.unwrap().to, "dislike");
+        assert!(moved.chemistry.is_none());
     }
 
     #[test]
@@ -1859,7 +2033,7 @@ mod tests {
         for score in [
             0.15, 0.349999, 0.35, 0.619999, 0.62, 0.899999, 0.9, 0.95, 1.0,
         ] {
-            let t = tier_drop_target(score);
+            let t = tier_drop_target(AffinityLine::Chemistry, score);
             assert_eq!(
                 tier_index(t),
                 tier_index(score) - 1,
@@ -1872,14 +2046,7 @@ mod tests {
     fn tier_drop_target_keeps_the_relative_position() {
         // 0.80 sits at 0.18/0.28 of tier 4; the same fraction of tier 3.
         let expect = 0.35 + (0.18 / 0.28) * 0.27;
-        assert!((tier_drop_target(0.80) - expect).abs() < 1e-9);
-    }
-
-    #[test]
-    fn tier_drop_target_sends_tier_one_to_zero() {
-        for score in [0.0, 0.05, 0.149999] {
-            assert_eq!(tier_drop_target(score), 0.0, "score {score}");
-        }
+        assert!((tier_drop_target(AffinityLine::Chemistry, 0.80) - expect).abs() < 1e-9);
     }
 
     #[test]
@@ -1887,7 +2054,10 @@ mod tests {
         let before = line_affinity(0.5, 0.4, 0.9, 0.7); // chemistry 0.80, tier 4
         let mut after = before.clone();
         after.drop_line_tier(&before, AffinityLine::Chemistry);
-        assert!((after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-9);
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-9
+        );
         assert!((after.intimacy / after.tension - 0.9 / 0.7).abs() < 1e-9);
         assert_eq!(after.chem_tier(), 3);
         assert_eq!((after.trust, after.intrigue), (0.5, 0.4), "bond untouched");
@@ -1901,19 +2071,10 @@ mod tests {
         after.intimacy = 1.0;
         after.tension = 1.0;
         after.drop_line_tier(&before, AffinityLine::Chemistry);
-        assert!((after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-9);
-    }
-
-    #[test]
-    fn drop_line_tier_on_bond_and_from_tier_one() {
-        let before = line_affinity(0.2, 0.0, 0.0, 0.0); // bond 0.10, tier 1
-        let mut after = before.clone();
-        after.drop_line_tier(&before, AffinityLine::Bond);
-        assert_eq!((after.trust, after.intrigue), (0.0, 0.0));
-        let zero = line_affinity(0.0, 0.0, 0.0, 0.0);
-        let mut z = zero.clone();
-        z.drop_line_tier(&zero, AffinityLine::Bond);
-        assert_eq!((z.trust, z.intrigue), (0.0, 0.0));
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-9
+        );
     }
 
     #[test]
@@ -1993,7 +2154,7 @@ mod tests {
 
         // Falling to 0.0 is further than one tier: it stops at the drop target.
         assert!(after.cap_line_shift(&before, AffinityLine::Bond));
-        assert!((after.bond_score() - tier_drop_target(0.20)).abs() < 1e-9);
+        assert!((after.bond_score() - tier_drop_target(AffinityLine::Bond, 0.20)).abs() < 1e-9);
         assert_eq!(after.bond_tier(), 1);
         assert!((after.trust - after.intrigue).abs() < 1e-12);
     }
@@ -2011,7 +2172,7 @@ mod tests {
                 !after.cap_line_shift(&before, AffinityLine::Bond),
                 "bond {} is inside [{}, {}]",
                 snapshot.bond_score(),
-                tier_drop_target(0.20),
+                tier_drop_target(AffinityLine::Bond, 0.20),
                 tier_raise_target(0.20)
             );
             assert_eq!(after, snapshot, "nothing changes");
@@ -2031,7 +2192,10 @@ mod tests {
         after.tension = 0.0;
         assert!(after.cap_line_shift(&before, AffinityLine::Chemistry));
         assert_eq!(after.chem_tier(), 4);
-        assert!((after.chemistry_score() - tier_drop_target(0.92)).abs() < 1e-9);
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.92)).abs()
+                < 1e-9
+        );
         assert_eq!((after.trust, after.intrigue), (0.0, 0.0));
         // A tier-1 line rises into tier 2 and no further.
         let low = line_affinity(0.0, 0.0, 0.05, 0.05);
@@ -2151,5 +2315,229 @@ mod tests {
         assert!((endpoint_time_decay(25.0, 0.02, 0.5) - 0.5).abs() < 1e-12);
         assert!((endpoint_time_decay(60.0, 0.02, 0.5) - 0.5).abs() < 1e-12);
         assert!((endpoint_time_decay(-3.0, 0.02, 0.5) - 1.0).abs() < 1e-12); // clock skew → no decay
+    }
+
+    // ─── negative tiers (5.1) ───
+
+    #[test]
+    fn signed_tier_boundaries_below_zero() {
+        for (score, tier) in [
+            (0.0, 1),
+            (-1e-9, -1),
+            (-0.15, -1),
+            (-0.150001, -2),
+            (-0.35, -2),
+            (-0.350001, -3),
+            (-0.62, -3),
+        ] {
+            assert_eq!(signed_tier(score), tier, "score {score}");
+        }
+        for s in [0.0, 0.149999, 0.15, 0.35, 0.62, 0.9, 1.0] {
+            assert_eq!(signed_tier(s), tier_index(s) as i8, "score {s}");
+        }
+    }
+
+    #[test]
+    fn tier_index_reads_every_negative_tier_as_one() {
+        for s in [-1e-9, -0.2, -0.5, -0.62] {
+            assert_eq!(tier_index(s), 1, "score {s}");
+        }
+    }
+
+    #[test]
+    fn axes_and_lines_clamp_to_their_line_floor() {
+        let mut a = fresh();
+        a.apply_deltas(&AffinityDeltas {
+            warmth: -5.0,
+            trust: -5.0,
+            intrigue: -5.0,
+            intimacy: -5.0,
+            patience: -5.0,
+            tension: -5.0,
+        });
+        assert_eq!((a.trust, a.intrigue), (BOND_FLOOR, BOND_FLOOR));
+        assert_eq!((a.intimacy, a.tension), (CHEM_FLOOR, CHEM_FLOOR));
+        assert_eq!((a.warmth, a.patience), (0.0, 0.0));
+        assert_eq!(a.bond_score(), BOND_FLOOR);
+        assert_eq!(a.chemistry_score(), CHEM_FLOOR);
+        assert_eq!((a.bond_tier_signed(), a.chem_tier_signed()), (-3, -2));
+        assert_eq!((a.bond_tier(), a.chem_tier()), (1, 1));
+    }
+
+    #[test]
+    fn a_negative_grade_on_an_axis_at_zero_lowers_its_line() {
+        let mut a = line_affinity(0.0, 0.4, 0.0, 0.0);
+        a.apply_deltas(&AffinityDeltas {
+            trust: -0.1,
+            ..Default::default()
+        });
+        assert!((a.trust + 0.1).abs() < 1e-12);
+        assert!((a.bond_score() - 0.15).abs() < 1e-12);
+    }
+
+    #[test]
+    fn time_decay_cools_positive_axes_to_zero_and_leaves_negative_ones() {
+        let mut a = line_affinity(-0.3, -0.2, -0.1, -0.25);
+        a.updated_at = Utc::now() - chrono::Duration::days(10);
+        a.apply_time_decay();
+        assert_eq!(
+            (a.trust, a.intrigue, a.intimacy, a.tension),
+            (-0.3, -0.2, -0.1, -0.25)
+        );
+    }
+
+    #[test]
+    fn both_lines_negative_is_rung_one() {
+        assert_eq!(line_affinity(-0.5, -0.5, -0.3, -0.3).intimacy_rung(), 1);
+    }
+
+    #[test]
+    fn a_negative_counterpart_charges_no_cross_penalty_and_growth_below_zero_is_tier_one() {
+        let a = line_affinity(-0.5, -0.5, -0.3, -0.3);
+        let t = AffinityTuning::default();
+        let g = AxisGrades {
+            trust: 2,
+            intrigue: 0,
+            intimacy: 2,
+            tension: 0,
+        };
+        let out = grade_turn(
+            &a,
+            &g,
+            &AffinityDeltas::default(),
+            &PendingDeltas::default(),
+            1.0,
+            &t,
+        );
+        assert!(out.cross_penalty_assessed.is_zero());
+        assert!((out.committed.trust - 2.0 * t.grade_unit_bond * t.tier_decay[0]).abs() < 1e-12);
+        assert!((out.committed.intimacy - 2.0 * t.grade_unit_chem * t.tier_decay[0]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn endpoints_over_a_negative_counterpart_match_the_spec_table() {
+        // spec §5.5: boost, level-2 and level-3 reads at the two floors
+        for (x, boost, l2, l3) in [(-0.35, 0.462, 0.154, 0.308), (-0.62, 0.254, 0.085, 0.169)] {
+            assert!((endpoint_boost(x) - boost).abs() < 1e-3, "boost at {x}");
+            assert!(
+                (endpoint_value(2, x, 1.0, 0.2) - l2).abs() < 1e-3,
+                "l2 at {x}"
+            );
+            assert!(
+                (endpoint_value(3, x, 1.0, 0.2) - l3).abs() < 1e-3,
+                "l3 at {x}"
+            );
+            assert_eq!(endpoint_value(1, x, 1.0, 0.2), 0.0, "l1 at {x}");
+        }
+    }
+
+    #[test]
+    fn tier_drop_target_from_tier_one_lands_in_tier_minus_one_at_the_same_position() {
+        // 0.10 sits at 2/3 of [0, 0.15); 2/3 of [-0.15, 0) is -0.05
+        assert!((tier_drop_target(AffinityLine::Bond, 0.10) + 0.05).abs() < 1e-9);
+        assert_eq!(signed_tier(tier_drop_target(AffinityLine::Bond, 0.0)), -1);
+    }
+
+    #[test]
+    fn tier_drop_target_at_the_bottom_tier_is_the_line_floor() {
+        assert_eq!(tier_drop_target(AffinityLine::Bond, -0.5), BOND_FLOOR);
+        assert_eq!(tier_drop_target(AffinityLine::Chemistry, -0.2), CHEM_FLOOR);
+    }
+
+    #[test]
+    fn refusals_from_zero_reach_each_floor_in_spec_counts() {
+        // spec §4.3: three refusals take bond to its floor, two take chemistry
+        let mut a = line_affinity(0.0, 0.0, 0.0, 0.0);
+        let mut bonds = vec![];
+        let mut chems = vec![];
+        for _ in 0..3 {
+            let before = a.clone();
+            a.drop_line_tier(&before, AffinityLine::Bond);
+            a.drop_line_tier(&before, AffinityLine::Chemistry);
+            bonds.push(a.bond_tier_signed());
+            chems.push(a.chem_tier_signed());
+        }
+        assert_eq!(bonds, [-1, -2, -3]);
+        assert_eq!(chems, [-1, -2, -2]);
+        assert_eq!(a.chemistry_score(), CHEM_FLOOR);
+    }
+
+    #[test]
+    fn drop_line_tier_lands_one_signed_tier_down_across_the_whole_range() {
+        for line in [AffinityLine::Bond, AffinityLine::Chemistry] {
+            let (lo, hi) = (line.floor(), 1.0f64);
+            let mut s = lo;
+            while s <= 1.0 {
+                for split in [0.0, 0.3, 0.9] {
+                    // uneven axes with mean s, each inside [floor, 1]
+                    let a = (s + split * (hi - s).min(s - lo)).clamp(lo, hi);
+                    let b = (2.0 * s - a).clamp(lo, hi);
+                    let before = match line {
+                        AffinityLine::Bond => line_affinity(a, b, 0.0, 0.0),
+                        AffinityLine::Chemistry => line_affinity(0.0, 0.0, a, b),
+                    };
+                    let mut after = before.clone();
+                    after.drop_line_tier(&before, line);
+                    let (t0, t1, axes) = match line {
+                        AffinityLine::Bond => (
+                            before.bond_tier_signed(),
+                            after.bond_tier_signed(),
+                            (after.trust, after.intrigue),
+                        ),
+                        AffinityLine::Chemistry => (
+                            before.chem_tier_signed(),
+                            after.chem_tier_signed(),
+                            (after.intimacy, after.tension),
+                        ),
+                    };
+                    let want = if t0 == line.bottom_tier() {
+                        t0
+                    } else if t0 == 1 {
+                        -1
+                    } else {
+                        t0 - 1
+                    };
+                    assert_eq!(t1, want, "{line:?} line {s} split {split}");
+                    for v in [axes.0, axes.1] {
+                        assert!((lo..=1.0).contains(&v), "{line:?} axis {v}");
+                    }
+                }
+                s += 0.01;
+            }
+        }
+    }
+
+    #[test]
+    fn a_drop_that_stays_above_zero_keeps_scaling_both_axes() {
+        // today's result, unchanged: chemistry 0.80 → tier 3, axis ratio kept
+        let before = line_affinity(0.5, 0.4, 0.9, 0.7);
+        let mut after = before.clone();
+        after.drop_line_tier(&before, AffinityLine::Chemistry);
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-9
+        );
+        assert!((after.intimacy / after.tension - 0.9 / 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tier_raise_target_from_tier_minus_one_lands_in_tier_one() {
+        // -0.05 sits at 2/3 of [-0.15, 0); 2/3 of [0, 0.15) is 0.10
+        assert!((tier_raise_target(-0.05) - 0.10).abs() < 1e-9);
+        assert_eq!(signed_tier(tier_raise_target(-0.5)), -2);
+    }
+
+    #[test]
+    fn cap_line_shift_holds_one_tier_across_zero_and_rests_at_the_floor() {
+        let before = line_affinity(0.05, 0.05, 0.0, 0.0); // bond 0.05, tier 1
+        let mut after = line_affinity(-0.6, -0.6, 0.0, 0.0);
+        assert!(after.cap_line_shift(&before, AffinityLine::Bond));
+        assert_eq!(after.bond_tier_signed(), -1);
+        assert!((after.bond_score() - tier_drop_target(AffinityLine::Bond, 0.05)).abs() < 1e-9);
+
+        let floor = line_affinity(BOND_FLOOR, BOND_FLOOR, 0.0, 0.0);
+        let mut same = floor.clone();
+        assert!(!same.cap_line_shift(&floor, AffinityLine::Bond));
+        assert_eq!(same.bond_score(), BOND_FLOOR);
     }
 }

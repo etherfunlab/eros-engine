@@ -17,9 +17,12 @@ pub enum GhostDecision {
     Reply,
 }
 
-/// Pure score: (1-intrigue)*0.4 + (1-patience)*0.4 + tension*0.2
+/// Pure score: (1-intrigue)*0.4 + (1-patience)*0.4 + tension*0.2, with
+/// intrigue and tension read no lower than 0, so their two terms stay where
+/// a line at 0 puts them. Patience is an endpoint over the bond line and
+/// reads lower over a negative one.
 pub fn score(a: &Affinity) -> f64 {
-    (1.0 - a.intrigue) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension * 0.2
+    (1.0 - a.intrigue.max(0.0)) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension.max(0.0) * 0.2
 }
 
 /// The message count below which the persona never goes silent.
@@ -233,5 +236,14 @@ mod tests {
             hours_since_last_ghost: Some(5.0),
         };
         assert!(ghost_permitted(&a, s));
+    }
+
+    #[test]
+    fn negative_intrigue_and_tension_score_as_zero() {
+        // aff(intrigue, patience, tension, ghost_streak)
+        assert_eq!(
+            score(&aff(-0.5, 0.5, -0.3, 0)),
+            score(&aff(0.0, 0.5, 0.0, 0))
+        );
     }
 }
