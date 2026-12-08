@@ -4,8 +4,8 @@
 
 ## 概述
 
-好感度是每个关系（即每个 session）一份的六轴向量，每轴限定在 `[0, 1]`，每次更新都
-clamp。它只在文本通道、非 `product_qa` 的聊天回合上移动。语音回合与 `product_qa`
+好感度是每个关系（即每个 session）一份的六轴向量，每轴都有界，每次更新都
+clamp：`warmth` 与 `patience` 在 `[0, 1]`，四条线轴在 `[下限, 1]`，下限取所属线的（bond `−0.62`，chemistry `−0.35`）。它只在文本通道、非 `product_qa` 的聊天回合上移动。语音回合与 `product_qa`
 回合从不写好感度事件，群聊回合也不写（群只读取各成员的好感度，从不写入）。不属于回合的变动有两种：
 被回答的生活选择带来的降档（见[生活选择的降档与冷战减半](#生活选择的降档与冷战减半)），以及一场约会结算时的那一次结论（见[约会](#约会)）。判官（LLM 评估器）在任何地方都只输出 ordinal 的档位或等级；
 引擎拥有每一个数字、每一个标签、每一次档位迁移，是唯一权威来源。
@@ -65,21 +65,21 @@ patience = clamp01( max(base(p_level)·B(bond),      φ·bond)      × decay )
 `trust`：话题深度、自我袒露意愿。`intrigue`：好奇心、追问、反 ghost 驱动。
 
 ```
-bond = (trust + intrigue) / 2    ∈ [0, 1]
+bond = (trust + intrigue) / 2    ∈ [−0.62, 1]
 ```
 
-友情就是信任加持续的兴趣。五档，标签（序列化 snake_case）：`acquaintance`、
-`friend`、`close_friend`、`confidant`、`soulmate`。
+友情就是信任加持续的兴趣。`0` 以上五档，标签（序列化 snake_case）：`acquaintance`、
+`friend`、`close_friend`、`confidant`、`soulmate`；`0` 以下还有三档，其中两档叫 `dislike` 和 `hatred`（见[档位与标签](#档位与标签)）。
 
 ### Chemistry 浪漫线：intimacy 与 tension
 
 `intimacy`：内梗、昵称、呼应早前细节。`tension`：推拉、俏皮摩擦、傲娇余地。
 
 ```
-chemistry = (intimacy + tension) / 2    ∈ [0, 1]
+chemistry = (intimacy + tension) / 2    ∈ [−0.35, 1]
 ```
 
-浪漫就是亲近加张力。标签：`spark`、`flirtation`、`crush`、`lover`、`beloved`。
+浪漫就是亲近加张力。`0` 以上五档，标签：`spark`、`flirtation`、`crush`、`lover`、`beloved`；`0` 以下还有两档，其中一档叫 `resentment`。
 
 两条线都不含基础对。构造上基础对就被排除在两线之外，线只作基础对的输入，方向
 从不倒转。4.0 起两线不共享任何一个轴。
@@ -147,7 +147,7 @@ grade → raw score → tier decay → cross-line penalty → threshold gate →
 争论。PDE 的规则微调（如长消息 intrigue `+0.02`）在衰减前并入原始分。
 
 **2. 档位衰减，仅正向。** 正向原始分乘所属线自己的档位因子
-`AFFINITY_TIER_DECAY`（默认 `1.0, 0.70, 0.45, 0.25, 0.10`，对应档 1–5）。
+`AFFINITY_TIER_DECAY`（默认 `1.0, 0.70, 0.45, 0.25, 0.10`，对应档 1–5；线在 `0` 以下时取档 1 的因子）。
 负向原始分**从不**衰减，任何档位下损失都是全价。
 
 **3. 跨线惩罚。** 对侧线的高度按实际应用的档位成比例地对这步动作收税：
@@ -166,14 +166,15 @@ penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
 
 **4. 阈值门。** 每条线轴维护一个有符号累加器；本轮真实分并入后，只有
 `|累计| ≥ AFFINITY_DELTA_THRESHOLD`（默认 `0` = 每轮都提交）才整体提交，否则
-缓存在 `pending_deltas`。提交的增量 1:1 应用并 clamp 到 `[0,1]`（冷战期间，
+缓存在 `pending_deltas`。提交的增量 1:1 应用并 clamp 到该轴的范围，所以负向档位可以把轴压到 `0` 以下，直到所属线的下限；
+另一个轴把线撑在 `0` 以上时，它照样拉低这条线（冷战期间，
 为正的增量先减半，见[生活选择的降档与冷战减半](#生活选择的降档与冷战减半)）；随后（若本轮
 读到）判官档位覆写存储档位，两个端点按回合后的线值重新派生。
 
 ### 时间
 
 线轴漂移是懒惰计算，从 `updated_at` 起算：`intrigue` `−0.01`/天，`tension`
-`−0.005`/天；`trust` 与 `intimacy` 从不衰减，它们是「深层」维度。
+`−0.005`/天，都在 `0` 停住；`0` 以下的轴不随时间变动，缺席既不加深也不抚平它。`trust` 与 `intimacy` 从不衰减，它们是「深层」维度。
 
 基础对的缺席处理是派生式内部的乘性衰减：`AFFINITY_TIME_DECAY_RATE` `0.02`/天，
 下限 `AFFINITY_TIME_DECAY_FLOOR` `0.5`（7 天 → ×0.86，25 天以上 → ×0.5）。
@@ -197,12 +198,12 @@ PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_stre
 聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
 
 - **接受：** 没有额外机制。affinity 判官从用户文本里看到这个动作，照常给这一轮打分。
-- **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置；第 1 档的线直接归 `0`。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together` 和 `ride_horse_together` 动 Bond；它们在天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together` 和 `ride_horse_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。一条线的两个轴按同一比例缩放，比例保持不变。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
+- **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置：第 1 档的线落进第 −1 档（`0.10` 落到 `−0.05`），已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）落到下限。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together` 和 `ride_horse_together` 动 Bond；它们在天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together` 和 `ride_horse_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。落点在 `0` 及以上时，这条线的两个轴按同一比例缩放，比例保持不变；落点在 `0` 以下时，两个轴挪同样的量，某个轴会越过所属线的下限时就停在下限，余下的从另一个轴扣。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
 - **被拒的打赏：** `tip` 不降档。回复照判官的结论写，这一轮按常规打分。
 - **社交动作：** 被拒的 `bluff`、`threaten`、`trick` 表示她识破了，被拒的 `challenge`、`bet` 表示她没接，同样不降档；这一轮按常规打分。
 - **脱衣服：** `affinity_scope` 性向不相容的一对发来的 `strip`，不管判官怎么说都判为拒绝，并像任何被拒的身体动作一样让 Chemistry 降一档。这样的一对发来的 `sex_together` 同样如此（除非带 `ignore_orientation`），降的是被拒的 `sex_together` 该降的线；这样的一对发来的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（见[激情属性](life-events-needs.zh.md#激情属性)）、`ask_strip`，以及 `lingerie` 或 `sexy_pajamas` 的 `ask_wear`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）也一样，降 Chemistry；机器角色收到的 `toilet_together` 也一样。这一对的 Chemistry 到第 5 档时，上面因 scope 而拒的几种都不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。`setting` 不是 `fantasy` 的角色收到的 `fight_together`，以及 `setting` 是 `fantasy` 的角色收到的 `cycle_together`、`disco_together`、`view_house_together` 或 `high_speed_rail_together`，同样判为拒绝，但哪条线都不降。其余一起做的动作，包括天然组的，没有这条规则。掷骰拒掉的 `smoke_together`、`drink_together` 或 `hotpot_together` 同样降 Chemistry，不降 Bond；`smoke_weed_together` 是刺激组动作，降 Bond。
 - **经期：** 她的经期里，上面的规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），三次里有两次在判官之前由掷骰判为拒绝（见[她的周期](life-events-needs.zh.md#她的周期)），哪条线都不降；其余那一次照常由判官决定。
-- **进行中的亲密事件：** 用户在事件开始之后做的某件事让 Chemistry 档位下降，被拒动作的降档也算，就会立刻结束正在进行的天然组或激情组事件（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`having_sex_together`；见[亲密事件提前结束](life-events-needs.zh.md#亲密事件提前结束)）。
+- **进行中的亲密事件：** 用户在事件开始之后做的某件事让 Chemistry 档位下降，被拒动作的降档也算，就会立刻结束正在进行的天然组或激情组事件（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`having_sex_together`；见[亲密事件提前结束](life-events-needs.zh.md#亲密事件提前结束)）。在第 1 档和第 −1 档之间挪动不算下降，掉进第 −2 档算。
 - **求婚与分手：** 被拒的 `propose` 或 `break_up` 不降档，这一轮按常规打分。关系状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`，以及关系状态不可分手时的 `break_up`，在判官之前就同样判为拒绝；被回答的则会挪动[关系状态](#关系状态)。
 - **礼物：** 被接受时还会进入角色的持有物品或衣柜；被拒时什么也不进，并像被拒的 `give` 一样让 Bond 掉一档。
 - **约会：** 被拒的 `date` 邀约不降档，这一轮按常规打分。被接受的根本不打分：它开启约会，约会在结算时整场评一次（见[下文](#约会)）。
@@ -230,8 +231,8 @@ PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_stre
   | `formal_dinner` | 不降 | 不降 |
   | `eat_together` | 不降 | 不降 |
 
-  被点名的每条线都用被拒动作的落点规则降一档：落在下一档内的相同相对位置，这条线的两个轴按同一比例缩放，
-  第 1 档的线直接归 `0`。它的 `pending_deltas` 清零；没被点名的线，轴和余额都保持不变。
+  被点名的每条线都用被拒动作的落点规则降一档：落在下一档内的相同相对位置，第 1 档的线落进第 −1 档，
+  已在最底一档的线落到下限，两个轴的挪法与被拒的动作相同。它的 `pending_deltas` 清零；没被点名的线，轴和余额都保持不变。
   它按时间衰减和端点刷新之后的快照计算（用部署的 affinity 调参值），在行锁内、与结算这次选择的同一个事务里完成，
   所以结算回滚时不会留下降档。用文字打出的回答（`ignored`）和过期，不论哪种选择都不降档。
 - **它的事件行。** 每次降档写一行自己类型的非回合事件，`event_type = 'life_choice'`。
@@ -263,7 +264,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   档位衰减、`AFFINITY_NEG_FACTOR`、demo 加成、clamp 和冷战减半都和回合上一样。结论解析成功时，等级覆写存储的等级，两个端点重新派生。
 - **一档上限。** 之后每条线相对写入前的位置最多挪一档：往上最多到上一档内的相同相对位置（被拒动作落点规则的镜像），
   往下最多到下一档内的相同相对位置。越过上限的线，两个轴沿各自的增量按同一个比例拉回，让这条线正好落在上限上。
-  第 1 档的线可以掉到 `0`，第 5 档的线由 clamp 限住。被上限削掉的部分就没了：被限住的线的 `pending_deltas` 清零。
+  跨过 `0` 的那一档是第 1 档与第 −1 档之间；已在最底一档的线最多掉到下限，第 5 档的线由 clamp 限住。被上限削掉的部分就没了：被限住的线的 `pending_deltas` 清零。
 - **它的事件行。** 一行非回合类型的事件，`event_type = 'activity'`，没有 `user_message_id`。`context` 带 `activity_id`、`turns`、
   `weight`、判官的 `reason` 和 `capped`（被上限限住的线，没有时不带），旁边是常规的审计键。delta 路由从不返回它，它不算生活选择触发里
   被判官评过的回合，它的 `reason` 也不进 `[emotional_context]`。
@@ -281,9 +282,10 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   `0`。由于 `φ·x ≤ 0.2 < 0.244 = ⅓·B(0)`，托底只会作用于档 1，永远碰不到
   非冷淡的裁定。
 
-`decay = 1` 时的可达域：档 1 → `[0.0, 0.2]`（随对线连续），档 2 →
+`decay = 1`、对线在 `0` 及以上时的可达域：档 1 → `[0.0, 0.2]`（随对线连续），档 2 →
 `[0.244, 0.5]`，档 3 → `[0.487, 1.0]`。档位决定所在大区间，对线值决定区间
-内的具体位置。
+内的具体位置。对线在 `0` 以下时，同一条加成线把它压得更低：档 1 读作 `0`（`φ·对线值` 为负，永远不胜出）；
+对线在 chemistry 下限时，档 2、档 3 的 `warmth` 读作 `0.154` / `0.308`，对线在 bond 下限时，`patience` 读作 `0.085` / `0.169`。
 
 逐回合 delta 照常存在：`effective_deltas.warmth` / `.patience` 是派生式跨
 回合的 `after − before`，以衰减后快照为基准，缺席造成的落差不会记到回合
@@ -291,31 +293,48 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 
 ## 档位与标签
 
-每条线五档，分数间隔逐档变宽（每一步更贵），顶端是狭窄的第 5 档：
+档位编号没有 0：线在 `0` 时处于第 1 档。`0` 以上每条线五档，分数间隔逐档变宽（每一步更贵），顶端是狭窄的第 5 档；
+`0` 以下的切点与之对称，bond 有三档，chemistry 有两档：
 
 | Tier | Score range | Gap |
 |------|-----------|-----|
+| −3 | [−0.62, −0.35) | 0.27 |
+| −2 | [−0.35, −0.15) | 0.20 |
+| −1 | [−0.15, 0.00) | 0.15 |
 | 1 | [0.00, 0.15) | 0.15 |
 | 2 | [0.15, 0.35) | 0.20 |
 | 3 | [0.35, 0.62) | 0.27 |
 | 4 | [0.62, 0.90) | 0.28 |
 | 5 | [0.90, 1.00] | 0.10 |
 
+两条线的下限封住各自最底的一档：bond 的 `−0.62` 在第 −3 档，chemistry 的 `−0.35` 在第 −2 档，所以 chemistry 永远读不到第 −3 档。
+
 分数原样对外提供，没有显示曲线；「前期容易、顶端磨人」的节奏是真实的，因为
 写侧档位衰减按线自身档位压制正向增益。
 
-标签表：两套独立的五标签，每线一套（序列化 snake_case）：
+标签表：两套独立的标签，每线一套（序列化 snake_case）：
 
-- **Bond**：`acquaintance` / `friend` / `close_friend` / `confidant` /
+- **Bond**：`hatred`（第 −3 档）/ `dislike`（第 −2 档）/ `acquaintance`（第 −1 档与第 1 档）/ `friend` / `close_friend` / `confidant` /
   `soulmate`
-- **Chemistry**：`spark` / `flirtation` / `crush` / `lover` / `beloved`
+- **Chemistry**：`resentment`（第 −2 档）/ `spark`（第 −1 档与第 1 档）/ `flirtation` / `crush` / `lover` / `beloved`
 
-档位序号落库（`bond_tier` / `chem_tier` 两列），调不到引擎的 SQL 消费者也能
-拿到权威档位；阈值只存在于一处（`tier_index`），加一档就是改那个函数加一次
-回填。
+`0` 以下的三个标签是 恨（`hatred`）、讨厌（`dislike`）和 怨（`resentment`）。第 −1 档没有自己的名字：它是缓冲，
+凡是说到这一对的地方都把它读作第 1 档。
+
+档位序号带符号落库（`bond_tier` / `chem_tier` 两列），调不到引擎的 SQL 消费者也能
+拿到权威档位；阈值只定义在一处：`signed_tier` 及其与 `tier_index` 共用的零以上那段，加一档就是
+改它们加一次回填。
+
+**带符号的档位与按第 1 档读的档位。** 落库和对外返回的是带符号的档位。按档位序号分支的读取方都把第 1 档以下读作第 1 档（`tier_index`）：
+「第 N 档及以上」这种门槛（她的请求、语气、约会、穿着阶梯）、写入管线的档位衰减、intimacy 档、召回门控和各语气的那一行。
+标签、[组合关系](#组合关系)、语音那一行（见 [`[relationship]`](#relationship)）和关系纪事会区分 `0` 以下的档位。
+
+**关系纪事。** 一条线第一次达到 `acquaintance` 或 `spark` 之上的标签时，写一行 `tier_reached`（见 [memory-layers.zh.md](memory-layers.zh.md#纪事)）。
+`dislike`、`hatred` 和 `resentment` 不写，线爬回 `acquaintance` 或 `spark` 时也不写；线下降时，照样撤回它掉到之下的那些标签的新行。
 
 逐回合的档位迁移记在事件行的 `label_changes` JSONB 上：
-`{bond: {from, to}, chemistry: {from, to}}`，两条线都没动时为 `NULL`。
+`{bond: {from, to}, chemistry: {from, to}}`，两条线的标签都没动时为 `NULL`。在第 1 档和第 −1 档之间挪动不换标签，这里什么都不写；
+`state_after` 里带符号的档位会显示它。
 
 ## 关系状态
 
@@ -390,19 +409,21 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 
 ### 组合关系
 
-给这一对的两个档位起的名字，每格一个，`(1, 1)` 为 `null`。名字是真实的提示词字符串，逐字引用；键是 API 返回的值：
+给这一对的两个档位起的名字，每格一个。两条线的第 −1 档都读作第 1 档，`(1, 1)` 那一格为 `null`。名字是真实的提示词字符串，逐字引用；键是 API 返回的值：
 
-| bond \ chemistry | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|
-| **1** | 无 | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
-| **2** | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
-| **3** | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
-| **4** | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
-| **5** | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
+| bond \ chemistry | −2 | 1（及 −1） | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| **−3** | 怨偶 `estranged_couple` | 宿敌 `arch_enemies` | 危情宿敌 `dangerous_rivals` | 情蛊宿敌 `love_hexed_enemies` | 孽侣 `tormented_lovers` | 生死冤家 `life_and_death_foes` |
+| **−2** | 嫌怨之交 `rift_marred_pair` | 话不投机之人 `incompatible_company` | 打情骂俏之人 `bantering_mock_foes` | 天生克星 `fated_nemeses` | 欢喜冤家 `bickering_sweethearts` | 老冤家 `lifelong_exasperating_loves` |
+| **1**（及 −1） | 一面之怨 `one_meeting_grudge` | 无 | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
+| **2** | 薄怨之友 `piqued_friends` | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
+| **3** | 怀怨故交 `resentful_close_friends` | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
+| **4** | 耿耿于怀的知己 `brooding_confidants` | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
+| **5** | 意难平的灵魂至交 `aching_kindred_souls` | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
 
 名字里不用状态词（伴侣、伙伴、同事、前任、未婚、床伴）。组合关系不作任何门槛：没有事件、生活选择或动作读它。
 
-- **提示词里**，这一轮 `affinity_scope` 不浪漫相容的一对，不管 chemistry 多高，都取 chemistry 第 1 列的名字（普通朋友、死党、知音、莫逆之交；bond 第 1 档没有）。
+- **提示词里**，这一轮 `affinity_scope` 不浪漫相容的一对，不管 chemistry 多高，都取 chemistry 第 1 列的名字（宿敌、话不投机之人、普通朋友、死党、知音、莫逆之交；bond 第 1 档没有）：它 `0` 以下的 chemistry 在那里从不被点名，`0` 以下的 bond 会。
 - **API 里**，`composed_relation` 是真实档位那一格的键，不套用相容与否。快照不带 scope，调用方自己知道有没有把这一对标为相容。
 
 ### `[relationship]`
@@ -418,12 +439,21 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 
 - **状态行**，状态不是 `none` 时：`你是用户的{称呼}`。`dating` 读作 女朋友 或 男朋友，`engaged` 读作 未婚妻 或 未婚夫，
   按角色的 `art_metadata.gender`（`female` / `male`；其他值或没有时用 伴侣 和 订婚对象）；其余状态读上表的说法。
-- **组合关系行**，有组合关系时（不相容的一对取 chemistry 第 1 列的名字）：前面有状态行时是 `论感情，你们现在是{名字}`，没有时是 `你是用户的{名字}`。
+- **组合关系行**，有组合关系时（不相容的一对取 chemistry 第 1 列的名字）：前面有状态行时是 `论感情，你们现在是{名字}`；没有时是 `你是用户的{名字}`，
+  所在那一格有一条线在第 −2 档或更低时是 `你和用户目前的关系是{名字}`。
 - **冷战行**，冷战期间：`你们正在冷战`。
 
 三行都没有时，这一段是基础对的四象限名词（见[上文](#基础对warmth-与-patience)），照四象限的 scope 门槛。
 这三行是对这一对已经下了的结论，不是左右回复的某个轴，所以 `affinity_scope` 的单个轴不管它们；只有没有好感度行或 scope 为空时才省略这一段。
 群聊发言人的提示词带同一段，从该成员的 1:1 会话读取。语音提示词和群聊导演不读关系状态，仍用各自的档位标签行。
+
+语音提示词的关系行每个标签一句英文，第 −1 档按第 1 档说。`0` 以下的三个标签读作：
+
+| 标签 | 句子 |
+|---|---|
+| `dislike` | You two do not get along; keep your tone cool, curt, and noticeably short on patience. |
+| `hatred` | You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties. |
+| `resentment` | Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive. |
 
 ## 谁在读好感度
 
@@ -457,7 +487,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   标签的画像层记忆能进 prompt，以及每一层召回多少条；没有记录的组合两条线都按第 1 档算。
   文字、群聊、语音和改图请求生成的文字回复都读衰减后的值（见 [memory-layers.zh.md](memory-layers.zh.md#亲密度门控)）。
 - Ghost 打分：`score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2`，
-  带硬否决（前 10 条消息、连续 ghost ≥2、1 小时冷却），阈值 `0.65`，会话已经
+  `intrigue` 与 `tension` 低于 `0` 时按 `0` 读，带硬否决（前 10 条消息、连续 ghost ≥2、1 小时冷却），阈值 `0.65`，会话已经
   ghost 过一次后升为 `0.85`。
 - 故事导演：六轴和两个档位标签之外，还读关系状态和冷战标记，作为引擎记录的事实，它写的 `user_relationship` 不得与之矛盾
   （见 [world-system.zh.md](world-system.zh.md#world-stories人生故事)）。
@@ -504,8 +534,8 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 ### 生成列
 
 `bond`、`chemistry` 是 Postgres
-`GENERATED ALWAYS … STORED` 列，直接算在线轴上（`LEAST(1, GREATEST(0,
-(a+b)/2))`）；DB 在每次写入时重算，不可能漂移。公式在代码里镜像一份
+`GENERATED ALWAYS … STORED` 列，直接算在线轴上（迁移 `0097` 起，bond 为 `LEAST(1, GREATEST(-0.62,
+(a+b)/2))`，chemistry 为 `LEAST(1, GREATEST(-0.35, (a+b)/2))`）；DB 在每次写入时重算，不可能漂移。公式在代码里镜像一份
 （`bond_score`/`chemistry_score`），两处要保持同步。
 
 ### 端点档位
@@ -551,7 +581,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   `NULL`，不回填。用户自己的 `propose` 或 `break_up` 挪动了状态时，`relationship` 行带它；由她的请求或耐心连续挪动时为 `NULL`。
 - `label_changes`（见「档位与标签」）、`effective_line_deltas`（本轮精确的
   bond/chemistry delta，API 上服务为 `effective_deltas_computed`）、
-  `state_after`（本轮结束时的整个向量）。`state_before`
+  `state_after`（本轮结束时的整个向量，其中 `bond_tier` / `chem_tier` 带符号）。`state_before`
   列存在但不对外服务，要重放请直接查表。
 
 `event_type` 取值为 `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity` 或 `relationship`。
@@ -589,7 +619,9 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 }
 ```
 
-`relationship_status` 是八个状态键之一，`cold_war` 表示是否在冷战。`composed_relation` 是真实档位那一格的键，`(1, 1)` 时为 `null`；
+`bond` 在 `−0.62..=1`，`chemistry` 在 `−0.35..=1`，四条线轴最低到所属线的下限，`warmth` 与 `patience` 仍在 `0..=1`。
+`bond_tier` 是 `−3, −2, −1, 1..=5` 之一，`chem_tier` 是 `−2, −1, 1..=5` 之一，从不为 `0`；第 −1 档的标签报 `acquaintance` / `spark`。
+`relationship_status` 是八个状态键之一，`cold_war` 表示是否在冷战。`composed_relation` 是真实档位那一格的键，两个档位都是 `1` 或 `−1` 时为 `null`；
 不套用这一对的相容与否（见[组合关系](#组合关系)）。生活选择的回答和约会的结束路由返回同样的形状。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` 返回逐回合事件：
@@ -637,7 +669,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 | `AFFINITY_GRADE_UNIT_BOND` | `0.0786` | trust/intrigue 每档原始分 |
 | `AFFINITY_GRADE_UNIT_CHEM` | `0.0266` | intimacy/tension 每档原始分 |
 | `AFFINITY_NEG_FACTOR` | `1.5` | 负向原始分的额外乘数，保持「涨得慢、跌得快」 |
-| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | 档 1–5 的正向阻尼（逗号分隔；不是恰好 5 个有限非负值就整表回退默认） |
+| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | 档 1–5 的正向阻尼，线在 `0` 以下时取档 1 的（逗号分隔；不是恰好 5 个有限非负值就整表回退默认） |
 | `AFFINITY_CROSS_PENALTY_RATIO` | `0.8333` | κ_line = ratio × u_line，盈亏平衡点与单位无关 |
 | `AFFINITY_CROSS_PENALTY_START` | `0.35` | 跨线惩罚坡道起点（y₀） |
 | `AFFINITY_DELTA_THRESHOLD` | `0.0` | 提交阈值 θ；`0` = 每轮都提交 |
@@ -664,7 +696,8 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 - `crates/eros-engine-store/src/affinity.rs`：`AffinityRepo`
   （`persist_with_event`、`record_ghost`、`persist_life_choice_drop_in_tx`、`persist_activity_in_tx`、`last_judged_endpoints`、
   `write_relationship_in_tx`、`set_cold_war`）；表在 `migrations/0000_baseline.sql`，
-  `activity` 事件类型在 `migrations/0085_activities.sql`，关系状态的两列和 `relationship` 事件类型在 `migrations/0088_relationship_status.sql`
+  `activity` 事件类型在 `migrations/0085_activities.sql`，关系状态的两列和 `relationship` 事件类型在 `migrations/0088_relationship_status.sql`，
+  两个生成列的下限在 `migrations/0097_affinity_negative_lines.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs`：约会的结算和约会判官调用
 - `crates/eros-engine-store/src/life_choices.rs`：`LifeChoiceRepo`
   （选择行、连续起算点）
@@ -685,3 +718,4 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 - 设计 spec：`docs/superpowers/specs/2026-10-19-life-events-shopping-gatherings-and-ask-for-space-design.md` —— 生活选择的机制、回答带来的降档（其中的提出分开已退役）
 - 设计 spec：`docs/superpowers/specs/2026-11-12-activity-sub-session-design.md` —— 约会作为子会话、加权的结论和一档上限
 - 设计 spec：`docs/superpowers/specs/2026-11-23-affinity-50-design.md` —— 关系状态、冷战与冷战减半、组合关系
+- 设计 spec：`docs/superpowers/specs/2026-12-08-affinity-51-design.md` —— `0` 以下的档位、它们的名字和组合关系

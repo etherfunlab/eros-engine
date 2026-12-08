@@ -21,13 +21,14 @@ ghost_score = (1 − intrigue) × 0.4
 
 - High score = the persona is bored, fed up, or in a friction phase. Likely to ghost.
 - Score is in `[0, 1]`.
+- `intrigue` and `tension` are read no lower than `0`: an axis below zero counts as `0`.
 
 `intrigue` and `patience` carry equal weight (0.4 each); `tension` is a smaller modifier (0.2). Implementation:
 
 ```rust
 // crates/eros-engine-core/src/ghost.rs
 pub fn score(a: &Affinity) -> f64 {
-    (1.0 - a.intrigue) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension * 0.2
+    (1.0 - a.intrigue.max(0.0)) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension.max(0.0) * 0.2
 }
 ```
 

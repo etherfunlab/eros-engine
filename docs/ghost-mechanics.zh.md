@@ -21,13 +21,14 @@ ghost_score = (1 − intrigue) × 0.4
 
 - 高分＝人格無聊、煩躁、或處於摩擦期。傾向 ghost。
 - 分數在 `[0, 1]` 範圍內。
+- `intrigue` 与 `tension` 按不低于 `0` 读：低于零的轴按 `0` 计。
 
 `intrigue` 跟 `patience` 權重相等（各 0.4）；`tension` 是個小修正（0.2）。實現：
 
 ```rust
 // crates/eros-engine-core/src/ghost.rs
 pub fn score(a: &Affinity) -> f64 {
-    (1.0 - a.intrigue) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension * 0.2
+    (1.0 - a.intrigue.max(0.0)) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension.max(0.0) * 0.2
 }
 ```
 

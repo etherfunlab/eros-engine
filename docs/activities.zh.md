@@ -245,18 +245,18 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 
 **一场约会让每条线最多挪一档。** 管线跑完之后，每条线相对结算时的位置最多挪一档：往上最多到上一档内的相同相对位置，
 往下最多到下一档内的相同相对位置，也就是被拒动作的落点规则和它的镜像。被限住的线，两个轴沿各自的增量按同一个比例拉回，
-让这条线正好落在上限上。第 1 档的线可以掉到 `0`，第 5 档的线由 clamp 限住。被上限削掉的部分就没了：被限住的线在 `pending_deltas`
+让这条线正好落在上限上。跨过 `0` 的那一档是第 1 档与第 −1 档之间；已在最底一档的线最多掉到下限，第 5 档的线由 clamp 限住。被上限削掉的部分就没了：被限住的线在 `pending_deltas`
 里不留任何东西。
 
 加权是因为逐轮判官大多数回合在大多数轴上给 0 档，而约会的结论是对所有轴的一次读数；设上限，是因为按全权重算，一个档位就可能把一条线带过好几档。
 
-**事件行。** 父会话好感度上的一行 `companion_affinity_events`，`event_type = 'activity'`，带着常规的增量、线增量、档位变化和状态快照，
+**事件行。** 父会话好感度上的一行 `companion_affinity_events`，`event_type = 'activity'`，带着常规的增量、线增量、标签变化和状态快照，
 判官调用有失败的尝试时也记在这里。它的 `context` 带 `activity_id`、`turns`、`weight`、判官的 `reason`，以及 `capped`（被上限限住的线，
 没有时不带），旁边是常规的档位、门的余额和端点审计。它没有 `user_message_id`：逐轮 delta 路由从不返回它，它不算生活选择连续计数里
 被判官评过的回合，它的 `reason` 也从不进 `[emotional_context]`。结算时第一次达到的标签，在同一个事务里写一条 `tier_reached` 纪事，
 和回合上一样。父会话还没有好感度行时不写事件。
 
-结束路由返回这场约会（`status: "settled"`）、约会之后的这段关系，以及它的事件提交的内容：六轴增量、每条线挪了多少、跨过了哪些档；没有写事件时各项为 `null`。
+结束路由返回这场约会（`status: "settled"`）、约会之后的这段关系，以及它的事件提交的内容：六轴增量、每条线挪了多少、标签从哪个变到哪个；没有写事件时各项为 `null`。
 
 ## 记忆
 
@@ -335,7 +335,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 
 `activity` 在哪里出现都是同一个形状：`id`、`sub_session_id`、`duration`、`place`、`content`、`status`（`ongoing`、`ended` 或
 `settled`，按响应时刻算）、`started_at` 和 `ends_at`（事件行没了之后两者都是 `null`）。约会结算并写了事件之后，它还带
-`effective_deltas_computed`（每条线挪了多少），有档位变化时再带 `label_changes`，形状同每回合 delta 路由；结束路由在顶层也返回这两项。
+`effective_deltas_computed`（每条线挪了多少），有标签变化时再带 `label_changes`，形状同每回合 delta 路由；结束路由在顶层也返回这两项。
 
 ## 归档与抹除
 

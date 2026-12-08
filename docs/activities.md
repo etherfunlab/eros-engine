@@ -326,8 +326,9 @@ Each stage is described in [affinity-model.md](affinity-model.md#write-pipeline)
 one-tier shift from where it stood at settlement. It rises no further than the same relative
 position in the tier above, and falls no further than the same relative position in the tier
 below: the landing rule of a refused action, and its mirror. A capped line's two axes are pulled
-back along their own deltas by one ratio, so the line lands on the cap. A tier-1 line can fall to
-`0`, and a tier-5 line is bounded by the clamp. What the cap cuts off is gone: the capped line
+back along their own deltas by one ratio, so the line lands on the cap. The step across zero is
+between tier 1 and tier −1; a line in its bottom tier can fall to its floor, and a tier-5 line is
+bounded by the clamp. What the cap cuts off is gone: the capped line
 keeps nothing in `pending_deltas`.
 
 The share is there because the per-turn judge gives grade 0 on most axes on most turns, while
@@ -345,7 +346,7 @@ settlement writes its `tier_reached` journal row in the same transaction, as on 
 with no affinity row gets no event.
 
 The end route returns the date (`status: "settled"`), the relationship after it, and what its
-event committed: the six-axis deltas, each line's movement and the tiers it crossed, each `null`
+event committed: the six-axis deltas, each line's movement and the labels it moved between, each `null`
 when no event was written.
 
 ## Memory
@@ -443,7 +444,7 @@ Everything is additive except the new `409`s on the send routes.
 `content`, `status` (`ongoing`, `ended` or `settled`, as of the response), `started_at` and
 `ends_at` (both `null` once the event row is gone). Once the date is settled and its
 settlement wrote an event, it also carries `effective_deltas_computed` (each line's movement)
-and, when a tier moved, `label_changes`, in the shape of the per-turn delta route; the end
+and, when a label moved, `label_changes`, in the shape of the per-turn delta route; the end
 route returns the same two at the top level too.
 
 ## Archive and erasure

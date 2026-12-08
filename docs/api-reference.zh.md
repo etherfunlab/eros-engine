@@ -536,7 +536,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
 
-**亲密的事件可以提前结束。** 每个天然组种类（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合，或用户拒绝了她的请求。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
+**亲密的事件可以提前结束。** 每个天然组种类（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合，或用户拒绝了她的请求。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
 **她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件除外（见上，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾六种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。
 
@@ -1498,8 +1498,8 @@ engine 不接收也不保存用户的性别或性取向。
 即它的好感度事件提交的值；没有写事件时为 `null`：约会里没有一轮得到回复，或这期间这段关系被归档了。
 
 `effective_deltas_computed` 和 `label_changes` 是同一条事件按线记下的结果，形状同[每回合 delta 路由](#get-bffv1compaffinitysession_idevent)：
-每条线挪了多少，跨过了哪些档。这两个键在顶层总会出现：没有写事件时 `effective_deltas_computed` 为 `null`；`label_changes` 这时为 `null`，
-没有档位变化时也为 `null`。`activity` 里的这两个键在约会结算并写了事件之后才出现（`label_changes` 只在有档位变化时出现），其余情况下省略，
+每条线挪了多少，标签从哪个变到哪个。这两个键在顶层总会出现：没有写事件时 `effective_deltas_computed` 为 `null`；`label_changes` 这时为 `null`，
+没有标签变化时也为 `null`。`activity` 里的这两个键在约会结算并写了事件之后才出现（`label_changes` 只在有标签变化时出现），其余情况下省略，
 所以已结算约会的 `activity` 在这里和邀约那一行的[历史回执](#get-compchatsession_idhistorylimit20offset0)里是同一个对象。
 
 约会还没人结算时，这次调用要等判官（最多 45 秒）。结算在自己的任务里运行：客户端断开不会让它停下，再调用一次就能读到结果。
@@ -1573,7 +1573,7 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 
 `activity`（只出现在被接受的 `date` 邀约那一行用户消息上，其余行都省略，被拒的邀约也省略）是这次邀约开启的约会，形状与流里的
 `final.activity` 相同，`status`（`ongoing`、`ended` 或 `settled`）按响应时刻算。它的 `sub_session_id` 也是这个路由能读的会话：约会自己的行用这个 id 读。
-约会结算并写了事件之后，回执还带 `effective_deltas_computed` 和 `label_changes`（后者只在有档位变化时出现），与
+约会结算并写了事件之后，回执还带 `effective_deltas_computed` 和 `label_changes`（后者只在有标签变化时出现），与
 [结束路由](#post-v2compsessionsession_idactivitiesactivity_idend)返回的 `activity` 是同一个对象。
 
 `reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，是对方对这一行的 reaction：assistant 行上是用户按的，用户行上是她按的，由 [`chat_reaction`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 任务在回合之后写入。她的 reaction 落在该回合的 `final` 帧之后，所以回合刚结束时读到的那一页可能还没有它。
@@ -2610,8 +2610,8 @@ time-decay），或最近一次事件早于 affinity migration `0014`。`event_t
 这条路由接受约会的子会话 id，返回这段关系最新的回合，这些回合记在约会的父会话上。约会期间那就是约会的最后一轮，它什么都不挪动
 （被拒的动作除外）：约会在结算时整场评一次。
 
-- `effective_deltas_computed` —— 精确的每轮行增量，在持久化时从取下界前后的 bond/chemistry 分数计算得出，存储于事件行。单位为合成分增量——与快照的 `bond`/`chemistry` 同一 0..1 刻度——适合每轮 "+X bond / +Y chemistry" 脉冲显示。迁移前的旧行可能缺省。
-- `label_changes` —— 引擎权威的档位变化（本轮无档位跨越时为 `null` / 缺省）。前端无需自行计算变化。
+- `effective_deltas_computed` —— 精确的每轮行增量，在持久化时从取下界前后的 bond/chemistry 分数计算得出，存储于事件行。单位为合成分增量——与快照的 `bond`/`chemistry` 同一刻度——适合每轮 "+X bond / +Y chemistry" 脉冲显示。迁移前的旧行可能缺省。
+- `label_changes` —— 引擎权威的档位变化（本轮无档位跨越时为 `null` / 缺省）。前端无需自行计算变化。它记的是标签的变化，所以在第 1 档和第 −1 档之间挪动（两档同一个标签）时为 `null`；这种挪动由 `state_after` 里带符号的档位显示。
 - `state_after` —— 该轮结束时的绝对状态，读自事件行的存储列（migration `0049`
   之前写入的行没有这个字段）。它取代客户端的增量累加：每轮直接采用这个权威绝对
   值，而不是把 delta 加到本地 running total 上。它是**写入时**的快照——隔了一段
@@ -2652,18 +2652,21 @@ session 403）。
 `affinity` 为 `null` 表示该 session 还没有好感度行——行是在第一轮对话时创建的，
 所以刚开的 session 没有是正常的。约会的子会话永远没有：它的关系要用父会话的 id 来读。
 
-- `bond` / `chemistry` —— 真实存储的合成分数（0–1）；不套任何显示曲线（节奏的
-  非线性在写侧的分档衰减里——见 [affinity-model.zh.md](affinity-model.zh.md)）。
-- `bond_tier` / `chem_tier` —— 1..=5。与 key 一起返回，所以客户端既不需要阈值表
+- `bond` / `chemistry` —— 真实存储的合成分数（`bond` 为 −0.62 到 1，`chemistry` 为 −0.35 到 1）；不套任何显示曲线（节奏的
+  非线性在写侧的分档衰减里——见 [affinity-model.zh.md](affinity-model.zh.md)）。`trust` 与 `intrigue` 最低到 −0.62，
+  `intimacy` 与 `tension` 最低到 −0.35；`warmth` 与 `patience` 仍在 0 到 1。
+- `bond_tier` / `chem_tier` —— 带符号，从不为 0：`bond_tier` 是 −3、−2、−1、1..=5 之一，`chem_tier` 是 −2、−1、1..=5 之一。与 key 一起返回，所以客户端既不需要阈值表
   也不需要有序档位数组。**不要自己从分数换算档位**：阈值归引擎所有，本地抄一份
   迟早会漂。
-- `bond_label` ∈ `acquaintance | friend | close_friend | confidant | soulmate`
-- `chemistry_label` ∈ `spark | flirtation | crush | lover | beloved`
+- `bond_label` ∈ `hatred | dislike | acquaintance | friend | close_friend | confidant | soulmate`；
+  第 −1 档没有自己的标签，报 `acquaintance`
+- `chemistry_label` ∈ `resentment | spark | flirtation | crush | lover | beloved`；
+  第 −1 档报 `spark`（见[档位与标签](affinity-model.zh.md#档位与标签)）
 - `relationship_status` ∈ `none | dating | partner | peer | fwb | situationship | engaged | ex`：这一对说定了是什么关系，
   只由 `confess`、`partner_up`、`propose` 和 `break_up` 挪动（见 [affinity-model.zh.md](affinity-model.zh.md#关系状态)）。BYOC 关系永远是 `none`。
 - `cold_war` —— 是否在冷战（见[冷战](life-events-needs.zh.md#冷战)）。
-- `composed_relation` —— 两个档位合起来的名字的键（`best_buddy`、`more_than_friends`……，bond 档 × chemistry 档每格一个），
-  两条线都在第 1 档时为 `null`。它是真实档位那一格：不套用这一对的相容与否，虽然她的提示词对不相容的一对读 chemistry 第 1 列的名字
+- `composed_relation` —— 两个档位合起来的名字的键（`best_buddy`、`more_than_friends`、`arch_enemies`……，bond 档 × chemistry 档每格一个，第 −1 档读作第 1 档），
+  两条线都在第 1 档或第 −1 档时为 `null`。它是真实档位那一格：不套用这一对的相容与否，虽然她的提示词对不相容的一对读 chemistry 第 1 列的名字
   （见[组合关系](affinity-model.zh.md#组合关系)）。
 
 响应序列化前会跑 `apply_time_decay()` + `refresh_endpoints()`，这正是要调这条
