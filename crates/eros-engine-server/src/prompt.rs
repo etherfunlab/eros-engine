@@ -1153,6 +1153,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Dessert => ("份", "甜点"),
         GivenItem::Soup => ("碗", "汤"),
         GivenItem::IceTreat => ("份", "冰品"),
+        GivenItem::MilkTea => ("杯", "奶茶"),
         GivenItem::Watch => ("块", "手表"),
         GivenItem::Gem => ("颗", "宝石"),
         GivenItem::Gold => ("块", "黄金"),
@@ -1199,6 +1200,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
     const DESSERT: [&str; 4] = ["嘴里还留着甜", "吃得挺开心", "甜得正满足", "甜得发腻"];
     const SOUP: [&str; 4] = ["胃里还暖着", "喝得挺舒服", "浑身暖和", "喝得肚子发胀"];
     const ICE_TREAT: [&str; 4] = ["嘴里还凉丝丝的", "吃得挺凉快", "凉得正舒服", "冰得头疼"];
+    const MILK_TEA: [&str; 4] = ["嘴里还留着奶香", "喝得挺满足", "甜得正舒服", "喝得发腻"];
     let words = match item {
         GivenItem::Cigarette => &CIGARETTE,
         GivenItem::Alcohol => &ALCOHOL,
@@ -1212,6 +1214,7 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         GivenItem::Dessert => &DESSERT,
         GivenItem::Soup => &SOUP,
         GivenItem::IceTreat => &ICE_TREAT,
+        GivenItem::MilkTea => &MILK_TEA,
         // A valuable has an empty curve, so no effect ever names one.
         GivenItem::Watch
         | GivenItem::Gem
@@ -1294,6 +1297,7 @@ pub(crate) fn needs_line(
         (habits.spicy, "很想吃点辣的"),
         (habits.hotpot, "很想吃顿火锅"),
         (habits.ice, "很想吃点冰的"),
+        (habits.milk_tea, "很想喝杯奶茶"),
     ]
     .into_iter()
     .filter_map(|(set, words)| (set == Some(true)).then_some(words))
@@ -1407,7 +1411,11 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         OnATrain => "在坐火车",
         OnAPlane => "在飞机上",
         Driving => "在开车",
+        OnATaxi => "在出租车上",
+        OnACarriage => "在马车上",
         UsingToilet => "上厕所中",
+        Raining => "外面在下雨",
+        Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
         UsingToiletTogether => "和对方一起上厕所",
@@ -2097,11 +2105,16 @@ pub(crate) fn wearer(persona: &CompanionPersona) -> Wearer {
 
 /// What a 1:1 picture of a passion act shows (spec 2026-11-27-passion-
 /// group-design.md §7.2): her `[此刻穿着]`, and the `[亲密]` section naming
-/// who leads and what the user wears.
+/// who leads and what the user wears. `kept` is set when `her_clothing` is
+/// the line the act keeps her in (`remain_clothing: true`): the coat of a
+/// persona who fears the cold is carried in it, never put on for the act
+/// (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+/// §8.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Intimacy {
     pub her_clothing: String,
     pub section: String,
+    pub kept: bool,
 }
 
 /// Who leads a passion act (spec 2026-11-27 §5.5): `active` when given;
@@ -2129,17 +2142,45 @@ pub(crate) fn half_undressed(base: &str) -> String {
 
 /// What she is shown wearing when `line`, her clothing, is half undone:
 /// [`half_undressed`] over it, over 「衣服」 when it is blank or missing. Three
-/// lines stay as they are: 「什么都没穿」, 「半裸」, which names no garment, and
-/// one already half undone (spec 2026-12-07-sex-together-remain-clothing-
-/// reads-what-she-wears-design.md §4.1).
+/// lines stay as they are: a naked one ([`is_naked_line`]), 「半裸」, which
+/// names no garment, and one already half undone (spec 2026-12-07-sex-
+/// together-remain-clothing-reads-what-she-wears-design.md §4.1; spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.2).
 pub(crate) fn half_over(line: Option<&str>) -> String {
     match line.map(str::trim).filter(|l| !l.is_empty()) {
         None => half_undressed("衣服"),
-        Some(l) if l == "什么都没穿" || l == "半裸" || l.ends_with("，解开了一半") => {
+        Some(l) if is_naked_line(l) || l == "半裸" || l.ends_with("，解开了一半") => {
             l.to_string()
         }
         Some(l) => half_undressed(l),
     }
+}
+
+/// The engine's naked line as a persona who fears the cold is shown in it:
+/// a coat over her shoulders and nothing under it (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2).
+pub(crate) const COAT_LINE: &str = "身上只披着一件外套，里面什么都没穿";
+
+/// Whether `line` says she is naked: 「什么都没穿」, or [`COAT_LINE`], which
+/// counts as naked wherever the engine asks (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2).
+pub(crate) fn is_naked_line(line: &str) -> bool {
+    line == "什么都没穿" || line == COAT_LINE
+}
+
+/// Whether a persona who fears the cold (`cold`) keeps a coat over `line`,
+/// the engine's clothing in the event `kind`: the line is 「什么都没穿」 and
+/// the event is neither wet nor sunbathing (spec 2026-12-08-card-v1-5-
+/// persona-keys-weather-rides-and-coat-design.md §8.2). Whether she was
+/// stripped since the event began is the caller's read.
+pub(crate) fn coat_applies(
+    line: &str,
+    kind: eros_engine_core::events::EventKind,
+    cold: bool,
+) -> bool {
+    cold && line == "什么都没穿"
+        && !kind.is_wet()
+        && kind != eros_engine_core::events::EventKind::SunbathingTogether
 }
 
 /// The picture of the passion act `act` (none for her own ask's row: the
@@ -2147,10 +2188,12 @@ pub(crate) fn half_over(line: Option<&str>) -> String {
 /// 2026-11-27 §7.2). `remain_clothing: true` keeps her as she was: `had_on`,
 /// what she was shown wearing before the act, or 「穿着衣服」 when nothing is
 /// known; with `fkk` it is half undone ([`half_over`]), for any pair. The
-/// user's side is 「什么都没穿」 when hers is, and otherwise 「穿着衣服」, half
-/// undone over 「衣服」 with `fkk`. Every other shape reads neither `had_on`
-/// nor `fkk` (spec 2026-12-07-sex-together-remain-clothing-reads-what-she-
-/// wears-design.md §4.1, §4.2).
+/// user's side is 「什么都没穿」 when hers is naked ([`is_naked_line`], the
+/// coat included), and otherwise 「穿着衣服」, half undone over 「衣服」 with
+/// `fkk`. Every other shape reads neither `had_on` nor `fkk` (spec
+/// 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-design.md
+/// §4.1, §4.2; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+/// design.md §8.2).
 pub(crate) fn intimacy(
     act: Option<&UserAction>,
     fkk: bool,
@@ -2184,7 +2227,7 @@ pub(crate) fn intimacy(
                 (false, Some(line)) => line.to_string(),
                 (false, None) => DRESSED.to_string(),
             };
-            let theirs = match (her == NAKED, fkk) {
+            let theirs = match (is_naked_line(&her), fkk) {
                 (true, _) => NAKED.to_string(),
                 (false, true) => half_undressed("衣服"),
                 (false, false) => DRESSED.to_string(),
@@ -2201,6 +2244,7 @@ pub(crate) fn intimacy(
         }
     };
     Intimacy {
+        kept: matches!(remain, RemainClothing::Flag(true)),
         her_clothing: her,
         section: format!(
             "[亲密]\n主动的一方：{}\n对方穿着：{theirs}",
@@ -2221,7 +2265,8 @@ pub(crate) const SWIM_NAKED_CHEMISTRY: f64 = 0.95;
 /// `virgin` starts as the card's `is_virgin`; `coin` picks tier 1's swimsuit.
 /// `romance_compatible` and `chemistry` are the pair as
 /// `scope::pair_read` reads it (spec 2026-12-05-sauna-ladder-and-ask-wear-
-/// fkk-design.md §5).
+/// fkk-design.md §5). `cold` is the card's `fear_cold`, which keeps a coat
+/// over her naked line ([`coat_applies`]).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WaterWear {
     pub romance_compatible: bool,
@@ -2229,18 +2274,21 @@ pub(crate) struct WaterWear {
     pub virgin: bool,
     pub chemistry: f64,
     pub coin: bool,
+    pub cold: bool,
 }
 
 impl WaterWear {
-    /// The persona's gender and card virginity, the pair's compatibility and
-    /// chemistry as `pair` reads them, and a fair coin.
+    /// The persona's gender, card virginity and `fear_cold`, the pair's
+    /// compatibility and chemistry as `pair` reads them, and a fair coin.
     pub(crate) fn of(persona: &CompanionPersona, pair: eros_engine_core::scope::PairRead) -> Self {
+        let traits = persona_traits(persona);
         WaterWear {
             romance_compatible: pair.compatible,
             wearer: wearer(persona),
-            virgin: persona_traits(persona).is_virgin,
+            virgin: traits.is_virgin,
             chemistry: pair.chemistry,
             coin: rand::thread_rng().gen(),
+            cold: traits.fear_cold,
         }
     }
 
@@ -2389,7 +2437,9 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 
 /// The persona's event settings (spec 2026-10-15-life-events-v2-design.md
 /// §4), read leniently: a value of the wrong shape reads as absent, and
-/// `prefer_events` keeps only known `mid` kinds.
+/// `prefer_events` keeps only known `mid` kinds. The v1.5 booleans are `true`
+/// only for a JSON `true`, the v1.5 tastes read as `Taste::parse` does (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2454,6 +2504,16 @@ pub(crate) fn persona_traits(
         risky: meta_str(persona, "risky")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
+        reading: meta_str(persona, "reading")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        bet: meta_str(persona, "bet")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        loves_money: art.get("loves_money").and_then(|v| v.as_bool()) == Some(true),
+        fear_cold: art.get("fear_cold").and_then(|v| v.as_bool()) == Some(true),
+        fear_heat: art.get("fear_heat").and_then(|v| v.as_bool()) == Some(true),
+        narcissistic: art.get("narcissistic").and_then(|v| v.as_bool()) == Some(true),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2464,8 +2524,9 @@ pub(crate) fn persona_traits(
 /// (spec 2026-10-28-outing-indulgence-needs-and-habits-design.md §3,
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
 /// design.md §5; 2026-12-06-together-actions-dances-items-habits-and-lucky-
-/// color-design.md §5): `art_metadata.smoking`, `alcoholic`, `drug`,
-/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `diet`;
+/// color-design.md §5; 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
+/// coat-design.md §3): `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`,
+/// `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `diet`;
 /// a key that is not a boolean reads as unset.
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
     let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
@@ -2480,6 +2541,7 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
         spicy: key("spicy"),
         hotpot: key("hotpot"),
         ice: key("ice"),
+        milk_tea: key("milk_tea"),
         diet: key("diet"),
     }
 }
@@ -2586,6 +2648,56 @@ pub(crate) fn lucky_color(persona: &CompanionPersona) -> Option<&str> {
     meta_str(persona, "lucky_color")
         .map(str::trim)
         .filter(|c| !c.is_empty())
+}
+
+/// What the card says about her character, as the sentences that follow the
+/// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+/// and-coat-design.md §2, §2.1, §6), concatenated in this order and empty when
+/// none applies: `reading`, `bet`, `traditional`, `loves_family`,
+/// `loves_money`, `fear_cold`, `fear_heat`, `narcissistic`, `decorum`,
+/// `politics`. A boolean says something only as JSON `true`; a taste only as
+/// `love` or `dislike`; `politics` only as one of its five words. Anything
+/// else reads as absent. Read by the reply prompt only.
+pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
+    let art = &persona.genome.art_metadata;
+    let flag = |key: &str, sentence: &'static str| {
+        if art.get(key).and_then(|v| v.as_bool()) == Some(true) {
+            sentence
+        } else {
+            ""
+        }
+    };
+    let taste = |key: &str, love: &'static str, dislike: &'static str| match meta_str(persona, key)
+    {
+        Some("love") => love,
+        Some("dislike") => dislike,
+        _ => "",
+    };
+    let politics = match meta_str(persona, "politics") {
+        Some("left") => "你的政治立场偏左。",
+        Some("right") => "你的政治立场偏右。",
+        Some("anarchist") => "你共情无政府主义者。",
+        Some("utopian") => "你向往乌托邦。",
+        Some("apolitical") => "你不太懂政治。",
+        _ => "",
+    };
+    [
+        taste("reading", "你爱看书。", "你不爱看书。"),
+        taste("bet", "你爱打赌。", "你不爱打赌。"),
+        flag("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
+        flag("loves_family", "你很爱家人。"),
+        flag("loves_money", "你很爱钱。"),
+        flag("fear_cold", "你怕冷。"),
+        flag("fear_heat", "你怕热。"),
+        flag("narcissistic", "你很自恋。"),
+        taste(
+            "decorum",
+            "你爱体面，随时重视形象和专业。",
+            "你不在乎体面。",
+        ),
+        politics,
+    ]
+    .concat()
 }
 
 fn origin_sentence(persona: &CompanionPersona) -> String {
@@ -2795,11 +2907,12 @@ fn render_prompt(
     .map(|label| format!("{label}，"))
     .collect();
     let identity = format!(
-        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}",
+        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}{traits}",
         origin = origin_sentence(persona),
         lucky = lucky_color(persona)
             .map(|c| format!("你的幸运色是{c}。"))
             .unwrap_or_default(),
+        traits = trait_sentences(persona),
     );
     // Iron rule ⓪. Human (or no species) keeps the original text byte for byte.
     let rule0 = match &species {
@@ -6136,6 +6249,44 @@ mod tests {
         assert_eq!(needs_line(&n, both, 0.99).as_deref(), Some("很想吃点冰的"));
     }
 
+    /// `milk_tea` names its own craving, after `ice` (spec 2026-12-08-card-
+    /// v1-5-persona-keys-weather-rides-and-coat-design.md §3).
+    #[test]
+    fn milk_tea_names_its_craving() {
+        use eros_engine_core::needs::{Habits, NeedLevel::*, Needs};
+        let n = Needs {
+            social: Mid,
+            emotional: Mid,
+            outing: Mid,
+            indulgence: High,
+        };
+        let milk_tea = Habits {
+            milk_tea: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(
+            needs_line(&n, milk_tea, 0.5).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let with_ice = Habits {
+            ice: Some(true),
+            ..milk_tea
+        };
+        assert_eq!(
+            needs_line(&n, with_ice, 0.0).as_deref(),
+            Some("很想吃点冰的")
+        );
+        assert_eq!(
+            needs_line(&n, with_ice, 0.99).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let off = Habits {
+            milk_tea: Some(false),
+            ..Habits::default()
+        };
+        assert_eq!(needs_line(&n, off, 0.5).as_deref(), Some("很想放纵一下"));
+    }
+
     /// A high `indulgence` names one habit that is `true`, `pick` choosing
     /// in the order smoking, alcoholic, drug, coffee.
     #[test]
@@ -6515,6 +6666,21 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4, §5.
+    #[test]
+    fn rain_snow_and_the_two_rides_have_labels() {
+        use eros_engine_core::events::EventKind::*;
+        for (k, label) in [
+            (Raining, "外面在下雨"),
+            (Snowing, "外面在下雪"),
+            (OnATaxi, "在出租车上"),
+            (OnACarriage, "在马车上"),
+        ] {
+            assert_eq!(event_label(k), label, "{k:?}");
+        }
+    }
+
     #[test]
     fn having_sex_judge_suffix() {
         use eros_engine_core::events::EventKind;
@@ -6887,6 +7053,7 @@ mod tests {
             virgin,
             chemistry,
             coin,
+            cold: false,
         }
     }
 
@@ -7265,6 +7432,106 @@ mod tests {
         assert!(i.section.ends_with("对方穿着：什么都没穿"), "{}", i.section);
     }
 
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: a persona who fears the cold keeps a coat over 「什么都没穿」 on
+    /// every dry naked event, a bare `fkk` one and sex included; never in the
+    /// water, the sauna or sunbathing, never over any other line, and never
+    /// without `fear_cold`.
+    #[test]
+    fn coat_applies_on_dry_naked_events() {
+        use eros_engine_core::events::EventKind::{
+            CyclingTogether, HavingSexTogether, NakedDancingTogether, NakedHikingTogether,
+            NakedHorseRidingTogether, NakedMassagingTogether, NakedSkiingTogether,
+            NakedYogaTogether, StreakingTogether, SunbathingTogether, WalkingTogether,
+        };
+        use eros_engine_core::events::{ActionGroup, EventKind, Undress};
+        const NAKED: &str = "什么都没穿";
+        for k in [
+            NakedSkiingTogether,
+            NakedYogaTogether,
+            NakedHikingTogether,
+            NakedHorseRidingTogether,
+            NakedDancingTogether,
+            NakedMassagingTogether,
+            StreakingTogether,
+            HavingSexTogether,
+        ] {
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+            assert!(!coat_applies(NAKED, k, false), "{k:?}");
+        }
+        // Bare by `fkk`: kinds with no naturism counterpart.
+        for k in [WalkingTogether, CyclingTogether] {
+            assert_eq!(
+                k.undressed_by_fkk(true, true),
+                Some(Undress::Naked),
+                "{k:?}"
+            );
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+            assert!(!coat_applies(NAKED, k, false), "{k:?}");
+        }
+        let every = || EventKind::ALL.into_iter().chain(EventKind::SPECIAL);
+        for k in every().filter(|k| k.together_group() == Some(ActionGroup::Nude) && !k.is_wet()) {
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+        }
+        let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
+        assert_eq!(wet.len(), 11);
+        for k in wet {
+            assert!(!coat_applies(NAKED, k, true), "{k:?}");
+        }
+        assert!(!coat_applies(NAKED, SunbathingTogether, true));
+        let half = half_over(Some("瑜伽服"));
+        for line in [
+            "String bikini",
+            "plain one-piece swimsuit",
+            "半裸",
+            half.as_str(),
+            towel_line(true),
+            "身上只穿着一件浴袍",
+            COAT_LINE,
+            "",
+        ] {
+            assert!(!coat_applies(line, NakedSkiingTogether, true), "{line}");
+        }
+        // `WaterWear::of` reads the card's `fear_cold`: only a JSON `true`.
+        let pair = eros_engine_core::scope::pair_read(AffinityScope::default(), 0.5);
+        let mut p = fixture_persona();
+        assert!(!WaterWear::of(&p, pair).cold);
+        set_meta(&mut p, "fear_cold", serde_json::json!(true));
+        assert!(WaterWear::of(&p, pair).cold);
+        set_meta(&mut p, "fear_cold", serde_json::json!("yes"));
+        assert!(!WaterWear::of(&p, pair).cold);
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: the coat line counts as naked wherever the engine asks: a half
+    /// undress leaves it as it is, and the user's side of a passion act that
+    /// keeps her in it reads naked.
+    #[test]
+    fn the_coat_reads_as_naked() {
+        use eros_engine_core::types::{RemainClothing, UserAction};
+        assert!(is_naked_line("什么都没穿"));
+        assert!(is_naked_line(COAT_LINE));
+        assert!(!is_naked_line("半裸"));
+        assert!(!is_naked_line("上身什么都没穿"));
+        assert_eq!(half_over(Some(COAT_LINE)), COAT_LINE);
+        let act = UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: RemainClothing::Flag(true),
+            ignore_orientation: false,
+            protection: true,
+        };
+        for fkk in [false, true] {
+            let i = intimacy(Some(&act), fkk, Some(COAT_LINE), None, Wearer::Female);
+            assert_eq!(i.her_clothing, COAT_LINE, "fkk {fkk}");
+            assert!(
+                i.section.ends_with("对方穿着：什么都没穿"),
+                "fkk {fkk}: {}",
+                i.section
+            );
+        }
+    }
+
     /// Spec 2026-12-05-fkk-half-undress-wording-design.md §3.
     #[test]
     fn half_undressed_wraps_the_base() {
@@ -7625,7 +7892,11 @@ mod tests {
                 "在坐火车",
                 "在飞机上",
                 "在开车",
+                "在出租车上",
+                "在马车上",
                 "上厕所中",
+                "外面在下雨",
+                "外面在下雪",
             ]
         );
     }
@@ -7661,6 +7932,12 @@ mod tests {
                 dance: Default::default(),
                 naturism: Default::default(),
                 risky: Default::default(),
+                reading: Default::default(),
+                bet: Default::default(),
+                loves_money: false,
+                fear_cold: false,
+                fear_heat: false,
+                narcissistic: false,
                 machine: false,
                 period: true,
             }
@@ -7749,6 +8026,16 @@ mod tests {
         assert_eq!((h.hotpot, h.ice), (Some(true), Some(false)));
         let h = with(serde_json::json!({"hotpot": "true", "ice": 0}));
         assert_eq!((h.hotpot, h.ice), (None, None));
+        assert_eq!(
+            with(serde_json::json!({"milk_tea": true})).milk_tea,
+            Some(true)
+        );
+        assert_eq!(
+            with(serde_json::json!({"milk_tea": false})).milk_tea,
+            Some(false)
+        );
+        assert_eq!(with(serde_json::json!({})).milk_tea, None);
+        assert_eq!(with(serde_json::json!({"milk_tea": "yes"})).milk_tea, None);
         assert_eq!(
             with(serde_json::json!({"gluttony": false})).gluttony,
             Some(false)
@@ -10199,6 +10486,176 @@ mod tests {
         }
     }
 
+    /// Ten of the card 1.5 keys (`milk_tea` reads no sentence), all set.
+    fn all_trait_keys() -> serde_json::Value {
+        serde_json::json!({
+            "hometown": "台南",
+            "reading": "love",
+            "bet": "love",
+            "traditional": true,
+            "loves_family": true,
+            "loves_money": true,
+            "fear_cold": true,
+            "fear_heat": true,
+            "narcissistic": true,
+            "decorum": "love",
+            "politics": "left",
+        })
+    }
+
+    const ALL_TRAIT_SENTENCES: &str = "你爱看书。你爱打赌。你看重传统价值，比如一夫一妻、孝道。你很爱家人。你很爱钱。你怕冷。你怕热。你很自恋。你爱体面，随时重视形象和专业。你的政治立场偏左。";
+
+    #[test]
+    fn the_trait_sentences_follow_the_lucky_color() {
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        let render = |p: &CompanionPersona| prompt_for(p, None);
+
+        let mut art = all_trait_keys();
+        art["lucky_color"] = serde_json::json!("薄荷绿");
+        let p = with(art);
+        assert_eq!(trait_sentences(&p), ALL_TRAIT_SENTENCES);
+        let s = render(&p);
+        assert!(
+            s.contains(&format!(
+                "故乡是 台南。你的幸运色是薄荷绿。{ALL_TRAIT_SENTENCES}\n"
+            )),
+            "{s}"
+        );
+
+        // Without a lucky colour they follow the origin sentence.
+        let p = with(all_trait_keys());
+        let s = render(&p);
+        assert!(
+            s.contains(&format!("故乡是 台南。{ALL_TRAIT_SENTENCES}\n")),
+            "{s}"
+        );
+
+        // With neither, they follow the identity sentence's `性格。`.
+        let mut art = all_trait_keys();
+        art.as_object_mut().unwrap().remove("hometown");
+        let s = render(&with(art));
+        assert!(
+            s.contains(&format!("未知 岁，未知 性格。{ALL_TRAIT_SENTENCES}\n")),
+            "{s}"
+        );
+
+        // The other half of each taste key, and every political word.
+        let one = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            trait_sentences(&p)
+        };
+        for (key, val, want) in [
+            ("reading", "dislike", "你不爱看书。"),
+            ("bet", "dislike", "你不爱打赌。"),
+            ("decorum", "dislike", "你不在乎体面。"),
+            ("politics", "right", "你的政治立场偏右。"),
+            ("politics", "anarchist", "你共情无政府主义者。"),
+            ("politics", "utopian", "你向往乌托邦。"),
+            ("politics", "apolitical", "你不太懂政治。"),
+        ] {
+            assert_eq!(one(key, serde_json::json!(val)), want, "{key}: {val}");
+        }
+        for (key, want) in [
+            ("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
+            ("loves_family", "你很爱家人。"),
+            ("loves_money", "你很爱钱。"),
+            ("fear_cold", "你怕冷。"),
+            ("fear_heat", "你怕热。"),
+            ("narcissistic", "你很自恋。"),
+        ] {
+            assert_eq!(one(key, serde_json::json!(true)), want, "{key}");
+        }
+    }
+
+    #[test]
+    fn trait_sentences_read_only_the_listed_values() {
+        let one = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            trait_sentences(&p)
+        };
+        for key in ["reading", "bet", "decorum"] {
+            for val in [
+                serde_json::json!("neutral"),
+                serde_json::json!("Love"),
+                serde_json::json!(" love "),
+                serde_json::json!(""),
+                serde_json::json!(true),
+                serde_json::json!(3),
+                serde_json::json!(["love"]),
+                serde_json::Value::Null,
+            ] {
+                assert_eq!(one(key, val.clone()), "", "{key}: {val}");
+            }
+        }
+        for key in [
+            "traditional",
+            "loves_family",
+            "loves_money",
+            "fear_cold",
+            "fear_heat",
+            "narcissistic",
+        ] {
+            for val in [
+                serde_json::json!(false),
+                serde_json::json!("yes"),
+                serde_json::json!("true"),
+                serde_json::json!(1),
+                serde_json::json!(["true"]),
+                serde_json::Value::Null,
+            ] {
+                assert_eq!(one(key, val.clone()), "", "{key}: {val}");
+            }
+        }
+        for val in [
+            serde_json::json!("center"),
+            serde_json::json!("Left"),
+            serde_json::json!(" left "),
+            serde_json::json!(""),
+            serde_json::json!(3),
+            serde_json::json!(true),
+            serde_json::json!(["left"]),
+            serde_json::Value::Null,
+        ] {
+            assert_eq!(one("politics", val.clone()), "", "politics: {val}");
+        }
+        // Absent entirely.
+        assert_eq!(trait_sentences(&fixture_persona()), "");
+    }
+
+    #[test]
+    fn a_card_without_the_keys_is_byte_identical() {
+        let base = origin_prompt(&fixture_persona(), &NowContext::default());
+        assert!(base.contains("你是 Aria，24 岁，INFP 性格。\n"), "{base}");
+
+        let mut p = fixture_persona();
+        set_meta(&mut p, "politics", serde_json::Value::Null);
+        assert_eq!(origin_prompt(&p, &NowContext::default()), base);
+
+        // Every key present and saying nothing.
+        for (key, val) in [
+            ("reading", serde_json::json!("neutral")),
+            ("bet", serde_json::json!("neutral")),
+            ("decorum", serde_json::json!("neutral")),
+            ("traditional", serde_json::json!(false)),
+            ("loves_family", serde_json::json!(false)),
+            ("loves_money", serde_json::json!(false)),
+            ("fear_cold", serde_json::json!("yes")),
+            ("fear_heat", serde_json::json!(false)),
+            ("narcissistic", serde_json::json!(0)),
+            ("politics", serde_json::json!("center")),
+            ("milk_tea", serde_json::json!(true)),
+        ] {
+            set_meta(&mut p, key, val);
+        }
+        assert_eq!(origin_prompt(&p, &NowContext::default()), base);
+    }
+
     #[test]
     fn origin_sentence_renders_the_parts_that_are_set() {
         let cases = [
@@ -10544,6 +11001,11 @@ mod tests {
             given_phrase(GivenItem::IceTreat, Some("哈根达斯"), 1),
             "1 份「哈根达斯」"
         );
+        assert_eq!(
+            words(GivenItem::MilkTea),
+            ["嘴里还留着奶香", "喝得挺满足", "甜得正舒服", "喝得发腻"]
+        );
+        assert_eq!(given_phrase(GivenItem::MilkTea, None, 2), "2 杯奶茶");
     }
 
     #[test]
@@ -10601,6 +11063,7 @@ mod tests {
             (GivenItem::Boat, "艘", "船"),
             (GivenItem::Horse, "匹", "马"),
             (GivenItem::IceTreat, "份", "冰品"),
+            (GivenItem::MilkTea, "杯", "奶茶"),
             (GivenItem::Bicycle, "辆", "单车"),
             (GivenItem::SportsCar, "辆", "跑车"),
             (GivenItem::OffRoadVehicle, "辆", "越野车"),
@@ -11546,6 +12009,39 @@ mod tests {
         assert_eq!((t.naturism, t.risky), (Taste::Neutral, Taste::Neutral));
     }
 
+    /// The v1.5 keys (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
+    /// and-coat-design.md §2): a value of the wrong JSON shape reads as absent.
+    #[test]
+    fn persona_traits_reads_the_v1_5_keys() {
+        use eros_engine_core::events::Taste;
+        let mut p = fixture_persona();
+        p.genome.art_metadata = serde_json::json!({
+            "reading": "love",
+            "bet": "dislike",
+            "loves_money": true,
+            "fear_cold": true,
+            "fear_heat": true,
+            "narcissistic": true,
+        });
+        let t = persona_traits(&p);
+        assert_eq!((t.reading, t.bet), (Taste::Love, Taste::Dislike));
+        assert!(t.loves_money && t.fear_cold && t.fear_heat && t.narcissistic);
+        p.genome.art_metadata =
+            serde_json::json!({"reading": true, "fear_cold": "yes", "loves_money": 1});
+        let t = persona_traits(&p);
+        assert_eq!(t.reading, Taste::Neutral);
+        assert!(!t.fear_cold);
+        assert!(!t.loves_money);
+        p.genome.art_metadata = serde_json::json!({"bet": "LOVE", "fear_heat": false});
+        let t = persona_traits(&p);
+        assert_eq!(t.bet, Taste::Neutral);
+        assert!(!t.fear_heat && !t.narcissistic);
+        p.genome.art_metadata = serde_json::json!({});
+        let t = persona_traits(&p);
+        assert_eq!((t.reading, t.bet), (Taste::Neutral, Taste::Neutral));
+        assert!(!t.loves_money && !t.fear_cold && !t.fear_heat && !t.narcissistic);
+    }
+
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md.
     #[test]
     fn the_dives_the_ski_and_the_surf_have_their_words_and_their_wear() {
@@ -11602,6 +12098,7 @@ mod tests {
                     virgin,
                     chemistry,
                     coin: false,
+                    cold: false,
                 };
                 for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
                     assert_eq!(

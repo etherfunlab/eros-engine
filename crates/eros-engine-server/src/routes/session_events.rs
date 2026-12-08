@@ -9,7 +9,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::Json;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -148,7 +148,11 @@ pub enum EventKindDto {
     OnATrain,
     OnAPlane,
     Driving,
+    OnATaxi,
+    OnACarriage,
     UsingToilet,
+    Raining,
+    Snowing,
     ShoweringTogether,
     SaunaTogether,
     UsingToiletTogether,
@@ -300,7 +304,11 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::OnATrain => EventKind::OnATrain,
             EventKindDto::OnAPlane => EventKind::OnAPlane,
             EventKindDto::Driving => EventKind::Driving,
+            EventKindDto::OnATaxi => EventKind::OnATaxi,
+            EventKindDto::OnACarriage => EventKind::OnACarriage,
             EventKindDto::UsingToilet => EventKind::UsingToilet,
+            EventKindDto::Raining => EventKind::Raining,
+            EventKindDto::Snowing => EventKind::Snowing,
             EventKindDto::ShoweringTogether => EventKind::ShoweringTogether,
             EventKindDto::SaunaTogether => EventKind::SaunaTogether,
             EventKindDto::UsingToiletTogether => EventKind::UsingToiletTogether,
@@ -438,7 +446,11 @@ impl From<EventKind> for EventKindDto {
             EventKind::OnATrain => EventKindDto::OnATrain,
             EventKind::OnAPlane => EventKindDto::OnAPlane,
             EventKind::Driving => EventKindDto::Driving,
+            EventKind::OnATaxi => EventKindDto::OnATaxi,
+            EventKind::OnACarriage => EventKindDto::OnACarriage,
             EventKind::UsingToilet => EventKindDto::UsingToilet,
+            EventKind::Raining => EventKindDto::Raining,
+            EventKind::Snowing => EventKindDto::Snowing,
             EventKind::ShoweringTogether => EventKindDto::ShoweringTogether,
             EventKind::SaunaTogether => EventKindDto::SaunaTogether,
             EventKind::UsingToiletTogether => EventKindDto::UsingToiletTogether,
@@ -647,7 +659,8 @@ pub struct DrawEventRequest {
     /// lists.
     #[serde(default)]
     pub kinds: Option<KindsDto>,
-    /// As on `/open`: the user's IANA timezone, for `[now]`.
+    /// As on `/open`: the user's IANA timezone, for `[now]`, and for the month
+    /// `snowing` is drawn by when the persona has no timezone of her own.
     #[serde(default)]
     pub user_timezone: Option<String>,
     #[serde(default)]
@@ -984,6 +997,19 @@ pub(crate) async fn draw_event_stream_at(
     })
 }
 
+/// The month (1–12) of `now` on her clock (spec 2026-12-08-card-v1-5-persona-
+/// keys-weather-rides-and-coat-design.md §4): the zone `[now]` gives her, her
+/// own `timezone`, else the user's, else Singapore. The user's zone is parsed
+/// as `UserLocale::resolve` parses it, without its warning: the route's own
+/// resolve logs an unparseable one.
+fn local_month(now: DateTime<Utc>, persona_tz: Option<&str>, user_tz: Option<&str>) -> u32 {
+    let user_tz = user_tz
+        .map(str::trim)
+        .and_then(|s| s.parse::<chrono_tz::Tz>().ok());
+    let tz = crate::prompt::persona_clock_tz(persona_tz, user_tz);
+    now.with_timezone(&tz).month()
+}
+
 /// Validate the request, draw, and decide what the route does next. Also
 /// returns the persona's traits, which the answer is read with.
 async fn plan_event(
@@ -1104,6 +1130,11 @@ async fn plan_event(
     let Some(drawn) = events::draw(
         &DrawInput {
             now,
+            month: local_month(
+                now,
+                crate::prompt::meta_str(&persona, "timezone"),
+                req.user_timezone.as_deref(),
+            ),
             needs,
             intimacy_rung: rung,
             persona: &traits,
@@ -2966,6 +2997,90 @@ mod tests {
                 json!(name)
             );
         }
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4, §5: the weather and the two rides are drawable, so a request may
+    /// list them.
+    #[test]
+    fn the_weather_and_the_two_ride_kinds_cross_the_wire() {
+        for (name, kind) in [
+            ("raining", EventKind::Raining),
+            ("snowing", EventKind::Snowing),
+            ("on_a_taxi", EventKind::OnATaxi),
+            ("on_a_carriage", EventKind::OnACarriage),
+        ] {
+            let dto: EventKindDto =
+                serde_json::from_value(json!(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(EventKind::from(dto), kind, "{name}");
+            assert_eq!(
+                serde_json::to_value(EventKindDto::from(kind)).unwrap(),
+                json!(name)
+            );
+            for kinds in [
+                json!([name]),
+                json!({"allow": [name]}),
+                json!({"disallow": [name]}),
+            ] {
+                assert!(
+                    serde_json::from_value::<DrawEventRequest>(
+                        json!({"event_key": "k", "kinds": kinds})
+                    )
+                    .is_ok(),
+                    "{kinds}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4: snow falls by the month on her clock, not on UTC's.
+    #[test]
+    fn her_month_is_the_month_on_her_clock() {
+        use chrono::TimeZone;
+        let end_of_november = Utc.with_ymd_and_hms(2026, 11, 30, 12, 0, 0).unwrap();
+        // Auckland is a day ahead and already in December.
+        assert_eq!(
+            local_month(end_of_november, Some("Pacific/Auckland"), None),
+            12
+        );
+        assert_eq!(
+            local_month(end_of_november, Some("America/New_York"), None),
+            11
+        );
+        // Neither zone: Singapore, eight hours ahead of UTC.
+        let late = Utc.with_ymd_and_hms(2026, 11, 30, 20, 0, 0).unwrap();
+        assert_eq!(local_month(late, None, None), 12);
+        assert_eq!(local_month(end_of_november, None, None), 11);
+        // Her own zone wins over the user's; the user's stands in when hers
+        // is absent, blank or not a zone, as `persona_clock_tz` reads it.
+        assert_eq!(
+            local_month(
+                end_of_november,
+                Some("America/New_York"),
+                Some("Pacific/Auckland")
+            ),
+            11
+        );
+        for hers in [None, Some(""), Some("Mars/Olympus")] {
+            assert_eq!(
+                local_month(end_of_november, hers, Some("Pacific/Auckland")),
+                12,
+                "{hers:?}"
+            );
+        }
+        // The user's zone is read as the locale reads it: padding trimmed, an
+        // unparseable zone absent.
+        assert_eq!(
+            local_month(end_of_november, None, Some(" Pacific/Auckland ")),
+            12
+        );
+        assert_eq!(local_month(late, None, Some("Not/AZone")), 12);
+        assert_eq!(local_month(end_of_november, None, Some("")), 11);
+        // The year turns on her clock too.
+        let new_year = Utc.with_ymd_and_hms(2026, 12, 31, 20, 0, 0).unwrap();
+        assert_eq!(local_month(new_year, Some("Asia/Tokyo"), None), 1);
+        assert_eq!(local_month(new_year, Some("America/Los_Angeles"), None), 12);
     }
 
     /// Every kind maps to the DTO and back, and goes over the wire as its

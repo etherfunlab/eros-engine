@@ -432,7 +432,11 @@ fn kind_cue(
         OnATrain => "（你正在坐火车。）".into(),
         OnAPlane => "（你正在飞机上。）".into(),
         Driving => "（你正在开车。）".into(),
+        OnATaxi => "（你正在出租车上。）".into(),
+        OnACarriage => "（你正在马车上。）".into(),
         UsingToilet => "（你正在上厕所。）".into(),
+        Raining => "（外面下雨了。）".into(),
+        Snowing => "（外面下雪了。）".into(),
         WantToGoOut => "（你现在很想出门走走。）".into(),
         WantToGoHome => "（你现在很想回家。）".into(),
         TempWork => "（你刚临时接到一份工作，得马上去处理。）".into(),
@@ -565,6 +569,10 @@ fn event_cue(
             EventKind::OnATrain => return "（你们一起出来玩，正在坐火车。）".into(),
             EventKind::OnAPlane => return "（你们一起出来玩，正在飞机上。）".into(),
             EventKind::Driving => return "（你们一起出来玩，正开车在路上。）".into(),
+            EventKind::OnATaxi => return "（你们一起出来玩，正在出租车上。）".into(),
+            EventKind::OnACarriage => return "（你们一起出来玩，正在马车上。）".into(),
+            EventKind::Raining => return "（你们一起出来玩，外面下雨了。）".into(),
+            EventKind::Snowing => return "（你们一起出来玩，外面下雪了。）".into(),
             _ => {}
         }
     }
@@ -1521,6 +1529,64 @@ mod tests {
                 false
             ),
             "（你正在短途旅行。你正在坐火车。）"
+        );
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §4, §5.
+    #[test]
+    fn the_weather_and_the_two_ride_cues() {
+        let h = Duration::hours(1);
+        let p = PersonaTraits::default();
+        for (kind, alone, on_a_trip, together) in [
+            (
+                EventKind::Raining,
+                "（外面下雨了。）",
+                "（你正在短途旅行。外面下雨了。）",
+                "（你们一起出来玩，外面下雨了。）",
+            ),
+            (
+                EventKind::Snowing,
+                "（外面下雪了。）",
+                "（你正在短途旅行。外面下雪了。）",
+                "（你们一起出来玩，外面下雪了。）",
+            ),
+            (
+                EventKind::OnATaxi,
+                "（你正在出租车上。）",
+                "（你正在短途旅行。你正在出租车上。）",
+                "（你们一起出来玩，正在出租车上。）",
+            ),
+            (
+                EventKind::OnACarriage,
+                "（你正在马车上。）",
+                "（你正在短途旅行。你正在马车上。）",
+                "（你们一起出来玩，正在马车上。）",
+            ),
+        ] {
+            assert_eq!(kind_cue(kind, h, 1, &p, None, false), alone, "{kind:?}");
+            let during = |bg| event_cue(kind, h, bg, 1, &p, None, false, false);
+            assert_eq!(during(None), alone, "{kind:?}");
+            assert_eq!(during(Some(EventKind::ShortTrip)), on_a_trip, "{kind:?}");
+            assert_eq!(
+                during(Some(EventKind::TravelingTogether)),
+                together,
+                "{kind:?}"
+            );
+        }
+        // Seen from a hospital window too: the state opens it as for any kind.
+        assert_eq!(
+            event_cue(
+                EventKind::Raining,
+                h,
+                Some(EventKind::Hospitalized),
+                1,
+                &p,
+                None,
+                false,
+                false
+            ),
+            "（你正在住院。外面下雨了。）"
         );
     }
 

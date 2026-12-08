@@ -1226,6 +1226,9 @@ pub enum GivenItem {
     Soup,
     /// Something frozen and sweet: a cone, shaved ice, a tub, an ice pop.
     IceTreat,
+    /// A cup of milk tea: a soft drink to her curve and her needs (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §3).
+    MilkTea,
     Watch,
     Gem,
     Gold,
@@ -2735,6 +2738,7 @@ mod tests {
             (GivenItem::Boat, "boat"),
             (GivenItem::Horse, "horse"),
             (GivenItem::IceTreat, "ice_treat"),
+            (GivenItem::MilkTea, "milk_tea"),
             (GivenItem::Bicycle, "bicycle"),
             (GivenItem::SportsCar, "sports_car"),
             (GivenItem::OffRoadVehicle, "off_road_vehicle"),

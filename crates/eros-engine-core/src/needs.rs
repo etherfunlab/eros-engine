@@ -31,18 +31,20 @@ pub struct Needs {
     pub outing: NeedLevel,
     /// `high` craves what she's hooked on: a smoke, a drink, weed, a coffee,
     /// a good meal, something sweet, salty or spicy, a hot pot, something
-    /// cold.
+    /// cold, a milk tea.
     #[serde(default)]
     pub indulgence: NeedLevel,
 }
 
 /// Whether the persona smokes, drinks, uses weed, drinks coffee, loves good
-/// food, has a sweet tooth, a taste for salt or for spice, loves hot pot or
-/// loves something cold: `art_metadata.smoking`, `alcoholic`, `drug`,
-/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, each
-/// `None` when unset (spec 2026-10-28 §3, 2026-11-08 §4, 2026-11-28-dessert-
-/// soup-taste-habits-mean-and-drowsy-tones-design.md §5.1, 2026-12-06-
-/// together-actions-dances-items-habits-and-lucky-color-design.md §5).
+/// food, has a sweet tooth, a taste for salt or for spice, loves hot pot,
+/// loves something cold or loves milk tea: `art_metadata.smoking`,
+/// `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`,
+/// `hotpot`, `ice`, `milk_tea`, each `None` when unset (spec 2026-10-28 §3,
+/// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
+/// design.md §5.1, 2026-12-06-together-actions-dances-items-habits-and-lucky-
+/// color-design.md §5, 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
+/// coat-design.md §3).
 /// `diet` (`art_metadata.diet`) is carried with them for the give roll alone:
 /// it is not a habit (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,12 +59,13 @@ pub struct Habits {
     pub spicy: Option<bool>,
     pub hotpot: Option<bool>,
     pub ice: Option<bool>,
+    pub milk_tea: Option<bool>,
     /// `true` is on a diet.
     pub diet: Option<bool>,
 }
 
 impl Habits {
-    /// How many of the ten habits are `true`. `diet` is not one.
+    /// How many of the eleven habits are `true`. `diet` is not one.
     pub fn count_true(self) -> usize {
         [
             self.smoking,
@@ -75,6 +78,7 @@ impl Habits {
             self.spicy,
             self.hotpot,
             self.ice,
+            self.milk_tea,
         ]
         .into_iter()
         .filter(|h| *h == Some(true))
@@ -82,9 +86,10 @@ impl Habits {
     }
 
     /// The key for what `item` is: tobacco, alcohol, weed, coffee, a dish, a
-    /// dessert or an ice treat. `None` for any other item, or when the key is
-    /// unset. `salty` and `spicy` are the key of no item; `hotpot` is the key
-    /// of the `hotpot_together` action, not of an item (`rolls_on_action`).
+    /// dessert, an ice treat or milk tea. `None` for any other item, or when
+    /// the key is unset. `salty` and `spicy` are the key of no item; `hotpot`
+    /// is the key of the `hotpot_together` action, not of an item
+    /// (`rolls_on_action`).
     pub fn uses(self, item: GivenItem) -> Option<bool> {
         match item {
             GivenItem::Cigarette => self.smoking,
@@ -94,6 +99,7 @@ impl Habits {
             GivenItem::Cuisine => self.gluttony,
             GivenItem::Dessert => self.sugar,
             GivenItem::IceTreat => self.ice,
+            GivenItem::MilkTea => self.milk_tea,
             _ => None,
         }
     }
@@ -807,9 +813,59 @@ mod tests {
             spicy: Some(true),
             hotpot: Some(true),
             ice: Some(true),
+            milk_tea: None,
             diet: Some(true),
         };
         assert_eq!(every.count_true(), 10);
+    }
+
+    /// `milk_tea` is a habit in full: it counts, it is the key of the item,
+    /// an explicit `false` rolls a give of it, and a diet does not (spec
+    /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §3).
+    #[test]
+    fn milk_tea_is_a_habit() {
+        let h = Habits {
+            milk_tea: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(h.count_true(), 1);
+        assert_eq!(h.uses(GivenItem::MilkTea), Some(true));
+        assert_eq!(Habits::default().uses(GivenItem::MilkTea), None);
+        let no_milk_tea = Habits {
+            milk_tea: Some(false),
+            ..Habits::default()
+        };
+        assert!(no_milk_tea.rolls_on(GivenItem::MilkTea));
+        assert!(!no_milk_tea.rolls_on(GivenItem::SoftDrink));
+        assert!(!h.rolls_on(GivenItem::MilkTea));
+        let dieting = Habits {
+            diet: Some(true),
+            ..Habits::default()
+        };
+        assert!(!dieting.rolls_on(GivenItem::MilkTea));
+        // It moves her needs as a soft drink does: not at all.
+        for base in [all(Low), all(Mid), all(High)] {
+            assert_eq!(after_give(Some(base), None, GivenItem::MilkTea), None);
+            assert_eq!(
+                after_give(Some(base), None, GivenItem::MilkTea),
+                after_give(Some(base), None, GivenItem::SoftDrink)
+            );
+        }
+        let every = Habits {
+            smoking: Some(true),
+            alcoholic: Some(true),
+            drug: Some(true),
+            coffee: Some(true),
+            gluttony: Some(true),
+            sugar: Some(true),
+            salty: Some(true),
+            spicy: Some(true),
+            hotpot: Some(true),
+            ice: Some(true),
+            milk_tea: Some(true),
+            diet: Some(true),
+        };
+        assert_eq!(every.count_true(), 11);
     }
 
     /// `gluttony` is the habit for a dish; plain food has none (spec

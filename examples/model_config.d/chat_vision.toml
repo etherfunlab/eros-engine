@@ -79,7 +79,10 @@
 # into for an accepted ask_wear before the user placed
 # a swim, scuba dive, surf, hot spring or sauna together is kept instead. The
 # picture of an accepted ask_wear is itself dressed for the ask, over any event
-# under way (see docs/model-config.md, "the wardrobe steward").
+# under way (see docs/model-config.md, "the wardrobe steward"). A persona
+# whose card sets fear_cold gets 身上只披着一件外套，里面什么都没穿 in place
+# of 什么都没穿 on a dry naked event other than sunbathing, or naked in sex,
+# until she accepts an ask_strip or a strip in that event.
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.

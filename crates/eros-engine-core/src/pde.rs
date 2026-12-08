@@ -5,8 +5,8 @@
 //! decide. Ghost / energy mappings are all rule-based.
 
 use crate::affinity::AffinityDeltas;
+use crate::effects::is_valuable;
 use crate::ghost::{self, GhostDecision, GhostSignals};
-use crate::needs::Habits;
 use crate::relationship::{RelationshipStatus, StatusAsk};
 use crate::types::{
     ActionPlan, ActionResponse, ActionType, DateDuration, DecisionInput, Event, ImageRef,
@@ -55,13 +55,19 @@ pub const UNUSED_SUBSTANCE_ACCEPT: f64 = 1.0 / 3.0;
 /// told. A `smoke_together`, `smoke_weed_together` or `drink_together` is
 /// rolled as a give of its item is (spec 2026-11-23-twelve-together-actions-
 /// and-propose-design.md §5); a `hotpot_together` on `hotpot` and `diet`
-/// (`Habits::rolls_on_action`).
-pub fn refuses_give(event: &Event, habits: Habits, roll: f64) -> bool {
+/// (`Habits::rolls_on_action`), and on `fear_heat` as one more reason for the
+/// same roll (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+/// design.md §2.4).
+pub fn refuses_give(event: &Event, persona: &crate::events::PersonaTraits, roll: f64) -> bool {
     match event {
         Event::UserMessage {
             action: Some(action),
             ..
-        } => habits.rolls_on_action(action) && roll >= UNUSED_SUBSTANCE_ACCEPT,
+        } => {
+            (persona.habits.rolls_on_action(action)
+                || (matches!(action, UserAction::HotpotTogether) && persona.fear_heat))
+                && roll >= UNUSED_SUBSTANCE_ACCEPT
+        }
         _ => false,
     }
 }
@@ -84,29 +90,72 @@ fn unprotected_taste(persona: &crate::events::PersonaTraits) -> crate::events::T
     }
 }
 
+/// One step down a taste: what a fear (spec 2026-12-08-card-v1-5-persona-keys-
+/// weather-rides-and-coat-design.md §2.4) does to the taste that reads its
+/// action, as `is_virgin` does to `risky` for sex without protection.
+fn lowered(taste: crate::events::Taste) -> crate::events::Taste {
+    use crate::events::Taste;
+    match taste {
+        Taste::Love => Taste::Neutral,
+        Taste::Neutral | Taste::Dislike => Taste::Dislike,
+    }
+}
+
+/// Whether one of the persona's fears covers this action (spec 2026-12-08-
+/// card-v1-5-persona-keys-weather-rides-and-coat-design.md §2.4): `fear_cold`
+/// a ski, naked or not; `fear_heat` a sauna, a hot spring (naked or not) and
+/// sunbathing. A `hotpot_together` is the habit roll's ([`refuses_give`]).
+fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
+    match action {
+        UserAction::SkiTogether | UserAction::SkiNakedTogether => persona.fear_cold,
+        UserAction::SaunaTogether
+        | UserAction::HotSpringTogether
+        | UserAction::HotSpringNakedTogether
+        | UserAction::SunbatheTogether => persona.fear_heat,
+        _ => false,
+    }
+}
+
 /// The card key an action reads in the taste roll: `dance` for an
 /// `ask_dancing` or a `dance_together`, `naturism` for a naturism-group
 /// together action (the naked dance included) or an `ask_wear` of the group,
-/// `risky` for a thrill-group together action, an `ask_wear` of the group and
-/// a `bet`. A `sex_together` without protection reads `risky` and `is_virgin`
-/// together ([`unprotected_taste`]); with protection it reads none. `None`
-/// for every other action.
+/// `risky` for a thrill-group together action and an `ask_wear` of the group.
+/// A `bet` reads `bet` when it is `love` or `dislike`, `risky` otherwise
+/// (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+/// §2.2). A `tip`, and a `give` of a valuable, read `love` for a persona who
+/// `loves_money` (§2.3). A `sex_together` without protection reads `risky`
+/// and `is_virgin` together ([`unprotected_taste`]); with protection it reads
+/// none. An action her fear covers ([`fears`]) reads one step lower than it
+/// would, and as a `dislike` when it reads none (§2.4). `None` for every
+/// other action.
 fn taste_of(
     action: &UserAction,
     persona: &crate::events::PersonaTraits,
 ) -> Option<crate::events::Taste> {
-    use crate::events::ActionGroup;
-    match action {
+    use crate::events::{ActionGroup, Taste};
+    let today = match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
-        UserAction::Bet => Some(persona.risky),
+        UserAction::Bet => Some(match persona.bet {
+            Taste::Neutral => persona.risky,
+            bet => bet,
+        }),
+        UserAction::Tip { .. } if persona.loves_money => Some(Taste::Love),
+        UserAction::Give { item, .. } if persona.loves_money && is_valuable(*item) => {
+            Some(Taste::Love)
+        }
         UserAction::SexTogether {
             protection: false, ..
         } => Some(unprotected_taste(persona)),
-        a => match a.group()? {
-            ActionGroup::Nude => Some(persona.naturism),
-            ActionGroup::Thrill => Some(persona.risky),
+        a => match a.group() {
+            Some(ActionGroup::Nude) => Some(persona.naturism),
+            Some(ActionGroup::Thrill) => Some(persona.risky),
             _ => None,
         },
+    };
+    if fears(action, persona) {
+        Some(today.map_or(Taste::Dislike, lowered))
+    } else {
+        today
     }
 }
 
@@ -1003,6 +1052,14 @@ mod tests {
         }
     }
 
+    /// A persona with these habits and nothing else set.
+    fn with_habits(habits: crate::needs::Habits) -> crate::events::PersonaTraits {
+        crate::events::PersonaTraits {
+            habits,
+            ..Default::default()
+        }
+    }
+
     fn with_outfit(mut event: Event, outfit: &str) -> Event {
         if let Event::UserMessage { outfit: o, .. } = &mut event {
             *o = Some(outfit.into());
@@ -1381,13 +1438,19 @@ mod tests {
         ] {
             let e = action_msg(a.clone());
             assert!(
-                !refuses_give(&e, habits, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                !refuses_give(&e, &with_habits(habits), UNUSED_SUBSTANCE_ACCEPT - 1e-9),
                 "{a:?}"
             );
-            assert!(refuses_give(&e, habits, UNUSED_SUBSTANCE_ACCEPT), "{a:?}");
-            assert!(refuses_give(&e, habits, 0.99), "{a:?}");
+            assert!(
+                refuses_give(&e, &with_habits(habits), UNUSED_SUBSTANCE_ACCEPT),
+                "{a:?}"
+            );
+            assert!(refuses_give(&e, &with_habits(habits), 0.99), "{a:?}");
             // An unset key never rolls.
-            assert!(!refuses_give(&e, Habits::default(), 0.99), "{a:?}");
+            assert!(
+                !refuses_give(&e, &with_habits(Habits::default()), 0.99),
+                "{a:?}"
+            );
         }
         let all_true = Habits {
             smoking: Some(true),
@@ -1409,7 +1472,7 @@ mod tests {
             UserAction::DrinkTogether,
         ] {
             assert!(
-                !refuses_give(&action_msg(a.clone()), all_true, 0.99),
+                !refuses_give(&action_msg(a.clone()), &with_habits(all_true), 0.99),
                 "{a:?}"
             );
         }
@@ -1420,7 +1483,7 @@ mod tests {
             UserAction::Propose,
         ] {
             assert!(
-                !refuses_give(&action_msg(a.clone()), all_false, 0.99),
+                !refuses_give(&action_msg(a.clone()), &with_habits(all_false), 0.99),
                 "{a:?}"
             );
         }
@@ -1737,43 +1800,67 @@ mod tests {
         };
         let cig = give(GivenItem::Cigarette, None);
         let no_smoke = with(Some(false), None);
-        assert!(!refuses_give(&cig, no_smoke, 0.0));
+        assert!(!refuses_give(&cig, &with_habits(no_smoke), 0.0));
         assert!(!refuses_give(
             &cig,
-            no_smoke,
+            &with_habits(no_smoke),
             UNUSED_SUBSTANCE_ACCEPT - 1e-9
         ));
-        assert!(refuses_give(&cig, no_smoke, UNUSED_SUBSTANCE_ACCEPT));
-        assert!(refuses_give(&cig, no_smoke, 0.99));
-        assert!(!refuses_give(&cig, with(Some(true), None), 0.99));
-        assert!(!refuses_give(&cig, with(None, None), 0.99));
+        assert!(refuses_give(
+            &cig,
+            &with_habits(no_smoke),
+            UNUSED_SUBSTANCE_ACCEPT
+        ));
+        assert!(refuses_give(&cig, &with_habits(no_smoke), 0.99));
+        assert!(!refuses_give(
+            &cig,
+            &with_habits(with(Some(true), None)),
+            0.99
+        ));
+        assert!(!refuses_give(&cig, &with_habits(with(None, None)), 0.99));
         let weed = give(GivenItem::Herb, Some("大麻"));
-        assert!(refuses_give(&weed, with(None, Some(false)), 0.99));
+        assert!(refuses_give(
+            &weed,
+            &with_habits(with(None, Some(false))),
+            0.99
+        ));
         let coffee = give(GivenItem::Coffee, None);
-        assert!(!refuses_give(&coffee, no_smoke, 0.99));
+        assert!(!refuses_give(&coffee, &with_habits(no_smoke), 0.99));
         let no_coffee = Habits {
             coffee: Some(false),
             ..Habits::default()
         };
-        assert!(refuses_give(&coffee, no_coffee, 0.99));
-        assert!(!refuses_give(&give(GivenItem::Tea, None), no_coffee, 0.99));
+        assert!(refuses_give(&coffee, &with_habits(no_coffee), 0.99));
+        assert!(!refuses_give(
+            &give(GivenItem::Tea, None),
+            &with_habits(no_coffee),
+            0.99
+        ));
         let dish = give(GivenItem::Cuisine, None);
         let no_glut = Habits {
             gluttony: Some(false),
             ..Habits::default()
         };
-        assert!(refuses_give(&dish, no_glut, 0.99));
-        assert!(!refuses_give(&dish, no_glut, 0.0));
-        assert!(!refuses_give(&give(GivenItem::Food, None), no_glut, 0.99));
-        assert!(!refuses_give(&dish, Habits::default(), 0.99));
+        assert!(refuses_give(&dish, &with_habits(no_glut), 0.99));
+        assert!(!refuses_give(&dish, &with_habits(no_glut), 0.0));
+        assert!(!refuses_give(
+            &give(GivenItem::Food, None),
+            &with_habits(no_glut),
+            0.99
+        ));
+        assert!(!refuses_give(&dish, &with_habits(Habits::default()), 0.99));
         let no_sugar = Habits {
             sugar: Some(false),
             ..Habits::default()
         };
         let sweet = give(GivenItem::Dessert, None);
-        assert!(refuses_give(&sweet, no_sugar, 0.99));
-        assert!(!refuses_give(&sweet, no_sugar, 0.0));
-        assert!(!refuses_give(&give(GivenItem::Soup, None), no_sugar, 0.99));
+        assert!(refuses_give(&sweet, &with_habits(no_sugar), 0.99));
+        assert!(!refuses_give(&sweet, &with_habits(no_sugar), 0.0));
+        assert!(!refuses_give(
+            &give(GivenItem::Soup, None),
+            &with_habits(no_sugar),
+            0.99
+        ));
         // On a diet she turns down food, a dish and a dessert, whatever she
         // craves; a turn with both reasons still rolls once.
         let diet = Habits {
@@ -1785,28 +1872,42 @@ mod tests {
         for item in [GivenItem::Food, GivenItem::Cuisine, GivenItem::Dessert] {
             let e = give(item, None);
             assert!(
-                !refuses_give(&e, diet, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                !refuses_give(&e, &with_habits(diet), UNUSED_SUBSTANCE_ACCEPT - 1e-9),
                 "{item:?}"
             );
-            assert!(refuses_give(&e, diet, UNUSED_SUBSTANCE_ACCEPT), "{item:?}");
+            assert!(
+                refuses_give(&e, &with_habits(diet), UNUSED_SUBSTANCE_ACCEPT),
+                "{item:?}"
+            );
         }
         for item in [GivenItem::Soup, GivenItem::SoftDrink, GivenItem::Tea] {
-            assert!(!refuses_give(&give(item, None), diet, 0.99), "{item:?}");
+            assert!(
+                !refuses_give(&give(item, None), &with_habits(diet), 0.99),
+                "{item:?}"
+            );
         }
         for d in [Some(false), None] {
             let h = Habits {
                 diet: d,
                 ..Habits::default()
             };
-            assert!(!refuses_give(&give(GivenItem::Food, None), h, 0.99));
+            assert!(!refuses_give(
+                &give(GivenItem::Food, None),
+                &with_habits(h),
+                0.99
+            ));
         }
         let named_gift = action_msg(UserAction::Gift {
             kind: ItemKind::Item,
             name: "一条香烟".into(),
         });
-        assert!(!refuses_give(&named_gift, no_smoke, 0.99));
-        assert!(!refuses_give(&action_msg(UserAction::Hug), no_smoke, 0.99));
-        assert!(!refuses_give(&user_msg("hi"), no_smoke, 0.99));
+        assert!(!refuses_give(&named_gift, &with_habits(no_smoke), 0.99));
+        assert!(!refuses_give(
+            &action_msg(UserAction::Hug),
+            &with_habits(no_smoke),
+            0.99
+        ));
+        assert!(!refuses_give(&user_msg("hi"), &with_habits(no_smoke), 0.99));
     }
 
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §6.1.
@@ -2307,7 +2408,7 @@ mod tests {
             UserAction::HotpotTogether.consumed(),
             Some((crate::types::GivenItem::Cuisine, 1))
         );
-        let with = |h: Habits| refuses_give(&hotpot, h, 0.99);
+        let with = |h: Habits| refuses_give(&hotpot, &with_habits(h), 0.99);
         assert!(with(Habits {
             hotpot: Some(false),
             ..Habits::default()
@@ -2328,10 +2429,10 @@ mod tests {
         assert!(!with(Habits::default()));
         assert!(!refuses_give(
             &hotpot,
-            Habits {
+            &with_habits(Habits {
                 hotpot: Some(false),
                 ..Habits::default()
-            },
+            }),
             0.1
         ));
         // A give of a dish still reads `gluttony`, not `hotpot`.
@@ -2342,19 +2443,213 @@ mod tests {
         });
         assert!(!refuses_give(
             &dish,
-            Habits {
+            &with_habits(Habits {
                 hotpot: Some(false),
                 ..Habits::default()
-            },
+            }),
             0.99
         ));
         assert!(refuses_give(
             &dish,
-            Habits {
+            &with_habits(Habits {
                 gluttony: Some(false),
                 ..Habits::default()
-            },
+            }),
             0.99
         ));
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §2.2: a `bet` reads `bet` when it is `love` or `dislike`, `risky`
+    /// otherwise.
+    #[test]
+    fn bet_reads_bet_before_risky() {
+        use crate::events::{PersonaTraits, Taste::*};
+        let e = action_msg(UserAction::Bet);
+        let p = PersonaTraits {
+            bet: Love,
+            risky: Dislike,
+            ..Default::default()
+        };
+        assert_eq!(taste_roll(&e, &p, 0.1), Some(ActionResponse::Accept));
+        assert_eq!(taste_roll(&e, &p, 0.9), None);
+        let p = PersonaTraits {
+            bet: Neutral,
+            risky: Dislike,
+            ..Default::default()
+        };
+        assert_eq!(taste_roll(&e, &p, 0.9), Some(ActionResponse::Refuse));
+        let p = PersonaTraits {
+            bet: Dislike,
+            risky: Love,
+            ..Default::default()
+        };
+        assert_eq!(taste_roll(&e, &p, 0.9), Some(ActionResponse::Refuse));
+        assert_eq!(taste_roll(&e, &p, 0.1), None);
+    }
+
+    /// Spec 2026-12-08 §2.3: `loves_money` takes a tip and a valuable, not a
+    /// consumable.
+    #[test]
+    fn loves_money_takes_a_tip_and_a_valuable() {
+        use crate::events::PersonaTraits;
+        use crate::types::GivenItem;
+        let give = |item| {
+            action_msg(UserAction::Give {
+                item,
+                name: None,
+                quantity: 1,
+            })
+        };
+        let tip = action_msg(UserAction::Tip { amount_usd: 5.0 });
+        let car = give(GivenItem::Car);
+        let milk_tea = give(GivenItem::MilkTea);
+        let greedy = PersonaTraits {
+            loves_money: true,
+            ..Default::default()
+        };
+        for e in [&tip, &car] {
+            assert_eq!(
+                taste_roll(e, &greedy, 0.0),
+                Some(ActionResponse::Accept),
+                "{e:?}"
+            );
+            assert_eq!(
+                taste_roll(e, &greedy, LOVER_ACCEPT - 1e-9),
+                Some(ActionResponse::Accept),
+                "{e:?}"
+            );
+            assert_eq!(taste_roll(e, &greedy, LOVER_ACCEPT), None, "{e:?}");
+            assert_eq!(taste_roll(e, &greedy, 0.99), None, "{e:?}");
+        }
+        for roll in [0.0, 0.5, 0.99] {
+            assert_eq!(taste_roll(&milk_tea, &greedy, roll), None);
+            for e in [&tip, &car, &milk_tea] {
+                assert_eq!(
+                    taste_roll(e, &PersonaTraits::default(), roll),
+                    None,
+                    "{e:?}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-08 §2.4: a fear makes her refuse its actions two times
+    /// in three, as a `dislike` does.
+    #[test]
+    fn the_fears_refuse_their_actions() {
+        use crate::events::{PersonaTraits, Taste::*};
+        let cold = [UserAction::SkiTogether, UserAction::SkiNakedTogether];
+        let heat = [
+            UserAction::SaunaTogether,
+            UserAction::HotSpringTogether,
+            UserAction::HotSpringNakedTogether,
+            UserAction::SunbatheTogether,
+        ];
+        let afraid_of_cold = PersonaTraits {
+            fear_cold: true,
+            ..Default::default()
+        };
+        let afraid_of_heat = PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        for (actions, afraid, other) in [
+            (&cold[..], &afraid_of_cold, &afraid_of_heat),
+            (&heat[..], &afraid_of_heat, &afraid_of_cold),
+        ] {
+            for a in actions {
+                let e = action_msg(a.clone());
+                assert_eq!(
+                    taste_roll(&e, afraid, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                    None,
+                    "{a:?}"
+                );
+                assert_eq!(
+                    taste_roll(&e, afraid, UNUSED_SUBSTANCE_ACCEPT),
+                    Some(ActionResponse::Refuse),
+                    "{a:?}"
+                );
+                assert_eq!(taste_roll(&e, afraid, 0.0), None, "{a:?}");
+                // The other fear reads as today: nothing for these, but the
+                // taste key a ski or a naturism twin already has.
+                let today = taste_roll(&e, &PersonaTraits::default(), 0.99);
+                assert_eq!(taste_roll(&e, other, 0.99), today, "{a:?}");
+                assert_eq!(today, None, "{a:?}");
+            }
+        }
+        // A taste key already reading the action is lowered one step.
+        let ski = action_msg(UserAction::SkiTogether);
+        let fears_and_loves_risk = PersonaTraits {
+            fear_cold: true,
+            risky: Love,
+            ..Default::default()
+        };
+        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.1), None);
+        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.9), None);
+        let naked_ski = action_msg(UserAction::SkiNakedTogether);
+        let fears_and_dislikes_naturism = PersonaTraits {
+            fear_cold: true,
+            naturism: Dislike,
+            ..Default::default()
+        };
+        assert_eq!(
+            taste_roll(&naked_ski, &fears_and_dislikes_naturism, 0.9),
+            Some(ActionResponse::Refuse)
+        );
+        // Without the fear a loved ski still accepts, and a lowered one does
+        // not.
+        let loves_risk = PersonaTraits {
+            risky: Love,
+            ..Default::default()
+        };
+        assert_eq!(
+            taste_roll(&ski, &loves_risk, 0.1),
+            Some(ActionResponse::Accept)
+        );
+    }
+
+    /// Spec 2026-12-08 §2.4: a hot pot is rolled once, by the habit roll,
+    /// whether the reason is `hotpot`, `diet` or `fear_heat`.
+    #[test]
+    fn hotpot_rolls_once_for_heat_and_diet() {
+        use crate::events::PersonaTraits;
+        use crate::needs::Habits;
+        let hotpot = action_msg(UserAction::HotpotTogether);
+        let afraid = PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        let afraid_and_dieting = PersonaTraits {
+            fear_heat: true,
+            habits: Habits {
+                diet: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for p in [&afraid, &afraid_and_dieting] {
+            assert!(refuses_give(&hotpot, p, 0.5));
+            assert!(!refuses_give(&hotpot, p, 0.0));
+            assert_eq!(taste_roll(&hotpot, p, 0.9), None);
+            assert_eq!(taste_roll(&hotpot, p, 0.0), None);
+        }
+        // The cold fear and a persona with neither reason do not roll it.
+        for p in [
+            PersonaTraits {
+                fear_cold: true,
+                ..Default::default()
+            },
+            PersonaTraits::default(),
+        ] {
+            assert!(!refuses_give(&hotpot, &p, 0.99));
+        }
+        // A fear is no reason to refuse a give of a dish.
+        let dish = action_msg(UserAction::Give {
+            item: crate::types::GivenItem::Cuisine,
+            name: None,
+            quantity: 1,
+        });
+        assert!(!refuses_give(&dish, &afraid, 0.99));
     }
 }

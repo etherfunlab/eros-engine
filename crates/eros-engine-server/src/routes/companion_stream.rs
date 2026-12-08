@@ -230,7 +230,7 @@ pub enum UserActionKind {
 }
 
 /// What a `give` action hands over. Consumables (`cigarette` through
-/// `ice_treat`) linger on the persona; valuables (`watch` through `book`) do
+/// `milk_tea`) linger on the persona; valuables (`watch` through `book`) do
 /// not. `cash` is refused on a request (the money action is `tip`); it is
 /// still returned for a stored give of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -248,6 +248,7 @@ pub enum GivenItemDto {
     Dessert,
     Soup,
     IceTreat,
+    MilkTea,
     Watch,
     Gem,
     Gold,
@@ -288,6 +289,7 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Dessert => GivenItem::Dessert,
             GivenItemDto::Soup => GivenItem::Soup,
             GivenItemDto::IceTreat => GivenItem::IceTreat,
+            GivenItemDto::MilkTea => GivenItem::MilkTea,
             GivenItemDto::Watch => GivenItem::Watch,
             GivenItemDto::Gem => GivenItem::Gem,
             GivenItemDto::Gold => GivenItem::Gold,
@@ -330,6 +332,7 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Dessert => GivenItemDto::Dessert,
             GivenItem::Soup => GivenItemDto::Soup,
             GivenItem::IceTreat => GivenItemDto::IceTreat,
+            GivenItem::MilkTea => GivenItemDto::MilkTea,
             GivenItem::Watch => GivenItemDto::Watch,
             GivenItem::Gem => GivenItemDto::Gem,
             GivenItem::Gold => GivenItemDto::Gold,
@@ -5677,6 +5680,7 @@ mod validate_payload_tests {
             ("boat", GivenItem::Boat),
             ("horse", GivenItem::Horse),
             ("ice_treat", GivenItem::IceTreat),
+            ("milk_tea", GivenItem::MilkTea),
             ("bicycle", GivenItem::Bicycle),
             ("sports_car", GivenItem::SportsCar),
             ("off_road_vehicle", GivenItem::OffRoadVehicle),
