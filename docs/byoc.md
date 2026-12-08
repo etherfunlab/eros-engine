@@ -12,7 +12,7 @@ An imported card always starts a new character: a new instance with no history
 from any other instance. The engine does not know where a card came from.
 
 Design: [BYOC design](superpowers/specs/2026-10-16-byoc-design.md). Card
-format: [Eros character card v1.6](eros-character/eros-character-v1.6.md).
+format: [Eros character card v1.6.1](eros-character/eros-character-v1.6.1.md).
 
 ## Turning it on
 
@@ -132,7 +132,7 @@ After create, open sessions with `POST /comp/chat/start` and the new
 ## Sealing a card
 
 The plaintext is the UTF-8 JSON of an
-[Eros character card v1.6](eros-character/eros-character-v1.6.md), at most 64 KiB. Third-party
+[Eros character card v1.6.1](eros-character/eros-character-v1.6.1.md), at most 64 KiB. Third-party
 formats are converted by the downstream before sealing.
 
 ```
@@ -231,10 +231,11 @@ nothing else of the character.
     the composer's subject — and `appearance` again in its `inputs` snapshot,
     for the stream, compose and image-edit routes. When the wardrobe steward
     was called for a picture, the row also keeps the card's `clothing` brief,
-    the wardrobe list, the `lucky_color` and the `fear_cold`, `fear_heat` and
-    `decorum` keys it sent, as `inputs.wardrobe.brief`, `inputs.wardrobe.items`,
-    `inputs.wardrobe.lucky_color`, `inputs.wardrobe.fear_cold`,
-    `inputs.wardrobe.fear_heat` and `inputs.wardrobe.decorum`.
+    the wardrobe list, the `lucky_color` and the `fear_cold`, `fear_heat`,
+    `decorum` and `underwear` keys it sent, as `inputs.wardrobe.brief`,
+    `inputs.wardrobe.items`, `inputs.wardrobe.lucky_color`,
+    `inputs.wardrobe.fear_cold`, `inputs.wardrobe.fear_heat`,
+    `inputs.wardrobe.decorum` and `inputs.wardrobe.underwear`.
   - `engine.chat_scene_events` keeps, in each row's `payload.role`, the card's
     name, gender, age and world setting, as the
     [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
@@ -273,7 +274,7 @@ nothing else of the character.
 - The key is stored as is. A reader of the database finds keys, and of the
   cards only what the image audit keeps: the `appearance`, and, for a picture
   the wardrobe steward was called for, the `clothing` brief, the wardrobe
-  list, the `lucky_color`, `fear_cold`, `fear_heat` and `decorum`; and what the scene rows keep: the name, gender, age and world setting.
+  list, the `lucky_color`, `fear_cold`, `fear_heat`, `decorum` and `underwear`; and what the scene rows keep: the name, gender, age and world setting.
 - A BYOC turn sends the whole reply prompt, the card included, to the model
   provider, as it does for any persona.
 - Where cards come from, who may bring one and what content is acceptable are

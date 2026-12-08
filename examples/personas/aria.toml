@@ -23,7 +23,8 @@ gender = "female"
 timezone = "America/Chicago"
 age = 27
 # Optional. human | alien | beastkin | elf | deity | cyborg | robot | android |
-# zombie, or any other word, rendered as written. Absent ⇒ human. robot and
+# zombie | angel | half_demon | half_demon_beast, or any other word, rendered
+# as written. Absent ⇒ human. robot and
 # android are machines: no period or toilet events. Any other species but
 # human has no period unless period = true.
 # species = "elf"
