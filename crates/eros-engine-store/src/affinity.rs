@@ -4016,7 +4016,7 @@ mod tests {
         assert_eq!((trust + intrigue) / 2.0, 0.0, "bond at tier 1 lands at 0");
         let chem = (intimacy + tension) / 2.0;
         assert!(
-            (chem - tier_drop_target(0.80)).abs() < 1e-3,
+            (chem - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
             "chemistry {chem} lands one tier down"
         );
         let context: serde_json::Value = sqlx::query_scalar(
@@ -4093,7 +4093,7 @@ mod tests {
         // tension decays lazily by the minutes since seeding — negligible here.
         let line = (intimacy + tension) / 2.0;
         assert!(
-            (line - tier_drop_target(0.80)).abs() < 1e-3,
+            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
             "line {line} must land at the drop target, the judge's +3 discarded"
         );
         assert_eq!(chem_tier, 3);
@@ -4314,7 +4314,10 @@ mod tests {
         .unwrap();
 
         let line = (intimacy + tension) / 2.0;
-        assert!((line - tier_drop_target(0.80)).abs() < 1e-3, "line {line}");
+        assert!(
+            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
+            "line {line}"
+        );
         assert_eq!(chem_tier, 3);
         for (where_, p) in [("row", &pending), ("event", &context["pending_after"])] {
             assert_eq!(p["intimacy"].as_f64(), Some(0.0), "{where_}: {p}");
@@ -4973,7 +4976,8 @@ mod tests {
         // Returned: chemistry one tier down at the same relative position,
         // the tier-1 bond line at zero.
         assert!(
-            (after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-3,
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-3,
             "chemistry {}",
             after.chemistry_score()
         );
@@ -5064,7 +5068,10 @@ mod tests {
             .unwrap();
 
         // Chemistry one tier down; the tier-1 bond line is exactly as seeded.
-        assert!((after.chemistry_score() - tier_drop_target(0.80)).abs() < 1e-3);
+        assert!(
+            (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
+                < 1e-3
+        );
         assert_eq!(after.chem_tier(), 3);
         assert_eq!((after.trust, after.intrigue), (0.10, 0.10));
         assert_eq!(after.bond_tier(), 1);
