@@ -160,16 +160,16 @@ fn taste_of(
         UserAction::AskWear {
             style: Some(WearStyle::Underwear),
             ..
-        } => Some(match persona.underwear {
-            Taste::Neutral => persona.naturism,
-            underwear => underwear,
-        }),
+        } => match persona.underwear {
+            Taste::Neutral => naturism_taste(persona),
+            underwear => Some(underwear),
+        },
         UserAction::AskWear {
             style: Some(WearStyle::Lingerie),
             ..
         } if persona.underwear != Taste::Neutral => Some(persona.underwear),
         a => match a.group() {
-            Some(ActionGroup::Nude) => Some(persona.naturism),
+            Some(ActionGroup::Nude) => naturism_taste(persona),
             Some(ActionGroup::Thrill) => Some(persona.risky),
             _ => None,
         },
@@ -274,15 +274,50 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 /// bet-design.md §4; spec 2026-11-24-focused-tone-four-together-actions-and-
 /// user-gender-design.md §6): a together action whose event does not fit
 /// `setting`, so a `fight_together` outside `fantasy` and a `cycle_together`
-/// in it. Such a refusal drops no line.
+/// in it; and in a world without clothes, an action about clothes
+/// ([`is_about_clothes`]; spec 2026-12-09-unclothed-world-battle-maidens-
+/// and-four-wear-styles-design.md §2.3). Such a refusal drops no line.
 pub fn world_ruled_out(event: &Event, setting: crate::events::Setting) -> bool {
+    let Event::UserMessage {
+        action: Some(action),
+        ..
+    } = event
+    else {
+        return false;
+    };
+    action
+        .together_kind()
+        .is_some_and(|kind| !kind.fits(setting))
+        || (!setting.has_clothes() && is_about_clothes(action))
+}
+
+/// The actions a world without clothes has no use for (spec 2026-12-09-
+/// unclothed-world-battle-maidens-and-four-wear-styles-design.md §2.3): an
+/// `ask_wear`, a `strip`, an `ask_strip`, a `gift` of clothing.
+fn is_about_clothes(action: &UserAction) -> bool {
     matches!(
-        event,
-        Event::UserMessage {
-            action: Some(action),
-            ..
-        } if action.together_kind().is_some_and(|kind| !kind.fits(setting))
+        action,
+        UserAction::AskWear { .. }
+            | UserAction::Strip
+            | UserAction::AskStrip
+            | UserAction::Gift {
+                kind: crate::types::ItemKind::Clothing,
+                ..
+            }
     )
+}
+
+/// What the taste roll reads as her `naturism` (spec 2026-12-09-unclothed-
+/// world-battle-maidens-and-four-wear-styles-design.md §2.4, §3.2): nothing
+/// in a world without clothes; `love` for a neutral key in the battle
+/// maidens' world; the key otherwise.
+fn naturism_taste(persona: &crate::events::PersonaTraits) -> Option<crate::events::Taste> {
+    use crate::events::{Setting, Taste};
+    match (persona.setting, persona.naturism) {
+        (s, _) if !s.has_clothes() => None,
+        (Setting::BattleMaidens, Taste::Neutral) => Some(Taste::Love),
+        (_, taste) => Some(taste),
+    }
 }
 
 /// How often she still goes along with sex or water during her period, of
@@ -1531,6 +1566,128 @@ mod tests {
             );
         }
         assert!(!world_ruled_out(&user_msg("hi"), Setting::Modern));
+    }
+
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.3.
+    #[test]
+    fn a_world_without_clothes_rules_out_the_clothing_actions() {
+        use crate::events::Setting;
+        use crate::types::{GivenItem, ItemKind, WearStyle};
+        let mut clothing: Vec<UserAction> = WearStyle::ALL
+            .into_iter()
+            .map(|style| UserAction::AskWear {
+                style: Some(style),
+                name: Some("x".into()),
+            })
+            .collect();
+        clothing.extend([
+            UserAction::AskWear {
+                style: None,
+                name: None,
+            },
+            UserAction::Strip,
+            UserAction::AskStrip,
+            UserAction::Gift {
+                kind: ItemKind::Clothing,
+                name: "红色旗袍".into(),
+            },
+        ]);
+        let other = [
+            UserAction::Gift {
+                kind: ItemKind::Item,
+                name: "摩托车".into(),
+            },
+            UserAction::Give {
+                item: GivenItem::Book,
+                name: None,
+                quantity: 1,
+            },
+            UserAction::Kiss,
+            UserAction::WalkTogether,
+        ];
+        for a in &clothing {
+            assert!(
+                world_ruled_out(&action_msg(a.clone()), Setting::Unclothed),
+                "{a:?}"
+            );
+            for s in [Setting::Modern, Setting::BattleMaidens, Setting::Fantasy] {
+                assert!(!world_ruled_out(&action_msg(a.clone()), s), "{a:?} {s:?}");
+            }
+        }
+        for a in &other {
+            for s in [Setting::Unclothed, Setting::Modern, Setting::BattleMaidens] {
+                assert!(!world_ruled_out(&action_msg(a.clone()), s), "{a:?} {s:?}");
+            }
+        }
+    }
+
+    /// §2.4: no naturism roll in a world without clothes.
+    #[test]
+    fn no_naturism_roll_in_a_world_without_clothes() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        let dip = action_msg(UserAction::SkinnyDipTogether);
+        for naturism in [Taste::Love, Taste::Dislike] {
+            let p = PersonaTraits {
+                setting: Setting::Unclothed,
+                naturism,
+                ..Default::default()
+            };
+            for roll in [0.0, 0.99] {
+                assert_eq!(taste_roll(&dip, &p, roll), None, "{naturism:?} {roll}");
+            }
+        }
+    }
+
+    /// §3.2: in the battle maidens' world a neutral or absent `naturism`
+    /// reads as `love`; `dislike` stays; the fears still lower it.
+    #[test]
+    fn battle_maidens_take_to_the_naturism_group() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        use crate::types::WearStyle;
+        let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
+        let maiden = |naturism| PersonaTraits {
+            setting: Setting::BattleMaidens,
+            naturism,
+            ..Default::default()
+        };
+        let dip = action_msg(UserAction::SkinnyDipTogether);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0), yes);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.99), None);
+        assert_eq!(
+            taste_roll(
+                &dip,
+                &PersonaTraits {
+                    setting: Setting::BattleMaidens,
+                    ..Default::default()
+                },
+                0.0
+            ),
+            yes
+        );
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Dislike), 0.99), no);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Love), 0.0), yes);
+        let underwear = action_msg(UserAction::AskWear {
+            style: Some(WearStyle::Underwear),
+            name: None,
+        });
+        assert_eq!(taste_roll(&underwear, &maiden(Taste::Neutral), 0.0), yes);
+        // `fear_heat` lowers love to neutral: no roll.
+        let spring = action_msg(UserAction::HotSpringNakedTogether);
+        let hot = PersonaTraits {
+            fear_heat: true,
+            ..maiden(Taste::Neutral)
+        };
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&spring, &hot, roll), None, "{roll}");
+        }
+        // In `modern` a neutral key makes no roll, as before.
+        let modern = PersonaTraits::default();
+        for e in [&dip, &underwear] {
+            for roll in [0.0, 0.99] {
+                assert_eq!(taste_roll(e, &modern, roll), None);
+            }
+        }
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §5.5.
