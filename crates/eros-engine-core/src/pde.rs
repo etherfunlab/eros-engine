@@ -146,9 +146,9 @@ fn taste_of(
         UserAction::SexTogether {
             protection: false, ..
         } => Some(unprotected_taste(persona)),
-        a => match a.group()? {
-            ActionGroup::Nude => Some(persona.naturism),
-            ActionGroup::Thrill => Some(persona.risky),
+        a => match a.group() {
+            Some(ActionGroup::Nude) => Some(persona.naturism),
+            Some(ActionGroup::Thrill) => Some(persona.risky),
             _ => None,
         },
     };

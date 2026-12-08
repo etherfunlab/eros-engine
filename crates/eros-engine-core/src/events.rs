@@ -1517,7 +1517,9 @@ pub struct PersonaTraits {
     /// `art_metadata.fear_cold`: `true` only for a JSON `true`. A reply
     /// sentence, and the taste roll lowers what it reads on `ski_together`
     /// and `ski_naked_together` one step (spec 2026-12-08-card-v1-5-persona-
-    /// keys-weather-rides-and-coat-design.md §2.4).
+    /// keys-weather-rides-and-coat-design.md §2.4). It also keeps a coat on
+    /// her over the engine's naked line on a dry naked event and in bed, read
+    /// through the server's `WaterWear` (§8.2).
     pub fear_cold: bool,
     /// `art_metadata.fear_heat`: `true` only for a JSON `true`. A reply
     /// sentence, and the taste roll lowers what it reads on `sauna_together`,
@@ -1862,13 +1864,13 @@ fn outdoorsy_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
-/// How the v1.5 card keys scale a kind within its category (spec
+/// How the card's trait keys scale a kind within its category (spec
 /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2):
 /// `reading` weighs the `reading` event three times for `love` and a third
 /// for `dislike`, `narcissistic` weighs `taking_selfie` three times, and
 /// `fear_heat` weighs the two kinds that go into the heat (`want_hot_spring`,
 /// `want_sauna`) a third.
-fn v1_5_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+fn trait_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
     match kind {
         Reading => match persona.reading {
@@ -2135,7 +2137,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
-                * v1_5_factor(k, input.persona)
+                * trait_factor(k, input.persona)
                 * sex_before_period_factor(k, input.history, window);
             (k, weight)
         })
@@ -5868,7 +5870,7 @@ mod tests {
     /// §2: `reading` weighs `reading`, `narcissistic` weighs `taking_selfie`,
     /// `fear_heat` weighs the two kinds that go into the heat.
     #[test]
-    fn the_v1_5_factors() {
+    fn the_trait_factors() {
         let with = |reading, narcissistic, fear_heat| PersonaTraits {
             reading,
             narcissistic,
@@ -5876,7 +5878,7 @@ mod tests {
             ..Default::default()
         };
         let third = 1.0 / PREFERENCE_FACTOR;
-        let f = v1_5_factor;
+        let f = trait_factor;
         assert!((f(Reading, &with(Taste::Love, false, false)) - 3.0).abs() < E);
         assert!((f(Reading, &with(Taste::Dislike, false, false)) - third).abs() < E);
         assert!((f(Reading, &with(Taste::Neutral, false, false)) - 1.0).abs() < E);
@@ -5910,7 +5912,7 @@ mod tests {
     }
 
     #[test]
-    fn the_v1_5_factors_reach_the_draw() {
+    fn the_trait_factors_reach_the_draw() {
         let pick = |p: &PersonaTraits, allowed: &[EventKind], kind: f64| {
             pick_with(p, None, 3, &[], allowed, rolls(0.0, kind))
         };

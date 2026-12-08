@@ -2105,11 +2105,16 @@ pub(crate) fn wearer(persona: &CompanionPersona) -> Wearer {
 
 /// What a 1:1 picture of a passion act shows (spec 2026-11-27-passion-
 /// group-design.md §7.2): her `[此刻穿着]`, and the `[亲密]` section naming
-/// who leads and what the user wears.
+/// who leads and what the user wears. `kept` is set when `her_clothing` is
+/// the line the act keeps her in (`remain_clothing: true`): the coat of a
+/// persona who fears the cold is carried in it, never put on for the act
+/// (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+/// §8.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Intimacy {
     pub her_clothing: String,
     pub section: String,
+    pub kept: bool,
 }
 
 /// Who leads a passion act (spec 2026-11-27 §5.5): `active` when given;
@@ -2239,6 +2244,7 @@ pub(crate) fn intimacy(
         }
     };
     Intimacy {
+        kept: matches!(remain, RemainClothing::Flag(true)),
         her_clothing: her,
         section: format!(
             "[亲密]\n主动的一方：{}\n对方穿着：{theirs}",
@@ -7434,11 +7440,11 @@ mod tests {
     #[test]
     fn coat_applies_on_dry_naked_events() {
         use eros_engine_core::events::EventKind::{
-            HavingSexTogether, NakedDancingTogether, NakedHikingTogether, NakedHorseRidingTogether,
-            NakedMassagingTogether, NakedSkiingTogether, NakedYogaTogether, SkiingTogether,
-            StreakingTogether, SunbathingTogether, WalkingTogether,
+            CyclingTogether, HavingSexTogether, NakedDancingTogether, NakedHikingTogether,
+            NakedHorseRidingTogether, NakedMassagingTogether, NakedSkiingTogether,
+            NakedYogaTogether, StreakingTogether, SunbathingTogether, WalkingTogether,
         };
-        use eros_engine_core::events::{ActionGroup, EventKind};
+        use eros_engine_core::events::{ActionGroup, EventKind, Undress};
         const NAKED: &str = "什么都没穿";
         for k in [
             NakedSkiingTogether,
@@ -7449,10 +7455,17 @@ mod tests {
             NakedMassagingTogether,
             StreakingTogether,
             HavingSexTogether,
-            // Bare by `fkk`.
-            SkiingTogether,
-            WalkingTogether,
         ] {
+            assert!(coat_applies(NAKED, k, true), "{k:?}");
+            assert!(!coat_applies(NAKED, k, false), "{k:?}");
+        }
+        // Bare by `fkk`: kinds with no naturism counterpart.
+        for k in [WalkingTogether, CyclingTogether] {
+            assert_eq!(
+                k.undressed_by_fkk(true, true),
+                Some(Undress::Naked),
+                "{k:?}"
+            );
             assert!(coat_applies(NAKED, k, true), "{k:?}");
             assert!(!coat_applies(NAKED, k, false), "{k:?}");
         }

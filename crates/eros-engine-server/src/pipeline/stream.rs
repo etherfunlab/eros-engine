@@ -4965,6 +4965,13 @@ async fn events_at(
 ///   in, read the same way at that act's message and half undone when that
 ///   act carried `fkk`, through [`ACTS_BACK`] such acts at most.
 ///
+/// For a persona who fears the cold (`wear.cold`) the coat she was shown in
+/// is part of it: over an event's naked line or a passion act's, by
+/// [`coat_over`] from that event's start to the message read there, and
+/// carried through an act that kept her line until a strip she accepted
+/// during that act ([`coat_off`]; spec 2026-12-08-card-v1-5-persona-keys-
+/// weather-rides-and-coat-design.md §8.2).
+///
 /// `None` when nothing is known, and nothing known of what an act showed
 /// her in is nothing known to the act after it. Fail-open: a failed read of
 /// the events is warned and reads as nothing known; a failed read of an act
@@ -4982,14 +4989,23 @@ pub(crate) async fn worn_before(
     use eros_engine_core::types::UserAction;
     use std::borrow::Cow;
     let mut at = Cow::Borrowed(at);
-    // The `fkk` of each act that kept clothes on, newest first.
-    let mut kept: Vec<bool> = Vec::new();
+    // Each act that kept clothes on, newest first: its `fkk`, when its event
+    // began, and the message read after it.
+    let mut kept: Vec<(
+        bool,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = Vec::new();
     let base: Option<String> = loop {
         let had = stored.and_then(|worn| worn.at(at.at)).map(str::to_string);
         let Some(foreground) = at.foreground.as_ref() else {
             break had;
         };
-        let (kind, asked) = (foreground.kind, foreground.message_id);
+        let (kind, asked, began) = (
+            foreground.kind,
+            foreground.message_id,
+            foreground.started_at,
+        );
         if kind != HavingSexTogether {
             let undress = kind.undressed_by_fkk(foreground.fkk, wear.romance_compatible);
             let line = water_clothing_at(
@@ -5002,7 +5018,17 @@ pub(crate) async fn worn_before(
                 Some(at.at),
             )
             .await
-            .map(|dress| dress.clothing)
+            .map(|dress| dress.clothing);
+            let line = coat_over(
+                pool,
+                instance_id,
+                line,
+                Some((kind, began)),
+                wear.cold,
+                at.at,
+                false,
+            )
+            .await
             .or(had);
             break if undress == Some(Undress::Half) {
                 Some(crate::prompt::half_over(line.as_deref()))
@@ -5016,21 +5042,29 @@ pub(crate) async fn worn_before(
         };
         let act = act.filter(|a| matches!(a, UserAction::SexTogether { .. }));
         if !keeps_clothes_on(act.as_ref()) {
-            break Some(
-                crate::prompt::intimacy(
-                    act.as_ref(),
-                    fkk,
-                    None,
-                    user_gender,
-                    crate::prompt::wearer(persona),
-                )
-                .her_clothing,
-            );
+            let her = crate::prompt::intimacy(
+                act.as_ref(),
+                fkk,
+                None,
+                user_gender,
+                crate::prompt::wearer(persona),
+            )
+            .her_clothing;
+            break coat_over(
+                pool,
+                instance_id,
+                Some(her),
+                Some((kind, began)),
+                wear.cold,
+                at.at,
+                false,
+            )
+            .await;
         }
         if kept.len() == ACTS_BACK {
             break None;
         }
-        kept.push(fkk);
+        kept.push((fkk, began, at.at));
         // An act that was read has the message it was read from.
         let earlier = match asked {
             Some(asked) => events_at(pool, instance_id, asked).await,
@@ -5041,13 +5075,14 @@ pub(crate) async fn worn_before(
             None => break None,
         }
     };
-    kept.into_iter().rev().fold(base, |had_on, fkk| {
+    let mut had_on = base;
+    for (fkk, began, by) in kept.into_iter().rev() {
         if fkk {
-            Some(crate::prompt::half_over(had_on.as_deref()))
-        } else {
-            had_on
+            had_on = Some(crate::prompt::half_over(had_on.as_deref()));
         }
-    })
+        had_on = coat_off(pool, instance_id, had_on, Some(began), by, false).await;
+    }
+    had_on
 }
 
 /// What the persona `instance_id` wears for the event `foreground`: what she
@@ -5218,14 +5253,10 @@ pub(crate) async fn state_for_picture(
 
 /// `line`, the engine's clothing for the event `foreground` (its kind and
 /// when it began), with a coat over it for a persona who fears the cold
-/// (`cold`): [`crate::prompt::COAT_LINE`] where [`crate::prompt::coat_applies`]
-/// and she has not been stripped of it since the event began, neither by
-/// this turn's own accepted `ask_strip` or `strip` (`stripped_now`) nor by
-/// one on a user's message of any session of `instance_id` from the event's
-/// start to `by` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
-/// coat-design.md §8.2). `line` unchanged otherwise; nothing is read where
-/// the coat cannot apply. Fail-open: a failed read is warned and the coat
-/// stays on.
+/// (`cold`): [`crate::prompt::COAT_LINE`] where [`crate::prompt::coat_applies`],
+/// unless [`coat_off`] finds her stripped of it since the event began (spec
+/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.2).
+/// `line` unchanged otherwise; nothing is read where the coat cannot apply.
 pub(crate) async fn coat_over(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
@@ -5238,21 +5269,50 @@ pub(crate) async fn coat_over(
     by: chrono::DateTime<chrono::Utc>,
     stripped_now: bool,
 ) -> Option<String> {
-    let (Some(l), Some((kind, since))) = (line.as_deref(), foreground) else {
-        return line;
-    };
-    if stripped_now || !crate::prompt::coat_applies(l, kind, cold) {
+    match (line.as_deref(), foreground) {
+        (Some(l), Some((kind, since))) if crate::prompt::coat_applies(l, kind, cold) => {
+            let coat = Some(crate::prompt::COAT_LINE.to_string());
+            coat_off(pool, instance_id, coat, Some(since), by, stripped_now).await
+        }
+        _ => line,
+    }
+}
+
+/// `line` with the coat taken off: 「什么都没穿」 for
+/// [`crate::prompt::COAT_LINE`] once she has accepted an `ask_strip` or a
+/// `strip` in the event she wears it in, this turn (`stripped_now`) or on a
+/// user's message of any session of `instance_id` from `since`, the event's
+/// start, to `by` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
+/// coat-design.md §8.2). Any other line, and the coat without `since`, is
+/// returned unchanged without a read. Fail-open: a failed read is warned and
+/// the coat stays on.
+pub(crate) async fn coat_off(
+    pool: &sqlx::PgPool,
+    instance_id: Uuid,
+    line: Option<String>,
+    since: Option<chrono::DateTime<chrono::Utc>>,
+    by: chrono::DateTime<chrono::Utc>,
+    stripped_now: bool,
+) -> Option<String> {
+    if line.as_deref() != Some(crate::prompt::COAT_LINE) {
         return line;
     }
+    let naked = || Some("什么都没穿".to_string());
+    if stripped_now {
+        return naked();
+    }
+    let Some(since) = since else {
+        return line;
+    };
     match (ChatRepo { pool })
         .strip_accepted_between(instance_id, since, by)
         .await
     {
-        Ok(true) => line,
-        Ok(false) => Some(crate::prompt::COAT_LINE.to_string()),
+        Ok(true) => naked(),
+        Ok(false) => line,
         Err(e) => {
             tracing::warn!(%instance_id, "coat: strip read failed: {e}");
-            Some(crate::prompt::COAT_LINE.to_string())
+            line
         }
     }
 }
@@ -7516,9 +7576,10 @@ pub(crate) fn run_stream_with(
                 // of the act or of the event, from the start of the event
                 // under way (the turn's own moment when this turn places it)
                 // until an `ask_strip` or a `strip` she accepted since, this
-                // turn's own included (spec 2026-12-08-card-v1-5-persona-keys-
-                // weather-rides-and-coat-design.md §8.2). An accepted
-                // `ask_wear` gets no coat.
+                // turn's own included; an act that keeps her line keeps the
+                // coat she was shown in before it, until such a strip (spec
+                // 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+                // design.md §8.2). An accepted `ask_wear` gets no coat.
                 let began = match placed {
                     Some(kind) if kind.slot() == eros_engine_core::events::Slot::Foreground => {
                         Some(current.at)
@@ -7550,18 +7611,34 @@ pub(crate) fn run_stream_with(
                     // ladder-and-ask-wear-fkk-design.md §7.3, §7.4).
                     (clothing, None, action_undress)
                 } else if let Some((i, _)) = &passion {
-                    let clothing = coat_over(
-                        &state.pool,
-                        user_msg.instance_id,
-                        Some(i.her_clothing.clone()),
-                        began.map(|at| {
-                            (eros_engine_core::events::EventKind::HavingSexTogether, at)
-                        }),
-                        traits.fear_cold,
-                        current.at,
-                        stripped_now,
-                    )
-                    .await;
+                    // A line the act keeps carries the coat she was shown in
+                    // before it, and a strip during the act takes it off; no
+                    // coat is put on over a kept line.
+                    let her = Some(i.her_clothing.clone());
+                    let clothing = if i.kept {
+                        coat_off(
+                            &state.pool,
+                            user_msg.instance_id,
+                            her,
+                            began,
+                            current.at,
+                            stripped_now,
+                        )
+                        .await
+                    } else {
+                        coat_over(
+                            &state.pool,
+                            user_msg.instance_id,
+                            her,
+                            began.map(|at| {
+                                (eros_engine_core::events::EventKind::HavingSexTogether, at)
+                            }),
+                            traits.fear_cold,
+                            current.at,
+                            stripped_now,
+                        )
+                        .await
+                    };
                     (clothing, None, None)
                 } else {
                     let placing = if placed.is_some() {
@@ -13876,6 +13953,234 @@ data: [DONE]\n\n";
         }
     }
 
+    /// A 1:1 turn during a sex act whose stored action is `act`, placed 10
+    /// minutes before the turn, after `before` (a kind placed 30 minutes
+    /// before the turn, still under way) when given; the persona's card is
+    /// `art`, and each `(minutes, type)` of `strips` an accepted action of
+    /// that type on a user message of the session, sent that many minutes
+    /// before the turn. A text turn reads the reply, any other a forced
+    /// picture. `tweak` is applied to the turn's message, under `verdict`.
+    #[allow(clippy::too_many_arguments)]
+    async fn coat_sex_turn(
+        pool: &PgPool,
+        art: serde_json::Value,
+        before: Option<&str>,
+        act: serde_json::Value,
+        strips: &[(i64, &str)],
+        text: bool,
+        verdict: Option<serde_json::Value>,
+        tweak: impl FnOnce(&mut PersistedUserMessage),
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        let mut placed: Vec<(&str, i64, Option<serde_json::Value>)> = Vec::new();
+        if let Some(kind) = before {
+            placed.push((kind, 30, None));
+        }
+        placed.push(("having_sex_together", 10, Some(act)));
+        let sent: Vec<(i64, &str, serde_json::Value)> = strips
+            .iter()
+            .map(|(mins, kind)| {
+                (
+                    *mins,
+                    "user",
+                    serde_json::json!({"action": {"type": kind, "response": "accept"}}),
+                )
+            })
+            .collect();
+        let models = if text {
+            vec![("primary", primary_replies())]
+        } else {
+            vec![]
+        };
+        steward_turn_after(
+            pool,
+            "",
+            models,
+            verdict,
+            Some(art),
+            &[],
+            &placed,
+            &sent,
+            |m| {
+                if text {
+                    m.image = None;
+                }
+                tweak(m);
+            },
+        )
+        .await
+    }
+
+    /// The stored `sex_together` that keeps her line (`remain_clothing:
+    /// true`), and one with the defaults.
+    fn kept_sex() -> serde_json::Value {
+        serde_json::json!({"type": "sex_together", "remain_clothing": true, "response": "accept"})
+    }
+
+    fn default_sex() -> serde_json::Value {
+        serde_json::json!({"type": "sex_together", "response": "accept"})
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2 (Review: the coat under `remain_clothing: true`): an act that
+    /// keeps her line, asked during a dry naked event that showed her in the
+    /// coat, keeps the coat: in the reply, the composer and the audit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn remain_clothing_keeps_the_coat_she_was_shown_in(pool: PgPool) {
+        use crate::prompt::COAT_LINE;
+        let cold = serde_json::json!({"fear_cold": true});
+        let ski = Some("naked_skiing_together");
+        let (_, mock, _) = coat_sex_turn(
+            &pool,
+            cold.clone(),
+            ski,
+            kept_sex(),
+            &[],
+            true,
+            None,
+            |_| {},
+        )
+        .await;
+        let reply = primary_system_prompt(&mock).await;
+        assert!(
+            reply.contains(&format!("- 此刻的穿着：{COAT_LINE}")),
+            "{reply}"
+        );
+        let (frames, mock, session) =
+            coat_sex_turn(&pool, cold, ski, kept_sex(), &[], false, None, |_| {}).await;
+        assert_eq!(image_requests(&frames), 1);
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains(&format!("[此刻穿着]\n{COAT_LINE}\n")),
+            "{composer}"
+        );
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], COAT_LINE, "{inputs}");
+    }
+
+    /// §8.2 (Review): an act that keeps her line keeps exactly what the
+    /// event before it showed her in. Stripped there, she stays bare; a strip
+    /// before that event began leaves the coat on; a wet event before it
+    /// showed no coat, and none is put on for the act.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn remain_clothing_keeps_her_as_the_event_before_showed_her(pool: PgPool) {
+        use crate::prompt::COAT_LINE;
+        let cold = serde_json::json!({"fear_cold": true});
+        for (before, strips, line) in [
+            (
+                "naked_skiing_together",
+                vec![(20, "ask_strip")],
+                "什么都没穿",
+            ),
+            ("naked_skiing_together", vec![(20, "strip")], "什么都没穿"),
+            ("naked_skiing_together", vec![(40, "ask_strip")], COAT_LINE),
+            ("skinny_dipping_together", vec![], "什么都没穿"),
+        ] {
+            let (frames, mock, session) = coat_sex_turn(
+                &pool,
+                cold.clone(),
+                Some(before),
+                kept_sex(),
+                &strips,
+                false,
+                None,
+                |_| {},
+            )
+            .await;
+            assert_eq!(image_requests(&frames), 1, "{before} {strips:?}");
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert!(
+                composer.contains(&format!("[此刻穿着]\n{line}\n")),
+                "{before} {strips:?}: {composer}"
+            );
+            let inputs = newest_inputs(&pool, session).await;
+            assert_eq!(inputs["clothing"], line, "{before} {strips:?}: {inputs}");
+        }
+    }
+
+    /// §8.2 (Review): a coat she carried into the act comes off with a
+    /// `strip` she accepts during it: on the turn of the strip and on the
+    /// turns after it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_strip_during_the_act_takes_a_carried_coat_off(pool: PgPool) {
+        let cold = serde_json::json!({"fear_cold": true});
+        let ski = Some("naked_skiing_together");
+        let (frames, _, session) = coat_sex_turn(
+            &pool,
+            cold.clone(),
+            ski,
+            kept_sex(),
+            &[],
+            false,
+            Some(serde_json::json!({
+                "action": "reply_text", "inner_state": "", "action_response": "accept"
+            })),
+            |m| {
+                m.action = Some(eros_engine_core::types::UserAction::Strip);
+                m.memory_scope = eros_engine_core::scope::MemoryScope::Full;
+                m.affinity_scope = eros_engine_core::scope::AffinityScope::full();
+            },
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "什么都没穿", "{inputs}");
+        let (_, _, session) = coat_sex_turn(
+            &pool,
+            cold,
+            ski,
+            kept_sex(),
+            &[(5, "strip")],
+            false,
+            None,
+            |_| {},
+        )
+        .await;
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "什么都没穿", "{inputs}");
+    }
+
+    /// §8.2: in an act with the defaults, a `strip` she accepted on an
+    /// earlier turn of the act keeps the coat off; without one it is on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_strip_earlier_in_an_act_with_the_defaults_keeps_the_coat_off(pool: PgPool) {
+        use crate::prompt::COAT_LINE;
+        let cold = serde_json::json!({"fear_cold": true});
+        for (strips, line) in [(vec![(5, "strip")], "什么都没穿"), (vec![], COAT_LINE)] {
+            let (_, _, session) = coat_sex_turn(
+                &pool,
+                cold.clone(),
+                None,
+                default_sex(),
+                &strips,
+                false,
+                None,
+                |_| {},
+            )
+            .await;
+            let inputs = newest_inputs(&pool, session).await;
+            assert_eq!(inputs["clothing"], line, "{strips:?}: {inputs}");
+        }
+    }
+
+    /// §8.2: without `fear_cold`, an act that keeps her line after a dry
+    /// naked event keeps her bare.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn remain_clothing_without_fear_cold_stays_bare(pool: PgPool) {
+        let (_, _, session) = coat_sex_turn(
+            &pool,
+            serde_json::json!({}),
+            Some("naked_skiing_together"),
+            kept_sex(),
+            &[],
+            false,
+            None,
+            |_| {},
+        )
+        .await;
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "什么都没穿", "{inputs}");
+    }
+
     /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
     /// §8.2: the turn of an accepted `ask_strip` or `strip` during a naked
     /// event, or in bed, has the coat off already; sex she accepts has it on.
@@ -14935,6 +15240,77 @@ data: [DONE]\n\n";
             act_now(&pool, instance_id, None, Some("米色开衫"), true).await,
             lines("米色开衫，解开了一半", "穿着衣服")
         );
+    }
+
+    /// Spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
+    /// §8.2: for a persona who fears the cold, an act that keeps her line
+    /// reads what each step before it showed her in: the coat of a dry naked
+    /// event she was not stripped in, carried through an act that kept it,
+    /// and taken off by a `strip` she accepted during that act. Without
+    /// `fear_cold` there is no coat to carry.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn acts_in_a_row_carry_the_coat_she_was_shown_in(pool: PgPool) {
+        use crate::prompt::COAT_LINE;
+        let cold = crate::prompt::WaterWear {
+            cold: true,
+            ..pair_wear(true)
+        };
+        // (fear_cold, a strip during the first act, the second act's line)
+        for (wear, strip, line) in [
+            (cold, false, COAT_LINE),
+            (cold, true, "什么都没穿"),
+            (pair_wear(true), false, "什么都没穿"),
+        ] {
+            let (_g, instance_id, session_id) =
+                seed_persona_and_session(&pool, Uuid::new_v4()).await;
+            seed_row(
+                &pool,
+                instance_id,
+                session_id,
+                "streaking_together",
+                40,
+                -20,
+                None,
+            )
+            .await;
+            let first = seed_asked(&pool, session_id, 31, remain_json(false)).await;
+            seed_row(
+                &pool,
+                instance_id,
+                session_id,
+                "having_sex_together",
+                30,
+                20,
+                Some(first),
+            )
+            .await;
+            if strip {
+                seed_asked(
+                    &pool,
+                    session_id,
+                    25,
+                    serde_json::json!({"type": "strip", "response": "accept"}),
+                )
+                .await;
+            }
+            let second = seed_asked(&pool, session_id, 21, remain_json(false)).await;
+            seed_row(
+                &pool,
+                instance_id,
+                session_id,
+                "having_sex_together",
+                20,
+                -40,
+                Some(second),
+            )
+            .await;
+            assert_eq!(
+                act_with(&pool, instance_id, None, None, wear).await,
+                lines(line, "什么都没穿"),
+                "cold {} strip {strip}",
+                wear.cold
+            );
+        }
     }
 
     /// §4.3: the same act sent again while it is under way keeps its line.
@@ -36759,9 +37135,10 @@ data: [DONE]\n\n"
     }
 
     /// [`steward_turn_seeded`] with each `(kind, minutes)` of `placed` an
-    /// event of `kind` placed by an earlier user message of the session sent
-    /// `minutes` before the turn's: the row points at that message, starts
-    /// then and ends an hour later.
+    /// event of `kind` placed by an earlier user message of the session: the
+    /// row starts `minutes` before the turn's message and ends an hour later,
+    /// and points at that message, sent a second before the row starts, as
+    /// her answer writes the row after the message.
     #[allow(clippy::too_many_arguments)]
     async fn steward_turn_placed(
         pool: &PgPool,
@@ -36966,7 +37343,7 @@ data: [DONE]\n\n"
                  VALUES ($1, 'user', '一起去吧', $2, COALESCE($3, '{}'::jsonb)) RETURNING id",
             )
             .bind(session_id)
-            .bind(at)
+            .bind(at - chrono::Duration::seconds(1))
             .bind(
                 action
                     .as_ref()
