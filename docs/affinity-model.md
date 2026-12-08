@@ -255,7 +255,8 @@ A chat turn can carry a user action (see the `action` field in
 [api-reference.md](api-reference.md)). The PDE judge decides before the reply
 whether the persona accepts it; without a definite refusal the engine accepts,
 except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert, an ice treat or a milk tea her persona does not take, or the
-user's ask to smoke, smoke weed, drink or eat hot pot with her when she does not, which a
+user's ask to smoke, smoke weed, drink, eat hot pot or cook with her, or to treat her to a meal
+or a milk tea or have her treat, when she does not (or, for her treat, when she loves money), which a
 roll can refuse whatever the judge says
 ([persona settings](life-events-needs.md#persona-settings)).
 
@@ -295,7 +296,8 @@ roll can refuse whatever the judge says
   `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together`, `disco_together`,
   `view_house_together` or `high_speed_rail_together` to one whose `setting` is, are refused the same way and drop no line. The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
-  `drink_together` or `hotpot_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
+  `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`
+  or `cook_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
@@ -339,6 +341,9 @@ a chat turn: no judge runs.
   | `sleep_together` | no drop | chemistry |
   | `fall_asleep_together` | no drop | chemistry |
   | `bathe_together` | no drop | chemistry |
+  | `travel_together` | no drop | no drop |
+  | `formal_dinner` | no drop | no drop |
+  | `eat_together` | no drop | no drop |
 
   Each line named falls one tier by the landing rule of a refused action: the
   same relative position one tier down, both axes of the line scaled by the
@@ -551,7 +556,7 @@ status underneath unchanged.
   positive committed delta on the four line axes is halved
   ([above](#life-choice-drops-and-the-cold-war-halving)). She asks nothing warm
   (`confess`, `partner_up`, `propose`, her sleep ask, `bathe_together`,
-  `travel_together`), and from a breakable status she can ask to break up.
+  `travel_together`, `formal_dinner`, `eat_together`), and from a breakable status she can ask to break up.
 - **She says so** when a streak starts it, in one proactive message generated
   under the engine's default scopes, with no choice row,
   `metadata.proactive = 'cold_war'`. The flag is committed first: a

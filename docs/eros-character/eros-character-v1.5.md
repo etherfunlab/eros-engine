@@ -119,6 +119,8 @@ them. `dance`, `naturism`, `risky` and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.6: [eros-character-v1.6.md](eros-character-v1.6.md).
+
 - **1.5** adds the `reading`, `bet`, `traditional`, `loves_family`,
   `loves_money`, `fear_cold`, `fear_heat`, `narcissistic`, `decorum` and
   `politics` keys and the `milk_tea` habit key. Nothing else about the document
