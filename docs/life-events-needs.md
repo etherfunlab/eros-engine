@@ -1595,7 +1595,7 @@ places is in its kind's group: the shower or bath of her `bathe_together` is nat
 | her reply `emotional` (when the tone is on) | no | yes | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | no |
-| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, sunbathing, a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | engine-written for a scuba dive and a surf, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold |
+| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a swim, sunbathing, a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | engine-written for a scuba dive and a surf, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
 | `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
 
 The first two rows, the taste keys and [what a refusal costs](#what-a-refusal-costs) read an
@@ -1716,11 +1716,13 @@ act, and `fkk: true` on the same action half undoes that:
 | what she had on | her `[此刻穿着]` | with `fkk: true` |
 |---|---|---|
 | 什么都没穿 | 什么都没穿 | 什么都没穿 |
+| [the coat line](#the-coat) | the coat line | the coat line |
 | a line | that line | `{line}，解开了一半` |
 | a line already half undone, or 半裸 | that line | that line |
 | nothing known | 穿着衣服 | `衣服，解开了一半` |
 
-The user's side in `[亲密]` reads 什么都没穿 when hers does, and otherwise 穿着衣服, or
+The user's side in `[亲密]` reads 什么都没穿 when hers is naked, the coat line included, and
+otherwise 穿着衣服, or
 `衣服，解开了一半` with `fkk`. Without `remain_clothing: true`, `fkk` changes nothing on a
 `sex_together`.
 
@@ -1736,6 +1738,11 @@ What she had on is read from the event under way at the user's message that aske
 | anything else, or nothing | her stored outfit, when it was inside the 45-minute window at that message |
 
 Where that event is one the user's `fkk` half undressed, her line is half undone as it was shown.
+For a persona who fears the cold, what she had on is the coat line where she was shown in the coat:
+after a dry naturism kind, a dry kind the user's `fkk` left both naked in, or a
+`having_sex_together` that had her naked, unless an accepted `ask_strip` or `strip` took the coat
+off after that event began; and after an act that itself kept its clothes, until an `ask_strip` or
+`strip` accepted during that act ([the coat](#the-coat)).
 Nothing is stored: the turn that accepts reads the events it already holds, and every later turn
 of the act's event reads the events under way at the asking message again, so the line holds for
 the whole event. The swimsuit is the one her history gave her at that message: her first act,
@@ -1748,7 +1755,8 @@ The built-in composer prompt reads it: her clothing is `[此刻穿着]`, the use
 over what `[此刻状态]` would imply, and the composition follows who leads
 ([the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)).
 A group picture and an event message's picture hold no action and no `user_gender`: there
-`having_sex_together` reads 什么都没穿 and the plain label, with no `[亲密]`. `protection` adds
+`having_sex_together` reads 什么都没穿 (the coat line for a persona who fears the cold) and the
+plain label, with no `[亲密]`. `protection` adds
 nothing to a picture: `[此刻穿着]` and `[亲密]` are as with protection, the event's label stays
 和对方上床, and the composer and the wardrobe steward meet the words only where they quote the
 user's row.
@@ -1832,8 +1840,8 @@ While the foreground of a picture is one of these kinds, the engine writes the c
 | a kind the user's `fkk` leaves both naked ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | 什么都没穿, over every row above |
 | a kind with a naturism counterpart that the user's `fkk` half undresses | the line it would read without `fkk`, or 衣服 when it reads none, followed by ，解开了一半; a line that is already 什么都没穿 stays |
 
-Where the line is 什么都没穿 on dry land, a persona whose `fear_cold` is `true` wears a coat over
-it ([the coat](#the-coat)).
+Where the line is 什么都没穿 on dry land, sunbathing aside, a persona whose `fear_cold` is `true`
+wears a coat over it ([the coat](#the-coat)).
 
 **Her swimsuit** follows `art_metadata.gender`, the pair's romance compatibility, her virginity and
 the chemistry tier. A female persona of a romance-compatible pair:
@@ -1959,16 +1967,24 @@ has her naked on dry land. Where the engine's line would be 什么都没穿, it 
   comes with streaking, a naked hike, ski, horse ride, yoga session, dance or massage, with sex,
   and with a dry action `fkk` leaves both naked in; never in a swim, a dive, a surf, a hot spring,
   the sauna, a shower, a bath or while sunbathing.
-- **Not touched.** Every other line: a half-naked or custom side of a `sex_together`,
-  `remain_clothing`, the half-undone line `fkk` gives a compatible pair, the swim and sauna ladders,
-  an `ask_wear`'s line, what an `ask_strip` or a `strip` writes outside a naked event, and her own
-  `strip` event. Her own `showering`, `bathing` and `streaking` have no engine line and get none.
+- **Not touched.** Every other line: a half-naked or custom side of a `sex_together`, the
+  half-undone line `fkk` gives a compatible pair, the swim and sauna ladders, an `ask_wear`'s line,
+  what an `ask_strip` or a `strip` writes outside a naked event, and her own `strip` event. Her own
+  `showering`, `bathing` and `streaking` have no engine line and get none.
 - **Taking it off.** An accepted `ask_strip`, at any rung, or an accepted `strip`, made while the
   event is under way, takes the coat off for the rest of the event, the turn of the action
   included: from then on the line is 什么都没穿. The engine reads it from the accepted actions
-  stored since the event started; nothing is stored for it and nothing is reset. A refused one, or
-  one accepted before the event started, leaves the coat on, and the next naked event starts with
-  it on.
+  stored since the event started, in any of her sessions with the user; nothing is stored for it
+  and nothing is reset. A refused one, or one accepted before the event started, leaves the coat
+  on, and the next naked event starts with it on, except a `sex_together` with
+  `remain_clothing: true` (below).
+- **Kept clothes.** A `sex_together` with `remain_clothing: true` puts no coat on: it keeps what
+  she had on when the user asked ([the passion group](#the-passion-group)). That is the coat line
+  when she was shown in it then: the event under way at that message was a dry naked one, and no
+  accepted `ask_strip` or `strip` had taken the coat off since it began. An accepted `ask_strip` or
+  `strip` while the act's event is under way, the turn of the action included, takes the carried
+  coat off. Only a 1:1 chat picture reads `remain_clothing`: a group picture and an event message's
+  picture of `having_sex_together` put the coat on from the act's start, as in any dry naked event.
 - **Still naked.** The coat changes the words, not the state. Every test of whether she is naked
   reads the coat line as naked: `fkk` leaves it as it is, as it leaves 什么都没穿, and the user's
   side in `[亲密]` reads 什么都没穿 when hers is the coat line.
