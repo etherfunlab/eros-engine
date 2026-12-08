@@ -11,7 +11,7 @@ tense. Neither tells her how to behave; the exception is an event that is silenc
 offline kinds). A
 third piece sits on top of both: *life choices*. She can ask the user what they are to each
 other (confess, offer a partnership, propose, break up), ask to spend the night, to bathe
-together or to go away together ([life choices](#life-choices)); and when the user wears her
+together, to go away together or to eat together ([life choices](#life-choices)); and when the user wears her
 patience out, the pair falls into a cold war ([the cold war](#the-cold-war)).
 
 Request and response shapes are in [api-reference.md](api-reference.md), the judge's
@@ -98,7 +98,9 @@ moves two needs by one level each:
 −1 is one level toward `low` and +1 one level toward `high`, stopping at the ends. The
 quantity is ignored: one give moves one level. An accepted `smoke_together`,
 `smoke_weed_together`, `drink_together` or `hotpot_together` moves them as a give of one
-`cigarette`, `herb`, `alcohol` or `cuisine` does ([together actions](#showering-bathing-and-the-sauna-together)).
+`cigarette`, `herb`, `alcohol` or `cuisine` does, a `treat_meal`, `ask_treat_meal` or
+`cook_together` as one `cuisine`, and a `treat_milk_tea` or `ask_treat_milk_tea` as one
+`milk_tea`, which moves nothing ([together actions](#showering-bathing-and-the-sauna-together)).
 
 *Accepted* means the turn's effective response is accept. A judge refusal, or the habit roll
 forcing a refusal ([the habit roll](model-config.md#taskspde_decision--opt-in-llm-pde-judge)),
@@ -145,7 +147,7 @@ the rating, and stops there:
 Time away makes her want company; emotional need and the wish to go out or stay in settle
 toward the middle. A `low` social rated at noon reads `mid` at midnight and `high` from noon
 the next day. The habits are the persona's `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`,
-`sugar`, `salty`, `spicy`, `hotpot`, `ice` and `milk_tea` keys
+`sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea` and `cooking` keys
 ([Persona settings](#persona-settings)); `false` and absent count alike. The more of them are
 `true`, the sooner the craving comes back after the judge rated it down. A rating
 stored without `outing` and `indulgence` reads both as `mid`; one that still carries `hunger`
@@ -192,7 +194,7 @@ again shows the judge the same line.
   `indulgence` shows only at `high`. It names one thing she uses, picked at random each turn
   among the habit keys set to `true`: `smoking` 很想抽根烟, `alcoholic` 很想喝一杯, `drug`
   很想抽口大麻, `coffee` 很想喝杯咖啡, `gluttony` 很想吃顿好的, `sugar` 很想吃点甜的, `salty`
-  很想吃点咸的, `spicy` 很想吃点辣的, `hotpot` 很想吃顿火锅, `ice` 很想吃点冰的, `milk_tea` 很想喝杯奶茶. With no key `true` it reads 很想放纵一下. Every need at `mid` (a `low`
+  很想吃点咸的, `spicy` 很想吃点辣的, `hotpot` 很想吃顿火锅, `ice` 很想吃点冰的, `milk_tea` 很想喝杯奶茶, `cooking` 很想下厨做顿饭. With no key `true` it reads 很想放纵一下. Every need at `mid` (a `low`
   `indulgence` counts the same), or no rating, adds nothing and leaves the prompt
   unchanged. A judged turn's reply is written with the levels the turn ends with: the
   levels written to its row (with the needs an accepted give moved taken from the baseline), otherwise the
@@ -245,12 +247,13 @@ cooldowns and ranges are in `rule`, and the category values in `category_rule`, 
 
 A duration written as a range is drawn uniformly in whole hours when the event starts.
 
-Fifty-three more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
+Fifty-seven more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
 (为分开的事闹得不愉快), `traveling_together` (和对方一起旅行), `bathing_together`
 (和对方一起洗澡), `on_a_date` (和对方约会), `showering_together` (和对方一起淋浴),
-`sauna_together` (和对方一起蒸桑拿), the forty-five kinds of the other together actions, from
-`using_toilet_together` to `on_high_speed_rail_together`
-([together actions](#showering-bathing-and-the-sauna-together)), and `custom_together`
+`sauna_together` (和对方一起蒸桑拿), the forty-eight kinds of the other together actions, from
+`using_toilet_together` to `cooking_together`
+([together actions](#showering-bathing-and-the-sauna-together)), `formal_dinner_together`
+(和对方一起吃正式大餐, [a meal or a formal dinner](#a-meal-or-a-formal-dinner)) and `custom_together`
 (和对方一起做一件事, [below](#together-in-the-users-own-words)). The first two belong to the
 retired ask for space: the engine no longer writes them, and they remain only in stored data
 ([where the choice is stored](#where-the-choice-is-stored)). They are
@@ -261,17 +264,20 @@ user accepts her suggestion ([going away together](#going-away-together)),
 accepts her ask for a bath, one or the other at even odds ([a bath together](#a-bath-together)),
 or when she accepts the user's `shower_together` or `bath_together`, `sauna_together` a 1-hour
 `short` incident it writes when she accepts the user's `sauna_together`
-([together actions](#showering-bathing-and-the-sauna-together)), the forty-five others the incidents
+([together actions](#showering-bathing-and-the-sauna-together)), the forty-eight others the incidents
 it writes when she accepts the user's other together actions, all `short` but the `mid`
 `asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`, `adventuring_together`, `fishing_together`,
 `naked_hiking_together`, `naked_skiing_together`, `disco_together`, `rock_climbing_together`,
 `eating_mushrooms_together` and `on_high_speed_rail_together` (`having_sex_together` and
 `asleep_together` are also written when the user accepts her `sleep_together` or `fall_asleep_together`,
-[the romantic choices](#the-romantic-choices)), `custom_together` a 1-hour `short` incident it
+[the romantic choices](#the-romantic-choices), and `eating_together` when the user accepts her
+`eat_together`), `formal_dinner_together` a `mid` incident of 2 to 3 hours it writes only when the
+user accepts her `formal_dinner` ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)),
+`custom_together` a 1-hour `short` incident it
 writes when she accepts the user's `custom_together`, and `on_a_date` a `short`
 incident of 1 or 4 hours it writes when she accepts the user's date invitation
 ([activities.md](activities.md#the-event)).
-None of the fifty-three has a draw rule, and the caller's `kinds` rejects them.
+None of the fifty-seven has a draw rule, and the caller's `kinds` rejects them.
 
 ### The draw
 
@@ -403,7 +409,7 @@ The rung (1 to 3) is read from the session's affinity, time-decayed as in a chat
 
 ### Persona settings
 
-Thirty-four keys in the persona genome's `art_metadata`, read by the engine and written by whoever
+Thirty-five keys in the persona genome's `art_metadata`, read by the engine and written by whoever
 authors the persona, sit beside `gender`, `birthday` and `timezone`:
 
 | key | value | effect |
@@ -421,14 +427,14 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `setting` | `"modern"` (default), `"fantasy"` | the world she lives in ([below](#her-world)); a persona that is not `fantasy` refuses the user's `fight_together`, and a `fantasy` one the user's `cycle_together`, `disco_together`, `view_house_together` and `high_speed_rail_together` ([together actions](#showering-bathing-and-the-sauna-together)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea: how fast `indulgence` comes back ([drift](#drift-between-ratings)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty` and `spicy` are the key of no item), or the user's ask to smoke, smoke weed, drink or eat hot pot with her (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed` |
-| `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, and a `hotpot_together`, take the habit roll (below), whatever her other keys say; a `milk_tea` passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear`, `towel` or `leaves`, and a thrill together action, an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, `risky` otherwise ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.5.md#the-trait-sentences)) |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: how fast `indulgence` comes back ([drift](#drift-between-ratings)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot or cook with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed` |
+| `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
+| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear`, `towel` or `leaves`, and a thrill together action, an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, `risky` otherwise ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.6.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
 | `narcissistic` | `true`, `false`, absent (default) | within `short`: `true` weighs `taking_selfie` 3 times, and adds a sentence to her reply prompt |
 | `fear_heat` | `true`, `false`, absent (default) | within `short`: `true` weighs `want_hot_spring` and `want_sauna` a third, so she seldom asks for what she then turns down: she refuses the user's sauna, hot spring, sunbathing and hot pot two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). It adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it |
 | `fear_cold` | `true`, `false`, absent (default) | no event reads it. `true` makes her refuse the user's ski two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)) and keeps a coat on her when the engine has her naked on dry land ([the coat](#the-coat)); it adds a sentence to her reply prompt, and the wardrobe steward reads it |
-| `loves_money` | `true`, `false`, absent (default) | no event reads it. `true` makes her take a `tip` or a give of a valuable two times in three before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)), and adds a sentence to her reply prompt |
+| `loves_money` | `true`, `false`, absent (default) | no event reads it. `true` makes her take a `tip` or a give of a valuable two times in three before the judge, and turn down the user's `ask_treat_meal` and `ask_treat_milk_tea` two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)), and adds a sentence to her reply prompt |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
 flight attendant with both `true` travels often, works her trips as before, and spends her
@@ -471,7 +477,7 @@ category and sets how long her period lasts; after her first period, the one the
 her, the rest come on [her cycle](#her-cycle). `prefer_trip` raises the odds of a trip, not
 its frequency: the weekly category cooldown holds.
 
-The eleven habit keys reach the draw through the drift of `indulgence`, and three of them
+The twelve habit keys reach the draw through the drift of `indulgence`, and three of them
 (`smoking`, `alcoholic`, `drug`) also gate the habit kinds
 ([below](#getting-lost-her-habits-and-sex)). The judge's
 persona block (`[角色人格]`) does not list them, so she does not bring up tobacco, alcohol,
@@ -499,9 +505,13 @@ refusal. The judge's own answer stays in its audit payload. A habit key that is 
 never rolls, nor does a `diet` that is `false` or absent, nor any other item. A re-driven turn rolls again, as the judge decides again.
 
 A `smoke_together`, `smoke_weed_together` or `drink_together` is rolled the same way, as a give
-of one `cigarette`, `herb` or `alcohol`, on the `smoking`, `drug` or `alcoholic` key, and a
-`hotpot_together` on the `hotpot` key, `diet` and `fear_heat` (`gluttony` does not read it),
-still once whichever reasons apply ([what she loves and dislikes](#what-she-loves-and-dislikes)). Refused,
+of one `cigarette`, `herb` or `alcohol`, on the `smoking`, `drug` or `alcoholic` key; a
+`treat_meal` or `ask_treat_meal` as a give of one `cuisine`, on `gluttony` and `diet`; a
+`treat_milk_tea` or `ask_treat_milk_tea` as a give of one `milk_tea`, on the `milk_tea` key,
+which a diet lets pass; a `hotpot_together` on the `hotpot` key, `diet` and `fear_heat`, and a
+`cook_together` on the `cooking` key and `diet` (`gluttony` reads neither); and an
+`ask_treat_meal` or `ask_treat_milk_tea` on `loves_money` too, still once whichever reasons apply
+([what she loves and dislikes](#what-she-loves-and-dislikes)). Refused,
 the `[用户动作]` line ends with `，这次你不会答应` instead, and the chemistry line drops a tier,
 not bond; but a `smoke_weed_together` is a thrill action, so its refusal drops bond. No other
 action rolls.
@@ -563,7 +573,7 @@ kinds out without freezing the rest, so a kind the engine adds later is drawn to
 key in the object or an unknown kind anywhere rejects the request, so a misspelt `disallow`
 cannot quietly serve a kind it meant to exclude; a caller lists a new kind only once the
 engine knows it. Naming `snowing` does not lift its season: outside December, January and
-February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the forty-five kinds of the other together actions and `custom_together` are never drawn, so naming one anywhere in
+February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the forty-eight kinds of the other together actions, `formal_dinner_together` and `custom_together` are never drawn, so naming one anywhere in
 `kinds` is rejected the same way.
 
 Seven kinds carry adult themes: `sudden_desire`, `strip`, `streaking`, `having_sex`, `just_have_sex`, `masturbating`, and `pregnancy_scare`, which implies sex. The
@@ -1000,7 +1010,7 @@ Her period reads `月经中`; a late period under way is its label alone, `月�
   ([the romantic choices](#the-romantic-choices), [a bath together](#a-bath-together)).
 
 Her period touches nothing else: her needs, her tone, the affinity and her other asks
-(`fall_asleep_together`, `propose`, `travel_together`) are as on any day. A late period under
+(`fall_asleep_together`, `propose`, `travel_together`, `formal_dinner`, `eat_together`) are as on any day. A late period under
 way rules nothing out, leads to nothing and changes no action or ask.
 
 **Her illness rate.** A derived period does not start the `body` category's cooldown; only the
@@ -1141,7 +1151,7 @@ some actions as one of those tastes: `loves_money`, `fear_cold` and `fear_heat`.
 | `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, and an `ask_wear` of `underwear`, `towel` or `leaves` ([asking her to change](#asking-her-to-change)) |
 | `risky` | every thrill together action, an `ask_wear` of `topless`, and `bet` when `bet` is `neutral` |
 | `bet` | `bet`, when it is `love` or `dislike` |
-| `loves_money: true` | a `tip`, and a `give` of a valuable, an item that leaves no lingering effect (`car`, `jewelry`, `book` and the rest), read as `love`; a consumable is not read |
+| `loves_money: true` | a `tip`, and a `give` of a valuable, an item that leaves no lingering effect (`car`, `jewelry`, `book` and the rest), read as `love`; a consumable is not read, nor is a meal or a milk tea the user treats her to. `ask_treat_meal` and `ask_treat_milk_tea` (below) |
 | `fear_cold: true` | `ski_together` and `ski_naked_together` (below) |
 | `fear_heat: true` | `sauna_together`, `hot_spring_together`, `hot_spring_naked_together`, `sunbathe_together` and `hotpot_together` (below) |
 
@@ -1166,7 +1176,7 @@ habit roll on `drug` first ([persona settings](#persona-settings)); the `risky` 
 when that did not refuse. `dance`, `naturism` and `risky` reach no prompt: a persona whose love of
 dancing should colour her talk says so in her persona text. `bet`, `loves_money`, `fear_cold` and
 `fear_heat` each add a sentence to her reply prompt
-([the character card](eros-character/eros-character-v1.5.md#the-trait-sentences)), and the roll
+([the character card](eros-character/eros-character-v1.6.md#the-trait-sentences)), and the roll
 reads them as it reads the others.
 
 A `sex_together` asked without protection takes the same roll, on one taste folded from `risky` and
@@ -1187,6 +1197,14 @@ that action costs: bond for a ski, bond and chemistry for a naked ski, chemistry
 as a neutral one does: the judge decides. `fear_heat` also weighs `want_hot_spring` and `want_sauna`
 a third ([persona settings](#persona-settings)), so she seldom asks for what she then turns down;
 both stay drawable.
+
+**Paying.** `loves_money: true` makes her pay reluctantly. The user's `ask_treat_meal` and
+`ask_treat_milk_tea` ask her to treat; she takes the love of money as one more reason for their
+habit roll, beside `gluttony: false` and `diet: true` for a meal and `milk_tea: false` for a milk
+tea ([persona settings](#persona-settings)), rolled once however many apply. So she turns them
+down two times in three before the judge, and a refusal drops chemistry, as any refusal of them
+does. The key does not read the user's own `treat_meal` or `treat_milk_tea`: a treat is a
+consumable.
 
 ### Asking her to strip
 
@@ -1373,7 +1391,7 @@ see. Her clothing in the message is 刚把衣服脱了, or 刚把「{outfit}」�
 
 The user can ask to take a shower, a bath or a sauna with her: the `shower_together`,
 `bath_together` and `sauna_together` actions, none of which carries a field
-([the send route](api-reference.md#post-compchatsession_idmessagestream)). Forty-five more
+([the send route](api-reference.md#post-compchatsession_idmessagestream)). Fifty more
 together actions ask her to do something else with the user (the table below); none carries a
 field but `sex_together`, whose fields are optional ([the passion group](#the-passion-group)).
 `custom_together` asks her to do something the user puts in words
@@ -1390,12 +1408,15 @@ or `high_speed_rail_together` for one that is. She refuses whatever
 the judge answers, with or without the LLM judge. No other together action is ruled out for the
 pair's scopes, the naturism ones included: naturism is not a romantic act. Without
 the LLM judge, or when its call fails, the rule engine accepts such an action, an incompatible
-pair's naturism action included. `smoke_together`, `smoke_weed_together`, `drink_together` and
-`hotpot_together` take the habit roll (below). A refusal places nothing and drops the lines
+pair's naturism action included. `smoke_together`, `smoke_weed_together`, `drink_together`,
+`hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea` and
+`cook_together` take the habit roll (below). A refusal places nothing and drops the lines
 [its group gives](#what-a-refusal-costs); an action her
 world rules out, or one her period refuses (below), drops no line; her own
 `bathe_together` ask ([a bath together](#a-bath-together)) and its cooldown neither read these
-actions nor are read by them.
+actions nor are read by them. Her `eat_together` and `formal_dinner` asks and their cooldowns do
+not read them either; they only wait while an event one of them placed is under way
+([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
 During her period ([her cycle](#her-cycle)), a `sex_together`, or a together action whose kind
 happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
@@ -1457,6 +1478,11 @@ An accepted one puts her in an event, written in the same transaction as the sto
 | `view_house_together` | `house_viewing_together` | 和对方一起看房 | 1 h | general | |
 | `hotpot_together` | `eating_hotpot_together` | 和对方一起吃火锅 | 1 h | general | |
 | `high_speed_rail_together` | `on_high_speed_rail_together` | 和对方一起坐高铁 | 2–3 h | general | |
+| `treat_meal` | `eating_together` | 和对方一起吃饭 | 1 h | general | |
+| `treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 h | general | |
+| `ask_treat_meal` | `eating_together` | 和对方一起吃饭 | 1 h | general | |
+| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 h | general | |
+| `cook_together` | `cooking_together` | 和对方一起下厨 | 1 h | general | |
 
 Each is a `short` incident but `asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`,
 `adventuring_together`, `fishing_together`, `naked_hiking_together`, `naked_skiing_together`, `disco_together`,
@@ -1464,12 +1490,12 @@ Each is a `short` incident but `asleep_together`, `fighting_together`, `hiking_t
 does. The event is keyed on the user's message, so a re-driven turn places it once. While a date
 of hers is on, nothing is placed: the date's `on_a_date` stays as it is and the date goes on.
 She does not tell the event, since her reply to the action already does; none is offline, so she
-still answers during `asleep_together`, and none of the forty-eight is drawn. Each fits both worlds
+still answers during `asleep_together`, and none of the fifty-one kinds is drawn. Each fits both worlds
 but `fighting_together`, `cycling_together`, `disco_together`, `house_viewing_together` and
 `on_high_speed_rail_together` ([her world](#her-world)). While it lasts it is the
 incident under way, so `正在经历`, the judge and the picture composer read it like any incident.
 The naturism kinds, `having_sex_together`, `using_toilet_together` and `asleep_together` stay out
-of the story director's events, as the outcome of her sleep ask does; the other thirty-two reach it.
+of the story director's events, as the outcome of her sleep ask does; the other thirty-five reach it.
 A row a user's together action placed points at the user's message that asked, whatever its
 kind, and reaches it without a narration: that message is not her telling.
 
@@ -1524,6 +1550,22 @@ as a give of it for the needs and the lingering effect, which read it as one unn
 chemistry. No moment is written to
 [the journal](memory-layers.md#the-journal).
 
+`treat_meal` and `treat_milk_tea` have the user treat her to a meal or a milk tea, and
+`ask_treat_meal` and `ask_treat_milk_tea` ask her to treat the user to one; `cook_together` asks
+her to cook with the user. The four treats behave as `drink_together` does and cooking as
+`hotpot_together` does: general habit actions of an hour, in both worlds, not in water, with no
+naturism counterpart, so `fkk` puts both of them naked for any pair. None carries a field. A meal
+and cooking have her take one `cuisine` and a milk tea one `milk_tea`, whoever pays, and each
+counts as a give of it for the habit roll ([persona settings](#persona-settings)), the needs it
+moves (a milk tea moves none) and the lingering effect, which reads it as one unnamed dish or
+one milk tea (`{"item": "cuisine", "quantity": 1}`, `{"item": "milk_tea", "quantity": 1}`); nothing
+marks it as a treat. `cook_together`'s roll reads `cooking`
+and `diet`, never `gluttony`. The two asks that she pay take `loves_money` as one more reason
+for the roll ([what she loves and dislikes](#what-she-loves-and-dislikes)); `fear_heat` reads
+none of the five. A refusal drops chemistry. The event's label is the same whoever pays; who
+paid is in the action's words, 想请你吃饭 and 想请你喝奶茶 for the user's treat, 想让你请我吃饭
+and 想让你请我喝奶茶 for the ask that she pay, and 想和你一起下厨 for cooking.
+
 `sex_together` is her own `sleep_together` ask made by the user, with optional fields of its own
 ([the passion group](#the-passion-group)). An accepted one settles her ask
 for the session ([the romantic choices](#the-romantic-choices)), and her accepted
@@ -1551,7 +1593,7 @@ Every together action, and the kind it places, is in one of four groups:
 
 | group | actions |
 |---|---|
-| general | `walk_together`, `jog_together`, `yoga_together`, `stargaze_together`, `ride_horse_together`, `drink_together`, `smoke_together`, `fall_asleep_together`, `workout_together`, `swim_together`, `cycle_together`, `hike_together`, `fish_together`, `dance_together`, `sing_together`, `hot_spring_together`, `sauna_together`, `massage_together`, `sunbathe_together`, `view_house_together`, `hotpot_together`, `high_speed_rail_together`, `custom_together` |
+| general | `walk_together`, `jog_together`, `yoga_together`, `stargaze_together`, `ride_horse_together`, `drink_together`, `smoke_together`, `fall_asleep_together`, `workout_together`, `swim_together`, `cycle_together`, `hike_together`, `fish_together`, `dance_together`, `sing_together`, `hot_spring_together`, `sauna_together`, `massage_together`, `sunbathe_together`, `view_house_together`, `hotpot_together`, `high_speed_rail_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `custom_together` |
 | naturism | `shower_together`, `bath_together`, `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `ski_naked_together`, `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together` |
 | thrill | `adventure_together`, `commit_crime_together`, `play_with_fire_together`, `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`, `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together` |
 | passion | `sex_together` |
@@ -1562,7 +1604,8 @@ the code the group is `ActionGroup`, and the two are `ActionGroup::Nude` and `Ac
 It is an action's group: a together action's, by the kind it places, and an `ask_wear`'s, by its
 style ([asking her to change](#asking-her-to-change)). A row her own accepted ask
 places is in its kind's group: the shower or bath of her `bathe_together` is naturism, the
-`having_sex_together` of her `sleep_together` passion.
+`having_sex_together` of her `sleep_together` passion, the `eating_together` of her
+`eat_together` and the `formal_dinner_together` of her `formal_dinner` general.
 
 **In water.** `swimming_together`, `scuba_diving_together`, `surfing_together`, `hot_spring_together`, `sauna_together`,
 `showering_together`, `bathing_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together` and
@@ -1618,7 +1661,7 @@ refused action ([affinity-model.md](affinity-model.md#refused-actions)):
 | a thrill action, an `ask_wear` of `topless` included | bond |
 | `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together`: the naturism counterparts of four of those outdoor six | bond and chemistry |
 | a `sex_together` that names its act | bond and chemistry |
-| any other, `custom_together`, the habit actions `smoke_together`, `drink_together` and `hotpot_together`, and every other `ask_wear` included | chemistry |
+| any other, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea` and `cook_together`, and every other `ask_wear` included | chemistry |
 
 The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
 period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
@@ -2329,7 +2372,7 @@ is likelier to draw `want_to_go_out`; the event reaches the judge's context; the
 
 A *life choice* is a real request she puts to the user, with a real cost on some answers. It is
 built from the machinery above: her ask is a proactive message, an accepted ask can place an
-event, and the user answers through one endpoint. There are eight kinds:
+event, and the user answers through one endpoint. There are ten kinds:
 
 | kind | she asks the user | rules |
 |---|---|---|
@@ -2341,6 +2384,8 @@ event, and the user answers through one endpoint. There are eight kinds:
 | `fall_asleep_together` | to fall asleep side by side, and no more | [the romantic choices](#the-romantic-choices) |
 | `travel_together` | to go away together | [going away together](#going-away-together) |
 | `bathe_together` | to take a bath together | [a bath together](#a-bath-together) |
+| `formal_dinner` | to a formal dinner | [a meal or a formal dinner](#a-meal-or-a-formal-dinner) |
+| `eat_together` | to eat a meal together | [a meal or a formal dinner](#a-meal-or-a-formal-dinner) |
 
 The first four are the only things that move the pair's
 [relationship status](affinity-model.md#relationship-status). Over any status the pair can fall
@@ -2352,7 +2397,7 @@ The engine checks at the end of every 1:1 text turn whose affinity evaluation co
 *judged turn*: the affinity evaluator ran and its verdict landed, whether or not the deployment
 runs the PDE judge), after the commit. It first starts or ends a [cold war](#the-cold-war), then
 checks the kinds in this order: `break_up`, `confess`, `partner_up`, then `propose` or her sleep
-ask, then `bathe_together`, then `travel_together`. Each kind has a trigger of its own, read from
+ask, then `bathe_together`, then `travel_together`, then `formal_dinner`, then `eat_together`. Each kind has a trigger of its own, read from
 the committed, time-decayed state, and every kind also needs:
 
 - **A fresh streak.** Only judged turns after the session's *streak anchor* count. The anchor is
@@ -2514,7 +2559,7 @@ that turn's reply, and ending one writes no message.
   session and on a date's settlement ([affinity-model.md](affinity-model.md#life-choice-drops-and-the-cold-war-halving)).
   Nothing drops when it starts.
 - She asks for nothing warm: no `confess`, `partner_up`, `propose`, `sleep_together`,
-  `fall_asleep_together`, `bathe_together` or `travel_together`.
+  `fall_asleep_together`, `bathe_together`, `travel_together`, `formal_dinner` or `eat_together`.
 - From a breakable status she can ask to break up ([below](#the-romantic-choices)).
 
 A pending choice or a date under way holds a cold war back neither from starting nor from ending.
@@ -2639,7 +2684,8 @@ sleep ask lives in the conversation only.
 `travel_together`: she suggests that the two of them go away together. It is warm like the
 romantic choices, but it does not read the pair's scopes, so a pair they never reach can be asked.
 
-**When she asks.** The check runs last, after the romantic ones and the bath's, after every
+**When she asks.** The check runs after the romantic ones and the bath's, and before her meal
+invitations ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)), after every
 judged 1:1 text turn, over the same committed, time-decayed state and the same clear runway and
 right session, and never while a cold war is on. It needs bond tier 3 or more and the 3 newest
 judged turns warm, and no background may be under way; her period is no background
@@ -2733,15 +2779,87 @@ The bath stays out of her world story: the story director's events leave out eve
 `showering_together` and `bathing_together`, so, as with her sleep ask, its outcome lives in the
 conversation only.
 
+### A meal or a formal dinner
+
+`eat_together` and `formal_dinner`: she invites the user to eat with her, an everyday meal or a
+formal dinner. Each has a trigger of its own. Both run after the trip's, the formal dinner first,
+so the rarer ask is not starved by the common one; when an earlier kind qualifies on the same turn
+it goes first, and its pending ask closes the runway.
+
+**When she asks.** After every judged 1:1 text turn, over the same committed, time-decayed state
+and the same clear runway and right session, and never while a cold war is on:
+
+| kind | the pair | tiers | judged turns | her clock | waits |
+|---|---|---|---|---|---|
+| `formal_dinner` | romantically compatible, read as for the romantic choices | chemistry tier 3 or more | the newest 3 all warm | 17:00 to 21:00 | 14 days from its last answer of any kind |
+| `eat_together` | any; the scopes are not read | bond tier 2 or more | at least 3 of the newest 7 with `warmth` 0.45 or more | 11:00 to 14:00 and 17:00 to 21:00 | 3 days from its last answer of any kind |
+
+A *warm* turn is the romantic choices' (`warmth` and `patience` both above 0.7). `eat_together`
+reads warmth alone, and its 0.45 sits below the bath's 0.5: stored warmth is the judge's level
+scaled by the pair's chemistry, and at chemistry 0 the judge's top level reads about 0.487, so a
+pair whose chemistry never moved still counts its warmest turns. As for every choice, only judged
+turns after the session's streak anchor count.
+
+**Her clock.** Her `timezone`, else the `user_timezone` the session's newest user message
+carried, else `Asia/Singapore`, read when the trigger runs. A window includes its first hour and
+excludes its last: 11:00 to 13:59, 17:00 to 20:59. Outside them the trigger does nothing, and the
+ask waits for a qualifying turn inside them. The hours gate the ask, not the answer: an invitation
+made at 20:30 and accepted at 02:00 starts the meal at 02:00.
+
+**What holds her back.** Neither is asked while a together event is the foreground (the pair is
+already doing something), nor while a background other than `traveling_together` is under way
+(she is away, ill or apart). Her period holds back neither, and nor does a trip together. Held
+back, the ask only waits: nothing is settled and no cooldown starts.
+
+**The waits.** An answer of any kind, an accept, a decline or an ignore, holds the next ask of
+that kind back in the session; a lapse is no answer, so she may ask again on the next turn that
+qualifies. Neither reads the user's own actions: a `treat_meal` accepted yesterday does not hold
+back her `eat_together` today.
+
+**Her ask.** It is delivered as every ask is: her words first, then the choice row beside them,
+no tier gap, the same 24-hour window and the same `life_choice` field on the affinity delta. Her
+ask is generated on the cue
+`（你们最近相处得很舒服，你想和对方一起吃顿饭。你决定主动开口，约对方一起吃饭，希望对方给你一个答复。）`
+for a meal and
+`（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）`
+for a formal dinner; her replies at resolution use the resolution request's own scopes.
+
+**The answer.** The same endpoint, the same `409` rules and the same response shape.
+
+| path | choice status | cost | what happens | her words |
+|---|---|---|---|---|
+| accept | `accepted` | none | an `eating_together` of one hour, or a `formal_dinner_together` of two to three hours, starts now, returned as `event` | a generated reply on `（对方答应了和你一起吃饭，你们现在坐下来一起吃。）` or `（对方答应了和你一起吃正式大餐，你们现在已经入座。）` |
+| decline | `declined` | none, for `formal_dinner` too | nothing | a generated reply on `（对方没有答应和你一起吃饭，你有点失落。）` or `（对方没有答应和你一起吃正式大餐，你有点失落。）` |
+| ignore | `ignored` | none | nothing | none of its own: the turn runs as any other |
+| lapse | stays `pending`, reads as expired | none | nothing | none |
+
+An accept takes nothing: no need moves and nothing lingers, since the meal is her invitation, not
+a give.
+
+**The meal.** `eating_together` (和对方一起吃饭) is the kind the user's `treat_meal` and
+`ask_treat_meal` place, a `short` incident of one hour. `formal_dinner_together`
+(和对方一起吃正式大餐) is placed by her invitation alone, never by an action: a `mid` incident of
+two to three hours, drawn in whole hours when the user accepts. Both are in the general group, fit
+both worlds and are not in water. Starting either ends an incident under way; a background under
+way goes on. She does not tell it as an event, since her reply to the yes already does, and she
+keeps replying: it is not offline. While it lasts it is the incident under way, so `正在经历`, the
+judge and the picture composer read it like any incident. Neither can be drawn or named in
+`kinds`. The engine writes no clothing for the formal dinner: with the
+[wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward
+reads the event as it reads any event and dresses her for it; without it she wears what she wore.
+No picture comes with the accept. Both kinds reach the story director's events, as the user's
+general together events do; the choices themselves are not among its choices.
+
 ### Where the choice is stored
 
 `engine.life_choices` holds one row per choice: `session_id` (non-null, cascades with the
 session), `kind` (`confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,
-`fall_asleep_together`, `travel_together` or `bathe_together`, and `ask_for_space` on stored
-rows), `status` (`pending`, `accepted`, `declined`, `ignored`), `tier_gap` (set only on stored
+`fall_asleep_together`, `travel_together`, `bathe_together`, `eat_together` or `formal_dinner`,
+and `ask_for_space` on stored rows), `status` (`pending`, `accepted`, `declined`, `ignored`), `tier_gap` (set only on stored
 `ask_for_space` rows), `asked_at`, `resolved_at`, `message_id` (the ask; set to NULL if the
 message goes) and `event_id` (the `traveling_together`, `showering_together`,
-`bathing_together`, `having_sex_together` or `asleep_together` row an accept wrote, NULL on every
+`bathing_together`, `having_sex_together`, `asleep_together`, `eating_together` or
+`formal_dinner_together` row an accept wrote, NULL on every
 other path, an accept of a status kind included; set to NULL if the event goes). Expiry is
 derived, never stored. The status and the cold war are not stored here: they sit on the session's
 affinity row ([affinity-model.md](affinity-model.md#relationship-columns)).
@@ -2769,7 +2887,7 @@ choice's session with the two wordings in
 | The life choices and the cold war | unchanged: the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
 | Together actions | the rules before the judge still refuse (the passion gate, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's naturism action included |
 | `ask_wear` | the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the rule engine accepts |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
 
 ## Code pointers
 

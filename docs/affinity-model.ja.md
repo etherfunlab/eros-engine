@@ -192,6 +192,9 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
   | `sleep_together` | 降格なし | chemistry |
   | `fall_asleep_together` | 降格なし | chemistry |
   | `bathe_together` | 降格なし | chemistry |
+  | `travel_together` | 降格なし | 降格なし |
+  | `formal_dinner` | 降格なし | 降格なし |
+  | `eat_together` | 降格なし | 降格なし |
 
   名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、ラインの 2 軸は同じ係数で縮小され、段階 1 のラインは `0` になる。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
 - **そのイベント行。** 降格ごとに、ターンではない専用の `event_type`、`life_choice` の 1 行が書かれる。降格が生の変化のすべてなので、`deltas` と `effective_deltas` は同じ値を持つ。`label_changes`、`effective_line_deltas`、前後 2 つの状態スナップショットがティアの移動を記録する。`context` には `life_choice`(`accept` | `decline`)と `choice_id` が入る。accept でラインが下がることはないため、行が持つのは `decline` であり、`accept` が現れるのは廃止された `ask_for_space` の保存済みの行だけである。この行に `user_message_id` はない。ターンごとの delta ルート `GET /bff/v1/comp/affinity/{session_id}/event` は `time_decay` と同様にこの行を返さず、ジャッジが採点したターンとしても数えられない。回答がステータスを動かした場合は、別に `relationship` の行が書かれる([イベント行](#イベント行companion_affinity_events)を参照)。
@@ -300,7 +303,7 @@ Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
 - **終わる**のは、起点以降の最新3つの採点済みターンの忍耐レベルがすべて最低より上のとき、および別れ話が受け入れられたときである。
 - **読むレベル**はジャッジ自身のもの(`patience_grade`、`1..=3`、各採点済みターンの `state_after` から。スナップショットにない古いターンは `2` として読む)であり、導出された `patience` ではない。後者はレベルに bond ラインのブーストを掛けた値なので、bond が低いと最上位のレベルでも `0.5` に届かず、それに閾値を置くと、新しい関係を冷戦に閉じ込めたままにしかねない。
 - **起点**は、セッションの最新の生活選択(申し出、回答)と最新の `relationship` イベントのうち遅いほうである。冷戦の開始と終了、ステータスの変更のたびに、新しいストリークが始まる。
-- **冷戦中**も彼女は返信するが、冷たい。`[relationship]` がそれを伝える。[`tones.mean`](model-config.md#tones--chat-tones-chat-task-only) が 0 より大きいとき、ユーザーアクションを伴わないテキストターンは `mean` トーンで書かれる。4つのライン軸で確定した正のデルタはすべて半分になる([上記](#生活選択による降格と冷戦中の半減)を参照)。温かい申し出(`confess`、`partner_up`、`propose`、一緒に寝ようという誘い、`bathe_together`、`travel_together`)は持ち出さず、別れられるステータスなら別れ話を持ち出すことがある。
+- **冷戦中**も彼女は返信するが、冷たい。`[relationship]` がそれを伝える。[`tones.mean`](model-config.md#tones--chat-tones-chat-task-only) が 0 より大きいとき、ユーザーアクションを伴わないテキストターンは `mean` トーンで書かれる。4つのライン軸で確定した正のデルタはすべて半分になる([上記](#生活選択による降格と冷戦中の半減)を参照)。温かい申し出(`confess`、`partner_up`、`propose`、一緒に寝ようという誘い、`bathe_together`、`travel_together`、`formal_dinner`、`eat_together`)は持ち出さず、別れられるステータスなら別れ話を持ち出すことがある。
 - **彼女は口に出す。** ストリークで冷戦が始まると、選択の行を伴わないプロアクティブなメッセージを1通送る。エンジンのデフォルトの scope で生成され、`metadata.proactive = 'cold_war'` である。フラグが先に確定するため、生成が失敗したり空だったりしても冷戦は続き、彼女は何も言わない。断られた別れ話で始まった冷戦には専用のメッセージはなく、冷戦が終わってもメッセージは書かれない。
 
 冷戦があるのは genome ペルソナの 1:1 テキストセッションだけである。保留中の申し出や進行中のデートは冷戦を止めない。規則とステージキューは [life-events-needs.md](life-events-needs.md#the-cold-war) にある。

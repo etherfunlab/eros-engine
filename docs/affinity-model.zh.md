@@ -194,7 +194,7 @@ PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_stre
 
 ### 被拒绝的动作
 
-聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
+聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
 
 - **接受：** 没有额外机制。affinity 判官从用户文本里看到这个动作，照常给这一轮打分。
 - **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置；第 1 档的线直接归 `0`。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together` 和 `ride_horse_together` 动 Bond；它们在天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together` 和 `ride_horse_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。一条线的两个轴按同一比例缩放，比例保持不变。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
@@ -226,6 +226,9 @@ PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_stre
   | `sleep_together` | 不降 | chemistry |
   | `fall_asleep_together` | 不降 | chemistry |
   | `bathe_together` | 不降 | chemistry |
+  | `travel_together` | 不降 | 不降 |
+  | `formal_dinner` | 不降 | 不降 |
+  | `eat_together` | 不降 | 不降 |
 
   被点名的每条线都用被拒动作的落点规则降一档：落在下一档内的相同相对位置，这条线的两个轴按同一比例缩放，
   第 1 档的线直接归 `0`。它的 `pending_deltas` 清零；没被点名的线，轴和余额都保持不变。
@@ -373,7 +376,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 - **起算点** 取该 session 最新一次生活选择（它的请求、它的回答）和最新一行 `relationship` 事件里较晚的那个，所以冷战的每一次开始与结束、
   每一次状态变化，都会开启新的连续。
 - **冷战期间** 她照常回复，只是冷淡：`[relationship]` 会写明；[`tones.mean`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，不带用户动作的文字回合用 `mean` 语气来写。四个线轴上为正的已提交增量一律减半（见[上文](#生活选择的降档与冷战减半)）。
-  她不提任何暖向的请求（`confess`、`partner_up`、`propose`、上床或一起睡、`bathe_together`、`travel_together`）；处在可分手的状态时，她可以提出分手。
+  她不提任何暖向的请求（`confess`、`partner_up`、`propose`、上床或一起睡、`bathe_together`、`travel_together`、`formal_dinner`、`eat_together`）；处在可分手的状态时，她可以提出分手。
 - **她会说出来：** 由连续触发的冷战开始时，她发一条主动消息，用 engine 默认的 scope 生成，不带选择行，`metadata.proactive = 'cold_war'`。标记先落库：
   消息生成失败或为空，冷战照样开着，她什么都不说。分手被拒绝而开始的冷战没有单独的消息，冷战结束也不写消息。
 
