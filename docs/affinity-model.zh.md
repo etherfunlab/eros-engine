@@ -194,7 +194,7 @@ PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_stre
 
 ### 被拒绝的动作
 
-聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点或冰品，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
+聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
 
 - **接受：** 没有额外机制。affinity 判官从用户文本里看到这个动作，照常给这一轮打分。
 - **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置；第 1 档的线直接归 `0`。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`）、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together` 和 `ride_horse_together` 动 Bond；它们在天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together` 和 `ride_horse_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。一条线的两个轴按同一比例缩放，比例保持不变。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。

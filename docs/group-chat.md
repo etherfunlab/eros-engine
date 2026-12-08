@@ -394,7 +394,8 @@ speaker has an event live: the speaker's own state, never the companion's
 naturism kind, sex, a swim, sunbathing, a hot spring or a sauna together, the engine writes the speaker's
 `[此刻穿着]` by the speaker's own gender, her `member_scopes` from the send and her seat's chemistry
 ([life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water)); sex there reads
-什么都没穿, with no `[亲密]` section. A swim, scuba dive, surf, hot spring, sauna or sunbathing together the
+什么都没穿, with no `[亲密]` section. A speaker whose `fear_cold` is `true` keeps a coat over it
+on dry land, sunbathing aside, as on 1:1 ([the coat](life-events-needs.md#the-coat)). A swim, scuba dive, surf, hot spring, sauna or sunbathing together the
 user placed on 1:1 right after she changed keeps what she changed into, as on 1:1
 ([when she changed first](life-events-needs.md#when-she-changed-first)). Otherwise, with the wardrobe steward on, the
 steward dresses the speaker; the companion is not in its payload. The `image_request` frame and
