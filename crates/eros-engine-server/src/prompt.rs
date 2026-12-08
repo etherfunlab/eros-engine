@@ -8470,6 +8470,14 @@ mod tests {
                 Setting::WartimeSpy,
             ),
             (
+                serde_json::json!({"setting": "unclothed"}),
+                Setting::Unclothed,
+            ),
+            (
+                serde_json::json!({"setting": "battle_maidens"}),
+                Setting::BattleMaidens,
+            ),
+            (
                 serde_json::json!({"setting": "maplestory"}),
                 Setting::Modern,
             ),

@@ -86,6 +86,8 @@ pub(crate) fn role_line(persona: &CompanionPersona) -> String {
             Setting::CommunistUtopia => "世界：共产主义大同世界",
             Setting::Dream => "世界：梦境，什么都可能发生",
             Setting::WartimeSpy => "世界：二战时代的特工世界",
+            Setting::Unclothed => "世界：没有衣服存在的纪元",
+            Setting::BattleMaidens => "世界：美斗士的大陆，斗士们不怕裸体",
         });
     [
         Some(who.join("，")).filter(|w| !w.is_empty()),
@@ -967,6 +969,8 @@ mod tests {
             ("communist_utopia", "世界：共产主义大同世界"),
             ("dream", "世界：梦境，什么都可能发生"),
             ("wartime_spy", "世界：二战时代的特工世界"),
+            ("unclothed", "世界：没有衣服存在的纪元"),
+            ("battle_maidens", "世界：美斗士的大陆，斗士们不怕裸体"),
         ] {
             assert_eq!(
                 role_line(&persona_with_art(json!({"setting": setting}))),

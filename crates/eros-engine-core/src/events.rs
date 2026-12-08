@@ -1139,7 +1139,13 @@ impl EventKind {
     /// The other worlds each have or lack each of those twenty-seven kinds
     /// ([`Setting::bound_kinds`]; spec 2026-12-09-card-v1-6-1-design.md
     /// §7.3); a kind bound to no world fits every world.
+    /// `strip` and `streaking` fit every world that has clothes (spec
+    /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.1).
     pub fn fits(self, setting: Setting) -> bool {
+        if matches!(self, EventKind::Strip | EventKind::Streaking) {
+            return setting.has_clothes();
+        }
         !WORLD_BOUND.contains(&self) || setting.bound_kinds().contains(&self)
     }
 
@@ -1449,10 +1455,15 @@ pub enum Setting {
     Dream,
     /// The world of the Second World War's secret agents.
     WartimeSpy,
+    /// An era in which clothes do not exist (spec 2026-12-09-unclothed-world-
+    /// battle-maidens-and-four-wear-styles-design.md §2).
+    Unclothed,
+    /// The battle maidens' land, whose fighters do not mind being seen (§3).
+    BattleMaidens,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 26] = [
+    pub const ALL: [Setting; 28] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1479,7 +1490,16 @@ impl Setting {
         Setting::CommunistUtopia,
         Setting::Dream,
         Setting::WartimeSpy,
+        Setting::Unclothed,
+        Setting::BattleMaidens,
     ];
+
+    /// Whether clothes exist in this world: `false` for `unclothed` alone
+    /// (spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2).
+    pub fn has_clothes(self) -> bool {
+        self != Setting::Unclothed
+    }
 
     /// The kinds of [`WORLD_BOUND`] this world has (spec 2026-11-08-strip-
     /// and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
@@ -1685,6 +1705,31 @@ impl Setting {
             HouseViewingTogether,
             FightingTogether,
         ];
+        const UNCLOTHED: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            SawBag,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            DiscoTogether,
+            HouseViewingTogether,
+            OnHighSpeedRailTogether,
+        ];
         const SHANG: &[EventKind] = &[
             Showering,
             WatchingShow,
@@ -1694,7 +1739,7 @@ impl Setting {
         ];
         match self {
             Setting::Modern | Setting::Racing => MODERN,
-            Setting::Fantasy | Setting::Mythology => FANTASY,
+            Setting::Fantasy | Setting::Mythology | Setting::BattleMaidens => FANTASY,
             Setting::Cyberpunk | Setting::Space => CYBERPUNK,
             Setting::Wasteland => WASTELAND,
             Setting::Steampunk | Setting::IndustrialRevolution => STEAMPUNK,
@@ -1712,6 +1757,7 @@ impl Setting {
             Setting::CommunistUtopia => COMMUNIST_UTOPIA,
             Setting::Dream => &WORLD_BOUND,
             Setting::WartimeSpy => WARTIME_SPY,
+            Setting::Unclothed => UNCLOTHED,
         }
     }
 }
@@ -1745,6 +1791,8 @@ impl Setting {
             "communist_utopia" => Some(Setting::CommunistUtopia),
             "dream" => Some(Setting::Dream),
             "wartime_spy" => Some(Setting::WartimeSpy),
+            "unclothed" => Some(Setting::Unclothed),
+            "battle_maidens" => Some(Setting::BattleMaidens),
             _ => None,
         }
     }
@@ -4796,6 +4844,8 @@ mod tests {
             ("communist_utopia", Setting::CommunistUtopia),
             ("dream", Setting::Dream),
             ("wartime_spy", Setting::WartimeSpy),
+            ("unclothed", Setting::Unclothed),
+            ("battle_maidens", Setting::BattleMaidens),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
         }
@@ -4826,36 +4876,36 @@ mod tests {
     /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
     #[rustfmt::skip]
     const FIT_TABLE: [(EventKind, &str); 27] = [
-        (PoliceEncounter, "x.xxx....x.x........x.xxx."),
-        (Showering, "x.xxx....x.x.xxxx..xxxxxx."),
-        (TakingSelfie, "x..xx......x........xxx.x."),
-        (Gaming, "x..xx......x........xxx.x."),
-        (WatchingShow, "x.xxxxxxxxxxxxxxx..xxxxxx."),
-        (BusinessTrip, "x.xxx..xxx.x.xxxx...xxxxx."),
-        (Hospitalized, "x.x.x....x.x........xxxxx."),
-        (PostSurgery, "x.x.x....x.x........xxxxx."),
-        (TempWork, "x.xxx..xxx.x.xxxx...xxxxx."),
-        (WantToQuitJob, "x.xxx..xxx.x.xxxx...x.xxx."),
-        (OnACruise, "x.x.x....x.x........xxxxx."),
-        (OnABus, "x...x......x........xxxxx."),
-        (OnATaxi, "x...x......x........xxxxx."),
-        (OnATrain, "x.xxx....x.x........xxxxx."),
-        (OnAPlane, "x..........x........xxxxx."),
-        (Driving, "xx.xx......x........xxxxx."),
-        (SawBag, "x.x.x..xxxxx.xxxx...x.xxx."),
-        (SawClothes, "x.x.x..xxxxx.xxxx...x.xxx."),
-        (OutShopping, "x.x.x..xxxxx.xxxx...x.xxx."),
-        (AdmiringArt, "x.x.x..xxx.x.xxxx...xxxxx."),
-        (CyclingTogether, "xxx.x....x.x........xxxxx."),
-        (DiscoTogether, "x..xx......x........xxx.x."),
-        (HouseViewingTogether, "x.x.x..xxx.x.xxxx...x.xxx."),
-        (OnHighSpeedRailTogether, "x..xx......x........xxx.x."),
-        (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x"),
-        (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x"),
-        (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x"),
+        (PoliceEncounter, "x.xxx....x.x........x.xxx.x."),
+        (Showering, "x.xxx....x.x.xxxx..xxxxxx.x."),
+        (TakingSelfie, "x..xx......x........xxx.x.x."),
+        (Gaming, "x..xx......x........xxx.x.x."),
+        (WatchingShow, "x.xxxxxxxxxxxxxxx..xxxxxx.x."),
+        (BusinessTrip, "x.xxx..xxx.x.xxxx...xxxxx.x."),
+        (Hospitalized, "x.x.x....x.x........xxxxx.x."),
+        (PostSurgery, "x.x.x....x.x........xxxxx.x."),
+        (TempWork, "x.xxx..xxx.x.xxxx...xxxxx.x."),
+        (WantToQuitJob, "x.xxx..xxx.x.xxxx...x.xxx.x."),
+        (OnACruise, "x.x.x....x.x........xxxxx.x."),
+        (OnABus, "x...x......x........xxxxx.x."),
+        (OnATaxi, "x...x......x........xxxxx.x."),
+        (OnATrain, "x.xxx....x.x........xxxxx.x."),
+        (OnAPlane, "x..........x........xxxxx.x."),
+        (Driving, "xx.xx......x........xxxxx.x."),
+        (SawBag, "x.x.x..xxxxx.xxxx...x.xxx.x."),
+        (SawClothes, "x.x.x..xxxxx.xxxx...x.xx..x."),
+        (OutShopping, "x.x.x..xxxxx.xxxx...x.xxx.x."),
+        (AdmiringArt, "x.x.x..xxx.x.xxxx...xxxxx.x."),
+        (CyclingTogether, "xxx.x....x.x........xxxxx.x."),
+        (DiscoTogether, "x..xx......x........xxx.x.x."),
+        (HouseViewingTogether, "x.x.x..xxx.x.xxxx...x.xxx.x."),
+        (OnHighSpeedRailTogether, "x..xx......x........xxx.x.x."),
+        (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x.x"),
+        (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x.x"),
+        (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x.x"),
     ];
 
-    const FIT_COLUMNS: [Setting; 26] = [
+    const FIT_COLUMNS: [Setting; 28] = [
         Setting::Cyberpunk,
         Setting::Wasteland,
         Setting::Steampunk,
@@ -4880,6 +4930,8 @@ mod tests {
         Setting::CommunistUtopia,
         Setting::Dream,
         Setting::WartimeSpy,
+        Setting::Unclothed,
+        Setting::BattleMaidens,
         Setting::Modern,
         Setting::Fantasy,
     ];
@@ -4910,16 +4962,29 @@ mod tests {
                 (S::Hellenistic, S::AncientRome),
                 (S::Mythology, S::Fantasy),
                 (S::Space, S::Cyberpunk),
+                (S::BattleMaidens, S::Fantasy),
             ] {
                 assert_eq!(k.fits(copy), k.fits(source), "{k:?} {copy:?}");
             }
         }
     }
 
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.1.
+    #[test]
+    fn strip_and_streaking_fit_every_world_but_unclothed() {
+        for s in Setting::ALL {
+            assert_eq!(Strip.fits(s), s.has_clothes(), "{s:?}");
+            assert_eq!(Streaking.fits(s), s.has_clothes(), "{s:?}");
+        }
+        assert!(!Setting::Unclothed.has_clothes());
+        assert!(Setting::BattleMaidens.has_clothes());
+    }
+
     #[test]
     fn every_other_kind_fits_every_world() {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-            if FIT_TABLE.iter().any(|(bound, _)| *bound == k) {
+            if FIT_TABLE.iter().any(|(bound, _)| *bound == k) || matches!(k, Strip | Streaking) {
                 continue;
             }
             for setting in Setting::ALL {
@@ -4952,6 +5017,9 @@ mod tests {
             (Setting::Shang, OutShopping, Showering),
             (Setting::CommunistUtopia, HouseViewingTogether, Gaming),
             (Setting::WartimeSpy, TakingSelfie, FightingTogether),
+            (Setting::Unclothed, Strip, Reading),
+            (Setting::Unclothed, SawClothes, OnABus),
+            (Setting::Unclothed, Streaking, Gaming),
         ] {
             assert!(!lacks.fits(setting) && has.fits(setting), "{setting:?}");
             let p = PersonaTraits {
