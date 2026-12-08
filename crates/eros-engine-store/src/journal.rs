@@ -342,9 +342,8 @@ fn keys_above(line: AffinityLine, rank: i8) -> Vec<&'static str> {
 /// that wrote `event_id`. A label first reached above the line's start becomes
 /// a `tier_reached` row (a label reached before keeps its row: the key is
 /// taken); a climb back to the start or within the negative labels writes
-/// nothing. A line that falls
-/// takes back the rows of the labels it fell below, if they are under 24 hours
-/// old.
+/// nothing. A line that falls takes back the rows of the labels it fell below,
+/// if they are under 24 hours old.
 pub(crate) async fn record_label_moves(
     conn: &mut PgConnection,
     before: &Affinity,

@@ -4530,11 +4530,13 @@
           },
           "intimacy": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "−0.35..=1, as the chemistry line it feeds."
           },
           "intrigue": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "−0.62..=1, as the bond line it feeds."
           },
           "patience": {
             "type": "number",
@@ -4546,7 +4548,8 @@
           },
           "tension": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "−0.35..=1, as the chemistry line it feeds."
           },
           "total_ghosts": {
             "type": "integer",
@@ -4554,7 +4557,8 @@
           },
           "trust": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "−0.62..=1, as the bond line it feeds."
           },
           "updated_at": {
             "type": "string"

@@ -40,7 +40,7 @@ pub struct AffinityRow {
     // `bond_tier` / `chem_tier` (migration 0049) are deliberately absent: this
     // struct is populated by `SELECT *`, and sqlx's derived FromRow ignores
     // columns it has no field for. Engine code always holds the score and
-    // derives the tier through `Affinity::bond_tier`; reading back its own
+    // derives the tier through `Affinity::bond_tier_signed`; reading back its own
     // projection would be a round-trip for nothing and would expose it to rows
     // written by an older engine. Those columns exist for SQL consumers that
     // cannot call Rust.
@@ -1449,8 +1449,9 @@ impl<'a> AffinityRepo<'a> {
     /// turn, so `latest_turn_event` and `last_judged_endpoints` skip it, and
     /// its `reason` never reaches `[emotional_context]`. Its `context` carries
     /// `activity_id`, `turns`, `weight`, `reason`, and `capped` naming the
-    /// lines the cap held (absent when none). A label first reached becomes a
-    /// `tier_reached` journal row in the same transaction. Returns the state
+    /// lines the cap held (absent when none). A label first reached above the
+    /// line's start becomes a `tier_reached` journal row in the same
+    /// transaction. Returns the state
     /// after and what the event committed.
     pub async fn persist_activity_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

@@ -23,10 +23,14 @@ use eros_engine_store::affinity::{EventDeltas, LineDeltas};
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct AffinitySnapshot {
     pub warmth: f64,
+    /// −0.62..=1, as the bond line it feeds.
     pub trust: f64,
+    /// −0.62..=1, as the bond line it feeds.
     pub intrigue: f64,
+    /// −0.35..=1, as the chemistry line it feeds.
     pub intimacy: f64,
     pub patience: f64,
+    /// −0.35..=1, as the chemistry line it feeds.
     pub tension: f64,
     pub ghost_streak: i32,
     pub total_ghosts: i32,

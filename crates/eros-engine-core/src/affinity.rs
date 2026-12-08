@@ -13,11 +13,11 @@ pub struct Affinity {
     pub user_id: Uuid,
     pub instance_id: Uuid,
     pub warmth: f64,   //  0.0 ..= 1.0 (derived cache, 4.0 — see refresh_endpoints)
-    pub trust: f64,    //  0.0 ..= 1.0
-    pub intrigue: f64, //  0.0 ..= 1.0
-    pub intimacy: f64, //  0.0 ..= 1.0
+    pub trust: f64,    //  BOND_FLOOR ..= 1.0
+    pub intrigue: f64, //  BOND_FLOOR ..= 1.0
+    pub intimacy: f64, //  CHEM_FLOOR ..= 1.0
     pub patience: f64, //  0.0 ..= 1.0 (derived cache, 4.0)
-    pub tension: f64,  //  0.0 ..= 1.0
+    pub tension: f64,  //  CHEM_FLOOR ..= 1.0
     /// Judge's last absolute warmth level (1..=3). Authoritative; `warmth` is
     /// a materialized cache of `endpoint_value` over it.
     pub warmth_grade: i16,
@@ -147,12 +147,13 @@ fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
 // absolute levels amplified by the counterpart line (see endpoint derivation
 // below).
 //
-// Mirrored by the `bond`/`chemistry` GENERATED columns in store migration 0048.
+// Mirrored by the `bond`/`chemistry` GENERATED columns in store migration 0097.
 // Keep the formula in sync.
 
-/// Tier upper bounds on a line's 0..1 score. Widening by design: easy early, a
-/// grind near the top. Tier 1 = [0, T1), 2 = [T1, T2), 3 = [T2, T3),
-/// 4 = [T3, T4), 5 = [T4, 1]. Tunable.
+/// Tier upper bounds on a line's score from 0 up. Widening by design: easy
+/// early, a grind near the top. Tier 1 = [0, T1), 2 = [T1, T2), 3 = [T2, T3),
+/// 4 = [T3, T4), 5 = [T4, 1]. Tunable. The tiers below zero are in
+/// [`signed_tier`].
 const TIER1_HI: f64 = 0.15;
 const TIER2_HI: f64 = 0.35;
 const TIER3_HI: f64 = 0.62;
@@ -320,8 +321,9 @@ fn tier_above_zero(score: f64) -> u8 {
     }
 }
 
-/// Lower and upper bound of each tier, index 0 = tier 1 — the same cuts as
-/// `tier_index`, with tier 5 closed at 1.0.
+/// Lower and upper bound of each signed tier, index 0 = tier −3 through
+/// index 7 = tier 5 ([`tier_slot`]) — the same cuts as [`signed_tier`], with
+/// tier 5 closed at 1.0.
 const TIER_BOUNDS: [(f64, f64); 8] = [
     (BOND_FLOOR, NEG2_LO),
     (NEG2_LO, NEG1_LO),
