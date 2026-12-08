@@ -3497,6 +3497,47 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn negative_labels_and_climbing_back_write_no_journal_rows(pool: PgPool) {
+        use eros_engine_core::affinity::{BondLabel, ChemistryLabel};
+        let repo = AffinityRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, instance_id).await;
+        let mut a = repo
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        let lines = |bond: f64, chem: f64| AffinityDeltas {
+            trust: bond,
+            intrigue: bond,
+            intimacy: chem,
+            tension: chem,
+            ..Default::default()
+        };
+
+        // Both lines from 0 down through dislike / hatred and resentment, back
+        // up through dislike to acquaintance / spark, then to friend /
+        // flirtation.
+        for (bond_d, chem_d, bond, chem) in [
+            (0.05, 0.05, BondLabel::Acquaintance, ChemistryLabel::Spark),
+            (-0.25, -0.25, BondLabel::Dislike, ChemistryLabel::Resentment),
+            (-0.3, 0.0, BondLabel::Hatred, ChemistryLabel::Resentment),
+            (0.25, 0.0, BondLabel::Dislike, ChemistryLabel::Resentment),
+            (0.3, 0.25, BondLabel::Acquaintance, ChemistryLabel::Spark),
+            (0.15, 0.15, BondLabel::Friend, ChemistryLabel::Flirtation),
+        ] {
+            persist_rule(&repo, &mut a, lines(bond_d, chem_d)).await;
+            assert_eq!((a.bond_label(), a.chemistry_label()), (bond, chem));
+        }
+        let keys: Vec<String> = tier_rows(&pool, instance_id)
+            .await
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(keys, ["bond:friend", "chemistry:flirtation"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn effective_line_deltas_are_exact(pool: PgPool) {
         let repo = AffinityRepo { pool: &pool };
         let user_id = Uuid::new_v4();

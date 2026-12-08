@@ -534,6 +534,12 @@ async fn reload_bootstrap_winner(
 pub(crate) fn relationship_line(affinity: &Affinity, scope: AffinityScope) -> Option<String> {
     let base = || {
         match affinity.bond_label() {
+        BondLabel::Hatred => {
+            "You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties."
+        }
+        BondLabel::Dislike => {
+            "You two do not get along; keep your tone cool, curt, and noticeably short on patience."
+        }
         BondLabel::Acquaintance => {
             "You two are still getting to know each other; keep it light and natural."
         }
@@ -549,6 +555,9 @@ pub(crate) fn relationship_line(affinity: &Affinity, scope: AffinityScope) -> Op
     };
     let clause = || {
         match affinity.chemistry_label() {
+        ChemistryLabel::Resentment => {
+            "Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive."
+        }
         ChemistryLabel::Spark | ChemistryLabel::Flirtation => {
             "A faint, unspoken spark exists between you. Keep it subtle — light teasing is allowed, but do not lean into romance or seduction yet."
         }
@@ -2018,6 +2027,33 @@ mod tests {
         assert_eq!(
             relationship_line(&a, mixed).unwrap(),
             relationship_line(&a, AffinityScope::full()).unwrap()
+        );
+    }
+
+    #[test]
+    fn relationship_line_names_the_negative_labels() {
+        let hated = affinity_at(0.3, -0.5, -0.5, 0.0, 0.0);
+        assert_eq!(
+            relationship_line(&hated, AffinityScope::bond()).unwrap(),
+            "You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties."
+        );
+        let disliked = affinity_at(0.3, -0.2, -0.2, 0.0, 0.0);
+        assert_eq!(
+            relationship_line(&disliked, AffinityScope::bond()).unwrap(),
+            "You two do not get along; keep your tone cool, curt, and noticeably short on patience."
+        );
+        let resented = affinity_at(0.3, 0.0, 0.0, -0.3, -0.3);
+        assert_eq!(
+            relationship_line(&resented, AffinityScope::chemistry()).unwrap(),
+            "Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive."
+        );
+        // Tier −1 is nameless: it speaks as tier 1.
+        assert_eq!(
+            relationship_line(
+                &affinity_at(0.3, -0.05, -0.05, -0.05, -0.05),
+                AffinityScope::full()
+            ),
+            relationship_line(&affinity_at(0.3, 0.0, 0.0, 0.0, 0.0), AffinityScope::full())
         );
     }
 

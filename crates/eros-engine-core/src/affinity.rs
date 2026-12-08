@@ -392,6 +392,8 @@ pub fn tier_raise_target(score: f64) -> f64 {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BondLabel {
+    Hatred,
+    Dislike,
     Acquaintance,
     Friend,
     CloseFriend,
@@ -402,6 +404,8 @@ pub enum BondLabel {
 impl BondLabel {
     pub fn as_key(self) -> &'static str {
         match self {
+            BondLabel::Hatred => "hatred",
+            BondLabel::Dislike => "dislike",
             BondLabel::Acquaintance => "acquaintance",
             BondLabel::Friend => "friend",
             BondLabel::CloseFriend => "close_friend",
@@ -413,6 +417,8 @@ impl BondLabel {
     /// Chinese display name, as the relationship journal words a tier moment.
     pub fn zh(self) -> &'static str {
         match self {
+            BondLabel::Hatred => "恨",
+            BondLabel::Dislike => "讨厌",
             BondLabel::Acquaintance => "刚认识",
             BondLabel::Friend => "朋友",
             BondLabel::CloseFriend => "密友",
@@ -421,9 +427,12 @@ impl BondLabel {
         }
     }
 
-    /// Position on the ladder, 0 (lowest) ..= 4.
-    pub fn rank(self) -> u8 {
+    /// Position on the ladder: −2 (hatred) ..= 4 (soulmate), with
+    /// acquaintance at 0.
+    pub fn rank(self) -> i8 {
         match self {
+            BondLabel::Hatred => -2,
+            BondLabel::Dislike => -1,
             BondLabel::Acquaintance => 0,
             BondLabel::Friend => 1,
             BondLabel::CloseFriend => 2,
@@ -432,12 +441,15 @@ impl BondLabel {
         }
     }
 
-    /// Name a tier index. Out-of-range clamps rather than panicking: the input
-    /// can come from a stored column written by a NEWER engine, one whose
-    /// ladder has more rungs than this build knows about.
-    pub fn from_tier(tier: u8) -> Self {
-        match tier.clamp(1, 5) {
-            1 => BondLabel::Acquaintance,
+    /// Name a signed tier ([`signed_tier`]); tier −1 is nameless and reads as
+    /// tier 1. Out-of-range clamps rather than panicking: the input can come
+    /// from a stored column written by a NEWER engine, one whose ladder has
+    /// more rungs than this build knows about.
+    pub fn from_tier(tier: i8) -> Self {
+        match tier {
+            ..=-3 => BondLabel::Hatred,
+            -2 => BondLabel::Dislike,
+            -1..=1 => BondLabel::Acquaintance,
             2 => BondLabel::Friend,
             3 => BondLabel::CloseFriend,
             4 => BondLabel::Confidant,
@@ -445,10 +457,10 @@ impl BondLabel {
         }
     }
 
-    /// Name the tier a raw 0..1 bond score falls in — for callers holding a
+    /// Name the tier a raw bond score falls in — for callers holding a
     /// score without an `Affinity` (e.g. a projection row).
     pub fn from_score(score: f64) -> Self {
-        Self::from_tier(tier_index(score))
+        Self::from_tier(signed_tier(score))
     }
 }
 
@@ -456,6 +468,7 @@ impl BondLabel {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChemistryLabel {
+    Resentment,
     Spark,
     Flirtation,
     Crush,
@@ -466,6 +479,7 @@ pub enum ChemistryLabel {
 impl ChemistryLabel {
     pub fn as_key(self) -> &'static str {
         match self {
+            ChemistryLabel::Resentment => "resentment",
             ChemistryLabel::Spark => "spark",
             ChemistryLabel::Flirtation => "flirtation",
             ChemistryLabel::Crush => "crush",
@@ -477,6 +491,7 @@ impl ChemistryLabel {
     /// Chinese display name; see [`BondLabel::zh`].
     pub fn zh(self) -> &'static str {
         match self {
+            ChemistryLabel::Resentment => "怨",
             ChemistryLabel::Spark => "心动",
             ChemistryLabel::Flirtation => "暧昧",
             ChemistryLabel::Crush => "迷恋",
@@ -485,9 +500,11 @@ impl ChemistryLabel {
         }
     }
 
-    /// Position on the ladder, 0 (lowest) ..= 4.
-    pub fn rank(self) -> u8 {
+    /// Position on the ladder: −1 (resentment) ..= 4 (beloved), with spark
+    /// at 0.
+    pub fn rank(self) -> i8 {
         match self {
+            ChemistryLabel::Resentment => -1,
             ChemistryLabel::Spark => 0,
             ChemistryLabel::Flirtation => 1,
             ChemistryLabel::Crush => 2,
@@ -496,10 +513,11 @@ impl ChemistryLabel {
         }
     }
 
-    /// Name a tier index; see [`BondLabel::from_tier`].
-    pub fn from_tier(tier: u8) -> Self {
-        match tier.clamp(1, 5) {
-            1 => ChemistryLabel::Spark,
+    /// Name a signed tier; see [`BondLabel::from_tier`].
+    pub fn from_tier(tier: i8) -> Self {
+        match tier {
+            ..=-2 => ChemistryLabel::Resentment,
+            -1..=1 => ChemistryLabel::Spark,
             2 => ChemistryLabel::Flirtation,
             3 => ChemistryLabel::Crush,
             4 => ChemistryLabel::Lover,
@@ -507,9 +525,9 @@ impl ChemistryLabel {
         }
     }
 
-    /// Name the tier a raw 0..1 chemistry score falls in.
+    /// Name the tier a raw chemistry score falls in.
     pub fn from_score(score: f64) -> Self {
-        Self::from_tier(tier_index(score))
+        Self::from_tier(signed_tier(score))
     }
 }
 
@@ -599,12 +617,12 @@ impl Affinity {
 
     /// Friendship-line tier label.
     pub fn bond_label(&self) -> BondLabel {
-        BondLabel::from_tier(self.bond_tier())
+        BondLabel::from_tier(self.bond_tier_signed())
     }
 
     /// Romance-line tier label.
     pub fn chemistry_label(&self) -> ChemistryLabel {
-        ChemistryLabel::from_tier(self.chem_tier())
+        ChemistryLabel::from_tier(self.chem_tier_signed())
     }
 
     /// Set `line`'s two axes from `before` so the line sits one signed tier
@@ -1359,7 +1377,7 @@ mod tests {
 
     #[test]
     fn label_rank_follows_tier_and_zh_names_each_rung() {
-        for tier in 1..=5u8 {
+        for tier in 1..=5i8 {
             assert_eq!(BondLabel::from_tier(tier).rank(), tier - 1);
             assert_eq!(ChemistryLabel::from_tier(tier).rank(), tier - 1);
         }
@@ -1367,6 +1385,62 @@ mod tests {
         assert_eq!(bond, ["刚认识", "朋友", "密友", "知己", "灵魂伴侣"]);
         let chem: Vec<&str> = (1..=5).map(|t| ChemistryLabel::from_tier(t).zh()).collect();
         assert_eq!(chem, ["心动", "暧昧", "迷恋", "恋人", "挚爱"]);
+    }
+
+    #[test]
+    fn negative_tiers_name_their_labels_and_tier_minus_one_borrows_tier_one() {
+        assert_eq!(BondLabel::from_tier(-1), BondLabel::Acquaintance);
+        assert_eq!(BondLabel::from_tier(-2), BondLabel::Dislike);
+        assert_eq!(BondLabel::from_tier(-3), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_tier(-1), ChemistryLabel::Spark);
+        assert_eq!(ChemistryLabel::from_tier(-2), ChemistryLabel::Resentment);
+        assert_eq!(
+            [
+                BondLabel::Dislike.as_key(),
+                BondLabel::Hatred.as_key(),
+                ChemistryLabel::Resentment.as_key()
+            ],
+            ["dislike", "hatred", "resentment"]
+        );
+        assert_eq!(
+            [
+                BondLabel::Dislike.zh(),
+                BondLabel::Hatred.zh(),
+                ChemistryLabel::Resentment.zh()
+            ],
+            ["讨厌", "恨", "怨"]
+        );
+        assert!(BondLabel::Hatred.rank() < BondLabel::Dislike.rank());
+        assert!(BondLabel::Dislike.rank() < BondLabel::Acquaintance.rank());
+        assert!(ChemistryLabel::Resentment.rank() < ChemistryLabel::Spark.rank());
+        assert_eq!(BondLabel::from_score(-0.5), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_score(-0.3), ChemistryLabel::Resentment);
+        // Out of range clamps to the ends of each ladder.
+        assert_eq!(BondLabel::from_tier(-9), BondLabel::Hatred);
+        assert_eq!(ChemistryLabel::from_tier(-9), ChemistryLabel::Resentment);
+        assert_eq!(ChemistryLabel::from_tier(-3), ChemistryLabel::Resentment);
+        assert_eq!(BondLabel::from_tier(9), BondLabel::Soulmate);
+    }
+
+    #[test]
+    fn a_line_below_zero_names_its_label() {
+        let a = line_affinity(-0.5, -0.5, -0.3, -0.3);
+        assert_eq!(a.bond_label(), BondLabel::Hatred);
+        assert_eq!(a.chemistry_label(), ChemistryLabel::Resentment);
+        let a = line_affinity(-0.2, -0.2, -0.05, -0.05);
+        assert_eq!(a.bond_label(), BondLabel::Dislike);
+        assert_eq!(a.chemistry_label(), ChemistryLabel::Spark);
+    }
+
+    #[test]
+    fn a_move_between_tier_one_and_minus_one_is_no_label_change() {
+        let before = line_affinity(0.05, 0.05, 0.05, 0.05);
+        let after = line_affinity(-0.05, -0.05, -0.05, -0.05);
+        assert!(diff_labels(&before, &after).is_none());
+        let deeper = line_affinity(-0.2, -0.2, -0.05, -0.05);
+        let moved = diff_labels(&after, &deeper).expect("bond fell into dislike");
+        assert_eq!(moved.bond.unwrap().to, "dislike");
+        assert!(moved.chemistry.is_none());
     }
 
     #[test]
