@@ -403,6 +403,37 @@ fn kind_cue(
     tip_personality: Option<&str>,
     picture: bool,
 ) -> String {
+    carsick_cue(
+        kind,
+        traits,
+        plain_kind_cue(kind, lasts, rung, traits, tip_personality, picture),
+    )
+}
+
+/// `cue` with `你晕车了，有点难受。` before its closing bracket, for a
+/// `carsick` persona on a bus, in a taxi or in a carriage (spec
+/// 2026-12-09-card-v1-6-1-design.md §5.1); `cue` as it is for anyone else
+/// and any other kind.
+fn carsick_cue(kind: EventKind, traits: &PersonaTraits, cue: String) -> String {
+    let on_wheels = matches!(
+        kind,
+        EventKind::OnABus | EventKind::OnATaxi | EventKind::OnACarriage
+    );
+    if !(traits.carsick && on_wheels) {
+        return cue;
+    }
+    format!("{}你晕车了，有点难受。）", cue.trim_end_matches('）'))
+}
+
+/// [`kind_cue`] before the carsick sentence.
+fn plain_kind_cue(
+    kind: EventKind,
+    lasts: chrono::Duration,
+    rung: u8,
+    traits: &PersonaTraits,
+    tip_personality: Option<&str>,
+    picture: bool,
+) -> String {
     use EventKind::*;
     let span = crate::prompt::span_text(lasts);
     match kind {
@@ -593,12 +624,18 @@ fn event_cue(
             EventKind::MissedRide => return "（你们一起出来玩，刚没赶上车。）".into(),
             EventKind::OnABoat => return "（你们一起出来玩，正在坐船。）".into(),
             EventKind::OnACruise => return "（你们一起出来玩，正在游轮上。）".into(),
-            EventKind::OnABus => return "（你们一起出来玩，正在坐大巴。）".into(),
+            EventKind::OnABus => {
+                return carsick_cue(kind, traits, "（你们一起出来玩，正在坐大巴。）".into())
+            }
             EventKind::OnATrain => return "（你们一起出来玩，正在坐火车。）".into(),
             EventKind::OnAPlane => return "（你们一起出来玩，正在飞机上。）".into(),
             EventKind::Driving => return "（你们一起出来玩，正开车在路上。）".into(),
-            EventKind::OnATaxi => return "（你们一起出来玩，正在出租车上。）".into(),
-            EventKind::OnACarriage => return "（你们一起出来玩，正在马车上。）".into(),
+            EventKind::OnATaxi => {
+                return carsick_cue(kind, traits, "（你们一起出来玩，正在出租车上。）".into())
+            }
+            EventKind::OnACarriage => {
+                return carsick_cue(kind, traits, "（你们一起出来玩，正在马车上。）".into())
+            }
             EventKind::Raining => return "（你们一起出来玩，外面下雨了。）".into(),
             EventKind::Snowing => return "（你们一起出来玩，外面下雪了。）".into(),
             _ => {}
@@ -782,7 +819,11 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             .compatible;
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
-        under_way: crate::prompt::events_reply_text(&current, compatible),
+        under_way: crate::prompt::events_reply_text(
+            &current,
+            compatible,
+            crate::prompt::music_taste(&g.persona),
+        ),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
             separation.as_ref(),
@@ -1616,6 +1657,77 @@ mod tests {
             ),
             "（你正在住院。外面下雨了。）"
         );
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.1.
+    #[test]
+    fn a_carsick_persona_is_sick_on_a_bus_a_taxi_and_a_carriage() {
+        let h = Duration::hours(1);
+        let sick = PersonaTraits {
+            carsick: true,
+            ..Default::default()
+        };
+        for (kind, alone, on_a_trip, together) in [
+            (
+                EventKind::OnABus,
+                "（你正在坐大巴。你晕车了，有点难受。）",
+                "（你正在短途旅行。你正在坐大巴。你晕车了，有点难受。）",
+                "（你们一起出来玩，正在坐大巴。你晕车了，有点难受。）",
+            ),
+            (
+                EventKind::OnATaxi,
+                "（你正在出租车上。你晕车了，有点难受。）",
+                "（你正在短途旅行。你正在出租车上。你晕车了，有点难受。）",
+                "（你们一起出来玩，正在出租车上。你晕车了，有点难受。）",
+            ),
+            (
+                EventKind::OnACarriage,
+                "（你正在马车上。你晕车了，有点难受。）",
+                "（你正在短途旅行。你正在马车上。你晕车了，有点难受。）",
+                "（你们一起出来玩，正在马车上。你晕车了，有点难受。）",
+            ),
+        ] {
+            assert_eq!(kind_cue(kind, h, 1, &sick, None, false), alone, "{kind:?}");
+            let during = |bg| event_cue(kind, h, bg, 1, &sick, None, false, false);
+            assert_eq!(during(None), alone, "{kind:?}");
+            assert_eq!(during(Some(EventKind::ShortTrip)), on_a_trip, "{kind:?}");
+            assert_eq!(
+                during(Some(EventKind::TravelingTogether)),
+                together,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_other_rides_are_not_read_by_carsick() {
+        let h = Duration::hours(1);
+        let sick = PersonaTraits {
+            carsick: true,
+            ..Default::default()
+        };
+        let well = PersonaTraits::default();
+        for kind in [
+            EventKind::Driving,
+            EventKind::OnATrain,
+            EventKind::OnAPlane,
+            EventKind::OnABoat,
+            EventKind::OnACruise,
+            EventKind::OnTheRoad,
+            EventKind::MissedRide,
+        ] {
+            for bg in [
+                None,
+                Some(EventKind::ShortTrip),
+                Some(EventKind::TravelingTogether),
+            ] {
+                assert_eq!(
+                    event_cue(kind, h, bg, 1, &sick, None, false, false),
+                    event_cue(kind, h, bg, 1, &well, None, false, false),
+                    "{kind:?} {bg:?}"
+                );
+            }
+        }
     }
 
     #[test]

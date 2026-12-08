@@ -66,7 +66,9 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Truck
         | GivenItem::Necklace
         | GivenItem::Handbag
-        | GivenItem::Book => None,
+        | GivenItem::Book
+        | GivenItem::Knife
+        | GivenItem::Gun => None,
     }
 }
 
@@ -360,7 +362,7 @@ mod tests {
     }
 
     /// Every valuable (spec 2026-10-13-give-categories-design.md §2).
-    const VALUABLES: [GivenItem; 22] = [
+    const VALUABLES: [GivenItem; 24] = [
         GivenItem::Watch,
         GivenItem::Gem,
         GivenItem::Gold,
@@ -383,6 +385,8 @@ mod tests {
         GivenItem::Necklace,
         GivenItem::Handbag,
         GivenItem::Book,
+        GivenItem::Knife,
+        GivenItem::Gun,
     ];
 
     /// Each new consumable takes the rows of the existing item that has its
@@ -429,6 +433,8 @@ mod tests {
     fn a_valuable_is_an_item_with_no_curve() {
         assert!(is_valuable(GivenItem::Car));
         assert!(is_valuable(GivenItem::Book));
+        assert!(is_valuable(GivenItem::Knife));
+        assert!(is_valuable(GivenItem::Gun));
         assert!(!is_valuable(GivenItem::MilkTea));
         assert!(!is_valuable(GivenItem::Coffee));
         for item in VALUABLES {

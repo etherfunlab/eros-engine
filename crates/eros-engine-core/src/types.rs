@@ -1277,6 +1277,10 @@ pub enum GivenItem {
     Necklace,
     Handbag,
     Book,
+    /// Something to defend herself with (spec 2026-12-09-card-v1-6-1-design.md
+    /// §6): a valuable, as `gun` is.
+    Knife,
+    Gun,
 }
 
 /// Which of the persona's lists an item belongs to (spec
@@ -2770,6 +2774,8 @@ mod tests {
             (GivenItem::Necklace, "necklace"),
             (GivenItem::Handbag, "handbag"),
             (GivenItem::Book, "book"),
+            (GivenItem::Knife, "knife"),
+            (GivenItem::Gun, "gun"),
         ] {
             assert_eq!(serde_json::to_value(item).unwrap(), wire);
             assert_eq!(

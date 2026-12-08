@@ -5709,7 +5709,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"` or `\"1.6\"`, `data`), at most 64 KiB once\nserialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"` or `\"1.6.1\"`, `data`), at most 64 KiB once\nserialised."
           },
           "id": {
             "type": [
@@ -6630,7 +6630,9 @@
           "truck",
           "necklace",
           "handbag",
-          "book"
+          "book",
+          "knife",
+          "gun"
         ]
       },
       "GreetingDto": {
@@ -9096,7 +9098,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"` or `\"1.6\"`, `data`), at most 64 KiB once\nserialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"` or `\"1.6.1\"`, `data`), at most 64 KiB once\nserialised."
           }
         },
         "additionalProperties": false

@@ -244,9 +244,10 @@ pub(crate) fn steward_payload(
 /// already hold, each as sent, the empty string where the payload wrote
 /// `（无）`; `asked` only when the payload has `[对方想让她换上]` (spec
 /// 2026-12-01-ask-wear-design.md §8), `lucky_color` only when it has
-/// `[幸运色]`, and `fear_cold: true`, `fear_heat: true` and `decorum`
-/// (`"love"` or `"dislike"`) each only when `[穿衣倾向]` has its line (spec
-/// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.1).
+/// `[幸运色]`, and `fear_cold: true`, `fear_heat: true`, `decorum` and
+/// `underwear` (`"love"` or `"dislike"`) each only when `[穿衣倾向]` has its
+/// line (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
+/// design.md §8.1; spec 2026-12-09-card-v1-6-1-design.md §5.5).
 /// Pure.
 fn steward_audit(
     persona: &CompanionPersona,
@@ -277,6 +278,9 @@ fn steward_audit(
     if let Some(d) = decorum(persona) {
         v["decorum"] = d.into();
     }
+    if let Some(u) = underwear(persona) {
+        v["underwear"] = u.into();
+    }
     if let Some(id) = generation_id {
         v["generation_id"] = id.into();
     }
@@ -302,11 +306,22 @@ fn decorum(persona: &CompanionPersona) -> Option<&'static str> {
     }
 }
 
+/// `underwear` as `love` or `dislike`; any other value reads as absent.
+fn underwear(persona: &CompanionPersona) -> Option<&'static str> {
+    match meta_str(persona, "underwear") {
+        Some("love") => Some("love"),
+        Some("dislike") => Some("dislike"),
+        _ => None,
+    }
+}
+
 /// `[穿衣倾向]` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
-/// coat-design.md §8.1): one line per card key that says something, `\n`-joined,
-/// in this order: `怕冷` (`fear_cold: true`), `怕热` (`fear_heat: true`),
-/// `爱体面` (`decorum: love`) or `不在乎体面` (`decorum: dislike`). `None` when
-/// no key does.
+/// coat-design.md §8.1; spec 2026-12-09-card-v1-6-1-design.md §5.5): one line per card
+/// key that says something, `\n`-joined, in this order: `怕冷`
+/// (`fear_cold: true`), `怕热` (`fear_heat: true`), `爱体面`
+/// (`decorum: love`) or `不在乎体面` (`decorum: dislike`), `爱穿好看的内衣`
+/// (`underwear: love`) or `不爱穿内衣` (`underwear: dislike`). `None` when no
+/// key does.
 fn leanings(persona: &CompanionPersona) -> Option<String> {
     let lines: Vec<&str> = [
         leaning_flag(persona, "fear_cold").then_some("怕冷"),
@@ -316,6 +331,13 @@ fn leanings(persona: &CompanionPersona) -> Option<String> {
                 "爱体面"
             } else {
                 "不在乎体面"
+            }
+        }),
+        underwear(persona).map(|u| {
+            if u == "love" {
+                "爱穿好看的内衣"
+            } else {
+                "不爱穿内衣"
             }
         }),
     ]
@@ -712,6 +734,35 @@ mod tests {
             for field in ["fear_cold", "fear_heat", "decorum"] {
                 assert!(audit.get(field).is_none(), "{key}: {val}: {audit}");
             }
+        }
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.5.
+    #[test]
+    fn the_underwear_key_is_a_leaning_after_decorum() {
+        let with = |meta: serde_json::Value| {
+            let mut p = test_persona_with_meta(&LEANINGS_META);
+            for (k, v) in meta.as_object().unwrap() {
+                p.genome.art_metadata[k] = v.clone();
+            }
+            p
+        };
+        let love = with(serde_json::json!({"underwear": "love"}));
+        assert_eq!(leanings(&love).as_deref(), Some("爱穿好看的内衣"));
+        assert_eq!(audit_for(&love)["underwear"], "love");
+        let dislike = with(serde_json::json!({"decorum": "love", "underwear": "dislike"}));
+        assert_eq!(leanings(&dislike).as_deref(), Some("爱体面\n不爱穿内衣"));
+        assert_eq!(audit_for(&dislike)["underwear"], "dislike");
+        for other in [
+            serde_json::json!("neutral"),
+            serde_json::json!("Love"),
+            serde_json::json!(true),
+            serde_json::Value::Null,
+        ] {
+            let p = with(serde_json::json!({ "underwear": other }));
+            assert_eq!(payload_for(&p), EVERY_SECTION, "{other}");
+            assert_eq!(leanings(&p), None, "{other}");
+            assert!(audit_for(&p).get("underwear").is_none(), "{other}");
         }
     }
 
