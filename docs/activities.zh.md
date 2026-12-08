@@ -256,7 +256,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 被判官评过的回合，它的 `reason` 也从不进 `[emotional_context]`。结算时第一次达到的标签，在同一个事务里写一条 `tier_reached` 纪事，
 和回合上一样。父会话还没有好感度行时不写事件。
 
-结束路由返回这场约会（`status: "settled"`）、约会之后的这段关系，以及它的事件提交的内容：六轴增量、每条线挪了多少、跨过了哪些档；没有写事件时各项为 `null`。
+结束路由返回这场约会（`status: "settled"`）、约会之后的这段关系，以及它的事件提交的内容：六轴增量、每条线挪了多少、标签从哪个变到哪个；没有写事件时各项为 `null`。
 
 ## 记忆
 
