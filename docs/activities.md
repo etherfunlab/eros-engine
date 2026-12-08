@@ -346,7 +346,7 @@ settlement writes its `tier_reached` journal row in the same transaction, as on 
 with no affinity row gets no event.
 
 The end route returns the date (`status: "settled"`), the relationship after it, and what its
-event committed: the six-axis deltas, each line's movement and the tiers it crossed, each `null`
+event committed: the six-axis deltas, each line's movement and the labels it moved between, each `null`
 when no event was written.
 
 ## Memory
@@ -444,7 +444,7 @@ Everything is additive except the new `409`s on the send routes.
 `content`, `status` (`ongoing`, `ended` or `settled`, as of the response), `started_at` and
 `ends_at` (both `null` once the event row is gone). Once the date is settled and its
 settlement wrote an event, it also carries `effective_deltas_computed` (each line's movement)
-and, when a tier moved, `label_changes`, in the shape of the per-turn delta route; the end
+and, when a label moved, `label_changes`, in the shape of the per-turn delta route; the end
 route returns the same two at the top level too.
 
 ## Archive and erasure

@@ -488,9 +488,9 @@ The three labels below zero read 恨 (`hatred`), 讨厌 (`dislike`) and 怨
 everything that speaks about the pair reads it as tier 1.
 
 Tier numbers are persisted signed (`bond_tier` / `chem_tier` columns), so a SQL
-consumer gets the authoritative tier without re-deriving it. Thresholds live
-in exactly one function, `signed_tier`; adding a tier means changing that
-function plus a backfill.
+consumer gets the authoritative tier without re-deriving it. The cuts are
+defined once, in `signed_tier` and the from-zero helper it shares with
+`tier_index`; adding a tier means changing them plus a backfill.
 
 **Signed and felt tiers.** What is stored and served is the signed tier. A
 reader that branches on a tier number reads every tier below 1 as tier 1

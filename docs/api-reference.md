@@ -2015,11 +2015,11 @@ answered, or the relationship was archived meanwhile.
 `effective_deltas_computed` and `label_changes` are what the same event
 recorded per line, in the shape the
 [per-turn delta route](#get-bffv1compaffinitysession_idevent) uses: each line's
-movement, and the tiers it crossed. Both keys are always present here:
+movement, and the labels it moved between. Both keys are always present here:
 `effective_deltas_computed` is `null` when no event was written, and
-`label_changes` is `null` then and also when no tier moved. Inside `activity`
+`label_changes` is `null` then and also when no label moved. Inside `activity`
 the two keys appear once the date is settled with an event (`label_changes`
-only when a tier moved) and are omitted otherwise, so the `activity` of a
+only when a label moved) and are omitted otherwise, so the `activity` of a
 settled date is the same object here and on the invitation's
 [history receipt](#get-compchatsession_idhistorylimit20offset0).
 
@@ -2128,7 +2128,7 @@ the shape of the stream's `final.activity`, with `status` (`ongoing`, `ended` or
 `settled`) as of the response. Its `sub_session_id` is a session this route
 serves too: the date's own rows are read under that id. Once the date is
 settled with an event, the receipt also carries `effective_deltas_computed` and
-`label_changes` (the latter only when a tier moved), the same object the
+`label_changes` (the latter only when a label moved), the same object the
 [end route](#post-v2compsessionsession_idactivitiesactivity_idend) returns as
 `activity`.
 

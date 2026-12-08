@@ -250,7 +250,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 
 加权是因为逐轮判官大多数回合在大多数轴上给 0 档，而约会的结论是对所有轴的一次读数；设上限，是因为按全权重算，一个档位就可能把一条线带过好几档。
 
-**事件行。** 父会话好感度上的一行 `companion_affinity_events`，`event_type = 'activity'`，带着常规的增量、线增量、档位变化和状态快照，
+**事件行。** 父会话好感度上的一行 `companion_affinity_events`，`event_type = 'activity'`，带着常规的增量、线增量、标签变化和状态快照，
 判官调用有失败的尝试时也记在这里。它的 `context` 带 `activity_id`、`turns`、`weight`、判官的 `reason`，以及 `capped`（被上限限住的线，
 没有时不带），旁边是常规的档位、门的余额和端点审计。它没有 `user_message_id`：逐轮 delta 路由从不返回它，它不算生活选择连续计数里
 被判官评过的回合，它的 `reason` 也从不进 `[emotional_context]`。结算时第一次达到的标签，在同一个事务里写一条 `tier_reached` 纪事，
@@ -335,7 +335,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 
 `activity` 在哪里出现都是同一个形状：`id`、`sub_session_id`、`duration`、`place`、`content`、`status`（`ongoing`、`ended` 或
 `settled`，按响应时刻算）、`started_at` 和 `ends_at`（事件行没了之后两者都是 `null`）。约会结算并写了事件之后，它还带
-`effective_deltas_computed`（每条线挪了多少），有档位变化时再带 `label_changes`，形状同每回合 delta 路由；结束路由在顶层也返回这两项。
+`effective_deltas_computed`（每条线挪了多少），有标签变化时再带 `label_changes`，形状同每回合 delta 路由；结束路由在顶层也返回这两项。
 
 ## 归档与抹除
 

@@ -6,6 +6,7 @@
 - crate users who match on `BondLabel` or `ChemistryLabel`, or call `tier_drop_target`, `from_tier`, `rank` or `composed_relation`.
 
 Migration `0097` must run before the new image serves, and every machine still on the previous image must be replaced right after it. No field is added or removed, but values leave their old ranges: the bond and chemistry lines, and their four axes, can go below zero; `bond_tier` and `chem_tier` can be negative; and three label keys and seventeen composed-relation keys are new.
+
 **Design:** [`2026-12-08-affinity-51-design.md`](../superpowers/specs/2026-12-08-affinity-51-design.md)
 
 The other notes for this release are [character card 1.6, cooking, treats and meal invitations](v2-11-1-card-1-6.md).
@@ -46,7 +47,7 @@ The migration sets `lock_timeout = '3s'`. If it cannot take its lock within 3 se
 ### What the upgrade does to existing data
 
 - **No backfill.** No axis is below zero before the upgrade, so every row reads as it did: the same scores, the same tiers, the same labels.
-- A line goes below zero only from a refused action, a negative grade or a date settled after deploy.
+- A line goes below zero only from a refused action, a life choice's tier drop, a negative grade or a date settled after deploy.
 
 ### Rollback
 
