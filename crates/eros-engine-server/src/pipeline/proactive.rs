@@ -512,6 +512,10 @@ fn kind_cue(
         | SunbathingTogether
         | HouseViewingTogether
         | EatingHotpotTogether
+        | EatingTogether
+        | DrinkingMilkTeaTogether
+        | CookingTogether
+        | FormalDinnerTogether
         | OnHighSpeedRailTogether
         | CustomTogether => {
             unreachable!("{kind:?} is never told")

@@ -6314,6 +6314,10 @@
           "house_viewing_together",
           "eating_hotpot_together",
           "on_high_speed_rail_together",
+          "eating_together",
+          "drinking_milk_tea_together",
+          "cooking_together",
+          "formal_dinner_together",
           "custom_together"
         ]
       },

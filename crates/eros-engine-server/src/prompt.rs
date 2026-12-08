@@ -1463,6 +1463,10 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         SunbathingTogether => "和对方一起晒日光浴",
         HouseViewingTogether => "和对方一起看房",
         EatingHotpotTogether => "和对方一起吃火锅",
+        EatingTogether => "和对方一起吃饭",
+        DrinkingMilkTeaTogether => "和对方一起喝奶茶",
+        CookingTogether => "和对方一起下厨",
+        FormalDinnerTogether => "和对方一起吃正式大餐",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -11966,6 +11970,10 @@ mod tests {
             (EventKind::HouseViewingTogether, "和对方一起看房"),
             (EventKind::EatingHotpotTogether, "和对方一起吃火锅"),
             (EventKind::OnHighSpeedRailTogether, "和对方一起坐高铁"),
+            (EventKind::EatingTogether, "和对方一起吃饭"),
+            (EventKind::DrinkingMilkTeaTogether, "和对方一起喝奶茶"),
+            (EventKind::CookingTogether, "和对方一起下厨"),
+            (EventKind::FormalDinnerTogether, "和对方一起吃正式大餐"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }

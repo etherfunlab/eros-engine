@@ -337,6 +337,18 @@ pub enum EventKind {
     HouseViewingTogether,
     EatingHotpotTogether,
     OnHighSpeedRailTogether,
+    /// She and the user eat a meal, drink a milk tea or cook: written when
+    /// she accepts the user's `treat_meal` or `ask_treat_meal`,
+    /// `treat_milk_tea` or `ask_treat_milk_tea`, or `cook_together`; a meal
+    /// also when the user accepts her `eat_together` (spec 2026-12-08-card-
+    /// v1-6-cooking-treats-and-meal-invitations-design.md §3, §4).
+    EatingTogether,
+    DrinkingMilkTeaTogether,
+    CookingTogether,
+    /// She and the user dine formally: written only when the user accepts
+    /// her `formal_dinner` (spec 2026-12-08-card-v1-6-cooking-treats-and-
+    /// meal-invitations-design.md §4.1).
+    FormalDinnerTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -448,7 +460,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 53] = [
+    pub const SPECIAL: [EventKind; 57] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -501,6 +513,10 @@ impl EventKind {
         EventKind::HouseViewingTogether,
         EventKind::EatingHotpotTogether,
         EventKind::OnHighSpeedRailTogether,
+        EventKind::EatingTogether,
+        EventKind::DrinkingMilkTeaTogether,
+        EventKind::CookingTogether,
+        EventKind::FormalDinnerTogether,
         EventKind::CustomTogether,
     ];
 
@@ -700,6 +716,10 @@ impl EventKind {
             EventKind::HouseViewingTogether => "house_viewing_together",
             EventKind::EatingHotpotTogether => "eating_hotpot_together",
             EventKind::OnHighSpeedRailTogether => "on_high_speed_rail_together",
+            EventKind::EatingTogether => "eating_together",
+            EventKind::DrinkingMilkTeaTogether => "drinking_milk_tea_together",
+            EventKind::CookingTogether => "cooking_together",
+            EventKind::FormalDinnerTogether => "formal_dinner_together",
         }
     }
 
@@ -793,6 +813,9 @@ impl EventKind {
             | SunbathingTogether
             | HouseViewingTogether
             | EatingHotpotTogether
+            | EatingTogether
+            | DrinkingMilkTeaTogether
+            | CookingTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether
             | FightingTogether
@@ -806,6 +829,7 @@ impl EventKind {
             | RockClimbingTogether
             | EatingMushroomsTogether
             | OnHighSpeedRailTogether
+            | FormalDinnerTogether
             | TempWork
             | ExMessage
             | GotHitByStranger
@@ -983,7 +1007,11 @@ impl EventKind {
             | SunbathingTogether
             | HouseViewingTogether
             | EatingHotpotTogether
-            | OnHighSpeedRailTogether => Some(ActionGroup::General),
+            | OnHighSpeedRailTogether
+            | EatingTogether
+            | DrinkingMilkTeaTogether
+            | CookingTogether
+            | FormalDinnerTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -1310,6 +1338,10 @@ fn rule(kind: EventKind) -> Rule {
         HouseViewingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         EatingHotpotTogether => (0.0, 0, Lasts::Hours(1, 1)),
         OnHighSpeedRailTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        EatingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        DrinkingMilkTeaTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        CookingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        FormalDinnerTogether => (0.0, 0, Lasts::Hours(2, 3)),
     };
     Rule {
         weight,
@@ -3351,7 +3383,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 82);
-        assert_eq!(EventKind::SPECIAL.len(), 53);
+        assert_eq!(EventKind::SPECIAL.len(), 57);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -6436,5 +6468,67 @@ mod tests {
         assert!(SwimmingTogether.is_wet());
         assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
         assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §3.1, §4.1: each of the four has every property of the kind
+    /// it mirrors. All fit both worlds, none is wet, none has a naturism twin,
+    /// so `fkk` leaves both of them bare whatever the pair.
+    #[test]
+    fn the_four_together_kinds_of_card_v1_6_mirror_their_models() {
+        for (kind, model, wire) in [
+            (EatingTogether, DrinkingTogether, "eating_together"),
+            (
+                DrinkingMilkTeaTogether,
+                DrinkingTogether,
+                "drinking_milk_tea_together",
+            ),
+            (CookingTogether, EatingHotpotTogether, "cooking_together"),
+            (
+                FormalDinnerTogether,
+                OnHighSpeedRailTogether,
+                "formal_dinner_together",
+            ),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
+            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            assert_eq!(kind.category(), model.category(), "{kind:?}");
+            assert_eq!(kind.slot(), model.slot(), "{kind:?}");
+            assert_eq!(kind.place(), model.place(), "{kind:?}");
+            assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
+            assert_eq!(
+                kind.speaks_emotionally(),
+                model.speaks_emotionally(),
+                "{kind:?}"
+            );
+            for roll in [0.0, 0.5, 1.0] {
+                assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
+            }
+            assert_eq!(kind.clothed_counterpart(), None);
+            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            for compatible in [true, false] {
+                assert_eq!(
+                    kind.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked)
+                );
+                assert_eq!(kind.undressed_by_fkk(false, compatible), None);
+            }
+            assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind));
+            assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&kind));
+            assert!(kind.fits(Setting::Modern), "{kind:?}");
+            assert!(kind.fits(Setting::Fantasy), "{kind:?}");
+            assert!(!kind.is_wet(), "{kind:?}");
+        }
+        assert_eq!(
+            FormalDinnerTogether.together_group(),
+            Some(ActionGroup::General)
+        );
+        assert_eq!(lasts(FormalDinnerTogether, 0.0), Duration::hours(2));
+        assert_eq!(lasts(FormalDinnerTogether, 1.0), Duration::hours(3));
+        for roll in [0.0, 1.0] {
+            assert_eq!(lasts(EatingTogether, roll), Duration::hours(1));
+        }
     }
 }

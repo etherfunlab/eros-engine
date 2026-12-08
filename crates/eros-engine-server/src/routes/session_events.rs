@@ -200,6 +200,10 @@ pub enum EventKindDto {
     HouseViewingTogether,
     EatingHotpotTogether,
     OnHighSpeedRailTogether,
+    EatingTogether,
+    DrinkingMilkTeaTogether,
+    CookingTogether,
+    FormalDinnerTogether,
     CustomTogether,
 }
 
@@ -356,6 +360,10 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::HouseViewingTogether => EventKind::HouseViewingTogether,
             EventKindDto::EatingHotpotTogether => EventKind::EatingHotpotTogether,
             EventKindDto::OnHighSpeedRailTogether => EventKind::OnHighSpeedRailTogether,
+            EventKindDto::EatingTogether => EventKind::EatingTogether,
+            EventKindDto::DrinkingMilkTeaTogether => EventKind::DrinkingMilkTeaTogether,
+            EventKindDto::CookingTogether => EventKind::CookingTogether,
+            EventKindDto::FormalDinnerTogether => EventKind::FormalDinnerTogether,
             EventKindDto::CustomTogether => EventKind::CustomTogether,
         }
     }
@@ -498,6 +506,10 @@ impl From<EventKind> for EventKindDto {
             EventKind::HouseViewingTogether => EventKindDto::HouseViewingTogether,
             EventKind::EatingHotpotTogether => EventKindDto::EatingHotpotTogether,
             EventKind::OnHighSpeedRailTogether => EventKindDto::OnHighSpeedRailTogether,
+            EventKind::EatingTogether => EventKindDto::EatingTogether,
+            EventKind::DrinkingMilkTeaTogether => EventKindDto::DrinkingMilkTeaTogether,
+            EventKind::CookingTogether => EventKindDto::CookingTogether,
+            EventKind::FormalDinnerTogether => EventKindDto::FormalDinnerTogether,
             EventKind::CustomTogether => EventKindDto::CustomTogether,
         }
     }
@@ -3248,6 +3260,33 @@ mod tests {
                 EventKind::OnHighSpeedRailTogether,
                 "on_high_speed_rail_together",
             ),
+        ] {
+            let dto = EventKindDto::from(kind);
+            assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
+            assert_eq!(EventKind::from(dto), kind);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(
+                serde_json::from_value::<DrawEventRequest>(
+                    json!({"event_key": "k", "kinds": [wire]})
+                )
+                .is_err(),
+                "{wire}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §3, §4.1: placed, never drawn.
+    #[test]
+    fn the_four_together_kinds_of_card_v1_6_are_placed_kinds_on_the_wire() {
+        for (kind, wire) in [
+            (EventKind::EatingTogether, "eating_together"),
+            (
+                EventKind::DrinkingMilkTeaTogether,
+                "drinking_milk_tea_together",
+            ),
+            (EventKind::CookingTogether, "cooking_together"),
+            (EventKind::FormalDinnerTogether, "formal_dinner_together"),
         ] {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
