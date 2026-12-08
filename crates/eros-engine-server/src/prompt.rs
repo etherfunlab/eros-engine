@@ -11417,9 +11417,16 @@ mod tests {
                 )),
                 "{s}"
             );
-            // None is a machine, and none has a period unless the card says so.
-            let traits = persona_traits(&p);
+            // None is a machine, and a female of the species has a period
+            // only when the card says so.
+            let mut she = fixture_persona();
+            set_meta(&mut she, "species", serde_json::json!(word));
+            set_meta(&mut she, "gender", serde_json::json!("female"));
+            let traits = persona_traits(&she);
             assert!(!traits.machine, "{word}");
+            assert!(!traits.period, "{word}");
+            set_meta(&mut she, "period", serde_json::json!(true));
+            assert!(persona_traits(&she).period, "{word}");
         }
     }
 
