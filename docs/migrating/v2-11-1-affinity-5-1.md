@@ -40,7 +40,7 @@ Adding a stored generated column rewrites the table while the migration holds it
 
 The migration sets `lock_timeout = '3s'`. If it cannot take its lock within 3 seconds, for example behind a long transaction on `companion_affinity`, it fails with nothing changed; run it again.
 
-1. **Run `migrate` before the new image serves.** Dropping and adding back the columns breaks the cached statements of every image already connected, the new one included (step 2). And against a database without `0097`, SQL readers of `bond` and `chemistry`, the story director among them, read a line below zero as `0`.
+1. **Run `migrate` before the new image serves.** Against a database without `0097`, SQL readers of `bond` and `chemistry`, the story director among them, read a line below zero as `0`.
 2. **Replace every machine running the previous image right away.** The previous image reads `companion_affinity` with `SELECT *` through cached prepared statements. Once the columns are dropped and added back, each pooled connection's cached statement fails (`cached plan must not change result type`) until that connection is recycled or the process restarts. Until the swap, the previous image's affinity reads and writes fail. Keep the window between the two steps as short as you can.
 
 ### What the upgrade does to existing data
