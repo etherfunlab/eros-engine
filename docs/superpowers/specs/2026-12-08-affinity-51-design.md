@@ -296,6 +296,44 @@ The voice prompt's relationship line has one English sentence per label. It
 gains three: `dislike`, `hatred`, `resentment`. Drafted in the naming round,
 approved by the owner.
 
+### 6.4 Names
+
+Picked by the owner from one naming round (three candidates each). The keys
+are *(my call)*, taken from each name's English rendering.
+
+| Bond | Chemistry | Key | Name |
+|---|---|---|---|
+| −3 | −2 | `estranged_couple` | 怨偶 |
+| −3 | 1 | `arch_enemies` | 宿敌 |
+| −3 | 2 | `dangerous_rivals` | 危情宿敌 |
+| −3 | 3 | `love_hexed_enemies` | 情蛊宿敌 |
+| −3 | 4 | `tormented_lovers` | 孽侣 |
+| −3 | 5 | `life_and_death_foes` | 生死冤家 |
+| −2 | −2 | `rift_marred_pair` | 嫌怨之交 |
+| −2 | 1 | `incompatible_company` | 话不投机之人 |
+| −2 | 2 | `bantering_mock_foes` | 打情骂俏之人 |
+| −2 | 3 | `fated_nemeses` | 天生克星 |
+| −2 | 4 | `bickering_sweethearts` | 欢喜冤家 |
+| −2 | 5 | `lifelong_exasperating_loves` | 老冤家 |
+| 1 | −2 | `one_meeting_grudge` | 一面之怨 |
+| 2 | −2 | `piqued_friends` | 薄怨之友 |
+| 3 | −2 | `resentful_close_friends` | 怀怨故交 |
+| 4 | −2 | `brooding_confidants` | 耿耿于怀的知己 |
+| 5 | −2 | `aching_kindred_souls` | 意难平的灵魂至交 |
+
+The `[relationship]` line for a cell with a negative tier:
+
+- without a status line: `你和用户目前的关系是{名}`;
+- after a status line: `论感情，你们现在是{名}`, as for every other cell.
+
+The voice relationship line's three new sentences:
+
+| Label | Sentence |
+|---|---|
+| `dislike` | You two do not get along; keep your tone cool, curt, and noticeably short on patience. |
+| `hatred` | You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties. |
+| `resentment` | Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive. |
+
 ## 7. Storage and wire
 
 ### 7.1 Migration
