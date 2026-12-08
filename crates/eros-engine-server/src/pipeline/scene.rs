@@ -43,8 +43,8 @@ const NONE: &str = "（无）";
 /// `[角色]`: her name, gender and age as the judge's `[角色人格]` head line
 /// gives them, then the world her card names (spec 2026-12-03-scene-director-
 /// and-secretary-design.md §4.3): 「Mia，女，24岁；世界：奇幻」. A part the
-/// card lacks is left out, and so is a setting that is neither `modern` nor
-/// `fantasy`. Pure.
+/// card lacks is left out, and so is a setting that is no world the engine
+/// knows (spec 2026-12-09-card-v1-6-1-design.md §7.1). Pure.
 pub(crate) fn role_line(persona: &CompanionPersona) -> String {
     let mut who = Vec::new();
     let name = persona.genome.name.trim();
@@ -62,6 +62,30 @@ pub(crate) fn role_line(persona: &CompanionPersona) -> String {
         .map(|s| match s {
             Setting::Modern => "世界：现代",
             Setting::Fantasy => "世界：奇幻",
+            Setting::Cyberpunk => "世界：赛博朋克",
+            Setting::Wasteland => "世界：末日废土",
+            Setting::Steampunk => "世界：蒸汽朋克",
+            Setting::Digital => "世界：电子未来",
+            Setting::MonsterTrainer => "世界：精灵训练师",
+            Setting::Ancient => "世界：古代",
+            Setting::Medieval => "世界：中世纪",
+            Setting::Renaissance => "世界：文艺复兴",
+            Setting::AgeOfDiscovery => "世界：大航海时代",
+            Setting::IndustrialRevolution => "世界：工业革命",
+            Setting::Mmorpg => "世界：网游里的冒险世界",
+            Setting::Racing => "世界：赛车",
+            Setting::Steppe => "世界：草原游牧",
+            Setting::AncientRome => "世界：古罗马",
+            Setting::AncientGreece => "世界：古希腊",
+            Setting::AncientEgypt => "世界：古埃及",
+            Setting::Hellenistic => "世界：希腊化时代",
+            Setting::Paleolithic => "世界：旧石器时代",
+            Setting::Mythology => "世界：神话",
+            Setting::Shang => "世界：酒池肉林的商朝",
+            Setting::Space => "世界：外星人与武士同在的宇宙时代",
+            Setting::CommunistUtopia => "世界：共产主义大同世界",
+            Setting::Dream => "世界：梦境，什么都可能发生",
+            Setting::WartimeSpy => "世界：二战时代的特工世界",
         });
     [
         Some(who.join("，")).filter(|w| !w.is_empty()),
@@ -911,12 +935,48 @@ mod tests {
         assert_eq!(role_line(&p), "TestPersona，女，24岁；世界：奇幻");
         assert_eq!(role_line(&persona_with_art(json!({}))), "TestPersona");
         assert_eq!(
-            role_line(&persona_with_art(json!({"setting": "space"}))),
+            role_line(&persona_with_art(json!({"setting": "outer_space"}))),
             "TestPersona"
         );
         assert_eq!(
             role_line(&persona_with_art(json!({"setting": "modern", "age": "30"}))),
             "TestPersona，30岁；世界：现代"
+        );
+        for (setting, world) in [
+            ("cyberpunk", "世界：赛博朋克"),
+            ("wasteland", "世界：末日废土"),
+            ("steampunk", "世界：蒸汽朋克"),
+            ("digital", "世界：电子未来"),
+            ("monster_trainer", "世界：精灵训练师"),
+            ("ancient", "世界：古代"),
+            ("medieval", "世界：中世纪"),
+            ("renaissance", "世界：文艺复兴"),
+            ("age_of_discovery", "世界：大航海时代"),
+            ("industrial_revolution", "世界：工业革命"),
+            ("mmorpg", "世界：网游里的冒险世界"),
+            ("racing", "世界：赛车"),
+            ("steppe", "世界：草原游牧"),
+            ("ancient_rome", "世界：古罗马"),
+            ("ancient_greece", "世界：古希腊"),
+            ("ancient_egypt", "世界：古埃及"),
+            ("hellenistic", "世界：希腊化时代"),
+            ("paleolithic", "世界：旧石器时代"),
+            ("mythology", "世界：神话"),
+            ("shang", "世界：酒池肉林的商朝"),
+            ("space", "世界：外星人与武士同在的宇宙时代"),
+            ("communist_utopia", "世界：共产主义大同世界"),
+            ("dream", "世界：梦境，什么都可能发生"),
+            ("wartime_spy", "世界：二战时代的特工世界"),
+        ] {
+            assert_eq!(
+                role_line(&persona_with_art(json!({"setting": setting}))),
+                format!("TestPersona；{world}"),
+                "{setting}"
+            );
+        }
+        assert_eq!(
+            role_line(&persona_with_art(json!({"setting": "Cyberpunk"}))),
+            "TestPersona"
         );
     }
 

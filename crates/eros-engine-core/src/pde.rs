@@ -132,14 +132,18 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// §2.2). A `tip`, and a `give` of a valuable, read `love` for a persona who
 /// `loves_money` (§2.3). A `sex_together` without protection reads `risky`
 /// and `is_virgin` together ([`unprotected_taste`]); with protection it reads
-/// none. An action her fear covers ([`fears`]) reads one step lower than it
-/// would, and as a `dislike` when it reads none (§2.4). `None` for every
-/// other action.
+/// none. An `ask_wear` of `underwear` reads `underwear` when it is `love` or
+/// `dislike` and `naturism` otherwise, and one of `lingerie` reads
+/// `underwear` when it is `love` or `dislike` and nothing otherwise (spec
+/// 2026-12-09-card-v1-6-1-design.md §5.5). An action her fear covers
+/// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
+/// reads none (§2.4). `None` for every other action.
 fn taste_of(
     action: &UserAction,
     persona: &crate::events::PersonaTraits,
 ) -> Option<crate::events::Taste> {
     use crate::events::{ActionGroup, Taste};
+    use crate::types::WearStyle;
     let today = match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
         UserAction::Bet => Some(match persona.bet {
@@ -153,6 +157,17 @@ fn taste_of(
         UserAction::SexTogether {
             protection: false, ..
         } => Some(unprotected_taste(persona)),
+        UserAction::AskWear {
+            style: Some(WearStyle::Underwear),
+            ..
+        } => Some(match persona.underwear {
+            Taste::Neutral => persona.naturism,
+            underwear => underwear,
+        }),
+        UserAction::AskWear {
+            style: Some(WearStyle::Lingerie),
+            ..
+        } if persona.underwear != Taste::Neutral => Some(persona.underwear),
         a => match a.group() {
             Some(ActionGroup::Nude) => Some(persona.naturism),
             Some(ActionGroup::Thrill) => Some(persona.risky),
@@ -1518,6 +1533,153 @@ mod tests {
         assert!(!world_ruled_out(&user_msg("hi"), Setting::Modern));
     }
 
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.5.
+    #[test]
+    fn the_underwear_key_reads_an_ask_wear_of_underwear_and_lingerie() {
+        use crate::events::{PersonaTraits, Taste};
+        use crate::types::WearStyle;
+        let ask = |style| {
+            action_msg(UserAction::AskWear {
+                style: Some(style),
+                name: None,
+            })
+        };
+        let with = |underwear, naturism| PersonaTraits {
+            underwear,
+            naturism,
+            ..Default::default()
+        };
+        let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
+        let underwear = ask(WearStyle::Underwear);
+        let lingerie = ask(WearStyle::Lingerie);
+        // `love` and `dislike` decide both styles, ahead of `naturism`.
+        for e in [&underwear, &lingerie] {
+            assert_eq!(taste_roll(e, &with(Taste::Love, Taste::Dislike), 0.0), yes);
+            assert_eq!(taste_roll(e, &with(Taste::Dislike, Taste::Love), 0.99), no);
+        }
+        // `neutral`: underwear is `naturism`'s, as before; lingerie is the
+        // judge's.
+        assert_eq!(
+            taste_roll(&underwear, &with(Taste::Neutral, Taste::Love), 0.0),
+            yes
+        );
+        assert_eq!(
+            taste_roll(&underwear, &with(Taste::Neutral, Taste::Dislike), 0.99),
+            no
+        );
+        for naturism in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            for roll in [0.0, 0.99] {
+                assert_eq!(
+                    taste_roll(&lingerie, &with(Taste::Neutral, naturism), roll),
+                    None
+                );
+            }
+        }
+        // No other style reads the key.
+        for style in [WearStyle::Swimsuit, WearStyle::Pajamas, WearStyle::Maid] {
+            for roll in [0.0, 0.99] {
+                assert_eq!(
+                    taste_roll(&ask(style), &with(Taste::Love, Taste::Neutral), roll),
+                    taste_roll(&ask(style), &with(Taste::Neutral, Taste::Neutral), roll),
+                    "{style:?}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §7.3.
+    #[test]
+    fn the_new_worlds_rule_out_what_they_lack() {
+        use crate::events::Setting::{
+            AgeOfDiscovery, Ancient, Cyberpunk, Digital, IndustrialRevolution, Medieval, Mmorpg,
+            MonsterTrainer, Mythology, Paleolithic, Racing, Renaissance, Shang, Steampunk,
+            Wasteland,
+        };
+        let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
+        for (action, lacking, having) in [
+            (
+                UserAction::FightTogether,
+                vec![Steampunk, IndustrialRevolution, Racing],
+                vec![
+                    Cyberpunk,
+                    Wasteland,
+                    Digital,
+                    MonsterTrainer,
+                    Ancient,
+                    Medieval,
+                    Renaissance,
+                    AgeOfDiscovery,
+                ],
+            ),
+            (
+                UserAction::DiscoTogether,
+                vec![
+                    Wasteland,
+                    Steampunk,
+                    Ancient,
+                    Medieval,
+                    Renaissance,
+                    AgeOfDiscovery,
+                    IndustrialRevolution,
+                    Mmorpg,
+                    Shang,
+                ],
+                vec![Cyberpunk, Digital, Racing],
+            ),
+            (
+                UserAction::CycleTogether,
+                vec![
+                    Digital,
+                    AgeOfDiscovery,
+                    Mmorpg,
+                    Paleolithic,
+                    Mythology,
+                    Shang,
+                ],
+                vec![Cyberpunk, Wasteland, Steampunk, IndustrialRevolution],
+            ),
+            (
+                UserAction::ViewHouseTogether,
+                vec![Wasteland, Digital, Ancient, Medieval],
+                vec![
+                    Cyberpunk,
+                    Steampunk,
+                    Renaissance,
+                    AgeOfDiscovery,
+                    IndustrialRevolution,
+                ],
+            ),
+            (
+                UserAction::HighSpeedRailTogether,
+                vec![Wasteland, Steampunk],
+                vec![Cyberpunk, Digital, MonsterTrainer],
+            ),
+            (
+                UserAction::HikeTogether,
+                vec![],
+                vec![
+                    Cyberpunk,
+                    Wasteland,
+                    Steampunk,
+                    Digital,
+                    MonsterTrainer,
+                    Ancient,
+                    Medieval,
+                    Renaissance,
+                    AgeOfDiscovery,
+                    IndustrialRevolution,
+                ],
+            ),
+        ] {
+            for s in lacking {
+                assert!(ruled_out(action.clone(), s), "{action:?} {s:?}");
+            }
+            for s in having {
+                assert!(!ruled_out(action.clone(), s), "{action:?} {s:?}");
+            }
+        }
+    }
+
     /// Spec 2026-11-24-focused-tone-four-together-actions-and-user-gender-
     /// design.md §6.
     #[test]
@@ -2668,12 +2830,14 @@ mod tests {
         };
         let tip = action_msg(UserAction::Tip { amount_usd: 5.0 });
         let car = give(GivenItem::Car);
+        let knife = give(GivenItem::Knife);
+        let gun = give(GivenItem::Gun);
         let milk_tea = give(GivenItem::MilkTea);
         let greedy = PersonaTraits {
             loves_money: true,
             ..Default::default()
         };
-        for e in [&tip, &car] {
+        for e in [&tip, &car, &knife, &gun] {
             assert_eq!(
                 taste_roll(e, &greedy, 0.0),
                 Some(ActionResponse::Accept),

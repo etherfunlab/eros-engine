@@ -276,6 +276,8 @@ pub enum GivenItemDto {
     Necklace,
     Handbag,
     Book,
+    Knife,
+    Gun,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -317,6 +319,8 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Necklace => GivenItem::Necklace,
             GivenItemDto::Handbag => GivenItem::Handbag,
             GivenItemDto::Book => GivenItem::Book,
+            GivenItemDto::Knife => GivenItem::Knife,
+            GivenItemDto::Gun => GivenItem::Gun,
         }
     }
 }
@@ -360,6 +364,8 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Necklace => GivenItemDto::Necklace,
             GivenItem::Handbag => GivenItemDto::Handbag,
             GivenItem::Book => GivenItemDto::Book,
+            GivenItem::Knife => GivenItemDto::Knife,
+            GivenItem::Gun => GivenItemDto::Gun,
         }
     }
 }
@@ -5698,6 +5704,8 @@ mod validate_payload_tests {
             ("necklace", GivenItem::Necklace),
             ("handbag", GivenItem::Handbag),
             ("book", GivenItem::Book),
+            ("knife", GivenItem::Knife),
+            ("gun", GivenItem::Gun),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))

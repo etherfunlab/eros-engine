@@ -1136,42 +1136,11 @@ impl EventKind {
     /// `on_a_carriage` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
     /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
     /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
+    /// The other worlds each have or lack each of those twenty-seven kinds
+    /// ([`Setting::bound_kinds`]; spec 2026-12-09-card-v1-6-1-design.md
+    /// §7.3); a kind bound to no world fits every world.
     pub fn fits(self, setting: Setting) -> bool {
-        use EventKind::*;
-        let modern_only = matches!(
-            self,
-            PoliceEncounter
-                | Showering
-                | TakingSelfie
-                | Gaming
-                | WatchingShow
-                | BusinessTrip
-                | Hospitalized
-                | PostSurgery
-                | TempWork
-                | OnACruise
-                | OnABus
-                | OnATrain
-                | OnAPlane
-                | Driving
-                | OnATaxi
-                | SawBag
-                | SawClothes
-                | OutShopping
-                | WantToQuitJob
-                | AdmiringArt
-                | CyclingTogether
-                | DiscoTogether
-                | HouseViewingTogether
-                | OnHighSpeedRailTogether
-        );
-        if modern_only {
-            setting == Setting::Modern
-        } else if matches!(self, OnTheRoad | OnACarriage | FightingTogether) {
-            setting == Setting::Fantasy
-        } else {
-            true
-        }
+        !WORLD_BOUND.contains(&self) || setting.bound_kinds().contains(&self)
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1392,14 +1361,359 @@ impl Health {
     }
 }
 
+/// The kinds bound to a world: each fits only the worlds whose
+/// [`Setting::bound_kinds`] list it. Every other kind fits every world.
+const WORLD_BOUND: [EventKind; 27] = {
+    use EventKind::*;
+    [
+        PoliceEncounter,
+        Showering,
+        TakingSelfie,
+        Gaming,
+        WatchingShow,
+        BusinessTrip,
+        Hospitalized,
+        PostSurgery,
+        TempWork,
+        WantToQuitJob,
+        OnACruise,
+        OnABus,
+        OnATaxi,
+        OnATrain,
+        OnAPlane,
+        Driving,
+        SawBag,
+        SawClothes,
+        OutShopping,
+        AdmiringArt,
+        CyclingTogether,
+        DiscoTogether,
+        HouseViewingTogether,
+        OnHighSpeedRailTogether,
+        OnTheRoad,
+        OnACarriage,
+        FightingTogether,
+    ]
+};
+
 /// The world a persona lives in, `art_metadata.setting` (spec
-/// 2026-11-08-strip-and-world-setting-design.md §4). Absent or unknown reads
-/// as `Modern`.
+/// 2026-11-08-strip-and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
+/// §7). Absent or unknown reads as `Modern`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Setting {
     #[default]
     Modern,
     Fantasy,
+    /// A neon city run by corporations.
+    Cyberpunk,
+    /// After the end of the world.
+    Wasteland,
+    /// Brass, steam and gaslight.
+    Steampunk,
+    /// An electronic future of light and grids.
+    Digital,
+    /// A world of creatures their trainers catch, raise and battle.
+    MonsterTrainer,
+    /// Antiquity.
+    Ancient,
+    /// The Middle Ages.
+    Medieval,
+    /// The Renaissance.
+    Renaissance,
+    /// The age of sail and discovery.
+    AgeOfDiscovery,
+    /// Steam, factories and railways.
+    IndustrialRevolution,
+    /// The adventure world of an online role-playing game.
+    Mmorpg,
+    /// A modern world that turns on motor racing.
+    Racing,
+    /// The steppe, among nomads.
+    Steppe,
+    AncientRome,
+    AncientGreece,
+    AncientEgypt,
+    /// The Hellenistic age.
+    Hellenistic,
+    /// The Old Stone Age.
+    Paleolithic,
+    /// A world of gods and myths.
+    Mythology,
+    /// The Shang court of the lake of wine and the forest of meat.
+    Shang,
+    /// A space age where aliens have come and samurai are still about.
+    Space,
+    /// The communist world of great harmony.
+    CommunistUtopia,
+    /// A dream, where anything can happen: every kind fits.
+    Dream,
+    /// The world of the Second World War's secret agents.
+    WartimeSpy,
+}
+
+impl Setting {
+    pub const ALL: [Setting; 26] = [
+        Setting::Modern,
+        Setting::Fantasy,
+        Setting::Cyberpunk,
+        Setting::Wasteland,
+        Setting::Steampunk,
+        Setting::Digital,
+        Setting::MonsterTrainer,
+        Setting::Ancient,
+        Setting::Medieval,
+        Setting::Renaissance,
+        Setting::AgeOfDiscovery,
+        Setting::IndustrialRevolution,
+        Setting::Mmorpg,
+        Setting::Racing,
+        Setting::Steppe,
+        Setting::AncientRome,
+        Setting::AncientGreece,
+        Setting::AncientEgypt,
+        Setting::Hellenistic,
+        Setting::Paleolithic,
+        Setting::Mythology,
+        Setting::Shang,
+        Setting::Space,
+        Setting::CommunistUtopia,
+        Setting::Dream,
+        Setting::WartimeSpy,
+    ];
+
+    /// The kinds of [`WORLD_BOUND`] this world has (spec 2026-11-08-strip-
+    /// and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
+    /// §7.3). Worlds that share a list have the same kinds.
+    fn bound_kinds(self) -> &'static [EventKind] {
+        use EventKind::*;
+        const MODERN: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            DiscoTogether,
+            HouseViewingTogether,
+            OnHighSpeedRailTogether,
+        ];
+        const FANTASY: &[EventKind] = &[OnTheRoad, OnACarriage, FightingTogether];
+        const CYBERPUNK: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            DiscoTogether,
+            HouseViewingTogether,
+            OnHighSpeedRailTogether,
+            FightingTogether,
+        ];
+        const WASTELAND: &[EventKind] = &[Driving, CyclingTogether, OnTheRoad, FightingTogether];
+        const STEAMPUNK: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnATrain,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            HouseViewingTogether,
+            OnACarriage,
+        ];
+        const DIGITAL: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            TempWork,
+            WantToQuitJob,
+            OnATrain,
+            Driving,
+            DiscoTogether,
+            OnHighSpeedRailTogether,
+            FightingTogether,
+        ];
+        const MONSTER_TRAINER: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            Driving,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            DiscoTogether,
+            HouseViewingTogether,
+            OnHighSpeedRailTogether,
+            OnTheRoad,
+            FightingTogether,
+        ];
+        const ANCIENT: &[EventKind] = &[WatchingShow, OnTheRoad, OnACarriage, FightingTogether];
+        const RENAISSANCE: &[EventKind] = &[
+            WatchingShow,
+            BusinessTrip,
+            TempWork,
+            WantToQuitJob,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            HouseViewingTogether,
+            OnTheRoad,
+            OnACarriage,
+            FightingTogether,
+        ];
+        const MMORPG: &[EventKind] = &[
+            WatchingShow,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            OnTheRoad,
+            OnACarriage,
+            FightingTogether,
+        ];
+        const CLASSICAL: &[EventKind] = &[
+            Showering,
+            WatchingShow,
+            BusinessTrip,
+            TempWork,
+            WantToQuitJob,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            HouseViewingTogether,
+            OnTheRoad,
+            OnACarriage,
+            FightingTogether,
+        ];
+        const PALEOLITHIC: &[EventKind] = &[OnTheRoad, FightingTogether];
+        const COMMUNIST_UTOPIA: &[EventKind] = &[
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            AdmiringArt,
+            CyclingTogether,
+            DiscoTogether,
+            OnHighSpeedRailTogether,
+        ];
+        const WARTIME_SPY: &[EventKind] = &[
+            PoliceEncounter,
+            Showering,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            AdmiringArt,
+            CyclingTogether,
+            HouseViewingTogether,
+            FightingTogether,
+        ];
+        const SHANG: &[EventKind] = &[
+            Showering,
+            WatchingShow,
+            OnTheRoad,
+            OnACarriage,
+            FightingTogether,
+        ];
+        match self {
+            Setting::Modern | Setting::Racing => MODERN,
+            Setting::Fantasy | Setting::Mythology => FANTASY,
+            Setting::Cyberpunk | Setting::Space => CYBERPUNK,
+            Setting::Wasteland => WASTELAND,
+            Setting::Steampunk | Setting::IndustrialRevolution => STEAMPUNK,
+            Setting::Digital => DIGITAL,
+            Setting::MonsterTrainer => MONSTER_TRAINER,
+            Setting::Ancient | Setting::Medieval | Setting::Steppe => ANCIENT,
+            Setting::Renaissance | Setting::AgeOfDiscovery => RENAISSANCE,
+            Setting::Mmorpg => MMORPG,
+            Setting::AncientRome
+            | Setting::AncientGreece
+            | Setting::AncientEgypt
+            | Setting::Hellenistic => CLASSICAL,
+            Setting::Paleolithic => PALEOLITHIC,
+            Setting::Shang => SHANG,
+            Setting::CommunistUtopia => COMMUNIST_UTOPIA,
+            Setting::Dream => &WORLD_BOUND,
+            Setting::WartimeSpy => WARTIME_SPY,
+        }
+    }
 }
 
 impl Setting {
@@ -1407,6 +1721,30 @@ impl Setting {
         match s {
             "modern" => Some(Setting::Modern),
             "fantasy" => Some(Setting::Fantasy),
+            "cyberpunk" => Some(Setting::Cyberpunk),
+            "wasteland" => Some(Setting::Wasteland),
+            "steampunk" => Some(Setting::Steampunk),
+            "digital" => Some(Setting::Digital),
+            "monster_trainer" => Some(Setting::MonsterTrainer),
+            "ancient" => Some(Setting::Ancient),
+            "medieval" => Some(Setting::Medieval),
+            "renaissance" => Some(Setting::Renaissance),
+            "age_of_discovery" => Some(Setting::AgeOfDiscovery),
+            "industrial_revolution" => Some(Setting::IndustrialRevolution),
+            "mmorpg" => Some(Setting::Mmorpg),
+            "racing" => Some(Setting::Racing),
+            "steppe" => Some(Setting::Steppe),
+            "ancient_rome" => Some(Setting::AncientRome),
+            "ancient_greece" => Some(Setting::AncientGreece),
+            "ancient_egypt" => Some(Setting::AncientEgypt),
+            "hellenistic" => Some(Setting::Hellenistic),
+            "paleolithic" => Some(Setting::Paleolithic),
+            "mythology" => Some(Setting::Mythology),
+            "shang" => Some(Setting::Shang),
+            "space" => Some(Setting::Space),
+            "communist_utopia" => Some(Setting::CommunistUtopia),
+            "dream" => Some(Setting::Dream),
+            "wartime_spy" => Some(Setting::WartimeSpy),
             _ => None,
         }
     }
@@ -1567,6 +1905,28 @@ pub struct PersonaTraits {
     /// three times as likely (spec 2026-12-08-card-v1-5-persona-keys-weather-
     /// rides-and-coat-design.md §2).
     pub narcissistic: bool,
+    /// `art_metadata.carsick`: `true` only for a JSON `true`. A reply
+    /// sentence, and one more sentence in the cue of `on_a_bus`, `on_a_taxi`
+    /// and `on_a_carriage` (spec 2026-12-09-card-v1-6-1-design.md §5.1). The draw does
+    /// not read it.
+    pub carsick: bool,
+    /// `art_metadata.gaming`: `Some(true)` for one of its five platforms,
+    /// `Some(false)` for `none`, `None` when unset or any other word. A
+    /// platform weighs the `gaming` life event three times; `none` never
+    /// draws it (spec 2026-12-09-card-v1-6-1-design.md §5.3).
+    pub gamer: Option<bool>,
+    /// `art_metadata.love_animal` names an animal she loves (`dog`, `cat`,
+    /// `cow`, `sheep`, `chicken`, `bird`, `penguin` or `monkey`): the
+    /// `animal_encounter` life event weighs three times (spec
+    /// 2026-12-09-card-v1-6-1-design.md §5.4).
+    pub animal_lover: bool,
+    /// `art_metadata.love_animal` is `bird`: the `bird_encounter` life event
+    /// weighs three times too (§5.4).
+    pub bird_lover: bool,
+    /// `art_metadata.underwear`: a reply sentence, a line for the wardrobe
+    /// steward, and what the taste roll reads on an `ask_wear` of `underwear`
+    /// or `lingerie` when it is `love` or `dislike` (spec 2026-12-09-card-v1-6-1-design.md §5.5).
+    pub underwear: Taste,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
@@ -1610,6 +1970,7 @@ fn passes_gate(
         EventKind::PeriodScare => persona.period && rung >= CONFIDE_MIN_RUNG,
         EventKind::PregnancyScare => persona.female && !persona.machine && rung >= DESIRE_MIN_RUNG,
         EventKind::UsingToilet => !persona.machine,
+        EventKind::Gaming => persona.gamer != Some(false),
         _ => true,
     }
 }
@@ -1901,7 +2262,10 @@ fn outdoorsy_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
 /// `reading` weighs the `reading` event three times for `love` and a third
 /// for `dislike`, `narcissistic` weighs `taking_selfie` three times, and
 /// `fear_heat` weighs the two kinds that go into the heat (`want_hot_spring`,
-/// `want_sauna`) a third.
+/// `want_sauna`) a third. A `gaming` platform weighs the `gaming` event
+/// three times (spec 2026-12-09-card-v1-6-1-design.md §5.3), and an animal she loves
+/// weighs `animal_encounter` three times, `bird` the `bird_encounter` too
+/// (§5.4).
 fn trait_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
     match kind {
@@ -1911,6 +2275,9 @@ fn trait_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
             Taste::Neutral => 1.0,
         },
         TakingSelfie if persona.narcissistic => PREFERENCE_FACTOR,
+        Gaming if persona.gamer == Some(true) => PREFERENCE_FACTOR,
+        AnimalEncounter if persona.animal_lover => PREFERENCE_FACTOR,
+        BirdEncounter if persona.bird_lover => PREFERENCE_FACTOR,
         WantHotSpring | WantSauna if persona.fear_heat => 1.0 / PREFERENCE_FACTOR,
         _ => 1.0,
     }
@@ -4392,10 +4759,268 @@ mod tests {
     }
 
     #[test]
-    fn setting_parses_two_words() {
+    fn setting_parses_every_world() {
         assert_eq!(Setting::parse("modern"), Some(Setting::Modern));
         assert_eq!(Setting::parse("fantasy"), Some(Setting::Fantasy));
-        assert_eq!(Setting::parse("space"), None);
+        assert_eq!(Setting::parse("cyberpunk"), Some(Setting::Cyberpunk));
+        assert_eq!(Setting::parse("wasteland"), Some(Setting::Wasteland));
+        assert_eq!(Setting::parse("steampunk"), Some(Setting::Steampunk));
+        assert_eq!(Setting::parse("digital"), Some(Setting::Digital));
+        assert_eq!(
+            Setting::parse("monster_trainer"),
+            Some(Setting::MonsterTrainer)
+        );
+        assert_eq!(Setting::parse("ancient"), Some(Setting::Ancient));
+        assert_eq!(Setting::parse("medieval"), Some(Setting::Medieval));
+        assert_eq!(Setting::parse("renaissance"), Some(Setting::Renaissance));
+        assert_eq!(
+            Setting::parse("age_of_discovery"),
+            Some(Setting::AgeOfDiscovery)
+        );
+        assert_eq!(
+            Setting::parse("industrial_revolution"),
+            Some(Setting::IndustrialRevolution)
+        );
+        for (word, world) in [
+            ("mmorpg", Setting::Mmorpg),
+            ("racing", Setting::Racing),
+            ("steppe", Setting::Steppe),
+            ("ancient_rome", Setting::AncientRome),
+            ("ancient_greece", Setting::AncientGreece),
+            ("ancient_egypt", Setting::AncientEgypt),
+            ("hellenistic", Setting::Hellenistic),
+            ("paleolithic", Setting::Paleolithic),
+            ("mythology", Setting::Mythology),
+            ("shang", Setting::Shang),
+            ("space", Setting::Space),
+            ("communist_utopia", Setting::CommunistUtopia),
+            ("dream", Setting::Dream),
+            ("wartime_spy", Setting::WartimeSpy),
+        ] {
+            assert_eq!(Setting::parse(word), Some(world), "{word}");
+        }
+        for (i, s) in Setting::ALL.into_iter().enumerate() {
+            assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
+        }
+        for other in [
+            "outer_space",
+            "Cyberpunk",
+            "steam-punk",
+            " digital",
+            "monster-trainer",
+            "pokemon",
+            "Medieval",
+            "industrial",
+            "maplestory",
+            "race_car",
+            "rome",
+            "egypt",
+            "",
+        ] {
+            assert_eq!(Setting::parse(other), None, "{other:?}");
+        }
+        assert_eq!(Setting::default(), Setting::Modern);
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §7.3, row for row: `x` fits,
+    /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
+    #[rustfmt::skip]
+    const FIT_TABLE: [(EventKind, &str); 27] = [
+        (PoliceEncounter, "x.xxx....x.x........x.xxx."),
+        (Showering, "x.xxx....x.x.xxxx..xxxxxx."),
+        (TakingSelfie, "x..xx......x........xxx.x."),
+        (Gaming, "x..xx......x........xxx.x."),
+        (WatchingShow, "x.xxxxxxxxxxxxxxx..xxxxxx."),
+        (BusinessTrip, "x.xxx..xxx.x.xxxx...xxxxx."),
+        (Hospitalized, "x.x.x....x.x........xxxxx."),
+        (PostSurgery, "x.x.x....x.x........xxxxx."),
+        (TempWork, "x.xxx..xxx.x.xxxx...xxxxx."),
+        (WantToQuitJob, "x.xxx..xxx.x.xxxx...x.xxx."),
+        (OnACruise, "x.x.x....x.x........xxxxx."),
+        (OnABus, "x...x......x........xxxxx."),
+        (OnATaxi, "x...x......x........xxxxx."),
+        (OnATrain, "x.xxx....x.x........xxxxx."),
+        (OnAPlane, "x..........x........xxxxx."),
+        (Driving, "xx.xx......x........xxxxx."),
+        (SawBag, "x.x.x..xxxxx.xxxx...x.xxx."),
+        (SawClothes, "x.x.x..xxxxx.xxxx...x.xxx."),
+        (OutShopping, "x.x.x..xxxxx.xxxx...x.xxx."),
+        (AdmiringArt, "x.x.x..xxx.x.xxxx...xxxxx."),
+        (CyclingTogether, "xxx.x....x.x........xxxxx."),
+        (DiscoTogether, "x..xx......x........xxx.x."),
+        (HouseViewingTogether, "x.x.x..xxx.x.xxxx...x.xxx."),
+        (OnHighSpeedRailTogether, "x..xx......x........xxx.x."),
+        (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x"),
+        (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x"),
+        (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x"),
+    ];
+
+    const FIT_COLUMNS: [Setting; 26] = [
+        Setting::Cyberpunk,
+        Setting::Wasteland,
+        Setting::Steampunk,
+        Setting::Digital,
+        Setting::MonsterTrainer,
+        Setting::Ancient,
+        Setting::Medieval,
+        Setting::Renaissance,
+        Setting::AgeOfDiscovery,
+        Setting::IndustrialRevolution,
+        Setting::Mmorpg,
+        Setting::Racing,
+        Setting::Steppe,
+        Setting::AncientRome,
+        Setting::AncientGreece,
+        Setting::AncientEgypt,
+        Setting::Hellenistic,
+        Setting::Paleolithic,
+        Setting::Mythology,
+        Setting::Shang,
+        Setting::Space,
+        Setting::CommunistUtopia,
+        Setting::Dream,
+        Setting::WartimeSpy,
+        Setting::Modern,
+        Setting::Fantasy,
+    ];
+
+    #[test]
+    fn the_fit_table() {
+        for (kind, row) in FIT_TABLE {
+            assert_eq!(row.len(), FIT_COLUMNS.len(), "{kind:?}");
+            for (setting, cell) in FIT_COLUMNS.into_iter().zip(row.chars()) {
+                assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
+            }
+        }
+    }
+
+    /// The worlds whose column copies another's (§7.3).
+    #[test]
+    fn some_worlds_copy_a_column() {
+        use Setting as S;
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            for (copy, source) in [
+                (S::AgeOfDiscovery, S::Renaissance),
+                (S::IndustrialRevolution, S::Steampunk),
+                (S::Racing, S::Modern),
+                (S::Steppe, S::Ancient),
+                (S::Medieval, S::Ancient),
+                (S::AncientGreece, S::AncientRome),
+                (S::AncientEgypt, S::AncientRome),
+                (S::Hellenistic, S::AncientRome),
+                (S::Mythology, S::Fantasy),
+                (S::Space, S::Cyberpunk),
+            ] {
+                assert_eq!(k.fits(copy), k.fits(source), "{k:?} {copy:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_other_kind_fits_every_world() {
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            if FIT_TABLE.iter().any(|(bound, _)| *bound == k) {
+                continue;
+            }
+            for setting in Setting::ALL {
+                assert!(k.fits(setting), "{k:?} in {setting:?}");
+            }
+        }
+    }
+
+    /// A kind her world lacks is never drawn, from the request's kinds or
+    /// from her `prefer_events`.
+    #[test]
+    fn a_kind_her_world_lacks_is_never_drawn() {
+        for (setting, lacks, has) in [
+            (Setting::Wasteland, OnABus, Driving),
+            (Setting::Steampunk, Gaming, WatchingShow),
+            (Setting::Digital, OutShopping, Gaming),
+            (Setting::Cyberpunk, OnACarriage, OnATaxi),
+            (Setting::MonsterTrainer, OnAPlane, OnTheRoad),
+            (Setting::Ancient, Showering, OnACarriage),
+            (Setting::Medieval, OutShopping, WatchingShow),
+            (Setting::Renaissance, Gaming, AdmiringArt),
+            (Setting::AgeOfDiscovery, OnATrain, OnTheRoad),
+            (Setting::IndustrialRevolution, OnTheRoad, OnATrain),
+            (Setting::Mmorpg, Driving, OutShopping),
+            (Setting::Racing, OnTheRoad, Driving),
+            (Setting::Steppe, OutShopping, OnTheRoad),
+            (Setting::AncientRome, PoliceEncounter, Showering),
+            (Setting::Paleolithic, OnACarriage, OnTheRoad),
+            (Setting::Mythology, WatchingShow, FightingTogether),
+            (Setting::Shang, OutShopping, Showering),
+            (Setting::CommunistUtopia, HouseViewingTogether, Gaming),
+            (Setting::WartimeSpy, TakingSelfie, FightingTogether),
+        ] {
+            assert!(!lacks.fits(setting) && has.fits(setting), "{setting:?}");
+            let p = PersonaTraits {
+                setting,
+                prefer_events: vec![lacks],
+                ..female()
+            };
+            for r in [0.0, 0.5, 0.99] {
+                assert_eq!(
+                    pick_with(&p, None, 3, &[], &[lacks], rolls(0.0, r)),
+                    None,
+                    "{setting:?} {lacks:?} {r}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.4.
+    #[test]
+    fn an_animal_she_loves_weighs_the_encounters() {
+        let with = |animal_lover, bird_lover| PersonaTraits {
+            animal_lover,
+            bird_lover,
+            ..Default::default()
+        };
+        let f = trait_factor;
+        for (p, animal, bird) in [
+            (with(false, false), 1.0, 1.0),
+            (with(true, false), PREFERENCE_FACTOR, 1.0),
+            (with(true, true), PREFERENCE_FACTOR, PREFERENCE_FACTOR),
+        ] {
+            assert!((f(AnimalEncounter, &p) - animal).abs() < 1e-9);
+            assert!((f(BirdEncounter, &p) - bird).abs() < 1e-9);
+            assert!((f(Reading, &p) - 1.0).abs() < 1e-9);
+            // Neither is gated, whatever the card says.
+            for k in [AnimalEncounter, BirdEncounter] {
+                assert!(passes_gate(k, 3, &p, false), "{k:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.3.
+    #[test]
+    fn a_gaming_taste_weighs_the_gaming_event_and_none_never_draws_it() {
+        let with = |gamer| PersonaTraits {
+            gamer,
+            ..Default::default()
+        };
+        let third = (trait_factor(Gaming, &with(Some(true))) - PREFERENCE_FACTOR).abs();
+        assert!(third < 1e-9);
+        assert!((trait_factor(Gaming, &with(None)) - 1.0).abs() < 1e-9);
+        assert!((trait_factor(Reading, &with(Some(true))) - 1.0).abs() < 1e-9);
+        let pick = |p: &PersonaTraits, allowed: &[EventKind], kind: f64| {
+            pick_with(p, None, 3, &[], allowed, rolls(0.0, kind))
+        };
+        // `reading` 2 then `gaming` 2: 2 : 2 unset, 2 : 6 with a platform.
+        let both = [Reading, Gaming];
+        assert_eq!(pick(&with(None), &both, 0.3), Some(Reading));
+        assert_eq!(pick(&with(Some(true)), &both, 0.3), Some(Gaming));
+        // `none`: never, from the request's kinds or from `prefer_events`.
+        for r in [0.0, 0.5, 0.99] {
+            assert_eq!(pick(&with(Some(false)), &[Gaming], r), None, "{r}");
+            assert_eq!(pick(&with(Some(false)), &both, r), Some(Reading), "{r}");
+            let prefers = PersonaTraits {
+                prefer_events: vec![Gaming],
+                ..with(Some(false))
+            };
+            assert_eq!(pick(&prefers, &[Gaming], r), None, "{r}");
+        }
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-

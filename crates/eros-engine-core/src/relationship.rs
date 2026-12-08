@@ -283,9 +283,44 @@ pub fn cold_war_starts(levels: &[i16]) -> bool {
             >= RECENT_LOWEST
 }
 
-/// A cold war ends: the newest three levels are all above the lowest.
-pub fn cold_war_ends(levels: &[i16]) -> bool {
-    newest_streak_all(levels, |l| l > LOWEST_PATIENCE)
+/// How many of the newest judged turns must all qualify before she confesses
+/// or offers a partnership, by `art_metadata.avoidant` (spec 2026-12-09-card-v1-6-1-design.md
+/// §4.2): five for an avoidant persona (`Some(true)`), two for an anxious one
+/// (`Some(false)`), three for a secure one (`None`).
+pub fn status_ask_streak(avoidant: Option<bool>) -> usize {
+    match avoidant {
+        Some(true) => 5,
+        None => STREAK,
+        Some(false) => 2,
+    }
+}
+
+/// How many warm turns among the newest eight she proposes on, by
+/// `art_metadata.avoidant` (§4.2): seven, five or three.
+pub fn propose_hits(avoidant: Option<bool>) -> usize {
+    match avoidant {
+        Some(true) => 7,
+        None => 5,
+        Some(false) => 3,
+    }
+}
+
+/// How many of the newest levels must all be above the lowest for a cold war
+/// to end, by `art_metadata.avoidant` (§4.3): four, three or two.
+pub fn cold_war_end_streak(avoidant: Option<bool>) -> usize {
+    match avoidant {
+        Some(true) => 4,
+        None => STREAK,
+        Some(false) => 2,
+    }
+}
+
+/// A cold war ends: the newest [`cold_war_end_streak`] levels are all above
+/// the lowest.
+pub fn cold_war_ends(levels: &[i16], avoidant: Option<bool>) -> bool {
+    levels
+        .get(..cold_war_end_streak(avoidant))
+        .is_some_and(|newest| newest.iter().all(|&l| l > LOWEST_PATIENCE))
 }
 
 /// She asks to break up: the newest three levels are all the lowest.
@@ -524,11 +559,39 @@ mod tests {
             !cold_war_starts(&[2, 1, 1, 1, 1, 2, 2, 1]),
             "only the newest seven count"
         );
-        assert!(cold_war_ends(&[2, 3, 2]));
-        assert!(!cold_war_ends(&[2, 3]));
-        assert!(!cold_war_ends(&[2, 1, 2]));
+        assert!(cold_war_ends(&[2, 3, 2], None));
+        assert!(!cold_war_ends(&[2, 3], None));
+        assert!(!cold_war_ends(&[2, 1, 2], None));
         assert!(wants_break_up(&[1, 1, 1, 3]));
         assert!(!wants_break_up(&[1, 1]));
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §4.2, §4.3.
+    #[test]
+    fn attachment_sets_the_three_counts() {
+        let (avoidant, secure, anxious) = (Some(true), None, Some(false));
+        assert_eq!(
+            [avoidant, secure, anxious].map(status_ask_streak),
+            [5, 3, 2]
+        );
+        assert_eq!([avoidant, secure, anxious].map(propose_hits), [7, 5, 3]);
+        assert_eq!(
+            [avoidant, secure, anxious].map(cold_war_end_streak),
+            [4, 3, 2]
+        );
+    }
+
+    #[test]
+    fn a_cold_war_ends_sooner_for_the_anxious_and_later_for_the_avoidant() {
+        let (avoidant, anxious) = (Some(true), Some(false));
+        assert!(cold_war_ends(&[2, 3], anxious));
+        assert!(cold_war_ends(&[2, 3, 1], anxious), "only the newest two");
+        assert!(!cold_war_ends(&[2], anxious));
+        assert!(!cold_war_ends(&[2, 1], anxious));
+        assert!(!cold_war_ends(&[2, 3, 2], avoidant));
+        assert!(cold_war_ends(&[2, 3, 2, 2], avoidant));
+        assert!(!cold_war_ends(&[2, 3, 2, 1], avoidant));
+        assert!(!cold_war_ends(&[], avoidant));
     }
 
     #[test]

@@ -21,8 +21,8 @@ use eros_engine_core::affinity::{Affinity, AffinityLine};
 use eros_engine_core::events::EventKind;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::{
-    cold_war_ends, cold_war_starts, leading_line, sleep_ask_is_sex, wants_break_up,
-    RelationshipStatus, StatusAsk, COLD_WAR_WINDOW,
+    cold_war_ends, cold_war_starts, leading_line, propose_hits, sleep_ask_is_sex,
+    status_ask_streak, wants_break_up, RelationshipStatus, StatusAsk, COLD_WAR_WINDOW,
 };
 use eros_engine_core::scope::{romance_compatible, AffinityScope, MemoryScope};
 use eros_engine_store::activity::ActivityRepo;
@@ -74,8 +74,6 @@ const BATHE_COOLDOWN_DAYS: i64 = 7;
 /// `propose`: how many of the newest judged turns it looks at (spec
 /// 2026-10-30 §4.3).
 const PROPOSE_WINDOW: i64 = 8;
-/// `propose`: the warm turns the window must hold (spec 2026-10-30 §4.3).
-const PROPOSE_HITS: usize = 5;
 /// `eat_together`: the bond tier it needs (spec 2026-12-08-card-v1-6-cooking-
 /// treats-and-meal-invitations-design.md §4).
 const EAT_MIN_BOND_TIER: u8 = 2;
@@ -349,7 +347,7 @@ async fn try_cold_war(
 
     let on = affinity.relationship.cold_war();
     let moves = if on {
-        cold_war_ends(&levels)
+        cold_war_ends(&levels, crate::prompt::persona_avoidant(persona))
     } else {
         cold_war_starts(&levels)
     };
@@ -435,7 +433,7 @@ async fn try_break_up(
 
 /// Her confession (spec 2026-11-23-affinity-50 §7.2): from a status it can
 /// be asked from, a compatible pair whose chemistry leads at tier
-/// [`CONFESS_MIN_CHEM_TIER`] or more, the newest [`WARM_STREAK`] judged
+/// [`CONFESS_MIN_CHEM_TIER`] or more, the newest [`status_ask_streak`] judged
 /// turns all with warmth above [`WARM`], and [`status_ask_waits`] over.
 async fn try_confess(
     state: &AppState,
@@ -467,10 +465,11 @@ async fn try_confess(
     let since = (LifeChoiceRepo { pool: &state.pool })
         .streak_anchor(session_id)
         .await?;
+    let streak = status_ask_streak(crate::prompt::persona_avoidant(persona));
     let judged = (AffinityRepo { pool: &state.pool })
-        .last_judged_endpoints(session_id, since, WARM_STREAK as i64)
+        .last_judged_endpoints(session_id, since, streak as i64)
         .await?;
-    if !newest_streak(&judged, |e| e.warmth > WARM)
+    if !newest_n(&judged, streak, |e| e.warmth > WARM)
         || status_ask_waits(state, session_id, LifeChoiceKind::Confess, now).await?
         || !runway_clear(state, session_id, instance_id, now).await?
     {
@@ -499,7 +498,7 @@ async fn try_confess(
 
 /// Her offer of a partnership (spec 2026-11-23-affinity-50 §7.2): from a
 /// status it can be asked from, bond leading at tier
-/// [`PARTNER_MIN_BOND_TIER`] or more, the newest [`WARM_STREAK`] judged turns
+/// [`PARTNER_MIN_BOND_TIER`] or more, the newest [`status_ask_streak`] judged turns
 /// all with patience above [`WARM`], and [`status_ask_waits`] over. The
 /// pair's scopes are not read.
 async fn try_partner_up(
@@ -523,10 +522,11 @@ async fn try_partner_up(
     let since = (LifeChoiceRepo { pool: &state.pool })
         .streak_anchor(session_id)
         .await?;
+    let streak = status_ask_streak(crate::prompt::persona_avoidant(persona));
     let judged = (AffinityRepo { pool: &state.pool })
-        .last_judged_endpoints(session_id, since, WARM_STREAK as i64)
+        .last_judged_endpoints(session_id, since, streak as i64)
         .await?;
-    if !newest_streak(&judged, |e| e.patience > WARM)
+    if !newest_n(&judged, streak, |e| e.patience > WARM)
         || status_ask_waits(state, session_id, LifeChoiceKind::PartnerUp, now).await?
         || !runway_clear(state, session_id, instance_id, now).await?
     {
@@ -664,6 +664,7 @@ async fn try_romance(
                 now - Duration::days(PROPOSE_COOLDOWN_DAYS),
             )
             .await?,
+        crate::prompt::persona_avoidant(persona),
     ) else {
         return Ok(());
     };
@@ -706,11 +707,13 @@ async fn try_romance(
 /// turn is warm when its warmth and its patience are both above [`WARM`].
 /// `propose` is asked of a couple only, not while `propose_cooling` (an
 /// ignore within [`PROPOSE_COOLDOWN_DAYS`]), and needs both tiers at 4 or
-/// more and [`PROPOSE_HITS`] warm turns in the window. Her sleep ask needs
+/// more and [`propose_hits`] warm turns in the window, by her `avoidant` key
+/// (spec 2026-12-09-card-v1-6-1-design.md §4.2). Her sleep ask needs
 /// chemistry tier 3 or more and the newest [`WARM_STREAK`] all warm; it is
 /// `sleep_together` where [`sleep_ask_is_sex`] says so and
 /// `fall_asleep_together` otherwise, and is not chosen once that kind is
 /// settled.
+#[allow(clippy::too_many_arguments)]
 fn romantic_kind(
     chem_tier: u8,
     bond_tier: u8,
@@ -719,12 +722,13 @@ fn romantic_kind(
     settled_sleep: bool,
     settled_fall_asleep: bool,
     propose_cooling: bool,
+    avoidant: Option<bool>,
 ) -> Option<LifeChoiceKind> {
     if StatusAsk::Propose.asked_from(status)
         && !propose_cooling
         && chem_tier >= 4
         && bond_tier >= 4
-        && endpoints.iter().filter(|e| is_warm(e)).count() >= PROPOSE_HITS
+        && endpoints.iter().filter(|e| is_warm(e)).count() >= propose_hits(avoidant)
     {
         return Some(LifeChoiceKind::Propose);
     }
@@ -744,8 +748,18 @@ fn is_warm(e: &JudgedEndpoints) -> bool {
 
 /// `endpoints` newest first: the newest [`WARM_STREAK`] all pass `pred`.
 fn newest_streak(endpoints: &[JudgedEndpoints], pred: impl Fn(&JudgedEndpoints) -> bool) -> bool {
+    newest_n(endpoints, WARM_STREAK, pred)
+}
+
+/// `endpoints` newest first: the newest `n` all pass `pred`; `false` when
+/// there are fewer than `n`.
+fn newest_n(
+    endpoints: &[JudgedEndpoints],
+    n: usize,
+    pred: impl Fn(&JudgedEndpoints) -> bool,
+) -> bool {
     endpoints
-        .get(..WARM_STREAK)
+        .get(..n)
         .is_some_and(|newest| newest.iter().all(pred))
 }
 
@@ -1553,6 +1567,45 @@ mod tests {
         assert_eq!(s.cold_war_events().await, vec![Some("ended".into())]);
         assert!(s.cold_war_rows().await.is_empty(), "no message");
         assert!(companion_calls(&mock).await.is_empty());
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §4.3: an anxious persona's cold war ends
+    /// after two judged turns above the lowest level, an avoidant one's after
+    /// four.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn attachment_moves_how_long_a_cold_war_lasts(pool: PgPool) {
+        for (avoidant, streak) in [(false, 2), (true, 4)] {
+            let mut s = scene(&pool).await;
+            s.set_art(json!({"avoidant": avoidant})).await;
+            s.set_status("none", true).await;
+            let mock = mock_llm(PATIENT, Some(COLD_TEXT)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+
+            for _ in 1..streak {
+                s.turn(&state, SEEN).await;
+            }
+            assert!(s.cold_war().await, "{avoidant}: one short of {streak}");
+            s.turn(&state, SEEN).await;
+            assert!(!s.cold_war().await, "{avoidant}");
+            assert_eq!(s.cold_war_events().await, vec![Some("ended".into())]);
+        }
+    }
+
+    /// A cold war starts on three lowest turns whatever her attachment.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_cold_war_starts_the_same_whatever_her_attachment(pool: PgPool) {
+        for avoidant in [true, false] {
+            let mut s = scene_with_lines(&pool, 0.45, 0.45).await;
+            s.set_art(json!({"avoidant": avoidant})).await;
+            let mock = mock_llm(LOW_PATIENCE, Some(COLD_TEXT)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+
+            s.turn(&state, SEEN).await;
+            s.turn(&state, SEEN).await;
+            assert!(!s.cold_war().await, "{avoidant}: two are not three");
+            s.turn(&state, SEEN).await;
+            assert!(s.cold_war().await, "{avoidant}");
+        }
     }
 
     /// A cold war is not a choice: a pending one, or a date under way, does
@@ -2735,6 +2788,61 @@ mod tests {
         last["content"].clone()
     }
 
+    /// Spec 2026-12-09-card-v1-6-1-design.md §4.2: the proposal's count moves with her
+    /// attachment, the sleep ask's streak does not.
+    #[test]
+    fn attachment_moves_the_proposal_and_not_the_sleep_ask() {
+        // `hits` warm turns among eight, the cold ones newest so that no
+        // three warm turns lead.
+        let window = |hits: usize| -> Vec<JudgedEndpoints> {
+            (0..8)
+                .map(|i| {
+                    let warm = if i >= 8 - hits { 0.8 } else { 0.1 };
+                    JudgedEndpoints {
+                        warmth: warm,
+                        patience: warm,
+                        patience_grade: 2,
+                    }
+                })
+                .collect()
+        };
+        let dating = RelationshipStatus::Dating;
+        for (avoidant, hits) in [(Some(true), 7), (None, 5), (Some(false), 3)] {
+            assert_eq!(
+                romantic_kind(4, 4, dating, &window(hits), true, true, false, avoidant),
+                Some(LifeChoiceKind::Propose),
+                "{avoidant:?}"
+            );
+            assert_eq!(
+                romantic_kind(4, 4, dating, &window(hits - 1), true, true, false, avoidant),
+                None,
+                "{avoidant:?}: one short"
+            );
+        }
+        let hot = |n| {
+            vec![
+                JudgedEndpoints {
+                    warmth: 0.8,
+                    patience: 0.8,
+                    patience_grade: 2,
+                };
+                n
+            ]
+        };
+        for avoidant in [Some(true), None, Some(false)] {
+            assert_eq!(
+                romantic_kind(3, 3, dating, &hot(3), false, false, false, avoidant),
+                Some(LifeChoiceKind::SleepTogether),
+                "{avoidant:?}"
+            );
+            assert_eq!(
+                romantic_kind(3, 3, dating, &hot(2), false, false, false, avoidant),
+                None,
+                "{avoidant:?}"
+            );
+        }
+    }
+
     #[test]
     fn romantic_kind_table() {
         let hot = |n| {
@@ -2753,31 +2861,31 @@ mod tests {
         mixed[7].warmth = 0.1; // 5 hits of 8
         let dating = RelationshipStatus::Dating;
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(3), false, false, false),
+            romantic_kind(3, 3, dating, &hot(3), false, false, false, None),
             Some(LifeChoiceKind::SleepTogether)
         );
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(2), false, false, false),
+            romantic_kind(3, 3, dating, &hot(2), false, false, false, None),
             None,
             "two is not three"
         );
         assert_eq!(
-            romantic_kind(2, 5, dating, &hot(3), false, false, false),
+            romantic_kind(2, 5, dating, &hot(3), false, false, false, None),
             None,
             "chem below 3"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &hot(8), false, false, false),
+            romantic_kind(4, 4, dating, &hot(8), false, false, false, None),
             Some(LifeChoiceKind::Propose),
             "propose wins the tie"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &hot(8), false, false, true),
+            romantic_kind(4, 4, dating, &hot(8), false, false, true, None),
             Some(LifeChoiceKind::SleepTogether),
             "propose settled"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &mixed, true, false, false),
+            romantic_kind(4, 4, dating, &mixed, true, false, false, None),
             Some(LifeChoiceKind::Propose),
             "5 of 8"
         );
@@ -2785,18 +2893,18 @@ mod tests {
             let mut four = mixed.clone();
             four[0].patience = 0.69;
             assert_eq!(
-                romantic_kind(4, 4, dating, &four, true, false, false),
+                romantic_kind(4, 4, dating, &four, true, false, false, None),
                 None,
                 "4 of 8"
             );
         }
         assert_eq!(
-            romantic_kind(4, 3, dating, &hot(8), true, false, false),
+            romantic_kind(4, 3, dating, &hot(8), true, false, false, None),
             None,
             "bond below 4"
         );
         assert_eq!(
-            romantic_kind(5, 5, dating, &hot(8), true, false, true),
+            romantic_kind(5, 5, dating, &hot(8), true, false, true, None),
             None,
             "both settled"
         );
@@ -2810,7 +2918,7 @@ mod tests {
                     | RelationshipStatus::Situationship
             );
             assert_eq!(
-                romantic_kind(5, 5, status, &hot(8), true, true, false),
+                romantic_kind(5, 5, status, &hot(8), true, true, false, None),
                 proposes.then_some(LifeChoiceKind::Propose),
                 "{status:?}"
             );
@@ -2818,30 +2926,39 @@ mod tests {
         // A bare partnership asks to fall asleep at chemistry 3, for sex at 4.
         let partner = RelationshipStatus::Partner;
         assert_eq!(
-            romantic_kind(3, 3, partner, &hot(3), false, false, false),
+            romantic_kind(3, 3, partner, &hot(3), false, false, false, None),
             Some(LifeChoiceKind::FallAsleepTogether)
         );
         assert_eq!(
-            romantic_kind(4, 4, partner, &hot(8), false, false, false),
+            romantic_kind(4, 4, partner, &hot(8), false, false, false, None),
             Some(LifeChoiceKind::SleepTogether)
         );
         assert_eq!(
-            romantic_kind(4, 4, RelationshipStatus::None, &hot(8), false, false, false),
+            romantic_kind(
+                4,
+                4,
+                RelationshipStatus::None,
+                &hot(8),
+                false,
+                false,
+                false,
+                None
+            ),
             Some(LifeChoiceKind::FallAsleepTogether)
         );
         // Each sleep ask is settled on its own.
         assert_eq!(
-            romantic_kind(3, 3, partner, &hot(3), false, true, false),
+            romantic_kind(3, 3, partner, &hot(3), false, true, false, None),
             None,
             "falling asleep settled"
         );
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(3), false, true, false),
+            romantic_kind(3, 3, dating, &hot(3), false, true, false, None),
             Some(LifeChoiceKind::SleepTogether),
             "falling asleep settled leaves the bed open"
         );
         assert_eq!(
-            romantic_kind(4, 4, partner, &hot(8), true, false, false),
+            romantic_kind(4, 4, partner, &hot(8), true, false, false, None),
             None,
             "the bed settled leaves no ask at chemistry 4"
         );
@@ -3444,6 +3561,53 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("confess")]);
         assert_eq!(s.ask_rows().await[0].1, CONFESS_TEXT);
         assert_eq!(only_cue(&mock).await, json!(CONFESS_CUE));
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §4.2: an avoidant persona confesses on the
+    /// newest five warm turns, an anxious one on two, and a value that is not
+    /// a boolean reads as secure.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn attachment_moves_how_soon_she_confesses(pool: PgPool) {
+        for (avoidant, streak) in [(json!(true), 5), (json!(false), 2), (json!("true"), 3)] {
+            let mut s = chemistry_led(&pool, "none").await;
+            s.set_art(json!({"hygienic": false, "avoidant": avoidant}))
+                .await;
+            let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+
+            for _ in 1..streak {
+                s.turn(&state, SEEN).await;
+            }
+            assert!(
+                s.kinds().await.is_empty(),
+                "{avoidant}: one short of {streak}"
+            );
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.kinds().await, vec![pending("confess")], "{avoidant}");
+            assert_eq!(only_cue(&mock).await, json!(CONFESS_CUE), "{avoidant}");
+        }
+    }
+
+    /// The same counts for her offer of a partnership.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn attachment_moves_how_soon_she_offers_a_partnership(pool: PgPool) {
+        for (avoidant, streak) in [(true, 5), (false, 2)] {
+            let mut s = scene_with_lines(&pool, 0.5, 0.2).await;
+            s.set_art(json!({"avoidant": avoidant})).await;
+            s.record_bond_only().await;
+            let mock = mock_llm(PATIENT, Some(PARTNER_TEXT)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+
+            for _ in 1..streak {
+                s.turn(&state, SEEN).await;
+            }
+            assert!(
+                s.kinds().await.is_empty(),
+                "{avoidant}: one short of {streak}"
+            );
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.kinds().await, vec![pending("partner_up")], "{avoidant}");
+        }
     }
 
     /// The same lines on bond-only scopes: not compatible, so no confession;

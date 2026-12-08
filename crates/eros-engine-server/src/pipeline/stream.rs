@@ -7716,6 +7716,7 @@ pub(crate) fn run_stream_with(
                         &current,
                         doing,
                         compatible,
+                        crate::prompt::music_taste(&input.persona),
                     ),
                     just_now: event_lines.just_now,
                     date: event_lines.date,

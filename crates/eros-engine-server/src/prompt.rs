@@ -1186,6 +1186,8 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Necklace => ("条", "项链"),
         GivenItem::Handbag => ("个", "皮包"),
         GivenItem::Book => ("本", "书"),
+        GivenItem::Knife => ("把", "防身的刀"),
+        GivenItem::Gun => ("把", "防身的枪"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1247,7 +1249,9 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::Truck
         | GivenItem::Necklace
         | GivenItem::Handbag
-        | GivenItem::Book => return "",
+        | GivenItem::Book
+        | GivenItem::Knife
+        | GivenItem::Gun => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -1727,11 +1731,16 @@ pub(crate) fn events_judge_text(
 /// 后结束）」; a false alarm under way is its label alone; `None` when none.
 /// A stored event the user's `fkk` undresses carries its suffix, by the
 /// pair's compatibility (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
+///
+/// A `singing_together` or `disco_together` entry carries `music_taste`
+/// inside its bracket, after the time: 「和对方一起唱歌（约 1 小时后结束；
+/// 你的音乐品味：独立摇滚）」 (spec 2026-12-09-card-v1-6-1-design.md §5.2).
 pub(crate) fn events_reply_text(
     c: &eros_engine_store::events::CurrentEvents,
     romance_compatible: bool,
+    music_taste: Option<&str>,
 ) -> Option<String> {
-    events_reply_text_starting(c, None, romance_compatible)
+    events_reply_text_starting(c, None, romance_compatible, music_taste)
 }
 
 /// [`events_reply_text`] with the event being started this moment
@@ -1744,13 +1753,25 @@ pub(crate) fn events_reply_text_starting(
     c: &eros_engine_store::events::CurrentEvents,
     starting: Option<Doing<'_>>,
     romance_compatible: bool,
+    music_taste: Option<&str>,
 ) -> Option<String> {
+    use eros_engine_core::events::EventKind;
+    let music = |kind: EventKind| {
+        music_taste
+            .filter(|_| matches!(kind, EventKind::SingingTogether | EventKind::DiscoTogether))
+            .map(|taste| format!("；你的音乐品味：{taste}"))
+            .unwrap_or_default()
+    };
     let items: Vec<String> = RENDER_ORDER
         .into_iter()
         .filter_map(|slot| {
             if let Some((kind, text, undress)) = starting.filter(|(kind, _, _)| kind.slot() == slot)
             {
-                return Some(format!("{}（刚开始）", doing_label(kind, text, undress)));
+                return Some(format!(
+                    "{}（刚开始{}）",
+                    doing_label(kind, text, undress),
+                    music(kind)
+                ));
             }
             stored_in(c, slot).map(|(e, text, fkk)| {
                 let undress = e.kind.undressed_by_fkk(fkk, romance_compatible);
@@ -1758,9 +1779,10 @@ pub(crate) fn events_reply_text_starting(
                     doing_label(e.kind, text, undress)
                 } else {
                     format!(
-                        "{}（{}）",
+                        "{}（{}{}）",
                         doing_label(e.kind, text, undress),
-                        ends_text(e.ends_at - c.at)
+                        ends_text(e.ends_at - c.at),
+                        music(e.kind)
                     )
                 }
             })
@@ -2529,6 +2551,13 @@ pub(crate) fn persona_traits(
         fear_cold: art.get("fear_cold").and_then(|v| v.as_bool()) == Some(true),
         fear_heat: art.get("fear_heat").and_then(|v| v.as_bool()) == Some(true),
         narcissistic: art.get("narcissistic").and_then(|v| v.as_bool()) == Some(true),
+        carsick: art.get("carsick").and_then(|v| v.as_bool()) == Some(true),
+        gamer: gaming_taste(persona).map(|g| g != "none"),
+        animal_lover: love_animal(persona).is_some_and(|a| LOVED_ANIMALS.contains(&a)),
+        bird_lover: love_animal(persona) == Some("bird"),
+        underwear: meta_str(persona, "underwear")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2572,6 +2601,18 @@ pub(crate) fn persona_moody(persona: &CompanionPersona) -> Option<bool> {
         .genome
         .art_metadata
         .get("moody")
+        .and_then(|v| v.as_bool())
+}
+
+/// Her attachment (spec 2026-12-09-card-v1-6-1-design.md §4.1):
+/// `art_metadata.avoidant`, `true` avoidant, `false` anxious, unset secure; a
+/// value that is not a boolean reads as unset. Read by her status asks and by
+/// the end of a cold war.
+pub(crate) fn persona_avoidant(persona: &CompanionPersona) -> Option<bool> {
+    persona
+        .genome
+        .art_metadata
+        .get("avoidant")
         .and_then(|v| v.as_bool())
 }
 
@@ -2650,6 +2691,9 @@ fn species_labels(persona: &CompanionPersona) -> Option<(String, String)> {
         "robot" => ("机器人", "robot"),
         "android" => ("仿生人", "android"),
         "zombie" => ("丧尸", "zombie"),
+        "angel" => ("天使", "angel"),
+        "half_demon" => ("半魔", "half-demon"),
+        "half_demon_beast" => ("半魔半兽", "half-demon, half-beast"),
         other => (other, other),
     };
     Some((zh.to_string(), en.to_string()))
@@ -2667,14 +2711,56 @@ pub(crate) fn lucky_color(persona: &CompanionPersona) -> Option<&str> {
         .filter(|c| !c.is_empty())
 }
 
+/// Her gaming taste (spec 2026-12-09-card-v1-6-1-design.md §3, §5.3):
+/// `art_metadata.gaming` when it is one of its six words (`nintendo`,
+/// `microsoft`, `sony`, `arcade`, `retro`, `none`); anything else reads as
+/// absent. Read by her trait sentence and, as plays or does not play, by the
+/// draw of the `gaming` life event.
+pub(crate) fn gaming_taste(persona: &CompanionPersona) -> Option<&'static str> {
+    ["nintendo", "microsoft", "sony", "arcade", "retro", "none"]
+        .into_iter()
+        .find(|word| meta_str(persona, "gaming") == Some(*word))
+}
+
+/// The animals `art_metadata.love_animal` can name as loved; `human`, `none`
+/// and `scare` are its other three words.
+const LOVED_ANIMALS: [&str; 8] = [
+    "dog", "cat", "cow", "sheep", "chicken", "bird", "penguin", "monkey",
+];
+
+/// The animal she loves (spec 2026-12-09-card-v1-6-1-design.md §3, §5.4):
+/// `art_metadata.love_animal` when it is one of its eleven words; anything
+/// else reads as absent. Read by her trait sentence and by the draw of
+/// `animal_encounter` and `bird_encounter`.
+pub(crate) fn love_animal(persona: &CompanionPersona) -> Option<&'static str> {
+    LOVED_ANIMALS
+        .into_iter()
+        .chain(["human", "none", "scare"])
+        .find(|word| meta_str(persona, "love_animal") == Some(*word))
+}
+
+/// Her music taste (spec 2026-12-09-card-v1-6-1-design.md §3, §5.2):
+/// `art_metadata.music_taste`, trimmed; empty or of the wrong shape reads as
+/// absent. Read by the reply prompt's identity sentence and by the `正在经历`
+/// entry of `singing_together` and `disco_together`.
+pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
+    meta_str(persona, "music_taste")
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+}
+
 /// What the card says about her character, as the sentences that follow the
 /// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
-/// and-coat-design.md §2, §2.1, §6), concatenated in this order and empty when
-/// none applies: `reading`, `bet`, `traditional`, `loves_family`,
-/// `loves_money`, `fear_cold`, `fear_heat`, `narcissistic`, `decorum`,
-/// `politics`. A boolean says something only as JSON `true`; a taste only as
-/// `love` or `dislike`; `politics` only as one of its five words. Anything
-/// else reads as absent. Read by the reply prompt only.
+/// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
+/// §3), concatenated in this order and empty when none applies: `reading`,
+/// `bet`, `traditional`, `loves_family`, `loves_money`, `fear_cold`,
+/// `fear_heat`, `narcissistic`, `decorum`, `politics`, `empathy`, `carsick`,
+/// `avoidant`, `likes_butt`, `likes_chest`, `likes_legs`, `gaming`,
+/// `love_animal`, `underwear`. A boolean says something only as JSON `true`,
+/// except `empathy` and `avoidant`, which speak for `false` too; a taste only
+/// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
+/// only as one of its six and `love_animal` only as one of its eleven.
+/// Anything else reads as absent. Read by the reply prompt only.
 pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
     let art = &persona.genome.art_metadata;
     let flag = |key: &str, sentence: &'static str| {
@@ -2683,6 +2769,14 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         } else {
             ""
         }
+    };
+    let either = |key: &str, yes: &'static str, no: &'static str| match art
+        .get(key)
+        .and_then(|v| v.as_bool())
+    {
+        Some(true) => yes,
+        Some(false) => no,
+        None => "",
     };
     let taste = |key: &str, love: &'static str, dislike: &'static str| match meta_str(persona, key)
     {
@@ -2696,6 +2790,29 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         Some("anarchist") => "你共情无政府主义者。",
         Some("utopian") => "你向往乌托邦。",
         Some("apolitical") => "你不太懂政治。",
+        _ => "",
+    };
+    let gaming = match gaming_taste(persona) {
+        Some("nintendo") => "你爱玩任天堂的游戏。",
+        Some("microsoft") => "你爱玩微软 Xbox 的游戏。",
+        Some("sony") => "你爱玩索尼 PlayStation 的游戏。",
+        Some("arcade") => "你爱玩街机。",
+        Some("retro") => "你爱玩老游戏，比如雅达利和世嘉的。",
+        Some("none") => "你不玩电子游戏。",
+        _ => "",
+    };
+    let animal = match love_animal(persona) {
+        Some("dog") => "你喜欢狗。",
+        Some("cat") => "你喜欢猫。",
+        Some("cow") => "你喜欢牛。",
+        Some("sheep") => "你喜欢羊。",
+        Some("chicken") => "你喜欢鸡。",
+        Some("bird") => "你喜欢鸟。",
+        Some("penguin") => "你喜欢企鹅。",
+        Some("monkey") => "你喜欢猴子。",
+        Some("human") => "你最喜欢的动物是人。",
+        Some("none") => "你对动物没什么感觉。",
+        Some("scare") => "你怕动物。",
         _ => "",
     };
     [
@@ -2713,6 +2830,23 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
             "你不在乎体面。",
         ),
         politics,
+        either(
+            "empathy",
+            "你很有同理心，能体会别人的感受。",
+            "你不太有同理心，很难体会别人的感受。",
+        ),
+        flag("carsick", "你容易晕车。"),
+        either(
+            "avoidant",
+            "你是回避型依恋：关系越近，你越想退开一点。",
+            "你是焦虑型依恋：你容易患得患失，害怕被冷落。",
+        ),
+        flag("likes_butt", "你喜欢对方的屁股。"),
+        flag("likes_chest", "你喜欢对方的胸。"),
+        flag("likes_legs", "你喜欢对方的腿。"),
+        gaming,
+        animal,
+        taste("underwear", "你爱穿好看的内衣。", "你不爱穿内衣。"),
     ]
     .concat()
 }
@@ -2924,10 +3058,13 @@ fn render_prompt(
     .map(|label| format!("{label}，"))
     .collect();
     let identity = format!(
-        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}{traits}",
+        "你是 {name}，{kind}{age} 岁，{mbti} 性格。{origin}{lucky}{music}{traits}",
         origin = origin_sentence(persona),
         lucky = lucky_color(persona)
             .map(|c| format!("你的幸运色是{c}。"))
+            .unwrap_or_default(),
+        music = music_taste(persona)
+            .map(|m| format!("你的音乐品味是{m}。"))
             .unwrap_or_default(),
         traits = trait_sentences(persona),
     );
@@ -6592,6 +6729,79 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-09-card-v1-6-1-design.md §5.2.
+    #[test]
+    fn singing_and_disco_carry_her_music_taste() {
+        use eros_engine_core::events::EventKind;
+        let taste = Some("独立摇滚");
+        for (kind, label) in [
+            (EventKind::SingingTogether, "和对方一起唱歌"),
+            (EventKind::DiscoTogether, "和对方一起蹦迪"),
+        ] {
+            let c = only(event_at(kind, 0, 60));
+            let plain = events_reply_text(&c, false, None).unwrap();
+            assert!(plain.starts_with(&format!("{label}（")), "{plain}");
+            assert_eq!(
+                events_reply_text(&c, false, taste).unwrap(),
+                format!("{}；你的音乐品味：独立摇滚）", plain.trim_end_matches('）')),
+                "{kind:?}"
+            );
+            let nothing = eros_engine_store::events::CurrentEvents {
+                foreground: None,
+                ..c.clone()
+            };
+            assert_eq!(
+                events_reply_text_starting(&nothing, Some((kind, None, None)), false, taste)
+                    .unwrap(),
+                format!("{label}（刚开始；你的音乐品味：独立摇滚）"),
+                "{kind:?}"
+            );
+            // The judge and the composer keep the bare label.
+            assert!(
+                !events_judge_text(&c, None, None, None, None, false)
+                    .unwrap()
+                    .contains("音乐品味"),
+                "{kind:?}"
+            );
+            assert_eq!(
+                current_state(None, None, Some((kind, None, None))).as_deref(),
+                Some(label),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_other_event_carries_the_music_taste() {
+        use eros_engine_core::events::EventKind;
+        for kind in [
+            EventKind::DancingTogether,
+            EventKind::WalkingTogether,
+            EventKind::TempWork,
+        ] {
+            let c = only(event_at(kind, 0, 60));
+            assert_eq!(
+                events_reply_text(&c, false, Some("独立摇滚")),
+                events_reply_text(&c, false, None),
+                "{kind:?}"
+            );
+            let nothing = eros_engine_store::events::CurrentEvents {
+                foreground: None,
+                ..c.clone()
+            };
+            assert_eq!(
+                events_reply_text_starting(
+                    &nothing,
+                    Some((kind, None, None)),
+                    false,
+                    Some("独立摇滚")
+                ),
+                events_reply_text_starting(&nothing, Some((kind, None, None)), false, None),
+                "{kind:?}"
+            );
+        }
+    }
+
     #[test]
     fn event_texts_name_the_event_and_its_hours() {
         use eros_engine_core::events::EventKind;
@@ -6601,7 +6811,7 @@ mod tests {
             "临时接到工作（2 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             "临时接到工作（约 2 小时后结束）"
         );
         let c = only(event_at(EventKind::AnimalEncounter, 20, 40));
@@ -6610,7 +6820,7 @@ mod tests {
             "路上遇到小动物（不到 1 小时前开始，不到 1 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             "路上遇到小动物（不到 1 小时后结束）"
         );
         // Rounded to whole hours: 89 minutes → 1, 151 minutes → 3.
@@ -6625,7 +6835,9 @@ mod tests {
         ] {
             let c = only(event_at(kind, 61, 61));
             assert!(
-                events_reply_text(&c, false).unwrap().starts_with(label),
+                events_reply_text(&c, false, None)
+                    .unwrap()
+                    .starts_with(label),
                 "{kind:?}"
             );
         }
@@ -6646,7 +6858,7 @@ mod tests {
             "长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             "长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）"
         );
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
@@ -6654,7 +6866,7 @@ mod tests {
             events_judge_text(&nothing, None, None, None, None, false),
             None
         );
-        assert_eq!(events_reply_text(&nothing, false), None);
+        assert_eq!(events_reply_text(&nothing, false, None), None);
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event
@@ -6667,11 +6879,15 @@ mod tests {
             background: Some(trip),
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
-        let text =
-            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None, None)), false)
-                .unwrap();
+        let text = events_reply_text_starting(
+            &c,
+            Some((EventKind::HotSpringTogether, None, None)),
+            false,
+            None,
+        )
+        .unwrap();
         assert!(
-            text.starts_with(&events_reply_text(&c, false).unwrap()),
+            text.starts_with(&events_reply_text(&c, false, None).unwrap()),
             "{text}"
         );
         assert!(
@@ -6687,7 +6903,8 @@ mod tests {
             events_reply_text_starting(
                 &nothing,
                 Some((EventKind::HotSpringTogether, None, None)),
-                false
+                false,
+                None
             )
             .as_deref(),
             Some("和对方一起泡温泉（刚开始）")
@@ -6702,9 +6919,13 @@ mod tests {
             foreground: Some(reading),
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
-        let text =
-            events_reply_text_starting(&c, Some((EventKind::HotSpringTogether, None, None)), false)
-                .unwrap();
+        let text = events_reply_text_starting(
+            &c,
+            Some((EventKind::HotSpringTogether, None, None)),
+            false,
+            None,
+        )
+        .unwrap();
         assert!(
             !text.contains(&doing_label(
                 c.foreground.as_ref().unwrap().kind,
@@ -6728,7 +6949,8 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text_starting(&c, Some((EventKind::LongTrip, None, None)), false).unwrap(),
+            events_reply_text_starting(&c, Some((EventKind::LongTrip, None, None)), false, None)
+                .unwrap(),
             format!(
                 "{}（刚开始）；{}（{}）",
                 event_label(EventKind::LongTrip),
@@ -6740,7 +6962,8 @@ mod tests {
             events_reply_text_starting(
                 &c,
                 Some((EventKind::CustomTogether, Some("去放烟花"), None)),
-                false
+                false,
+                None
             )
             .unwrap(),
             "和对方一起：「去放烟花」（刚开始）"
@@ -6821,7 +7044,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             "出差（约 14 小时后结束）；月经没来"
         );
         assert_eq!(
@@ -6830,7 +7053,7 @@ mod tests {
         );
         let (scare, at) = event_at(EventKind::PregnancyScare, 30, 90);
         let c = only((scare, at));
-        assert_eq!(events_reply_text(&c, false).unwrap(), "验出怀孕");
+        assert_eq!(events_reply_text(&c, false, None).unwrap(), "验出怀孕");
         assert_eq!(
             events_judge_text(&c, None, None, None, None, false).unwrap(),
             "验出怀孕"
@@ -6869,7 +7092,7 @@ mod tests {
             )
         );
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             format!(
                 "{}（{}）；{}（{}）；{}（{}）",
                 event_label(LongTrip),
@@ -6887,7 +7110,7 @@ mod tests {
             Some(event_label(PeriodScare))
         );
         assert_eq!(
-            events_reply_text(&late, false).as_deref(),
+            events_reply_text(&late, false, None).as_deref(),
             Some(event_label(PeriodScare))
         );
     }
@@ -8043,6 +8266,11 @@ mod tests {
                 fear_cold: false,
                 fear_heat: false,
                 narcissistic: false,
+                carsick: false,
+                gamer: None,
+                animal_lover: false,
+                bird_lover: false,
+                underwear: Default::default(),
                 machine: false,
                 period: true,
             }
@@ -8164,7 +8392,88 @@ mod tests {
         for (art, want) in [
             (serde_json::json!({"setting": "fantasy"}), Setting::Fantasy),
             (serde_json::json!({}), Setting::Modern),
-            (serde_json::json!({"setting": "space"}), Setting::Modern),
+            (
+                serde_json::json!({"setting": "outer_space"}),
+                Setting::Modern,
+            ),
+            (
+                serde_json::json!({"setting": "cyberpunk"}),
+                Setting::Cyberpunk,
+            ),
+            (
+                serde_json::json!({"setting": "wasteland"}),
+                Setting::Wasteland,
+            ),
+            (
+                serde_json::json!({"setting": "steampunk"}),
+                Setting::Steampunk,
+            ),
+            (serde_json::json!({"setting": "digital"}), Setting::Digital),
+            (
+                serde_json::json!({"setting": "monster_trainer"}),
+                Setting::MonsterTrainer,
+            ),
+            (serde_json::json!({"setting": "pokemon"}), Setting::Modern),
+            (serde_json::json!({"setting": "ancient"}), Setting::Ancient),
+            (
+                serde_json::json!({"setting": "medieval"}),
+                Setting::Medieval,
+            ),
+            (
+                serde_json::json!({"setting": "renaissance"}),
+                Setting::Renaissance,
+            ),
+            (
+                serde_json::json!({"setting": "age_of_discovery"}),
+                Setting::AgeOfDiscovery,
+            ),
+            (
+                serde_json::json!({"setting": "industrial_revolution"}),
+                Setting::IndustrialRevolution,
+            ),
+            (serde_json::json!({"setting": "mmorpg"}), Setting::Mmorpg),
+            (serde_json::json!({"setting": "racing"}), Setting::Racing),
+            (serde_json::json!({"setting": "steppe"}), Setting::Steppe),
+            (
+                serde_json::json!({"setting": "ancient_rome"}),
+                Setting::AncientRome,
+            ),
+            (
+                serde_json::json!({"setting": "ancient_greece"}),
+                Setting::AncientGreece,
+            ),
+            (
+                serde_json::json!({"setting": "ancient_egypt"}),
+                Setting::AncientEgypt,
+            ),
+            (
+                serde_json::json!({"setting": "hellenistic"}),
+                Setting::Hellenistic,
+            ),
+            (
+                serde_json::json!({"setting": "paleolithic"}),
+                Setting::Paleolithic,
+            ),
+            (
+                serde_json::json!({"setting": "mythology"}),
+                Setting::Mythology,
+            ),
+            (serde_json::json!({"setting": "shang"}), Setting::Shang),
+            (serde_json::json!({"setting": "space"}), Setting::Space),
+            (
+                serde_json::json!({"setting": "communist_utopia"}),
+                Setting::CommunistUtopia,
+            ),
+            (serde_json::json!({"setting": "dream"}), Setting::Dream),
+            (
+                serde_json::json!({"setting": "wartime_spy"}),
+                Setting::WartimeSpy,
+            ),
+            (
+                serde_json::json!({"setting": "maplestory"}),
+                Setting::Modern,
+            ),
+            (serde_json::json!({"setting": "Cyberpunk"}), Setting::Modern),
         ] {
             p.genome.art_metadata = art;
             assert_eq!(persona_traits(&p).setting, want);
@@ -9676,11 +9985,11 @@ mod tests {
         let (mut swim, at) = event_at(SwimmingTogether, 0, 60);
         swim.fkk = true;
         let c = only((swim, at));
-        let plain = events_reply_text(&c, false).unwrap();
+        let plain = events_reply_text(&c, false, None).unwrap();
         assert_eq!(plain, "和对方一起游泳（约 1 小时后结束）");
         assert!(!plain.contains(FKK_HALF), "{plain}");
         assert_eq!(
-            events_reply_text(&c, true).unwrap(),
+            events_reply_text(&c, true, None).unwrap(),
             format!("和对方一起游泳{FKK_HALF}（约 1 小时后结束）")
         );
 
@@ -9689,7 +9998,7 @@ mod tests {
         let c = only((walk, at));
         for compatible in [false, true] {
             assert_eq!(
-                events_reply_text(&c, compatible).unwrap(),
+                events_reply_text(&c, compatible, None).unwrap(),
                 format!("和对方一起散步{FKK_NAKED}（约 1 小时后结束）")
             );
         }
@@ -9699,7 +10008,8 @@ mod tests {
             events_reply_text_starting(
                 &nothing,
                 Some((WalkingTogether, None, Some(Undress::Naked))),
-                false
+                false,
+                None
             )
             .unwrap(),
             format!("和对方一起散步{FKK_NAKED}（刚开始）")
@@ -9761,7 +10071,7 @@ mod tests {
         swim.fkk = true;
         let c = only((swim, at));
         assert_eq!(
-            events_reply_text(&c, true).unwrap(),
+            events_reply_text(&c, true, None).unwrap(),
             "和对方一起游泳（天体）（约 1 小时后结束）"
         );
 
@@ -9836,7 +10146,7 @@ mod tests {
         e.text = Some("去海边放烟花".into());
         let c = only((e, at));
         assert_eq!(
-            events_reply_text(&c, false).unwrap(),
+            events_reply_text(&c, false, None).unwrap(),
             "和对方一起：「去海边放烟花」（约 1 小时后结束）"
         );
         assert_eq!(
@@ -10687,6 +10997,252 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-09-card-v1-6-1-design.md §3.
+    #[test]
+    fn the_six_new_trait_sentences_follow_the_ten() {
+        let mut art = all_trait_keys();
+        for key in [
+            "empathy",
+            "carsick",
+            "avoidant",
+            "likes_butt",
+            "likes_chest",
+            "likes_legs",
+        ] {
+            art[key] = serde_json::json!(true);
+        }
+        let mut p = fixture_persona();
+        p.genome.art_metadata = art;
+        assert_eq!(
+            trait_sentences(&p),
+            format!(
+                "{ALL_TRAIT_SENTENCES}你很有同理心，能体会别人的感受。你容易晕车。\
+                 你是回避型依恋：关系越近，你越想退开一点。\
+                 你喜欢对方的屁股。你喜欢对方的胸。你喜欢对方的腿。"
+            )
+        );
+    }
+
+    #[test]
+    fn the_gaming_taste_speaks_last_and_reaches_the_draw() {
+        let with = |val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, "gaming", val);
+            p
+        };
+        for (word, want, gamer) in [
+            ("nintendo", "你爱玩任天堂的游戏。", Some(true)),
+            ("microsoft", "你爱玩微软 Xbox 的游戏。", Some(true)),
+            ("sony", "你爱玩索尼 PlayStation 的游戏。", Some(true)),
+            ("arcade", "你爱玩街机。", Some(true)),
+            ("retro", "你爱玩老游戏，比如雅达利和世嘉的。", Some(true)),
+            ("none", "你不玩电子游戏。", Some(false)),
+        ] {
+            let p = with(serde_json::json!(word));
+            assert_eq!(trait_sentences(&p), want, "{word}");
+            assert_eq!(persona_traits(&p).gamer, gamer, "{word}");
+        }
+        for other in [
+            serde_json::json!("Nintendo"),
+            serde_json::json!("sega"),
+            serde_json::json!(""),
+            serde_json::json!(true),
+            serde_json::Value::Null,
+        ] {
+            let p = with(other.clone());
+            assert_eq!(trait_sentences(&p), "", "{other}");
+            assert_eq!(persona_traits(&p).gamer, None, "{other}");
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "likes_legs", serde_json::json!(true));
+        set_meta(&mut p, "gaming", serde_json::json!("arcade"));
+        assert_eq!(trait_sentences(&p), "你喜欢对方的腿。你爱玩街机。");
+    }
+
+    #[test]
+    fn the_loved_animal_speaks_last_and_reaches_the_draw() {
+        let with = |val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, "love_animal", val);
+            p
+        };
+        for (word, want, animal, bird) in [
+            ("dog", "你喜欢狗。", true, false),
+            ("cat", "你喜欢猫。", true, false),
+            ("cow", "你喜欢牛。", true, false),
+            ("sheep", "你喜欢羊。", true, false),
+            ("chicken", "你喜欢鸡。", true, false),
+            ("bird", "你喜欢鸟。", true, true),
+            ("penguin", "你喜欢企鹅。", true, false),
+            ("monkey", "你喜欢猴子。", true, false),
+            ("human", "你最喜欢的动物是人。", false, false),
+            ("none", "你对动物没什么感觉。", false, false),
+            ("scare", "你怕动物。", false, false),
+        ] {
+            let p = with(serde_json::json!(word));
+            assert_eq!(trait_sentences(&p), want, "{word}");
+            let traits = persona_traits(&p);
+            assert_eq!(
+                (traits.animal_lover, traits.bird_lover),
+                (animal, bird),
+                "{word}"
+            );
+        }
+        for other in [
+            serde_json::json!("Dog"),
+            serde_json::json!("non"),
+            serde_json::json!("fish"),
+            serde_json::json!(true),
+            serde_json::Value::Null,
+        ] {
+            let p = with(other.clone());
+            assert_eq!(trait_sentences(&p), "", "{other}");
+            let traits = persona_traits(&p);
+            assert!(!traits.animal_lover && !traits.bird_lover, "{other}");
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "gaming", serde_json::json!("arcade"));
+        set_meta(&mut p, "love_animal", serde_json::json!("cat"));
+        assert_eq!(trait_sentences(&p), "你爱玩街机。你喜欢猫。");
+    }
+
+    #[test]
+    fn the_underwear_key_speaks_last_and_reaches_the_roll() {
+        use eros_engine_core::events::Taste;
+        let with = |val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, "underwear", val);
+            p
+        };
+        for (word, want, taste) in [
+            ("love", "你爱穿好看的内衣。", Taste::Love),
+            ("dislike", "你不爱穿内衣。", Taste::Dislike),
+            ("neutral", "", Taste::Neutral),
+            ("Love", "", Taste::Neutral),
+        ] {
+            let p = with(serde_json::json!(word));
+            assert_eq!(trait_sentences(&p), want, "{word}");
+            assert_eq!(persona_traits(&p).underwear, taste, "{word}");
+        }
+        let p = with(serde_json::json!(true));
+        assert_eq!(trait_sentences(&p), "");
+        assert_eq!(persona_traits(&p).underwear, Taste::Neutral);
+        let mut p = fixture_persona();
+        set_meta(&mut p, "love_animal", serde_json::json!("cat"));
+        set_meta(&mut p, "underwear", serde_json::json!("love"));
+        assert_eq!(trait_sentences(&p), "你喜欢猫。你爱穿好看的内衣。");
+    }
+
+    #[test]
+    fn persona_traits_read_carsick() {
+        let with = |val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, "carsick", val);
+            persona_traits(&p).carsick
+        };
+        assert!(with(serde_json::json!(true)));
+        assert!(!with(serde_json::json!(false)));
+        assert!(!with(serde_json::json!("true")));
+        assert!(!persona_traits(&fixture_persona()).carsick);
+    }
+
+    #[test]
+    fn a_named_weapon_reads_by_its_name() {
+        assert_eq!(
+            given_phrase(GivenItem::Gun, Some("左轮"), 1),
+            "1 把「左轮」"
+        );
+        assert_eq!(given_phrase(GivenItem::Knife, None, 1), "1 把防身的刀");
+    }
+
+    #[test]
+    fn empathy_and_avoidant_speak_for_false() {
+        let one = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            trait_sentences(&p)
+        };
+        assert_eq!(
+            one("empathy", serde_json::json!(false)),
+            "你不太有同理心，很难体会别人的感受。"
+        );
+        assert_eq!(
+            one("avoidant", serde_json::json!(false)),
+            "你是焦虑型依恋：你容易患得患失，害怕被冷落。"
+        );
+        for key in ["carsick", "likes_butt", "likes_chest", "likes_legs"] {
+            assert_eq!(one(key, serde_json::json!(false)), "", "{key}");
+        }
+    }
+
+    #[test]
+    fn the_new_trait_keys_read_only_booleans() {
+        for key in [
+            "empathy",
+            "carsick",
+            "avoidant",
+            "likes_butt",
+            "likes_chest",
+            "likes_legs",
+        ] {
+            for val in [
+                serde_json::json!("true"),
+                serde_json::json!("false"),
+                serde_json::json!(1),
+                serde_json::json!("avoidant"),
+                serde_json::Value::Null,
+            ] {
+                let mut p = fixture_persona();
+                set_meta(&mut p, key, val.clone());
+                assert_eq!(trait_sentences(&p), "", "{key}: {val}");
+                assert_eq!(persona_avoidant(&p), None, "{key}: {val}");
+            }
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "avoidant", serde_json::json!(true));
+        assert_eq!(persona_avoidant(&p), Some(true));
+        set_meta(&mut p, "avoidant", serde_json::json!(false));
+        assert_eq!(persona_avoidant(&p), Some(false));
+    }
+
+    #[test]
+    fn the_music_taste_follows_the_lucky_color() {
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        let render = |p: &CompanionPersona| prompt_for(p, None);
+        let s = render(&with(serde_json::json!({
+            "hometown": "台南", "lucky_color": "薄荷绿",
+            "music_taste": " 独立摇滚 ", "reading": "love",
+        })));
+        assert!(
+            s.contains("你的幸运色是薄荷绿。你的音乐品味是独立摇滚。你爱看书。\n"),
+            "{s}"
+        );
+        let plain = render(&with(serde_json::json!({"hometown": "台南"})));
+        let music = render(&with(
+            serde_json::json!({"hometown": "台南", "music_taste": "独立摇滚"}),
+        ));
+        assert!(
+            music.contains("故乡是 台南。你的音乐品味是独立摇滚。\n"),
+            "{music}"
+        );
+        assert_eq!(music.replace("你的音乐品味是独立摇滚。", ""), plain);
+        for absent in [
+            serde_json::json!(""),
+            serde_json::json!("  "),
+            serde_json::json!(7),
+            serde_json::json!(["爵士"]),
+            serde_json::Value::Null,
+        ] {
+            let p = with(serde_json::json!({"hometown": "台南", "music_taste": absent}));
+            assert_eq!(music_taste(&p), None);
+            assert_eq!(render(&p), plain, "{absent}");
+        }
+    }
+
     #[test]
     fn trait_sentences_read_only_the_listed_values() {
         let one = |key: &str, val: serde_json::Value| {
@@ -10835,6 +11391,42 @@ mod tests {
                 Some((zh.to_string(), word.to_string())),
                 "{word}"
             );
+        }
+    }
+
+    /// Spec 2026-12-09-card-v1-6-1-design.md §2.1.
+    #[test]
+    fn the_three_newest_species_have_labels() {
+        let mut p = fixture_persona();
+        for (word, zh, en) in [
+            ("angel", "天使", "angel"),
+            ("half_demon", "半魔", "half-demon"),
+            ("half_demon_beast", "半魔半兽", "half-demon, half-beast"),
+        ] {
+            set_meta(&mut p, "species", serde_json::json!(word));
+            assert_eq!(
+                species_labels(&p),
+                Some((zh.to_string(), en.to_string())),
+                "{word}"
+            );
+            let s = origin_prompt(&p, &NowContext::default());
+            assert!(s.contains(&format!("你是 Aria，{zh}，")), "{s}");
+            assert!(
+                s.contains(&format!(
+                    "⓪ You are a real {en}, not an AI and not an actor."
+                )),
+                "{s}"
+            );
+            // None is a machine, and a female of the species has a period
+            // only when the card says so.
+            let mut she = fixture_persona();
+            set_meta(&mut she, "species", serde_json::json!(word));
+            set_meta(&mut she, "gender", serde_json::json!("female"));
+            let traits = persona_traits(&she);
+            assert!(!traits.machine, "{word}");
+            assert!(!traits.period, "{word}");
+            set_meta(&mut she, "period", serde_json::json!(true));
+            assert!(persona_traits(&she).period, "{word}");
         }
     }
 
@@ -11146,6 +11738,8 @@ mod tests {
             GivenItem::Necklace,
             GivenItem::Handbag,
             GivenItem::Book,
+            GivenItem::Knife,
+            GivenItem::Gun,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -11186,6 +11780,8 @@ mod tests {
             (GivenItem::Necklace, "条", "项链"),
             (GivenItem::Handbag, "个", "皮包"),
             (GivenItem::Book, "本", "书"),
+            (GivenItem::Knife, "把", "防身的刀"),
+            (GivenItem::Gun, "把", "防身的枪"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(
