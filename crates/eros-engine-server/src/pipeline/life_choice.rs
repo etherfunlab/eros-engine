@@ -232,8 +232,9 @@ pub(crate) async fn maybe_ask(
         tracing::warn!(%session_id, "bath choice failed: {e}");
     }
     // The formal dinner before the trip: every pair that meets its bar meets
-    // the trip's, and it asks only in the evening, at most once in its
-    // cooldown. The everyday meal last, so it starves neither.
+    // the trip's, so after the trip it would never be asked. It asks only in
+    // the evening and waits 14 days after any answer. The everyday meal last,
+    // so it starves neither.
     let meal = LifeChoiceKind::FormalDinner;
     if let Err(e) = try_meal(state, session_id, user_id, instance_id, persona, a, meal).await {
         tracing::warn!(%session_id, kind = meal.as_str(), "meal choice failed: {e}");

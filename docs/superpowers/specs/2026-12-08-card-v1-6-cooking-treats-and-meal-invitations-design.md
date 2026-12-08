@@ -134,9 +134,11 @@ To the `cooking` key what `hotpot_together` is to `hotpot`:
 
 Two life-choice kinds. Each has its own trigger. The formal dinner's runs
 just before the travel trigger: every pair that meets its bar meets the
-trip's, and it asks only in the evening and at most once in its cooldown,
-so the trip waits a few turns at most. The everyday meal's runs after the
-travel trigger, so it starves neither. An ask written by an earlier
+trip's, so after the trip it would never be asked. It asks only in the
+evening and waits 14 days after any answer; when it gets in first, the
+trip waits while the dinner ask is pending (up to 24 hours) and then for a
+new warm streak. The everyday meal's runs after the travel trigger, so it
+starves neither. An ask written by an earlier
 trigger is pending and closes the runway for the next, as today.
 
 | kind | she asks for | who | bar | cooldown | her clock | accept places |
