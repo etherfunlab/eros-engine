@@ -18,8 +18,9 @@ pub enum GhostDecision {
 }
 
 /// Pure score: (1-intrigue)*0.4 + (1-patience)*0.4 + tension*0.2, with
-/// intrigue and tension read no lower than 0: a negative line is no reason
-/// to go silent more often than a fresh one.
+/// intrigue and tension read no lower than 0, so their two terms stay where
+/// a line at 0 puts them. Patience is an endpoint over the bond line and
+/// reads lower over a negative one.
 pub fn score(a: &Affinity) -> f64 {
     (1.0 - a.intrigue.max(0.0)) * 0.4 + (1.0 - a.patience) * 0.4 + a.tension.max(0.0) * 0.2
 }
