@@ -4488,32 +4488,30 @@
           "bond": {
             "type": "number",
             "format": "double",
-            "description": "Friendship line score, 0..1 — the real stored composite, no display\ncurve (affinity 3.0 dropped the `bar()` projection; nonlinearity now\nlives in the write-side tier decay, so the raw value already reads\nfast-early/slow-late)."
+            "description": "Friendship line score, −0.62..=1 — the real stored composite, no\ndisplay curve (affinity 3.0 dropped the `bar()` projection; nonlinearity\nnow lives in the write-side tier decay, so the raw value already reads\nfast-early/slow-late)."
           },
           "bond_label": {
             "type": "string",
-            "description": "Friendship tier key (`acquaintance`/`friend`/`close_friend`/`confidant`/`soulmate`)."
+            "description": "Friendship tier key (`hatred`/`dislike`/`acquaintance`/`friend`/\n`close_friend`/`confidant`/`soulmate`). Tier −1 has no name of its own\nand keeps `acquaintance`."
           },
           "bond_tier": {
             "type": "integer",
             "format": "int32",
-            "description": "Friendship tier, 1..=5. Returned alongside the key so a client needs\nneither the thresholds nor an ordered tier array.",
-            "minimum": 0
+            "description": "Friendship tier, −3..=5, never 0: −3, −2, −1 below zero, 1..=5 from\nzero up. Returned alongside the key so a client needs neither the\nthresholds nor an ordered tier array."
           },
           "chem_tier": {
             "type": "integer",
             "format": "int32",
-            "description": "Romance tier, 1..=5.",
-            "minimum": 0
+            "description": "Romance tier, −2..=5, never 0."
           },
           "chemistry": {
             "type": "number",
             "format": "double",
-            "description": "Romance line score, 0..1 — real stored composite, no display curve."
+            "description": "Romance line score, −0.35..=1 — real stored composite, no display curve."
           },
           "chemistry_label": {
             "type": "string",
-            "description": "Romance tier key (`spark`/`flirtation`/`crush`/`lover`/`beloved`)."
+            "description": "Romance tier key (`resentment`/`spark`/`flirtation`/`crush`/`lover`/\n`beloved`). Tier −1 keeps `spark`."
           },
           "cold_war": {
             "type": "boolean",
@@ -4524,7 +4522,7 @@
               "string",
               "null"
             ],
-            "description": "Key of what the two real tiers add up to (`best_buddy`,\n`more_than_friends`, ...), or `null` at `(1, 1)`. The pair's\ncompatibility is not applied here."
+            "description": "Key of what the two real tiers add up to (`best_buddy`,\n`more_than_friends`, `arch_enemies`, ...), or `null` at `(1, 1)`; tier\n−1 reads as tier 1. The pair's compatibility is not applied here."
           },
           "ghost_streak": {
             "type": "integer",

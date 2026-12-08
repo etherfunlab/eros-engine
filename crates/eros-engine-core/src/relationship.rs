@@ -164,10 +164,29 @@ pub struct ComposedRelation {
     pub zh: &'static str,
 }
 
-/// Rows are bond tiers 1..=5, columns chemistry tiers 1..=5. The first cell
-/// is empty: two strangers have no composed relation.
-const COMPOSED: [[(&str, &str); 5]; 5] = [
+/// Rows are bond tiers −3, −2, 1..=5, columns chemistry tiers −2, 1..=5
+/// (spec 2026-12-08-affinity-51-design.md §6). Tier −1 is nameless and has no
+/// row or column of its own. The cell at bond 1, chemistry 1 is empty: two
+/// strangers have no composed relation.
+const COMPOSED: [[(&str, &str); 6]; 7] = [
     [
+        ("estranged_couple", "怨偶"),
+        ("arch_enemies", "宿敌"),
+        ("dangerous_rivals", "危情宿敌"),
+        ("love_hexed_enemies", "情蛊宿敌"),
+        ("tormented_lovers", "孽侣"),
+        ("life_and_death_foes", "生死冤家"),
+    ],
+    [
+        ("rift_marred_pair", "嫌怨之交"),
+        ("incompatible_company", "话不投机之人"),
+        ("bantering_mock_foes", "打情骂俏之人"),
+        ("fated_nemeses", "天生克星"),
+        ("bickering_sweethearts", "欢喜冤家"),
+        ("lifelong_exasperating_loves", "老冤家"),
+    ],
+    [
+        ("one_meeting_grudge", "一面之怨"),
         ("", ""),
         ("flirtatious_stranger", "眉来眼去的人"),
         ("heady_stranger", "让你上头的陌生人"),
@@ -175,6 +194,7 @@ const COMPOSED: [[(&str, &str); 5]; 5] = [
         ("love_at_first_sight", "一见倾心的人"),
     ],
     [
+        ("piqued_friends", "薄怨之友"),
         ("casual_friend", "普通朋友"),
         ("flirtatious_buddy", "暧昧搭子"),
         ("cherished_crush", "心头好"),
@@ -182,6 +202,7 @@ const COMPOSED: [[(&str, &str); 5]; 5] = [
         ("dizzying_blind_love", "神魂颠倒之人"),
     ],
     [
+        ("resentful_close_friends", "怀怨故交"),
         ("best_buddy", "死党"),
         ("more_than_friends", "友达以上"),
         ("almost_lovers", "恋人未满"),
@@ -189,6 +210,7 @@ const COMPOSED: [[(&str, &str); 5]; 5] = [
         ("inseparable", "难分难舍的人"),
     ],
     [
+        ("brooding_confidants", "耿耿于怀的知己"),
         ("kindred_spirit", "知音"),
         ("knowing_confidant", "心照不宣的知己"),
         ("smitten_confidant", "暗生情愫的知己"),
@@ -196,6 +218,7 @@ const COMPOSED: [[(&str, &str); 5]; 5] = [
         ("beloved", "挚爱"),
     ],
     [
+        ("aching_kindred_souls", "意难平的灵魂至交"),
         ("lifelong_kindred_spirit", "莫逆之交"),
         ("stirred_kindred", "动了心的灵魂之交"),
         ("platonic_love", "柏拉图式的爱人"),
@@ -204,15 +227,21 @@ const COMPOSED: [[(&str, &str); 5]; 5] = [
     ],
 ];
 
-/// The composed relation for a pair of tiers (each clamped to 1..=5);
-/// `None` only at `(1, 1)`.
-pub fn composed_relation(bond_tier: u8, chem_tier: u8) -> Option<ComposedRelation> {
-    let (b, c) = (bond_tier.clamp(1, 5), chem_tier.clamp(1, 5));
-    if (b, c) == (1, 1) {
-        return None;
-    }
-    let (key, zh) = COMPOSED[b as usize - 1][c as usize - 1];
-    Some(ComposedRelation { key, zh })
+/// The composed relation for a pair of signed tiers. Tier −1 (and `0`) reads
+/// as tier 1; out-of-range tiers clamp to each line's ends. `None` only at
+/// bond 1, chemistry 1.
+pub fn composed_relation(bond_tier: i8, chem_tier: i8) -> Option<ComposedRelation> {
+    let row = match bond_tier {
+        ..=-3 => 0,
+        -2 => 1,
+        b => b.clamp(1, 5) as usize + 1,
+    };
+    let col = match chem_tier {
+        ..=-2 => 0,
+        c => c.clamp(1, 5) as usize,
+    };
+    let (key, zh) = COMPOSED[row][col];
+    (!key.is_empty()).then_some(ComposedRelation { key, zh })
 }
 
 /// The line with the higher tier leads; on equal tiers the higher score does,
@@ -400,44 +429,65 @@ mod tests {
     }
 
     #[test]
-    fn composed_relation_names_every_cell_but_the_first() {
-        assert_eq!(composed_relation(1, 1), None);
+    fn composed_relation_names_forty_one_cells_and_folds_tier_minus_one() {
+        let bonds = [-3i8, -2, 1, 2, 3, 4, 5];
+        let chems = [-2i8, 1, 2, 3, 4, 5];
         let mut keys = std::collections::HashSet::new();
-        for b in 1..=5 {
-            for c in 1..=5 {
+        for b in bonds {
+            for c in chems {
                 if (b, c) == (1, 1) {
+                    assert_eq!(composed_relation(b, c), None);
                     continue;
                 }
                 let r = composed_relation(b, c).unwrap();
                 assert!(keys.insert(r.key), "duplicate key {}", r.key);
-                for word in ["伴侣", "伙伴", "同事", "前任", "未婚", "床伴"] {
-                    assert!(!r.zh.contains(word), "{} uses a status word", r.zh);
+                for word in [
+                    "伴侣",
+                    "伙伴",
+                    "同事",
+                    "前任",
+                    "未婚",
+                    "床伴",
+                    "好朋友",
+                    "快被磨光耐心的朋友",
+                    "没什么交情的人",
+                    "死对头",
+                ] {
+                    assert!(!r.zh.contains(word), "{} uses a reserved word", r.zh);
                 }
             }
         }
-        assert_eq!(keys.len(), 24);
-        assert_eq!(
-            composed_relation(3, 2).unwrap(),
-            ComposedRelation {
-                key: "more_than_friends",
-                zh: "友达以上"
-            }
-        );
-        assert_eq!(
-            composed_relation(4, 4).unwrap(),
-            ComposedRelation {
-                key: "heart_lover",
-                zh: "知心爱人"
-            }
-        );
-        assert_eq!(
-            composed_relation(5, 5).unwrap(),
-            ComposedRelation {
-                key: "destined",
-                zh: "命中注定的人"
-            }
-        );
-        assert_eq!(composed_relation(2, 1).unwrap().zh, "普通朋友");
+        assert_eq!(keys.len(), 41);
+        for b in bonds {
+            assert_eq!(composed_relation(b, -1), composed_relation(b, 1));
+        }
+        for c in chems {
+            assert_eq!(composed_relation(-1, c), composed_relation(1, c));
+        }
+    }
+
+    #[test]
+    fn composed_relation_spot_checks() {
+        let cell = |b: i8, c: i8| {
+            let r = composed_relation(b, c).unwrap();
+            (r.key, r.zh)
+        };
+        assert_eq!(cell(3, 2), ("more_than_friends", "友达以上"));
+        assert_eq!(cell(4, 4), ("heart_lover", "知心爱人"));
+        assert_eq!(cell(5, 5), ("destined", "命中注定的人"));
+        assert_eq!(cell(2, 1).1, "普通朋友");
+        // Spec 2026-12-08-affinity-51-design.md §6.4: each new row and column.
+        assert_eq!(cell(-3, -2), ("estranged_couple", "怨偶"));
+        assert_eq!(cell(-3, 1), ("arch_enemies", "宿敌"));
+        assert_eq!(cell(-3, 5), ("life_and_death_foes", "生死冤家"));
+        assert_eq!(cell(-2, 1), ("incompatible_company", "话不投机之人"));
+        assert_eq!(cell(-2, 4), ("bickering_sweethearts", "欢喜冤家"));
+        assert_eq!(cell(1, -2), ("one_meeting_grudge", "一面之怨"));
+        assert_eq!(cell(5, -2), ("aching_kindred_souls", "意难平的灵魂至交"));
+        // Out of range clamps to each line's ends.
+        assert_eq!(cell(-9, -9), cell(-3, -2));
+        assert_eq!(cell(9, 9), cell(5, 5));
+        assert_eq!(cell(-3, -3), cell(-3, -2));
     }
 
     #[test]

@@ -465,8 +465,10 @@ pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String
 /// she acts on it stays [mood]'s and [feelings]'s job.
 ///
 /// - the status line (`你是用户的{noun}`), when the status is not `none`;
-/// - the composed relation of the pair's two tiers, `论感情，你们现在是{名}`
-///   after a status line and `你是用户的{名}` without one. A pair that is not
+/// - the composed relation of the pair's two signed tiers, `论感情，你们现在是{名}`
+///   after a status line and `你是用户的{名}` without one; a cell with a line
+///   at tier −2 or below names the pair instead, `你和用户目前的关系是{名}`
+///   (spec 2026-12-08-affinity-51-design.md §6.4). A pair that is not
 ///   romantically compatible reads chemistry tier 1;
 /// - `你们正在冷战` while a cold war is on.
 ///
@@ -488,14 +490,17 @@ fn relationship_ground(
     }
     let status = (a.relationship.status != RelationshipStatus::None)
         .then(|| format!("你是用户的{}", status_noun(a.relationship.status, persona)));
+    let bond_tier = a.bond_tier_signed();
     let chem_tier = if romance_compatible(scope) {
-        a.chem_tier()
+        a.chem_tier_signed()
     } else {
         1
     };
-    let composed = composed_relation(a.bond_tier(), chem_tier).map(|c| {
+    let composed = composed_relation(bond_tier, chem_tier).map(|c| {
         if status.is_some() {
             format!("论感情，你们现在是{}", c.zh)
+        } else if bond_tier <= -2 || chem_tier <= -2 {
+            format!("你和用户目前的关系是{}", c.zh)
         } else {
             format!("你是用户的{}", c.zh)
         }
@@ -5904,6 +5909,36 @@ mod tests {
         assert_eq!(quadrant, "");
     }
 
+    /// Spec 2026-12-08-affinity-51-design.md §6.4: a cell with a negative
+    /// tier names the pair, not who the user is to her.
+    #[test]
+    fn a_negative_cell_names_the_pair() {
+        let p = persona_with_gender("female");
+        let mut a = lines(-0.5, 0.0); // (−3, 1)
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            "\n\n[relationship]\n你和用户目前的关系是宿敌"
+        );
+        a.relationship.status = RelationshipStatus::Dating;
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            "\n\n[relationship]\n你是用户的女朋友\n论感情，你们现在是宿敌"
+        );
+        // (2, −2) for a compatible pair; a pair that is not reads (2, 1).
+        let a = lines(0.2, -0.3);
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            "\n\n[relationship]\n你和用户目前的关系是薄怨之友"
+        );
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::bond(), &p),
+            "\n\n[relationship]\n你是用户的普通朋友"
+        );
+        // Tier −1 on both lines reads as (1, 1): no composed line.
+        let a = lines(-0.05, -0.05);
+        assert!(!relationship_ground(Some(&a), AffinityScope::full(), &p).contains("关系是"));
+    }
+
     #[test]
     fn the_block_is_omitted_without_affinity_or_any_axis() {
         let p = persona_with_gender("female");
@@ -7129,6 +7164,15 @@ mod tests {
     ) -> WaterWear {
         let pair = eros_engine_core::scope::pair_read(scope, chemistry);
         wear(pair.compatible, wearer, virgin, pair.chemistry, true)
+    }
+
+    /// Affinity 5.1: a chemistry line below zero dresses as tier 1, not as
+    /// its signed tier.
+    #[test]
+    fn the_sauna_reads_negative_chemistry_as_tier_one() {
+        use eros_engine_core::scope::AffinityScope;
+        let w = wear_read(AffinityScope::full(), -0.3, Wearer::Female, false);
+        assert_eq!(sauna_line(&w), "身上只穿着一件浴袍");
     }
 
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §4: the sauna's
