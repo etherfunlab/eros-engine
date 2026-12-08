@@ -55,11 +55,11 @@ impl Affinity {
     /// exactly what it says.
     pub fn apply_deltas(&mut self, d: &AffinityDeltas) {
         self.warmth = clamp(self.warmth + d.warmth, 0.0, 1.0);
-        self.trust = clamp(self.trust + d.trust, 0.0, 1.0);
-        self.intrigue = clamp(self.intrigue + d.intrigue, 0.0, 1.0);
-        self.intimacy = clamp(self.intimacy + d.intimacy, 0.0, 1.0);
+        self.trust = clamp(self.trust + d.trust, BOND_FLOOR, 1.0);
+        self.intrigue = clamp(self.intrigue + d.intrigue, BOND_FLOOR, 1.0);
+        self.intimacy = clamp(self.intimacy + d.intimacy, CHEM_FLOOR, 1.0);
         self.patience = clamp(self.patience + d.patience, 0.0, 1.0);
-        self.tension = clamp(self.tension + d.tension, 0.0, 1.0);
+        self.tension = clamp(self.tension + d.tension, CHEM_FLOOR, 1.0);
         self.updated_at = Utc::now();
     }
 
@@ -67,14 +67,16 @@ impl Affinity {
     /// The old patience up-drift is retired: absence handling for the two
     /// endpoints lives in `refresh_endpoints`' multiplicative decay, which
     /// cools rather than heals — an old friend's resilience comes from
-    /// B(bond), not from a drift patch.
+    /// B(bond), not from a drift patch. Cooling stops at `0`; an axis below
+    /// zero is left as it is, so absence neither deepens nor heals it.
     pub fn apply_time_decay(&mut self) {
         let days = (Utc::now() - self.updated_at).num_minutes() as f64 / (60.0 * 24.0);
         if days <= 0.0 {
             return;
         }
-        self.intrigue = clamp(self.intrigue - 0.01 * days, 0.0, 1.0);
-        self.tension = clamp(self.tension - 0.005 * days, 0.0, 1.0);
+        let cool = |v: f64, by: f64| if v > 0.0 { (v - by).max(0.0) } else { v };
+        self.intrigue = cool(self.intrigue, 0.01 * days);
+        self.tension = cool(self.tension, 0.005 * days);
     }
 
     /// Recompute the two derived endpoints from the authoritative facts
@@ -155,6 +157,19 @@ const TIER1_HI: f64 = 0.15;
 const TIER2_HI: f64 = 0.35;
 const TIER3_HI: f64 = 0.62;
 const TIER4_HI: f64 = 0.9;
+
+/// Lower bounds of the tiers under tier 1, mirroring the cuts above it:
+/// tier −1 = [NEG1_LO, 0), −2 = [NEG2_LO, NEG1_LO), −3 = [BOND_FLOOR, NEG2_LO)
+/// (spec 2026-12-08-affinity-51-design.md §4.1).
+const NEG1_LO: f64 = -0.15;
+const NEG2_LO: f64 = -0.35;
+
+/// The lowest the bond line and its two axes (trust, intrigue) can go: the
+/// floor of tier −3.
+pub const BOND_FLOOR: f64 = -0.62;
+/// The lowest the chemistry line and its two axes (intimacy, tension) can go:
+/// the floor of tier −2, which chemistry closes at.
+pub const CHEM_FLOOR: f64 = NEG2_LO;
 
 /// Floor of the top intimacy rung, on `max(bond_score, chemistry_score)`. Sits
 /// *inside* tier 4 rather than on the tier-5 edge, deliberately loose: the rung
@@ -246,14 +261,52 @@ impl AffinityLine {
             AffinityLine::Chemistry => "chemistry",
         }
     }
+
+    /// The lowest score the line and each of its two axes can take.
+    pub fn floor(self) -> f64 {
+        match self {
+            AffinityLine::Bond => BOND_FLOOR,
+            AffinityLine::Chemistry => CHEM_FLOOR,
+        }
+    }
+
+    /// The line's lowest signed tier: −3 for bond, −2 for chemistry.
+    pub fn bottom_tier(self) -> i8 {
+        match self {
+            AffinityLine::Bond => -3,
+            AffinityLine::Chemistry => -2,
+        }
+    }
 }
 
-/// 1..=5 tier index for a 0..1 line score. The single authority for the tier
-/// ladder: the `bond_tier`/`chem_tier` columns are this function's result
-/// projected for SQL consumers, and clients read that rather than re-deriving
-/// (spec 2026-08-17-affinity-41-design.md §3.1). Adding a tier is a change
-/// here plus a backfill — the table's shape does not encode the tier count.
+/// The signed tier of a line score: −3, −2, −1, then 1..=5; never 0. The
+/// single authority for the tier ladder: the `bond_tier`/`chem_tier` columns
+/// are this function's result projected for SQL consumers, and clients read
+/// that rather than re-deriving (spec 2026-08-17-affinity-41-design.md §3.1).
+/// One ladder serves both lines; chemistry cannot score below `CHEM_FLOOR`,
+/// so it never reads −3.
+pub fn signed_tier(score: f64) -> i8 {
+    if score >= 0.0 {
+        tier_above_zero(score) as i8
+    } else if score >= NEG1_LO {
+        -1
+    } else if score >= NEG2_LO {
+        -2
+    } else {
+        -3
+    }
+}
+
+/// The tier as the readers that branch on it act on it: 1..=5, every tier
+/// below 1 reading as 1 (spec 2026-12-08-affinity-51-design.md §5.6). Gates,
+/// wear ladders, tone lines, recall and the grade pipeline's damping all read
+/// this; what is stored and served reads [`signed_tier`].
 pub fn tier_index(score: f64) -> u8 {
+    tier_above_zero(score)
+}
+
+/// Tiers 1..=5; a score below zero reads tier 1.
+fn tier_above_zero(score: f64) -> u8 {
     if score < TIER1_HI {
         1
     } else if score < TIER2_HI {
@@ -493,27 +546,38 @@ pub fn diff_labels(before: &Affinity, after: &Affinity) -> Option<TurnLabelChang
 }
 
 impl Affinity {
-    /// 0..1 friendship composite. Mirrors the `bond` generated column in
-    /// migration 0048.
+    /// `BOND_FLOOR..=1` friendship composite. Mirrors the `bond` generated
+    /// column in migration 0097.
     pub fn bond_score(&self) -> f64 {
-        clamp((self.trust + self.intrigue) / 2.0, 0.0, 1.0)
+        clamp((self.trust + self.intrigue) / 2.0, BOND_FLOOR, 1.0)
     }
 
-    /// 0..1 romance composite. Mirrors the `chemistry` generated column in
-    /// migration 0048.
+    /// `CHEM_FLOOR..=1` romance composite. Mirrors the `chemistry` generated
+    /// column in migration 0097.
     pub fn chemistry_score(&self) -> f64 {
-        clamp((self.intimacy + self.tension) / 2.0, 0.0, 1.0)
+        clamp((self.intimacy + self.tension) / 2.0, CHEM_FLOOR, 1.0)
     }
 
-    /// 1..=5 friendship-line tier. Persisted to `companion_affinity.bond_tier`
-    /// so SQL consumers get the engine's own result instead of re-deriving it.
+    /// 1..=5 friendship-line tier as readers act on it ([`tier_index`]).
     pub fn bond_tier(&self) -> u8 {
         tier_index(self.bond_score())
     }
 
-    /// 1..=5 romance-line tier; persisted to `companion_affinity.chem_tier`.
+    /// 1..=5 romance-line tier as readers act on it ([`tier_index`]).
     pub fn chem_tier(&self) -> u8 {
         tier_index(self.chemistry_score())
+    }
+
+    /// Signed friendship-line tier ([`signed_tier`]). Persisted to
+    /// `companion_affinity.bond_tier` so SQL consumers get the engine's own
+    /// result instead of re-deriving it.
+    pub fn bond_tier_signed(&self) -> i8 {
+        signed_tier(self.bond_score())
+    }
+
+    /// Signed romance-line tier; persisted to `companion_affinity.chem_tier`.
+    pub fn chem_tier_signed(&self) -> i8 {
+        signed_tier(self.chemistry_score())
     }
 
     /// Friendship-line tier label.
@@ -1051,7 +1115,7 @@ mod tests {
             tension: 0.0,
         });
         assert_eq!(a.warmth, 1.0, "warmth clamps to 1.0 (max)");
-        assert_eq!(a.trust, 0.0, "trust clamps to 0.0 (min)");
+        assert_eq!(a.trust, BOND_FLOOR, "trust clamps to the bond floor (min)");
         assert!((a.intrigue - 0.6).abs() < 1e-9);
     }
 
@@ -2151,5 +2215,119 @@ mod tests {
         assert!((endpoint_time_decay(25.0, 0.02, 0.5) - 0.5).abs() < 1e-12);
         assert!((endpoint_time_decay(60.0, 0.02, 0.5) - 0.5).abs() < 1e-12);
         assert!((endpoint_time_decay(-3.0, 0.02, 0.5) - 1.0).abs() < 1e-12); // clock skew → no decay
+    }
+
+    // ─── negative tiers (5.1) ───
+
+    #[test]
+    fn signed_tier_boundaries_below_zero() {
+        for (score, tier) in [
+            (0.0, 1),
+            (-1e-9, -1),
+            (-0.15, -1),
+            (-0.150001, -2),
+            (-0.35, -2),
+            (-0.350001, -3),
+            (-0.62, -3),
+        ] {
+            assert_eq!(signed_tier(score), tier, "score {score}");
+        }
+        for s in [0.0, 0.149999, 0.15, 0.35, 0.62, 0.9, 1.0] {
+            assert_eq!(signed_tier(s), tier_index(s) as i8, "score {s}");
+        }
+    }
+
+    #[test]
+    fn tier_index_reads_every_negative_tier_as_one() {
+        for s in [-1e-9, -0.2, -0.5, -0.62] {
+            assert_eq!(tier_index(s), 1, "score {s}");
+        }
+    }
+
+    #[test]
+    fn axes_and_lines_clamp_to_their_line_floor() {
+        let mut a = fresh();
+        a.apply_deltas(&AffinityDeltas {
+            warmth: -5.0,
+            trust: -5.0,
+            intrigue: -5.0,
+            intimacy: -5.0,
+            patience: -5.0,
+            tension: -5.0,
+        });
+        assert_eq!((a.trust, a.intrigue), (BOND_FLOOR, BOND_FLOOR));
+        assert_eq!((a.intimacy, a.tension), (CHEM_FLOOR, CHEM_FLOOR));
+        assert_eq!((a.warmth, a.patience), (0.0, 0.0));
+        assert_eq!(a.bond_score(), BOND_FLOOR);
+        assert_eq!(a.chemistry_score(), CHEM_FLOOR);
+        assert_eq!((a.bond_tier_signed(), a.chem_tier_signed()), (-3, -2));
+        assert_eq!((a.bond_tier(), a.chem_tier()), (1, 1));
+    }
+
+    #[test]
+    fn a_negative_grade_on_an_axis_at_zero_lowers_its_line() {
+        let mut a = line_affinity(0.0, 0.4, 0.0, 0.0);
+        a.apply_deltas(&AffinityDeltas {
+            trust: -0.1,
+            ..Default::default()
+        });
+        assert!((a.trust + 0.1).abs() < 1e-12);
+        assert!((a.bond_score() - 0.15).abs() < 1e-12);
+    }
+
+    #[test]
+    fn time_decay_cools_positive_axes_to_zero_and_leaves_negative_ones() {
+        let mut a = line_affinity(-0.3, -0.2, -0.1, -0.25);
+        a.updated_at = Utc::now() - chrono::Duration::days(10);
+        a.apply_time_decay();
+        assert_eq!(
+            (a.trust, a.intrigue, a.intimacy, a.tension),
+            (-0.3, -0.2, -0.1, -0.25)
+        );
+    }
+
+    #[test]
+    fn both_lines_negative_is_rung_one() {
+        assert_eq!(line_affinity(-0.5, -0.5, -0.3, -0.3).intimacy_rung(), 1);
+    }
+
+    #[test]
+    fn a_negative_counterpart_charges_no_cross_penalty_and_growth_below_zero_is_tier_one() {
+        let a = line_affinity(-0.5, -0.5, -0.3, -0.3);
+        let t = AffinityTuning::default();
+        let g = AxisGrades {
+            trust: 2,
+            intrigue: 0,
+            intimacy: 2,
+            tension: 0,
+        };
+        let out = grade_turn(
+            &a,
+            &g,
+            &AffinityDeltas::default(),
+            &PendingDeltas::default(),
+            1.0,
+            &t,
+        );
+        assert!(out.cross_penalty_assessed.is_zero());
+        assert!((out.committed.trust - 2.0 * t.grade_unit_bond * t.tier_decay[0]).abs() < 1e-12);
+        assert!((out.committed.intimacy - 2.0 * t.grade_unit_chem * t.tier_decay[0]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn endpoints_over_a_negative_counterpart_match_the_spec_table() {
+        // spec §5.5: boost, level-2 and level-3 reads at the two floors
+        for (x, boost, l2, l3) in [(-0.35, 0.462, 0.154, 0.308), (-0.62, 0.254, 0.085, 0.169)] {
+            assert!((endpoint_boost(x) - boost).abs() < 1e-3, "boost at {x}");
+            assert!(
+                (endpoint_value(2, x, 1.0, 0.2) - l2).abs() < 1e-3,
+                "l2 at {x}"
+            );
+            assert!(
+                (endpoint_value(3, x, 1.0, 0.2) - l3).abs() < 1e-3,
+                "l3 at {x}"
+            );
+            assert_eq!(endpoint_value(1, x, 1.0, 0.2), 0.0, "l1 at {x}");
+        }
     }
 }
