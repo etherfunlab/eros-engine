@@ -1370,7 +1370,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 
 只有该 session 连续起算点之后的、被判官评过的回合才计数：她最新的请求、它的回答，以及最近一次状态或冷战的变化。她的[约会](activities.zh.md)进行期间她什么都不提，
 约会自己的回合也从来不是被判官评过的回合。她同一时间只有一个请求待回答，所以一轮里有几种同时满足时，顺序是 `break_up`、`confess`、`partner_up`，
-然后 `propose` 或她的同睡请求（`propose` 优先），然后 `bathe_together`，然后 `travel_together`，然后 `formal_dinner`，最后 `eat_together`。
+然后 `propose` 或她的同睡请求（`propose` 优先），然后 `bathe_together`，然后 `formal_dinner`，然后 `travel_together`，最后 `eat_together`。
 
 - `confess` 和 `partner_up` 在该 session 最近一次状态变化之后、以及这种请求上一次被回答（接受、拒绝或不理会）之后，等 14 天。
 - `propose` 在被接受或不理会之后等 14 天；被拒绝或过期的，等出现新的连续后会再次提出。
