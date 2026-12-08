@@ -614,7 +614,7 @@ What she had on is read from the event under way at the user's message that aske
 
 **The passion group.** `sex_together` alone is in it. Its fields are all optional. Three reach the prompts and her picture, nothing else: `name` (or `name_base64`) names the act, `active` says who leads, `remain_clothing` what each side still wears. A refused `sex_together` with a `name` drops bond and chemistry, one without drops chemistry. The engine ships no act names; the client passes its own with each request, and an example such as `{"type": "sex_together", "name": "姿势甲"}` uses a placeholder. `name` and `name_base64` together, base64 that does not decode, decoded bytes that are not UTF-8, or a name or custom text outside 1–100 characters after decoding is a `422`, as is an unknown key inside the `remain_clothing` object. `ignore_orientation: true` takes the ask past the romance gate (the judge still decides); it is meant for debugging and changes no cost. `protection: false` asks for it without protection; absent or `true` it is with, and nothing about the action changes. Without protection, and when no earlier rule has refused the ask (the romance gate, her period), her `risky` and `is_virgin` keys are rolled once before the judge, as the keys of [what she loves and dislikes](life-events-needs.md#what-she-loves-and-dislikes) are: `risky: "love"` accepts two times in three, `is_virgin: true` or `risky: "dislike"` refuses two times in three at the cost of any refusal, and `love` with `is_virgin: true` rolls nothing. The rest of the time, and with neither key, the judge decides on a line that says the ask is without. Without `active`, a male `user_gender` with a female persona has the user lead, a female one with a male persona has the persona lead, and the user leads otherwise. The judge and the reply read the marker 想和你上床, or 想和你上床：「{name}」 with a name; without protection, 想和你上床，不戴套 and 想和你上床，不戴套：「{name}」. On a 1:1 chat picture the act is the `[此刻状态]` label (和对方上床：「{name}」), her side of `remain_clothing` is her `[此刻穿着]`, and a `[亲密]` section names who leads and what the user wears; group and event pictures read 什么都没穿 and the plain label. For a persona whose `art_metadata.fear_cold` is `true`, 什么都没穿 reads 身上只披着一件外套，里面什么都没穿 (below); with `remain_clothing: true` no coat is put on, and one she already had on stays (above). The action is stored on the user row as any action is, and an accepted one's `having_sex_together` event has that user message as its `message_id`, so later pictures in the event read the same act. Both history routes return the act as `name_base64` and custom clothing as `custom_base64`, never in plain text, whatever the request sent, and `protection` only as `false`, on an ask sent without; the event view carries no act (`text` is `null`). `protection` adds no picture section: `[此刻穿着]` and `[亲密]` are as with protection, and the composer meets the words only in the marker, where its `[最近场景]` and `[对方最新消息]` quote the user's row. The rules are in [life-events-needs.md](life-events-needs.md#the-passion-group).
 
-**An intimate event can end early.** Every naturism kind (`showering_together`, `bathing_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`) and `having_sex_together`, whoever asked for them, end when the chemistry tier falls from something the user did after the event started: a refused action, a graded turn that carries chemistry across a tier edge, or her ask that the user declines. Its `ends_at` becomes that moment. Nothing is told and no message is written; a background and her cycle go on. A fall that time decay alone made, the turn that placed the event, an earlier turn whose write lands late, a bond drop, a turn inside a date and a date's settlement end nothing. A client that scheduled anything on one of these events' `ends_at` re-reads events after a turn ([`GET …/effects`](#get-v2compsessionsession_ideffects)).
+**An intimate event can end early.** Every naturism kind (`showering_together`, `bathing_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`) and `having_sex_together`, whoever asked for them, end when the chemistry tier falls from something the user did after the event started: a refused action, a graded turn that carries chemistry across a tier edge, or her ask that the user declines. Its `ends_at` becomes that moment. Nothing is told and no message is written; a background and her cycle go on. A fall that time decay alone made, the turn that placed the event, an earlier turn whose write lands late, a bond drop, a move between chemistry tier 1 and tier −1, a turn inside a date and a date's settlement end nothing. A client that scheduled anything on one of these events' `ends_at` re-reads events after a turn ([`GET …/effects`](#get-v2compsessionsession_ideffects)).
 
 **What she wears in the water.** While a picture's state holds a naturism kind, `having_sex_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `hot_spring_together` or `sauna_together`, the engine writes the composer's `[此刻穿着]` itself, over the judge's `clothing` and a named `outfit`: 什么都没穿 for a naturism kind and for sex (a 1:1 chat picture of sex reads the act's clothing instead); in a swim, sunbathing or a hot spring, a swimsuit that follows the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, nothing on from chemistry 0.95; in a sauna, a ladder over the pair's compatibility and the chemistry tier, from a bathrobe (身上只穿着一件浴袍) through a towel and a loose towel to nothing on for a romance-compatible pair at tier 5; a hot spring wears a towel when her gender is neither `female` nor `male`, 身上只松松地裹着一条浴巾 for a romance-compatible pair and 身上只裹着一条浴巾 otherwise. A pair that is not romance-compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). The tables are in [life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water). The pair is read from the request's own scopes: the turn's `affinity_scope`, a group speaker's `member_scopes`, an event request's `affinity_scope`. The accepted turn's own picture counts, and so does a picture drawn in a date, where the kind is her state for that turn only. On a 1:1 chat turn her reply's clothing line names the same; her wardrobe is not touched, and no other kind is, bar an event the user's `fkk` undresses (above) ([the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). A persona whose `art_metadata.fear_cold` is `true` keeps a coat on where the engine has her naked in a together event on dry land, sunbathing aside: the line reads 身上只披着一件外套，里面什么都没穿, still counts as naked, and shows in her reply, the picture's `[此刻穿着]` and the picture's audit `inputs.clothing`, until an accepted `ask_strip` or `strip` during the event takes it off for the rest of it ([the coat](life-events-needs.md#the-coat)). When she changed first, a swim, sunbathing, scuba dive, surf, hot spring or sauna together keeps what she changed into instead: a swimsuit or a towel in all six, a bathrobe or a yukata in a hot spring or a sauna. The engine reads it from her newest picture in the 45 minutes before the user's message that placed the event, so it holds for the whole event, and an `ask_wear` accepted during the event dresses its own picture only ([when she changed first](life-events-needs.md#when-she-changed-first)).
 
@@ -3324,11 +3324,13 @@ judged once, when it is settled.
 
 - `effective_deltas_computed` — exact floored per-turn line delta computed at
   persist time from the floored before/after bond/chemistry scores; read from
-  the stored event column. Composite-score units — the same 0..1 scale as the
+  the stored event column. Composite-score units — the same scale as the
   snapshot's `bond`/`chemistry`. Good for a "+X bond / +Y chemistry" per-turn
   pulse. May be absent on pre-migration rows.
 - `label_changes` — engine-authoritative tier transition (`null` / absent when
-  no tier crossed this turn). Frontend stops computing this itself.
+  no tier crossed this turn). Frontend stops computing this itself. It records
+  label moves, so a move between tier 1 and tier −1, which share a label,
+  leaves it `null`; the signed tiers in `state_after` show that move.
 - `state_after` — the post-turn absolute state, read from the stored event
   column (absent on rows written before migration `0049`). This replaces
   client-side accumulation: adopt it as the new absolute value each turn
@@ -3378,15 +3380,21 @@ else's).
 created on the first turn, so a just-started session legitimately has none. A
 date's sub-session never has one: its relationship is read at the parent's id.
 
-- `bond` / `chemistry` — the real stored composite scores (0–1); no display
+- `bond` / `chemistry` — the real stored composite scores (`bond` −0.62 to 1,
+  `chemistry` −0.35 to 1); no display
   curve (the pacing nonlinearity lives in the write-side tier decay — see
-  [affinity-model.md](affinity-model.md)).
-- `bond_tier` / `chem_tier` — 1..=5. Returned alongside the keys so a client
+  [affinity-model.md](affinity-model.md)). `trust` and `intrigue` go as low as
+  −0.62, `intimacy` and `tension` as low as −0.35; `warmth` and `patience`
+  stay 0 to 1.
+- `bond_tier` / `chem_tier` — signed, never 0: `bond_tier` is one of
+  −3, −2, −1, 1..=5 and `chem_tier` one of −2, −1, 1..=5. Returned alongside the keys so a client
   needs neither the thresholds nor an ordered tier array. **Do not re-derive
   the tier from the score**; the thresholds are engine-owned and a local copy
   will drift.
-- `bond_label` ∈ `acquaintance | friend | close_friend | confidant | soulmate`
-- `chemistry_label` ∈ `spark | flirtation | crush | lover | beloved`
+- `bond_label` ∈ `hatred | dislike | acquaintance | friend | close_friend | confidant | soulmate`;
+  tier −1 has no label of its own and reports `acquaintance`
+- `chemistry_label` ∈ `resentment | spark | flirtation | crush | lover | beloved`;
+  tier −1 reports `spark` ([tiers and labels](affinity-model.md#tiers-and-labels))
 - `relationship_status` ∈ `none | dating | partner | peer | fwb | situationship | engaged | ex`:
   what the pair has agreed to be, moved only by `confess`, `partner_up`,
   `propose` and `break_up` ([affinity-model.md](affinity-model.md#relationship-status)).
@@ -3394,8 +3402,9 @@ date's sub-session never has one: its relationship is read at the parent's id.
 - `cold_war` — whether a cold war is on
   ([the cold war](life-events-needs.md#the-cold-war)).
 - `composed_relation` — the key of what the two tiers add up to (`best_buddy`,
-  `more_than_friends`, … , one per bond tier × chemistry tier), or `null` at
-  tier 1 on both lines. It is the cell of the real tiers: the pair's
+  `more_than_friends`, `arch_enemies`, … , one per bond tier × chemistry tier,
+  tier −1 reading as tier 1), or `null` when both lines are at tier 1 or −1.
+  It is the cell of the real tiers: the pair's
   compatibility is not applied, though her prompt reads an incompatible pair's
   name from the chemistry-1 column
   ([the composed relation](affinity-model.md#the-composed-relation)).

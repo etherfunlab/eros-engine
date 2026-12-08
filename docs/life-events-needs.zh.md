@@ -1234,7 +1234,7 @@ composer 自己定。她穿什么：
 | 带了 `name` 的 `sex_together` | bond 和 chemistry |
 | 其余所有，包括 `custom_together`、习惯动作 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea` 和 `cook_together`，以及其余的 `ask_wear` | chemistry |
 
-`sex_together` 在门槛上被拒，代价和被判官拒绝一样。她的世界或经期判的拒绝什么都不降。affinity 事件行的 `context.tier_drop` 是 `bond`、`chemistry`，两条线都降时是 `both`。
+第 1 档的线降进第 −1 档，已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）降到下限。`sex_together` 在门槛上被拒，代价和被判官拒绝一样。她的世界或经期判的拒绝什么都不降。affinity 事件行的 `context.tier_drop` 是 `bond`、`chemistry`，两条线都降时是 `both`。
 
 ### 激情组
 
@@ -1511,7 +1511,7 @@ chemistry 第 3 档的性向相容的一对来读：
 - **算数的。** 聊天回合的 affinity 写入，条件是这一回合的用户消息在事件开始之后发出：被拒的动作降档是最常见的情形，让 chemistry 跨过档位边界的打分回合同样算。
   用户拒绝了她的请求时的降档，条件是回答在事件开始之后。
 - **不算的。** 只由时间衰减造成的档位下降；让这个事件开出来的那一回合，以及写入来得晚的更早的回合；约会里的回合和约会的结算；只在 bond 线上的下降；
-  她的世界或经期判的拒绝，那本来就什么都不降。一般组和刺激组的事件，散步、爬山，不这样结束。
+  chemistry 在第 1 档与第 −1 档之间的挪动，这两档同一个标签（继续掉进第 −2 档就算）；她的世界或经期判的拒绝，那本来就什么都不降。一般组和刺激组的事件，散步、爬山，不这样结束。
 - **效果。** 这几种里正在进行的前景事件就此结束：`ends_at` 变成这次写入的时刻。背景和周期行继续。不会讲出来，也不写消息；
   从下一个回合起，她的状态块和她的图不再带这个事件。结束的写入单独进行，在 affinity 写入提交之后，所以两者之间崩溃的话，事件会一直跑到存下的结束时间。
 

@@ -4,7 +4,7 @@
 
 ## 1. 概要
 
-Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は `[0, 1]` の範囲に収まり、更新のたびにクランプされる。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 2 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)と、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)である。
+Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 2 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)と、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)である。
 
 6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。
 
@@ -61,20 +61,20 @@ bond が低く chemistry が高い組み合わせからは、「ツンデレ」�
 `trust` は話題の深さと自己開示の意思を表す。`intrigue` は好奇心、フォローアップの質問、ゴーストを避ける動機を表す。
 
 ```
-bond = (trust + intrigue) / 2   ∈ [0, 1]
+bond = (trust + intrigue) / 2   ∈ [−0.62, 1]
 ```
 
-友情とは、信頼に持続的な関心が加わったものである。ティアは5段階あり、ラベルは `acquaintance` / `friend` / `close_friend` / `confidant` / `soulmate` である(snake_case でシリアライズされる)。
+友情とは、信頼に持続的な関心が加わったものである。0 以上のティアは5段階あり、ラベルは `acquaintance` / `friend` / `close_friend` / `confidant` / `soulmate` である(snake_case でシリアライズされる)。0 未満にはさらに3段階あり、そのうち2つが `dislike` と `hatred` である(§5参照)。
 
 ### 2.3 Chemistry ライン — intimacy と tension
 
 `intimacy` は内輪ネタ、あだ名、以前の細かな内容への言及を表す。`tension` は駆け引き、遊び心のある摩擦、ツンデレの余地を表す。
 
 ```
-chemistry = (intimacy + tension) / 2   ∈ [0, 1]
+chemistry = (intimacy + tension) / 2   ∈ [−0.35, 1]
 ```
 
-恋愛とは、親密さに緊張感が加わったものである。ラベルは `spark` / `flirtation` / `crush` / `lover` / `beloved` である。
+恋愛とは、親密さに緊張感が加わったものである。0 以上のラベルは `spark` / `flirtation` / `crush` / `lover` / `beloved` である。0 未満にはさらに2段階あり、そのうち1つが `resentment` である。
 
 構造上、どちらのラインにも基礎ペアは含まれない。ラインは基礎ペアの**入力**であり、その逆ではない。4.0 以降、両ラインに共有部分はない。
 
@@ -131,7 +131,7 @@ grade → raw score → tier decay → cross-line penalty → threshold gate →
 
    この約3倍のユニット差は、実測されたジャッジの採点の非対称性を反映している(tension は約半数のターンでグレード2以上に達する一方、trust は約80%でグレード0になる)。検討できるよう、差を明示している。PDE のルールナッジ(例: ユーザーの長文メッセージで intrigue +0.02)は、減衰前の raw score に加算される。
 
-2. **ティア減衰(正のみ)。** 正の raw に、自ラインのティア係数 `AFFINITY_TIER_DECAY` = 1.0, 0.70, 0.45, 0.25, 0.10(ティア1〜5)を乗じる。負の raw は減衰せず、どのティアでも損失の全量が適用される。
+2. **ティア減衰(正のみ)。** 正の raw に、自ラインのティア係数 `AFFINITY_TIER_DECAY` = 1.0, 0.70, 0.45, 0.25, 0.10(ティア1〜5)を乗じる。0 未満のラインはティア1の係数を使う。負の raw は減衰せず、どのティアでも損失の全量が適用される。
 
 3. **クロスラインペナルティ。** もう一方のラインの高さに応じて、変化にペナルティがかかる。ペナルティ量は、適用されたグレードに比例する。
 
@@ -146,11 +146,11 @@ penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
 
 4. **閾値ゲート。** 軸ごとに符号付きアキュムレータを持つ。累積値の絶対値が `AFFINITY_DELTA_THRESHOLD`(デフォルト 0 = 毎ターン確定)以上になった時点で確定し、それ以外は `pending_deltas` に蓄積される。
 
-   確定したデルタは 1:1 で適用され、`[0,1]` にクランプされる(冷戦中は、正のデルタが先に半分になる。[生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)。その後、そのターンでジャッジのレベルが読み取られていれば保存済みレベルを上書きし、両エンドポイントをターン後のライン値から再導出する。
+   確定したデルタは 1:1 で適用され、その軸の範囲にクランプされる。そのため負のグレードは軸を 0 未満、ラインの下限まで押し下げることができ、もう一方の軸がラインを 0 以上に保っていてもラインを下げる(冷戦中は、正のデルタが先に半分になる。[生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)。その後、そのターンでジャッジのレベルが読み取られていれば保存済みレベルを上書きし、両エンドポイントをターン後のライン値から再導出する。
 
 ### 3.3 時間
 
-ライン軸のドリフトは遅延評価され、`updated_at` からの経過時間に基づいて load 時に計算される。`intrigue` は1日あたり −0.01、`tension` は1日あたり −0.005。`trust` と `intimacy` は関係の深い次元を表すため、減衰しない。
+ライン軸のドリフトは遅延評価され、`updated_at` からの経過時間に基づいて load 時に計算される。`intrigue` は1日あたり −0.01、`tension` は1日あたり −0.005 で、どちらも 0 で止まる。0 未満の軸は時間では動かず、不在によって深まることも癒えることもない。`trust` と `intimacy` は関係の深い次元を表すため、減衰しない。
 
 基礎ペアの不在減衰は、導出時に乗算で適用される。`AFFINITY_TIME_DECAY_RATE` は 0.02/日、下限の `AFFINITY_TIME_DECAY_FLOOR` は 0.5 である(7日で ×0.86、25日以上で ×0.5)。不在によって**冷めるが、決してゼロにはならない**。長く続いた関係はブーストによって下限を保つ(bond 0.9 で完全に減衰しても patience は ≈ 0.47 になる)。4.0 以前の patience の上方ドリフトは廃止された。
 
@@ -165,12 +165,12 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。
 
 - **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
-- **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together` は Bond。その裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは `0` になる。ラインの 2 軸は同じ係数で縮小され、比率は保たれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
+- **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together` は Bond。その裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
 - **拒否されたチップ：** `tip` はラインを下げない。返信はジャッジの判定に従い、ターンは通常どおり採点される。
 - **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは通常どおり採点される。
 - **脱衣：** `affinity_scope` が恋愛的に相容れないペアからの `strip` は、ジャッジの判定にかかわらず拒否となり、拒否された身体的アクションと同じく Chemistry を一段下げる。そのようなペアからの `sex_together` も、`ignore_orientation` を指定しない限り同様に拒否となり、拒否された `sex_together` と同じラインを下げる。そのようなペアからの `french_kiss`・`tease`・`lick`・`touch`・`ask_massage`([the passion attribute](life-events-needs.md#the-passion-attribute) を参照)、`ask_strip`、`lingerie` と `sexy_pajamas` の `ask_wear`([asking her to change](life-events-needs.md#asking-her-to-change) を参照)も同様に拒否となり、Chemistry を一段下げる。機械のペルソナへの `toilet_together` も拒否となる。ペアの Chemistry がティア 5 にあるとき、スコープを理由とする上記の拒否は行われない([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5) を参照)。`setting` が `fantasy` でないペルソナへの `fight_together` と、`setting` が `fantasy` のペルソナへの `cycle_together`・`disco_together`・`view_house_together`・`high_speed_rail_together` も同じく拒否となるが、ラインは下げない。ほかの一緒にするアクションには(`shower_together`・`bath_together`・`streak_together`・`skinny_dip_together` なども含め)この規則がない。習慣のロールで断られた `smoke_together`・`drink_together`・`hotpot_together` も Chemistry を一段下げ、Bond は下げない。`smoke_weed_together` は上のとおり Bond を下げる。
 - **生理期：** 生理期のあいだ、上の規則で拒否されなかった `sex_together` と、水の中でする一緒にするアクション(`swim_together`・`scuba_dive_together`・`surf_together`・`hot_spring_together`・`sauna_together`・`shower_together`・`bath_together`・`skinny_dip_together`・`free_dive_together`・`surf_naked_together`・`hot_spring_naked_together`)は、3 回に 2 回、ジャッジの前にロールで拒否となり([her cycle](life-events-needs.md#her-cycle) を参照)、ラインは下げない。残りの 1 回は通常どおりジャッジが決める。
-- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、拒否されたアクションによる降格も含め、進行中の `showering_together`・`bathing_together`・`streaking_together`・`skinny_dipping_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`having_sex_together` はその場で終わる([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。
+- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、拒否されたアクションによる降格も含め、進行中の `showering_together`・`bathing_together`・`streaking_together`・`skinny_dipping_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`having_sex_together` はその場で終わる([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。ティア1とティア −1 の間の移動は下降に数えず、ティア −2 への下降は数える。
 - **プロポーズと別れ話：** 断られた `propose` や `break_up` はラインを下げず、ターンは通常どおり採点される。関係ステータスが `dating`・`fwb`・`situationship` 以外のときの `propose` と、別れられないステータスのときの `break_up` は、ジャッジの前に同じく拒否となる。回答されたものは[関係ステータス](#6-関係ステータス)を動かす。
 - **ギフト：** 受け取られると、キャラクターの持ち物かワードローブにも加わる。断られると何も加わらず、断られた `give` と同じく Bond が一段下がる。
 - **デート：** 断られた `date` の誘いはラインを下げず、ターンは通常どおり採点される。受け入れられた誘いは採点されない。その誘いがデートを開き、デートは精算時に一度だけ評価される([下記](#デート)を参照)。
@@ -196,7 +196,7 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
   | `formal_dinner` | 降格なし | 降格なし |
   | `eat_together` | 降格なし | 降格なし |
 
-  名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、ラインの 2 軸は同じ係数で縮小され、段階 1 のラインは `0` になる。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
+  名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、段階 1 のラインは段階 −1 に、最下段のラインは下限に着地する。2 軸の動き方は拒否されたアクションと同じである。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
 - **そのイベント行。** 降格ごとに、ターンではない専用の `event_type`、`life_choice` の 1 行が書かれる。降格が生の変化のすべてなので、`deltas` と `effective_deltas` は同じ値を持つ。`label_changes`、`effective_line_deltas`、前後 2 つの状態スナップショットがティアの移動を記録する。`context` には `life_choice`(`accept` | `decline`)と `choice_id` が入る。accept でラインが下がることはないため、行が持つのは `decline` であり、`accept` が現れるのは廃止された `ask_for_space` の保存済みの行だけである。この行に `user_message_id` はない。ターンごとの delta ルート `GET /bff/v1/comp/affinity/{session_id}/event` は `time_decay` と同様にこの行を返さず、ジャッジが採点したターンとしても数えられない。回答がステータスを動かした場合は、別に `relationship` の行が書かれる([イベント行](#イベント行companion_affinity_events)を参照)。
 - **冷戦中の半減。** セッションの[冷戦](#63-冷戦)が続いている間、4 つのライン軸で確定した正のデルタはすべて、適用前に半分になる。ジャッジが採点したターンにも、デートの精算にも適用される。負のデルタは全額適用され、`warmth` と `patience` は従来どおりターン後のライン値から再導出される。削られた分は失われ、ゲートの残高には積まれない。冷戦が始まった時点では何も下がらない。フラグはセッションの親密度の行に保存された値を読み、読み取りに失敗した場合は通常の速度で確定する。半減したターンのイベント行は `context.growth_scale`(`0.5`)を持ち、通常の速度ではこのキーは付かず、`effective_deltas` には半分になった値が出る。
 
@@ -211,7 +211,7 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
   ```
 
   `turns` はデート中の実質的なターン数、`cap` はデートの長さに応じて `AFFINITY_ACTIVITY_TURN_CAP_SHORT` または `AFFINITY_ACTIVITY_TURN_CAP_MID` である(§10)。各軸の生スコア、実スコア、査定されたクロスラインペナルティは、閾値ゲートの前に `weight` 倍される。ティア減衰、`AFFINITY_NEG_FACTOR`、デモブースト、クランプ、冷戦中の半減はターンと同じく適用される。判定がパースできた場合はレベルが保存済みレベルを上書きし、両エンドポイントが再導出される。
-- **1 段階の上限。** その後、各ラインは書き込み前の位置から最大 1 段階しか動かない。上へは上の段階の中の同じ相対位置まで(拒否されたアクションの着地規則の鏡像)、下へは下の段階の中の同じ相対位置までである。上限を超えたラインは、2 軸がそれぞれのデルタに沿って同じ比率で引き戻され、ちょうど上限に着地する。段階 1 のラインは `0` まで下がることがあり、段階 5 のラインはクランプで抑えられる。上限で削られた分は失われ、そのラインの `pending_deltas` はクリアされる。
+- **1 段階の上限。** その後、各ラインは書き込み前の位置から最大 1 段階しか動かない。上へは上の段階の中の同じ相対位置まで(拒否されたアクションの着地規則の鏡像)、下へは下の段階の中の同じ相対位置までである。上限を超えたラインは、2 軸がそれぞれのデルタに沿って同じ比率で引き戻され、ちょうど上限に着地する。0 をまたぐ 1 段階は段階 1 と段階 −1 の間である。最下段のラインは下限まで下がることがあり、段階 5 のラインはクランプで抑えられる。上限で削られた分は失われ、そのラインの `pending_deltas` はクリアされる。
 - **そのイベント行。** ターンではない `event_type`、`activity` の 1 行で、`user_message_id` はない。`context` には通常の監査キーに加えて、`activity_id`、`turns`、`weight`、ジャッジの `reason`、`capped`(上限で抑えられたライン。なければ付かない)が入る。delta ルートはこの行を返さず、生活選択のトリガーではジャッジが採点したターンとして数えられず、その `reason` は `[emotional_context]` に入らない。
 
 ## 4. 基礎ペア導出の詳細(定数とその根拠)
@@ -224,33 +224,40 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 
 - 下限 φ = 0.2(`AFFINITY_FLOOR_RATIO`)。レベル1の判定は、0 ではなく φ・相手ラインとして解釈される。深い関係が一時的に冷めても、残り火は残る(相手ライン 0.9 のとき 0.18)。見知らぬ相手なら ~0 になる。φ・x ≤ 0.2 < 0.244 = ⅓・B(0) であるため、この下限はレベル1にしか作用しない。
 
-decay = 1 における到達可能値: レベル1 → [0.0, 0.2]（相手ラインに対して連続）、レベル2 → [0.244, 0.5]、レベル3 → [0.487, 1.0]。レベルによってバンドが決まり、相手ラインによってそのバンド内の位置が決まる。
+decay = 1、相手ラインが 0 以上のときの到達可能値: レベル1 → [0.0, 0.2]（相手ラインに対して連続）、レベル2 → [0.244, 0.5]、レベル3 → [0.487, 1.0]。レベルによってバンドが決まり、相手ラインによってそのバンド内の位置が決まる。相手ラインが 0 未満なら、同じブーストによってさらに減衰する。レベル1 は 0 になり(φ・相手ラインは負で、選ばれることはない)、レベル2 と 3 は、chemistry が下限のとき `warmth` が 0.154 / 0.308、bond が下限のとき `patience` が 0.085 / 0.169 になる。
 
 ターンごとのデルタも引き続き存在する。`effective_deltas.warmth` / `.patience` は、そのターン前後の導出結果の after − before であり、減衰適用後のスナップショットを基準に測定される(不在による差分が、そのターンの成果として計上されることはない)。
 
 ## 5. ティアとラベル
 
-各ラインには5段階のティアがあり、上位ほどスコア範囲の幅が広がるが、最上位だけは狭くなる。
+ティア番号に 0 はなく、0 のラインはティア1にある。0 以上では各ラインに5段階のティアがあり、上位ほどスコア範囲の幅が広がるが、最上位だけは狭くなる。0 未満の区切りはそれと対称で、bond に3段階、chemistry に2段階ある。
 
 | Tier | Score range | Gap |
 |------|-----------|-----|
+| −3 | [−0.62, −0.35) | 0.27 |
+| −2 | [−0.35, −0.15) | 0.20 |
+| −1 | [−0.15, 0.00) | 0.15 |
 | 1 | [0.00, 0.15) | 0.15 |
 | 2 | [0.15, 0.35) | 0.20 |
 | 3 | [0.35, 0.62) | 0.27 |
 | 4 | [0.62, 0.90) | 0.28 |
 | 5 | [0.90, 1.00] | 0.10 |
 
+ラインの下限が最下段を閉じる。bond の −0.62 はティア −3 に、chemistry の −0.35 はティア −2 に入るため、chemistry がティア −3 になることはない。
+
 スコアはそのまま提供される(表示用カーブは適用されない)。序盤は進みやすく、終盤ほど進みにくくなるのは、実際の値の変化によるものである。書き込み時のティア減衰が、自ラインのティアに応じて正の伸びを減衰させるためである。
 
-ラベル表(独立した2セット、それぞれ5つ、snake_case でシリアライズ):
+ラベル表(独立した2セット、snake_case でシリアライズ):
 
-Bond: `acquaintance` / `friend` / `close_friend` / `confidant` / `soulmate`
+Bond: `hatred`(ティア −3) / `dislike`(ティア −2) / `acquaintance`(ティア −1 と 1) / `friend` / `close_friend` / `confidant` / `soulmate`
 
-Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
+Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirtation` / `crush` / `lover` / `beloved`
 
-ティア番号は永続化される(`bond_tier` / `chem_tier` カラム)。これにより、SQL 側の利用者も正式なティアを直接取得できる。閾値は単一の関数(`tier_index`)にのみ定義されており、ティアを追加するには、この関数の変更とバックフィルが必要になる。
+0 未満の3つのラベルは 恨(`hatred`)、讨厌(`dislike`)、怨(`resentment`)である。ティア −1 には固有の名前がない。緩衝帯であり、ペアについて語るものはすべてティア1として読む。
 
-ターンごとのティア遷移は、イベント行の `label_changes` JSONB に記録される(`{bond: {from, to}, chemistry: {from, to}}`、どちらも変化しなかった場合は NULL)。
+ティア番号は符号付きで永続化される(`bond_tier` / `chem_tier` カラム)。これにより、SQL 側の利用者も正式なティアを直接取得できる。閾値は単一の関数(`signed_tier`)にのみ定義されており、ティアを追加するには、この関数の変更とバックフィルが必要になる。保存され提供されるのは符号付きのティアである。ティア番号で分岐する読み取り先(「ティア N 以上」のゲート、ティア減衰、intimacy rung、リコールゲートなど)は、ティア1未満をすべてティア1として読む(`tier_index`)。
+
+ターンごとのラベルの遷移は、イベント行の `label_changes` JSONB に記録される(`{bond: {from, to}, chemistry: {from, to}}`、どちらのラベルも変化しなかった場合は NULL)。ティア1とティア −1 の間の移動はラベルが変わらないため何も書かれず、`state_after` の符号付きティアに現れる。
 
 ## 6. 関係ステータス
 
@@ -314,19 +321,21 @@ Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
 
 ### 6.5 合成関係
 
-ペアの2つのティアに付けた名前で、セルごとに1つ、`(1, 1)` は `null` である。名前はプロンプト内の実際の文字列でありそのまま引用する。キーは API が返す値である。
+ペアの2つのティアに付けた名前で、セルごとに1つである。両ラインともティア −1 はティア1として読み、`(1, 1)` のセルは `null` である。名前はプロンプト内の実際の文字列でありそのまま引用する。キーは API が返す値である。
 
-| bond \ chemistry | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|
-| **1** | なし | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
-| **2** | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
-| **3** | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
-| **4** | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
-| **5** | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
+| bond \ chemistry | −2 | 1(と −1) | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| **−3** | 怨偶 `estranged_couple` | 宿敌 `arch_enemies` | 危情宿敌 `dangerous_rivals` | 情蛊宿敌 `love_hexed_enemies` | 孽侣 `tormented_lovers` | 生死冤家 `life_and_death_foes` |
+| **−2** | 嫌怨之交 `rift_marred_pair` | 话不投机之人 `incompatible_company` | 打情骂俏之人 `bantering_mock_foes` | 天生克星 `fated_nemeses` | 欢喜冤家 `bickering_sweethearts` | 老冤家 `lifelong_exasperating_loves` |
+| **1**(と −1) | 一面之怨 `one_meeting_grudge` | なし | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
+| **2** | 薄怨之友 `piqued_friends` | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
+| **3** | 怀怨故交 `resentful_close_friends` | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
+| **4** | 耿耿于怀的知己 `brooding_confidants` | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
+| **5** | 意难平的灵魂至交 `aching_kindred_souls` | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
 
 ステータスの語(伴侣、伙伴、同事、前任、未婚、床伴)を使う名前はない。合成関係は何のゲートにもならない。イベント、生活選択、アクションのどれも読まない。
 
-- **プロンプトでは**、そのターンの `affinity_scope` が恋愛的に相容れないペアは、chemistry にかかわらず chemistry 1 の列の名前を取る(普通朋友、死党、知音、莫逆之交。bond ティア1ではなし)。
+- **プロンプトでは**、そのターンの `affinity_scope` が恋愛的に相容れないペアは、chemistry にかかわらず chemistry 1 の列の名前を取る(宿敌、话不投机之人、普通朋友、死党、知音、莫逆之交。bond ティア1ではなし)。0 未満の chemistry はそこで名指されないが、0 未満の bond は名指される。
 - **API では**、`composed_relation` は実際のティアのセルのキーであり、相性は適用しない。スナップショットは scope を持たず、ペアを相容れるとしたかどうかは呼び出し側が知っている。
 
 ### 6.6 `[relationship]`
@@ -341,7 +350,7 @@ Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
 ```
 
 - **ステータス行**(ステータスが `none` でないとき): `你是用户的{呼称}`。`dating` は 女朋友 か 男朋友、`engaged` は 未婚妻 か 未婚夫 になり、ペルソナの `art_metadata.gender`(`female` / `male`。それ以外の値やないときは 伴侣 と 订婚对象)で決まる。ほかのステータスは上表の表記を読む。
-- **合成関係の行**(合成関係があるとき。相容れないペアは chemistry 1 の列の名前): ステータス行の後では `论感情，你们现在是{名前}`、ステータス行がなければ `你是用户的{名前}`。
+- **合成関係の行**(合成関係があるとき。相容れないペアは chemistry 1 の列の名前): ステータス行の後では `论感情，你们现在是{名前}`、ステータス行がなければ `你是用户的{名前}`。ただしステータス行がなく、そのセルのどちらかのラインがティア −2 以下なら `你和用户目前的关系是{名前}`。
 - **冷戦の行**(冷戦中): `你们正在冷战`。
 
 3行のどれもないとき、ブロックは基礎ペアの象限の名詞になり([§2.1](#21-基礎ペア--warmth-と-patience)参照)、象限の scope ゲートに従う。3行はペアについての確定した結論であり、返信を左右する軸ではないため、`affinity_scope` の個々の軸ではゲートされない。親密度の行がないときか scope が空のときにだけ、ブロックは省略される。グループチャットの発言者のプロンプトにも同じブロックが入り、そのメンバーの 1:1 セッションから読み取る。音声のプロンプトとグループチャットのディレクターはステータスを読まず、ティアラベルの行を使い続ける。
@@ -371,7 +380,7 @@ Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
 - 一緒に旅行 — bond のティアと、直近のジャッジ採点ターンから導出された `warmth` と `patience` が、彼女が一緒に旅行しようと持ちかけるかを決める([一緒に旅行](life-events-needs.md#going-away-together)を参照)。
 - リコールゲート — 時間減衰後の行の Bond と Chemistry のティアが、どの基礎プロフィールの親密フィールドとどの domain 付きプロフィール層メモリーがプロンプトに入るか、そして各層から何件リコールするかを決める。行がないペアは両ラインともティア 1 とみなす。テキスト、グループ、音声、画像編集のテキスト返信はいずれも減衰後の値を読む([memory-layers.md](memory-layers.md#affinity-gate)を参照)。
 
-- ゴーストスコアリング — `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2` を使い、ハード veto(最初の10メッセージ、streak ≥ 2、1時間クールダウン)と閾値 0.65(セッションが一度ゴーストした後は 0.85)を適用する。
+- ゴーストスコアリング — `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2` を使い(`intrigue` と `tension` は 0 未満を 0 として読む)、ハード veto(最初の10メッセージ、streak ≥ 2、1時間クールダウン)と閾値 0.65(セッションが一度ゴーストした後は 0.85)を適用する。
 
 - ストーリーディレクター — 6軸と2つのラベルに加えて、関係ステータスと冷戦のフラグを、エンジンが記録した事実として読む。ディレクターが書く `user_relationship` はこれと矛盾してはならない([world-system.md](world-system.md#the-story-round)を参照)。
 
@@ -405,11 +414,11 @@ Chemistry: `spark` / `flirtation` / `crush` / `lover` / `beloved`
 
 ### 生成カラム
 
-`bond` / `chemistry` は、ライン軸を基に計算する Postgres の `GENERATED ALWAYS … STORED` カラムである。
+`bond` / `chemistry` は、ライン軸を基に計算する Postgres の `GENERATED ALWAYS … STORED` カラムである(マイグレーション `0097` 以降)。
 
 ```sql
-bond      GENERATED ALWAYS AS (LEAST(1, GREATEST(0, (trust    + intrigue) / 2))) STORED
-chemistry GENERATED ALWAYS AS (LEAST(1, GREATEST(0, (intimacy + tension)  / 2))) STORED
+bond      GENERATED ALWAYS AS (LEAST(1, GREATEST(-0.62, (trust    + intrigue) / 2))) STORED
+chemistry GENERATED ALWAYS AS (LEAST(1, GREATEST(-0.35, (intimacy + tension)  / 2))) STORED
 ```
 
 DB が書き込みのたびに再計算するため、ライン軸の値との乖離は生じない。式は、コード側の式(`bond_score` / `chemistry_score`)と一致するよう維持する必要がある。
@@ -443,7 +452,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 - `user_message_id`: `chat_messages` への実際の FK、`ON DELETE SET NULL`。`proactive` / `time_decay` / `life_choice` / `activity` 行および移行前の行では NULL であり、バックフィルはされない。`relationship` 行は、ユーザー自身の `propose` や `break_up` がステータスを動かした場合に値を持ち、彼女の申し出や忍耐のストリークで動いた場合は NULL である。
 
-- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ、`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
+- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ、`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル。`bond_tier` / `chem_tier` は符号付き)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
 
 `event_type` は `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity`、`relationship` のいずれかである。後ろの 4 つはターンではなく、ターンごとの delta ルートが読むのは `message`、`gift`、`proactive`、`ghost` だけである。
 
@@ -476,7 +485,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 }
 ```
 
-`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、`(1, 1)` では `null` になる。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。生活選択の回答とデートの終了ルートも同じ形を返す。
+`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。生活選択の回答とデートの終了ルートも同じ形を返す。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
 
@@ -522,7 +531,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 | `AFFINITY_GRADE_UNIT_BOND` | `0.0786` | trust/intrigue における、グレード1段あたりの生スコア |
 | `AFFINITY_GRADE_UNIT_CHEM` | `0.0266` | intimacy/tension における、グレード1段あたりの生スコア |
 | `AFFINITY_NEG_FACTOR` | `1.5` | 負の raw への追加倍率――「上がるのは遅く、下がるのは速く」を維持する |
-| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | ティア1〜5ごとの正デルタの減衰率(カンマ区切り。ちょうど5つの有限な非負値でない場合はデフォルト表全体を維持する) |
+| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | ティア1〜5ごとの正デルタの減衰率。0 未満のラインはティア1の値を使う(カンマ区切り。ちょうど5つの有限な非負値でない場合はデフォルト表全体を維持する) |
 | `AFFINITY_CROSS_PENALTY_RATIO` | `0.8333` | κ_line = ratio × u_line――損益分岐点をユニット非依存に保つ |
 | `AFFINITY_CROSS_PENALTY_START` | `0.35` | ペナルティのランプが始まる相手ラインのスコア(y₀) |
 | `AFFINITY_DELTA_THRESHOLD` | `0.0` | 確定閾値 θ。0 は毎ターン確定を意味する |
@@ -543,7 +552,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
-- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`
+- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)
@@ -558,3 +567,4 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-10-19-life-events-shopping-gatherings-and-ask-for-space-design.md` — 生活選択の仕組み、回答による降格(そこにある距離を置く申し出は廃止済み)
 - 設計仕様書: `docs/superpowers/specs/2026-11-12-activity-sub-session-design.md` — サブセッションとしてのデート、重み付きの判定、1 段階の上限
 - 設計仕様書: `docs/superpowers/specs/2026-11-23-affinity-50-design.md` — 関係ステータス、冷戦とその半減、合成関係
+- 設計仕様書: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` — 0 未満のティア、その名前と合成関係

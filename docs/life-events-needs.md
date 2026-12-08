@@ -1663,7 +1663,8 @@ refused action ([affinity-model.md](affinity-model.md#refused-actions)):
 | a `sex_together` that names its act | bond and chemistry |
 | any other, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea` and `cook_together`, and every other `ask_wear` included | chemistry |
 
-The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
+A line in tier 1 drops into tier −1, and one in its bottom tier (bond −3, chemistry −2) to its
+floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
 period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
 `chemistry`, or `both` for a two-line drop.
 
@@ -2062,7 +2063,8 @@ after the event started. The rule reads the kind, not who asked: a row her own a
   declined, when the answer came after the event started.
 - **What does not.** A tier that time decay alone carried down; the turn that placed the event,
   and an earlier turn whose write lands late; a turn inside a date and a date's settlement; a drop on the bond line
-  alone; a refusal her world or her period ruled, which drops nothing. A general or thrill
+  alone; a move between chemistry tier 1 and tier −1, which share a label (a fall on into tier −2
+  counts); a refusal her world or her period ruled, which drops nothing. A general or thrill
   together event, a walk or a hike, is not ended this way.
 - **The effect.** The foreground event of one of these kinds under way ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is

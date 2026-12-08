@@ -326,8 +326,9 @@ Each stage is described in [affinity-model.md](affinity-model.md#write-pipeline)
 one-tier shift from where it stood at settlement. It rises no further than the same relative
 position in the tier above, and falls no further than the same relative position in the tier
 below: the landing rule of a refused action, and its mirror. A capped line's two axes are pulled
-back along their own deltas by one ratio, so the line lands on the cap. A tier-1 line can fall to
-`0`, and a tier-5 line is bounded by the clamp. What the cap cuts off is gone: the capped line
+back along their own deltas by one ratio, so the line lands on the cap. The step across zero is
+between tier 1 and tier −1; a line in its bottom tier can fall to its floor, and a tier-5 line is
+bounded by the clamp. What the cap cuts off is gone: the capped line
 keeps nothing in `pending_deltas`.
 
 The share is there because the per-turn judge gives grade 0 on most axes on most turns, while

@@ -250,7 +250,7 @@ The engine writes some rows itself, with no LLM call and `realm = real`:
 | Moment | `kind` | Comes back |
 |--------|--------|------------|
 | The relationship's first chat, journaled when its first turn is counted and dated by its earliest chat row | `first_meet` | monthly, then yearly |
-| A bond or chemistry label reached for the first time, in the affinity write's transaction | `tier_reached` | no |
+| A bond label above `acquaintance` or a chemistry label above `spark`, reached for the first time, in the affinity write's transaction | `tier_reached` | no |
 | An accepted `give`, `gift` or `tip` action (a tip never states its amount) | `gift` | no |
 | The first accepted `kiss` or `french_kiss` action | `first_intimacy` | no |
 | A [date](activities.md#memory), at its settlement, dated the user's local day it started: `约会：在{place}，{content}` | `date` | no |

@@ -5,7 +5,9 @@
 ## Overview
 
 Affinity is a six-axis vector, one per relationship (one per session). Every
-axis is bounded to `[0, 1]` and clamped on every update. It moves only on
+axis is bounded and clamped on every update: `warmth` and `patience` to
+`[0, 1]`, each line axis to `[floor, 1]`, where the floor is its line's
+(`−0.62` for bond, `−0.35` for chemistry). It moves only on
 text-channel, non-`product_qa` chat turns; voice turns and `product_qa`
 turns never write an affinity event, and neither do group turns (a group
 reads each member's affinity and writes none). Two moves are not turns: the
@@ -87,13 +89,14 @@ the four line axes, the two judge levels (`warmth_grade` / `patience_grade`,
 tracks curiosity and follow-up questions; it is the anti-ghost driver.
 
 ```
-bond = (trust + intrigue) / 2   ∈ [0, 1]
+bond = (trust + intrigue) / 2   ∈ [−0.62, 1]
 ```
 
 Bond is friendship: trust plus continued interest.
 
-Bond has five tiers, serialized snake_case: `acquaintance`, `friend`,
-`close_friend`, `confidant`, `soulmate`.
+Bond has five tiers from `0` up, serialized snake_case: `acquaintance`, `friend`,
+`close_friend`, `confidant`, `soulmate`; below `0` it has three more, two of
+them named `dislike` and `hatred` ([Tiers and labels](#tiers-and-labels)).
 
 ### The Chemistry line — intimacy & tension
 
@@ -101,13 +104,13 @@ Bond has five tiers, serialized snake_case: `acquaintance`, `friend`,
 `tension` tracks push-pull and playful friction, the tsundere affordance.
 
 ```
-chemistry = (intimacy + tension) / 2   ∈ [0, 1]
+chemistry = (intimacy + tension) / 2   ∈ [−0.35, 1]
 ```
 
 Chemistry is romance: closeness plus charge.
 
-Chemistry has five tiers: `spark`, `flirtation`, `crush`, `lover`,
-`beloved`.
+Chemistry has five tiers from `0` up: `spark`, `flirtation`, `crush`, `lover`,
+`beloved`; below `0` it has two more, one of them named `resentment`.
 
 Both lines exclude the base pair by construction: the lines are the base
 pair's *inputs*, never the other way around. As of 4.0 the two lines share
@@ -191,8 +194,8 @@ pre-decay.
 
 **2. Tier decay, positive only.** Positive raw is multiplied by the axis's
 own line's tier factor, `AFFINITY_TIER_DECAY` = `1.0, 0.70, 0.45, 0.25,
-0.10` for tiers 1–5. Negative raw never decays: losses stay full price at
-any tier.
+0.10` for tiers 1–5; a line below zero takes tier 1's. Negative raw never
+decays: losses stay full price at any tier.
 
 **3. Cross-line penalty.** The other line's height taxes the move, in
 proportion to the grade actually applied:
@@ -214,7 +217,9 @@ uniformly.
 **4. Threshold gate.** Each axis keeps a signed accumulator; it commits once
 `|accumulated| ≥ AFFINITY_DELTA_THRESHOLD` (default `0`, so every turn
 commits), otherwise the turn's real score buffers in `pending_deltas`.
-Committed deltas apply 1:1 and clamp to `[0,1]`; while a cold war is on, the
+Committed deltas apply 1:1 and clamp to the axis's range, so a negative grade
+can take an axis below `0`, down to its line's floor, and lower the line even
+while the other axis keeps it above zero. While a cold war is on, the
 positive ones are first halved
 ([below](#life-choice-drops-and-the-cold-war-halving)). The judge's levels, when
 read this turn, then overwrite the stored levels, and both endpoints
@@ -223,8 +228,9 @@ re-derive from the post-turn lines.
 ### Time
 
 Line-axis drift is lazy, computed on load from `updated_at`: `intrigue`
-drifts `−0.01`/day, `tension` `−0.005`/day. `trust` and `intimacy` never
-decay; they are the deep dimensions.
+drifts `−0.01`/day, `tension` `−0.005`/day, each stopping at `0`; an axis
+below zero does not move with time, so absence neither deepens nor heals it.
+`trust` and `intimacy` never decay; they are the deep dimensions.
 
 Base-pair absence decay is multiplicative, inside the derivation itself:
 `AFFINITY_TIME_DECAY_RATE` `0.02`/day, floored at `AFFINITY_TIME_DECAY_FLOOR`
@@ -263,15 +269,18 @@ roll can refuse whatever the judge says
 - **Accepted:** nothing special. The affinity judge sees the action in the
   user text and grades the turn as usual.
 - **Refused:** each line the action touches drops one tier, landing at the same relative
-  position inside the lower tier; a tier-1 line goes to `0`. `give`, `gift`, a thrill together
+  position inside the lower tier: a tier-1 line lands in tier −1 (`0.10` goes to `−0.05`), and a
+  line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
   `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together` and `ride_horse_together` touch Bond; their naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
   `sex_together` that names its act, touch both lines; every other physical action touches
-  Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). Both axes of a
-  line are scaled by the same factor, so their ratio is kept. The drop is computed from
+  Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
+  ends at or above `0` scales both axes of the line by the same factor, so their ratio is kept;
+  one that ends below `0` moves both by the same amount, and an axis that would pass the line's
+  floor stops there, the rest taken off the other. The drop is computed from
   the pre-turn snapshot inside the row lock and replaces whatever the judge's
   grades did to that line; a line the action does not touch and the base-pair levels follow
   the judge. Each dropped line's `pending_deltas` are cleared, and the event row's
@@ -312,6 +321,7 @@ roll can refuse whatever the judge says
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`,
   `having_sex_together`;
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
+  A move between tier 1 and tier −1 is no fall; a fall into tier −2 is.
 - **Proposal and break-up:** a refused `propose` or `break_up` drops no line; the turn is
   graded like any other. Before the judge, a `propose` from a status other than `dating`,
   `fwb` or `situationship`, and a `break_up` from a status that is not breakable, are refused
@@ -346,8 +356,9 @@ a chat turn: no judge runs.
   | `eat_together` | no drop | no drop |
 
   Each line named falls one tier by the landing rule of a refused action: the
-  same relative position one tier down, both axes of the line scaled by the
-  same factor, a tier-1 line to `0`. Its `pending_deltas` are cleared; a line
+  same relative position one tier down, a tier-1 line into tier −1 and a line
+  in its bottom tier to its floor, the two axes moved as for a refused action.
+  Its `pending_deltas` are cleared; a line
   not named keeps its axes and its balance. It is computed from the snapshot
   after time decay and the endpoint refresh (with the deployment's affinity
   tuning), inside the row lock and in the transaction that resolves the
@@ -403,7 +414,8 @@ its line.
   tier above, the mirror of the refused-action landing rule, and down to the
   same relative position in the tier below. A line past the cap has its two
   axes pulled back along their own deltas by one ratio, so it lands on the
-  cap. A tier-1 line can fall to `0`, and a tier-5 line is bounded by the
+  cap. The step across zero is between tier 1 and tier −1; a line in its
+  bottom tier can fall to its floor, and a tier-5 line is bounded by the
   clamp. What the cap cuts off is gone: the capped line's `pending_deltas` are
   cleared.
 - **Its event row.** One row of the non-turn `event_type` `activity`, with no
@@ -428,9 +440,13 @@ Every constant in the endpoint derivation is anchored, not invented:
   an ember (`0.18` at counterpart `0.9`); a stranger reads ~0. Since
   `φ·x ≤ 0.2 < 0.244 = ⅓·B(0)`, the floor only ever acts on level 1.
 
-Reachable values at `decay = 1`: level 1 → `[0.0, 0.2]` (continuous in the
-counterpart), level 2 → `[0.244, 0.5]`, level 3 → `[0.487, 1.0]`. The level
-picks the band; the counterpart picks the position inside it.
+Reachable values at `decay = 1` over a counterpart at or above `0`: level 1 →
+`[0.0, 0.2]` (continuous in the counterpart), level 2 → `[0.244, 0.5]`, level
+3 → `[0.487, 1.0]`. The level picks the band; the counterpart picks the
+position inside it. A counterpart below zero damps further through the same
+boost: level 1 reads `0` (`φ·counterpart` is negative and never wins), and
+levels 2 and 3 read `0.154` / `0.308` at chemistry's floor (`warmth`) and
+`0.085` / `0.169` at bond's (`patience`).
 
 Per-turn deltas still exist: `effective_deltas.warmth` / `.patience` are
 the derivation's `after − before` across the turn, measured against the
@@ -438,35 +454,65 @@ post-decay snapshot, so the absence gap is never attributed to the turn.
 
 ## Tiers and labels
 
-Each line has five tiers, with widening gaps then a narrow apex:
+Tiers are numbered without a zero: a line at `0` is in tier 1. From `0` up
+each line has five tiers, with widening gaps then a narrow apex; below `0`
+the cuts mirror them, three tiers for bond and two for chemistry:
 
 | Tier | Score range | Gap |
 |------|-----------|-----|
+| −3 | [−0.62, −0.35) | 0.27 |
+| −2 | [−0.35, −0.15) | 0.20 |
+| −1 | [−0.15, 0.00) | 0.15 |
 | 1 | [0.00, 0.15) | 0.15 |
 | 2 | [0.15, 0.35) | 0.20 |
 | 3 | [0.35, 0.62) | 0.27 |
 | 4 | [0.62, 0.90) | 0.28 |
 | 5 | [0.90, 1.00] | 0.10 |
 
+The line floors close the bottom tiers: bond's `−0.62` is in tier −3, and
+chemistry's `−0.35` in tier −2, so chemistry never reads tier −3.
+
 Scores are served as-is, with no display curve. The easy-early / grind-at-the-top
 pacing is real, because write-side tier decay damps positive gains by the
 line's own tier.
 
-Two independent sets of five labels, serialized snake_case:
+Two independent sets of labels, serialized snake_case:
 
-| Line | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Tier 5 |
-|------|--------|--------|--------|--------|--------|
-| Bond | `acquaintance` | `friend` | `close_friend` | `confidant` | `soulmate` |
-| Chemistry | `spark` | `flirtation` | `crush` | `lover` | `beloved` |
+| Line | Tier −3 | Tier −2 | Tier −1 | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Tier 5 |
+|------|--------|--------|--------|--------|--------|--------|--------|--------|
+| Bond | `hatred` | `dislike` | `acquaintance` | `acquaintance` | `friend` | `close_friend` | `confidant` | `soulmate` |
+| Chemistry | none | `resentment` | `spark` | `spark` | `flirtation` | `crush` | `lover` | `beloved` |
 
-Tier numbers are persisted (`bond_tier` / `chem_tier` columns), so a SQL
+The three labels below zero read 恨 (`hatred`), 讨厌 (`dislike`) and 怨
+(`resentment`). Tier −1 has no name of its own: it is a buffer, and
+everything that speaks about the pair reads it as tier 1.
+
+Tier numbers are persisted signed (`bond_tier` / `chem_tier` columns), so a SQL
 consumer gets the authoritative tier without re-deriving it. Thresholds live
-in exactly one function, `tier_index`; adding a tier means changing that
+in exactly one function, `signed_tier`; adding a tier means changing that
 function plus a backfill.
 
+**Signed and felt tiers.** What is stored and served is the signed tier. A
+reader that branches on a tier number reads every tier below 1 as tier 1
+(`tier_index`): the gates of the form *tier N or more* (her asks, the tones,
+dates, the wear ladders), the write pipeline's tier decay, the intimacy rung,
+the recall gate and the tone lines. The labels, the
+[composed relation](#the-composed-relation), the voice line
+([`[relationship]`](#relationship)) and the relationship journal tell the
+tiers below zero apart.
+
+**The relationship journal.** The first time a line reaches a label above
+`acquaintance` or `spark`, it writes a `tier_reached` row
+([memory-layers.md](memory-layers.md#the-journal)). `dislike`, `hatred` and
+`resentment` write none, and neither does a line climbing back to
+`acquaintance` or `spark`; a falling line still takes back the fresh rows of
+the labels it fell below.
+
 Per-turn transitions are recorded in `label_changes` JSONB on the event
-row: `{bond: {from, to}, chemistry: {from, to}}`, `NULL` when neither line
-moved (format in [Event rows](#event-rows)).
+row: `{bond: {from, to}, chemistry: {from, to}}`, `NULL` when neither line's
+label moved. A move between tier 1 and tier −1 keeps the label and writes
+nothing there; the signed tiers in `state_after` show it (format in
+[Event rows](#event-rows)).
 
 ## Relationship status
 
@@ -576,24 +622,28 @@ the judge with no effect.
 
 ### The composed relation
 
-A name for the pair's two tiers, one per cell, `null` at `(1, 1)`. The names
-are the actual prompt strings, never translated; the keys are what the API
-serves:
+A name for the pair's two tiers, one per cell. Tier −1 reads as tier 1 on
+both lines, and the cell at `(1, 1)` is `null`. The names are the actual
+prompt strings, never translated; the keys are what the API serves:
 
-| bond \ chemistry | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|
-| **1** | none | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
-| **2** | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
-| **3** | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
-| **4** | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
-| **5** | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
+| bond \ chemistry | −2 | 1 (and −1) | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| **−3** | 怨偶 `estranged_couple` | 宿敌 `arch_enemies` | 危情宿敌 `dangerous_rivals` | 情蛊宿敌 `love_hexed_enemies` | 孽侣 `tormented_lovers` | 生死冤家 `life_and_death_foes` |
+| **−2** | 嫌怨之交 `rift_marred_pair` | 话不投机之人 `incompatible_company` | 打情骂俏之人 `bantering_mock_foes` | 天生克星 `fated_nemeses` | 欢喜冤家 `bickering_sweethearts` | 老冤家 `lifelong_exasperating_loves` |
+| **1** (and −1) | 一面之怨 `one_meeting_grudge` | none | 眉来眼去的人 `flirtatious_stranger` | 让你上头的陌生人 `heady_stranger` | 露水情人 `fling` | 一见倾心的人 `love_at_first_sight` |
+| **2** | 薄怨之友 `piqued_friends` | 普通朋友 `casual_friend` | 暧昧搭子 `flirtatious_buddy` | 心头好 `cherished_crush` | 干柴烈火之人 `fast_burning_lover` | 神魂颠倒之人 `dizzying_blind_love` |
+| **3** | 怀怨故交 `resentful_close_friends` | 死党 `best_buddy` | 友达以上 `more_than_friends` | 恋人未满 `almost_lovers` | 两情相悦的人 `fond_close_sweetheart` | 难分难舍的人 `inseparable` |
+| **4** | 耿耿于怀的知己 `brooding_confidants` | 知音 `kindred_spirit` | 心照不宣的知己 `knowing_confidant` | 暗生情愫的知己 `smitten_confidant` | 知心爱人 `heart_lover` | 挚爱 `beloved` |
+| **5** | 意难平的灵魂至交 `aching_kindred_souls` | 莫逆之交 `lifelong_kindred_spirit` | 动了心的灵魂之交 `stirred_kindred` | 柏拉图式的爱人 `platonic_love` | 灵犀恋人 `destined_lover` | 命中注定的人 `destined` |
 
 No name uses a status word (伴侣, 伙伴, 同事, 前任, 未婚, 床伴). A composed relation
 gates nothing: no event, life choice or action reads it.
 
 - **In the prompt**, a pair whose turn `affinity_scope` is not
-  romance-compatible takes its name from the chemistry-1 column (普通朋友,
-  死党, 知音, 莫逆之交; none at bond tier 1), whatever its chemistry.
+  romance-compatible takes its name from the chemistry-1 column (宿敌,
+  话不投机之人, 普通朋友, 死党, 知音, 莫逆之交; none at bond tier 1), whatever its
+  chemistry: its chemistry below zero is never named there, its bond below
+  zero is.
 - **In the API**, `composed_relation` is the key of the real tiers' cell; no
   compatibility is applied. A snapshot carries no scope, and the caller knows
   whether it marked the pair compatible.
@@ -615,8 +665,9 @@ to three lines, each present only when it has something to say:
   `art_metadata.gender` (`female` / `male`; 伴侣 and 订婚对象 for any other
   value or none); every other status reads its wording above.
 - **The composed line**, when there is a composed relation (for an incompatible
-  pair, the chemistry-1 name): `论感情，你们现在是{name}` after a status line,
-  and `你是用户的{name}` without one.
+  pair, the chemistry-1 name): `论感情，你们现在是{name}` after a status line;
+  without one, `你是用户的{name}`, or `你和用户目前的关系是{name}` for a cell with
+  a line at tier −2 or below.
 - **The cold-war line**, `你们正在冷战`, while it lasts.
 
 With none of the three the block is the base pair's quadrant noun
@@ -626,6 +677,15 @@ the reply, so no single axis of `affinity_scope` gates them; the block is
 omitted only with no affinity row or an empty scope. A group speaker's prompt
 carries the same block, read from that member's 1:1 session. The voice prompt
 and the group director read no status: they keep their tier-label lines.
+
+The voice prompt's relationship line has one English sentence per label,
+tier −1 speaking as tier 1. The three labels below zero read:
+
+| Label | Sentence |
+|---|---|
+| `dislike` | You two do not get along; keep your tone cool, curt, and noticeably short on patience. |
+| `hatred` | You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties. |
+| `resentment` | Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive. |
 
 ## What reads affinity
 
@@ -672,7 +732,8 @@ and the group director read no status: they keep their tier-label lines.
   on both lines. Text, group, voice and the image-edit text half all read it
   decayed ([memory-layers.md](memory-layers.md#affinity-gate)).
 - Ghost scoring —
-  `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2`, with hard
+  `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2`, reading
+  `intrigue` and `tension` no lower than `0`, with hard
   vetoes (first 10 messages, streak ≥ 2, 1 h cooldown) and threshold `0.65`
   (`0.85` once the session has ghosted).
 - The story director — the relationship status and the cold-war flag, beside
@@ -730,11 +791,11 @@ story.
 ### Generated columns
 
 `bond` and `chemistry` are Postgres `GENERATED ALWAYS … STORED` columns over
-the line axes:
+the line axes (as of migration `0097`):
 
 ```sql
-bond      GENERATED ALWAYS AS (LEAST(1, GREATEST(0, (trust    + intrigue) / 2))) STORED
-chemistry GENERATED ALWAYS AS (LEAST(1, GREATEST(0, (intimacy + tension)  / 2))) STORED
+bond      GENERATED ALWAYS AS (LEAST(1, GREATEST(-0.62, (trust    + intrigue) / 2))) STORED
+chemistry GENERATED ALWAYS AS (LEAST(1, GREATEST(-0.35, (intimacy + tension)  / 2))) STORED
 ```
 
 The DB recomputes on every row insert or update, so they cannot drift. The
@@ -803,15 +864,17 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
 
   ```
   label_changes = {
-    bond:      { from: "<tier_key>", to: "<tier_key>" }  // if bond tier changed
-    chemistry: { from: "<tier_key>", to: "<tier_key>" }  // if chemistry tier changed
+    bond:      { from: "<tier_key>", to: "<tier_key>" }  // if bond label changed
+    chemistry: { from: "<tier_key>", to: "<tier_key>" }  // if chemistry label changed
   }
-  // NULL when neither tier moved this turn
+  // NULL when neither label moved this turn
   ```
 
+  A move between tier 1 and tier −1 keeps the label and writes nothing here.
 - `effective_line_deltas` — the exact per-turn bond/chemistry delta, served
   as `effective_deltas_computed`.
-- `state_after` — the whole post-turn vector.
+- `state_after` — the whole post-turn vector, its `bond_tier` / `chem_tier`
+  signed.
   `state_before` exists but is not served; replay is a direct query
   against `engine.companion_affinity_events`.
 
@@ -854,13 +917,17 @@ refreshed at read time (`apply_time_decay` + `refresh_endpoints`):
 }
 ```
 
-`bond`/`chemistry` are the real stored composites, `0..1`, no display curve.
-`bond_tier`/`chem_tier` are `tier_index`'s own result; clients read one of
-the two rather than re-deriving it from the score. `bond_label`/
-`chemistry_label` are always one of the five tier keys for that line.
+`bond`/`chemistry` are the real stored composites, `bond` `−0.62..=1` and
+`chemistry` `−0.35..=1`, no display curve; the four line axes go as low as
+their line's floor, and `warmth`/`patience` stay `0..=1`.
+`bond_tier`/`chem_tier` are `signed_tier`'s own result: `bond_tier` one of
+`−3, −2, −1, 1..=5` and `chem_tier` one of `−2, −1, 1..=5`, never `0`; clients
+read one of the two rather than re-deriving it from the score. `bond_label`/
+`chemistry_label` are always one of the tier keys for that line (tier −1
+reports `acquaintance` / `spark`).
 `relationship_status` is one of the eight status keys and `cold_war` whether a
 cold war is on. `composed_relation` is the key of the real tiers' cell, or
-`null` at `(1, 1)`; the pair's compatibility is not applied
+`null` when both tiers are `1` or `−1`; the pair's compatibility is not applied
 ([the composed relation](#the-composed-relation)). The life-choice answer and
 the date's end route return the same shape.
 
@@ -910,7 +977,7 @@ Server-side env vars, each falling back per-knob to a default:
 | `AFFINITY_GRADE_UNIT_BOND` | `0.0786` | Raw score per grade step, trust/intrigue |
 | `AFFINITY_GRADE_UNIT_CHEM` | `0.0266` | Raw score per grade step, intimacy/tension |
 | `AFFINITY_NEG_FACTOR` | `1.5` | Extra multiplier on negative raw, keeping "slow up, fast down" |
-| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | Positive-delta damping per tier 1–5 (comma-separated; anything but exactly 5 finite non-negative values keeps the whole default table) |
+| `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | Positive-delta damping per tier 1–5, a line below zero taking tier 1's (comma-separated; anything but exactly 5 finite non-negative values keeps the whole default table) |
 | `AFFINITY_CROSS_PENALTY_RATIO` | `0.8333` | κ_line = ratio × u_line, keeping the break-even unit-invariant |
 | `AFFINITY_CROSS_PENALTY_START` | `0.35` | Counterpart score where the penalty ramp starts (y₀) |
 | `AFFINITY_DELTA_THRESHOLD` | `0.0` | Commit threshold θ; `0` commits every turn |
@@ -944,8 +1011,9 @@ env override could break.
   (persist_with_event, record_ghost, persist_life_choice_drop_in_tx,
   persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx,
   set_cold_war); its tables are in `migrations/0000_baseline.sql`, the
-  `activity` event type in `migrations/0085_activities.sql`, and the
-  relationship columns and event type in `migrations/0088_relationship_status.sql`
+  `activity` event type in `migrations/0085_activities.sql`, the
+  relationship columns and event type in `migrations/0088_relationship_status.sql`,
+  and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — a date's settlement
   and the activity judge call
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`
@@ -975,3 +1043,5 @@ env override could break.
   a date as a sub-session, its weighted verdict and the one-tier cap
 - Design spec: `docs/superpowers/specs/2026-11-23-affinity-50-design.md` —
   the relationship status, the cold war and its halving, the composed relation
+- Design spec: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` —
+  the tiers below zero, their names and composed relations

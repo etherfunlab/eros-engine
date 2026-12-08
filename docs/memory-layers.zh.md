@@ -136,7 +136,7 @@ Dreaming 就是关系扫描，`pipeline::dreaming`。它为每段关系保留一
 | 时刻 | `kind` | 是否回归 |
 |------|--------|----------|
 | 这段关系的第一次聊天，在它的第一个轮次被计入时记下，日期取最早的一行聊天 | `first_meet` | 先按月，后按年 |
-| 第一次达到某个 bond 或 chemistry 标签，与好感度写入同一个事务 | `tier_reached` | 否 |
+| 第一次达到 `acquaintance` 之上的 bond 标签或 `spark` 之上的 chemistry 标签，与好感度写入同一个事务 | `tier_reached` | 否 |
 | 被接受的 `give`、`gift` 或 `tip` 动作（打赏从不写金额） | `gift` | 否 |
 | 第一次被接受的 `kiss` 或 `french_kiss` 动作 | `first_intimacy` | 否 |
 | 一场[约会](activities.zh.md#记忆)，在它结算时写，日期是约会开始那天用户的当地日期：`约会：在{place}，{content}` | `date` | 否 |
