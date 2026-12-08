@@ -231,15 +231,20 @@ pub(crate) async fn maybe_ask(
     if let Err(e) = try_bathe(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "bath choice failed: {e}");
     }
+    // The formal dinner before the trip: every pair that meets its bar meets
+    // the trip's, so after the trip it would never be asked. It asks only in
+    // the evening and waits 14 days after any answer. The everyday meal last,
+    // so it starves neither.
+    let meal = LifeChoiceKind::FormalDinner;
+    if let Err(e) = try_meal(state, session_id, user_id, instance_id, persona, a, meal).await {
+        tracing::warn!(%session_id, kind = meal.as_str(), "meal choice failed: {e}");
+    }
     if let Err(e) = try_travel(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "travel choice failed: {e}");
     }
-    // The formal dinner before the everyday meal, so the rarer ask is not
-    // starved by the common one.
-    for kind in [LifeChoiceKind::FormalDinner, LifeChoiceKind::EatTogether] {
-        if let Err(e) = try_meal(state, session_id, user_id, instance_id, persona, a, kind).await {
-            tracing::warn!(%session_id, kind = kind.as_str(), "meal choice failed: {e}");
-        }
+    let meal = LifeChoiceKind::EatTogether;
+    if let Err(e) = try_meal(state, session_id, user_id, instance_id, persona, a, meal).await {
+        tracing::warn!(%session_id, kind = meal.as_str(), "meal choice failed: {e}");
     }
 }
 
@@ -838,7 +843,8 @@ fn travel_qualifies(bond_tier: u8, endpoints: &[JudgedEndpoints]) -> bool {
 /// She suggests going away together: a close, warm stretch, whatever the
 /// pair's scopes. Not while a background is under way, and not within
 /// [`TRAVEL_COOLDOWN_DAYS`] of the last accept or ignore. It runs after the
-/// romantic trigger, whose pending ask closes the runway.
+/// romantic trigger and the formal dinner's, whose pending ask closes the
+/// runway.
 async fn try_travel(
     state: &AppState,
     session_id: Uuid,
@@ -987,8 +993,9 @@ async fn meal_held_back(
 /// [`BATHE_HITS`] of [`BATHE_WINDOW`] turns at [`EAT_WARMTH`]. Only in her
 /// meal hours ([`meal_hours_open`]), not within the kind's cooldown of its
 /// last answer of any sort, not in a cold war, and not while
-/// [`meal_held_back`]. Her period holds back neither. It runs after the
-/// travel trigger, whose pending ask closes the runway.
+/// [`meal_held_back`]. Her period holds back neither. The formal dinner runs
+/// before the travel trigger, the meal after it; a pending ask closes the
+/// runway for every later trigger.
 #[allow(clippy::too_many_arguments)]
 async fn try_meal(
     state: &AppState,
@@ -4252,6 +4259,38 @@ mod tests {
             .filter(|k| k.1 == "pending")
             .collect();
         assert_eq!(asked, vec![pending("eat_together")]);
+    }
+
+    /// A couple that qualifies for both a trip and a formal dinner is asked
+    /// to the dinner in the evening and on the trip at lunch: the formal
+    /// dinner's trigger runs first, and only in its hours.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_formal_dinner_goes_before_a_trip(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(DINNER_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (hour, asked) in [(18, "formal_dinner"), (12, "travel_together")] {
+            let mut s = scene_with_lines(&pool, 0.5, 0.5).await;
+            s.set_art(json!({"hygienic": false})).await;
+            s.set_zone(&zone_at_local_hour(hour)).await;
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+            s.set_status("dating", false).await;
+            for kind in [
+                LifeChoiceKind::SleepTogether,
+                LifeChoiceKind::FallAsleepTogether,
+            ] {
+                s.seed_romantic(kind, "accepted", Duration::days(30)).await;
+            }
+            for _ in 0..3 {
+                s.turn(&state, SEEN).await;
+            }
+            let asks: Vec<_> = s
+                .kinds()
+                .await
+                .into_iter()
+                .filter(|k| k.1 == "pending")
+                .collect();
+            assert_eq!(asks, vec![pending(asked)], "at {hour}:00");
+        }
     }
 
     /// At lunch the same couple is asked to eat, not to a formal dinner.

@@ -964,8 +964,8 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::HighSpeedRailTogether => "想和你一起坐高铁".into(),
         UserAction::TreatMeal => "想请你吃饭".into(),
         UserAction::TreatMilkTea => "想请你喝奶茶".into(),
-        UserAction::AskTreatMeal => "想让你请我吃饭".into(),
-        UserAction::AskTreatMilkTea => "想让你请我喝奶茶".into(),
+        UserAction::AskTreatMeal => "想让你请客吃饭".into(),
+        UserAction::AskTreatMilkTea => "想让你请客喝奶茶".into(),
         UserAction::CookTogether => "想和你一起下厨".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
@@ -11963,8 +11963,8 @@ mod tests {
             (UserAction::HighSpeedRailTogether, "想和你一起坐高铁"),
             (UserAction::TreatMeal, "想请你吃饭"),
             (UserAction::TreatMilkTea, "想请你喝奶茶"),
-            (UserAction::AskTreatMeal, "想让你请我吃饭"),
-            (UserAction::AskTreatMilkTea, "想让你请我喝奶茶"),
+            (UserAction::AskTreatMeal, "想让你请客吃饭"),
+            (UserAction::AskTreatMilkTea, "想让你请客喝奶茶"),
             (UserAction::CookTogether, "想和你一起下厨"),
         ] {
             assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
