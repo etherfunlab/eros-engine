@@ -128,8 +128,8 @@ const COLUMNS: &str = "id, session_id, kind, status, tier_gap, asked_at, resolve
                        message_id, event_id";
 
 /// One choice. `message_id` is the message that asked it, `event_id` the event
-/// an accept placed (a separation, a trip, a shower or a bath, sex, or falling
-/// asleep together); either is `None` once its row is gone, and `event_id` on
+/// an accept placed (a separation, a trip, a shower or a bath, sex, falling
+/// asleep together, a meal or a formal dinner); either is `None` once its row is gone, and `event_id` on
 /// every path but an accept that placed one (an accept of a kind that moves
 /// the status places none).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]

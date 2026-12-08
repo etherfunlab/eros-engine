@@ -455,8 +455,9 @@ async fn resolve_choice(
     let Some(choice) = LifeChoiceRepo::resolve_in_tx(&mut tx, choice_id, status, now).await? else {
         return Err(closed());
     };
-    // The event an accept starts: a trip, a shower or a bath, sex, or falling
-    // asleep together. A running incident ends; a background keeps going.
+    // The event an accept starts: a trip, a shower or a bath, sex, falling
+    // asleep together, a meal or a formal dinner. A running incident ends; a
+    // background keeps going.
     let placed = match (kind, req.response) {
         (LifeChoiceKind::TravelTogether, LifeChoiceAnswer::Accept) => Some((
             EventKind::TravelingTogether,
