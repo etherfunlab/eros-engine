@@ -348,6 +348,18 @@ pub enum UserAction {
     ViewHouseTogether,
     HotpotTogether,
     HighSpeedRailTogether,
+    /// The user treats her to a meal or a milk tea, asks her to treat them
+    /// to one, or asks her to cook with them (spec 2026-12-08-card-v1-6-
+    /// cooking-treats-and-meal-invitations-design.md §3): each as
+    /// `drink_together`, a general habit action of an hour, cooking as
+    /// `hotpot_together` on its own key. She takes one dish, one milk tea, or
+    /// eats what they cooked; the two asks to treat read `loves_money` as one
+    /// more reason for the habit roll.
+    TreatMeal,
+    TreatMilkTea,
+    AskTreatMeal,
+    AskTreatMilkTea,
+    CookTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
     /// `custom_together`. A general action: not emotional, and a refusal
@@ -612,6 +624,11 @@ impl UserAction {
             UserAction::ViewHouseTogether => Some(EventKind::HouseViewingTogether),
             UserAction::HotpotTogether => Some(EventKind::EatingHotpotTogether),
             UserAction::HighSpeedRailTogether => Some(EventKind::OnHighSpeedRailTogether),
+            UserAction::TreatMeal | UserAction::AskTreatMeal => Some(EventKind::EatingTogether),
+            UserAction::TreatMilkTea | UserAction::AskTreatMilkTea => {
+                Some(EventKind::DrinkingMilkTeaTogether)
+            }
+            UserAction::CookTogether => Some(EventKind::CookingTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
             _ => None,
         }
@@ -707,17 +724,24 @@ impl UserAction {
     /// quantity, a habit action one cigarette, herb or drink (spec
     /// 2026-11-23-twelve-together-actions-and-propose-design.md §5), a hot
     /// pot one dish (spec 2026-12-06-together-actions-dances-items-habits-
-    /// and-lucky-color-design.md §2.2). The need move and the lingering
-    /// effect read it, and so does the habit roll, except that it reads a hot
-    /// pot on its own key (`Habits::rolls_on_action`). `None` for every other
-    /// action, magic mushrooms included.
+    /// and-lucky-color-design.md §2.2), a meal or cooking together one dish
+    /// and a milk tea one milk tea, whoever pays (spec 2026-12-08-card-v1-6-
+    /// cooking-treats-and-meal-invitations-design.md §3.1). The need move and
+    /// the lingering effect read it, and so does the habit roll, except that
+    /// it reads a hot pot and cooking on their own keys
+    /// (`Habits::rolls_on_action`). `None` for every other action, magic
+    /// mushrooms included.
     pub fn consumed(&self) -> Option<(GivenItem, u8)> {
         match self {
             UserAction::Give { item, quantity, .. } => Some((*item, *quantity)),
             UserAction::SmokeTogether => Some((GivenItem::Cigarette, 1)),
             UserAction::SmokeWeedTogether => Some((GivenItem::Herb, 1)),
             UserAction::DrinkTogether => Some((GivenItem::Alcohol, 1)),
-            UserAction::HotpotTogether => Some((GivenItem::Cuisine, 1)),
+            UserAction::HotpotTogether
+            | UserAction::TreatMeal
+            | UserAction::AskTreatMeal
+            | UserAction::CookTogether => Some((GivenItem::Cuisine, 1)),
+            UserAction::TreatMilkTea | UserAction::AskTreatMilkTea => Some((GivenItem::MilkTea, 1)),
             _ => None,
         }
     }
@@ -3520,5 +3544,50 @@ mod tests {
             assert!(style.kept_in(EventKind::SunbathingTogether), "{style:?}");
         }
         assert!(!WearStyle::Bathrobe.kept_in(EventKind::SunbathingTogether));
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §3: the wire names, the event each places, and what she
+    /// takes.
+    #[test]
+    fn the_five_together_actions_of_card_v1_6_have_their_wire_names() {
+        for (action, wire, kind, took) in [
+            (
+                UserAction::TreatMeal,
+                "treat_meal",
+                EventKind::EatingTogether,
+                GivenItem::Cuisine,
+            ),
+            (
+                UserAction::TreatMilkTea,
+                "treat_milk_tea",
+                EventKind::DrinkingMilkTeaTogether,
+                GivenItem::MilkTea,
+            ),
+            (
+                UserAction::AskTreatMeal,
+                "ask_treat_meal",
+                EventKind::EatingTogether,
+                GivenItem::Cuisine,
+            ),
+            (
+                UserAction::AskTreatMilkTea,
+                "ask_treat_milk_tea",
+                EventKind::DrinkingMilkTeaTogether,
+                GivenItem::MilkTea,
+            ),
+            (
+                UserAction::CookTogether,
+                "cook_together",
+                EventKind::CookingTogether,
+                GivenItem::Cuisine,
+            ),
+        ] {
+            let json = serde_json::json!({ "type": wire });
+            assert_eq!(serde_json::to_value(&action).unwrap(), json);
+            assert_eq!(serde_json::from_value::<UserAction>(json).unwrap(), action);
+            assert_eq!(action.together_kind(), Some(kind), "{action:?}");
+            assert_eq!(action.consumed(), Some((took, 1)), "{action:?}");
+        }
     }
 }

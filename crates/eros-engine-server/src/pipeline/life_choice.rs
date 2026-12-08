@@ -13,7 +13,7 @@
 //! docs/superpowers/specs/2026-10-30-give-needs-romantic-choices-and-answer-receipts-design.md
 //! §4.3 (triggers), §4.4 (the ask).
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Timelike, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -76,6 +76,20 @@ const BATHE_COOLDOWN_DAYS: i64 = 7;
 const PROPOSE_WINDOW: i64 = 8;
 /// `propose`: the warm turns the window must hold (spec 2026-10-30 §4.3).
 const PROPOSE_HITS: usize = 5;
+/// `eat_together`: the bond tier it needs (spec 2026-12-08-card-v1-6-cooking-
+/// treats-and-meal-invitations-design.md §4).
+const EAT_MIN_BOND_TIER: u8 = 2;
+/// `eat_together`: the warmth a turn in the window must reach, below the
+/// bath's [`BATHE_WARMTH`]: stored warmth is the judge's level scaled by
+/// chemistry, and at chemistry 0 the top level reads about 0.487, so a pair
+/// whose chemistry never moved still counts its warmest turns (§4).
+const EAT_WARMTH: f64 = 0.45;
+/// `eat_together`: days after any answer before she asks again (§4).
+const EAT_COOLDOWN_DAYS: i64 = 3;
+/// `formal_dinner`: the chemistry tier it needs (§4).
+const FORMAL_DINNER_MIN_CHEM_TIER: u8 = 3;
+/// `formal_dinner`: days after any answer before she asks again (§4).
+const FORMAL_DINNER_COOLDOWN_DAYS: i64 = 14;
 
 /// The scale on every positive line delta of a commit in `session_id`:
 /// [`SLOWED_GROWTH`] while the session's cold war is on, 1.0 otherwise. A
@@ -219,6 +233,13 @@ pub(crate) async fn maybe_ask(
     }
     if let Err(e) = try_travel(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "travel choice failed: {e}");
+    }
+    // The formal dinner before the everyday meal, so the rarer ask is not
+    // starved by the common one.
+    for kind in [LifeChoiceKind::FormalDinner, LifeChoiceKind::EatTogether] {
+        if let Err(e) = try_meal(state, session_id, user_id, instance_id, persona, a, kind).await {
+            tracing::warn!(%session_id, kind = kind.as_str(), "meal choice failed: {e}");
+        }
     }
 }
 
@@ -876,6 +897,175 @@ async fn try_travel(
     Ok(())
 }
 
+/// Whether the pair qualifies for a meal together: bond tier
+/// [`EAT_MIN_BOND_TIER`] or more, and [`BATHE_HITS`] of `endpoints` (the
+/// newest judged turns, at most [`BATHE_WINDOW`]) at [`EAT_WARMTH`] or more.
+fn eat_together_qualifies(bond_tier: u8, endpoints: &[JudgedEndpoints]) -> bool {
+    bond_tier >= EAT_MIN_BOND_TIER
+        && endpoints.iter().filter(|e| e.warmth >= EAT_WARMTH).count() >= BATHE_HITS
+}
+
+/// Whether the pair qualifies for a formal dinner: chemistry tier
+/// [`FORMAL_DINNER_MIN_CHEM_TIER`] or more and the newest [`WARM_STREAK`]
+/// judged turns all warm.
+fn formal_dinner_qualifies(chem_tier: u8, endpoints: &[JudgedEndpoints]) -> bool {
+    chem_tier >= FORMAL_DINNER_MIN_CHEM_TIER && newest_streak(endpoints, is_warm)
+}
+
+/// Whether `local_hour` on her clock is a time she asks `kind` (spec
+/// 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-design.md §4):
+/// `eat_together` from 11:00 to 14:00 and from 17:00 to 21:00,
+/// `formal_dinner` from 17:00 to 21:00, each end excluded. `false` for every
+/// other kind.
+fn meal_hours_open(kind: LifeChoiceKind, local_hour: u32) -> bool {
+    match kind {
+        LifeChoiceKind::EatTogether => {
+            (11..14).contains(&local_hour) || (17..21).contains(&local_hour)
+        }
+        LifeChoiceKind::FormalDinner => (17..21).contains(&local_hour),
+        _ => false,
+    }
+}
+
+/// The hour of `now` on her clock: her own `timezone`, else the user's
+/// (`user_tz`, as the latest user row recorded it), else SGT.
+fn local_hour(persona_tz: Option<&str>, user_tz: Option<&str>, now: DateTime<Utc>) -> u32 {
+    let tz = crate::prompt::persona_clock_tz(
+        persona_tz,
+        UserLocale::resolve(user_tz, None, None).timezone,
+    );
+    now.with_timezone(&tz).hour()
+}
+
+/// The hour of `now` on her clock, the user's zone read back from the latest
+/// user row (see [`local_hour`]).
+async fn her_local_hour(
+    state: &AppState,
+    session_id: Uuid,
+    persona: &CompanionPersona,
+    now: DateTime<Utc>,
+) -> Result<u32, AppError> {
+    let latest = (ChatRepo { pool: &state.pool })
+        .latest_user_message(session_id)
+        .await?;
+    let user_tz = latest
+        .as_ref()
+        .and_then(|m| m.metadata.as_ref())
+        .and_then(|m| m.get("user_timezone"))
+        .and_then(|v| v.as_str());
+    Ok(local_hour(
+        crate::prompt::meta_str(persona, "timezone"),
+        user_tz,
+        now,
+    ))
+}
+
+/// Whether what is under way holds her meal asks back: a together event in
+/// the foreground (the pair is already doing something), or a background
+/// other than `traveling_together` (she is away, ill or apart). Her period
+/// is no event here.
+async fn meal_held_back(
+    state: &AppState,
+    instance_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, AppError> {
+    let current = (EventRepo { pool: &state.pool })
+        .current(instance_id, None, now, None)
+        .await?;
+    Ok(current
+        .foreground
+        .is_some_and(|e| e.kind.together_group().is_some())
+        || current
+            .background
+            .is_some_and(|e| e.kind != EventKind::TravelingTogether))
+}
+
+/// Her meal invitations (spec 2026-12-08-card-v1-6-cooking-treats-and-meal-
+/// invitations-design.md §4): `formal_dinner` for a romance-compatible pair
+/// at chemistry tier [`FORMAL_DINNER_MIN_CHEM_TIER`] after a warm streak,
+/// `eat_together` for any pair at bond tier [`EAT_MIN_BOND_TIER`] after
+/// [`BATHE_HITS`] of [`BATHE_WINDOW`] turns at [`EAT_WARMTH`]. Only in her
+/// meal hours ([`meal_hours_open`]), not within the kind's cooldown of its
+/// last answer of any sort, not in a cold war, and not while
+/// [`meal_held_back`]. Her period holds back neither. It runs after the
+/// travel trigger, whose pending ask closes the runway.
+#[allow(clippy::too_many_arguments)]
+async fn try_meal(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+    affinity: &Affinity,
+    kind: LifeChoiceKind,
+) -> Result<(), AppError> {
+    let now = Utc::now();
+    if affinity.relationship.cold_war() {
+        return Ok(());
+    }
+    let formal = kind == LifeChoiceKind::FormalDinner;
+    if formal {
+        match (ChatRepo { pool: &state.pool })
+            .latest_scopes(session_id)
+            .await?
+        {
+            Some((_, scope)) if romance_compatible(scope) => {}
+            _ => return Ok(()),
+        }
+    }
+
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    let since = choices.streak_anchor(session_id).await?;
+    let window = if formal {
+        WARM_STREAK as i64
+    } else {
+        BATHE_WINDOW
+    };
+    let judged = (AffinityRepo { pool: &state.pool })
+        .last_judged_endpoints(session_id, since, window)
+        .await?;
+    let (qualifies, cooldown_days) = if formal {
+        (
+            formal_dinner_qualifies(affinity.chem_tier(), &judged),
+            FORMAL_DINNER_COOLDOWN_DAYS,
+        )
+    } else {
+        (
+            eat_together_qualifies(affinity.bond_tier(), &judged),
+            EAT_COOLDOWN_DAYS,
+        )
+    };
+    if !qualifies
+        || choices
+            .answered_since(session_id, kind, now - Duration::days(cooldown_days))
+            .await?
+        || !meal_hours_open(kind, her_local_hour(state, session_id, persona, now).await?)
+        || meal_held_back(state, instance_id, now).await?
+        || !runway_clear(state, session_id, instance_id, now).await?
+    {
+        return Ok(());
+    }
+
+    let cue = LifeChoiceCue::Ask {
+        kind,
+        anchor_seen: since,
+    };
+    if speak(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        now,
+        Occasion::LifeChoice(cue),
+    )
+    .await?
+    {
+        tracing::info!(%session_id, kind = kind.as_str(), "she asked the user to a meal");
+    }
+    Ok(())
+}
+
 /// Her words on `occasion` through the proactive path (spec 2026-10-30 §4.4,
 /// spec 2026-11-23-affinity-50 §7.4): an ask is written with its choice row
 /// beside it, under the scopes the pair's replies recorded (a pair with none
@@ -1395,7 +1585,8 @@ mod tests {
     }
 
     /// No warm ask while a cold war is on (spec 2026-11-23-affinity-50
-    /// §7.3). A warm turn is above the lowest patience level, so three of
+    /// §7.3; her meals, spec 2026-12-08-card-v1-6-cooking-treats-and-meal-
+    /// invitations-design.md §4). A warm turn is above the lowest patience level, so three of
     /// them end a cold war: the turns run while a sibling session's pending
     /// ask closes the runway, and each check is then called on its own.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1407,9 +1598,13 @@ mod tests {
             LifeChoiceKind::SleepTogether,
             LifeChoiceKind::BatheTogether,
             LifeChoiceKind::TravelTogether,
+            LifeChoiceKind::FormalDinner,
+            LifeChoiceKind::EatTogether,
         ] {
-            // A compatible warm couple at tiers 3/3: each of the three would ask.
-            let s = scene_with_lines(&pool, 0.5, 0.5).await;
+            // A compatible warm couple at tiers 3/3, at dinner time on her
+            // clock: each of the five would ask.
+            let mut s = scene_with_lines(&pool, 0.5, 0.5).await;
+            s.set_zone(&zone_at_local_hour(18)).await;
             s.record_scopes("full", AffinityScope::chemistry()).await;
             s.set_status("dating", false).await;
             let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
@@ -1440,7 +1635,13 @@ mod tests {
                         LifeChoiceKind::BatheTogether => {
                             try_bathe(state, session_id, user_id, instance_id, &persona, a).await
                         }
-                        _ => try_travel(state, session_id, user_id, instance_id, &persona, a).await,
+                        LifeChoiceKind::TravelTogether => {
+                            try_travel(state, session_id, user_id, instance_id, &persona, a).await
+                        }
+                        meal => {
+                            try_meal(state, session_id, user_id, instance_id, &persona, a, meal)
+                                .await
+                        }
                     }
                     .unwrap()
                 }
@@ -1459,8 +1660,8 @@ mod tests {
         }
         assert_eq!(
             companion_calls(&mock).await.len(),
-            3,
-            "the three asks after it, none during"
+            5,
+            "the five asks after it, none during"
         );
     }
 
@@ -2687,7 +2888,8 @@ mod tests {
     /// `hygienic`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_neutral_persona_waits_for_chemistry_3(pool: PgPool) {
-        let s = scene_with_lines(&pool, 0.5, 0.25).await;
+        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
+        s.set_zone(&zone_at_local_hour(3)).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status("dating", false).await;
         let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
@@ -2794,9 +2996,11 @@ mod tests {
         let cold_state = with_models(test_state(pool.clone()), &cold.uri());
         let state = |is_warm: bool| if is_warm { &warm_state } else { &cold_state };
 
-        // Not hygienic: the bath, whose bar is lower, never asks.
+        // Not hygienic: the bath, whose bar is lower, never asks. Out of her
+        // meal hours: no meal ask either.
         let mut s = scene_with_lines(&pool, 0.7, 0.7).await;
         s.set_art(json!({"hygienic": false})).await;
+        s.set_zone(&zone_at_local_hour(3)).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status("dating", false).await;
         for (i, is_warm) in [false, true, true, false, true, true, false, true]
@@ -2813,6 +3017,7 @@ mod tests {
 
         let mut four = scene_with_lines(&pool, 0.7, 0.7).await;
         four.set_art(json!({"hygienic": false})).await;
+        four.set_zone(&zone_at_local_hour(3)).await;
         four.record_scopes("full", AffinityScope::chemistry()).await;
         four.set_status("dating", false).await;
         for is_warm in [true, false, true, true, false, true, false, false] {
@@ -3211,6 +3416,7 @@ mod tests {
     async fn chemistry_led(pool: &PgPool, status: &str) -> Scene {
         let mut s = scene_with_lines(pool, 0.2, 0.5).await;
         s.set_art(json!({"hygienic": false})).await;
+        s.set_zone(&zone_at_local_hour(3)).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status(status, false).await;
         s
@@ -3237,7 +3443,8 @@ mod tests {
     /// bond neither leads nor reaches tier 3, so no partnership or trip.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incompatible_chemistry_led_pair_is_asked_nothing(pool: PgPool) {
-        let s = scene_with_lines(&pool, 0.2, 0.5).await;
+        let mut s = scene_with_lines(&pool, 0.2, 0.5).await;
+        s.set_zone(&zone_at_local_hour(3)).await;
         s.record_bond_only().await;
         let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
@@ -3418,6 +3625,7 @@ mod tests {
 
         let mut s = scene_with_lines(&pool, 0.7, 0.7).await;
         s.set_art(json!({"hygienic": false})).await;
+        s.set_zone(&zone_at_local_hour(3)).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status("partner", false).await;
         for is_warm in FIVE_OF_EIGHT {
@@ -3443,6 +3651,7 @@ mod tests {
         for (days, asks) in [(1, false), (15, true)] {
             let mut s = scene_with_lines(&pool, 0.7, 0.7).await;
             s.set_art(json!({"hygienic": false})).await;
+            s.set_zone(&zone_at_local_hour(3)).await;
             s.record_scopes("full", AffinityScope::chemistry()).await;
             s.set_status("dating", false).await;
             s.seed_romantic(LifeChoiceKind::Propose, "ignored", Duration::days(days))
@@ -3616,6 +3825,7 @@ mod tests {
             let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
             s.set_art(json!({"gender": "female", "hygienic": true}))
                 .await;
+            s.set_zone(&zone_at_local_hour(3)).await;
             s.record_scopes("full", AffinityScope::chemistry()).await;
             s.set_status("dating", false).await;
             s.period_row(ago).await;
@@ -3795,5 +4005,358 @@ mod tests {
         }
         assert_eq!(s.foreground_kind().await, Some(EventKind::WalkingTogether));
         assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+    }
+
+    // ---- Her meal invitations (spec 2026-12-08-card-v1-6-cooking-treats-
+    // and-meal-invitations-design.md §4) ----
+
+    /// Judged turns with these warmths, newest first, patience above
+    /// [`WARM`].
+    fn warmths(ws: &[f64]) -> Vec<JudgedEndpoints> {
+        ws.iter()
+            .map(|&warmth| JudgedEndpoints {
+                warmth,
+                patience: 0.8,
+                patience_grade: 2,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn eat_together_qualifies_table() {
+        assert!(eat_together_qualifies(2, &warmths(&[0.45, 0.45, 0.45])));
+        assert!(eat_together_qualifies(5, &warmths(&[0.45, 0.45, 0.45])));
+        assert!(
+            !eat_together_qualifies(2, &warmths(&[0.45, 0.45])),
+            "two is not three"
+        );
+        assert!(
+            !eat_together_qualifies(2, &warmths(&[0.44, 0.44, 0.44])),
+            "below 0.45"
+        );
+        assert!(
+            !eat_together_qualifies(1, &warmths(&[0.5, 0.5, 0.5])),
+            "bond below 2"
+        );
+        assert!(
+            eat_together_qualifies(2, &warmths(&[0.5, 0.1, 0.5, 0.1, 0.5])),
+            "three of the window, not three in a row"
+        );
+    }
+
+    #[test]
+    fn formal_dinner_qualifies_table() {
+        let hot = |n| warmths(&vec![0.8; n]);
+        assert!(formal_dinner_qualifies(3, &hot(3)));
+        assert!(formal_dinner_qualifies(5, &hot(3)));
+        assert!(!formal_dinner_qualifies(2, &hot(3)), "chemistry below 3");
+        assert!(!formal_dinner_qualifies(3, &hot(2)), "two is not three");
+        let mut cool = hot(3);
+        cool[2].patience = 0.7;
+        assert!(!formal_dinner_qualifies(3, &cool), "0.7 is not above 0.7");
+    }
+
+    /// The windows are half-open: [11:00, 14:00) and [17:00, 21:00).
+    #[test]
+    fn meal_hours_are_half_open() {
+        for (hour, open) in [
+            (10, false),
+            (11, true),
+            (13, true),
+            (14, false),
+            (16, false),
+            (17, true),
+            (20, true),
+            (21, false),
+        ] {
+            assert_eq!(
+                meal_hours_open(LifeChoiceKind::EatTogether, hour),
+                open,
+                "{hour}"
+            );
+        }
+        for (hour, open) in [
+            (12, false),
+            (13, false),
+            (16, false),
+            (17, true),
+            (20, true),
+            (21, false),
+        ] {
+            assert_eq!(
+                meal_hours_open(LifeChoiceKind::FormalDinner, hour),
+                open,
+                "{hour}"
+            );
+        }
+        for hour in 0..24 {
+            assert!(!meal_hours_open(LifeChoiceKind::TravelTogether, hour));
+        }
+    }
+
+    /// Her clock: her own zone, else the user's, else SGT.
+    #[test]
+    fn her_clock_reads_her_zone_then_the_users_then_sgt() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 8, 17, 30, 0).unwrap();
+        assert_eq!(local_hour(Some("America/New_York"), None, now), 12);
+        assert_eq!(local_hour(None, Some("America/New_York"), now), 12);
+        assert_eq!(
+            local_hour(Some("Europe/London"), Some("America/New_York"), now),
+            17
+        );
+        assert_eq!(local_hour(Some("Mars/Base"), None, now), 1);
+        assert_eq!(local_hour(None, None, now), 1);
+    }
+
+    const EAT_CUE: &str = "（你们最近相处得很舒服，你想和对方一起吃顿饭。你决定主动开口，约对方一起吃饭，希望对方给你一个答复。）";
+    const EAT_TEXT: &str = "一起去吃饭吧？";
+    const DINNER_CUE: &str = "（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）";
+    const DINNER_TEXT: &str = "今晚去吃顿正式的？";
+
+    /// The `Etc/GMT±N` zone in which it is now `hour` o'clock. `Etc/GMT-8` is
+    /// UTC+8. Tests pick hours mid-window, so a minute boundary crossed
+    /// during the test keeps the answer.
+    fn zone_at_local_hour(hour: u32) -> String {
+        let utc = Utc::now().hour() as i32;
+        let offset = (-12..=14)
+            .find(|o| (utc + o).rem_euclid(24) == hour as i32)
+            .expect("every hour has a zone");
+        match offset {
+            0 => "Etc/GMT".into(),
+            o => format!("Etc/GMT{:+}", -o),
+        }
+    }
+
+    impl Scene {
+        /// Her own `timezone`, merged into the card the next turn reads.
+        async fn set_zone(&mut self, tz: &str) {
+            sqlx::query(
+                "UPDATE engine.persona_genomes g \
+                    SET art_metadata = g.art_metadata || jsonb_build_object('timezone', $2::text) \
+                   FROM engine.persona_instances i \
+                  WHERE i.id = $1 AND g.id = i.genome_id",
+            )
+            .bind(self.instance_id)
+            .bind(tz)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            self.persona = PersonaRepo { pool: &self.pool }
+                .load_companion(self.instance_id)
+                .await
+                .unwrap()
+                .expect("the persona");
+        }
+    }
+
+    /// A bond-only pair at bond tier 2 and chemistry 0, at `hour` on her
+    /// clock: no earlier trigger reaches it.
+    async fn eat_scene(pool: &PgPool, hour: u32) -> Scene {
+        let mut s = scene_with_lines(pool, 0.25, 0.0).await;
+        s.record_bond_only().await;
+        s.set_zone(&zone_at_local_hour(hour)).await;
+        s
+    }
+
+    /// A dating pair at tiers 3/3, at `hour` on her clock, whose earlier
+    /// triggers are all quiet: no bath for a persona who is not hygienic,
+    /// both sleep asks settled, a trip accepted a day ago. A warm streak needs
+    /// patience above 0.7, which bond tier 2 cannot reach, so the pair also
+    /// meets the trip's bar.
+    async fn dinner_scene(pool: &PgPool, compatible: bool, hour: u32) -> Scene {
+        let mut s = scene_with_lines(pool, 0.5, 0.5).await;
+        s.set_art(json!({"hygienic": false})).await;
+        s.set_zone(&zone_at_local_hour(hour)).await;
+        if compatible {
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+        } else {
+            s.record_bond_only().await;
+        }
+        s.set_status("dating", false).await;
+        for kind in [
+            LifeChoiceKind::SleepTogether,
+            LifeChoiceKind::FallAsleepTogether,
+        ] {
+            s.seed_romantic(kind, "accepted", Duration::days(30)).await;
+        }
+        s.seed_romantic(
+            LifeChoiceKind::TravelTogether,
+            "accepted",
+            Duration::days(1),
+        )
+        .await;
+        s
+    }
+
+    /// A bond-only pair whose chemistry starts at 0 is asked to eat on its
+    /// third turn the judge read at the top warmth level: the first of them
+    /// is stored at about 0.487, under the bath's 0.5.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_bond_2_pair_without_chemistry_is_asked_to_eat(pool: PgPool) {
+        let s = eat_scene(&pool, 12).await;
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+
+        s.turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "two turns are not three");
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.tiers().await.0, 2);
+        assert_eq!(s.kinds().await, vec![pending("eat_together")]);
+        assert_eq!(s.ask_rows().await[0].1, EAT_TEXT);
+        assert_eq!(only_cue(&mock).await, json!(EAT_CUE));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_meal_ask_outside_her_meal_hours(pool: PgPool) {
+        let s = eat_scene(&pool, 3).await;
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert!(s.kinds().await.is_empty());
+        assert!(companion_calls(&mock).await.is_empty());
+    }
+
+    /// A compatible pair is asked to a formal dinner in the evening, before
+    /// the meal it also qualifies for; a bond-only pair with the same lines
+    /// is asked to eat instead.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_compatible_chem_3_pair_is_asked_to_a_formal_dinner(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(DINNER_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = dinner_scene(&pool, true, 18).await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(s.tiers().await, (3, 3));
+        let asked: Vec<_> = s
+            .kinds()
+            .await
+            .into_iter()
+            .filter(|k| k.1 == "pending")
+            .collect();
+        assert_eq!(asked, vec![pending("formal_dinner")]);
+        assert_eq!(only_cue(&mock).await, json!(DINNER_CUE));
+
+        let s = dinner_scene(&pool, false, 18).await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        let asked: Vec<_> = s
+            .kinds()
+            .await
+            .into_iter()
+            .filter(|k| k.1 == "pending")
+            .collect();
+        assert_eq!(asked, vec![pending("eat_together")]);
+    }
+
+    /// At lunch the same couple is asked to eat, not to a formal dinner.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_formal_dinner_at_lunch(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = dinner_scene(&pool, true, 12).await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        let kinds = s.kinds().await;
+        assert!(kinds.contains(&pending("eat_together")), "{kinds:?}");
+        assert!(!kinds.contains(&pending("formal_dinner")), "{kinds:?}");
+    }
+
+    /// Any answer, a decline included, holds the next ask back: three days
+    /// for a meal, fourteen for a formal dinner. A lapsed ask is no answer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn meals_cool_down_after_any_answer(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for status in ["accepted", "declined", "ignored"] {
+            for (days, asks) in [(2, false), (4, true)] {
+                let s = eat_scene(&pool, 12).await;
+                s.seed_romantic(LifeChoiceKind::EatTogether, status, Duration::days(days))
+                    .await;
+                for _ in 0..3 {
+                    s.turn(&state, SEEN).await;
+                }
+                assert_eq!(
+                    s.kinds().await.contains(&pending("eat_together")),
+                    asks,
+                    "{status} {days} days ago"
+                );
+            }
+            for (days, asks) in [(13, false), (15, true)] {
+                let s = dinner_scene(&pool, true, 18).await;
+                s.seed_romantic(LifeChoiceKind::FormalDinner, status, Duration::days(days))
+                    .await;
+                for _ in 0..3 {
+                    s.turn(&state, SEEN).await;
+                }
+                assert_eq!(
+                    s.kinds().await.contains(&pending("formal_dinner")),
+                    asks,
+                    "formal dinner {status} {days} days ago"
+                );
+            }
+        }
+        let s = eat_scene(&pool, 12).await;
+        s.seed_romantic(LifeChoiceKind::EatTogether, "pending", Duration::hours(25))
+            .await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(
+            s.kinds().await,
+            vec![pending("eat_together"), pending("eat_together")],
+            "the lapsed ask and a new one"
+        );
+    }
+
+    /// Held back while they already do something together, while she is
+    /// away, and while another ask waits; asked on a trip together and on
+    /// her period.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn meals_are_held_back(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (kind, asks) in [
+            (EventKind::EatingHotpotTogether, false),
+            (EventKind::ShortTrip, false),
+            (EventKind::TravelingTogether, true),
+        ] {
+            let s = eat_scene(&pool, 12).await;
+            s.event_under_way(kind).await;
+            for _ in 0..3 {
+                s.turn(&state, SEEN).await;
+            }
+            assert_eq!(
+                s.kinds().await.contains(&pending("eat_together")),
+                asks,
+                "{kind:?}"
+            );
+        }
+
+        let s = eat_scene(&pool, 12).await;
+        let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
+        s.pending_in(sibling, Utc::now() - Duration::minutes(1))
+            .await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert!(s.kinds().await.is_empty(), "another ask waits");
+
+        let mut s = scene_with_lines(&pool, 0.25, 0.0).await;
+        s.set_art(json!({"gender": "female"})).await;
+        s.set_zone(&zone_at_local_hour(12)).await;
+        s.record_bond_only().await;
+        s.period_row(on_her_period_ago()).await;
+        assert!(s.on_her_period().await);
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(s.kinds().await, vec![pending("eat_together")], "her period");
     }
 }

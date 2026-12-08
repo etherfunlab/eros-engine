@@ -962,6 +962,11 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::ViewHouseTogether => "想和你一起去看房".into(),
         UserAction::HotpotTogether => "想和你一起吃火锅".into(),
         UserAction::HighSpeedRailTogether => "想和你一起坐高铁".into(),
+        UserAction::TreatMeal => "想请你吃饭".into(),
+        UserAction::TreatMilkTea => "想请你喝奶茶".into(),
+        UserAction::AskTreatMeal => "想让你请我吃饭".into(),
+        UserAction::AskTreatMilkTea => "想让你请我喝奶茶".into(),
+        UserAction::CookTogether => "想和你一起下厨".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
@@ -1298,6 +1303,7 @@ pub(crate) fn needs_line(
         (habits.hotpot, "很想吃顿火锅"),
         (habits.ice, "很想吃点冰的"),
         (habits.milk_tea, "很想喝杯奶茶"),
+        (habits.cooking, "很想下厨做顿饭"),
     ]
     .into_iter()
     .filter_map(|(set, words)| (set == Some(true)).then_some(words))
@@ -1462,6 +1468,10 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         SunbathingTogether => "和对方一起晒日光浴",
         HouseViewingTogether => "和对方一起看房",
         EatingHotpotTogether => "和对方一起吃火锅",
+        EatingTogether => "和对方一起吃饭",
+        DrinkingMilkTeaTogether => "和对方一起喝奶茶",
+        CookingTogether => "和对方一起下厨",
+        FormalDinnerTogether => "和对方一起吃正式大餐",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -2525,9 +2535,10 @@ pub(crate) fn persona_traits(
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
 /// design.md §5; 2026-12-06-together-actions-dances-items-habits-and-lucky-
 /// color-design.md §5; 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
-/// coat-design.md §3): `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`,
-/// `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `diet`;
-/// a key that is not a boolean reads as unset.
+/// coat-design.md §3; 2026-12-08-card-v1-6-cooking-treats-and-meal-
+/// invitations-design.md §2): `art_metadata.smoking`, `alcoholic`, `drug`,
+/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`,
+/// `milk_tea`, `cooking`, `diet`; a key that is not a boolean reads as unset.
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
     let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
     eros_engine_core::needs::Habits {
@@ -2542,6 +2553,7 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
         hotpot: key("hotpot"),
         ice: key("ice"),
         milk_tea: key("milk_tea"),
+        cooking: key("cooking"),
         diet: key("diet"),
     }
 }
@@ -6287,6 +6299,55 @@ mod tests {
         assert_eq!(needs_line(&n, off, 0.5).as_deref(), Some("很想放纵一下"));
     }
 
+    /// `cooking` names its own craving, last of the twelve, so a card without
+    /// it picks what it picked before (spec 2026-12-08-card-v1-6-cooking-
+    /// treats-and-meal-invitations-design.md §2).
+    #[test]
+    fn cooking_names_its_craving() {
+        use eros_engine_core::needs::{Habits, NeedLevel::*, Needs};
+        let n = Needs {
+            social: Mid,
+            emotional: Mid,
+            outing: Mid,
+            indulgence: High,
+        };
+        let cooking = Habits {
+            cooking: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(
+            needs_line(&n, cooking, 0.5).as_deref(),
+            Some("很想下厨做顿饭")
+        );
+        let eleven = Habits {
+            smoking: Some(true),
+            alcoholic: Some(true),
+            drug: Some(true),
+            coffee: Some(true),
+            gluttony: Some(true),
+            sugar: Some(true),
+            salty: Some(true),
+            spicy: Some(true),
+            hotpot: Some(true),
+            ice: Some(true),
+            milk_tea: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(needs_line(&n, eleven, 0.0).as_deref(), Some("很想抽根烟"));
+        assert_eq!(
+            needs_line(&n, eleven, 0.99).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let twelve = Habits {
+            cooking: Some(true),
+            ..eleven
+        };
+        assert_eq!(
+            needs_line(&n, twelve, 0.99).as_deref(),
+            Some("很想下厨做顿饭")
+        );
+    }
+
     /// A high `indulgence` names one habit that is `true`, `pick` choosing
     /// in the order smoking, alcoholic, drug, coffee.
     #[test]
@@ -8036,6 +8097,16 @@ mod tests {
         );
         assert_eq!(with(serde_json::json!({})).milk_tea, None);
         assert_eq!(with(serde_json::json!({"milk_tea": "yes"})).milk_tea, None);
+        assert_eq!(
+            with(serde_json::json!({"cooking": true})).cooking,
+            Some(true)
+        );
+        assert_eq!(
+            with(serde_json::json!({"cooking": false})).cooking,
+            Some(false)
+        );
+        assert_eq!(with(serde_json::json!({})).cooking, None);
+        assert_eq!(with(serde_json::json!({"cooking": "yes"})).cooking, None);
         assert_eq!(
             with(serde_json::json!({"gluttony": false})).gluttony,
             Some(false)
@@ -11890,6 +11961,11 @@ mod tests {
             (UserAction::ViewHouseTogether, "想和你一起去看房"),
             (UserAction::HotpotTogether, "想和你一起吃火锅"),
             (UserAction::HighSpeedRailTogether, "想和你一起坐高铁"),
+            (UserAction::TreatMeal, "想请你吃饭"),
+            (UserAction::TreatMilkTea, "想请你喝奶茶"),
+            (UserAction::AskTreatMeal, "想让你请我吃饭"),
+            (UserAction::AskTreatMilkTea, "想让你请我喝奶茶"),
+            (UserAction::CookTogether, "想和你一起下厨"),
         ] {
             assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
         }
@@ -11904,6 +11980,10 @@ mod tests {
             (EventKind::HouseViewingTogether, "和对方一起看房"),
             (EventKind::EatingHotpotTogether, "和对方一起吃火锅"),
             (EventKind::OnHighSpeedRailTogether, "和对方一起坐高铁"),
+            (EventKind::EatingTogether, "和对方一起吃饭"),
+            (EventKind::DrinkingMilkTeaTogether, "和对方一起喝奶茶"),
+            (EventKind::CookingTogether, "和对方一起下厨"),
+            (EventKind::FormalDinnerTogether, "和对方一起吃正式大餐"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }

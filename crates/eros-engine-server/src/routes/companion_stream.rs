@@ -220,6 +220,11 @@ pub enum UserActionKind {
     ViewHouseTogether,
     HotpotTogether,
     HighSpeedRailTogether,
+    TreatMeal,
+    TreatMilkTea,
+    AskTreatMeal,
+    AskTreatMilkTea,
+    CookTogether,
     CustomTogether,
     Challenge,
     Bet,
@@ -872,6 +877,11 @@ impl UserActionDto {
             UserActionKind::ViewHouseTogether => UserAction::ViewHouseTogether,
             UserActionKind::HotpotTogether => UserAction::HotpotTogether,
             UserActionKind::HighSpeedRailTogether => UserAction::HighSpeedRailTogether,
+            UserActionKind::TreatMeal => UserAction::TreatMeal,
+            UserActionKind::TreatMilkTea => UserAction::TreatMilkTea,
+            UserActionKind::AskTreatMeal => UserAction::AskTreatMeal,
+            UserActionKind::AskTreatMilkTea => UserAction::AskTreatMilkTea,
+            UserActionKind::CookTogether => UserAction::CookTogether,
             UserActionKind::CustomTogether => UserAction::CustomTogether {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom_together")?,
@@ -6500,6 +6510,52 @@ mod validate_payload_tests {
                 "high_speed_rail_together",
                 UserActionKind::HighSpeedRailTogether,
                 UserAction::HighSpeedRailTogether,
+            ),
+        ] {
+            let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
+                .unwrap_or_else(|e| panic!("{wire}: {e}"));
+            assert_eq!(dto.to_core().unwrap(), want, "{wire}");
+            assert_eq!(
+                serde_json::to_value(&want).unwrap(),
+                serde_json::json!({"type": wire})
+            );
+            let view = UserActionView::from_metadata_action(
+                &serde_json::json!({"type": wire, "response": "accept"}),
+            )
+            .unwrap_or_else(|| panic!("history parses a stored {wire}"));
+            assert_eq!(view.action.kind, kind);
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §3.
+    #[test]
+    fn the_five_together_actions_of_card_v1_6_map_one_to_one() {
+        for (wire, kind, want) in [
+            (
+                "treat_meal",
+                UserActionKind::TreatMeal,
+                UserAction::TreatMeal,
+            ),
+            (
+                "treat_milk_tea",
+                UserActionKind::TreatMilkTea,
+                UserAction::TreatMilkTea,
+            ),
+            (
+                "ask_treat_meal",
+                UserActionKind::AskTreatMeal,
+                UserAction::AskTreatMeal,
+            ),
+            (
+                "ask_treat_milk_tea",
+                UserActionKind::AskTreatMilkTea,
+                UserAction::AskTreatMilkTea,
+            ),
+            (
+                "cook_together",
+                UserActionKind::CookTogether,
+                UserAction::CookTogether,
             ),
         ] {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))

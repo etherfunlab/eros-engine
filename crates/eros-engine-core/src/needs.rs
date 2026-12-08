@@ -31,20 +31,22 @@ pub struct Needs {
     pub outing: NeedLevel,
     /// `high` craves what she's hooked on: a smoke, a drink, weed, a coffee,
     /// a good meal, something sweet, salty or spicy, a hot pot, something
-    /// cold, a milk tea.
+    /// cold, a milk tea, cooking a meal.
     #[serde(default)]
     pub indulgence: NeedLevel,
 }
 
 /// Whether the persona smokes, drinks, uses weed, drinks coffee, loves good
 /// food, has a sweet tooth, a taste for salt or for spice, loves hot pot,
-/// loves something cold or loves milk tea: `art_metadata.smoking`,
-/// `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`,
-/// `hotpot`, `ice`, `milk_tea`, each `None` when unset (spec 2026-10-28 §3,
+/// loves something cold, loves milk tea or loves to cook:
+/// `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`,
+/// `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, each
+/// `None` when unset (spec 2026-10-28 §3,
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
 /// design.md §5.1, 2026-12-06-together-actions-dances-items-habits-and-lucky-
 /// color-design.md §5, 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
-/// coat-design.md §3).
+/// coat-design.md §3, 2026-12-08-card-v1-6-cooking-treats-and-meal-
+/// invitations-design.md §2).
 /// `diet` (`art_metadata.diet`) is carried with them for the give roll alone:
 /// it is not a habit (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -60,12 +62,13 @@ pub struct Habits {
     pub hotpot: Option<bool>,
     pub ice: Option<bool>,
     pub milk_tea: Option<bool>,
+    pub cooking: Option<bool>,
     /// `true` is on a diet.
     pub diet: Option<bool>,
 }
 
 impl Habits {
-    /// How many of the eleven habits are `true`. `diet` is not one.
+    /// How many of the twelve habits are `true`. `diet` is not one.
     pub fn count_true(self) -> usize {
         [
             self.smoking,
@@ -79,6 +82,7 @@ impl Habits {
             self.hotpot,
             self.ice,
             self.milk_tea,
+            self.cooking,
         ]
         .into_iter()
         .filter(|h| *h == Some(true))
@@ -88,8 +92,8 @@ impl Habits {
     /// The key for what `item` is: tobacco, alcohol, weed, coffee, a dish, a
     /// dessert, an ice treat or milk tea. `None` for any other item, or when
     /// the key is unset. `salty` and `spicy` are the key of no item; `hotpot`
-    /// is the key of the `hotpot_together` action, not of an item
-    /// (`rolls_on_action`).
+    /// and `cooking` are the keys of the `hotpot_together` and
+    /// `cook_together` actions, not of an item (`rolls_on_action`).
     pub fn uses(self, item: GivenItem) -> Option<bool> {
         match item {
             GivenItem::Cigarette => self.smoking,
@@ -120,12 +124,15 @@ impl Habits {
     /// Whether `action` takes the habit roll: a `hotpot_together` when
     /// `hotpot` is explicitly `false` or she is on a diet (spec 2026-12-06-
     /// together-actions-dances-items-habits-and-lucky-color-design.md §2.2),
-    /// whatever `gluttony` says; any other action as a give of what it has
+    /// a `cook_together` the same on `cooking` (spec 2026-12-08-card-v1-6-
+    /// cooking-treats-and-meal-invitations-design.md §3.3), each whatever
+    /// `gluttony` says; any other action as a give of what it has
     /// her take (`UserAction::consumed`). `false` for an action that hands
     /// her nothing.
     pub fn rolls_on_action(self, action: &UserAction) -> bool {
         match action {
             UserAction::HotpotTogether => self.hotpot == Some(false) || self.diet == Some(true),
+            UserAction::CookTogether => self.cooking == Some(false) || self.diet == Some(true),
             a => a.consumed().is_some_and(|(item, _)| self.rolls_on(item)),
         }
     }
@@ -814,6 +821,7 @@ mod tests {
             hotpot: Some(true),
             ice: Some(true),
             milk_tea: None,
+            cooking: None,
             diet: Some(true),
         };
         assert_eq!(every.count_true(), 10);
@@ -863,9 +871,40 @@ mod tests {
             hotpot: Some(true),
             ice: Some(true),
             milk_tea: Some(true),
+            cooking: None,
             diet: Some(true),
         };
         assert_eq!(every.count_true(), 11);
+    }
+
+    /// `cooking` is a habit of no item: it counts toward the drift, and no
+    /// give is the key's (spec 2026-12-08-card-v1-6-cooking-treats-and-meal-
+    /// invitations-design.md §2).
+    #[test]
+    fn cooking_is_a_habit_of_no_item() {
+        let h = Habits {
+            cooking: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(h.count_true(), 1);
+        let no_cooking = Habits {
+            cooking: Some(false),
+            ..Habits::default()
+        };
+        for i in [
+            GivenItem::Food,
+            GivenItem::Cuisine,
+            GivenItem::Soup,
+            GivenItem::Dessert,
+            GivenItem::IceTreat,
+            GivenItem::MilkTea,
+            GivenItem::SoftDrink,
+            GivenItem::Coffee,
+            GivenItem::Alcohol,
+        ] {
+            assert!(!no_cooking.rolls_on(i), "{i:?}");
+            assert_eq!(no_cooking.uses(i), None, "{i:?}");
+        }
     }
 
     /// `gluttony` is the habit for a dish; plain food has none (spec

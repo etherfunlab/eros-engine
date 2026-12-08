@@ -57,7 +57,10 @@ pub const UNUSED_SUBSTANCE_ACCEPT: f64 = 1.0 / 3.0;
 /// and-propose-design.md §5); a `hotpot_together` on `hotpot` and `diet`
 /// (`Habits::rolls_on_action`), and on `fear_heat` as one more reason for the
 /// same roll (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
-/// design.md §2.4).
+/// design.md §2.4). An `ask_treat_meal` or `ask_treat_milk_tea` is rolled as
+/// a give of what she takes, and on `loves_money` as one more reason (spec
+/// 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-design.md
+/// §3.2).
 pub fn refuses_give(event: &Event, persona: &crate::events::PersonaTraits, roll: f64) -> bool {
     match event {
         Event::UserMessage {
@@ -65,7 +68,11 @@ pub fn refuses_give(event: &Event, persona: &crate::events::PersonaTraits, roll:
             ..
         } => {
             (persona.habits.rolls_on_action(action)
-                || (matches!(action, UserAction::HotpotTogether) && persona.fear_heat))
+                || (matches!(action, UserAction::HotpotTogether) && persona.fear_heat)
+                || (matches!(
+                    action,
+                    UserAction::AskTreatMeal | UserAction::AskTreatMilkTea
+                ) && persona.loves_money))
                 && roll >= UNUSED_SUBSTANCE_ACCEPT
         }
         _ => false,
@@ -2328,6 +2335,164 @@ mod tests {
         assert!(!together_ruled_out(&sex, false, tier5));
         let toilet = action_msg(UserAction::ToiletTogether);
         assert!(together_ruled_out(&toilet, true, 1.0));
+    }
+
+    /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+    /// design.md §3.1: each of the five is asked and refused as the action it
+    /// mirrors, in either world, and a refusal drops chemistry.
+    #[test]
+    fn the_five_together_actions_of_card_v1_6_mirror_their_models() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        let risky = |t: Taste| PersonaTraits {
+            risky: t,
+            ..PersonaTraits::default()
+        };
+        for (action, model) in [
+            (UserAction::TreatMeal, UserAction::DrinkTogether),
+            (UserAction::TreatMilkTea, UserAction::DrinkTogether),
+            (UserAction::AskTreatMeal, UserAction::DrinkTogether),
+            (UserAction::AskTreatMilkTea, UserAction::DrinkTogether),
+            (UserAction::CookTogether, UserAction::HotpotTogether),
+        ] {
+            assert!(action.together_kind().is_some(), "{action:?}");
+            assert_eq!(action.group(), model.group(), "{action:?}");
+            assert_eq!(action.refusal_lines(), model.refusal_lines(), "{action:?}");
+            assert_eq!(
+                action.refusal_lines(),
+                [crate::affinity::AffinityLine::Chemistry]
+            );
+            assert_eq!(action.speaks_emotionally(), model.speaks_emotionally());
+            assert!(!action.is_passion());
+            assert_eq!(
+                action.fkk_undress(true, true),
+                Some(crate::events::Undress::Naked)
+            );
+            for taste in [Taste::Love, Taste::Dislike] {
+                for roll in [0.0, 0.9] {
+                    assert_eq!(
+                        taste_roll(&action_msg(action.clone()), &risky(taste), roll),
+                        taste_roll(&action_msg(model.clone()), &risky(taste), roll),
+                        "{action:?}"
+                    );
+                }
+            }
+            for setting in [Setting::Modern, Setting::Fantasy] {
+                assert!(!world_ruled_out(&action_msg(action.clone()), setting));
+            }
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-6 §3.1: a treat is rolled as a give of what
+    /// she takes. A meal on `gluttony` and `diet`, a milk tea on `milk_tea`
+    /// alone: a diet lets every drink pass.
+    #[test]
+    fn treats_roll_as_gives_of_what_she_takes() {
+        use crate::needs::Habits;
+        let meals = [UserAction::TreatMeal, UserAction::AskTreatMeal];
+        let teas = [UserAction::TreatMilkTea, UserAction::AskTreatMilkTea];
+        let no_gluttony = with_habits(Habits {
+            gluttony: Some(false),
+            ..Default::default()
+        });
+        let dieting = with_habits(Habits {
+            diet: Some(true),
+            ..Default::default()
+        });
+        let no_milk_tea = with_habits(Habits {
+            milk_tea: Some(false),
+            ..Default::default()
+        });
+        for a in meals.clone() {
+            let m = action_msg(a.clone());
+            assert!(refuses_give(&m, &no_gluttony, 0.5), "{a:?}");
+            assert!(refuses_give(&m, &dieting, 0.5), "{a:?}");
+            assert!(!refuses_give(&m, &no_gluttony, 0.0), "{a:?}");
+            assert!(!refuses_give(&m, &no_milk_tea, 0.99), "{a:?}");
+        }
+        for a in teas.clone() {
+            let m = action_msg(a.clone());
+            assert!(refuses_give(&m, &no_milk_tea, 0.5), "{a:?}");
+            assert!(!refuses_give(&m, &no_milk_tea, 0.0), "{a:?}");
+            assert!(!refuses_give(&m, &dieting, 0.99), "{a:?}");
+            assert!(!refuses_give(&m, &no_gluttony, 0.99), "{a:?}");
+        }
+        for a in meals.into_iter().chain(teas) {
+            let m = action_msg(a.clone());
+            assert!(
+                !refuses_give(&m, &with_habits(Habits::default()), 0.99),
+                "{a:?}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-08-card-v1-6 §3.2: a persona who loves money pays
+    /// reluctantly, by the habit roll and in one roll, and takes a treat as
+    /// anyone does.
+    #[test]
+    fn she_loves_money_and_pays_reluctantly() {
+        use crate::events::PersonaTraits;
+        use crate::needs::Habits;
+        let greedy = PersonaTraits {
+            loves_money: true,
+            ..Default::default()
+        };
+        for a in [UserAction::AskTreatMeal, UserAction::AskTreatMilkTea] {
+            let m = action_msg(a.clone());
+            assert!(refuses_give(&m, &greedy, 0.5), "{a:?}");
+            assert!(!refuses_give(&m, &greedy, 0.0), "{a:?}");
+            assert!(!refuses_give(&m, &PersonaTraits::default(), 0.99));
+            assert_eq!(taste_roll(&m, &greedy, 0.0), None, "{a:?}");
+            assert_eq!(taste_roll(&m, &greedy, 0.9), None, "{a:?}");
+        }
+        for a in [UserAction::TreatMeal, UserAction::TreatMilkTea] {
+            let m = action_msg(a.clone());
+            assert!(!refuses_give(&m, &greedy, 0.99), "{a:?}");
+            assert_eq!(taste_roll(&m, &greedy, 0.0), None, "{a:?}");
+        }
+        let greedy_and_full = PersonaTraits {
+            loves_money: true,
+            habits: Habits {
+                gluttony: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ask = action_msg(UserAction::AskTreatMeal);
+        assert!(refuses_give(&ask, &greedy_and_full, 0.5));
+        assert!(!refuses_give(&ask, &greedy_and_full, 0.0));
+    }
+
+    /// Spec 2026-12-08-card-v1-6 §3.3: cooking together is rolled on
+    /// `cooking` and `diet`, never on `gluttony` or a fear.
+    #[test]
+    fn cook_together_rolls_on_cooking_and_diet() {
+        use crate::events::PersonaTraits;
+        use crate::needs::Habits;
+        let cook = action_msg(UserAction::CookTogether);
+        for h in [
+            Habits {
+                cooking: Some(false),
+                ..Default::default()
+            },
+            Habits {
+                diet: Some(true),
+                cooking: Some(true),
+                ..Default::default()
+            },
+        ] {
+            assert!(refuses_give(&cook, &with_habits(h), 0.5), "{h:?}");
+            assert!(!refuses_give(&cook, &with_habits(h), 0.0), "{h:?}");
+        }
+        let no_gluttony = with_habits(Habits {
+            gluttony: Some(false),
+            ..Default::default()
+        });
+        assert!(!refuses_give(&cook, &no_gluttony, 0.99));
+        let afraid = PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        assert!(!refuses_give(&cook, &afraid, 0.99));
     }
 
     /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
