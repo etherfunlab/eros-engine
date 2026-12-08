@@ -302,8 +302,9 @@ roll can refuse whatever the judge says
   `toilet_together` to a machine persona. None of the refusals for the pair's scope is made when
   its Chemistry is at tier 5
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
-  `fight_together` to a persona whose `setting` is not `fantasy`, and a `cycle_together`, `disco_together`,
-  `view_house_together` or `high_speed_rail_together` to one whose `setting` is, are refused the same way and drop no line. The other together actions,
+  `fight_together`, `cycle_together`, `disco_together`, `view_house_together` or
+  `high_speed_rail_together` to a persona whose world (`setting`) lacks its event
+  ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line. The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`
   or `cook_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
@@ -587,7 +588,10 @@ status underneath unchanged.
   patience level, or at least five of the newest seven do; and when a break-up
   is refused. No tier gap, compatibility or status is read.
 - **It ends** when the newest three judged turns since the anchor all carry a
-  patience level above the lowest, and when a break-up is accepted.
+  patience level above the lowest (four for a persona whose card's `avoidant` is
+  `true`, two for one whose `avoidant` is `false`;
+  [her attachment](life-events-needs.md#her-attachment)), and when a break-up is
+  accepted.
 - **The levels** are the judge's own (`patience_grade`, `1..=3`, from each
   judged turn's `state_after`; a turn whose snapshot lacks it reads as `2`),
   not the derived `patience`: that is the level times the bond line's boost, so
