@@ -1563,8 +1563,8 @@ marks it as a treat. `cook_together`'s roll reads `cooking`
 and `diet`, never `gluttony`. The two asks that she pay take `loves_money` as one more reason
 for the roll ([what she loves and dislikes](#what-she-loves-and-dislikes)); `fear_heat` reads
 none of the five. A refusal drops chemistry. The event's label is the same whoever pays; who
-paid is in the action's words, 想请你吃饭 and 想请你喝奶茶 for the user's treat, 想让你请我吃饭
-and 想让你请我喝奶茶 for the ask that she pay, and 想和你一起下厨 for cooking.
+paid is in the action's words, 想请你吃饭 and 想请你喝奶茶 for the user's treat, 想让你请客吃饭
+and 想让你请客喝奶茶 for the ask that she pay, and 想和你一起下厨 for cooking.
 
 `sex_together` is her own `sleep_together` ask made by the user, with optional fields of its own
 ([the passion group](#the-passion-group)). An accepted one settles her ask
@@ -2397,7 +2397,7 @@ The engine checks at the end of every 1:1 text turn whose affinity evaluation co
 *judged turn*: the affinity evaluator ran and its verdict landed, whether or not the deployment
 runs the PDE judge), after the commit. It first starts or ends a [cold war](#the-cold-war), then
 checks the kinds in this order: `break_up`, `confess`, `partner_up`, then `propose` or her sleep
-ask, then `bathe_together`, then `travel_together`, then `formal_dinner`, then `eat_together`. Each kind has a trigger of its own, read from
+ask, then `bathe_together`, then `formal_dinner`, then `travel_together`, then `eat_together`. Each kind has a trigger of its own, read from
 the committed, time-decayed state, and every kind also needs:
 
 - **A fresh streak.** Only judged turns after the session's *streak anchor* count. The anchor is
@@ -2782,9 +2782,10 @@ conversation only.
 ### A meal or a formal dinner
 
 `eat_together` and `formal_dinner`: she invites the user to eat with her, an everyday meal or a
-formal dinner. Each has a trigger of its own. Both run after the trip's, the formal dinner first,
-so the rarer ask is not starved by the common one; when an earlier kind qualifies on the same turn
-it goes first, and its pending ask closes the runway.
+formal dinner. Each has a trigger of its own. The formal dinner's runs just before the trip's:
+every pair that meets its bar meets the trip's, so after the trip it would never be asked. The
+everyday meal's runs after the trip's. When an earlier kind qualifies on the same turn it goes
+first, and its pending ask closes the runway.
 
 **When she asks.** After every judged 1:1 text turn, over the same committed, time-decayed state
 and the same clear runway and right session, and never while a cold war is on:

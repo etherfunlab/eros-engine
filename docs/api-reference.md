@@ -1826,8 +1826,8 @@ answer, and the newest change of status or cold war. She asks nothing while a
 [date](activities.md) of hers is under way, and a date's own turns are never
 judged turns. She has one ask pending at a time, so on a turn where several
 qualify the order is `break_up`, `confess`, `partner_up`, then `propose` or her
-sleep ask (`propose` first), then `bathe_together`, then `travel_together`,
-then `formal_dinner`, then `eat_together`.
+sleep ask (`propose` first), then `bathe_together`, then `formal_dinner`,
+then `travel_together`, then `eat_together`.
 
 - `confess` and `partner_up` wait 14 days after the session's latest status
   change and after that kind's last answer (accepted, declined or ignored).
