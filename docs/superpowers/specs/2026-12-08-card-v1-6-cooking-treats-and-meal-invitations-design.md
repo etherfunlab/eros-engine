@@ -75,8 +75,8 @@ payload.
 |---|---|---|---|---|
 | `treat_meal` | `eating_together` | 想请你吃饭 / 和对方一起吃饭 | `drink_together` | she takes one `cuisine` |
 | `treat_milk_tea` | `drinking_milk_tea_together` | 想请你喝奶茶 / 和对方一起喝奶茶 | `drink_together` | she takes one `milk_tea` |
-| `ask_treat_meal` | `eating_together` | 想让你请我吃饭 / 和对方一起吃饭 | `treat_meal` | she pays (§3.2) |
-| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 想让你请我喝奶茶 / 和对方一起喝奶茶 | `treat_milk_tea` | she pays (§3.2) |
+| `ask_treat_meal` | `eating_together` | 想让你请客吃饭 / 和对方一起吃饭 | `treat_meal` | she pays (§3.2) |
+| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 想让你请客喝奶茶 / 和对方一起喝奶茶 | `treat_milk_tea` | she pays (§3.2) |
 | `cook_together` | `cooking_together` | 想和你一起下厨 / 和对方一起下厨 | `hotpot_together` | its habit key is `cooking` (§3.3) |
 
 ### 3.1 What mirroring gives all five
@@ -132,9 +132,11 @@ To the `cooking` key what `hotpot_together` is to `hotpot`:
 
 ## 4. Two invitations of hers
 
-Two life-choice kinds. Each has its own trigger, run after the travel
-trigger, the formal dinner first and the everyday meal last, so the rarer
-ask is not starved by the common one. An ask written by an earlier
+Two life-choice kinds. Each has its own trigger. The formal dinner's runs
+just before the travel trigger: every pair that meets its bar meets the
+trip's, and it asks only in the evening and at most once in its cooldown,
+so the trip waits a few turns at most. The everyday meal's runs after the
+travel trigger, so it starves neither. An ask written by an earlier
 trigger is pending and closes the runway for the next, as today.
 
 | kind | she asks for | who | bar | cooldown | her clock | accept places |
