@@ -185,6 +185,13 @@ mod tests {
             (UserAction::SmokeTogether, GivenItem::Cigarette),
             (UserAction::SmokeWeedTogether, GivenItem::Herb),
             (UserAction::DrinkTogether, GivenItem::Alcohol),
+            // Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
+            // design.md §3.1, §3.3.
+            (UserAction::TreatMeal, GivenItem::Cuisine),
+            (UserAction::AskTreatMeal, GivenItem::Cuisine),
+            (UserAction::CookTogether, GivenItem::Cuisine),
+            (UserAction::TreatMilkTea, GivenItem::MilkTea),
+            (UserAction::AskTreatMilkTea, GivenItem::MilkTea),
         ] {
             let got = active_effects(&[Some(a.clone())]);
             assert_eq!(got.len(), 1, "{a:?}");

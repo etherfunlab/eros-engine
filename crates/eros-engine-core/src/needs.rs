@@ -124,12 +124,15 @@ impl Habits {
     /// Whether `action` takes the habit roll: a `hotpot_together` when
     /// `hotpot` is explicitly `false` or she is on a diet (spec 2026-12-06-
     /// together-actions-dances-items-habits-and-lucky-color-design.md §2.2),
-    /// whatever `gluttony` says; any other action as a give of what it has
+    /// a `cook_together` the same on `cooking` (spec 2026-12-08-card-v1-6-
+    /// cooking-treats-and-meal-invitations-design.md §3.3), each whatever
+    /// `gluttony` says; any other action as a give of what it has
     /// her take (`UserAction::consumed`). `false` for an action that hands
     /// her nothing.
     pub fn rolls_on_action(self, action: &UserAction) -> bool {
         match action {
             UserAction::HotpotTogether => self.hotpot == Some(false) || self.diet == Some(true),
+            UserAction::CookTogether => self.cooking == Some(false) || self.diet == Some(true),
             a => a.consumed().is_some_and(|(item, _)| self.rolls_on(item)),
         }
     }
