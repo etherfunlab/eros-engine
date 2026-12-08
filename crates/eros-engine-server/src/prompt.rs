@@ -1298,6 +1298,7 @@ pub(crate) fn needs_line(
         (habits.hotpot, "很想吃顿火锅"),
         (habits.ice, "很想吃点冰的"),
         (habits.milk_tea, "很想喝杯奶茶"),
+        (habits.cooking, "很想下厨做顿饭"),
     ]
     .into_iter()
     .filter_map(|(set, words)| (set == Some(true)).then_some(words))
@@ -2525,9 +2526,10 @@ pub(crate) fn persona_traits(
 /// 2026-11-08 §4, 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-
 /// design.md §5; 2026-12-06-together-actions-dances-items-habits-and-lucky-
 /// color-design.md §5; 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
-/// coat-design.md §3): `art_metadata.smoking`, `alcoholic`, `drug`, `coffee`,
-/// `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `diet`;
-/// a key that is not a boolean reads as unset.
+/// coat-design.md §3; 2026-12-08-card-v1-6-cooking-treats-and-meal-
+/// invitations-design.md §2): `art_metadata.smoking`, `alcoholic`, `drug`,
+/// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`,
+/// `milk_tea`, `cooking`, `diet`; a key that is not a boolean reads as unset.
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
     let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
     eros_engine_core::needs::Habits {
@@ -2542,6 +2544,7 @@ pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::ne
         hotpot: key("hotpot"),
         ice: key("ice"),
         milk_tea: key("milk_tea"),
+        cooking: key("cooking"),
         diet: key("diet"),
     }
 }
@@ -6287,6 +6290,55 @@ mod tests {
         assert_eq!(needs_line(&n, off, 0.5).as_deref(), Some("很想放纵一下"));
     }
 
+    /// `cooking` names its own craving, last of the twelve, so a card without
+    /// it picks what it picked before (spec 2026-12-08-card-v1-6-cooking-
+    /// treats-and-meal-invitations-design.md §2).
+    #[test]
+    fn cooking_names_its_craving() {
+        use eros_engine_core::needs::{Habits, NeedLevel::*, Needs};
+        let n = Needs {
+            social: Mid,
+            emotional: Mid,
+            outing: Mid,
+            indulgence: High,
+        };
+        let cooking = Habits {
+            cooking: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(
+            needs_line(&n, cooking, 0.5).as_deref(),
+            Some("很想下厨做顿饭")
+        );
+        let eleven = Habits {
+            smoking: Some(true),
+            alcoholic: Some(true),
+            drug: Some(true),
+            coffee: Some(true),
+            gluttony: Some(true),
+            sugar: Some(true),
+            salty: Some(true),
+            spicy: Some(true),
+            hotpot: Some(true),
+            ice: Some(true),
+            milk_tea: Some(true),
+            ..Habits::default()
+        };
+        assert_eq!(needs_line(&n, eleven, 0.0).as_deref(), Some("很想抽根烟"));
+        assert_eq!(
+            needs_line(&n, eleven, 0.99).as_deref(),
+            Some("很想喝杯奶茶")
+        );
+        let twelve = Habits {
+            cooking: Some(true),
+            ..eleven
+        };
+        assert_eq!(
+            needs_line(&n, twelve, 0.99).as_deref(),
+            Some("很想下厨做顿饭")
+        );
+    }
+
     /// A high `indulgence` names one habit that is `true`, `pick` choosing
     /// in the order smoking, alcoholic, drug, coffee.
     #[test]
@@ -8036,6 +8088,16 @@ mod tests {
         );
         assert_eq!(with(serde_json::json!({})).milk_tea, None);
         assert_eq!(with(serde_json::json!({"milk_tea": "yes"})).milk_tea, None);
+        assert_eq!(
+            with(serde_json::json!({"cooking": true})).cooking,
+            Some(true)
+        );
+        assert_eq!(
+            with(serde_json::json!({"cooking": false})).cooking,
+            Some(false)
+        );
+        assert_eq!(with(serde_json::json!({})).cooking, None);
+        assert_eq!(with(serde_json::json!({"cooking": "yes"})).cooking, None);
         assert_eq!(
             with(serde_json::json!({"gluttony": false})).gluttony,
             Some(false)
