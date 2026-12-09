@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use eros_engine_core::events::Setting;
+use eros_engine_core::events::{Setting, Worlds};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::ActionResponse;
 use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind};
@@ -46,7 +46,7 @@ const NONE: &str = "（无）";
 /// card lacks is left out, and so is a setting that is no world the engine
 /// knows (spec 2026-12-09-card-v1-6-1-design.md §7.1; spec 2026-12-10-break-
 /// up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
-/// §6.1). Pure.
+/// §6.1). Several worlds follow one `世界：` ([`world_line`]). Pure.
 pub(crate) fn role_line(persona: &CompanionPersona) -> String {
     let mut who = Vec::new();
     let name = persona.genome.name.trim();
@@ -59,83 +59,103 @@ pub(crate) fn role_line(persona: &CompanionPersona) -> String {
     if let Some(age) = meta_i32(persona, "age") {
         who.push(format!("{age}岁"));
     }
-    let world = meta_str(persona, "setting")
-        .and_then(Setting::parse)
-        .map(|s| match s {
-            Setting::Modern => "世界：现代",
-            Setting::Fantasy => "世界：奇幻",
-            Setting::Cyberpunk => "世界：赛博朋克",
-            Setting::Wasteland => "世界：末日废土",
-            Setting::Steampunk => "世界：蒸汽朋克",
-            Setting::Digital => "世界：电子未来",
-            Setting::MonsterTrainer => "世界：精灵训练师",
-            Setting::Ancient => "世界：古代",
-            Setting::Medieval => "世界：中世纪",
-            Setting::Renaissance => "世界：文艺复兴",
-            Setting::AgeOfDiscovery => "世界：大航海时代",
-            Setting::IndustrialRevolution => "世界：工业革命",
-            Setting::Mmorpg => "世界：网游里的冒险世界",
-            Setting::Racing => "世界：赛车",
-            Setting::Steppe => "世界：草原游牧",
-            Setting::AncientRome => "世界：古罗马",
-            Setting::AncientGreece => "世界：古希腊",
-            Setting::AncientEgypt => "世界：古埃及",
-            Setting::Hellenistic => "世界：希腊化时代",
-            Setting::Paleolithic => "世界：旧石器时代",
-            Setting::Mythology => "世界：神话",
-            Setting::Shang => "世界：酒池肉林的商朝",
-            Setting::Space => "世界：外星人与武士同在的宇宙时代",
-            Setting::CommunistUtopia => "世界：共产主义大同世界",
-            Setting::Dream => "世界：梦境，什么都可能发生",
-            Setting::WartimeSpy => "世界：二战时代的特工世界",
-            Setting::Unclothed => "世界：没有衣服存在的纪元",
-            Setting::BattleMaidens => "世界：美斗士的大陆，斗士们不怕裸体",
-            Setting::WizardSchool => "世界：巫师与魔法学校的世界，魔法藏在寻常人看不见的地方",
-            Setting::HighFantasy => "世界：精灵、矮人与人类并存的史诗大陆，黑暗势力正在集结",
-            Setting::Technocracy => "世界：理工至上，工程师与科学家说了算的社会",
-            Setting::Literati => "世界：文人至上、重文轻武的时代，如北宋",
-            Setting::Upheaval => "世界：礼崩乐坏、新旧时代交替的动荡年代",
-            Setting::WarTorn => "世界：兵马倥偬、战事不断的年代",
-            Setting::Rebuilding => "世界：战争刚结束、百废待兴的新时代",
-            Setting::AlienArrival => "世界：外星文明的舰队正在驶来，人类活在倒计时里",
-            Setting::Uploaded => "世界：所有人都是数字生命，意识活在数据里",
-            Setting::DawnOfCreation => "世界：天地初开、万物刚被创造的时代",
-            Setting::CardDuelists => "世界：一切都靠卡牌对决决定的世界",
-            Setting::CookingDuels => "世界：一切都靠料理对决决定的世界",
-            Setting::DrownedWorld => "世界：陆地全部沉没，人类在海上漂流求生",
-            Setting::Agrarian => "世界：男耕女织的农业时代",
-            Setting::Savanna => "世界：非洲大草原上的部落生活，没有厕所",
-            Setting::UncannyPowers => "世界：身怀奇异能力的人在暗中对决的现代都市",
-            Setting::Artists => "世界：人人都是艺术家的世界",
-            Setting::Philosophers => "世界：人人都是哲学家的世界",
-            Setting::Scientists => "世界：人人都是科学家的世界",
-            Setting::Economists => "世界：人人都是经济学家的世界",
-            Setting::DarkAge => "世界：文明衰落、蒙昧笼罩的黑暗时代",
-            Setting::EternalNight => "世界：太阳不再升起的永夜",
-            Setting::EternalDay => "世界：太阳永不落下的永昼",
-            Setting::Frozen => "世界：冰封的世界，人类在冰雪里求生",
-            Setting::Anime => "世界：二次元，动画里的世界",
-            Setting::Rainforest => "世界：亚马逊雨林深处的部落生活",
-            Setting::HarmonyRu => "世界：儒家的大同世界，天下为公，讲信修睦",
-            Setting::HarmonyDao => "世界：道家的大同世界，小国寡民，无为而治",
-            Setting::HarmonyFo => "世界：佛家的大同世界，众生平等，慈悲为怀",
-            Setting::Outbreak => "世界：病毒爆发、丧尸横行的世界，人人都极爱干净",
-            Setting::SurvivalCrisis => "世界：人类濒临灭绝，繁衍被看得高于一切",
-            Setting::BodyCult => "世界：崇尚烟酒、草药与健身的城邦，人人自恋，乐于展示裸体，讲究妆容与体面，衣袍之下却是敞开的",
-            Setting::AiRule => "世界：AI 统治人类的世界",
-            Setting::LastTrain => "世界：末日后的废土上，全人类都活在一列不停的列车里",
-            Setting::BoomYears => "世界：经济腾飞的年代，人人爱钱，霓虹与 city pop 的都市",
-            Setting::Simulation => "世界：人类活在机器编织的虚拟现实里，少数人已经醒来",
-            Setting::ArabianNights => "世界：《一千零一夜》里的哈里发黄金时代",
-        });
-    [
-        Some(who.join("，")).filter(|w| !w.is_empty()),
-        world.map(String::from),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join("；")
+    let world = world_line(&persona.genome.art_metadata).map(|line| format!("世界：{line}"));
+    [Some(who.join("，")).filter(|w| !w.is_empty()), world]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("；")
+}
+
+/// The worlds a card's `art_metadata` names as one readable line (spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §2.3, §3.1): a world's own text, or the texts of
+/// several in the card's order, joined by ` + `. `None` for a card that names
+/// no world the engine knows. Read by [`role_line`] after `世界：` and by the
+/// World system as a character's `world`. Pure.
+pub(crate) fn world_line(art_metadata: &serde_json::Value) -> Option<String> {
+    let worlds = Worlds::from_card(art_metadata.get("setting"))?;
+    Some(
+        worlds
+            .members()
+            .iter()
+            .map(|s| world_text(*s))
+            .collect::<Vec<_>>()
+            .join(" + "),
+    )
+}
+
+/// What the scene line calls a world.
+fn world_text(setting: Setting) -> &'static str {
+    match setting {
+        Setting::Modern => "现代",
+        Setting::Fantasy => "奇幻",
+        Setting::Cyberpunk => "赛博朋克",
+        Setting::Wasteland => "末日废土",
+        Setting::Steampunk => "蒸汽朋克",
+        Setting::Digital => "电子未来",
+        Setting::MonsterTrainer => "精灵训练师",
+        Setting::Ancient => "古代",
+        Setting::Medieval => "中世纪",
+        Setting::Renaissance => "文艺复兴",
+        Setting::AgeOfDiscovery => "大航海时代",
+        Setting::IndustrialRevolution => "工业革命",
+        Setting::Mmorpg => "网游里的冒险世界",
+        Setting::Racing => "赛车",
+        Setting::Steppe => "草原游牧",
+        Setting::AncientRome => "古罗马",
+        Setting::AncientGreece => "古希腊",
+        Setting::AncientEgypt => "古埃及",
+        Setting::Hellenistic => "希腊化时代",
+        Setting::Paleolithic => "旧石器时代",
+        Setting::Mythology => "神话",
+        Setting::Shang => "酒池肉林的商朝",
+        Setting::Space => "外星人与武士同在的宇宙时代",
+        Setting::CommunistUtopia => "共产主义大同世界",
+        Setting::Dream => "梦境，什么都可能发生",
+        Setting::WartimeSpy => "二战时代的特工世界",
+        Setting::Unclothed => "没有衣服存在的纪元",
+        Setting::BattleMaidens => "美斗士的大陆，斗士们不怕裸体",
+        Setting::WizardSchool => "巫师与魔法学校的世界，魔法藏在寻常人看不见的地方",
+        Setting::HighFantasy => "精灵、矮人与人类并存的史诗大陆，黑暗势力正在集结",
+        Setting::Technocracy => "理工至上，工程师与科学家说了算的社会",
+        Setting::Literati => "文人至上、重文轻武的时代，如北宋",
+        Setting::Upheaval => "礼崩乐坏、新旧时代交替的动荡年代",
+        Setting::WarTorn => "兵马倥偬、战事不断的年代",
+        Setting::Rebuilding => "战争刚结束、百废待兴的新时代",
+        Setting::AlienArrival => "外星文明的舰队正在驶来，人类活在倒计时里",
+        Setting::Uploaded => "所有人都是数字生命，意识活在数据里",
+        Setting::DawnOfCreation => "天地初开、万物刚被创造的时代",
+        Setting::CardDuelists => "一切都靠卡牌对决决定的世界",
+        Setting::CookingDuels => "一切都靠料理对决决定的世界",
+        Setting::DrownedWorld => "陆地全部沉没，人类在海上漂流求生",
+        Setting::Agrarian => "男耕女织的农业时代",
+        Setting::Savanna => "非洲大草原上的部落生活，没有厕所",
+        Setting::UncannyPowers => "身怀奇异能力的人在暗中对决的现代都市",
+        Setting::Artists => "人人都是艺术家的世界",
+        Setting::Philosophers => "人人都是哲学家的世界",
+        Setting::Scientists => "人人都是科学家的世界",
+        Setting::Economists => "人人都是经济学家的世界",
+        Setting::DarkAge => "文明衰落、蒙昧笼罩的黑暗时代",
+        Setting::EternalNight => "太阳不再升起的永夜",
+        Setting::EternalDay => "太阳永不落下的永昼",
+        Setting::Frozen => "冰封的世界，人类在冰雪里求生",
+        Setting::Anime => "二次元，动画里的世界",
+        Setting::Rainforest => "亚马逊雨林深处的部落生活",
+        Setting::HarmonyRu => "儒家的大同世界，天下为公，讲信修睦",
+        Setting::HarmonyDao => "道家的大同世界，小国寡民，无为而治",
+        Setting::HarmonyFo => "佛家的大同世界，众生平等，慈悲为怀",
+        Setting::Outbreak => "病毒爆发、丧尸横行的世界，人人都极爱干净",
+        Setting::SurvivalCrisis => "人类濒临灭绝，繁衍被看得高于一切",
+        Setting::BodyCult => {
+            "崇尚烟酒、草药与健身的城邦，人人自恋，乐于展示裸体，讲究妆容与体面，衣袍之下却是敞开的"
+        }
+        Setting::AiRule => "AI 统治人类的世界",
+        Setting::LastTrain => "末日后的废土上，全人类都活在一列不停的列车里",
+        Setting::BoomYears => "经济腾飞的年代，人人爱钱，霓虹与 city pop 的都市",
+        Setting::Simulation => "人类活在机器编织的虚拟现实里，少数人已经醒来",
+        Setting::ArabianNights => "《一千零一夜》里的哈里发黄金时代",
+    }
 }
 
 /// The stored place as `[上次所在]` reads it (spec 2026-12-03-scene-director-
@@ -1058,6 +1078,56 @@ mod tests {
             role_line(&persona_with_art(json!({"setting": "Cyberpunk"}))),
             "TestPersona"
         );
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.3: several worlds are named in the
+    /// card's order, joined by ` + ` after one `世界：`; a single world's line
+    /// is its own.
+    #[test]
+    fn role_line_joins_the_worlds_of_a_composite() {
+        let line =
+            |setting: serde_json::Value| role_line(&persona_with_art(json!({"setting": setting})));
+        assert_eq!(
+            line(json!(["shang", "unclothed"])),
+            "TestPersona；世界：酒池肉林的商朝 + 没有衣服存在的纪元"
+        );
+        assert_eq!(
+            line(json!(["unclothed", "shang"])),
+            "TestPersona；世界：没有衣服存在的纪元 + 酒池肉林的商朝"
+        );
+        assert_eq!(
+            line(json!([
+                "modern", "nowhere", "savanna", "modern", 3, "dream"
+            ])),
+            "TestPersona；世界：现代 + 非洲大草原上的部落生活，没有厕所 + 梦境，什么都可能发生"
+        );
+        assert_eq!(
+            role_line(&persona_with_art(
+                json!({"gender": "女", "age": 24, "setting": ["fantasy", "space"]})
+            )),
+            "TestPersona，女，24岁；世界：奇幻 + 外星人与武士同在的宇宙时代"
+        );
+        // One left is that world's own line; none left names no world.
+        assert_eq!(line(json!(["fantasy"])), line(json!("fantasy")));
+        assert_eq!(
+            line(json!(["fantasy", "nowhere"])),
+            "TestPersona；世界：奇幻"
+        );
+        assert_eq!(line(json!([])), "TestPersona");
+        assert_eq!(line(json!(["nowhere", 7])), "TestPersona");
+
+        assert_eq!(
+            world_line(&json!({"setting": ["shang", "unclothed"]})).as_deref(),
+            Some("酒池肉林的商朝 + 没有衣服存在的纪元")
+        );
+        assert_eq!(
+            world_line(&json!({"setting": "modern"})).as_deref(),
+            Some("现代")
+        );
+        for none in [json!({}), json!({"setting": "nowhere"}), json!(null)] {
+            assert_eq!(world_line(&none), None, "{none}");
+        }
     }
 
     #[test]

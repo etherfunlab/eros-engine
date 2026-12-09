@@ -202,11 +202,16 @@ const TORN_CLOTHES: &str = "衣服在战斗中被撕破了大半";
 /// battle maidens' and `foreground`, the kind under way or starting this
 /// turn, is `fighting_together` or `sparring_together` (spec 2026-12-09-
 /// world-classes-six-together-actions-leaf-makeup-thunder-design.md §4.2).
+/// Of several worlds, the battle maidens' is among them and none is without
+/// clothes (spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-
+/// the-card-and-four-keys-design.md §2.2).
 pub(crate) fn torn_in_fight(
-    setting: eros_engine_core::events::Setting,
+    setting: impl Into<eros_engine_core::events::Worlds>,
     foreground: Option<eros_engine_core::events::EventKind>,
 ) -> bool {
-    setting == eros_engine_core::events::Setting::BattleMaidens
+    let worlds = setting.into();
+    worlds.contains(eros_engine_core::events::Setting::BattleMaidens)
+        && worlds.has_clothes()
         && matches!(
             foreground,
             Some(
@@ -703,6 +708,36 @@ mod tests {
             Setting::BodyCult,
             Some(EventKind::FightingTogether)
         ));
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.2: the battle maidens' world among
+    /// several tears as it does alone, and nothing is torn with a world
+    /// without clothes beside it.
+    #[test]
+    fn a_fight_tears_with_the_battle_maidens_among_her_worlds() {
+        use eros_engine_core::events::{EventKind, Setting, Worlds};
+        for kind in [EventKind::FightingTogether, EventKind::SparringTogether] {
+            for worlds in [
+                [Setting::Modern, Setting::BattleMaidens],
+                [Setting::BattleMaidens, Setting::Modern],
+            ] {
+                assert!(torn_in_fight(Worlds::of(&worlds), Some(kind)), "{worlds:?}");
+            }
+            for worlds in [
+                [Setting::Unclothed, Setting::BattleMaidens],
+                [Setting::BattleMaidens, Setting::Unclothed],
+                [Setting::Modern, Setting::Fantasy],
+            ] {
+                assert!(
+                    !torn_in_fight(Worlds::of(&worlds), Some(kind)),
+                    "{worlds:?}"
+                );
+            }
+        }
+        let maidens = Worlds::of(&[Setting::Modern, Setting::BattleMaidens]);
+        assert!(!torn_in_fight(maidens, Some(EventKind::HuntingTogether)));
+        assert!(!torn_in_fight(maidens, None));
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half

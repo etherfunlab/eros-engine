@@ -1302,7 +1302,7 @@ fn eval_skip_reason(
 fn tier_drop_for(
     event: &Event,
     plan: &ActionPlan,
-    setting: eros_engine_core::events::Setting,
+    setting: impl Into<eros_engine_core::events::Worlds>,
 ) -> &'static [eros_engine_core::affinity::AffinityLine] {
     if plan.refusal_free || eros_engine_core::pde::world_ruled_out(event, setting) {
         return &[];

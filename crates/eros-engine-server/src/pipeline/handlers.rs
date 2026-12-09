@@ -3836,6 +3836,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &crate::pipeline::world::worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -3861,7 +3862,7 @@ mod tests {
             30,
             "h",
             false,
-            wv_at,
+            Some(wv_at),
             token,
         )
         .await

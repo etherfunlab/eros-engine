@@ -177,10 +177,10 @@ impl<'a> StoryRepo<'a> {
     }
 
     /// Claim up to `batch` due instances. Due = past `interval`, not freshly
-    /// claimed, owner still stories-enabled, instance still active, owner has
-    /// a non-blank worldview (stories inherit the WM prerequisite — no
-    /// worldview, no story rounds; spec §3), AND the activity gate: the pair
-    /// chatted within `active_window`. Returns (instance_id, owner_uid,
+    /// claimed, owner still stories-enabled, instance still active, AND the
+    /// activity gate: the pair chatted within `active_window`. The owner
+    /// needs no worldview row (spec 2026-12-10-card-v1-7-composite-worlds-
+    /// world-system-follows-the-card-and-four-keys-design.md §3.3). Returns (instance_id, owner_uid,
     /// claimed_at token) — token semantics identical to `WorldRepo::claim_due`.
     pub async fn claim_due(
         &self,
@@ -199,8 +199,6 @@ impl<'a> StoryRepo<'a> {
                  SELECT psi.instance_id FROM engine.persona_story_insights psi \
                  JOIN engine.world_enrollments we \
                    ON we.owner_uid = psi.owner_uid AND we.stories_enabled \
-                 JOIN engine.world_worldviews ww \
-                   ON ww.owner_uid = psi.owner_uid AND btrim(ww.content, E' \\t\\r\\n\\f\\v') <> '' \
                  JOIN engine.persona_instances pi \
                    ON pi.id = psi.instance_id AND pi.status = 'active' \
                  WHERE (psi.last_run_at IS NULL OR psi.last_run_at < $1) \
@@ -987,12 +985,14 @@ mod tests {
             .is_empty());
     }
 
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.3: a story round needs no worldview
+    /// row, and a blank one changes nothing.
     #[sqlx::test(migrations = "./migrations")]
-    async fn claim_due_skips_owner_without_worldview(pool: PgPool) {
+    async fn claim_due_claims_an_owner_without_a_worldview(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
         let owner = Uuid::new_v4();
-        // Raw enrollment — deliberately NOT enroll_stories, which (after
-        // this task) also provides a worldview.
+        // Raw enrollment: `enroll_stories` also writes a worldview.
         sqlx::query(
             "INSERT INTO engine.world_enrollments (owner_uid, stories_enabled) VALUES ($1, true)",
         )
@@ -1004,26 +1004,25 @@ mod tests {
         touch_activity(&pool, owner, inst, "1 hour").await;
         repo.ensure_insight_rows(8).await.unwrap();
 
-        assert!(
-            repo.claim_due(EIGHT_H, STALE, WINDOW, 8)
-                .await
-                .unwrap()
-                .is_empty(),
-            "no worldview ⇒ story round never claims"
-        );
-
-        sqlx::query(
-            "INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, '现代都市')",
-        )
-        .bind(owner)
-        .execute(&pool)
-        .await
-        .unwrap();
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
         assert_eq!(
             claimed.iter().map(|(i, o, _)| (*i, *o)).collect::<Vec<_>>(),
             vec![(inst, owner)],
-            "worldview present ⇒ claimable again"
+            "no worldview row ⇒ still claimed"
+        );
+        let (_, _, token) = claimed[0];
+        repo.release_claim(inst, token).await.unwrap();
+
+        sqlx::query("INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, ' ')")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
+        assert_eq!(
+            claimed.iter().map(|(i, o, _)| (*i, *o)).collect::<Vec<_>>(),
+            vec![(inst, owner)],
+            "blank worldview ⇒ still claimed"
         );
     }
 

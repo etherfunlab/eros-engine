@@ -137,9 +137,9 @@ fn non_blank<'a>(data: &'a serde_json::Map<String, Value>, field: &str) -> Optio
         .filter(|s| !s.trim().is_empty())
 }
 
-/// Validate a card (docs/eros-character/eros-character-v1.6.2.md; `spec_version` `"1"`,
-/// `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"` or `"1.6.2"`, read the
-/// same) on a `serde_json::Value`.
+/// Validate a card (docs/eros-character/eros-character-v1.7.md; `spec_version` `"1"`,
+/// `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"` or `"1.7"`,
+/// read the same) on a `serde_json::Value`.
 /// serde's own error text quotes the input, so it is never surfaced: every
 /// `Err` is one of the fixed messages below.
 pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
@@ -152,7 +152,7 @@ pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
     }
     if !matches!(
         top.get("spec_version").and_then(Value::as_str),
-        Some("1" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.6.1" | "1.6.2")
+        Some("1" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.6.1" | "1.6.2" | "1.7")
     ) {
         return Err("unsupported spec_version".into());
     }
@@ -526,7 +526,15 @@ mod tests {
             serde_json::json!({"spec":"eros-character","spec_version":"1.6.2","data":{"name":"A","system_prompt":"p"}})
         )
         .is_ok());
-        for unknown in ["1.7", "1.6.3", "1.6.2 "] {
+        let card_1_7 = ok(serde_json::json!({"spec":"eros-character","spec_version":"1.7","data":{
+            "name":"A","system_prompt":"p",
+            "art_metadata":{"setting":["shang","unclothed"],"lucky":true,"cute":true,"loves_stealing":true,"funny":true}}}))
+        .unwrap();
+        assert_eq!(
+            card_1_7.art_metadata["setting"],
+            serde_json::json!(["shang", "unclothed"])
+        );
+        for unknown in ["1.8", "1.7.1", "1.6.3", "1.7 "] {
             assert_eq!(
                 ok(serde_json::json!({"spec":"eros-character","spec_version":unknown,"data":{"name":"A","system_prompt":"p"}}))
                     .err()

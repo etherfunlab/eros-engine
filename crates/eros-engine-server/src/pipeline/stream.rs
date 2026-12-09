@@ -38415,6 +38415,67 @@ data: [DONE]\n\n"
         }
     }
 
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.2, §2.4: on a turn, a card of several
+    /// worlds tears her line with the battle maidens' among them, and wears
+    /// nothing, untorn, with a world without clothes among them in either
+    /// order.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_reads_every_world_of_a_composite_card(pool: PgPool) {
+        for (setting, shown) in [
+            (
+                serde_json::json!(["modern", "battle_maidens"]),
+                "皮甲，在战斗中被撕破了大半",
+            ),
+            (serde_json::json!(["modern", "fantasy"]), "皮甲"),
+            (
+                serde_json::json!(["battle_maidens", "unclothed"]),
+                "什么都没穿",
+            ),
+            (
+                serde_json::json!(["unclothed", "battle_maidens"]),
+                "什么都没穿",
+            ),
+        ] {
+            let art = || Some(serde_json::json!({ "setting": setting }));
+            let (_, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| {
+                    m.image = None;
+                    m.outfit = Some("皮甲".into());
+                },
+            )
+            .await;
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{shown}\n")),
+                "{setting}: {reply}"
+            );
+            let (_, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| m.outfit = Some("皮甲".into()),
+            )
+            .await;
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert!(
+                composer.contains(&format!("[此刻穿着]\n{shown}\n")),
+                "{setting}: {composer}"
+            );
+        }
+    }
+
     /// The engine's line wins over a named outfit, and the reply carries no
     /// outfit stored before.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

@@ -38,6 +38,8 @@ const STORY_LIFE_CHOICES_CAP: i64 = 10;
 
 /// Fixed engine-owned rules (spec §3.3). The operator filter_prompt carries
 /// tone / genre / category vocabulary / per-field richness; these are the floor.
+/// Rule 7, the world her life is set in, follows them in one of its three
+/// wordings (`worldview_sentence`), then [`STORY_DIRECTOR_RULES_TAIL`].
 const STORY_DIRECTOR_RULES: &str = "规则：\
 1) 用户在场：感情线应当包含用户，但用户的言行只能取自聊天记录，绝不编造用户做过的事或说过的话。\
 2) 关系定性以聊天记录为准（例：用户明确告白且角色答应，才能视为情侣）；亲密度数值仅供参考。\
@@ -47,9 +49,24 @@ backstory 是 canon，不可与之冲突。每轮输出更新后的完整 insigh
 每轮根据 current_time 刷新相对时间表述。\
 5) events：当期发生的具体生活事件（工作进展、感情进展、生活进展等，类目见系统指示），\
 每条一句、自成一体、适合单独召回；避免与近期事件重复。\
-6) digest：1-2 句该角色当前人生近况。\
+6) digest：1-2 句该角色当前人生近况。";
+
+/// Rule 7 under a custom worldview.
+const STORY_WORLDVIEW_RULE: &str = "\
 7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，\
-不得引入与其冲突的元素。\
+不得引入与其冲突的元素。";
+
+/// What rule 7 ends with when the persona carries a `world`.
+const STORY_WORLDVIEW_CLAUSE: &str =
+    "；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。";
+
+/// Rule 7 for an owner with no custom worldview.
+const STORY_CARD_WORLD_RULE: &str = "\
+7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，\
+不得引入与其冲突的元素。";
+
+/// The rules after rule 7.
+const STORY_DIRECTOR_RULES_TAIL: &str = "\
 8) life_events 与 life_choices 是引擎记录的、已经发生的事：不得改写、否认或挪动时间，\
 也不得与 told / asked 的讲述原文矛盾；可以作为 events 与 insight 的素材展开\
 （例：刚分手之后更新 romance_history；告白、求婚或分手之后更新 user_relationship）。\
@@ -203,13 +220,17 @@ fn life_choice_value(
     Some(v)
 }
 
-/// Assemble the story director's user message.
+/// Assemble the story director's user message. `worldview` is the owner's
+/// custom text, absent from the data for an owner with none; a persona whose
+/// card names a world carries it as `persona.world` (spec 2026-12-10-card-
+/// v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-
+/// design.md §3.1, §3.2).
 fn story_user_payload(
     now: chrono::DateTime<chrono::Utc>,
     persona: &StoryPersona,
     row: &StoryInsightRow,
     evidence: &StoryEvidence,
-    worldview: &str,
+    worldview: Option<&str>,
 ) -> String {
     let recent_events = &evidence.recent_events;
     let affinity = evidence.affinity.as_ref();
@@ -260,9 +281,9 @@ fn story_user_payload(
         .iter()
         .filter_map(|c| life_choice_value(c, now))
         .collect();
-    let data = serde_json::json!({
+    let world = super::scene::world_line(&persona.art_metadata);
+    let mut data = serde_json::json!({
         "current_time": now.to_rfc3339(),
-        "worldview": worldview,
         "persona": {
             "name": persona.name,
             "personality": persona.tip_personality,
@@ -284,8 +305,21 @@ fn story_user_payload(
         "current_background": current_background,
         "life_choices": life_choices,
     });
+    if let Some(worldview) = worldview {
+        data["worldview"] = serde_json::Value::String(worldview.to_string());
+    }
+    let rule = super::world::worldview_sentence(
+        worldview,
+        world.is_some(),
+        STORY_WORLDVIEW_RULE,
+        STORY_WORLDVIEW_CLAUSE,
+        STORY_CARD_WORLD_RULE,
+    );
+    if let Some(world) = world {
+        data["persona"]["world"] = serde_json::Value::String(world);
+    }
     format!(
-        "{header}\n\n{}\n\n{PERSONA_STORY_INSIGHTS_SCHEMA}\n{STORY_DIRECTOR_RULES}",
+        "{header}\n\n{}\n\n{PERSONA_STORY_INSIGHTS_SCHEMA}\n{STORY_DIRECTOR_RULES}{rule}{STORY_DIRECTOR_RULES_TAIL}",
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
 }
@@ -450,18 +484,13 @@ async fn direct_story(
         return Err("story row missing after claim".into());
     };
     let world_repo = eros_engine_store::world::WorldRepo { pool: &state.pool };
-    let Some((worldview, _, _)) = world_repo
+    let (worldview, _, _) = world_repo
         .worldview_state(owner)
         .await
-        .map_err(|e| format!("worldview load failed: {e}"))?
-    else {
-        // claim_due (story gate, Task 4) required a worldview; it vanished
-        // between claim and round — release and wait for it to reappear.
-        return Err("worldview missing at story round time".into());
-    };
+        .map_err(|e| format!("worldview load failed: {e}"))?;
     let now = chrono::Utc::now();
     let evidence = load_evidence(&state.pool, owner, instance, resolved.context_days, now).await?;
-    let payload = story_user_payload(now, &persona, &row, &evidence, &worldview);
+    let payload = story_user_payload(now, &persona, &row, &evidence, worldview.as_deref());
     let req = ChatRequest {
         model: resolved.model.clone(),
         fallback_model: resolved.fallback_model.clone(),
@@ -587,7 +616,7 @@ mod tests {
             &fixture_persona(),
             &fixture_row(false),
             &StoryEvidence::default(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(init.contains("初始化这个角色的人生"));
         assert!(init.contains("咖啡店店主"), "backstory in payload");
@@ -605,7 +634,7 @@ mod tests {
                 chat: vec![("最近好吗".into(), "在忙开店".into())],
                 ..Default::default()
             },
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(cont.contains("延续这个角色的人生"));
         assert!(cont.contains("上周修好了咖啡机"));
@@ -619,7 +648,7 @@ mod tests {
             &fixture_persona(),
             &fixture_row(false),
             &StoryEvidence::default(),
-            "古代宫廷",
+            Some("古代宫廷"),
         );
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("古代宫廷"));
@@ -627,6 +656,110 @@ mod tests {
             p.contains("必须发生在 worldview"),
             "worldview rule appended"
         );
+    }
+
+    /// The story director's rules under a custom worldview, as one line.
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 用户在场：感情线应当包含用户，但用户的言行只能取自聊天记录，绝不编造用户做过的事或说过的话。2) 关系定性以聊天记录为准（例：用户明确告白且角色答应，才能视为情侣）；亲密度数值仅供参考。3) insight 是人生底座：只输出固定 schema 中的栏位，不要新增/改名。首轮先把 backstory 烤入再丰富；backstory 是 canon，不可与之冲突。每轮输出更新后的完整 insight（全量替换）。4) 经历类内容用相对时间（n年前/n个月前/n天前）和人生阶段（x岁时、上大学时）记录；每轮根据 current_time 刷新相对时间表述。5) events：当期发生的具体生活事件（工作进展、感情进展、生活进展等，类目见系统指示），每条一句、自成一体、适合单独召回；避免与近期事件重复。6) digest：1-2 句该角色当前人生近况。7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，不得引入与其冲突的元素。8) life_events 与 life_choices 是引擎记录的、已经发生的事：不得改写、否认或挪动时间，也不得与 told / asked 的讲述原文矛盾；可以作为 events 与 insight 的素材展开（例：刚分手之后更新 romance_history；告白、求婚或分手之后更新 user_relationship）。current_background 是角色此刻所处的状态，会按 when 结束：digest 与 insight 不得与它矛盾；写到它时写成有终点的事（这几天在外地出差），不要写成长期状态。9) affinity_reference.relationship_status 是引擎记录的关系状态（none=引擎尚未记录，以聊天记录为准，dating=交往中，partner=伙伴，peer=同事，fwb=伙伴也是情人，situationship=同事私下交往，engaged=已订婚，ex=前任），affinity_reference.cold_war=true 表示两人正在冷战：user_relationship 不得与之矛盾。";
+
+    fn persona_in(art: serde_json::Value) -> StoryPersona {
+        StoryPersona {
+            art_metadata: art,
+            ..fixture_persona()
+        }
+    }
+
+    fn payload_in(persona: &StoryPersona, worldview: Option<&str>) -> String {
+        story_user_payload(
+            fixed_now(),
+            persona,
+            &fixture_row(false),
+            &StoryEvidence::default(),
+            worldview,
+        )
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.2: with a custom worldview and a
+    /// persona that carries no `world`, the payload is what it was, to the
+    /// byte.
+    #[test]
+    fn payload_under_a_worldview_and_no_world_is_unchanged() {
+        for art in [
+            serde_json::json!({"backstory": "咖啡店店主"}),
+            serde_json::json!({"setting": "nowhere", "funny": true}),
+            serde_json::json!({"setting": ["nowhere", 3]}),
+        ] {
+            let data = serde_json::json!({
+                "current_time": fixed_now().to_rfc3339(),
+                "worldview": "现代都市",
+                "persona": {
+                    "name": "Aria",
+                    "personality": "温柔",
+                    "profile": art,
+                },
+                "current_insight": null,
+                "current_digest": null,
+                "recent_events": [],
+                "affinity_reference": null,
+                "recent_chat": [],
+                "life_events": [],
+                "current_background": null,
+                "life_choices": [],
+            });
+            assert_eq!(
+                payload_in(&persona_in(art.clone()), Some("现代都市")),
+                format!(
+                    "初始化这个角色的人生：先把 backstory 烤入 insight 底座，再补足其余栏位的丰富度，并生成当期 events。\n\n{}\n\n{PERSONA_STORY_INSIGHTS_SCHEMA}\n{RULES_UNDER_WORLDVIEW}",
+                    serde_json::to_string_pretty(&data).unwrap()
+                ),
+                "{art}"
+            );
+        }
+    }
+
+    /// §3.1, §3.2: a persona whose card names a known world carries it as
+    /// `persona.world`, a composite as its joined line, and rule 7 takes the
+    /// wording that fits, between rules 6 and 8.
+    #[test]
+    fn payload_carries_the_personas_world() {
+        let (before, after) = RULES_UNDER_WORLDVIEW.split_once("7) ").unwrap();
+        let (rule_7, tail) = after.split_once("8) ").unwrap();
+        let composite = persona_in(serde_json::json!({"setting": ["shang", "unclothed"]}));
+
+        let p = payload_in(&composite, Some("古代宫廷"));
+        let d = data(&p);
+        assert_eq!(d["worldview"], "古代宫廷");
+        assert_eq!(d["persona"]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+        assert_eq!(
+            d["persona"]["profile"]["setting"],
+            serde_json::json!(["shang", "unclothed"])
+        );
+        assert!(
+            p.ends_with(&format!(
+                "{before}7) {}；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。8) {tail}",
+                rule_7.strip_suffix('。').unwrap()
+            )),
+            "{p}"
+        );
+
+        let by_card = format!(
+            "{before}7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。8) {tail}"
+        );
+        for (persona, world) in [
+            (composite, Some("酒池肉林的商朝 + 没有衣服存在的纪元")),
+            (
+                persona_in(serde_json::json!({"setting": "modern"})),
+                Some("现代"),
+            ),
+            (fixture_persona(), None),
+        ] {
+            let p = payload_in(&persona, None);
+            let d = data(&p);
+            assert!(d.get("worldview").is_none(), "{p}");
+            assert!(!p.contains("worldview"), "{p}");
+            assert_eq!(d["persona"].get("world").and_then(|w| w.as_str()), world);
+            assert!(p.ends_with(&by_card), "{p}");
+        }
     }
 
     /// The payload's data object: header, blank line, pretty JSON, blank
@@ -690,7 +823,7 @@ mod tests {
             &fixture_persona(),
             &fixture_row(true),
             evidence,
-            "现代都市",
+            Some("现代都市"),
         )
     }
 
@@ -1056,7 +1189,7 @@ mod tests {
             &fixture_persona(),
             &fixture_row(true),
             &evidence,
-            "现代都市",
+            Some("现代都市"),
         );
         let d = data(&p);
         let labels: Vec<_> = d["life_events"]
@@ -1263,6 +1396,106 @@ mod tests {
         .await
         .expect("the sweeper must record its generation");
         assert!(model.is_some());
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.3: an owner without a worldview row is
+    /// claimed by the stories scan and its round runs on the world the
+    /// persona's card names.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_owner_without_a_worldview_is_storied(pool: sqlx::PgPool) {
+        use wiremock::matchers::{method, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let owner = Uuid::new_v4();
+        let genome_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_genomes (name, system_prompt, art_metadata) \
+             VALUES ('S','p','{\"setting\":[\"fantasy\",\"dream\"]}'::jsonb) RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let inst: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_instances (genome_id, owner_uid) VALUES ($1,$2) RETURNING id",
+        )
+        .bind(genome_id)
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.world_enrollments (owner_uid, stories_enabled) VALUES ($1, true)",
+        )
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.world_states (owner_uid, seed, digests) VALUES ($1, '{}', '{}')",
+        )
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2)")
+            .bind(owner)
+            .bind(inst)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let reply = serde_json::json!({
+            "insight": {"occupation": "游吟诗人"},
+            "digest": "在集市上卖唱",
+            "events": []
+        });
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "gen-story", "model": "w/s",
+                "choices": [{"message": {"content": reply.to_string()}}],
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.world_stories_director]\nmodel=\"w/s\"\nfilter_prompt=\"live\"\n",
+            )
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let resolved = state.model_config.resolve_world_stories_director().unwrap();
+
+        assert_eq!(run_stories_scan(&state, &resolved).await.unwrap(), 1);
+
+        let reqs = mock.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        let p = body["messages"][1]["content"].as_str().unwrap();
+        let d = data(p);
+        assert!(d.get("worldview").is_none(), "{p}");
+        assert_eq!(d["persona"]["world"], "奇幻 + 梦境，什么都可能发生");
+        assert!(
+            p.contains("7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。8) "),
+            "{p}"
+        );
+        let (occ, digest): (Option<String>, String) = sqlx::query_as(
+            "SELECT occupation, digest FROM engine.persona_story_insights WHERE instance_id = $1",
+        )
+        .bind(inst)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(occ.as_deref(), Some("游吟诗人"));
+        assert_eq!(digest, "在集市上卖唱");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
