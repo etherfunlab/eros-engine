@@ -83,6 +83,11 @@
 # whose card sets fear_cold gets 身上只披着一件外套，里面什么都没穿 in place
 # of 什么都没穿 on a dry naked event other than sunbathing, or naked in sex,
 # until she accepts an ask_strip or a strip in that event.
+# While her doing_makeup or changing_clothes is under way, what she wears is
+# followed by ，解开了一半 (衣服 when nothing else says what she wears; a line
+# that is already 什么都没穿 or 半裸, or already half undone, stays so), for
+# any pair, except on a picture an accepted ask_wear or a passion act dresses;
+# a persona whose decorum is love stays dressed while she does her makeup.
 # When the chat request carries user_gender and an event she shares with the
 # user is live, one more labeled section ([对方]) gives the partner's gender
 # (男性 / 女性). A custom prompt should say the partner is drawn as that gender.

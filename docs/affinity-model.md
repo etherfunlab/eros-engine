@@ -273,11 +273,12 @@ roll can refuse whatever the judge says
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
-  `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
-  `cycle_together` and `ride_horse_together` touch Bond; their naturism counterparts
+  `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`,
+  `spar_together`, `hunt_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
+  `cycle_together`, `ride_horse_together` and `camp_together` touch Bond; the naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
-  `sex_together` that names its act, touch both lines; every other physical action touches
-  Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
+  `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
+  other physical action touches Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
   ends at or above `0` scales both axes of the line by the same factor, so their ratio is kept;
   one that ends below `0` moves both by the same amount, and an axis that would pass the line's
   floor stops there, the rest taken off the other. The drop is computed from
@@ -302,14 +303,14 @@ roll can refuse whatever the judge says
   `toilet_together` to a machine persona. None of the refusals for the pair's scope is made when
   its Chemistry is at tier 5
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
-  `fight_together`, `cycle_together`, `disco_together`, `view_house_together` or
-  `high_speed_rail_together` to a persona whose world (`setting`) lacks its event
+  `fight_together`, `cycle_together`, `disco_together`, `view_house_together`,
+  `high_speed_rail_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
   ([a world without clothes](life-events-needs.md#a-world-without-clothes)). The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
-  `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`
-  or `cook_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
+  `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
+  `cook_together` or `bbq_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,

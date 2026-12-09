@@ -71,9 +71,9 @@ value of the wrong shape reads as absent.
 | `possessions` | array of strings | Things she owns, merged with the instance's item rows. |
 | `wardrobe` | array of strings | Clothes she can wear, merged with the instance's item rows. |
 | `moody` | boolean | Whether her moods run high: `true` makes an emotional reply three times as likely, `false` a third as likely, and weighs the thirteen conflict life events the same way ([life-events-needs.md](../life-events-needs.md#conflict-by-target)). Read by the chat tone draw ([model-config.md](../model-config.md#tones--chat-tones-chat-task-only)) and by life events; it reaches no prompt. |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | boolean | Whether she smokes, drinks, uses weed, drinks coffee, loves good food, has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: how fast her craving for what she's hooked on builds, what it names, and how she takes a `give` of the thing each key is for (`cigarette`, `alcohol`, `herb`, `coffee`, `cuisine`, `dessert`, `ice_treat`, `milk_tea`; `salty` and `spicy` are the key of no item, `hotpot` the key of the `hotpot_together` action, `cooking` the key of the `cook_together` action), or the user's ask to smoke, smoke weed, drink, eat hot pot or cook with her. A treat of the user's (`treat_meal`, `treat_milk_tea`) and the user's ask that she treat (`ask_treat_meal`, `ask_treat_milk_tea`) are read as a `give` of `cuisine` or `milk_tea`. `smoking`, `alcoholic` and `drug` set to `true` also let life events draw her smoking, drinking and smoking weed. See [life-events-needs.md](../life-events-needs.md#persona-settings). |
-| `diet` | boolean | Whether she is on a diet: `true` makes her turn down a `give` of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, and a meal the user treats her to or asks her to treat (`treat_meal`, `ask_treat_meal`), two times in three, whatever her other keys say. Soup and drinks, `milk_tea` included, pass. It is not a habit: it does not move her craving. See [life-events-needs.md](../life-events-needs.md#persona-settings). |
-| `dance`, `naturism`, `risky` | string | Each `love`, `neutral` or `dislike`; absent or any other value reads as `neutral`. How she takes a kind of action: `dance` a dance (`ask_dancing`, `dance_together`), `naturism` a naturism together action or an `ask_wear` of `underwear` (while the `underwear` key is `neutral`), `towel`, `leaves` or `naked_apron` (in `battle_maidens` a `neutral` or absent `naturism` reads as `love`, and in `unclothed` it reads none of them: [the worlds](#the-worlds)), `risky` a thrill together action, an `ask_wear` of `topless`, or a `bet` when `bet` is `neutral`. `love` makes her accept two times in three before the judge is asked, `dislike` refuse two times in three. `risky` is read the same way on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](../life-events-needs.md#the-passion-group)). They reach no prompt. See [life-events-needs.md](../life-events-needs.md#what-she-loves-and-dislikes). |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | boolean | Whether she smokes, drinks, uses weed, drinks coffee, loves good food, has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: how fast her craving for what she's hooked on builds, what it names, and how she takes a `give` of the thing each key is for (`cigarette`, `alcohol`, `herb`, `coffee`, `cuisine`, `dessert`, `ice_treat`, `milk_tea`; `salty` and `spicy` are the key of no item, `hotpot` the key of the `hotpot_together` action, `cooking` the key of the `cook_together` action), or the user's ask to smoke, smoke weed, drink, eat hot pot or cook with her. A treat of the user's (`treat_meal`, `treat_milk_tea`), the user's ask that she treat (`ask_treat_meal`, `ask_treat_milk_tea`) and a barbecue (`bbq_together`) are read as a `give` of `cuisine` or `milk_tea`. `smoking`, `alcoholic` and `drug` set to `true` also let life events draw her smoking, drinking and smoking weed. See [life-events-needs.md](../life-events-needs.md#persona-settings). |
+| `diet` | boolean | Whether she is on a diet: `true` makes her turn down a `give` of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, and a meal the user treats her to or asks her to treat (`treat_meal`, `ask_treat_meal`), two times in three, whatever her other keys say. Soup and drinks, `milk_tea` included, pass. It is not a habit: it does not move her craving. See [life-events-needs.md](../life-events-needs.md#persona-settings). |
+| `dance`, `naturism`, `risky` | string | Each `love`, `neutral` or `dislike`; absent or any other value reads as `neutral`. How she takes a kind of action: `dance` a dance (`ask_dancing`, `dance_together`), `naturism` a naturism together action or an `ask_wear` of `underwear` (while the `underwear` key is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron` (in `battle_maidens` a `neutral` or absent `naturism` reads as `love`, and in `unclothed` it reads none of them: [the worlds](#the-worlds)), `risky` a thrill together action (a `fight_together` or `spar_together` only while `fighting` is `neutral`), an `ask_wear` of `topless`, or a `bet` when `bet` is `neutral`. `love` makes her accept two times in three before the judge is asked, `dislike` refuse two times in three. `risky` is read the same way on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](../life-events-needs.md#the-passion-group)). They reach no prompt. See [life-events-needs.md](../life-events-needs.md#what-she-loves-and-dislikes). |
 | `reading` | string | `love`, `neutral` or `dislike`; absent or any other value reads as `neutral`. Whether she loves to read. `love` adds 你爱看书。 to the reply prompt, `dislike` 你不爱看书。 ([the trait sentences](#the-trait-sentences)). Life events weigh the `reading` event 3 times with `love` and a third with `dislike` ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
 | `bet` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she loves a bet. `love` adds 你爱打赌。, `dislike` 你不爱打赌。. With `love` or `dislike` it is the key a `bet` action reads before the judge, in place of `risky`; with `neutral` the `bet` is `risky`'s, as before ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)). |
 | `traditional`, `loves_family` | boolean | `traditional: true` adds 你看重传统价值，比如一夫一妻、孝道。, `loves_family: true` adds 你很爱家人。. Nothing else reads them. |
@@ -81,7 +81,7 @@ value of the wrong shape reads as absent.
 | `fear_cold` | boolean | `true` adds 你怕冷。. It lowers the taste the user's `ski_together` and `ski_naked_together` are read by one step, so with `risky` and `naturism` neutral she turns them down two times in three before the judge ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)); she keeps a coat over her shoulders when the engine has her naked on dry land, in every world but `unclothed` ([the coat](../life-events-needs.md#the-coat)); and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it as 怕冷. |
 | `fear_heat` | boolean | `true` adds 你怕热。. She turns down the user's `sauna_together`, `hot_spring_together`, `sunbathe_together` and `hotpot_together` two times in three before the judge, and `hot_spring_naked_together` one step lower than `naturism` reads it ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)); life events weigh `want_hot_spring` and `want_sauna` a third ([life-events-needs.md](../life-events-needs.md#persona-settings)); and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it as 怕热. |
 | `narcissistic` | boolean | `true` adds 你很自恋。, and life events weigh `taking_selfie` 3 times ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
-| `decorum` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she minds looking presentable. `love` adds 你爱体面，随时重视形象和专业。, `dislike` 你不在乎体面。, and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads them as 爱体面 and 不在乎体面. |
+| `decorum` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she minds looking presentable. `love` adds 你爱体面，随时重视形象和专业。, `dislike` 你不在乎体面。, and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads them as 爱体面 and 不在乎体面. `love` also keeps her dressed while she does her makeup, where any other value has her half undone ([doing her makeup, changing clothes](../life-events-needs.md#doing-her-makeup-changing-clothes)). |
 | `politics` | string | Her political stance: `left`, `right`, `anarchist`, `utopian` or `apolitical`; absent or any other value adds nothing. It adds one sentence: 你的政治立场偏左。, 你的政治立场偏右。, 你共情无政府主义者。, 你向往乌托邦。 or 你不太懂政治。. Nothing else reads it: not the judge, the image tasks, life events or model routing, whose `allow_politics` trait is unrelated. No sentence tells her when to raise the subject or avoid it. |
 | `empathy` | boolean | `true` adds 你很有同理心，能体会别人的感受。, `false` 你不太有同理心，很难体会别人的感受。 ([the trait sentences](#the-trait-sentences)). Nothing else reads it. |
 | `carsick` | boolean | `true` adds 你容易晕车。, and the cue of three life events, `on_a_bus`, `on_a_taxi` and `on_a_carriage`, closes with 你晕车了，有点难受。 ([life-events-needs.md](../life-events-needs.md#on-the-move)). It moves no weight: she rides as often as she would without it. |
@@ -91,6 +91,8 @@ value of the wrong shape reads as absent.
 | `gaming` | string | What she plays: `nintendo`, `microsoft`, `sony`, `arcade`, `retro` or `none`; absent or any other value adds nothing. It adds one sentence: 你爱玩任天堂的游戏。, 你爱玩微软 Xbox 的游戏。, 你爱玩索尼 PlayStation 的游戏。, 你爱玩街机。, 你爱玩老游戏，比如雅达利和世嘉的。 or 你不玩电子游戏。. Life events weigh the `gaming` event 3 times with one of the first five and never draw it with `none` ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
 | `love_animal` | string | The animal she loves: `dog`, `cat`, `cow`, `sheep`, `chicken`, `bird`, `penguin`, `monkey`, `human`, `none` or `scare`; absent or any other value adds nothing. It adds one sentence: 你喜欢狗。, 你喜欢猫。, 你喜欢牛。, 你喜欢羊。, 你喜欢鸡。, 你喜欢鸟。, 你喜欢企鹅。, 你喜欢猴子。, 你最喜欢的动物是人。, 你对动物没什么感觉。 or 你怕动物。. Life events weigh `animal_encounter` 3 times with one of the first eight, and `bird_encounter` 3 times too with `bird`; `human`, `none` and `scare` move no weight, and no value rules either event out ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
 | `underwear` | string | `love`, `neutral` or `dislike`, read as `reading` is. `love` adds 你爱穿好看的内衣。, `dislike` 你不爱穿内衣。. With `love` or `dislike` it is the key an `ask_wear` of `underwear` or `lingerie` reads before the judge, the `underwear` style in place of `naturism` ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)), and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads them as 爱穿好看的内衣 and 不爱穿内衣. |
+| `fighting` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she loves a fight. `love` adds 你爱打架。, `dislike` 你不爱打架。. With `love` or `dislike` it is the key the user's `fight_together` and `spar_together` read before the judge, in place of `risky`; with `neutral` they are `risky`'s. Her world comes first: where it has no `fighting_together`, a `fight_together` is refused whatever `fighting` says. It reads neither a quarrel nor a hunt ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)). |
+| `camping` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she loves camping. `love` adds 你爱露营。, `dislike` 你不爱露营。. With `love` or `dislike` it is the key the user's `camp_together` reads before the judge ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)). |
 | `health` | string | `weak`, `normal` or `strong`. Read by life events. |
 | `period` | boolean | Whether she has a period. Absent: a female human has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `female`, never has one. Read by life events, by the user's sex and water actions during her period, and by her asks ([her cycle](../life-events-needs.md#her-cycle)). |
 | `prefer_trip` | boolean | Read by life events. |
@@ -101,7 +103,7 @@ value of the wrong shape reads as absent.
 | `hygienic` | boolean | Whether she loves being clean. Read by life events, and by when she asks the user to take a bath together. |
 | `employed` | string | `free`, `part_time` or `full_time`: how much of her day is work. Absent or any other value reads as `part_time`. Read by life events, and by the chat tone draw: `full_time` is career-minded, so with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](../life-events-needs.md#at-work)). |
 | `outdoorsy` | string | `outdoor`, `neutral` or `indoor`: whether she leans outdoors or stays in. Absent or any other value reads as `neutral`. Read by life events. |
-| `setting` | string | The world she lives in, one of twenty-eight words ([the worlds](#the-worlds)); absent or any other value reads as `modern`. Twenty-seven life-event kinds are bound to a world, and each world has a list of the ones it has; `strip` and `streaking` fit every world but `unclothed` ([life-events-needs.md](../life-events-needs.md#her-world)). Read by life events, which never draw a kind her world lacks; by the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together` and `high_speed_rail_together`, each refused before the judge when her world lacks its event, and in `unclothed` by the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing, each refused the same way; by what she wears, 什么都没穿 in every picture and reply in `unclothed` and torn in a fight in `battle_maidens`; by the taste roll on a naturism action in those two worlds; and by the [scene director](../model-config.md#taskspde_scene--the-scene-director-opt-in) and the scene secretary, whose `[角色]` line names her world. |
+| `setting` | string | The world she lives in, one of twenty-eight words ([the worlds](#the-worlds)); absent or any other value reads as `modern`. Each world is in one of four classes, which the engine derives from `setting` and which is no key of the card ([the worlds](#the-worlds)). Twenty-eight life-event kinds are bound to a world, and each world has a list of the ones it has; `strip`, `streaking` and `changing_clothes` fit every world but `unclothed` ([life-events-needs.md](../life-events-needs.md#her-world)). Read by life events, which never draw a kind her world lacks; by the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together`, each refused before the judge when her world lacks its event, and in `unclothed` by the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing, each refused the same way; by what she wears, 什么都没穿 in every picture and reply in `unclothed` and torn in a fight or a spar in `battle_maidens`; by the taste roll on a naturism action in those two worlds; and by the [scene director](../model-config.md#taskspde_scene--the-scene-director-opt-in) and the scene secretary, whose `[角色]` line names her world. |
 
 The last eleven are accepted on a BYOC instance, where only four have an effect:
 `setting`, on the user's actions her world rules out, on what she wears and the
@@ -112,58 +114,66 @@ line; `employed`, on the `focused` tone off work; and
 
 ### The worlds
 
-`setting` is `modern` (the default), `fantasy`, or one of twenty-six more:
+`setting` is `modern` (the default, class `modern`), `fantasy` (class
+`fantasy`), or one of twenty-six more:
 
-| Value | World |
-|---|---|
-| `cyberpunk` | A neon city run by corporations. |
-| `wasteland` | After the end of the world. |
-| `steampunk` | Brass, steam and gaslight. |
-| `digital` | An electronic future of light and grids. |
-| `monster_trainer` | Creatures their trainers catch, raise and battle. |
-| `ancient` | Antiquity. |
-| `medieval` | The Middle Ages. |
-| `renaissance` | The Renaissance. |
-| `age_of_discovery` | The age of sail and discovery. |
-| `industrial_revolution` | Steam, factories and railways. |
-| `mmorpg` | The adventure world of an online role-playing game. |
-| `racing` | A modern world that turns on motor racing. |
-| `steppe` | The steppe, among nomads. |
-| `ancient_rome` | Ancient Rome. |
-| `ancient_greece` | Ancient Greece. |
-| `ancient_egypt` | Ancient Egypt. |
-| `hellenistic` | The Hellenistic age. |
-| `paleolithic` | The Old Stone Age. |
-| `mythology` | A world of gods and myths. |
-| `shang` | The Shang court of the lake of wine and the forest of meat. |
-| `space` | A space age where aliens have come and samurai are still about. |
-| `communist_utopia` | The communist world of great harmony. |
-| `dream` | A dream, where anything can happen. |
-| `wartime_spy` | The world of the Second World War's secret agents. |
-| `unclothed` | An era in which clothes do not exist. |
-| `battle_maidens` | The battle maidens' land, whose fighters do not mind being seen. |
+| Value | World | Class |
+|---|---|---|
+| `cyberpunk` | A neon city run by corporations. | `cyber` |
+| `wasteland` | After the end of the world. | `scifi` |
+| `steampunk` | Brass, steam and gaslight. | `scifi` |
+| `digital` | An electronic future of light and grids. | `cyber` |
+| `monster_trainer` | Creatures their trainers catch, raise and battle. | `modern` |
+| `ancient` | Antiquity. | `fantasy` |
+| `medieval` | The Middle Ages. | `fantasy` |
+| `renaissance` | The Renaissance. | `fantasy` |
+| `age_of_discovery` | The age of sail and discovery. | `fantasy` |
+| `industrial_revolution` | Steam, factories and railways. | `modern` |
+| `mmorpg` | The adventure world of an online role-playing game. | `fantasy` |
+| `racing` | A modern world that turns on motor racing. | `modern` |
+| `steppe` | The steppe, among nomads. | `fantasy` |
+| `ancient_rome` | Ancient Rome. | `fantasy` |
+| `ancient_greece` | Ancient Greece. | `fantasy` |
+| `ancient_egypt` | Ancient Egypt. | `fantasy` |
+| `hellenistic` | The Hellenistic age. | `fantasy` |
+| `paleolithic` | The Old Stone Age. | `fantasy` |
+| `mythology` | A world of gods and myths. | `fantasy` |
+| `shang` | The Shang court of the lake of wine and the forest of meat. | `fantasy` |
+| `space` | A space age where aliens have come and samurai are still about. | `scifi` |
+| `communist_utopia` | The communist world of great harmony. | `modern` |
+| `dream` | A dream, where anything can happen. | `modern` |
+| `wartime_spy` | The world of the Second World War's secret agents. | `modern` |
+| `unclothed` | An era in which clothes do not exist. | `modern` |
+| `battle_maidens` | The battle maidens' land, whose fighters do not mind being seen. | `fantasy` |
+
+The class groups the worlds: `modern` from the Industrial Revolution on,
+`fantasy` for fantasy and every age before it, `scifi` for science fiction and
+steampunk, `cyber` for cyberpunk. It carries the part of the list of
+world-bound kinds its worlds share, and each world adds or removes kinds from
+it. It is not a card key: the engine derives it from `setting`, and an absent
+or unknown `setting` is `modern`.
 
 No world takes the name of a franchise: a card that means a particular one
-says so in its `system_prompt`. The world decides which of the twenty-seven
+says so in its `system_prompt`. The world decides which of the twenty-eight
 world-bound life-event kinds she has, and nothing else is written per world
 but for what two worlds do to her clothes and to `naturism`: no cue, label or
 item word changes with it, and the judge, the image composer, the voice prompt
 and the wardrobe steward do not read it.
 
-- **`unclothed`** has the modern list without `saw_clothes`, and never draws
-  `strip` or `streaking`. She wears 什么都没穿 in every picture and every reply,
+- **`unclothed`** has the `modern` class's list without `saw_clothes`, and never
+  draws `strip`, `streaking` or `changing_clothes`. She wears 什么都没穿 in every picture and every reply,
   a group speaker's and a message she sends on her own included, over every
   other line, so the wardrobe steward is never asked; no coat, swimsuit, towel,
   sauna ladder or half undress applies, and the user's `fkk` changes nothing
   she wears. The user's `ask_wear`, `strip`, `ask_strip` and a `gift` of
   `kind: clothing` are refused before the judge at no cost. `naturism` reads no
   action, while `fear_cold` and `fear_heat` still apply.
-- **`battle_maidens`** has fantasy's list. A `naturism` that is `neutral` or
-  absent reads as `love`. While `fighting_together` is under way, the turn that
-  starts it included, her clothing line in the picture and the reply reads
+- **`battle_maidens`** has the `fantasy` class's list. A `naturism` that is
+  `neutral` or absent reads as `love`. While `fighting_together` or
+  `sparring_together` is under way, the turn that starts it included, her clothing line in the picture and the reply reads
   `{line}，在战斗中被撕破了大半`, or `衣服在战斗中被撕破了大半` with no line;
   什么都没穿 and the coat line stay as they are, and the stored outfit and the
-  picture's `inputs.clothing` keep the untorn line.
+  picture's `inputs.clothing` keep the untorn line. A hunt tears nothing.
 
 Her trait sentences (`decorum`, `underwear`, `fear_cold` and the rest) and the
 card's `wardrobe` stay as the card writes them in every world. The kinds each
@@ -172,11 +182,11 @@ world has, both worlds' rules, and the words of the scene tasks' line, are in
 
 ### The trait sentences
 
-Nineteen keys add one sentence each to the reply prompt: `reading`, `bet`,
+Twenty-one keys add one sentence each to the reply prompt: `reading`, `bet`,
 `traditional`, `loves_family`, `loves_money`, `fear_cold`, `fear_heat`,
 `narcissistic`, `decorum`, `politics`, `empathy`, `carsick`, `avoidant`,
-`likes_butt`, `likes_chest`, `likes_legs`, `gaming`, `love_animal` and
-`underwear`, in that order. They come last beside her identity: after her
+`likes_butt`, `likes_chest`, `likes_legs`, `gaming`, `love_animal`,
+`underwear`, `fighting` and `camping`, in that order. They come last beside her identity: after her
 origin, the lucky-colour sentence and the music-taste sentence
 (`你的音乐品味是{music_taste}。`), each of which is there only when the card
 has its key. A taste key adds its sentence for `love` and `dislike` and none
@@ -200,7 +210,8 @@ and the habit keys add no sentence.
   `half_demon_beast`, and twenty-four values of `setting`. A card of any
   version that writes one of the three `species` words renders its label.
   Nothing else about the document changes. Two more values of `setting`,
-  `unclothed` and `battle_maidens`, came after it without a new version.
+  `unclothed` and `battle_maidens`, and the `fighting` and `camping` keys came
+  after it without a new version.
 - **1.6** added the `cooking` habit key. It is documented in
   [eros-character-v1.6.md](eros-character-v1.6.md).
 - **1.5** added the `reading`, `bet`, `traditional`, `loves_family`,
