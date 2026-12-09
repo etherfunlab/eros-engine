@@ -304,7 +304,9 @@ roll can refuse whatever the judge says
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
   `fight_together`, `cycle_together`, `disco_together`, `view_house_together` or
   `high_speed_rail_together` to a persona whose world (`setting`) lacks its event
-  ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line. The other together actions,
+  ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
+  in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
+  ([a world without clothes](life-events-needs.md#a-world-without-clothes)). The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`
   or `cook_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
