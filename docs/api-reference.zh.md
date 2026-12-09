@@ -1216,7 +1216,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   `on_the_road` 和除 `on_a_boat` 外的每种交通工具都在其中；`strip`、`streaking` 和 `changing_clothes` 除 `unclothed` 外每个世界都抽（见[她的世界](life-events-needs.zh.md#她的世界)）。
 - **下雪有季节。** `snowing` 只在她钟表上的月份是十二月、一月或二月时抽取（她的钟表是 `art_metadata.timezone`，没有时用请求的 `user_timezone`，
   再没有用 `Asia/Singapore`）。engine 不知道她在哪个半球：南半球或热带的角色在这几个月也会下雪。`raining` 没有季节。
-- **打雷跟在下雨之后。** `thundering` 只在她最新的事件（不论种类）是 `raining`、并且结束不到一小时时抽取；在这一小时里，下雨让打雷在 `short` 内被抽到的概率是原来的三倍
+- **打雷跟在下雨之后。** `thundering` 只在她最新的事件（不论种类）是 `raining`、并且结束在一小时以内时抽取；在这一小时里，下雨让打雷在 `short` 内被抽到的概率是原来的三倍
   （见[下雨和下雪](life-events-needs.zh.md#下雨和下雪)）。
 - **她在等回答时什么都不抽。** 从她提出请求（不论哪一种生活选择）起，到它被回答或过期（24 小时）为止，角色任何一个 session 的抽取都返回
   `{"event": null, "message": null}`。带着已经抽过的 `event_key` 来重复调用，照样返回那个事件。

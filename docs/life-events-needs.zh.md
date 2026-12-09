@@ -209,7 +209,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
    - 调用方的 `kinds` 允许它（[见下](#调用方的-kinds)；不带表示全部 85 种）；
    - 它属于她的世界（见[下文](#她的世界)）；
    - `snowing` 还要她钟表上的月份是十二月、一月或二月（见[下文](#下雨和下雪)）；
-   - `thundering` 还要她最新的事件是 `raining`，并且结束不到一小时（见[下文](#下雨和下雪)）；
+   - `thundering` 还要她最新的事件是 `raining`，并且结束在一小时以内（见[下文](#下雨和下雪)）；
    - 过了它的门槛（见下）；
    - 它自己的冷却已过；
    - 它所属类别的冷却已过；
@@ -1706,7 +1706,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | 种类 | 标签 | 类别 | 权重 | 冷却 | 时长 | 门槛 | 提示 |
 |---|---|---|---|---|---|---|---|
 | `raining` | 外面在下雨 | `short` | 2 | 24 小时 | 1 小时 | 无 | `（外面下雨了。）`；`traveling_together` 期间为 `（你们一起出来玩，外面下雨了。）` |
-| `thundering` | 外面在打雷 | `short` | 2 | 24 小时 | 30 分钟 | 她最新的事件（不论种类）是 `raining`，并且在这次抽取之前不到 1 小时内结束 | `（外面打雷了。）`；`traveling_together` 期间为 `（你们一起出来玩，外面打雷了。）` |
+| `thundering` | 外面在打雷 | `short` | 2 | 24 小时 | 30 分钟 | 她最新的事件（不论种类）是 `raining`，并且在这次抽取之前 1 小时以内结束 | `（外面打雷了。）`；`traveling_together` 期间为 `（你们一起出来玩，外面打雷了。）` |
 | `snowing` | 外面在下雪 | `short` | 1 | 48 小时 | 1 小时 | 她钟表上的月份是十二月、一月或二月 | `（外面下雪了。）`；`traveling_together` 期间为 `（你们一起出来玩，外面下雪了。）` |
 
 会讲出来，不离线，不带图，每个世界都有，没有亲密度门槛，也不用 `emotional` 语气讲。三者都是中性的，既不算户外也不算室内，
@@ -1810,8 +1810,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `cyberpunk` | | |
 | `digital` | | `hospitalized`、`post_surgery`、`on_a_cruise`、`on_a_bus`、`on_a_taxi`、`on_a_plane`、`saw_bag`、`saw_clothes`、`out_shopping`、`admiring_art`、`cycling_together`、`house_viewing_together` |
 
-大类只是清单的写法，自己不决定任何事：同一大类的两个世界，只在两边都没有添或去掉某一种时才有相同的种类。每个世界除 `car_buying_together` 外的二十七种，
-就是卡 1.6.1 逐个世界给它定的那些。`modern`、`scifi` 和 `cyber` 三个大类里，除 `communist_utopia` 外每个世界都能买车，`industrial_revolution` 和 `wasteland` 也能；`fantasy` 大类里没有一个世界能买车。
+大类只是清单的写法，自己不决定任何事：同一大类的两个世界，只在两边都没有添或去掉某一种时才有相同的种类。`modern`、`scifi` 和 `cyber` 三个大类里，除 `communist_utopia` 外每个世界都能买车，`industrial_revolution` 和 `wasteland` 也能；`fantasy` 大类里没有一个世界能买车。
 
 角色的 `prefer_events` 里写了她的世界没有的种类，这一项不起作用。
 `fighting_together`、`cycling_together`、`disco_together`、`house_viewing_together`、`on_high_speed_rail_together` 和 `car_buying_together` 从不被抽到：写入的事件不属于她那个世界的一起做的动作，在判官之前就判为拒绝，而且不付任何代价，

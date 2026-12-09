@@ -1630,8 +1630,8 @@ and 想和你一起打猎. None carries a field. None happens in water, so her p
 any, and none has a naturism counterpart, so `fkk` puts both of them naked for any pair.
 
 - **A spar** is a friendly bout between the two of them, not a fight side by side
-  (`fight_together`): a thrill action that fits every world, where `fighting_together` is bound to
-  one. It rolls on `fighting` when that key is `love` or `dislike`, on `risky` otherwise
+  (`fight_together`): a thrill action that fits every world, where `fighting_together` is
+  world-bound. It rolls on `fighting` when that key is `love` or `dislike`, on `risky` otherwise
   ([what she loves and dislikes](#what-she-loves-and-dislikes)). In `battle_maidens` it tears her
   clothes as a fight does ([the battle maidens' world](#the-battle-maidens-world)).
 - **A quarrel** is one the user starts with her, as a scene: a general action whose refusal costs
@@ -1639,8 +1639,8 @@ any, and none has a naturism counterpart, so `fkk` puts both of them naked for a
   [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, her reply to it
   is `emotional`, accepted or refused, as a naturism action's is. It reads no cold war, status or
   life choice and writes none: what the judge scores on the turn is all the affinity it moves.
-- **Buying a car** is bound to a world: where her world lacks `car_buying_together`, every fantasy
-  world and `communist_utopia`, it is refused before the judge at no cost, as `view_house_together`
+- **Buying a car** is bound to a world: where her world lacks `car_buying_together`, every world of
+  the `fantasy` class and `communist_utopia`, it is refused before the judge at no cost, as `view_house_together`
   is ([her world](#her-world)). Accepted, it gives her nothing: no possession is written, no `car`
   give is implied, and `loves_money` does not read it.
 - **Camping** is general and lasts two to three hours. It rolls on `camping`, and it is one of the
@@ -2464,10 +2464,9 @@ removes. `dream` alone is not written this way: it has all twenty-eight.
 | `digital` | | `hospitalized`, `post_surgery`, `on_a_cruise`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `saw_bag`, `saw_clothes`, `out_shopping`, `admiring_art`, `cycling_together`, `house_viewing_together` |
 
 The classes are how the lists are written and decide nothing of their own: two worlds of one class
-have the same kinds only where neither adds or removes one. Each world's twenty-seven kinds other
-than `car_buying_together` are those card 1.6.1 set out for it, world by world. A car can be bought
-in every world of the `modern`, `scifi` and `cyber` classes but `communist_utopia`,
-`industrial_revolution` and `wasteland` included, and in no `fantasy` world.
+have the same kinds only where neither adds or removes one. A car can be bought in every world of
+the `modern`, `scifi` and `cyber` classes, `industrial_revolution` and `wasteland` included, except
+`communist_utopia`, and in no `fantasy` world.
 
 A persona whose `prefer_events` lists a kind her world lacks keeps a value that does nothing.
 `fighting_together`, `cycling_together`, `disco_together`, `house_viewing_together`,
