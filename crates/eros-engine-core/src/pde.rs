@@ -142,7 +142,10 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// 2026-12-09-card-v1-6-1-design.md §5.5). A `fight_together` or
 /// `spar_together` reads `fighting` when it is `love` or `dislike`, `risky`
 /// otherwise, and a `camp_together` reads `camping` (spec 2026-12-09-world-
-/// classes-six-together-actions-leaf-makeup-thunder-design.md §5). An action
+/// classes-six-together-actions-leaf-makeup-thunder-design.md §5). A
+/// `commit_crime_together` reads `love` for a persona who `loves_stealing`,
+/// in place of `risky` (spec 2026-12-10-card-v1-7-composite-worlds-world-
+/// system-follows-the-card-and-four-keys-design.md §4). An action
 /// her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
@@ -166,6 +169,7 @@ fn taste_of(
             fighting => fighting,
         }),
         UserAction::CampTogether => Some(persona.camping),
+        UserAction::CommitCrimeTogether if persona.loves_stealing => Some(Taste::Love),
         UserAction::Tip { .. } if persona.loves_money => Some(Taste::Love),
         UserAction::Give { item, .. } if persona.loves_money && is_valuable(*item) => {
             Some(Taste::Love)
@@ -295,8 +299,12 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 /// and-four-wear-styles-design.md §2.3); and in a world without toilets, a
 /// `toilet_together` (spec 2026-12-10-break-up-chemistry-ex-relations-seven-
 /// actions-and-card-v1-6-2-worlds-design.md §6.2). Such a refusal drops no
-/// line.
-pub fn world_ruled_out(event: &Event, setting: crate::events::Setting) -> bool {
+/// line. Of several worlds, a together action is ruled out when its event
+/// fits none of them, and one member without clothes or without toilets
+/// rules out for them all (spec 2026-12-10-card-v1-7-composite-worlds-world-
+/// system-follows-the-card-and-four-keys-design.md §2.2).
+pub fn world_ruled_out(event: &Event, setting: impl Into<crate::events::Worlds>) -> bool {
+    let setting = setting.into();
     let Event::UserMessage {
         action: Some(action),
         ..
@@ -332,13 +340,17 @@ fn is_about_clothes(action: &UserAction) -> bool {
 /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-
 /// worlds-design.md §6.2): nothing in a world without clothes; `love` for a
 /// neutral key in the battle maidens' world and in `body_cult`; the key
-/// otherwise.
+/// otherwise. Of several worlds, one without clothes comes first, then
+/// either of those two among them (spec 2026-12-10-card-v1-7-composite-
+/// worlds-world-system-follows-the-card-and-four-keys-design.md §2.2).
 fn naturism_taste(persona: &crate::events::PersonaTraits) -> Option<crate::events::Taste> {
     use crate::events::{Setting, Taste};
-    match (persona.setting, persona.naturism) {
-        (s, _) if !s.has_clothes() => None,
-        (Setting::BattleMaidens | Setting::BodyCult, Taste::Neutral) => Some(Taste::Love),
-        (_, taste) => Some(taste),
+    let worlds = persona.setting;
+    let bare = worlds.contains(Setting::BattleMaidens) || worlds.contains(Setting::BodyCult);
+    match persona.naturism {
+        _ if !worlds.has_clothes() => None,
+        Taste::Neutral if bare => Some(Taste::Love),
+        taste => Some(taste),
     }
 }
 
@@ -1651,7 +1663,7 @@ mod tests {
         let dip = action_msg(UserAction::SkinnyDipTogether);
         for naturism in [Taste::Love, Taste::Dislike] {
             let p = PersonaTraits {
-                setting: Setting::Unclothed,
+                setting: Setting::Unclothed.into(),
                 naturism,
                 ..Default::default()
             };
@@ -1669,7 +1681,7 @@ mod tests {
         use crate::types::WearStyle;
         let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
         let maiden = |naturism| PersonaTraits {
-            setting: Setting::BattleMaidens,
+            setting: Setting::BattleMaidens.into(),
             naturism,
             ..Default::default()
         };
@@ -1680,7 +1692,7 @@ mod tests {
             taste_roll(
                 &dip,
                 &PersonaTraits {
-                    setting: Setting::BattleMaidens,
+                    setting: Setting::BattleMaidens.into(),
                     ..Default::default()
                 },
                 0.0
@@ -1960,7 +1972,7 @@ mod tests {
         let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
         let dip = action_msg(UserAction::SkinnyDipTogether);
         let devotee = |naturism| PersonaTraits {
-            setting: Setting::BodyCult,
+            setting: Setting::BodyCult.into(),
             naturism,
             ..Default::default()
         };
@@ -1970,7 +1982,7 @@ mod tests {
             taste_roll(
                 &dip,
                 &PersonaTraits {
-                    setting: Setting::BodyCult,
+                    setting: Setting::BodyCult.into(),
                     ..Default::default()
                 },
                 0.0
@@ -1988,7 +2000,7 @@ mod tests {
                 continue;
             }
             let neutral = PersonaTraits {
-                setting,
+                setting: setting.into(),
                 ..Default::default()
             };
             for roll in [0.0, 0.99] {
@@ -3262,7 +3274,7 @@ mod tests {
         // maidens' world a neutral key reads `love`, as for a naked hike.
         for s in [Setting::Unclothed, Setting::BattleMaidens] {
             let p = PersonaTraits {
-                setting: s,
+                setting: s.into(),
                 ..Default::default()
             };
             assert_eq!(
@@ -3629,5 +3641,175 @@ mod tests {
             quantity: 1,
         });
         assert!(!refuses_give(&dish, &afraid, 0.99));
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.2: a together action is ruled out when
+    /// its event fits none of her worlds, and a world without clothes or
+    /// without toilets among them rules out for them all, in either order.
+    #[test]
+    fn several_worlds_rule_out_what_none_has_and_what_one_forbids() {
+        use crate::events::{Setting, Worlds};
+        use crate::types::{ItemKind, WearStyle};
+        let fight = action_msg(UserAction::FightTogether);
+        let cycle = action_msg(UserAction::CycleTogether);
+        let mixed = Worlds::of(&[Setting::Modern, Setting::Fantasy]);
+        assert!(world_ruled_out(&fight, Setting::Modern));
+        assert!(world_ruled_out(&cycle, Setting::Fantasy));
+        assert!(!world_ruled_out(&fight, mixed));
+        assert!(!world_ruled_out(&cycle, mixed));
+        let old = Worlds::of(&[Setting::Fantasy, Setting::Paleolithic]);
+        assert!(world_ruled_out(&cycle, old));
+        assert!(!world_ruled_out(&fight, old));
+        // A premise brings no list: over `fantasy` it adds no bicycle, and
+        // premises with no place among them have `modern`'s.
+        let night = Worlds::of(&[Setting::Fantasy, Setting::EternalNight]);
+        assert!(!world_ruled_out(&cycle, Setting::EternalNight));
+        assert!(world_ruled_out(&cycle, night));
+        assert!(!world_ruled_out(&fight, night));
+        let premises = Worlds::of(&[Setting::Artists, Setting::EternalNight]);
+        assert!(!world_ruled_out(&cycle, premises));
+        assert!(world_ruled_out(&fight, premises));
+
+        let clothing = [
+            UserAction::AskWear {
+                style: Some(WearStyle::Underwear),
+                name: None,
+            },
+            UserAction::AskWear {
+                style: None,
+                name: None,
+            },
+            UserAction::Strip,
+            UserAction::AskStrip,
+            UserAction::Gift {
+                kind: ItemKind::Clothing,
+                name: "红色旗袍".into(),
+            },
+        ];
+        let toilet = UserAction::ToiletTogether;
+        for bare in [
+            Worlds::of(&[Setting::Shang, Setting::Unclothed]),
+            Worlds::of(&[Setting::Unclothed, Setting::Shang]),
+            Worlds::of(&[Setting::Modern, Setting::BattleMaidens, Setting::Unclothed]),
+        ] {
+            for a in &clothing {
+                assert!(world_ruled_out(&action_msg(a.clone()), bare), "{a:?}");
+            }
+            assert!(!world_ruled_out(&action_msg(toilet.clone()), bare));
+            assert!(!world_ruled_out(&action_msg(UserAction::Kiss), bare));
+        }
+        for dry in [
+            Worlds::of(&[Setting::Modern, Setting::Savanna]),
+            Worlds::of(&[Setting::Savanna, Setting::Modern]),
+        ] {
+            assert!(world_ruled_out(&action_msg(toilet.clone()), dry));
+            for a in &clothing {
+                assert!(!world_ruled_out(&action_msg(a.clone()), dry), "{a:?}");
+            }
+        }
+        let both = Worlds::of(&[Setting::Savanna, Setting::Unclothed]);
+        assert!(world_ruled_out(&action_msg(toilet.clone()), both));
+        assert!(world_ruled_out(&action_msg(UserAction::Strip), both));
+        let neither = Worlds::of(&[Setting::Shang, Setting::Modern]);
+        assert!(!world_ruled_out(&action_msg(toilet), neither));
+        for a in &clothing {
+            assert!(!world_ruled_out(&action_msg(a.clone()), neither), "{a:?}");
+        }
+    }
+
+    /// §2.2: a neutral `naturism` reads `love` with `battle_maidens` or
+    /// `body_cult` among her worlds and stays neutral without; with
+    /// `unclothed` beside them no naturism roll is made.
+    #[test]
+    fn the_naturism_reading_of_several_worlds() {
+        use crate::events::{PersonaTraits, Setting, Taste, Worlds};
+        let dip = action_msg(UserAction::SkinnyDipTogether);
+        let in_worlds = |settings: &[Setting], naturism| PersonaTraits {
+            setting: Worlds::of(settings),
+            naturism,
+            ..Default::default()
+        };
+        let yes = Some(ActionResponse::Accept);
+        for bare in [Setting::BattleMaidens, Setting::BodyCult] {
+            for settings in [[Setting::Modern, bare], [bare, Setting::Modern]] {
+                let p = in_worlds(&settings, Taste::Neutral);
+                assert_eq!(taste_roll(&dip, &p, 0.0), yes, "{settings:?}");
+                assert_eq!(taste_roll(&dip, &p, 0.99), None, "{settings:?}");
+                // The card's own word stays.
+                let p = in_worlds(&settings, Taste::Dislike);
+                assert_eq!(
+                    taste_roll(&dip, &p, 0.99),
+                    Some(ActionResponse::Refuse),
+                    "{settings:?}"
+                );
+            }
+            for settings in [[Setting::Unclothed, bare], [bare, Setting::Unclothed]] {
+                for naturism in [Taste::Neutral, Taste::Love, Taste::Dislike] {
+                    let p = in_worlds(&settings, naturism);
+                    for roll in [0.0, 0.99] {
+                        assert_eq!(taste_roll(&dip, &p, roll), None, "{settings:?}");
+                    }
+                }
+            }
+        }
+        let plain = in_worlds(&[Setting::Modern, Setting::Fantasy], Taste::Neutral);
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&dip, &plain, roll), None);
+        }
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §4: `loves_stealing` reads a
+    /// `commit_crime_together` as `love`, in place of `risky`, and no other
+    /// action.
+    #[test]
+    fn loves_stealing_takes_a_crime_over_risky() {
+        use crate::events::{PersonaTraits, Taste};
+        let crime = action_msg(UserAction::CommitCrimeTogether);
+        let thief = |risky| PersonaTraits {
+            loves_stealing: true,
+            risky,
+            ..Default::default()
+        };
+        for risky in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            let p = thief(risky);
+            assert_eq!(
+                taste_roll(&crime, &p, 0.0),
+                Some(ActionResponse::Accept),
+                "{risky:?}"
+            );
+            assert_eq!(
+                taste_roll(&crime, &p, LOVER_ACCEPT - 1e-9),
+                Some(ActionResponse::Accept),
+                "{risky:?}"
+            );
+            for roll in [LOVER_ACCEPT, 0.99] {
+                assert_eq!(taste_roll(&crime, &p, roll), None, "{risky:?} {roll}");
+            }
+        }
+        // Without the key the crime reads `risky`, as the thrill group does.
+        let wary = PersonaTraits {
+            risky: Taste::Dislike,
+            ..Default::default()
+        };
+        assert_eq!(
+            taste_roll(&crime, &wary, 0.99),
+            Some(ActionResponse::Refuse)
+        );
+        // The key reaches no other action: the rest of the thrill group
+        // still reads `risky`, and an action no key reads is left alone.
+        let adventure = action_msg(UserAction::AdventureTogether);
+        assert_eq!(
+            taste_roll(&adventure, &thief(Taste::Dislike), 0.99),
+            Some(ActionResponse::Refuse)
+        );
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&adventure, &thief(Taste::Neutral), roll), None);
+            assert_eq!(
+                taste_roll(&action_msg(UserAction::Kiss), &thief(Taste::Neutral), roll),
+                None
+            );
+        }
     }
 }

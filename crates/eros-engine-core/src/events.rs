@@ -1244,15 +1244,24 @@ impl EventKind {
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §2.1), and so does `changing_clothes` (spec 2026-12-09-
     /// world-classes-six-together-actions-leaf-makeup-thunder-design.md
-    /// §6.1).
-    pub fn fits(self, setting: Setting) -> bool {
-        if matches!(
+    /// §6.1). Of several worlds (spec 2026-12-10-card-v1-7-composite-worlds-
+    /// world-system-follows-the-card-and-four-keys-design.md §2.2), a bound
+    /// kind fits when any place among them has it, and the four clothes kinds (`strip`,
+    /// `streaking`, `changing_clothes`, `saw_clothes`) fit none that holds a
+    /// world without clothes.
+    pub fn fits(self, worlds: impl Into<Worlds>) -> bool {
+        let worlds = worlds.into();
+        let of_clothes = matches!(
             self,
-            EventKind::Strip | EventKind::Streaking | EventKind::ChangingClothes
-        ) {
-            return setting.has_clothes();
+            EventKind::Strip
+                | EventKind::Streaking
+                | EventKind::ChangingClothes
+                | EventKind::SawClothes
+        );
+        if of_clothes && !worlds.has_clothes() {
+            return false;
         }
-        !WORLD_BOUND.contains(&self) || setting.has_bound(self)
+        !WORLD_BOUND.contains(&self) || worlds.has_bound(self)
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1743,6 +1752,27 @@ impl Setting {
         self != Setting::Savanna
     }
 
+    /// Whether this world is a premise, a statement about how things are
+    /// with no era or land of its own, and not a place (spec 2026-12-10-
+    /// card-v1-7-composite-worlds-world-system-follows-the-card-and-four-
+    /// keys-design.md §2.2). Among several worlds a premise brings its rules
+    /// and no bound kinds; alone it is read as every world is.
+    pub fn is_premise(self) -> bool {
+        matches!(
+            self,
+            Setting::Unclothed
+                | Setting::Technocracy
+                | Setting::Artists
+                | Setting::Philosophers
+                | Setting::Scientists
+                | Setting::Economists
+                | Setting::EternalNight
+                | Setting::EternalDay
+                | Setting::CardDuelists
+                | Setting::SurvivalCrisis
+        )
+    }
+
     /// `art_metadata.hygienic` as this world reads it (§6.2): what the card
     /// writes, and in `outbreak` an absent key reads `true`.
     pub fn hygienic(self, card: Option<bool>) -> Option<bool> {
@@ -2148,6 +2178,120 @@ impl Setting {
     }
 }
 
+/// The worlds a persona lives in at once, `art_metadata.setting` (spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §2): one to five distinct [`Setting`]s in the card's
+/// order. One member is that world and nothing more; several combine as the
+/// union of what the places among them have, and a member's prohibition (no
+/// clothes, no toilets) holds for them all. `Default` is `modern` alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Worlds {
+    members: [Setting; Worlds::MAX],
+    len: usize,
+}
+
+impl Default for Worlds {
+    fn default() -> Self {
+        Setting::default().into()
+    }
+}
+
+impl From<Setting> for Worlds {
+    fn from(setting: Setting) -> Self {
+        Worlds {
+            members: [setting; Worlds::MAX],
+            len: 1,
+        }
+    }
+}
+
+impl Worlds {
+    /// How many worlds a card can live in at once (§2.1).
+    pub const MAX: usize = 5;
+
+    /// The first [`Worlds::MAX`] distinct worlds of `settings`, in their
+    /// order; `modern` alone when there is none.
+    pub fn of(settings: &[Setting]) -> Self {
+        let mut worlds = Worlds {
+            members: [settings.first().copied().unwrap_or_default(); Worlds::MAX],
+            len: 0,
+        };
+        for &setting in settings {
+            if worlds.len < Worlds::MAX && !worlds.contains(setting) {
+                worlds.members[worlds.len] = setting;
+                worlds.len += 1;
+            }
+        }
+        worlds.len = worlds.len.max(1);
+        worlds
+    }
+
+    /// The worlds a card's `setting` names (§2.1): a string names one, an
+    /// array up to five, its unknown keys, non-strings and repeats dropped.
+    /// `None` when it names no world the engine knows; that card lives in
+    /// `modern` ([`Worlds::default`]).
+    pub fn from_card(setting: Option<&serde_json::Value>) -> Option<Self> {
+        let named: Vec<Setting> = match setting? {
+            serde_json::Value::String(key) => Setting::parse(key).into_iter().collect(),
+            serde_json::Value::Array(keys) => keys
+                .iter()
+                .filter_map(|key| key.as_str())
+                .filter_map(Setting::parse)
+                .collect(),
+            _ => Vec::new(),
+        };
+        (!named.is_empty()).then(|| Worlds::of(&named))
+    }
+
+    /// Her worlds, in the card's order.
+    pub fn members(&self) -> &[Setting] {
+        &self.members[..self.len]
+    }
+
+    pub fn contains(&self, setting: Setting) -> bool {
+        self.members().contains(&setting)
+    }
+
+    /// Whether clothes exist: `false` with a world without them among her
+    /// worlds ([`Setting::has_clothes`]; §2.2).
+    pub fn has_clothes(&self) -> bool {
+        self.members().iter().all(|s| s.has_clothes())
+    }
+
+    /// Whether toilets exist: `false` with a world without them among her
+    /// worlds ([`Setting::has_toilets`]; §2.2).
+    pub fn has_toilets(&self) -> bool {
+        self.members().iter().all(|s| s.has_toilets())
+    }
+
+    /// `art_metadata.hygienic` as her worlds read it: what the card writes,
+    /// else what any of them gives an absent key ([`Setting::hygienic`]).
+    pub fn hygienic(&self, card: Option<bool>) -> Option<bool> {
+        card.or_else(|| self.members().iter().find_map(|s| s.hygienic(None)))
+    }
+
+    /// `art_metadata.loves_money` as her worlds read it: `true` when any of
+    /// them reads it so ([`Setting::loves_money`]).
+    pub fn loves_money(&self, card: Option<bool>) -> bool {
+        self.members().iter().any(|s| s.loves_money(card))
+    }
+
+    /// Whether her worlds have a kind of [`WORLD_BOUND`] (§2.2): a single
+    /// world by its own list; several when any place among them has it, a
+    /// premise ([`Setting::is_premise`]) bringing no list, and by `modern`'s
+    /// list when none of them is a place.
+    fn has_bound(&self, kind: EventKind) -> bool {
+        if let [alone] = self.members() {
+            return alone.has_bound(kind);
+        }
+        let mut places = self.members().iter().filter(|s| !s.is_premise()).peekable();
+        if places.peek().is_none() {
+            return Setting::Modern.has_bound(kind);
+        }
+        places.any(|s| s.has_bound(kind))
+    }
+}
+
 /// How much of her day is work, `art_metadata.employed` (spec
 /// 2026-11-11-eight-short-events-and-hygienic-design.md §4). Absent or
 /// unknown reads as `PartTime`.
@@ -2245,10 +2389,10 @@ pub struct PersonaTraits {
     /// `strip`, `streaking` and `just_have_sex`; `None` leaves them be. Only
     /// `true` draws `having_sex` and `masturbating`.
     pub sex_addict: Option<bool>,
-    /// `art_metadata.setting`: the kinds that do not fit her world are never
-    /// drawn.
-    pub setting: Setting,
-    /// `art_metadata.hygienic` as her world reads it ([`Setting::hygienic`]):
+    /// `art_metadata.setting`: the kinds that do not fit her worlds are
+    /// never drawn.
+    pub setting: Worlds,
+    /// `art_metadata.hygienic` as her worlds read it ([`Worlds::hygienic`]):
     /// `true` or `false` scales the bathing kinds; `None` leaves them be.
     pub hygienic: Option<bool>,
     /// `art_metadata.employed`: scales the work kinds; `Free` never wants to
@@ -2277,8 +2421,8 @@ pub struct PersonaTraits {
     /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
     /// §2.2).
     pub bet: Taste,
-    /// `art_metadata.loves_money` as her world reads it
-    /// ([`Setting::loves_money`]): `true` only for a JSON `true`, or for an
+    /// `art_metadata.loves_money` as her worlds read it
+    /// ([`Worlds::loves_money`]): `true` only for a JSON `true`, or for an
     /// absent key in `boom_years`. A reply sentence, and the taste roll reads
     /// a `tip` and a `give` of a valuable as `love` (spec 2026-12-08-card-
     /// v1-5-persona-keys-weather-rides-and-coat-design.md §2.3).
@@ -2338,6 +2482,15 @@ pub struct PersonaTraits {
     /// makeup (spec 2026-12-09-world-classes-six-together-actions-leaf-
     /// makeup-thunder-design.md §6.2).
     pub decorum: Taste,
+    /// `art_metadata.lucky`: a reply sentence, and `true` or `false` scales
+    /// the three mishap kinds (`got_bumped`, `got_lost`, `missed_ride`);
+    /// `None` leaves them be (spec 2026-12-10-card-v1-7-composite-worlds-
+    /// world-system-follows-the-card-and-four-keys-design.md §4).
+    pub lucky: Option<bool>,
+    /// `art_metadata.loves_stealing`: `true` only for a JSON `true`. A reply
+    /// sentence, and the taste roll reads a `commit_crime_together` as
+    /// `love`, in place of `risky` (§4).
+    pub loves_stealing: bool,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
@@ -2619,6 +2772,19 @@ fn hygienic_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     match (kind, persona.hygienic) {
         (Showering | Bathing | WantHotSpring | WantSauna, Some(true)) => PREFERENCE_FACTOR,
         (Showering | Bathing | WantHotSpring | WantSauna, Some(false)) => 1.0 / PREFERENCE_FACTOR,
+        _ => 1.0,
+    }
+}
+
+/// How `lucky` scales the three mishap kinds within their category (spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §4): a third as likely for a lucky persona, three
+/// times for an unlucky one.
+fn lucky_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    use EventKind::*;
+    match (kind, persona.lucky) {
+        (GotBumped | GotLost | MissedRide, Some(true)) => 1.0 / PREFERENCE_FACTOR,
+        (GotBumped | GotLost | MissedRide, Some(false)) => PREFERENCE_FACTOR,
         _ => 1.0,
     }
 }
@@ -2966,6 +3132,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * homesick_factor(k, input.persona)
                 * sex_addict_factor(k, input.persona)
                 * hygienic_factor(k, input.persona)
+                * lucky_factor(k, input.persona)
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
@@ -4628,7 +4795,7 @@ mod tests {
     #[test]
     fn a_background_under_way_is_live() {
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         let trip = [past(ShortTrip, 2, 48)];
@@ -5519,7 +5686,7 @@ mod tests {
                 "{setting:?}"
             );
             let p = PersonaTraits {
-                setting,
+                setting: setting.into(),
                 ..Default::default()
             };
             for rung in 0..=3 {
@@ -5534,7 +5701,7 @@ mod tests {
         }
         // A savanna persona still draws any other short kind.
         let savanna = PersonaTraits {
-            setting: Setting::Savanna,
+            setting: Setting::Savanna.into(),
             ..Default::default()
         };
         assert_eq!(
@@ -5795,7 +5962,7 @@ mod tests {
         ] {
             assert!(!lacks.fits(setting) && has.fits(setting), "{setting:?}");
             let p = PersonaTraits {
-                setting,
+                setting: setting.into(),
                 prefer_events: vec![lacks],
                 ..female()
             };
@@ -6244,7 +6411,7 @@ mod tests {
     #[test]
     fn a_fantasy_persona_never_draws_a_modern_only_kind() {
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..female()
         };
         assert_eq!(
@@ -6283,7 +6450,7 @@ mod tests {
     #[test]
     fn five_modern_life_kinds_never_fit_fantasy() {
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..female()
         };
         for k in [SawBag, SawClothes, OutShopping, WantToQuitJob, AdmiringArt] {
@@ -7013,7 +7180,7 @@ mod tests {
     fn the_commute_kinds_come_up_only_on_a_trip() {
         let modern = PersonaTraits::default();
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         for (k, p) in [(OnTheWay, &modern), (OnTheRoad, &fantasy)] {
@@ -7127,7 +7294,7 @@ mod tests {
             );
         }
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         for (k, ..) in VEHICLES {
@@ -7152,7 +7319,7 @@ mod tests {
             ..Default::default()
         };
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         assert_eq!(
@@ -7251,7 +7418,7 @@ mod tests {
     #[test]
     fn the_two_rides_come_up_on_any_trip_in_their_own_world() {
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         for (k, p, other) in [
@@ -7476,7 +7643,7 @@ mod tests {
     fn snow_falls_only_in_winter_months() {
         let modern = PersonaTraits::default();
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         for month in 1..=12 {
@@ -7669,7 +7836,7 @@ mod tests {
             }
         }
         let fantasy = PersonaTraits {
-            setting: Setting::Fantasy,
+            setting: Setting::Fantasy.into(),
             ..Default::default()
         };
         assert_eq!(
@@ -8313,5 +8480,412 @@ mod tests {
         for roll in [0.0, 1.0] {
             assert_eq!(lasts(EatingTogether, roll), Duration::hours(1));
         }
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.1.
+    #[test]
+    fn worlds_read_a_string_or_an_array() {
+        use serde_json::json;
+        let read = |v: serde_json::Value| Worlds::from_card(Some(&v));
+        // A string names one world, as an absent or unknown one names none.
+        assert_eq!(read(json!("fantasy")), Some(Setting::Fantasy.into()));
+        assert_eq!(read(json!("modern")), Some(Setting::Modern.into()));
+        assert_eq!(read(json!("outer_space")), None);
+        assert_eq!(read(json!("Fantasy")), None);
+        assert_eq!(Worlds::from_card(None), None);
+        for wrong in [json!(7), json!(true), json!(null), json!({"a": "modern"})] {
+            assert_eq!(read(wrong.clone()), None, "{wrong}");
+        }
+        // An array names two to five, in the card's order.
+        let two = read(json!(["shang", "unclothed"])).unwrap();
+        assert_eq!(two.members(), [Setting::Shang, Setting::Unclothed]);
+        assert_ne!(two, read(json!(["unclothed", "shang"])).unwrap());
+        let five = read(json!(["shang", "unclothed", "dream", "savanna", "modern"])).unwrap();
+        assert_eq!(
+            five.members(),
+            [
+                Setting::Shang,
+                Setting::Unclothed,
+                Setting::Dream,
+                Setting::Savanna,
+                Setting::Modern
+            ]
+        );
+        // Unknown keys, non-strings and repeats are dropped.
+        assert_eq!(
+            read(json!([
+                "shang",
+                "pokemon",
+                7,
+                null,
+                "shang",
+                ["dream"],
+                "Dream",
+                "unclothed",
+                "shang"
+            ])),
+            Some(two)
+        );
+        // More than five: the first five that remain.
+        assert_eq!(
+            read(json!([
+                "shang",
+                "nowhere",
+                "unclothed",
+                "dream",
+                "shang",
+                "savanna",
+                "modern",
+                "fantasy",
+                "space"
+            ])),
+            Some(five)
+        );
+        // One left is that world, exactly as the string reads.
+        for s in ["fantasy", "modern", "unclothed"] {
+            assert_eq!(read(json!([s])), read(json!(s)), "{s}");
+            assert_eq!(read(json!([s, "nowhere", s, 3])), read(json!(s)), "{s}");
+        }
+        // None left names no world: she lives in `modern`.
+        for empty in [json!([]), json!(["nowhere"]), json!([1, null, ["modern"]])] {
+            assert_eq!(read(empty.clone()), None, "{empty}");
+        }
+        assert_eq!(Worlds::default(), Setting::Modern.into());
+        assert_eq!(Worlds::default().members(), [Setting::Modern]);
+        assert_eq!(Worlds::of(&[]), Worlds::default());
+        assert_eq!(PersonaTraits::default().setting, Setting::Modern.into());
+    }
+
+    /// The four kinds a world without clothes takes with it (§2.2).
+    const CLOTHES_KINDS: [EventKind; 4] = [Strip, Streaking, ChangingClothes, SawClothes];
+
+    /// §7, no change for a single world: each of the sixty-five, alone or
+    /// repeated, fits exactly the kinds its own lists give it.
+    #[test]
+    fn a_single_world_fits_what_its_own_lists_give_it() {
+        for s in Setting::ALL {
+            let alone = Worlds::of(&[s]);
+            assert_eq!(alone, Worlds::from(s), "{s:?}");
+            assert_eq!(Worlds::of(&[s, s, s]), alone, "{s:?}");
+            assert_eq!(alone.members(), [s]);
+            assert_eq!(alone.has_clothes(), s.has_clothes(), "{s:?}");
+            assert_eq!(alone.has_toilets(), s.has_toilets(), "{s:?}");
+            for card in [None, Some(true), Some(false)] {
+                assert_eq!(alone.hygienic(card), s.hygienic(card), "{s:?} {card:?}");
+                assert_eq!(
+                    alone.loves_money(card),
+                    s.loves_money(card),
+                    "{s:?} {card:?}"
+                );
+            }
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                let own = if matches!(k, Strip | Streaking | ChangingClothes) {
+                    s.has_clothes()
+                } else {
+                    !WORLD_BOUND.contains(&k) || s.has_bound(k)
+                };
+                assert_eq!(k.fits(s), own, "{k:?} in {s:?}");
+                assert_eq!(k.fits(alone), own, "{k:?} in {s:?}");
+            }
+        }
+    }
+
+    /// The ten premises of §2.2.
+    const PREMISES: [Setting; 10] = [
+        Setting::Unclothed,
+        Setting::Technocracy,
+        Setting::Artists,
+        Setting::Philosophers,
+        Setting::Scientists,
+        Setting::Economists,
+        Setting::EternalNight,
+        Setting::EternalDay,
+        Setting::CardDuelists,
+        Setting::SurvivalCrisis,
+    ];
+
+    /// §2.2: a kind fits when any place among her worlds has it, and a kind
+    /// no place has does not; a premise brings no list, and two premises
+    /// alone read `modern`'s; the four clothes kinds fit none with
+    /// `unclothed` among them. Order changes nothing.
+    #[test]
+    fn several_worlds_unite_what_their_places_have() {
+        for s in Setting::ALL {
+            assert_eq!(s.is_premise(), PREMISES.contains(&s), "{s:?}");
+        }
+        for a in Setting::ALL {
+            for b in Setting::ALL {
+                if a == b {
+                    continue;
+                }
+                let both = Worlds::of(&[a, b]);
+                let clothed = a.has_clothes() && b.has_clothes();
+                assert_eq!(both.has_clothes(), clothed);
+                for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                    let united = match (a.is_premise(), b.is_premise()) {
+                        (false, false) => k.fits(a) || k.fits(b),
+                        (false, true) => k.fits(a),
+                        (true, false) => k.fits(b),
+                        (true, true) => k.fits(Setting::Modern),
+                    };
+                    let want = if CLOTHES_KINDS.contains(&k) && !clothed {
+                        false
+                    } else {
+                        united
+                    };
+                    assert_eq!(k.fits(both), want, "{k:?} in {a:?} + {b:?}");
+                    assert_eq!(k.fits(Worlds::of(&[b, a])), want, "{k:?} in {b:?} + {a:?}");
+                }
+            }
+        }
+        // `fantasy` has no plane and `modern` no road on foot: together, both.
+        let mixed = Worlds::of(&[Setting::Fantasy, Setting::Modern]);
+        assert!(!OnAPlane.fits(Setting::Fantasy) && !OnTheRoad.fits(Setting::Modern));
+        assert!(OnAPlane.fits(mixed) && OnTheRoad.fits(mixed));
+        // A kind none of them has still does not fit.
+        let old = Worlds::of(&[Setting::Paleolithic, Setting::Savanna, Setting::Rainforest]);
+        assert!(!OnAPlane.fits(old) && !Gaming.fits(old));
+        // `dream` has every bound kind, so its composite has them all.
+        let dreamt = Worlds::of(&[Setting::Paleolithic, Setting::Dream]);
+        for k in WORLD_BOUND {
+            assert!(k.fits(dreamt), "{k:?}");
+        }
+        // What a world merely lacks is no prohibition: `communist_utopia`
+        // with `modern` shops and meets the police.
+        let commune = Worlds::of(&[Setting::CommunistUtopia, Setting::Modern]);
+        for k in [OutShopping, PoliceEncounter, SawBag, WantToQuitJob] {
+            assert!(!k.fits(Setting::CommunistUtopia), "{k:?}");
+            assert!(k.fits(commune), "{k:?}");
+        }
+        // A premise over a place brings none of `modern`'s kinds: `shang`
+        // with `unclothed` fits what `shang` fits, less the clothes kinds.
+        for bare in [
+            Worlds::of(&[Setting::Shang, Setting::Unclothed]),
+            Worlds::of(&[Setting::Unclothed, Setting::Shang]),
+            Worlds::of(&[Setting::EternalNight, Setting::Shang, Setting::Unclothed]),
+        ] {
+            assert!(OnAPlane.fits(Setting::Unclothed) && TakingSelfie.fits(Setting::Unclothed));
+            assert!(!OnAPlane.fits(bare) && !TakingSelfie.fits(bare));
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert_eq!(
+                    k.fits(bare),
+                    k.fits(Setting::Shang) && !CLOTHES_KINDS.contains(&k),
+                    "{k:?}"
+                );
+            }
+        }
+        // Each premise alone fits what its own list gives it, `modern`'s for
+        // every one but the clothes kinds of `unclothed`.
+        for premise in PREMISES {
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                let bare = premise == Setting::Unclothed && CLOTHES_KINDS.contains(&k);
+                assert_eq!(
+                    k.fits(premise),
+                    k.fits(Setting::Modern) && !bare,
+                    "{k:?} in {premise:?}"
+                );
+            }
+        }
+        // Premises with no place among them read `modern`'s list.
+        for premises in [
+            Worlds::of(&[Setting::Unclothed, Setting::EternalNight]),
+            Worlds::of(&[Setting::Modern, Setting::Unclothed]),
+            Worlds::of(&[Setting::Artists, Setting::Unclothed, Setting::CardDuelists]),
+        ] {
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert_eq!(
+                    k.fits(premises),
+                    k.fits(Setting::Modern) && !CLOTHES_KINDS.contains(&k),
+                    "{k:?} in {premises:?}"
+                );
+            }
+        }
+        // A third and a fifth member count as the first two do.
+        let five = Worlds::of(&[
+            Setting::Paleolithic,
+            Setting::Savanna,
+            Setting::Rainforest,
+            Setting::Steppe,
+            Setting::Modern,
+        ]);
+        assert!(OnAPlane.fits(five));
+        // The draw reads them.
+        let draws = |worlds, k| {
+            let p = PersonaTraits {
+                setting: worlds,
+                prefer_events: vec![k],
+                ..female()
+            };
+            pick_with(&p, None, 3, &[], &[k], rolls(0.0, 0.0))
+        };
+        assert_eq!(draws(old, Gaming), None);
+        assert_eq!(draws(Setting::CommunistUtopia.into(), SawBag), None);
+        assert_eq!(draws(commune, SawBag), Some(SawBag));
+        assert_eq!(draws(five, Gaming), Some(Gaming));
+    }
+
+    /// §2.2: a member's prohibition holds for the composite, whatever the
+    /// other members have and in either order.
+    #[test]
+    fn a_world_without_clothes_or_toilets_holds_for_them_all() {
+        for worlds in [
+            Worlds::of(&[Setting::Shang, Setting::Unclothed]),
+            Worlds::of(&[Setting::Unclothed, Setting::Shang]),
+            Worlds::of(&[Setting::Modern, Setting::Dream, Setting::Unclothed]),
+        ] {
+            assert!(!worlds.has_clothes());
+            assert!(worlds.has_toilets());
+            for k in CLOTHES_KINDS {
+                assert!(!k.fits(worlds), "{k:?} in {worlds:?}");
+                let p = PersonaTraits {
+                    setting: worlds,
+                    prefer_events: vec![k],
+                    ..female()
+                };
+                assert_eq!(pick_romantic_as(&p, &[k]), None, "{k:?} in {worlds:?}");
+            }
+            // The rest of what her worlds have is still drawn.
+            assert!(WatchingShow.fits(worlds));
+        }
+        // With clothes in every member the four are drawn as today.
+        let clothed = PersonaTraits {
+            setting: Worlds::of(&[Setting::Shang, Setting::Modern]),
+            ..female()
+        };
+        for k in CLOTHES_KINDS {
+            assert_eq!(pick_romantic_as(&clothed, &[k]), Some(k), "{k:?}");
+        }
+
+        for worlds in [
+            Worlds::of(&[Setting::Modern, Setting::Savanna]),
+            Worlds::of(&[Setting::Savanna, Setting::Modern]),
+        ] {
+            assert!(!worlds.has_toilets());
+            assert!(worlds.has_clothes());
+            let p = PersonaTraits {
+                setting: worlds,
+                ..Default::default()
+            };
+            for rung in 0..=3 {
+                assert_eq!(
+                    pick_with(&p, None, rung, &[], &[UsingToilet], rolls(0.0, 0.0)),
+                    None,
+                    "{worlds:?} rung {rung}"
+                );
+            }
+            assert_eq!(
+                pick_with(&p, None, 3, &[], &[Bathing], rolls(0.0, 0.0)),
+                Some(Bathing)
+            );
+        }
+        let plumbed = PersonaTraits {
+            setting: Worlds::of(&[Setting::Modern, Setting::Paleolithic]),
+            ..Default::default()
+        };
+        assert_eq!(
+            pick_with(&plumbed, None, 0, &[], &[UsingToilet], rolls(0.0, 0.0)),
+            Some(UsingToilet)
+        );
+    }
+
+    /// `draw` for `persona` at rung 3 in a romance-compatible pair: every
+    /// gate of the clothes kinds open.
+    fn pick_romantic_as(persona: &PersonaTraits, allowed: &[EventKind]) -> Option<EventKind> {
+        draw(
+            &DrawInput {
+                now: now(),
+                month: now().month(),
+                needs: None,
+                intimacy_rung: 3,
+                persona,
+                history: &[],
+                allowed,
+                ever_had_sex: false,
+                romance_compatible: true,
+                cycle: CycleRows::default(),
+            },
+            rolls(0.0, 0.0),
+        )
+        .map(|d| d.kind)
+    }
+
+    /// §2.2: what a world gives a card key holds with that world among the
+    /// members, and is absent without it.
+    #[test]
+    fn any_member_gives_its_reading_of_a_card_key() {
+        for worlds in [
+            Worlds::of(&[Setting::Modern, Setting::Outbreak]),
+            Worlds::of(&[Setting::Outbreak, Setting::Fantasy, Setting::Dream]),
+        ] {
+            assert_eq!(worlds.hygienic(None), Some(true));
+            assert_eq!(worlds.hygienic(Some(true)), Some(true));
+            assert_eq!(worlds.hygienic(Some(false)), Some(false));
+            for card in [None, Some(true), Some(false)] {
+                assert_eq!(worlds.loves_money(card), card == Some(true), "{card:?}");
+            }
+        }
+        for worlds in [
+            Worlds::of(&[Setting::Modern, Setting::BoomYears]),
+            Worlds::of(&[Setting::BoomYears, Setting::Cyberpunk, Setting::Dream]),
+        ] {
+            assert!(worlds.loves_money(None));
+            assert!(worlds.loves_money(Some(true)));
+            assert!(!worlds.loves_money(Some(false)));
+            for card in [None, Some(true), Some(false)] {
+                assert_eq!(worlds.hygienic(card), card, "{card:?}");
+            }
+        }
+        let both = Worlds::of(&[Setting::BoomYears, Setting::Outbreak]);
+        assert_eq!(both.hygienic(None), Some(true));
+        assert!(both.loves_money(None));
+        let neither = Worlds::of(&[Setting::Modern, Setting::Fantasy, Setting::Unclothed]);
+        assert_eq!(neither.hygienic(None), None);
+        assert!(!neither.loves_money(None));
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §4: `lucky` weighs the three mishap kinds
+    /// a third, an unlucky card three times, and no other kind.
+    #[test]
+    fn lucky_scales_the_three_mishap_kinds() {
+        let with = |lucky| PersonaTraits {
+            lucky,
+            ..Default::default()
+        };
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            let mishap = matches!(k, GotBumped | GotLost | MissedRide);
+            let (lucky, unlucky) = if mishap {
+                (1.0 / PREFERENCE_FACTOR, PREFERENCE_FACTOR)
+            } else {
+                (1.0, 1.0)
+            };
+            assert!(
+                (lucky_factor(k, &with(Some(true))) - lucky).abs() < E,
+                "{k:?}"
+            );
+            assert!(
+                (lucky_factor(k, &with(Some(false))) - unlucky).abs() < E,
+                "{k:?}"
+            );
+            assert!((lucky_factor(k, &with(None)) - 1.0).abs() < E, "{k:?}");
+            // No other factor of the card reads the key.
+            for lucky in [Some(true), Some(false)] {
+                assert!((trait_factor(k, &with(lucky)) - 1.0).abs() < E, "{k:?}");
+                assert!((hygienic_factor(k, &with(lucky)) - 1.0).abs() < E, "{k:?}");
+            }
+        }
+        // Draw order is `ALL` order: GotBumped 1, PonderingLife 2.
+        let both = [GotBumped, PonderingLife];
+        let at = |p: &PersonaTraits, k| pick_ever(p, false, &both, rolls(0.0, k));
+        // unset: 1, 2 — GotBumped below 1/3.
+        assert_eq!(at(&with(None), 0.3), Some(GotBumped));
+        assert_eq!(at(&with(None), 0.4), Some(PonderingLife));
+        // true: 1/3, 2 — GotBumped below 1/7.
+        assert_eq!(at(&with(Some(true)), 0.1), Some(GotBumped));
+        assert_eq!(at(&with(Some(true)), 0.2), Some(PonderingLife));
+        // false: 3, 2 — GotBumped below .6.
+        assert_eq!(at(&with(Some(false)), 0.5), Some(GotBumped));
+        assert_eq!(at(&with(Some(false)), 0.7), Some(PonderingLife));
     }
 }

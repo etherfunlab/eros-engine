@@ -2354,7 +2354,9 @@ pub(crate) const NOTHING_ON: &str = "什么都没穿";
 
 /// The engine's clothing line of her world: [`NOTHING_ON`] in a world without
 /// clothes, `None` in every other (spec 2026-12-09-unclothed-world-battle-
-/// maidens-and-four-wear-styles-design.md §2.2).
+/// maidens-and-four-wear-styles-design.md §2.2). One such world among several
+/// is enough (spec 2026-12-10-card-v1-7-composite-worlds-world-system-
+/// follows-the-card-and-four-keys-design.md §2.2).
 pub(crate) fn world_clothing(persona: &CompanionPersona) -> Option<String> {
     (!persona_traits(persona).setting.has_clothes()).then(|| NOTHING_ON.to_string())
 }
@@ -2559,12 +2561,15 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
 /// `hygienic` and `loves_money` are read as her world reads them (spec
 /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-
-/// worlds-design.md §6.2).
+/// worlds-design.md §6.2). `setting` is one world or several (spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §2.1); `lucky` is a boolean and `loves_stealing` is
+/// `true` only for a JSON `true` (§4).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
     use eros_engine_core::events::{
-        Employment, EventCategory, EventKind, Health, Outdoorsy, PersonaTraits, Setting,
+        Employment, EventCategory, EventKind, Health, Outdoorsy, PersonaTraits, Worlds,
     };
     let art = &persona.genome.art_metadata;
     let female = meta_str(persona, "gender") == Some("female");
@@ -2577,9 +2582,7 @@ pub(crate) fn persona_traits(
         .as_deref()
         .is_none_or(|w| w.is_empty() || w == "human");
     let card_period = art.get("period").and_then(|v| v.as_bool());
-    let setting = meta_str(persona, "setting")
-        .and_then(Setting::parse)
-        .unwrap_or_default();
+    let setting = Worlds::from_card(art.get("setting")).unwrap_or_default();
     PersonaTraits {
         female,
         health: meta_str(persona, "health")
@@ -2651,6 +2654,8 @@ pub(crate) fn persona_traits(
         decorum: meta_str(persona, "decorum")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
+        lucky: art.get("lucky").and_then(|v| v.as_bool()),
+        loves_stealing: art.get("loves_stealing").and_then(|v| v.as_bool()) == Some(true),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2846,13 +2851,15 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
 /// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
 /// §3; spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
-/// thunder-design.md §5), concatenated in this order and empty when none
+/// thunder-design.md §5; spec 2026-12-10-card-v1-7-composite-worlds-world-
+/// system-follows-the-card-and-four-keys-design.md §4), concatenated in this order and empty when none
 /// applies: `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
 /// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
 /// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
 /// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
-/// `camping`. A boolean says something only as JSON `true`,
-/// except `empathy` and `avoidant`, which speak for `false` too; a taste only
+/// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`. A boolean says
+/// something only as JSON `true`, except `empathy`, `avoidant` and `lucky`,
+/// which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
 /// Anything else reads as absent. `loves_money` is read as her world reads
@@ -2950,6 +2957,10 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("underwear", "你爱穿好看的内衣。", "你不爱穿内衣。"),
         taste("fighting", "你爱打架。", "你不爱打架。"),
         taste("camping", "你爱露营。", "你不爱露营。"),
+        either("lucky", "你运气一向很好。", "你运气一向很差。"),
+        flag("cute", "你很可爱。"),
+        flag("loves_stealing", "你爱偷东西。"),
+        flag("funny", "你爱搞笑。"),
     ]
     .concat()
 }
@@ -8450,6 +8461,8 @@ mod tests {
                 fighting: Default::default(),
                 camping: Default::default(),
                 decorum: Default::default(),
+                lucky: None,
+                loves_stealing: false,
                 machine: false,
                 period: true,
             }
@@ -8566,7 +8579,7 @@ mod tests {
 
     #[test]
     fn persona_traits_reads_the_setting() {
-        use eros_engine_core::events::Setting;
+        use eros_engine_core::events::{Setting, Worlds};
         let mut p = fixture_persona();
         for (art, want) in [
             (serde_json::json!({"setting": "fantasy"}), Setting::Fantasy),
@@ -8789,8 +8802,119 @@ mod tests {
             ),
             (serde_json::json!({"setting": "Cyberpunk"}), Setting::Modern),
         ] {
+            p.genome.art_metadata = art.clone();
+            let alone = persona_traits(&p);
+            assert_eq!(alone.setting, Worlds::from(want));
+            // A one-element array reads as the string does (spec 2026-12-10-
+            // card-v1-7-composite-worlds-world-system-follows-the-card-and-
+            // four-keys-design.md §2.1).
+            if let Some(key) = art.get("setting") {
+                p.genome.art_metadata = serde_json::json!({"setting": [key]});
+                assert_eq!(persona_traits(&p), alone, "{key}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §2.1, §2.2: an array `setting` names up to
+    /// five worlds, and any member's reading of a card key and any member's
+    /// prohibition hold.
+    #[test]
+    fn persona_traits_reads_several_worlds() {
+        use eros_engine_core::events::{Setting, Worlds};
+        use serde_json::json;
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
             p.genome.art_metadata = art;
-            assert_eq!(persona_traits(&p).setting, want);
+            p
+        };
+        let worlds =
+            |setting: serde_json::Value| persona_traits(&with(json!({"setting": setting}))).setting;
+        assert_eq!(
+            worlds(json!(["shang", "unclothed"])),
+            Worlds::of(&[Setting::Shang, Setting::Unclothed])
+        );
+        assert_eq!(
+            worlds(json!(["shang", "pokemon", 3, "shang", "unclothed"])),
+            Worlds::of(&[Setting::Shang, Setting::Unclothed])
+        );
+        assert_eq!(
+            worlds(json!([
+                "shang",
+                "unclothed",
+                "dream",
+                "savanna",
+                "modern",
+                "fantasy"
+            ]))
+            .members(),
+            [
+                Setting::Shang,
+                Setting::Unclothed,
+                Setting::Dream,
+                Setting::Savanna,
+                Setting::Modern
+            ]
+        );
+        assert_eq!(
+            worlds(json!(["fantasy", "nowhere"])),
+            Setting::Fantasy.into()
+        );
+        for none in [json!([]), json!(["nowhere", 1]), json!({"a": 1}), json!(7)] {
+            assert_eq!(worlds(none.clone()), Setting::Modern.into(), "{none}");
+        }
+
+        // `outbreak` and `boom_years` among them read the keys their way.
+        let read = |art: serde_json::Value| {
+            let p = with(art);
+            let t = persona_traits(&p);
+            (t.hygienic, t.loves_money, trait_sentences(&p))
+        };
+        let (plain, greedy) = (String::new(), "你很爱钱。".to_string());
+        assert_eq!(
+            read(json!({"setting": ["modern", "outbreak"]})),
+            (Some(true), false, plain.clone())
+        );
+        assert_eq!(
+            read(json!({"setting": ["outbreak", "modern"], "hygienic": false})),
+            (Some(false), false, plain.clone())
+        );
+        assert_eq!(
+            read(json!({"setting": ["fantasy", "boom_years"]})),
+            (None, true, greedy.clone())
+        );
+        assert_eq!(
+            read(json!({"setting": ["boom_years", "fantasy"], "loves_money": false})),
+            (None, false, plain.clone())
+        );
+        assert_eq!(
+            read(json!({"setting": ["boom_years", "outbreak", "dream"]})),
+            (Some(true), true, greedy)
+        );
+        assert_eq!(
+            read(json!({"setting": ["modern", "fantasy", "dream"]})),
+            (None, false, plain)
+        );
+
+        // A world without clothes among them leaves her with nothing on, in
+        // either order; without it the engine writes no line.
+        for bare in [
+            json!(["shang", "unclothed"]),
+            json!(["unclothed", "shang"]),
+            json!(["modern", "battle_maidens", "unclothed"]),
+        ] {
+            assert_eq!(
+                world_clothing(&with(json!({"setting": bare}))).as_deref(),
+                Some(NOTHING_ON),
+                "{bare}"
+            );
+        }
+        for clothed in [json!(["shang", "modern"]), json!(["unclothed_", "modern"])] {
+            assert_eq!(
+                world_clothing(&with(json!({"setting": clothed}))),
+                None,
+                "{clothed}"
+            );
         }
     }
 
@@ -11579,6 +11703,98 @@ mod tests {
         assert_eq!(
             trait_sentences(&p),
             "你爱穿好看的内衣。你不爱打架。你爱露营。"
+        );
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §4: the five sentences of `lucky`,
+    /// `cute`, `loves_stealing` and `funny`, after `camping`'s and in that
+    /// order; a value of any other shape reads as absent.
+    #[test]
+    fn the_four_keys_of_card_v1_7_follow_camping() {
+        use serde_json::json;
+        let with = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            p
+        };
+        let base = origin_prompt(&fixture_persona(), &NowContext::default());
+        for (key, val, want) in [
+            ("lucky", json!(true), "你运气一向很好。"),
+            ("lucky", json!(false), "你运气一向很差。"),
+            ("cute", json!(true), "你很可爱。"),
+            ("loves_stealing", json!(true), "你爱偷东西。"),
+            ("funny", json!(true), "你爱搞笑。"),
+        ] {
+            assert_eq!(
+                trait_sentences(&with(key, val.clone())),
+                want,
+                "{key} {val}"
+            );
+        }
+        for key in ["lucky", "cute", "loves_stealing", "funny"] {
+            for other in [
+                json!("true"),
+                json!("love"),
+                json!(1),
+                json!([true]),
+                serde_json::Value::Null,
+            ] {
+                let p = with(key, other.clone());
+                assert_eq!(trait_sentences(&p), "", "{key} {other}");
+                assert_eq!(persona_traits(&p).lucky, None, "{key} {other}");
+                assert!(!persona_traits(&p).loves_stealing, "{key} {other}");
+                // A key that says nothing leaves the prompt as it is.
+                assert_eq!(
+                    origin_prompt(&p, &NowContext::default()),
+                    base,
+                    "{key} {other}"
+                );
+            }
+        }
+        for key in ["cute", "loves_stealing", "funny"] {
+            let p = with(key, json!(false));
+            assert_eq!(trait_sentences(&p), "", "{key}");
+            assert_eq!(origin_prompt(&p, &NowContext::default()), base, "{key}");
+        }
+        // What the draw and the taste roll read.
+        assert_eq!(
+            persona_traits(&with("lucky", json!(true))).lucky,
+            Some(true)
+        );
+        assert_eq!(
+            persona_traits(&with("lucky", json!(false))).lucky,
+            Some(false)
+        );
+        assert!(persona_traits(&with("loves_stealing", json!(true))).loves_stealing);
+        assert!(!persona_traits(&with("loves_stealing", json!(false))).loves_stealing);
+        assert_eq!(
+            persona_traits(&with("cute", json!(true))),
+            persona_traits(&fixture_persona())
+        );
+        assert_eq!(
+            persona_traits(&with("funny", json!(true))),
+            persona_traits(&fixture_persona())
+        );
+
+        let mut p = fixture_persona();
+        for key in ["funny", "loves_stealing", "cute", "lucky"] {
+            set_meta(&mut p, key, json!(true));
+        }
+        set_meta(&mut p, "camping", json!("love"));
+        assert_eq!(
+            trait_sentences(&p),
+            "你爱露营。你运气一向很好。你很可爱。你爱偷东西。你爱搞笑。"
+        );
+        set_meta(&mut p, "lucky", json!(false));
+        assert_eq!(
+            trait_sentences(&p),
+            "你爱露营。你运气一向很差。你很可爱。你爱偷东西。你爱搞笑。"
+        );
+        let s = origin_prompt(&p, &NowContext::default());
+        assert!(
+            s.contains("你爱露营。你运气一向很差。你很可爱。你爱偷东西。你爱搞笑。\n"),
+            "{s}"
         );
     }
 
