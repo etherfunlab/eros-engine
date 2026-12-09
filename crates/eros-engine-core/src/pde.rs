@@ -1672,6 +1672,14 @@ mod tests {
             name: None,
         });
         assert_eq!(taste_roll(&underwear, &maiden(Taste::Neutral), 0.0), yes);
+        let leaf = action_msg(UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            name: None,
+        });
+        assert_eq!(taste_roll(&leaf, &maiden(Taste::Neutral), 0.0), yes);
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&leaf, &PersonaTraits::default(), roll), None);
+        }
         // `fear_heat` lowers love to neutral: no roll.
         let spring = action_msg(UserAction::HotSpringNakedTogether);
         let hot = PersonaTraits {

@@ -894,6 +894,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         // custom one; a `custom` without a name reads as an ask without a style.
         UserAction::AskWear { style, name } => match style {
             Some(WearStyle::Topless) => "想让你把上身的衣服脱了".into(),
+            Some(WearStyle::Leaf) => "想让你只用几片树叶遮住身体".into(),
             Some(style) => match wear_words(*style, name.as_deref()) {
                 Some(words) => format!("想让你换上{words}"),
                 None => "想让你换身衣服".into(),
@@ -2098,7 +2099,9 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
 
 /// What `accept` and `refuse` mean on an `ask_wear` (spec
 /// 2026-12-01-ask-wear-design.md §7): 换上 and 不换, and for `topless` how far
-/// a yes goes. `None` for every other action.
+/// a yes goes, for `leaf` what she has on (spec 2026-12-09-world-classes-six-
+/// together-actions-leaf-makeup-thunder-design.md §3). `None` for every other
+/// action.
 pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'static str)> {
     use eros_engine_core::types::WearStyle;
     match a {
@@ -2106,6 +2109,10 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             style: Some(WearStyle::Topless),
             ..
         } => Some(("上身脱光，下身不动", "不脱")),
+        UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            ..
+        } => Some(("只用几片树叶遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
         _ => None,
     }
@@ -9793,13 +9800,26 @@ mod tests {
             "想让你换身衣服"
         );
         for s in WearStyle::ALL {
-            if !matches!(s, WearStyle::Topless | WearStyle::Custom) {
+            if !matches!(s, WearStyle::Topless | WearStyle::Leaf | WearStyle::Custom) {
                 assert_eq!(
                     action_phrase(&ask(Some(s), None)),
                     format!("想让你换上{}", s.zh().unwrap())
                 );
             }
         }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §3.
+    #[test]
+    fn leaf_reads_as_the_spec_says() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let leaf = UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            name: None,
+        };
+        assert_eq!(action_phrase(&leaf), "想让你只用几片树叶遮住身体");
+        assert_eq!(ask_wear_outcomes(&leaf), Some(("只用几片树叶遮着", "不换")));
     }
 
     /// What the judge reads an `ask_wear`'s answers as (spec

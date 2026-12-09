@@ -53,13 +53,18 @@ pub(crate) struct AskedWear {
     pub fallback: Option<String>,
 }
 
+/// Her clothing on an accepted `leaf` (spec 2026-12-09-world-classes-six-
+/// together-actions-leaf-makeup-thunder-design.md §3).
+const LEAF: &str = "身上只用几片树叶遮着";
+
 /// The bare half of the `topless` line.
 const TOPLESS: &str = "上身什么都没穿";
 
 /// How an accepted `ask_wear` of `style` (with `name` for `custom`) dresses
 /// its picture, by the table of spec 2026-12-01-ask-wear-design.md §8: a
 /// swimsuit by the swim ladder without its naked rung, 泳衣 for a gender it
-/// does not dress; a towel by the two towel lines; `topless` over `last`, the
+/// does not dress; a towel by the two towel lines; `leaf` by its one line;
+/// `topless` over `last`, the
 /// turn's last picture; the style's words, a custom name quoted. A `custom`
 /// without a name reads as an ask without a style. Pure.
 pub(crate) fn asked_wear(
@@ -71,6 +76,7 @@ pub(crate) fn asked_wear(
     let engine = match style {
         Some(WearStyle::Swimsuit) => swimsuit(water, false),
         Some(WearStyle::Towel) => Some(towel_line(water.romance_compatible)),
+        Some(WearStyle::Leaf) => Some(LEAF),
         _ => None,
     }
     .map(String::from);
@@ -1147,6 +1153,15 @@ mod tests {
         assert_eq!(a.engine.as_deref(), Some("身上只裹着一条浴巾"));
         assert_eq!(a.fallback, a.engine);
 
+        // A few leaves (spec 2026-12-09-world-classes-six-together-actions-
+        // leaf-makeup-thunder-design.md §3): the engine's line for any pair.
+        for w in [&her, &water(Wearer::Female, false, 0.97)] {
+            let a = ask(Some(Leaf), None, w);
+            assert_eq!(a.engine.as_deref(), Some("身上只用几片树叶遮着"));
+            assert_eq!(a.fallback, a.engine);
+            assert_eq!(a.wear, "leaf");
+        }
+
         assert_eq!(
             ask(Some(Maid), None, &her),
             AskedWear {
@@ -1186,7 +1201,7 @@ mod tests {
         );
 
         for style in WearStyle::ALL {
-            if matches!(style, Swimsuit | Towel | Topless | Favorite | Custom) {
+            if matches!(style, Swimsuit | Towel | Leaf | Topless | Favorite | Custom) {
                 continue;
             }
             let a = ask(Some(style), None, &her);
