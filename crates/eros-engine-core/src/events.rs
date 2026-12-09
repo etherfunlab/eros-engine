@@ -1137,8 +1137,10 @@ impl EventKind {
     /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
     /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
     /// The other worlds each have or lack each of those twenty-seven kinds
-    /// ([`Setting::bound_kinds`]; spec 2026-12-09-card-v1-6-1-design.md
-    /// §7.3); a kind bound to no world fits every world.
+    /// (spec 2026-12-09-card-v1-6-1-design.md §7.3), written as their
+    /// class's base and each world's difference (spec 2026-12-09-world-
+    /// classes-six-together-actions-leaf-makeup-thunder-design.md §2); a kind
+    /// bound to no world fits every world.
     /// `strip` and `streaking` fit every world that has clothes (spec
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §2.1).
@@ -1146,7 +1148,7 @@ impl EventKind {
         if matches!(self, EventKind::Strip | EventKind::Streaking) {
             return setting.has_clothes();
         }
-        !WORLD_BOUND.contains(&self) || setting.bound_kinds().contains(&self)
+        !WORLD_BOUND.contains(&self) || setting.has_bound(self)
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1367,8 +1369,8 @@ impl Health {
     }
 }
 
-/// The kinds bound to a world: each fits only the worlds whose
-/// [`Setting::bound_kinds`] list it. Every other kind fits every world.
+/// The kinds bound to a world: each fits only the worlds that have it
+/// (`Setting::has_bound`). Every other kind fits every world.
 const WORLD_BOUND: [EventKind; 27] = {
     use EventKind::*;
     [
@@ -1501,128 +1503,37 @@ impl Setting {
         self != Setting::Unclothed
     }
 
-    /// The kinds of [`WORLD_BOUND`] this world has (spec 2026-11-08-strip-
-    /// and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
-    /// §7.3). Worlds that share a list have the same kinds.
-    fn bound_kinds(self) -> &'static [EventKind] {
+    /// The class this world belongs to (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §2.1). It carries the
+    /// part of the bound kinds its worlds share and reaches no prompt.
+    pub fn class(self) -> WorldClass {
+        use Setting::*;
+        match self {
+            Modern | Racing | IndustrialRevolution | WartimeSpy | CommunistUtopia
+            | MonsterTrainer | Unclothed | Dream => WorldClass::Modern,
+            Fantasy | Mythology | BattleMaidens | Mmorpg | Paleolithic | Ancient | Medieval
+            | Steppe | Shang | Renaissance | AgeOfDiscovery | AncientRome | AncientGreece
+            | AncientEgypt | Hellenistic => WorldClass::Fantasy,
+            Steampunk | Wasteland | Space => WorldClass::Scifi,
+            Cyberpunk | Digital => WorldClass::Cyber,
+        }
+    }
+
+    /// Whether this world has a kind of [`WORLD_BOUND`]: its class's base
+    /// list, plus the kinds it adds, minus the kinds it removes; `dream` has
+    /// every one (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §2.2, §2.3).
+    fn has_bound(self, kind: EventKind) -> bool {
+        if self == Setting::Dream {
+            return WORLD_BOUND.contains(&kind);
+        }
+        (self.class().base().contains(&kind) || self.adds().contains(&kind))
+            && !self.removes().contains(&kind)
+    }
+
+    /// The bound kinds this world has beyond its class's base (§2.3).
+    fn adds(self) -> &'static [EventKind] {
         use EventKind::*;
-        const MODERN: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const FANTASY: &[EventKind] = &[OnTheRoad, OnACarriage, FightingTogether];
-        const CYBERPUNK: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-            FightingTogether,
-        ];
-        const WASTELAND: &[EventKind] = &[Driving, CyclingTogether, OnTheRoad, FightingTogether];
-        const STEAMPUNK: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnATrain,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            HouseViewingTogether,
-            OnACarriage,
-        ];
-        const DIGITAL: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            TempWork,
-            WantToQuitJob,
-            OnATrain,
-            Driving,
-            DiscoTogether,
-            OnHighSpeedRailTogether,
-            FightingTogether,
-        ];
-        const MONSTER_TRAINER: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-            OnTheRoad,
-            FightingTogether,
-        ];
-        const ANCIENT: &[EventKind] = &[WatchingShow, OnTheRoad, OnACarriage, FightingTogether];
         const RENAISSANCE: &[EventKind] = &[
             WatchingShow,
             BusinessTrip,
@@ -1633,21 +1544,8 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
-        ];
-        const MMORPG: &[EventKind] = &[
-            WatchingShow,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
         ];
         const CLASSICAL: &[EventKind] = &[
-            Showering,
             WatchingShow,
             BusinessTrip,
             TempWork,
@@ -1657,107 +1555,193 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
-        ];
-        const PALEOLITHIC: &[EventKind] = &[OnTheRoad, FightingTogether];
-        const COMMUNIST_UTOPIA: &[EventKind] = &[
             Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const WARTIME_SPY: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            HouseViewingTogether,
-            FightingTogether,
-        ];
-        const UNCLOTHED: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const SHANG: &[EventKind] = &[
-            Showering,
-            WatchingShow,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
         ];
         match self {
-            Setting::Modern | Setting::Racing => MODERN,
-            Setting::Fantasy | Setting::Mythology | Setting::BattleMaidens => FANTASY,
-            Setting::Cyberpunk | Setting::Space => CYBERPUNK,
-            Setting::Wasteland => WASTELAND,
-            Setting::Steampunk | Setting::IndustrialRevolution => STEAMPUNK,
-            Setting::Digital => DIGITAL,
-            Setting::MonsterTrainer => MONSTER_TRAINER,
-            Setting::Ancient | Setting::Medieval | Setting::Steppe => ANCIENT,
+            Setting::IndustrialRevolution => &[OnACarriage],
+            Setting::WartimeSpy => &[FightingTogether],
+            Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
+            Setting::Ancient | Setting::Medieval | Setting::Steppe => &[WatchingShow],
+            Setting::Shang => &[WatchingShow, Showering],
             Setting::Renaissance | Setting::AgeOfDiscovery => RENAISSANCE,
-            Setting::Mmorpg => MMORPG,
             Setting::AncientRome
             | Setting::AncientGreece
             | Setting::AncientEgypt
             | Setting::Hellenistic => CLASSICAL,
-            Setting::Paleolithic => PALEOLITHIC,
-            Setting::Shang => SHANG,
-            Setting::CommunistUtopia => COMMUNIST_UTOPIA,
-            Setting::Dream => &WORLD_BOUND,
-            Setting::WartimeSpy => WARTIME_SPY,
-            Setting::Unclothed => UNCLOTHED,
+            Setting::Mmorpg => &[WatchingShow, SawBag, SawClothes, OutShopping],
+            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether],
+            Setting::Space => &[
+                TakingSelfie,
+                Gaming,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                Driving,
+                DiscoTogether,
+                OnHighSpeedRailTogether,
+                FightingTogether,
+            ],
+            _ => &[],
+        }
+    }
+
+    /// The bound kinds of its class's base this world lacks (§2.3).
+    fn removes(self) -> &'static [EventKind] {
+        use EventKind::*;
+        match self {
+            Setting::IndustrialRevolution => &[
+                TakingSelfie,
+                Gaming,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                Driving,
+                DiscoTogether,
+                OnHighSpeedRailTogether,
+            ],
+            Setting::WartimeSpy => &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether],
+            Setting::CommunistUtopia => &[
+                PoliceEncounter,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                HouseViewingTogether,
+                WantToQuitJob,
+            ],
+            Setting::MonsterTrainer => &[OnAPlane],
+            Setting::Unclothed => &[SawClothes],
+            Setting::Paleolithic | Setting::Space => &[OnACarriage],
+            // Every kind of the steampunk base but cycling.
+            Setting::Wasteland => &[
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                HouseViewingTogether,
+                OnACarriage,
+            ],
+            Setting::Digital => &[
+                Hospitalized,
+                PostSurgery,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+            ],
+            _ => &[],
+        }
+    }
+}
+
+/// The four classes the worlds fall into (spec 2026-12-09-world-classes-six-
+/// together-actions-leaf-makeup-thunder-design.md §2.1): `modern` from the
+/// Industrial Revolution on; `fantasy`, and every age before it, the ancient
+/// ones as a literary backdrop; `scifi`, science fiction and steampunk, the
+/// wasteland included; `cyber`. It follows from `setting` and reaches no
+/// prompt and no wire field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldClass {
+    Modern,
+    Fantasy,
+    Scifi,
+    Cyber,
+}
+
+impl WorldClass {
+    /// The bound kinds every world of the class has unless it removes them
+    /// (§2.2): the list of its namesake world.
+    fn base(self) -> &'static [EventKind] {
+        use EventKind::*;
+        match self {
+            WorldClass::Modern => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                DiscoTogether,
+                HouseViewingTogether,
+                OnHighSpeedRailTogether,
+            ],
+            WorldClass::Fantasy => &[OnTheRoad, OnACarriage, FightingTogether],
+            WorldClass::Scifi => &[
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+                OnACarriage,
+            ],
+            WorldClass::Cyber => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                DiscoTogether,
+                HouseViewingTogether,
+                OnHighSpeedRailTogether,
+                FightingTogether,
+            ],
         }
     }
 }
@@ -4944,6 +4928,63 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §2.1.
+    #[test]
+    fn each_world_has_its_class() {
+        use Setting as S;
+        let classes = [
+            (
+                WorldClass::Modern,
+                &[
+                    S::Modern,
+                    S::Racing,
+                    S::IndustrialRevolution,
+                    S::WartimeSpy,
+                    S::CommunistUtopia,
+                    S::MonsterTrainer,
+                    S::Unclothed,
+                    S::Dream,
+                ][..],
+            ),
+            (
+                WorldClass::Fantasy,
+                &[
+                    S::Fantasy,
+                    S::Mythology,
+                    S::BattleMaidens,
+                    S::Mmorpg,
+                    S::Paleolithic,
+                    S::Ancient,
+                    S::Medieval,
+                    S::Steppe,
+                    S::Shang,
+                    S::Renaissance,
+                    S::AgeOfDiscovery,
+                    S::AncientRome,
+                    S::AncientGreece,
+                    S::AncientEgypt,
+                    S::Hellenistic,
+                ][..],
+            ),
+            (
+                WorldClass::Scifi,
+                &[S::Steampunk, S::Wasteland, S::Space][..],
+            ),
+            (WorldClass::Cyber, &[S::Cyberpunk, S::Digital][..]),
+        ];
+        let mut seen = Vec::new();
+        for (class, worlds) in classes {
+            for s in worlds {
+                assert_eq!(s.class(), class, "{s:?}");
+                assert!(!seen.contains(s), "{s:?} twice");
+                seen.push(*s);
+            }
+        }
+        assert_eq!(seen.len(), Setting::ALL.len());
+        assert_eq!(Setting::default().class(), WorldClass::Modern);
     }
 
     /// The worlds whose column copies another's (§7.3).
