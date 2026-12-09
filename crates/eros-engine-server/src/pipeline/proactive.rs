@@ -831,7 +831,12 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             date_back.as_ref(),
         ),
         date: None,
-        undress: foreground_undress(&current, compatible),
+        // In a world without clothes her reply says she wears nothing, and
+        // no `fkk` undresses her (spec 2026-12-09-unclothed-world-battle-
+        // maidens-and-four-wear-styles-design.md §2.2, §2.4).
+        engine_clothing: crate::prompt::world_clothing(&g.persona),
+        undress: foreground_undress(&current, compatible)
+            .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
         ..Default::default()
     };
     // Her own messages neither ask the director nor the secretary: while the
@@ -985,6 +990,12 @@ async fn store(
             ),
         )
         .await;
+        // In a world without clothes she wears nothing (spec 2026-12-09-
+        // unclothed-world-battle-maidens-and-four-wear-styles-design.md §2.2).
+        let shown = match crate::prompt::world_clothing(&g.persona) {
+            Some(_) => shown.clothes_free(),
+            None => shown,
+        };
         let img = build_delegated_image_prompt_for(
             state,
             &g.persona,

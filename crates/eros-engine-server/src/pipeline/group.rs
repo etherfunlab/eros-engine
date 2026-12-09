@@ -609,6 +609,14 @@ pub(crate) fn run_group_turn(
             } else {
                 Default::default()
             };
+            // In a world without clothes she wears nothing, and no `fkk`
+            // undresses her (spec 2026-12-09-unclothed-world-battle-maidens-
+            // and-four-wear-styles-design.md §2.2).
+            let nothing_on = crate::prompt::world_clothing(&seat.persona);
+            let picture = match (&nothing_on, draws) {
+                (Some(_), true) => picture.clothes_free(),
+                _ => picture,
+            };
             // How far the user's `fkk` on her foreground undresses her, by
             // the speaker's scopes, for her picture and her reply: the
             // picture's read on a turn that draws, else her events at the
@@ -633,6 +641,7 @@ pub(crate) fn run_group_turn(
                     }
                 }
             };
+            let undress = undress.filter(|_| nothing_on.is_none());
             // The speaker's picture: what she is doing, the engine's clothing,
             // the `wear` of the outfit she keeps into the water (spec
             // 2026-12-01-ask-wear-design.md §10) and her `undress`; the write
@@ -804,6 +813,7 @@ pub(crate) fn run_group_turn(
                 // moves-design.md §6).
                 &crate::pipeline::turn::TurnFacts {
                     before,
+                    engine_clothing: nothing_on.clone(),
                     undress,
                     ..Default::default()
                 },
