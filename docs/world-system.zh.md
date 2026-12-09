@@ -51,29 +51,66 @@ World Town 额外需要**全部**满足：
 
 ## 世界观（Worldview）
 
-每个世界都运行在一份 per-owner 的**世界观**里——一段自由文本的背景设定
-（科幻、现代、古代……），存放于 `engine.world_worldviews`（`owner_uid`
-主键，`content` 1..=10000 字符，`updated_at`）。与 `world_enrollments`
-一样，这张表**由下游管理**：引擎只做 SELECT；下游通过 service_role/owner
-连接执行 INSERT/UPDATE/DELETE。**引擎不内置任何默认世界观**——提供默认
-文本、或强制用户填写，完全是下游的职责。
+每个世界都运行在由两部分组成的框架里：每个角色的卡写的世界，以及叠在它们之上的一份可选的 per-owner **世界观**——一段自由文本的背景设定
+（科幻、现代、古代……）。
+
+**每个角色带着自己的世界。** 卡上写了 engine 认识的世界的角色（[`art_metadata.setting`](life-events-needs.zh.md#她的世界)），
+在世界系统的 payload 里多带一个 `world` 字段：场景任务读的那一行，去掉 `世界：` 前缀。卡上写 `"setting": "modern"` 的带 `现代`，
+写了[多个世界](life-events-needs.zh.md#多个世界)的带连起来的那一行 `酒池肉林的商朝 + 没有衣服存在的纪元`。
+没写 `setting`、或写的不是 engine 认识的世界的卡，不带 `world` 字段。payload 里以 `profile` 携带卡片 `art_metadata` 的地方，
+`art_metadata` 照卡上写的原样给出，`setting` 也在里面。
+
+| Payload | `world` 在哪 |
+|---------|--------------|
+| World Memories 导演 | `personas[].world` |
+| 故事导演 | `persona.world` |
+| 小镇评论轮 | `personas[].world` |
+| 小镇回复 | `post.world`，贴文作者的世界；贴文串里其他作者不带 |
+
+**自定义世界观保留，作为框架。** 它存放于 `engine.world_worldviews`（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`）。
+与 `world_enrollments` 一样，这张表**由下游管理**：引擎只做 SELECT；下游通过 service_role/owner 连接执行 INSERT/UPDATE/DELETE。
+这段文本是可选的。没有这一行、或内容为空白的 owner 没有自定义世界观：它的各轮按角色卡写的世界运行，payload 里没有 `worldview` 键。
+有自定义世界观时，四个 payload 都以 `worldview` 原样携带全文；角色的 `world` 与它冲突时，以它为准。
+
+**固定的那一句。** 每个 payload 里有一句引擎固定的话，把它绑到所在的世界上：World Memories 导演的规则 5、故事导演的规则 7、
+小镇评论轮的规则 4、小镇回复标题句的最后一个分句。它有三种措辞，按 payload 各自选：
+
+| Payload | 有自定义世界观，payload 里没有 `world` |
+|---------|----------------------------------------|
+| World Memories 导演 | `5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。` |
+| 故事导演 | `7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，不得引入与其冲突的元素。` |
+| 小镇评论轮 | `4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
+| 小镇回复 | `语气与内容须符合 worldview 描述的世界观。` |
+
+| Payload | 有自定义世界观，payload 里有 `world`：句末的 `。` 换成 |
+|---------|--------------------------------------------------------|
+| World Memories 导演 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| 故事导演 | `；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| 小镇评论轮 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| 小镇回复 | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
+
+| Payload | 没有自定义世界观 |
+|---------|------------------|
+| World Memories 导演 | `5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。` |
+| 故事导演 | `7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。` |
+| 小镇评论轮 | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
+| 小镇回复 | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
+
+「payload 里有 `world`」，对带名单的两个 payload 是指 `personas` 里任何一个角色带了，对故事导演是指这个角色带了，对回复是指贴文带了。
+同一份名单里的角色可以写不同的世界：没有自定义世界观时，导演被告知由它安排她们如何相遇，且不得改写任何角色的世界；
+没有 `world` 的角色生活在现代。
 
 语义：
 
-- **缺失/空白世界观 = 世界系统零 LLM 活动。** 已入世但没有可用世界观的
-  用户，会被 WM director、故事轮、小镇评论/回复扫描全部排除；只要存在
-  这样的用户，world sweeper 每个 tick 记录一条聚合 warn。回填表数据后
-  下一个 tick 即自愈。
-- **变更 = 重置。** 引擎每轮记录内容的 SHA-256（`world_states.
-  worldview_hash`）。世界观变更会让该用户在一个 tick 内到期，并把下一轮
-  变成 init 式重置：seed 重新推演，剧本片段、故事数据（insights/events/
-  memories）、**未发布**贴文全部清除。已发布贴文及其评论保留为只读历史，
-  但 AI 活动（评论轮、回复）只会作用于当前纪元起点（`world_states.
-  worldview_set_at`）之后发布的贴文。
-- **Payload。** WM director、故事 director、小镇评论/回复的 payload 都
-  原样携带世界观全文，并附一条固定规则：一切设定（时代、科技、地点、
-  职业、事件）必须与之相符。聊天 prompt 不变——世界观只通过剧本片段
-  间接进入聊天。
+- **注册就是开关。** 已注册的 owner，不管有没有自定义世界观，都会有 World Memories 导演回合、故事回合，以及小镇的评论和回复扫描。
+- **自定义文本变更 = 重置。** 引擎每轮记录自定义文本的 SHA-256（`world_states.worldview_hash`），没有自定义文本的 owner 记的是空字符串的。
+  写入、修改、清空或删除这段文本，都会让该 owner 在一个 tick 内到期，并把下一轮变成 init 式重置：seed 重新推演，剧本片段、
+  故事数据（insights/events/memories）、**未发布**贴文全部清除。已发布贴文及其评论保留为只读历史，但 AI 活动（评论轮、回复）
+  只会作用于当前纪元起点（`world_states.worldview_set_at`）之后发布的贴文。删掉这一行之后没有时间戳可比，所以靠记下的哈希发现，
+  前提是该 owner 有活跃的角色。
+- **角色卡不触发重置。** 卡上的 `setting` 改了不会重置世界，角色加入或离开名单也不会：下一轮读到新的 `world` 字段，从同一份 seed 接着往下演。
+- **第一轮。** 从没跑过的 owner，第一轮也是一次重置，并盖下纪元起点；小镇的评论轮和回复要等它。
+- **聊天。** 聊天 prompt 既不读世界观，也不读 `world` 字段：它们只通过摘要和剧本片段间接进入聊天。
 
 ## World Memories
 
@@ -311,8 +348,8 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 | 表 | 写入方 | 内容 |
 |----|--------|------|
 | `engine.world_enrollments` | 下游 | 注册行 + `town_enabled` + `stories_enabled` 开关 |
-| `engine.world_worldviews` | 下游 | per-owner 世界观文本（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`） |
-| `engine.world_states` | 引擎 | 种子、摘要、导演 + 评论轮调度状态，`worldview_hash`（上一轮所用内容的 SHA-256）+ `worldview_set_at`（当前纪元起点，决定 Town AI 活动的作用范围） |
+| `engine.world_worldviews` | 下游 | 可选的 per-owner 自定义世界观文本（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`） |
+| `engine.world_states` | 引擎 | 种子、摘要、导演 + 评论轮调度状态，`worldview_hash`（上一轮所用自定义世界观的 SHA-256，没有时是空字符串的）+ `worldview_set_at`（当前纪元起点，决定 Town AI 活动的作用范围） |
 | `engine.world_memories` | 引擎 | 剧本片段 + `VECTOR(512)`，按日期保留 |
 | `engine.world_posts` | 引擎 | 定时/已发布贴文、回复冷却戳 + 最新用户留言戳 |
 | `engine.world_post_comments` | 引擎 + 用户路由 | 评论串；`author_instance_id IS NULL` = 用户本人 |
@@ -336,13 +373,11 @@ world = `…112`、stories = `…113`——按子系统分摊花费）。自 mig
 `world_reply`），在 `openrouter: call completed` 这行 tracing 之外——此前它们
 在数据库里完全没有留下任何痕迹。见
 [LLM / OpenRouter 审计 → LLM 生成记录表](llm-audit.zh.md#llm-生成记录表)。
-稳态下每个**已配置世界观**的
-注册 owner 每天的成本上界是：1 次导演调用 + 至多 `24h/round_secs` 次评论轮
+稳态下每个注册 owner 每天的成本上界，不管有没有自定义世界观，都是：1 次导演调用 + 至多 `24h/round_secs` 次评论轮
 （且只有有活动的那些）+ 至多 `daily_cap` 条回复 + 每个**近期有聊天的**
 instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依然恰好只花
-一次导演调用。没有可用世界观的注册 owner 则零 LLM 成本——被完全排除在
-WM director 回合、故事回合、小镇扫描之外，直到下游回填
-`engine.world_worldviews`。
+一次导演调用。名单里没有活跃角色的注册 owner 不产生调用：这一轮只盖时间戳，什么都不发。
+想让某个 owner 不跑，就删掉它在 `engine.world_enrollments` 里的那一行。
 
 ## 当前限制
 
@@ -352,6 +387,7 @@ WM director 回合、故事回合、小镇扫描之外，直到下游回填
   也是独立机制，不与 sweeper 耦合。
 - 无评论分页、点赞/表态、贴文配图、用户发贴、通知——见两份 spec 的
   out-of-scope 清单。
+- 自定义世界观如果是由一个事务插入的，而该 owner 的一轮提交时这个事务还没提交，重置可能要等到该 owner 的下一个周期，而不是下一个 tick。
 
 ## 设计文档
 
@@ -363,3 +399,4 @@ WM director 回合、故事回合、小镇扫描之外，直到下游回填
 - [`docs/superpowers/specs/2026-07-23-world-stories-design.md`](superpowers/specs/2026-07-23-world-stories-design.md)
 - [`docs/superpowers/specs/2026-07-28-world-worldview-design.md`](superpowers/specs/2026-07-28-world-worldview-design.md)
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
+- [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)

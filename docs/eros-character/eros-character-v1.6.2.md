@@ -257,6 +257,8 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7: [eros-character-v1.7.md](eros-character-v1.7.md).
+
 - **1.6.2** adds thirty-seven values of `setting`, from `wizard_school` to
   `arabian_nights`, and no key. Nothing else about the document changes.
 - **1.6.1** added the `empathy`, `carsick`, `avoidant`, `likes_butt`,

@@ -63,35 +63,93 @@ World Town additionally needs **all** of:
 
 ## Worldview
 
-Every world runs inside a per-owner **worldview** — a free-text setting
-document (sci-fi, modern, ancient, …) stored in `engine.world_worldviews`
-(`owner_uid` PK, `content` 1..=10000 chars, `updated_at`). Like
-`world_enrollments`, the table is **downstream-managed**: the engine only
-ever SELECTs it; downstream INSERTs/UPDATEs/DELETEs rows over the
-service_role/owner connection. **The engine ships no default worldview** —
-providing one (a deployment default, or forcing the user to write their own)
-is entirely the downstream's job.
+Every world runs inside a frame of two parts: the world each character's card
+names, and over them an optional per-owner **worldview**, a free-text setting
+document (sci-fi, modern, ancient, …).
+
+**Each character brings her world.** A character whose card names a world the
+engine knows ([`art_metadata.setting`](life-events-needs.md#her-world)) carries
+one more field in the World system's payloads, `world`: the line the scene
+tasks read, without its `世界：` prefix. A card that writes `"setting":
+"modern"` carries `现代`, and a card of
+[several worlds](life-events-needs.md#several-worlds) the joined line,
+`酒池肉林的商朝 + 没有衣服存在的纪元`. A card with no `setting`, or one that names
+no known world, carries no `world` field. Where a payload has the card's
+`art_metadata` as `profile`, it is there as written, `setting` included.
+
+| Payload | Where `world` sits |
+|---------|--------------------|
+| World Memories director | `personas[].world` |
+| Story director | `persona.world` |
+| Town comment round | `personas[].world` |
+| Town reply | `post.world`, the world of the post's author; the thread's other authors carry none |
+
+**The custom worldview stays, as the frame.** It is stored in
+`engine.world_worldviews` (`owner_uid` PK, `content` 1..=10000 chars,
+`updated_at`). Like `world_enrollments`, the table is **downstream-managed**:
+the engine only ever SELECTs it; downstream INSERTs/UPDATEs/DELETEs rows over
+the service_role/owner connection. The text is optional. An owner with no row,
+or with blank content, has no custom worldview: its rounds run on the worlds
+its characters' cards name, and the payloads have no `worldview` key. With a
+custom worldview, the four payloads carry it verbatim as `worldview`, and it
+wins wherever a character's `world` conflicts with it.
+
+**The fixed sentence.** Each payload has one engine-owned sentence that ties
+it to its world: rule 5 of the World Memories director, rule 7 of the story
+director, rule 4 of the town comment round, and the last clause of the town
+reply's header. It has three wordings, chosen per payload:
+
+| Payload | A custom worldview, and no `world` in the payload |
+|---------|---------------------------------------------------|
+| World Memories director | `5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。` |
+| Story director | `7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，不得引入与其冲突的元素。` |
+| Town comment round | `4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
+| Town reply | `语气与内容须符合 worldview 描述的世界观。` |
+
+| Payload | A custom worldview, and a `world` in the payload: the closing `。` gives way to |
+|---------|--------------------------------------------------------------------------------|
+| World Memories director | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| Story director | `；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| Town comment round | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| Town reply | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
+
+| Payload | No custom worldview |
+|---------|---------------------|
+| World Memories director | `5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。` |
+| Story director | `7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。` |
+| Town comment round | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
+| Town reply | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
+
+"A `world` in the payload" is any character of `personas` for the two payloads
+that carry the roster, the persona for the story director, and the post for
+the reply. Characters of one roster may name different worlds: without a
+custom worldview the director is told to arrange how they meet and to rewrite
+no character's world, and a character with no `world` lives in the present
+day.
 
 Semantics:
 
-- **Missing/blank worldview = no World System LLM activity.** An enrolled
-  owner without a usable worldview is excluded from WM director rounds,
-  story rounds, and town comment/reply scans; the world sweeper logs one
-  aggregate warn per tick while any such owner exists. Backfilling the
-  table self-heals on the next tick.
-- **Change = reset.** The engine stores the SHA-256 of the content each
-  round (`world_states.worldview_hash`). A changed worldview makes the
-  owner due within one tick and turns the next round into an init-style
-  reset: fresh seed, purged script fragments, purged story data
+- **Enrolment is the switch.** An enrolled owner gets World Memories director
+  rounds, story rounds and the town's comment and reply scans with or without
+  a custom worldview.
+- **A change of the custom text = reset.** The engine stores the SHA-256 of
+  the custom text each round (`world_states.worldview_hash`), and that of the
+  empty string for an owner with none. Writing, changing, blanking or deleting
+  the text makes the owner due within one tick and turns the next round into
+  an init-style reset: fresh seed, purged script fragments, purged story data
   (insights/events/memories), purged *unpublished* posts. Published posts
   and their comments are kept as read-only feed history, but AI activity
   (comment rounds, replies) only ever targets posts published after the
-  current era start (`world_states.worldview_set_at`).
-- **Payloads.** The WM director, stories director, and town comment/reply
-  payloads all carry the worldview verbatim plus a fixed rule binding all
-  settings (era, technology, places, occupations, events) to it. The chat
-  prompt is unchanged — chat inherits the worldview through script
-  fragments only.
+  current era start (`world_states.worldview_set_at`). A deleted row leaves no
+  timestamp to compare, so it is caught by the stored hash, once the owner has
+  an active character.
+- **The cards reset nothing.** A card's `setting` changing does not reset the
+  world, and neither does a character joining or leaving the roster: the next
+  round reads the new `world` fields and continues from the same seed.
+- **The first round** of an owner that has never run is a reset too, and
+  stamps the era start; the town's comment rounds and replies wait for it.
+- **Chat.** The chat prompt reads neither the worldview nor the `world`
+  field: chat inherits them through the digests and the script fragments only.
 
 ## World Memories
 
@@ -362,8 +420,8 @@ while its feature is switched off.
 | Table | Written by | Holds |
 |-------|-----------|-------|
 | `engine.world_enrollments` | downstream | opt-in rows + `town_enabled` + `stories_enabled` flags |
-| `engine.world_worldviews` | downstream | per-owner worldview text (`owner_uid` PK, `content` 1..=10000 chars, `updated_at`) |
-| `engine.world_states` | engine | seed, digests, director + comment-round scheduling state, `worldview_hash` (SHA-256 of the content used last round) + `worldview_set_at` (current era start, gates Town AI activity) |
+| `engine.world_worldviews` | downstream | optional per-owner custom worldview text (`owner_uid` PK, `content` 1..=10000 chars, `updated_at`) |
+| `engine.world_states` | engine | seed, digests, director + comment-round scheduling state, `worldview_hash` (SHA-256 of the custom worldview used last round, of the empty string when there was none) + `worldview_set_at` (current era start, gates Town AI activity) |
 | `engine.world_memories` | engine | script fragments + `VECTOR(512)`, date-keyed retention |
 | `engine.world_posts` | engine | scheduled/published posts, reply-cooldown + last-user-comment stamps |
 | `engine.world_post_comments` | engine + user route | threads; `author_instance_id IS NULL` = the user |
@@ -390,13 +448,13 @@ attribution). Since migration `0059`, all four also write one row per call to
 completed` tracing line — previously they left no database trace at all. See
 [LLM / OpenRouter audit → LLM generations
 ledger](llm-audit.md#llm-generations-ledger). Steady-state cost per enrolled owner
-**with a worldview** per day is bounded by: 1 director call + at most
+per day, with or without a custom worldview, is bounded by: 1 director call + at most
 `24h/round_secs` comment rounds (only those with activity) + at most
 `daily_cap` replies + up to `24h/interval_hours` story calls per
 **actively-chatted** instance — and a world nobody touches still costs
-exactly one director call. An enrolled owner **without** a usable worldview
-costs zero LLM calls — excluded entirely from WM director rounds, story
-rounds, and town scans until downstream backfills `engine.world_worldviews`.
+exactly one director call. An enrolled owner with no active character in its
+roster costs no call: its round is stamped and nothing is sent. To keep an
+owner idle, delete its `engine.world_enrollments` row.
 
 ## Current limits
 
@@ -407,6 +465,9 @@ rounds, and town scans until downstream backfills `engine.world_worldviews`.
   separate mechanism, not coupled to the sweeper.
 - No comment pagination, likes/reactions, images in posts, user-authored
   posts, or notifications — see the specs' out-of-scope lists.
+- A custom worldview inserted by a transaction that is still open while a
+  round of that owner commits can wait until the owner's next interval to
+  reset, instead of the next tick.
 
 ## Specs
 
@@ -418,3 +479,4 @@ Design documents (decision history and full edge-case tables):
 - [`docs/superpowers/specs/2026-07-23-world-stories-design.md`](superpowers/specs/2026-07-23-world-stories-design.md)
 - [`docs/superpowers/specs/2026-07-28-world-worldview-design.md`](superpowers/specs/2026-07-28-world-worldview-design.md)
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
+- [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)

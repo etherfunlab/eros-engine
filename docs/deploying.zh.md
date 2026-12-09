@@ -245,10 +245,11 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
    owner（引擎只读这张表）；对需要动态流的 owner 把 `town_enabled` 设为
    `true`，要 World Stories 的再把 `stories_enabled` 设为 `true`。
 
-- `engine.world_worldviews`——每 owner 的世界观文本（1..=10000 字符）。
-  下游写、引擎读。引擎不带默认值：已注册但没有这行（或内容为空）的 owner
-  **不会**有任何世界系统 LLM 活动，直到提供为止。更新内容会在下一个 tick
-  重置该 owner 的世界（已发布的小镇贴文保留为历史）。
+- `engine.world_worldviews`——每 owner 可选的自定义世界观文本（1..=10000 字符）。
+  下游写、引擎读。注册是唯一的开关：已注册但没有这行（或内容为空白）的 owner，
+  按它的角色卡写的世界（`art_metadata.setting`）运行；有自定义文本时，它叠在这些世界之上作为框架。
+  写入、修改、清空或删除这段文本，会在下一个 tick 重置该 owner 的世界（已发布的小镇贴文保留为历史）；
+  卡上的 `setting` 或名单有变化，不触发重置。
 
 运维开关，均可选：
 
@@ -261,10 +262,11 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
 | `WORLD_STORIES_DISABLED=true` | 仅故事：不跑生活轮、不注入 `[world_stories]`；记忆照常运行 |
 | `WORLD_STORIES_PROMPT_DISABLED=true` | 生活照常模拟，但不动聊天 prompt（灰度阀门） |
 
-成本形状：每个**有可用世界观**的注册 owner 每 `interval_hours` 一次导演调
-用，外加（仅小镇）按活动触发的每小时评论轮和按 owner 限额的回复，外加（仅
-故事）按各自节奏跑的按实例生活轮。没有世界观的 owner（见上）整个跳过、零成
-本。没人互动的世界恰好只花导演那一次调用。细节、数据模型与启动校验规则见
+成本形状：每个注册 owner 每 `interval_hours` 一次导演调用，不管有没有自定义世界观，
+外加（仅小镇）按活动触发的每小时评论轮和按 owner 限额的回复，外加（仅
+故事）按各自节奏跑的按实例生活轮。没人互动的世界恰好只花导演那一次调用，
+没有活跃角色的注册 owner 一次都不花。想让某个 owner 不跑，就删掉它在
+`engine.world_enrollments` 里的那一行。细节、数据模型与启动校验规则见
 [世界系统](world-system.zh.md)。
 
 - **环境变量：**完整的变量清单在 [`.env.example`](../.env.example)；该文件刻意精简——细节以本指南和 [model-config.zh.md](model-config.zh.md) 为准。
@@ -304,7 +306,7 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - `FACTS_EXPORT_SECRET`（`x-facts-export-secret`）挂载 `GET /svc/v1/facts/changes`，即以 keyset 流形式交出的事实账本，以及 `GET /svc/v1/facts/deletions`，供事实镜像使用的同一条已抹除用户流。
   - 两个导出 secret 任设一个，还会挂载 `GET /svc/v1/rows/deletions`：用户本人逐条删除的记忆与事实，这两种镜像也都必须读取。任一 header 都能打开它。
   - `USER_ERASE_SECRET`（`x-user-erase-secret`）挂载 `POST /svc/v1/users/{user_id}/erase`，删除引擎关于某个用户派生出的一切。即使部署没有启用任何导出，它也能用。请在删除该用户的 session 之前调用。抹除是永久的，此后引擎不再派生任何关于该用户的东西，即使部署保留了聊天历史（[洞察 → 抹除](insights.zh.md#抹除)）。
-  - `GENOME_WRITE_SECRET`（`x-genome-write-secret`）挂载 `POST /svc/v1/genomes` 与 `PUT /svc/v1/genomes/{id}`，用一张 [eros-character](eros-character/eros-character-v1.6.2.md) 卡片创建、覆盖一个角色 genome，这样自己编写角色的下游服务器就不必直接写 `engine.persona_genomes`。这两条路由不做归属检查：请求里没有用户，归属由调用方自己负责。即使部署没有启用任何导出和抹除，它们也能用。
+  - `GENOME_WRITE_SECRET`（`x-genome-write-secret`）挂载 `POST /svc/v1/genomes` 与 `PUT /svc/v1/genomes/{id}`，用一张 [eros-character](eros-character/eros-character-v1.7.md) 卡片创建、覆盖一个角色 genome，这样自己编写角色的下游服务器就不必直接写 `engine.persona_genomes`。这两条路由不做归属检查：请求里没有用户，归属由调用方自己负责。即使部署没有启用任何导出和抹除，它们也能用。
 - **健康探針：** `GET /healthz` 返 200，響應 `{ status: "ok", service, version, timestamp }`。把這個接到平台的健康檢查上。
 - **OpenAPI / Scalar：** `GET /docs` 提供實時的 Scalar 參考。原始 OpenAPI JSON 不走 HTTP——用 `print-openapi` 子命令导出。
 - **给前端的好感度：** `GET /bff/v1/comp/affinity/{session_id}` 返回读时刷新过的绝对向量，`.../event` 返回逐轮 delta 加该轮结束时的状态；`GET /bff/v1/comp/affinities/{user_id}` 是第一条的列表形态 —— 一次分页往返拿到该用户所有伴侣刷新后的值，给渲染会话列表的客户端用。三条都做 JWT + ownership 检查、都常驻——`v1.3.1` 起 `EXPOSE_AFFINITY_DEBUG` 开关和它挡着的 debug 路由都已删除。见 [migrating/v1-3-1-affinity-4-0.md](migrating/v1-3-1-affinity-4-0.md)。
