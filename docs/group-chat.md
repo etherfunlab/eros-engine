@@ -420,7 +420,7 @@ director's `generation_id`. See [llm-audit.md](llm-audit.md#group-director).
   streak**. No member's `companion_affinity` row is created or written.
 - Affinity is read from each member's 1:1 session: when the 1:1 relationship
   moves, the persona sounds different in the group from the next turn on. A
-  speaker's `[relationship]` block carries the pair's status, composed relation
+  speaker's `[relationship]` block carries the pair's status, composed relation (for an ex, the ex relation and the line on how she is with an ex)
   and cold war as in a 1:1 reply
   ([affinity-model.md](affinity-model.md#relationship)).
 - A relationship conducted only in a group does not warm up there, and it cools

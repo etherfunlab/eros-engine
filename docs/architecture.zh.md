@@ -200,7 +200,7 @@ crates/
 │       ├── needs.rs          # 角色的四项需求与习惯（档位 + 按时间推算）
 │       ├── pde.rs            # 規則型動作決策
 │       ├── persona.rs        # PersonaGenome + Instance + CompanionPersona
-│       ├── relationship.rs   # 关系状态、冷战的连续规则、组合关系
+│       ├── relationship.rs   # 关系状态、冷战的连续规则、组合关系、前任关系
 │       ├── scope.rs          # 逐请求注入范围（InsightMode / MemoryScope）
 │       ├── tone.rs           # 一轮聊天抽到的语气（default / emotional / focused / erotic / mean / drowsy）
 │       └── types.rs          # ActionType / Event / DecisionInput / ConversationSignals

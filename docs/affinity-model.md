@@ -10,9 +10,10 @@ axis is bounded and clamped on every update: `warmth` and `patience` to
 (`−0.62` for bond, `−0.35` for chemistry). It moves only on
 text-channel, non-`product_qa` chat turns; voice turns and `product_qa`
 turns never write an affinity event, and neither do group turns (a group
-reads each member's affinity and writes none). Two moves are not turns: the
+reads each member's affinity and writes none). Three moves are not turns: the
 tier drop of an answered life choice ([below](#life-choice-drops-and-the-cold-war-halving)),
-and the one verdict on a settled date ([below](#dates)).
+the one verdict on a settled date ([below](#dates)), and what an accepted
+break-up costs the chemistry line ([below](#what-a-break-up-costs)).
 
 On top of the six axes each session stores a [relationship status](#relationship-status):
 what the pair has agreed to be, moved only by life choices and two user actions,
@@ -275,8 +276,8 @@ roll can refuse whatever the judge says
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
   `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`,
   `spar_together`, `hunt_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
-  `cycle_together`, `ride_horse_together` and `camp_together` touch Bond; the naturism counterparts
-  `streak_together`, `hike_naked_together`, `ski_naked_together` and `ride_horse_naked_together`, and a
+  `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
+  `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
   `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
   other physical action touches Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
   ends at or above `0` scales both axes of the line by the same factor, so their ratio is kept;
@@ -290,7 +291,8 @@ roll can refuse whatever the judge says
 - **Refused tip:** a `tip` drops no line. The persona's reply follows the
   verdict; the turn is graded like any other.
 - **Social actions:** a refused `bluff`, `threaten` or `trick` means she saw
-  through it, and a refused `challenge` or `bet` that she turned it down. Neither
+  through it, and a refused `challenge`, `bet`, `play_mahjong`, `play_poker` or
+  `challenge_cooking` that she turned it down. Neither
   drops a line; the turn is graded like any other.
 - **Strip:** a `strip` from a pair whose `affinity_scope` is not romance-compatible is
   refused whatever the judge says, and drops Chemistry like any refused
@@ -307,10 +309,11 @@ roll can refuse whatever the judge says
   `high_speed_rail_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
-  ([a world without clothes](life-events-needs.md#a-world-without-clothes)). The other together actions,
+  ([a world without clothes](life-events-needs.md#a-world-without-clothes)), and, in `savanna`, a
+  `toilet_together` ([four world rules](life-events-needs.md#four-world-rules)). The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
-  `cook_together` or `bbq_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
+  `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
@@ -319,17 +322,18 @@ roll can refuse whatever the judge says
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
-  it started, a refused action's drop included, ends a naturism or passion event at once
+  it started, a refused action's drop and an accepted break-up's cost included, ends a naturism or passion event at once
   (`showering_together`, `bathing_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
-  `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`,
+  `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
   `having_sex_together`;
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
   A move between tier 1 and tier −1 is no fall; a fall into tier −2 is.
 - **Proposal and break-up:** a refused `propose` or `break_up` drops no line; the turn is
   graded like any other. Before the judge, a `propose` from a status other than `dating`,
   `fwb` or `situationship`, and a `break_up` from a status that is not breakable, are refused
-  the same way; an answered one moves the [relationship status](#relationship-status).
+  the same way; an answered one moves the [relationship status](#relationship-status), and an
+  accepted `break_up` lands Chemistry in tier −1 ([what a break-up costs](#what-a-break-up-costs)).
 - **Gift:** accepted, the gift also joins the persona's items or wardrobe;
   refused, it joins nothing and drops Bond like a refused `give`.
 - **Date:** a refused `date` invitation drops no line; the turn is graded like
@@ -344,14 +348,14 @@ A life choice she puts to the user costs the relationship on some answers
 ([life choices](life-events-needs.md#life-choices)). Nothing here is
 a chat turn: no judge runs.
 
-- **The drop.** Only a decline drops a line, and which line depends on the kind:
+- **The drop.** Only a decline drops a line this way, and which line depends on the kind:
 
   | kind | accept | decline |
   |---|---|---|
   | `confess` | no drop | chemistry |
   | `partner_up` | no drop | no drop |
   | `propose` | no drop | bond and chemistry |
-  | `break_up` | no drop | no drop |
+  | `break_up` | no drop of this kind: chemistry lands in tier −1 on the status write ([what a break-up costs](#what-a-break-up-costs)) | no drop |
   | `sleep_together` | no drop | chemistry |
   | `fall_asleep_together` | no drop | chemistry |
   | `bathe_together` | no drop | chemistry |
@@ -522,13 +526,15 @@ nothing there; the signed tiers in `state_after` show it (format in
 
 The two lines say how close a pair is, not what they are to each other. Two
 things sit on top of them, and neither feeds back into the axes, the tiers or
-the write pipeline:
+the write pipeline but for one move, an accepted break-up's
+([what a break-up costs](#what-a-break-up-costs)):
 
 - the **relationship status**: what the pair has agreed to be, stored per
   session and moved only by an answered ask, with a **cold war** that can sit
   on top of any status;
 - the **composed relation**: a name for the pair's bond tier × chemistry tier,
-  derived, never stored, and read by her prompt only.
+  derived, never stored, and read by her prompt only. While the status is `ex`
+  the name comes from [the ex relations](#the-ex-relations) instead.
 
 ### The statuses
 
@@ -566,7 +572,7 @@ too ([life choices](life-events-needs.md#the-romantic-choices),
 | `none`, `ex`, `peer` | `partner_up` accepted | `partner` |
 | `none`, `ex`, `peer` | `partner_up` declined | `peer` |
 | `dating`, `fwb`, `situationship` | `propose` accepted | `engaged` |
-| any breakable status | `break_up` accepted | `ex`, and the cold war ends |
+| any breakable status | `break_up` accepted | `ex`, the cold war ends, and chemistry lands in tier −1 |
 | any breakable status | `break_up` refused | unchanged, and a cold war starts unless one is on |
 
 A declined `confess` or `propose` keeps the status. Each ask is made only from
@@ -580,6 +586,45 @@ nothing when the status has moved to one the kind is no longer asked from; the
 user's action when its answer is stored, on the turn's session (on a date, the
 session the invitation was sent in). Every change of status or cold war writes
 one `relationship` event row ([Event rows](#event-rows)).
+
+### What a break-up costs
+
+An accepted break-up moves the status from a breakable one to `ex`, and the
+same write lands the chemistry line in tier −1. It is the one status change
+that moves a line, and both paths go through it: her `break_up` accepted by the
+user, and the user's `break_up` accepted by the judge, a turn whose judge
+failed included.
+
+- **Chemistry.** With a chemistry score at `0` or above, `intimacy` and
+  `tension` are both set to `−0.075`, the middle of tier −1. A score already
+  below `0` stays where it is: a break-up never raises it.
+- **What stays.** Bond, and the judge's two base-pair levels (`warmth_grade`,
+  `patience_grade`). `warmth` and `patience` re-derive from the lines as after
+  any write, so `warmth` follows chemistry down.
+- **The gate's balance.** Chemistry's `pending_deltas` are cleared, as a tier
+  drop clears them; bond's stay.
+- **Decay first.** Time decay and the endpoint refresh run before the
+  `state_before` snapshot, as for a life-choice drop, so the figures are the
+  break-up alone.
+- **Its event row.** The `relationship` row that records the move to `ex`
+  carries the cost: `deltas` and `effective_deltas` with the same figures (no
+  judge ran), `effective_line_deltas`, `label_changes` and the two state
+  snapshots ([Event rows](#event-rows)). No second row is written. A break-up
+  that finds chemistry below `0` writes the same row with no chemistry delta.
+- **The journal.** `tier_reached` rows under 24 hours old of the labels the
+  fall went below are taken back, as on any fall.
+- **An intimate event under way** ends when the felt chemistry tier fell
+  ([refused actions](#refused-actions)); a line that was in tier 1 or below
+  `0` has not fallen.
+- **BYOC.** No status moves there, so nothing drops.
+
+Tier −1 reads as tier 1 wherever a tier is felt, so after a break-up every
+chemistry gate, ladder and label reads the bottom rung. From `ex` her `confess`
+still needs chemistry leading at tier 3 or more
+([the romantic choices](life-events-needs.md#the-romantic-choices)), so the way
+back to `dating` is the whole climb. A `partner` who breaks up pays the same,
+and so does a pair whose chemistry was already in tier 1. A refused break-up
+moves no line.
 
 ### The cold war
 
@@ -655,16 +700,51 @@ gates nothing: no event, life choice or action reads it.
   compatibility is applied. A snapshot carries no scope, and the caller knows
   whether it marked the pair compatible.
 
+### The ex relations
+
+While the status is `ex` the pair's name comes from a table of its own, in
+place of the composed relation. Rows are the bond tier in three bands, columns
+the chemistry tier in four; tier −1 reads as tier 1 on both lines, and every
+cell has a name. The names are the actual prompt strings, never translated;
+the keys are what the API serves:
+
+| bond \ chemistry | −2 | 1 (and −1) | 2–3 | 4–5 |
+|---|---|---|---|---|
+| **−3, −2** | 恩断义绝之人 `severed_ex` | 形同陌路之人 `estranged_ex` | 孽缘未了之人 `ill_fated_ex` | 相爱相杀的旧人 `love_hate_ex` |
+| **1, 2** (and −1) | 不欢而散的旧人 `bitter_ex` | 一别两宽的故人 `parted_ex` | 藕断丝连的旧人 `lingering_ex` | 旧情复燃的人 `rekindled_ex` |
+| **3, 4, 5** | 剪不断理还乱的故人 `entangled_ex` | 好聚好散的老友 `amicable_ex` | 余情未了的故人 `tender_ex` | 只差破镜重圆的人 `mending_ex` |
+
+No name uses a status word, and an ex relation gates nothing, as a composed
+relation gates nothing. Every other status reads the composed relation.
+
+- **In the prompt**, the `[relationship]` block's composed line carries the ex
+  name, after the status line `你是用户的前任`. A pair whose turn
+  `affinity_scope` is not romance-compatible takes its name from the
+  chemistry-1 column (形同陌路之人, 一别两宽的故人, 好聚好散的老友), whatever its
+  chemistry. The judge's `[关系]` line keeps 前任 and reads no name.
+- **In the API**, `composed_relation` is the ex key while
+  `relationship_status` is `ex`, from the two signed tiers as stored, and is
+  never `null` there; no compatibility is applied.
+
 ### `[relationship]`
 
 The text-chat prompt's `[relationship]` block says who the user is to her, in up
-to three lines, each present only when it has something to say:
+to four lines, each present only when it has something to say:
 
 ```
 [relationship]
 你是用户的未婚妻
 论感情，你们现在是知心爱人
 你们正在冷战
+```
+
+An ex, right after a break-up:
+
+```
+[relationship]
+你是用户的前任
+论感情，你们现在是一别两宽的故人
+你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定
 ```
 
 - **The status line**, when the status is not `none`: `你是用户的{noun}`.
@@ -674,15 +754,23 @@ to three lines, each present only when it has something to say:
 - **The composed line**, when there is a composed relation (for an incompatible
   pair, the chemistry-1 name): `论感情，你们现在是{name}` after a status line;
   without one, `你是用户的{name}`, or `你和用户目前的关系是{name}` for a cell with
-  a line at tier −2 or below.
+  a line at tier −2 or below. While the status is `ex` the name is the
+  [ex relation](#the-ex-relations), which every cell has, so an ex always has
+  this line.
+- **The manner line**, while the status is `ex` and for no other status: how
+  she is with an ex,
+  `你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定`.
 - **The cold-war line**, `你们正在冷战`, while it lasts.
 
-With none of the three the block is the base pair's quadrant noun
+With none of them the block is the base pair's quadrant noun
 ([above](#the-base-pair--warmth--patience)), under the quadrant's scope gate.
-The three lines are settled conclusions about the pair, not an axis steering
+The lines are settled conclusions about the pair, not an axis steering
 the reply, so no single axis of `affinity_scope` gates them; the block is
 omitted only with no affinity row or an empty scope. A group speaker's prompt
-carries the same block, read from that member's 1:1 session. The voice prompt
+carries the same block, read from that member's 1:1 session. Every prompt that
+carries the block carries an ex's lines with it: a 1:1 reply, a group
+speaker's turn, a message she sends on her own and the tone prompts that
+render the block. The voice prompt
 and the group director read no status: they keep their tier-label lines.
 
 The voice prompt's relationship line has one English sentence per label,
@@ -697,7 +785,8 @@ tier −1 speaking as tier 1. The three labels below zero read:
 ## What reads affinity
 
 - `[relationship]` — the status line, the composed relation of the two tiers
-  and the cold-war line, and the base-pair quadrant when none of the three has
+  (the ex relation while the status is `ex`), the manner line of an ex
+  and the cold-war line, and the base-pair quadrant when none of them has
   anything to say (see [`[relationship]`](#relationship)).
 - `[mood]` — per-axis threshold gates: cold bans and warm unlocks.
 - `[feelings]` — the LLM-written feeling clause stored on the affinity row
@@ -834,7 +923,8 @@ Two columns on `engine.companion_affinity` (migration `0088`) carry the
 
 They are the authority: the status is never re-derived from life choices or
 chat messages. Writing them leaves the row's `updated_at` alone, since that is
-the time-decay clock.
+the time-decay clock; an accepted break-up's write applies the decay and moves
+it ([what a break-up costs](#what-a-break-up-costs)).
 
 ### Event rows
 
@@ -892,7 +982,11 @@ per-turn delta route reads `message`, `gift`, `proactive` and `ghost` only.
 A `relationship` row is written for every change of the status or the cold-war
 flag, in the transaction that makes it, and only then: an answer that leaves
 both as they were (a declined `partner_up` from `peer`) writes none. Its
-`deltas` keep their default and it takes no state snapshot. It is not a judged
+`deltas` keep their default and it takes no state snapshot, except for the row
+of an accepted break-up, the move from a breakable status to `ex`: that one
+carries `deltas` and `effective_deltas` (the same figures), `label_changes`,
+`effective_line_deltas`, `state_before` and `state_after`
+([what a break-up costs](#what-a-break-up-costs)). It is not a judged
 turn, but it moves the life choices' streak anchor.
 
 ### API surfaces
@@ -934,7 +1028,9 @@ read one of the two rather than re-deriving it from the score. `bond_label`/
 reports `acquaintance` / `spark`).
 `relationship_status` is one of the eight status keys and `cold_war` whether a
 cold war is on. `composed_relation` is the key of the real tiers' cell, or
-`null` when both tiers are `1` or `−1`; the pair's compatibility is not applied
+`null` when both tiers are `1` or `−1`; while `relationship_status` is `ex` it
+is one of the twelve [ex relations](#the-ex-relations) instead and never
+`null`. The pair's compatibility is not applied
 ([the composed relation](#the-composed-relation)). The life-choice answer and
 the date's end route return the same shape.
 
@@ -1007,17 +1103,18 @@ env override could break.
 - `crates/eros-engine-core/src/affinity.rs` — types, `grade_turn` write
   pipeline, endpoint derivation, time decay, bond/chemistry scores, tiers,
   labels; a date's `grade_weighted`, `cap_line_shift` and
-  `AffinityTuning::activity_weight`
+  `AffinityTuning::activity_weight`; `break_up_chemistry`
 - `crates/eros-engine-core/src/relationship.rs` — the statuses and their
   wording, `settle` (the transition table), `composed_relation`,
+  `ex_relation`, `relation_name`,
   `leading_line`, the cold-war streak rules, `sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`,
   `length_score`, `romance_compatible` (see
   [`affinity.rs` vs `scope.rs`](#affinityrs-vs-scopers))
 - `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`
   (persist_with_event, record_ghost, persist_life_choice_drop_in_tx,
-  persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx,
-  set_cold_war); its tables are in `migrations/0000_baseline.sql`, the
+  persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx
+  and the break-up write behind it, set_cold_war); its tables are in `migrations/0000_baseline.sql`, the
   `activity` event type in `migrations/0085_activities.sql`, the
   relationship columns and event type in `migrations/0088_relationship_status.sql`,
   and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`
@@ -1052,3 +1149,5 @@ env override could break.
   the relationship status, the cold war and its halving, the composed relation
 - Design spec: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` —
   the tiers below zero, their names and composed relations
+- Design spec: `docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` —
+  what a break-up costs, the ex relations

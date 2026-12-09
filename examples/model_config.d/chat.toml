@@ -56,9 +56,9 @@ model_name_display_override = true
 #   free_dive_together, surf_naked_together, ride_horse_naked_together,
 #   yoga_naked_together, hike_naked_together, ski_naked_together,
 #   hot_spring_naked_together, dance_naked_together, massage_naked_together,
-#   sex_together, quarrel_together, an ask_wear of underwear, towel, leaves,
-#   leaf, naked_apron, lingerie or sexy_pajamas, propose,
-#   break_up, threaten or tip, accepted or refused, and
+#   catch_fish_naked_together, sex_together, quarrel_together, an ask_wear of
+#   underwear, towel, leaves, leaf, naked_apron, lingerie or sexy_pajamas,
+#   propose, break_up, threaten or tip, accepted or refused, and
 #   the start message of twenty-five life-event kinds, are ALWAYS emotional,
 #   whatever the value (see docs/model-config.md, "tones").
 # An emotional reply is written without the chat history, the user profile or
