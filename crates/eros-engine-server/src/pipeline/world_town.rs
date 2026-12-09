@@ -33,8 +33,32 @@ const TOWN_ROUND_COMMENTS_CAP: usize = 12;
 const WORLD_COMMENT_RULES: &str = "规则：\
 1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。\
 2) 评论要符合 seed 里的角色关系；贴子下有用户（user）留言时，角色可以自然回应它。\
-3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。\
+3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。";
+
+/// Rule 4 of the comment round under a custom worldview; the three wordings
+/// are `worldview_sentence`'s (spec 2026-12-10-card-v1-7-composite-worlds-
+/// world-system-follows-the-card-and-four-keys-design.md §3.2).
+const WORLD_COMMENT_WORLDVIEW_RULE: &str = "\
 4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
+
+/// What rule 4 ends with when a character of the payload carries a `world`.
+const WORLD_COMMENT_WORLDVIEW_CLAUSE: &str =
+    "；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。";
+
+/// Rule 4 for an owner with no custom worldview.
+const WORLD_COMMENT_CARD_WORLD_RULE: &str = "\
+4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。";
+
+/// The last clause of the reply header under a custom worldview.
+const WORLD_REPLY_WORLDVIEW_CLAUSE: &str = "语气与内容须符合 worldview 描述的世界观。";
+
+/// What it ends with when the post carries its author's `world`.
+const WORLD_REPLY_WORLD_CLAUSE: &str =
+    "；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。";
+
+/// The last clause for an owner with no custom worldview.
+const WORLD_REPLY_CARD_WORLD_CLAUSE: &str =
+    "语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。";
 
 #[derive(Debug, Deserialize)]
 struct CommentRoundOutput {
@@ -156,13 +180,10 @@ async fn run_comment_round(
     }
 
     let world_repo = WorldRepo { pool: &state.pool };
-    let Some((worldview, _, _)) = world_repo
+    let (worldview, _, _) = world_repo
         .worldview_state(owner)
         .await
-        .map_err(|e| format!("worldview load failed: {e}"))?
-    else {
-        return Ok(()); // candidates are worldview-gated; race window only
-    };
+        .map_err(|e| format!("worldview load failed: {e}"))?;
     let seed = world_repo
         .load_seed(owner)
         .await
@@ -188,7 +209,7 @@ async fn run_comment_round(
         .await
         .map_err(|e| format!("threads load failed: {e}"))?;
 
-    let payload = comment_round_payload(&seed, &roster, &posts, &comments, &worldview);
+    let payload = comment_round_payload(&seed, &roster, &posts, &comments, worldview.as_deref());
     let req = ChatRequest {
         model: resolved.model.clone(),
         fallback_model: resolved.fallback_model.clone(),
@@ -280,13 +301,10 @@ async fn run_reply(
         return Ok(()); // silent skip (spec: no failure state on the feed)
     }
     let world_repo = WorldRepo { pool: &state.pool };
-    let Some((worldview, _, _)) = world_repo
+    let (worldview, _, _) = world_repo
         .worldview_state(cand.owner_uid)
         .await
-        .map_err(|e| format!("worldview load failed: {e}"))?
-    else {
-        return Ok(()); // candidates are worldview-gated; race window only — never burn the cooldown
-    };
+        .map_err(|e| format!("worldview load failed: {e}"))?;
     let cooldown = std::time::Duration::from_secs(resolved.thread_cooldown_secs);
     if !repo
         .claim_reply_cooldown(cand.post_id, cooldown)
@@ -312,6 +330,14 @@ async fn run_reply(
         .list_comments_for_posts(&[cand.post_id])
         .await
         .map_err(|e| format!("thread load failed: {e}"))?;
+    // The world the post's author's card names (spec 2026-12-10-card-v1-7-
+    // composite-worlds-world-system-follows-the-card-and-four-keys-design.md
+    // §3.1).
+    let world = eros_engine_store::story::StoryRepo { pool: &state.pool }
+        .instance_persona(cand.author_instance_id)
+        .await
+        .map_err(|e| format!("author load failed: {e}"))?
+        .and_then(|author| super::scene::world_line(&author.art_metadata));
 
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -323,7 +349,13 @@ async fn run_reply(
             },
             ChatMessage {
                 role: "user".into(),
-                content: reply_payload(&seed, &post, &thread, &worldview),
+                content: reply_payload(
+                    &seed,
+                    &post,
+                    &thread,
+                    worldview.as_deref(),
+                    world.as_deref(),
+                ),
             },
         ],
         temperature: resolved.temperature as f32,
@@ -366,21 +398,31 @@ async fn run_reply(
 }
 
 /// Round payload: seed + roster (valid author ids) + posts with threads.
+/// `worldview` is the owner's custom text, absent from the data for an owner
+/// with none; a persona whose card names a world carries it as `world` (spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §3.1, §3.2).
 fn comment_round_payload(
     seed: &serde_json::Value,
     roster: &[eros_engine_store::world::RosterEntry],
     posts: &[FeedPost],
     comments: &[FeedComment],
-    worldview: &str,
+    worldview: Option<&str>,
 ) -> String {
+    let mut carries_world = false;
     let personas: Vec<serde_json::Value> = roster
         .iter()
         .map(|r| {
-            serde_json::json!({
+            let mut p = serde_json::json!({
                 "instance_id": r.instance_id,
                 "name": r.name,
                 "personality": r.tip_personality,
-            })
+            });
+            if let Some(world) = super::scene::world_line(&r.art_metadata) {
+                p["world"] = serde_json::Value::String(world);
+                carries_world = true;
+            }
+            p
         })
         .collect();
     let posts_json: Vec<serde_json::Value> = posts
@@ -405,24 +447,38 @@ fn comment_round_payload(
             })
         })
         .collect();
-    let data = serde_json::json!({
+    let mut data = serde_json::json!({
         "seed": seed,
         "personas": personas,
         "posts": posts_json,
-        "worldview": worldview,
     });
+    if let Some(worldview) = worldview {
+        data["worldview"] = serde_json::Value::String(worldview.to_string());
+    }
+    let rule = super::world::worldview_sentence(
+        worldview,
+        carries_world,
+        WORLD_COMMENT_WORLDVIEW_RULE,
+        WORLD_COMMENT_WORLDVIEW_CLAUSE,
+        WORLD_COMMENT_CARD_WORLD_RULE,
+    );
     format!(
-        "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{WORLD_COMMENT_RULES}",
+        "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{WORLD_COMMENT_RULES}{rule}",
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
 }
 
-/// Reply payload: the responder speaks as the post's author.
+/// Reply payload: the responder speaks as the post's author. `world` is the
+/// world the author's card names, carried as `post.world`; the thread's other
+/// authors carry none. `worldview` is the owner's custom text, absent from
+/// the data for an owner with none (spec 2026-12-10-card-v1-7-composite-
+/// worlds-world-system-follows-the-card-and-four-keys-design.md §3.1, §3.2).
 fn reply_payload(
     seed: &serde_json::Value,
     post: &FeedPost,
     thread: &[FeedComment],
-    worldview: &str,
+    worldview: Option<&str>,
+    world: Option<&str>,
 ) -> String {
     let thread_json: Vec<serde_json::Value> = thread
         .iter()
@@ -433,16 +489,28 @@ fn reply_payload(
             })
         })
         .collect();
-    let data = serde_json::json!({
+    let mut data = serde_json::json!({
         "seed": seed,
         "post": { "author": post.author_name, "content": post.content },
         "thread": thread_json,
-        "worldview": worldview,
     });
+    if let Some(worldview) = worldview {
+        data["worldview"] = serde_json::Value::String(worldview.to_string());
+    }
+    if let Some(world) = world {
+        data["post"]["world"] = serde_json::Value::String(world.to_string());
+    }
+    let clause = super::world::worldview_sentence(
+        worldview,
+        world.is_some(),
+        WORLD_REPLY_WORLDVIEW_CLAUSE,
+        WORLD_REPLY_WORLD_CLAUSE,
+        WORLD_REPLY_CARD_WORLD_CLAUSE,
+    );
     format!(
         "你是贴文作者「{}」。用户（author 为 user 的留言）在你的贴文下留了言，\
          请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，\
-         语气与内容须符合 worldview 描述的世界观。\n\n{}",
+         {clause}\n\n{}",
         post.author_name,
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
@@ -783,27 +851,342 @@ mod tests {
 
     #[test]
     fn comment_payload_carries_worldview_and_rule() {
-        let p = comment_round_payload(&serde_json::json!({}), &[], &[], &[], "武侠江湖");
+        let p = comment_round_payload(&serde_json::json!({}), &[], &[], &[], Some("武侠江湖"));
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
         assert!(p.contains("必须符合 worldview"), "worldview rule appended");
     }
 
-    #[test]
-    fn reply_payload_carries_worldview() {
-        let post = FeedPost {
+    fn post_by(author: &str, content: &str) -> FeedPost {
+        FeedPost {
             post_id: Uuid::new_v4(),
             instance_id: Uuid::new_v4(),
-            author_name: "Aria".into(),
-            content: "今日比武".into(),
+            author_name: author.into(),
+            content: content.into(),
             published_at: chrono::Utc::now(),
-        };
-        let p = reply_payload(&serde_json::json!({}), &post, &[], "武侠江湖");
+        }
+    }
+
+    #[test]
+    fn reply_payload_carries_worldview() {
+        let post = post_by("Aria", "今日比武");
+        let p = reply_payload(&serde_json::json!({}), &post, &[], Some("武侠江湖"), None);
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
         assert!(
             p.contains("须符合 worldview"),
             "reply header carries the rule"
         );
+    }
+
+    /// The comment round's rules under a custom worldview, as one line.
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。2) 评论要符合 seed 里的角色关系；贴子下有用户（user）留言时，角色可以自然回应它。3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
+
+    fn entry(name: &str, art: serde_json::Value) -> eros_engine_store::world::RosterEntry {
+        eros_engine_store::world::RosterEntry {
+            instance_id: Uuid::new_v4(),
+            name: name.into(),
+            tip_personality: Some("温柔".into()),
+            art_metadata: art,
+        }
+    }
+
+    fn data_of(payload: &str) -> serde_json::Value {
+        serde_json::from_str(payload.split("\n\n").nth(1).unwrap()).unwrap()
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.2: with a custom worldview and no
+    /// character carrying a `world`, both town payloads are what they were,
+    /// to the byte.
+    #[test]
+    fn town_payloads_under_a_worldview_and_no_world_are_unchanged() {
+        let roster = [
+            entry("Aria", serde_json::json!({})),
+            entry(
+                "Rin",
+                serde_json::json!({"setting": "nowhere", "cute": true}),
+            ),
+        ];
+        let post = post_by("Aria", "开店了");
+        let comment = FeedComment {
+            comment_id: Uuid::new_v4(),
+            post_id: post.post_id,
+            author_instance_id: None,
+            author_name: None,
+            content: "恭喜".into(),
+            created_at: chrono::Utc::now(),
+        };
+        let seed = serde_json::json!({"arc": "a"});
+        let personas: Vec<serde_json::Value> = roster
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "instance_id": r.instance_id,
+                    "name": r.name,
+                    "personality": r.tip_personality,
+                })
+            })
+            .collect();
+        let data = serde_json::json!({
+            "seed": seed,
+            "personas": personas,
+            "posts": [{
+                "post_id": post.post_id,
+                "author_instance_id": post.instance_id,
+                "author": "Aria",
+                "content": "开店了",
+                "comments": [{"author": "user", "content": "恭喜"}],
+            }],
+            "worldview": "现代都市",
+        });
+        assert_eq!(
+            comment_round_payload(
+                &seed,
+                &roster,
+                std::slice::from_ref(&post),
+                std::slice::from_ref(&comment),
+                Some("现代都市")
+            ),
+            format!(
+                "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}",
+                serde_json::to_string_pretty(&data).unwrap()
+            )
+        );
+
+        let data = serde_json::json!({
+            "seed": seed,
+            "post": {"author": "Aria", "content": "开店了"},
+            "thread": [{"author": "user", "content": "恭喜"}],
+            "worldview": "现代都市",
+        });
+        assert_eq!(
+            reply_payload(
+                &seed,
+                &post,
+                std::slice::from_ref(&comment),
+                Some("现代都市"),
+                None
+            ),
+            format!(
+                "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。\n\n{}",
+                serde_json::to_string_pretty(&data).unwrap()
+            )
+        );
+    }
+
+    /// §3.1, §3.2: the comment round carries each character's `world`, and
+    /// rule 4 takes the wording that fits.
+    #[test]
+    fn comment_payload_carries_each_world() {
+        let roster = [
+            entry("Aria", serde_json::json!({})),
+            entry("Mio", serde_json::json!({"setting": "modern"})),
+            entry(
+                "Rin",
+                serde_json::json!({"setting": ["shang", "unclothed"]}),
+            ),
+        ];
+        let worlds = |p: &str| {
+            let d = data_of(p);
+            let personas = d["personas"].as_array().unwrap().clone();
+            assert!(personas[0].get("world").is_none());
+            assert_eq!(personas[1]["world"], "现代");
+            assert_eq!(personas[2]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+            assert!(personas[2].get("profile").is_none());
+            d
+        };
+        let seed = serde_json::json!({});
+
+        let p = comment_round_payload(&seed, &roster, &[], &[], Some("武侠江湖"));
+        assert_eq!(worlds(&p)["worldview"], "武侠江湖");
+        let rules = format!(
+            "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
+            RULES_UNDER_WORLDVIEW.strip_suffix('。').unwrap()
+        );
+        assert!(p.ends_with(&format!("\n\n{rules}")), "{p}");
+
+        let head = RULES_UNDER_WORLDVIEW.split("4) ").next().unwrap();
+        let by_card = format!(
+            "{head}4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。"
+        );
+        let p = comment_round_payload(&seed, &roster, &[], &[], None);
+        assert!(worlds(&p).get("worldview").is_none());
+        assert!(!p.contains("worldview"), "{p}");
+        assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
+        // Without a custom worldview the wording does not wait for a `world`.
+        let p = comment_round_payload(&seed, &roster[..1], &[], &[], None);
+        assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
+    }
+
+    /// §3.1, §3.2: the reply carries its author's world as `post.world`, and
+    /// the header's last clause takes the wording that fits.
+    #[test]
+    fn reply_payload_carries_the_authors_world() {
+        let post = post_by("Aria", "今日比武");
+        let seed = serde_json::json!({});
+        const HEAD: &str = "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，";
+
+        let p = reply_payload(&seed, &post, &[], Some("武侠江湖"), Some("奇幻"));
+        let d = data_of(&p);
+        assert_eq!(d["post"]["world"], "奇幻");
+        assert_eq!(d["worldview"], "武侠江湖");
+        assert!(
+            p.starts_with(&format!(
+                "{HEAD}语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。\n\n"
+            )),
+            "{p}"
+        );
+
+        for world in [Some("酒池肉林的商朝 + 没有衣服存在的纪元"), None] {
+            let p = reply_payload(&seed, &post, &[], None, world);
+            let d = data_of(&p);
+            assert!(d.get("worldview").is_none());
+            assert_eq!(d["post"].get("world").and_then(|w| w.as_str()), world);
+            assert!(
+                p.starts_with(&format!(
+                    "{HEAD}语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。\n\n"
+                )),
+                "{p}"
+            );
+            assert!(!p.contains("worldview"), "{p}");
+        }
+    }
+
+    /// The user message of the `n`th request the mock received.
+    async fn user_payload(mock: &MockServer, n: usize) -> String {
+        let reqs = mock.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&reqs[n].body).unwrap();
+        body["messages"][1]["content"].as_str().unwrap().to_string()
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.3: an owner without a worldview row is
+    /// scanned, and its comment round and its reply run on the worlds its
+    /// characters' cards name.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_owner_without_a_worldview_is_scanned_commented_and_replied(pool: sqlx::PgPool) {
+        let (owner, author, commenter) = seed_town_world(&pool).await;
+        sqlx::query("DELETE FROM engine.world_worldviews WHERE owner_uid = $1")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE engine.persona_genomes SET art_metadata = $2 \
+             WHERE id = (SELECT genome_id FROM engine.persona_instances WHERE id = $1)",
+        )
+        .bind(author)
+        .bind(serde_json::json!({"setting": ["shang", "unclothed"]}))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repo = WorldTownRepo { pool: &pool };
+        let post: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.world_posts \
+                 (owner_uid, instance_id, content, scheduled_at, published_at) \
+             VALUES ($1,$2,'开店了',now(),now()) RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        repo.insert_user_comment(owner, post, "好看！")
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::query(
+            "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '3 minutes' \
+             WHERE id = $1",
+        )
+        .bind(post)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Both scans find the owner.
+        assert_eq!(
+            repo.list_round_candidates(std::time::Duration::from_secs(3600))
+                .await
+                .unwrap(),
+            vec![owner]
+        );
+        let hour = std::time::Duration::from_secs(3600);
+        let minute = std::time::Duration::from_secs(60);
+        let cands = repo
+            .list_reply_candidates(hour, minute, hour, 10)
+            .await
+            .unwrap();
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].post_id, post);
+
+        let round = serde_json::json!({
+            "comments": [{ "post_id": post, "author_instance_id": commenter, "content": "恭喜！" }]
+        });
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "gen-town", "model": "w/c",
+                "choices": [{"message": {"content": round.to_string()}}],
+            })))
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let state = town_test_state(
+            pool.clone(),
+            &mock.uri(),
+            &format!("{COMMENT_TOML}{REPLY_TOML}"),
+        );
+
+        let resolved = state.model_config.resolve_world_comment().unwrap();
+        run_comment_round(&state, &resolved, owner)
+            .await
+            .expect("round ok");
+        let p = user_payload(&mock, 0).await;
+        let d = data_of(&p);
+        assert!(d.get("worldview").is_none(), "{p}");
+        let personas = d["personas"].as_array().unwrap();
+        assert_eq!(personas[0]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+        assert!(personas[1].get("world").is_none());
+        assert!(
+            p.ends_with("4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。"),
+            "{p}"
+        );
+        let rounds: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.world_post_comments WHERE post_id = $1 AND source = 'round'",
+        )
+        .bind(post)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rounds, 1);
+
+        let resolved = state.model_config.resolve_world_reply().unwrap();
+        run_reply(&state, &resolved, &cands[0])
+            .await
+            .expect("reply ok");
+        let p = user_payload(&mock, 1).await;
+        let d = data_of(&p);
+        assert!(d.get("worldview").is_none(), "{p}");
+        assert_eq!(d["post"]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+        assert!(d["thread"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c.get("world").is_none()));
+        assert!(
+            p.contains("语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。\n\n"),
+            "{p}"
+        );
+        let replies: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.world_post_comments WHERE post_id = $1 AND source = 'reply'",
+        )
+        .bind(post)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(replies, 1);
     }
 }

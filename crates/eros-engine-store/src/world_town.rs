@@ -176,15 +176,15 @@ impl<'a> WorldTownRepo<'a> {
     }
 
     /// Owners due for a comment round: town-enabled AND stamp NULL/older than
-    /// the round cadence. The per-owner CAS (`claim_comment_round`) is the
+    /// the round cadence. The owner needs no worldview row (spec 2026-12-10-
+    /// card-v1-7-composite-worlds-world-system-follows-the-card-and-four-
+    /// keys-design.md §3.3). The per-owner CAS (`claim_comment_round`) is the
     /// authoritative claim; this list is just the scan.
     pub async fn list_round_candidates(&self, round: Duration) -> Result<Vec<Uuid>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT ws.owner_uid FROM engine.world_states ws \
              JOIN engine.world_enrollments we USING (owner_uid) \
-             JOIN engine.world_worldviews ww USING (owner_uid) \
              WHERE we.town_enabled \
-               AND btrim(ww.content, E' \\t\\r\\n\\f\\v') <> '' \
                AND (ws.last_comment_round_at IS NULL \
                     OR ws.last_comment_round_at < now() - make_interval(secs => $1))",
         )
@@ -311,8 +311,6 @@ impl<'a> WorldTownRepo<'a> {
                  JOIN engine.persona_instances pi \
                    ON pi.id = p.instance_id AND pi.status = 'active' \
                  JOIN engine.world_states ws ON ws.owner_uid = p.owner_uid \
-                 JOIN engine.world_worldviews ww \
-                   ON ww.owner_uid = p.owner_uid AND btrim(ww.content, E' \\t\\r\\n\\f\\v') <> '' \
                  WHERE p.last_user_comment_at > now() - make_interval(secs => $1) \
                    AND p.last_user_comment_at <= now() - make_interval(secs => $2) \
                    AND (p.last_reply_at IS NULL \
@@ -491,8 +489,12 @@ mod tests {
         .unwrap()
     }
 
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.3: the comment and reply scans need no
+    /// worldview row; they wait for the owner's first round, which stamps
+    /// the era.
     #[sqlx::test]
-    async fn town_scans_require_worldview(pool: PgPool) {
+    async fn town_scans_need_no_worldview(pool: PgPool) {
         let (owner, inst) = seed_town_owner(&pool).await;
         let post = seed_post(&pool, owner, inst, "p", true).await;
         // Settled user comment: inside the window, past the debounce.
@@ -519,26 +521,52 @@ mod tests {
             1
         );
 
-        sqlx::query("DELETE FROM engine.world_worldviews WHERE owner_uid = $1")
+        for content in [None, Some(" \n")] {
+            sqlx::query("DELETE FROM engine.world_worldviews WHERE owner_uid = $1")
+                .bind(owner)
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Some(blank) = content {
+                sqlx::query(
+                    "INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, $2)",
+                )
+                .bind(owner)
+                .bind(blank)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            assert!(
+                repo.list_round_candidates(round)
+                    .await
+                    .unwrap()
+                    .contains(&owner),
+                "{content:?}: comment rounds run without a worldview"
+            );
+            assert_eq!(
+                repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+                    .await
+                    .unwrap()
+                    .len(),
+                1,
+                "{content:?}: replies run without a worldview"
+            );
+        }
+
+        // Before the owner's first round there is no era: the reply scan
+        // waits for it.
+        sqlx::query("UPDATE engine.world_states SET worldview_set_at = NULL WHERE owner_uid = $1")
             .bind(owner)
             .execute(&pool)
             .await
             .unwrap();
-        assert!(
-            !repo
-                .list_round_candidates(round)
-                .await
-                .unwrap()
-                .contains(&owner),
-            "no worldview ⇒ no comment rounds"
-        );
-        assert!(
-            repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
-                .await
-                .unwrap()
-                .is_empty(),
-            "no worldview ⇒ no replies"
-        );
+        assert!(repo
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(repo.round_posts(owner, 10).await.unwrap().is_empty());
     }
 
     #[sqlx::test]

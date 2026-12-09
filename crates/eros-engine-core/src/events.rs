@@ -1246,9 +1246,9 @@ impl EventKind {
     /// world-classes-six-together-actions-leaf-makeup-thunder-design.md
     /// §6.1). Of several worlds (spec 2026-12-10-card-v1-7-composite-worlds-
     /// world-system-follows-the-card-and-four-keys-design.md §2.2), a bound
-    /// kind fits when any place among them has it, and the four clothes kinds (`strip`,
-    /// `streaking`, `changing_clothes`, `saw_clothes`) fit none that holds a
-    /// world without clothes.
+    /// kind fits when any place among them has it ([`Worlds`]), and the four
+    /// clothes kinds (`strip`, `streaking`, `changing_clothes`,
+    /// `saw_clothes`) fit none that holds a world without clothes.
     pub fn fits(self, worlds: impl Into<Worlds>) -> bool {
         let worlds = worlds.into();
         let of_clothes = matches!(

@@ -40,14 +40,53 @@ const WM_STORY_EVENTS_PER_PERSONA: usize = 10;
 
 /// Fixed engine-owned rules appended to every director payload. The
 /// operator-owned filter_prompt carries tone/genre; these are the floor.
+/// Rule 5, the world the round is set in, follows them
+/// ([`worldview_sentence`]).
 const WORLD_DIRECTOR_RULES: &str = "规则：\
 1) 用户是场外人：可以被角色们自然提及，但绝不能编造用户做过的事或说过的话。\
 2) seed 描述角色之间的关系图与剧情弧线，供下一轮延续。\
 3) 每个角色输出 digest（该角色视角的世界近况摘要，1-2 句）和 script_fragments\
 （当期发生的具体事件片段，每条一句、自成一体、适合单独召回）。\
-4) 只使用给出的 instance_id。\
+4) 只使用给出的 instance_id。";
+
+/// Rule 5 under a custom worldview.
+const WORLD_DIRECTOR_WORLDVIEW_RULE: &str = "\
 5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，\
 不得引入与其冲突的元素。";
+
+/// What rule 5 ends with when a character of the payload carries a `world`.
+const WORLD_DIRECTOR_WORLDVIEW_CLAUSE: &str =
+    "；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。";
+
+/// Rule 5 for an owner with no custom worldview.
+const WORLD_DIRECTOR_CARD_WORLD_RULE: &str = "\
+5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；\
+world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。";
+
+/// The sentence that ties a World system payload to its world, in one of its
+/// three wordings (spec 2026-12-10-card-v1-7-composite-worlds-world-system-
+/// follows-the-card-and-four-keys-design.md §3.2): `under_worldview` as it
+/// is for an owner with a custom worldview whose payload carries no
+/// character's `world`; with `clause` in place of its closing `。` when one
+/// does; `by_card` for an owner with no custom worldview.
+pub(crate) fn worldview_sentence(
+    worldview: Option<&str>,
+    carries_world: bool,
+    under_worldview: &str,
+    clause: &str,
+    by_card: &str,
+) -> String {
+    match (worldview, carries_world) {
+        (None, _) => by_card.to_string(),
+        (Some(_), false) => under_worldview.to_string(),
+        (Some(_), true) => format!(
+            "{}{clause}",
+            under_worldview
+                .strip_suffix('。')
+                .unwrap_or(under_worldview)
+        ),
+    }
+}
 
 /// Appended to WORLD_DIRECTOR_RULES only for town-enabled owners.
 const WORLD_TOWN_POST_RULES: &str = "\
@@ -77,9 +116,12 @@ const WORLD_BACKGROUND_RULES: &str = "\
 8) 带 current_background 的角色此刻处在该状态中，剧本必须与之一致\
 （例：住院中的角色不会出现在聚会现场）。";
 
-/// SHA-256 lowercase hex of the (already trimmed) worldview content —
-/// stored in world_states.worldview_hash; mismatch ⇒ reset round (spec §3).
-fn worldview_sha256_hex(content: &str) -> String {
+/// SHA-256 lowercase hex of the (already trimmed) custom worldview, and of
+/// the empty string for an owner with none — stored in
+/// world_states.worldview_hash; mismatch ⇒ reset round (spec §3; spec
+/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
+/// four-keys-design.md §3.3).
+pub(crate) fn worldview_sha256_hex(content: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
@@ -168,7 +210,12 @@ async fn run_round(
     repo.ensure_states_for_enrollments().await?;
     let interval = std::time::Duration::from_secs(u64::from(resolved.interval_hours) * 3600);
     let owners = repo
-        .claim_due(interval, WORLD_CLAIM_STALE, WORLD_PICK_BATCH)
+        .claim_due(
+            interval,
+            WORLD_CLAIM_STALE,
+            WORLD_PICK_BATCH,
+            &worldview_sha256_hex(""),
+        )
         .await?;
     let mut count = 0;
     for (owner, token) in owners {
@@ -181,14 +228,6 @@ async fn run_round(
                 }
             }
         }
-    }
-    match repo.count_enrolled_missing_worldview().await {
-        Ok(0) => {}
-        Ok(n) => tracing::warn!(
-            count = n,
-            "world: enrolled owner(s) have no worldview; skipping until downstream provides one"
-        ),
-        Err(e) => tracing::warn!("world: worldview count failed: {e}"),
     }
     Ok(count)
 }
@@ -222,17 +261,16 @@ async fn direct_world(
         roster.truncate(WORLD_ROSTER_CAP);
     }
 
-    let Some((worldview, stored_hash, worldview_updated_at)) = repo
+    // An owner with no custom worldview runs on the worlds its characters'
+    // cards name; its hash is the empty string's, so writing, changing,
+    // blanking or deleting the text each reset once (spec 2026-12-10-card-
+    // v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-
+    // design.md §3.3).
+    let (worldview, stored_hash, worldview_updated_at) = repo
         .worldview_state(owner)
         .await
-        .map_err(|e| format!("worldview load failed: {e}"))?
-    else {
-        // claim_due required a worldview; it vanished between claim and
-        // round. Err ⇒ caller releases the claim; the owner is simply not
-        // claimable again until a worldview reappears (no warn spam).
-        return Err("worldview missing at round time".into());
-    };
-    let worldview_hash = worldview_sha256_hex(&worldview);
+        .map_err(|e| format!("worldview load failed: {e}"))?;
+    let worldview_hash = worldview_sha256_hex(worldview.as_deref().unwrap_or(""));
     let reset = stored_hash.as_deref() != Some(worldview_hash.as_str());
 
     let town = !state.config.world.town_disabled
@@ -311,7 +349,7 @@ async fn direct_world(
         town,
         recent_life.as_ref(),
         &backgrounds,
-        &worldview,
+        worldview.as_deref(),
     );
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -439,10 +477,13 @@ async fn direct_world(
 /// is `Some` only for stories-active owners (World System v2, spec §4): each
 /// persona's JSON entry gains a `recent_life` array and
 /// `WORLD_STORIES_WM_RULES` is appended. `None` adds no `recent_life` key
-/// anywhere and no stories rule — the stories dimension only; every payload
-/// still carries `worldview` and rule 5 regardless (see below).
-/// `worldview` (spec §3) always rides the `data` JSON's `worldview` key and
-/// rule 5 always applies — there is no v1-shaped "no worldview" branch.
+/// anywhere and no stories rule — the stories dimension only.
+/// `worldview` is the owner's custom text: it rides the `data` JSON's
+/// `worldview` key, which an owner with none does not have. A persona whose
+/// card names a world carries it as `world`, her scene line without its
+/// prefix, and rule 5 takes the wording that fits ([`worldview_sentence`];
+/// spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-
+/// and-four-keys-design.md §3.1, §3.2).
 /// `backgrounds` holds each persona's background under way, rendered; a
 /// persona in it gains `current_background`, and `WORLD_BACKGROUND_RULES` is
 /// appended when any roster persona is. Empty ⇒ no trace of either.
@@ -453,9 +494,10 @@ fn director_user_payload(
     town: bool,
     recent_life: Option<&std::collections::HashMap<Uuid, Vec<(String, String)>>>,
     backgrounds: &std::collections::HashMap<Uuid, String>,
-    worldview: &str,
+    worldview: Option<&str>,
 ) -> String {
     let is_init = seed.as_object().map(|o| o.is_empty()).unwrap_or(false);
+    let mut carries_world = false;
     let personas: Vec<serde_json::Value> = roster
         .iter()
         .map(|r| {
@@ -479,21 +521,34 @@ fn director_user_payload(
             if let Some(bg) = backgrounds.get(&r.instance_id) {
                 p["current_background"] = serde_json::Value::String(bg.clone());
             }
+            if let Some(world) = super::scene::world_line(&r.art_metadata) {
+                p["world"] = serde_json::Value::String(world);
+                carries_world = true;
+            }
             p
         })
         .collect();
-    let data = serde_json::json!({
-        "worldview": worldview,
+    let mut data = serde_json::json!({
         "previous_seed": if is_init { serde_json::Value::Null } else { seed.clone() },
         "personas": personas,
         "recent_user_memories": memories,
     });
+    if let Some(worldview) = worldview {
+        data["worldview"] = serde_json::Value::String(worldview.to_string());
+    }
     let header = if is_init {
         "初始化这个世界：根据下列角色设定推演他们之间的初始关系（seed），并生成当期剧本。"
     } else {
         "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。"
     };
     let mut rules = WORLD_DIRECTOR_RULES.to_string();
+    rules.push_str(&worldview_sentence(
+        worldview,
+        carries_world,
+        WORLD_DIRECTOR_WORLDVIEW_RULE,
+        WORLD_DIRECTOR_WORLDVIEW_CLAUSE,
+        WORLD_DIRECTOR_CARD_WORLD_RULE,
+    ));
     if town {
         rules.push_str(WORLD_TOWN_POST_RULES);
     }
@@ -665,7 +720,7 @@ mod tests {
             false,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(init.contains("初始化这个世界"));
         assert!(init.contains("\"previous_seed\": null"));
@@ -679,7 +734,7 @@ mod tests {
             false,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(cont.contains("延续这个世界"));
         assert!(cont.contains("\"arc\": \"opening\""));
@@ -702,7 +757,7 @@ mod tests {
             false,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(
             !v1.contains("recent_life"),
@@ -719,7 +774,7 @@ mod tests {
             false,
             Some(&life),
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(v2.contains("recent_life"));
         assert!(v2.contains("定了开业日期"));
@@ -806,7 +861,7 @@ mod tests {
             false,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(!plain.contains("posts"), "no posts rule for memories-only");
         let town = director_user_payload(
@@ -816,7 +871,7 @@ mod tests {
             true,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(
             town.contains("posts"),
@@ -850,7 +905,7 @@ mod tests {
             false,
             None,
             &std::collections::HashMap::new(),
-            "赛博朋克近未来都市",
+            Some("赛博朋克近未来都市"),
         );
         assert!(
             p.contains("\"worldview\""),
@@ -867,7 +922,7 @@ mod tests {
             true,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(town.contains("6) posts"), "town rule renumbered to 6");
         let mut life = std::collections::HashMap::new();
@@ -882,12 +937,169 @@ mod tests {
             false,
             Some(&life),
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(
             stories.contains("7) 各角色的个人生活"),
             "stories rule renumbered to 7"
         );
+    }
+
+    /// The director's rules under a custom worldview, as one line.
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 用户是场外人：可以被角色们自然提及，但绝不能编造用户做过的事或说过的话。2) seed 描述角色之间的关系图与剧情弧线，供下一轮延续。3) 每个角色输出 digest（该角色视角的世界近况摘要，1-2 句）和 script_fragments（当期发生的具体事件片段，每条一句、自成一体、适合单独召回）。4) 只使用给出的 instance_id。5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。";
+
+    fn entry(name: &str, art: serde_json::Value) -> RosterEntry {
+        RosterEntry {
+            instance_id: Uuid::new_v4(),
+            name: name.into(),
+            tip_personality: None,
+            art_metadata: art,
+        }
+    }
+
+    fn payload_of(roster: &[RosterEntry], worldview: Option<&str>) -> String {
+        director_user_payload(
+            &serde_json::json!({"arc": "opening"}),
+            roster,
+            &["用户喜欢旅行".into()],
+            false,
+            None,
+            &std::collections::HashMap::new(),
+            worldview,
+        )
+    }
+
+    fn data_of(payload: &str) -> serde_json::Value {
+        serde_json::from_str(payload.split("\n\n").nth(1).unwrap()).unwrap()
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.2: with a custom worldview and no
+    /// character carrying a `world`, the payload is what it was, to the
+    /// byte.
+    #[test]
+    fn director_payload_under_a_worldview_and_no_world_is_unchanged() {
+        let roster = [
+            entry("Aria", serde_json::json!({"backstory": "咖啡店店主"})),
+            entry(
+                "Mio",
+                serde_json::json!({"setting": "nowhere", "lucky": true}),
+            ),
+            entry("Rin", serde_json::json!({"setting": []})),
+        ];
+        let personas: Vec<serde_json::Value> = roster
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "instance_id": r.instance_id,
+                    "name": r.name,
+                    "personality": r.tip_personality,
+                    "profile": r.art_metadata,
+                })
+            })
+            .collect();
+        let data = serde_json::json!({
+            "worldview": "现代都市",
+            "previous_seed": {"arc": "opening"},
+            "personas": personas,
+            "recent_user_memories": ["用户喜欢旅行"],
+        });
+        assert_eq!(
+            payload_of(&roster, Some("现代都市")),
+            format!(
+                "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}",
+                serde_json::to_string_pretty(&data).unwrap()
+            )
+        );
+    }
+
+    /// §3.1, §3.2: a character whose card names a known world carries it as
+    /// `world`, a composite as its joined line, and rule 5 then ends with the
+    /// clause that lets the worldview win.
+    #[test]
+    fn director_payload_under_a_worldview_carries_each_world() {
+        let roster = [
+            entry("Aria", serde_json::json!({})),
+            entry("Mio", serde_json::json!({"setting": "modern"})),
+            entry(
+                "Rin",
+                serde_json::json!({"setting": ["shang", "nowhere", "unclothed"]}),
+            ),
+        ];
+        let p = payload_of(&roster, Some("现代都市"));
+        let d = data_of(&p);
+        assert_eq!(d["worldview"], "现代都市");
+        let personas = d["personas"].as_array().unwrap();
+        assert!(personas[0].get("world").is_none());
+        assert_eq!(personas[1]["world"], "现代");
+        assert_eq!(personas[2]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+        assert_eq!(
+            personas[2]["profile"]["setting"],
+            serde_json::json!(["shang", "nowhere", "unclothed"])
+        );
+        let rules = format!(
+            "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
+            RULES_UNDER_WORLDVIEW.strip_suffix('。').unwrap()
+        );
+        assert!(p.ends_with(&format!("\n\n{rules}")), "{p}");
+        assert!(rules.ends_with(
+            "5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，\
+             不得引入与其冲突的元素；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。"
+        ));
+    }
+
+    /// §3.2, §3.3: without a custom worldview the payload has no `worldview`
+    /// key and rule 5 reads the characters' own worlds, whether or not any
+    /// of them names one.
+    #[test]
+    fn director_payload_without_a_worldview_reads_the_cards() {
+        const RULE_5: &str = "5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。";
+        let head = RULES_UNDER_WORLDVIEW.split("5) ").next().unwrap();
+        for roster in [
+            vec![
+                entry("Aria", serde_json::json!({})),
+                entry("Mio", serde_json::json!({"setting": "fantasy"})),
+                entry("Rin", serde_json::json!({"setting": ["space", "dream"]})),
+            ],
+            vec![entry("Aria", serde_json::json!({}))],
+        ] {
+            let p = payload_of(&roster, None);
+            let d = data_of(&p);
+            assert!(d.get("worldview").is_none(), "{p}");
+            assert!(!p.contains("worldview"), "{p}");
+            assert!(p.ends_with(&format!("\n\n{head}{RULE_5}")), "{p}");
+            let personas = d["personas"].as_array().unwrap();
+            assert!(personas[0].get("world").is_none());
+            if let Some(mio) = personas.get(1) {
+                assert_eq!(mio["world"], "奇幻");
+                assert_eq!(
+                    personas[2]["world"],
+                    "外星人与武士同在的宇宙时代 + 梦境，什么都可能发生"
+                );
+            }
+        }
+        // The rules that follow rule 5 follow this wording too.
+        let roster = [entry("Aria", serde_json::json!({}))];
+        let town = director_user_payload(
+            &serde_json::json!({}),
+            &roster,
+            &[],
+            true,
+            None,
+            &std::collections::HashMap::new(),
+            None,
+        );
+        assert!(town.contains(&format!("{RULE_5}6) posts")), "{town}");
+    }
+
+    #[test]
+    fn the_worldview_sentence_has_three_wordings() {
+        let pick =
+            |worldview, carries| worldview_sentence(worldview, carries, "甲。", "；乙。", "丙。");
+        assert_eq!(pick(Some("w"), false), "甲。");
+        assert_eq!(pick(Some("w"), true), "甲；乙。");
+        assert_eq!(pick(None, false), "丙。");
+        assert_eq!(pick(None, true), "丙。");
     }
 
     fn roster_of(ids: &[Uuid]) -> Vec<RosterEntry> {
@@ -911,7 +1123,7 @@ mod tests {
             true,
             None,
             &std::collections::HashMap::new(),
-            "现代都市",
+            Some("现代都市"),
         );
         assert!(!p.contains("current_background"));
         assert!(!p.contains("带 current_background 的角色"));
@@ -930,7 +1142,7 @@ mod tests {
             false,
             None,
             &bg,
-            "现代都市",
+            Some("现代都市"),
         );
         let d: serde_json::Value = serde_json::from_str(p.split("\n\n").nth(1).unwrap()).unwrap();
         let personas = d["personas"].as_array().unwrap();
@@ -956,7 +1168,7 @@ mod tests {
             true,
             Some(&life),
             &bg,
-            "现代都市",
+            Some("现代都市"),
         );
         assert_eq!(p.matches("带 current_background 的角色").count(), 1);
         assert!(
@@ -1045,6 +1257,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -1186,6 +1399,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -1236,6 +1450,194 @@ mod tests {
             .unwrap();
         assert_eq!(hash, Some(worldview_sha256_hex("现代都市")));
         assert!(set_at.is_some(), "reset stamps the era start");
+    }
+
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §3.3: an enrolled owner with no worldview
+    /// row is claimed and directed on the worlds its characters' cards name.
+    /// Its first round is a reset that stamps the era; a card's `setting`
+    /// changing and a character joining or leaving the roster reset nothing;
+    /// writing the custom text, and deleting it, each bring the owner due
+    /// within one tick and reset once.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_owner_without_a_worldview_runs_and_resets_only_on_its_text(pool: sqlx::PgPool) {
+        use wiremock::matchers::{method, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let owner = Uuid::new_v4();
+        let persona = |name: &'static str, art: serde_json::Value| {
+            let pool = pool.clone();
+            async move {
+                let genome: Uuid = sqlx::query_scalar(
+                    "INSERT INTO engine.persona_genomes (name, system_prompt, art_metadata) \
+                     VALUES ($1,'p',$2) RETURNING id",
+                )
+                .bind(name)
+                .bind(art)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                let instance: Uuid = sqlx::query_scalar(
+                    "INSERT INTO engine.persona_instances (genome_id, owner_uid) \
+                     VALUES ($1,$2) RETURNING id",
+                )
+                .bind(genome)
+                .bind(owner)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                (genome, instance)
+            }
+        };
+        let (aria_genome, aria) = persona("Aria", serde_json::json!({"setting": "fantasy"})).await;
+        let (_, rin) = persona("Rin", serde_json::json!({})).await;
+        sqlx::query("INSERT INTO engine.world_enrollments (owner_uid) VALUES ($1)")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let reply = serde_json::json!({
+            "seed": {"arc": "第一幕"},
+            "personas": [{"instance_id": aria, "digest": "Aria 在赶路", "script_fragments": []}]
+        });
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "gen-world", "model": "w/m",
+                "choices": [{"message": {"content": reply.to_string()}}],
+            })))
+            .expect(4)
+            .mount(&mock)
+            .await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.world_director]\nmodel=\"w/m\"\nfilter_prompt=\"direct\"\n",
+            )
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let resolved = state.model_config.resolve_world_director().unwrap();
+        let stored = || async {
+            sqlx::query_as::<_, (Option<String>, Option<chrono::DateTime<chrono::Utc>>)>(
+                "SELECT worldview_hash, worldview_set_at FROM engine.world_states \
+                 WHERE owner_uid = $1",
+            )
+            .bind(owner)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let payload = |n: usize| {
+            let mock = &mock;
+            async move {
+                let reqs = mock.received_requests().await.unwrap();
+                assert_eq!(reqs.len(), n + 1);
+                let body: serde_json::Value = serde_json::from_slice(&reqs[n].body).unwrap();
+                body["messages"][1]["content"].as_str().unwrap().to_string()
+            }
+        };
+
+        // The first round: claimed without a worldview, a reset, the era
+        // stamped, the hash of no custom text stored.
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 1);
+        let p = payload(0).await;
+        let d = data_of(&p);
+        assert!(p.starts_with("初始化这个世界"), "{p}");
+        assert!(d.get("worldview").is_none(), "{p}");
+        let personas = d["personas"].as_array().unwrap();
+        assert_eq!(personas[0]["world"], "奇幻");
+        assert!(personas[1].get("world").is_none());
+        assert!(p.contains("5) 每个角色的设定"), "{p}");
+        let (hash, era_1) = stored().await;
+        assert_eq!(hash, Some(worldview_sha256_hex("")));
+        let era_1 = era_1.expect("the first round stamps the era");
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 0);
+
+        // A card's `setting` changes, one character leaves the roster and
+        // another joins: the next round, at its interval, resets nothing.
+        sqlx::query("UPDATE engine.persona_genomes SET art_metadata = $2 WHERE id = $1")
+            .bind(aria_genome)
+            .bind(serde_json::json!({"setting": ["shang", "unclothed"]}))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.persona_instances SET status = 'archived' WHERE id = $1")
+            .bind(rin)
+            .execute(&pool)
+            .await
+            .unwrap();
+        persona("Mio", serde_json::json!({"setting": "space"})).await;
+        assert_eq!(
+            run_round(&state, &resolved).await.unwrap(),
+            0,
+            "neither change makes the owner due"
+        );
+        sqlx::query(
+            "UPDATE engine.world_states SET last_run_at = now() - interval '25 hours' \
+             WHERE owner_uid = $1",
+        )
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 1);
+        let p = payload(1).await;
+        assert!(p.starts_with("延续这个世界"), "{p}");
+        let d = data_of(&p);
+        assert_eq!(d["previous_seed"]["arc"], "第一幕");
+        let personas = d["personas"].as_array().unwrap();
+        assert_eq!(personas.len(), 2);
+        assert_eq!(personas[0]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+        assert_eq!(personas[1]["world"], "外星人与武士同在的宇宙时代");
+        assert_eq!(
+            stored().await,
+            (Some(worldview_sha256_hex("")), Some(era_1))
+        );
+
+        // Writing the custom text: due within one tick, and one reset.
+        sqlx::query(
+            "INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, '武侠江湖')",
+        )
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 1);
+        let p = payload(2).await;
+        assert!(p.starts_with("初始化这个世界"), "{p}");
+        assert_eq!(data_of(&p)["worldview"], "武侠江湖");
+        assert!(
+            p.contains("；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。"),
+            "{p}"
+        );
+        let (hash, era_2) = stored().await;
+        assert_eq!(hash, Some(worldview_sha256_hex("武侠江湖")));
+        let era_2 = era_2.unwrap();
+        assert!(era_2 > era_1, "writing the text starts a new era");
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 0);
+
+        // Deleting it: due within one tick by the stored hash, and one reset.
+        sqlx::query("DELETE FROM engine.world_worldviews WHERE owner_uid = $1")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 1);
+        let p = payload(3).await;
+        assert!(p.starts_with("初始化这个世界"), "{p}");
+        assert!(data_of(&p).get("worldview").is_none(), "{p}");
+        let (hash, era_3) = stored().await;
+        assert_eq!(hash, Some(worldview_sha256_hex("")));
+        assert!(era_3.unwrap() > era_2, "deleting the text starts a new era");
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 0);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1301,6 +1703,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -1416,6 +1819,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -1558,6 +1962,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();
@@ -1705,6 +2110,7 @@ mod tests {
                 std::time::Duration::from_secs(24 * 3600),
                 std::time::Duration::from_secs(1800),
                 5,
+                &worldview_sha256_hex(""),
             )
             .await
             .unwrap();

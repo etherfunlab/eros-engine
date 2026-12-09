@@ -2852,8 +2852,8 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
 /// §3; spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
 /// thunder-design.md §5; spec 2026-12-10-card-v1-7-composite-worlds-world-
-/// system-follows-the-card-and-four-keys-design.md §4), concatenated in this order and empty when none
-/// applies: `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
+/// system-follows-the-card-and-four-keys-design.md §4), concatenated in this
+/// order and empty when none applies: `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
 /// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
 /// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
 /// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
