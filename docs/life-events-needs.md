@@ -1976,7 +1976,7 @@ While the foreground of a picture is one of these kinds, the engine writes the c
 | `sauna_together` | the sauna's ladder (below) |
 | a kind the user's `fkk` leaves both naked ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | 什么都没穿, over every row above |
 | a kind with a naturism counterpart that the user's `fkk` half undresses | the line it would read without `fkk`, or 衣服 when it reads none, followed by ，解开了一半; a line that is already 什么都没穿 stays |
-| her own `doing_makeup` or `changing_clothes`, for any pair ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)) | the line she would wear without it, or 衣服 when there is none, followed by ，解开了一半; 什么都没穿, 半裸 and a line already half undone stay |
+| her own `doing_makeup` or `changing_clothes`, for any pair, makeup aside when her `decorum` is `love` ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)) | the line she would wear without it, or 衣服 when there is none, followed by ，解开了一半; 什么都没穿, 半裸 and a line already half undone stay |
 
 Where the line is 什么都没穿 on dry land, sunbathing aside, a persona whose `fear_cold` is `true`
 wears a coat over it ([the coat](#the-coat)). In `unclothed` none of these lines is written: she
@@ -2343,7 +2343,7 @@ hospital window too, and the cue opens with the background as every incident's d
 any of the three.
 
 **Thunder follows rain.** A draw never happens while an incident is under way, and `raining` is
-one, so thunder comes only when rain has just ended and nothing has been drawn since. Inside that
+one, so thunder comes only when rain has just ended and no other event has started since. Inside that
 hour `raining` is a live prior of `thundering`, which then weighs 6 ([follow-on
 factors](#follow-on-factors)). Naming `thundering` in the caller's `kinds` does not lift its gate.
 It has no season.
@@ -2464,8 +2464,7 @@ removes. `dream` alone is not written this way: it has all twenty-eight.
 | `cyberpunk` | | |
 | `digital` | | `hospitalized`, `post_surgery`, `on_a_cruise`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `saw_bag`, `saw_clothes`, `out_shopping`, `admiring_art`, `cycling_together`, `house_viewing_together` |
 
-The classes are how the lists are written and decide nothing of their own: two worlds of one class
-have the same kinds only where neither adds or removes one. A car can be bought in every world of
+The classes are how the lists are written and decide nothing of their own. A car can be bought in every world of
 the `modern`, `scifi` and `cyber` classes, `industrial_revolution` and `wasteland` included, except
 `communist_utopia`, and in no `fantasy` world.
 

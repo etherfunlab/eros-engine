@@ -1449,7 +1449,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `sauna_together` | 桑拿的阶梯（见下） |
 | 被用户的 `fkk` 脱到两人都不穿的种类（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 什么都没穿，盖过上面每一行 |
 | 有天然组对应动作、被用户的 `fkk` 解开一半的种类 | 不带 `fkk` 时它读的那一行，没有时读 衣服，后面接 ，解开了一半；已经是 什么都没穿 的那一行保持原样 |
-| 她自己的 `doing_makeup` 或 `changing_clothes`，不论哪一对（见[化妆与换衣服](#化妆与换衣服)） | 没有这件事时她会穿的那一行，没有时读 衣服，后面接 ，解开了一半；什么都没穿、半裸和已经解开一半的那一行保持原样 |
+| 她自己的 `doing_makeup` 或 `changing_clothes`，不论哪一对；`decorum` 为 `love` 时化妆除外（见[化妆与换衣服](#化妆与换衣服)） | 没有这件事时她会穿的那一行，没有时读 衣服，后面接 ，解开了一半；什么都没穿、半裸和已经解开一半的那一行保持原样 |
 
 在陆地上（晒日光浴除外）这一行是 什么都没穿 时，`fear_cold` 为 `true` 的角色外面披着一件外套（见[那件外套](#那件外套)）。
 在 `unclothed` 里这些行都不写：她在每张图里都是 什么都没穿，不披外套，也没有带进水里的那一身（见[没有衣服的世界](#没有衣服的世界)）。
@@ -1713,7 +1713,7 @@ chemistry 第 3 档的性向相容的一对来读：
 所以 `outdoorsy` 不动它们（见[户外还是室内](#户外还是室内)）。没有任何背景会排除它们：她在医院的窗口也看得到下雨，提示像每件插曲一样先说背景：
 `（你正在住院。外面下雨了。）`。没有事件让下雨或下雪更容易出现，也没有需求系数作用于这三种。
 
-**打雷跟在下雨之后。** 插曲进行期间不会抽取，而 `raining` 就是插曲，所以只有刚下完雨、之后还没抽出别的事件时才会打雷。
+**打雷跟在下雨之后。** 插曲进行期间不会抽取，而 `raining` 就是插曲，所以只有刚下完雨、之后还没有别的事件开始时才会打雷。
 在那一小时里，`raining` 是 `thundering` 在线的先行事件，`thundering` 的权重于是变成 6（见[关联系数](#关联系数)）。在调用方的 `kinds` 里点名 `thundering` 也不会去掉它的门槛。
 它没有季节。
 
@@ -1810,7 +1810,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `cyberpunk` | | |
 | `digital` | | `hospitalized`、`post_surgery`、`on_a_cruise`、`on_a_bus`、`on_a_taxi`、`on_a_plane`、`saw_bag`、`saw_clothes`、`out_shopping`、`admiring_art`、`cycling_together`、`house_viewing_together` |
 
-大类只是清单的写法，自己不决定任何事：同一大类的两个世界，只在两边都没有添或去掉某一种时才有相同的种类。`modern`、`scifi` 和 `cyber` 三个大类里，除 `communist_utopia` 外每个世界都能买车，`industrial_revolution` 和 `wasteland` 也能；`fantasy` 大类里没有一个世界能买车。
+大类只是清单的写法，自己不决定任何事。`modern`、`scifi` 和 `cyber` 三个大类里，除 `communist_utopia` 外每个世界都能买车，`industrial_revolution` 和 `wasteland` 也能；`fantasy` 大类里没有一个世界能买车。
 
 角色的 `prefer_events` 里写了她的世界没有的种类，这一项不起作用。
 `fighting_together`、`cycling_together`、`disco_together`、`house_viewing_together`、`on_high_speed_rail_together` 和 `car_buying_together` 从不被抽到：写入的事件不属于她那个世界的一起做的动作，在判官之前就判为拒绝，而且不付任何代价，
