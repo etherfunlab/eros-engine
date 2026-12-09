@@ -175,8 +175,8 @@ and reply scans run for it, under the third wording of §3.2.
   string when there is none. Writing, changing, blanking or deleting the
   custom text is a change: the owner comes due within one tick and its next
   round resets, as a change does today. (A deleted row leaves no timestamp
-  to compare, so an owner with no row is also due when its stored hash is
-  not the empty string's.) A card's `setting` changing resets nothing, and
+  to compare, so an owner with no row and an active character is also due
+  when its stored hash is not the empty string's.) A card's `setting` changing resets nothing, and
   neither does a character joining or leaving the roster.
 - **The first round** of an owner that has never run is a reset, as today,
   and stamps the epoch (`worldview_set_at`); the town's scans wait for it,
