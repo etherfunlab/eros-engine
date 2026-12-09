@@ -1204,12 +1204,14 @@ impl EventKind {
     /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
     /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
     /// `car_buying_together` fits the modern, sci-fi and cyber classes but
-    /// `communist_utopia`, and no fantasy world (spec 2026-12-09-world-classes-six-together-actions-
+    /// `communist_utopia`, `drowned_world` and `last_train`, and no fantasy
+    /// world (spec 2026-12-09-world-classes-six-together-actions-
     /// leaf-makeup-thunder-design.md §4.3). The other worlds each have or
     /// lack each of those twenty-eight kinds (spec 2026-12-09-card-v1-6-1-
-    /// design.md §7.3), written as their class's base and each world's
-    /// difference (§2 of the world-classes spec); a kind bound to no world
-    /// fits every world.
+    /// design.md §7.3; spec 2026-12-10-break-up-chemistry-ex-relations-
+    /// seven-actions-and-card-v1-6-2-worlds-design.md §6.1), written as their
+    /// class's base and each world's difference (§2 of the world-classes
+    /// spec); a kind bound to no world fits every world.
     /// `strip` and `streaking` fit every world that has clothes (spec
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §2.1), and so does `changing_clothes` (spec 2026-12-09-
@@ -1490,7 +1492,8 @@ const WORLD_BOUND: [EventKind; 28] = {
 
 /// The world a persona lives in, `art_metadata.setting` (spec
 /// 2026-11-08-strip-and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
-/// §7). Absent or unknown reads as `Modern`.
+/// §7; spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+/// card-v1-6-2-worlds-design.md §6.1). Absent or unknown reads as `Modern`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Setting {
     #[default]
@@ -1546,10 +1549,86 @@ pub enum Setting {
     Unclothed,
     /// The battle maidens' land, whose fighters do not mind being seen (§3).
     BattleMaidens,
+    /// Wizards and a school of magic, hidden from ordinary eyes (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-
+    /// v1-6-2-worlds-design.md §6, as are the worlds below).
+    WizardSchool,
+    /// An epic continent of elves, dwarves and humans.
+    HighFantasy,
+    /// A society run by engineers and scientists.
+    Technocracy,
+    /// An age that puts the scholar above the soldier.
+    Literati,
+    /// Turbulent years between an old order and a new one.
+    Upheaval,
+    /// Years of unending war.
+    WarTorn,
+    /// A new era just after a war, everything to rebuild.
+    Rebuilding,
+    /// An alien fleet is on its way, and mankind lives on a countdown.
+    AlienArrival,
+    /// Everyone is digital life, a mind living in data.
+    Uploaded,
+    /// The age when the world had just been made.
+    DawnOfCreation,
+    /// A world where a card duel settles everything.
+    CardDuelists,
+    /// A world where a cooking duel settles everything.
+    CookingDuels,
+    /// All land has sunk, and people drift on the sea.
+    DrownedWorld,
+    /// A farming age of the plough and the loom.
+    Agrarian,
+    /// Tribal life on the savanna, a world without toilets (§6.2).
+    Savanna,
+    /// A modern city where people with strange powers duel in secret.
+    UncannyPowers,
+    /// A world where everyone is an artist.
+    Artists,
+    /// A world where everyone is a philosopher.
+    Philosophers,
+    /// A world where everyone is a scientist.
+    Scientists,
+    /// A world where everyone is an economist.
+    Economists,
+    /// A dark age of fallen civilisation.
+    DarkAge,
+    /// The sun no longer rises.
+    EternalNight,
+    /// The sun never sets.
+    EternalDay,
+    /// A world of ice, where people survive in the snow.
+    Frozen,
+    /// The world inside an animation.
+    Anime,
+    /// Tribal life deep in the rainforest.
+    Rainforest,
+    /// The Confucian world of great harmony.
+    HarmonyRu,
+    /// The Daoist world of great harmony.
+    HarmonyDao,
+    /// The Buddhist world of great harmony.
+    HarmonyFo,
+    /// A virus and the walking dead; everyone keeps very clean (§6.2).
+    Outbreak,
+    /// Mankind is near extinction.
+    SurvivalCrisis,
+    /// A city-state that worships the body and likes to show it (§6.2).
+    BodyCult,
+    /// A world ruled by AI.
+    AiRule,
+    /// After the end, all of mankind lives on one train that never stops.
+    LastTrain,
+    /// The boom years of neon and city pop; everyone loves money (§6.2).
+    BoomYears,
+    /// A virtual reality woven by machines, which a few have woken from.
+    Simulation,
+    /// The golden age of the caliphs, as the Thousand and One Nights tell it.
+    ArabianNights,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 28] = [
+    pub const ALL: [Setting; 65] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1578,6 +1657,43 @@ impl Setting {
         Setting::WartimeSpy,
         Setting::Unclothed,
         Setting::BattleMaidens,
+        Setting::WizardSchool,
+        Setting::HighFantasy,
+        Setting::Technocracy,
+        Setting::Literati,
+        Setting::Upheaval,
+        Setting::WarTorn,
+        Setting::Rebuilding,
+        Setting::AlienArrival,
+        Setting::Uploaded,
+        Setting::DawnOfCreation,
+        Setting::CardDuelists,
+        Setting::CookingDuels,
+        Setting::DrownedWorld,
+        Setting::Agrarian,
+        Setting::Savanna,
+        Setting::UncannyPowers,
+        Setting::Artists,
+        Setting::Philosophers,
+        Setting::Scientists,
+        Setting::Economists,
+        Setting::DarkAge,
+        Setting::EternalNight,
+        Setting::EternalDay,
+        Setting::Frozen,
+        Setting::Anime,
+        Setting::Rainforest,
+        Setting::HarmonyRu,
+        Setting::HarmonyDao,
+        Setting::HarmonyFo,
+        Setting::Outbreak,
+        Setting::SurvivalCrisis,
+        Setting::BodyCult,
+        Setting::AiRule,
+        Setting::LastTrain,
+        Setting::BoomYears,
+        Setting::Simulation,
+        Setting::ArabianNights,
     ];
 
     /// Whether clothes exist in this world: `false` for `unclothed` alone
@@ -1587,26 +1703,56 @@ impl Setting {
         self != Setting::Unclothed
     }
 
+    /// Whether toilets exist in this world: `false` for `savanna` alone
+    /// (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2). Without them `using_toilet` is
+    /// never drawn and a `toilet_together` is refused before the judge.
+    pub fn has_toilets(self) -> bool {
+        self != Setting::Savanna
+    }
+
+    /// `art_metadata.hygienic` as this world reads it (§6.2): what the card
+    /// writes, and in `outbreak` an absent key reads `true`.
+    pub fn hygienic(self, card: Option<bool>) -> Option<bool> {
+        card.or((self == Setting::Outbreak).then_some(true))
+    }
+
+    /// `art_metadata.loves_money` as this world reads it (§6.2): what the
+    /// card writes; an absent key reads `true` in `boom_years` and `false`
+    /// everywhere else.
+    pub fn loves_money(self, card: Option<bool>) -> bool {
+        card.unwrap_or(self == Setting::BoomYears)
+    }
+
     /// The class this world belongs to (spec 2026-12-09-world-classes-six-
-    /// together-actions-leaf-makeup-thunder-design.md §2.1). It carries the
-    /// part of the bound kinds its worlds share and reaches no prompt.
+    /// together-actions-leaf-makeup-thunder-design.md §2.1; spec 2026-12-10-
+    /// break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-
+    /// design.md §6.1). It carries the part of the bound kinds its worlds
+    /// share and reaches no prompt.
     pub fn class(self) -> WorldClass {
         use Setting::*;
         match self {
             Modern | Racing | IndustrialRevolution | WartimeSpy | CommunistUtopia
-            | MonsterTrainer | Unclothed | Dream => WorldClass::Modern,
+            | MonsterTrainer | Unclothed | Dream | Technocracy | Upheaval | WarTorn
+            | Rebuilding | AlienArrival | CardDuelists | UncannyPowers | Artists | Philosophers
+            | Scientists | Economists | EternalNight | EternalDay | Anime | Outbreak
+            | SurvivalCrisis | BoomYears => WorldClass::Modern,
             Fantasy | Mythology | BattleMaidens | Mmorpg | Paleolithic | Ancient | Medieval
             | Steppe | Shang | Renaissance | AgeOfDiscovery | AncientRome | AncientGreece
-            | AncientEgypt | Hellenistic => WorldClass::Fantasy,
-            Steampunk | Wasteland | Space => WorldClass::Scifi,
-            Cyberpunk | Digital => WorldClass::Cyber,
+            | AncientEgypt | Hellenistic | WizardSchool | HighFantasy | Literati
+            | DawnOfCreation | CookingDuels | Agrarian | Savanna | DarkAge | Rainforest
+            | HarmonyRu | HarmonyDao | HarmonyFo | BodyCult | ArabianNights => WorldClass::Fantasy,
+            Steampunk | Wasteland | Space | DrownedWorld | Frozen | LastTrain => WorldClass::Scifi,
+            Cyberpunk | Digital | Uploaded | AiRule | Simulation => WorldClass::Cyber,
         }
     }
 
     /// Whether this world has a kind of [`WORLD_BOUND`]: its class's base
     /// list, plus the kinds it adds, minus the kinds it removes; `dream` has
     /// every one (spec 2026-12-09-world-classes-six-together-actions-leaf-
-    /// makeup-thunder-design.md §2.2, §2.3).
+    /// makeup-thunder-design.md §2.2, §2.3; spec 2026-12-10-break-up-
+    /// chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §6.1).
     fn has_bound(self, kind: EventKind) -> bool {
         if self == Setting::Dream {
             return WORLD_BOUND.contains(&kind);
@@ -1642,18 +1788,40 @@ impl Setting {
             Showering,
         ];
         match self {
-            Setting::IndustrialRevolution => &[OnACarriage],
-            Setting::WartimeSpy => &[FightingTogether],
+            Setting::IndustrialRevolution | Setting::Upheaval => &[OnACarriage],
+            Setting::WartimeSpy
+            | Setting::DrownedWorld
+            | Setting::UncannyPowers
+            | Setting::Outbreak
+            | Setting::LastTrain => &[FightingTogether],
+            Setting::WarTorn => &[OnACarriage, FightingTogether],
             Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
-            Setting::Ancient | Setting::Medieval | Setting::Steppe => &[WatchingShow],
+            Setting::Ancient
+            | Setting::Medieval
+            | Setting::Steppe
+            | Setting::Agrarian
+            | Setting::HarmonyRu => &[WatchingShow],
             Setting::Shang => &[WatchingShow, Showering],
-            Setting::Renaissance | Setting::AgeOfDiscovery => RENAISSANCE,
+            Setting::Renaissance
+            | Setting::AgeOfDiscovery
+            | Setting::Literati
+            | Setting::CookingDuels => RENAISSANCE,
             Setting::AncientRome
             | Setting::AncientGreece
             | Setting::AncientEgypt
-            | Setting::Hellenistic => CLASSICAL,
+            | Setting::Hellenistic
+            | Setting::BodyCult
+            | Setting::ArabianNights => CLASSICAL,
             Setting::Mmorpg => &[WatchingShow, SawBag, SawClothes, OutShopping],
-            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether],
+            Setting::WizardSchool => &[
+                OnATrain,
+                WatchingShow,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                Showering,
+            ],
+            Setting::Wasteland | Setting::Frozen => &[Driving, OnTheRoad, FightingTogether],
             Setting::Space => &[
                 TakingSelfie,
                 Gaming,
@@ -1683,7 +1851,10 @@ impl Setting {
                 DiscoTogether,
                 OnHighSpeedRailTogether,
             ],
-            Setting::WartimeSpy => &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether],
+            Setting::WartimeSpy | Setting::Upheaval | Setting::WarTorn | Setting::Rebuilding => {
+                &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether]
+            }
+            Setting::BoomYears => &[TakingSelfie],
             Setting::CommunistUtopia => &[
                 PoliceEncounter,
                 SawBag,
@@ -1695,10 +1866,14 @@ impl Setting {
             ],
             Setting::MonsterTrainer => &[OnAPlane],
             Setting::Unclothed => &[SawClothes],
-            Setting::Paleolithic | Setting::Space => &[OnACarriage],
+            Setting::Paleolithic
+            | Setting::Space
+            | Setting::DawnOfCreation
+            | Setting::Savanna
+            | Setting::Rainforest => &[OnACarriage],
             // Every kind of the steampunk base but cycling; a car is still
             // bought (§2.3).
-            Setting::Wasteland => &[
+            Setting::Wasteland | Setting::Frozen => &[
                 PoliceEncounter,
                 Showering,
                 WatchingShow,
@@ -1716,7 +1891,39 @@ impl Setting {
                 HouseViewingTogether,
                 OnACarriage,
             ],
-            Setting::Digital => &[
+            // Every kind of the scifi base but the cruise.
+            Setting::DrownedWorld => &[
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+                OnACarriage,
+                CarBuyingTogether,
+            ],
+            Setting::LastTrain => &[
+                BusinessTrip,
+                OnACruise,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+                OnACarriage,
+                CarBuyingTogether,
+            ],
+            Setting::Digital | Setting::Uploaded => &[
                 Hospitalized,
                 PostSurgery,
                 OnACruise,
@@ -1867,6 +2074,43 @@ impl Setting {
             "wartime_spy" => Some(Setting::WartimeSpy),
             "unclothed" => Some(Setting::Unclothed),
             "battle_maidens" => Some(Setting::BattleMaidens),
+            "wizard_school" => Some(Setting::WizardSchool),
+            "high_fantasy" => Some(Setting::HighFantasy),
+            "technocracy" => Some(Setting::Technocracy),
+            "literati" => Some(Setting::Literati),
+            "upheaval" => Some(Setting::Upheaval),
+            "war_torn" => Some(Setting::WarTorn),
+            "rebuilding" => Some(Setting::Rebuilding),
+            "alien_arrival" => Some(Setting::AlienArrival),
+            "uploaded" => Some(Setting::Uploaded),
+            "dawn_of_creation" => Some(Setting::DawnOfCreation),
+            "card_duelists" => Some(Setting::CardDuelists),
+            "cooking_duels" => Some(Setting::CookingDuels),
+            "drowned_world" => Some(Setting::DrownedWorld),
+            "agrarian" => Some(Setting::Agrarian),
+            "savanna" => Some(Setting::Savanna),
+            "uncanny_powers" => Some(Setting::UncannyPowers),
+            "artists" => Some(Setting::Artists),
+            "philosophers" => Some(Setting::Philosophers),
+            "scientists" => Some(Setting::Scientists),
+            "economists" => Some(Setting::Economists),
+            "dark_age" => Some(Setting::DarkAge),
+            "eternal_night" => Some(Setting::EternalNight),
+            "eternal_day" => Some(Setting::EternalDay),
+            "frozen" => Some(Setting::Frozen),
+            "anime" => Some(Setting::Anime),
+            "rainforest" => Some(Setting::Rainforest),
+            "harmony_ru" => Some(Setting::HarmonyRu),
+            "harmony_dao" => Some(Setting::HarmonyDao),
+            "harmony_fo" => Some(Setting::HarmonyFo),
+            "outbreak" => Some(Setting::Outbreak),
+            "survival_crisis" => Some(Setting::SurvivalCrisis),
+            "body_cult" => Some(Setting::BodyCult),
+            "ai_rule" => Some(Setting::AiRule),
+            "last_train" => Some(Setting::LastTrain),
+            "boom_years" => Some(Setting::BoomYears),
+            "simulation" => Some(Setting::Simulation),
+            "arabian_nights" => Some(Setting::ArabianNights),
             _ => None,
         }
     }
@@ -1972,8 +2216,8 @@ pub struct PersonaTraits {
     /// `art_metadata.setting`: the kinds that do not fit her world are never
     /// drawn.
     pub setting: Setting,
-    /// `art_metadata.hygienic`: `true` or `false` scales the bathing kinds;
-    /// `None` leaves them be.
+    /// `art_metadata.hygienic` as her world reads it ([`Setting::hygienic`]):
+    /// `true` or `false` scales the bathing kinds; `None` leaves them be.
     pub hygienic: Option<bool>,
     /// `art_metadata.employed`: scales the work kinds; `Free` never wants to
     /// quit a job.
@@ -2001,10 +2245,11 @@ pub struct PersonaTraits {
     /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
     /// §2.2).
     pub bet: Taste,
-    /// `art_metadata.loves_money`: `true` only for a JSON `true`. A reply
-    /// sentence, and the taste roll reads a `tip` and a `give` of a valuable as
-    /// `love` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
-    /// design.md §2.3).
+    /// `art_metadata.loves_money` as her world reads it
+    /// ([`Setting::loves_money`]): `true` only for a JSON `true`, or for an
+    /// absent key in `boom_years`. A reply sentence, and the taste roll reads
+    /// a `tip` and a `give` of a valuable as `love` (spec 2026-12-08-card-
+    /// v1-5-persona-keys-weather-rides-and-coat-design.md §2.3).
     pub loves_money: bool,
     /// `art_metadata.fear_cold`: `true` only for a JSON `true`. A reply
     /// sentence, and the taste roll lowers what it reads on `ski_together`
@@ -2106,7 +2351,7 @@ fn passes_gate(
         EventKind::Period => persona.period,
         EventKind::PeriodScare => persona.period && rung >= CONFIDE_MIN_RUNG,
         EventKind::PregnancyScare => persona.female && !persona.machine && rung >= DESIRE_MIN_RUNG,
-        EventKind::UsingToilet => !persona.machine,
+        EventKind::UsingToilet => !persona.machine && persona.setting.has_toilets(),
         EventKind::Gaming => persona.gamer != Some(false),
         _ => true,
     }
@@ -4957,9 +5202,48 @@ mod tests {
             ("wartime_spy", Setting::WartimeSpy),
             ("unclothed", Setting::Unclothed),
             ("battle_maidens", Setting::BattleMaidens),
+            ("wizard_school", Setting::WizardSchool),
+            ("high_fantasy", Setting::HighFantasy),
+            ("technocracy", Setting::Technocracy),
+            ("literati", Setting::Literati),
+            ("upheaval", Setting::Upheaval),
+            ("war_torn", Setting::WarTorn),
+            ("rebuilding", Setting::Rebuilding),
+            ("alien_arrival", Setting::AlienArrival),
+            ("uploaded", Setting::Uploaded),
+            ("dawn_of_creation", Setting::DawnOfCreation),
+            ("card_duelists", Setting::CardDuelists),
+            ("cooking_duels", Setting::CookingDuels),
+            ("drowned_world", Setting::DrownedWorld),
+            ("agrarian", Setting::Agrarian),
+            ("savanna", Setting::Savanna),
+            ("uncanny_powers", Setting::UncannyPowers),
+            ("artists", Setting::Artists),
+            ("philosophers", Setting::Philosophers),
+            ("scientists", Setting::Scientists),
+            ("economists", Setting::Economists),
+            ("dark_age", Setting::DarkAge),
+            ("eternal_night", Setting::EternalNight),
+            ("eternal_day", Setting::EternalDay),
+            ("frozen", Setting::Frozen),
+            ("anime", Setting::Anime),
+            ("rainforest", Setting::Rainforest),
+            ("harmony_ru", Setting::HarmonyRu),
+            ("harmony_dao", Setting::HarmonyDao),
+            ("harmony_fo", Setting::HarmonyFo),
+            ("outbreak", Setting::Outbreak),
+            ("survival_crisis", Setting::SurvivalCrisis),
+            ("body_cult", Setting::BodyCult),
+            ("ai_rule", Setting::AiRule),
+            ("last_train", Setting::LastTrain),
+            ("boom_years", Setting::BoomYears),
+            ("simulation", Setting::Simulation),
+            ("arabian_nights", Setting::ArabianNights),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
+            assert!(Setting::ALL.contains(&world), "{word}");
         }
+        assert_eq!(Setting::ALL.len(), 65);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -5060,8 +5344,210 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.1, world for world: the bound kinds
+    /// each has, in the row order of [`FIT_TABLE`]; `x` has it, `.` does not.
+    #[rustfmt::skip]
+    const WORLD_ROWS: [(Setting, &str); 37] = [
+        (Setting::WizardSchool, ".x..x........x..xxx.....xxx."),
+        (Setting::HighFantasy, "........................xxx."),
+        (Setting::Technocracy, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Literati, "....xx..xx......xxxx..x.xxx."),
+        (Setting::Upheaval, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
+        (Setting::WarTorn, "xx..xxxxxxxxxxxxxxxxx.x..xxx"),
+        (Setting::Rebuilding, "xx..xxxxxxxxxxxxxxxxx.x....x"),
+        (Setting::AlienArrival, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Uploaded, "xxxxxx..xx...x.x.....x.x..xx"),
+        (Setting::DawnOfCreation, "........................x.x."),
+        (Setting::CardDuelists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::CookingDuels, "....xx..xx......xxxx..x.xxx."),
+        (Setting::DrownedWorld, "..........x...............x."),
+        (Setting::Agrarian, "....x...................xxx."),
+        (Setting::Savanna, "........................x.x."),
+        (Setting::UncannyPowers, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::Artists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Philosophers, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Scientists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Economists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::DarkAge, "........................xxx."),
+        (Setting::EternalNight, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::EternalDay, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Frozen, "...............x....x...x.xx"),
+        (Setting::Anime, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Rainforest, "........................x.x."),
+        (Setting::HarmonyRu, "....x...................xxx."),
+        (Setting::HarmonyDao, "........................xxx."),
+        (Setting::HarmonyFo, "........................xxx."),
+        (Setting::Outbreak, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::SurvivalCrisis, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::BodyCult, ".x..xx..xx......xxxx..x.xxx."),
+        (Setting::AiRule, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::LastTrain, "xx..x.xxxx...x............x."),
+        (Setting::BoomYears, "xx.xxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Simulation, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::ArabianNights, ".x..xx..xx......xxxx..x.xxx."),
+    ];
+
+    #[test]
+    fn the_v1_6_2_worlds_have_their_bound_kinds() {
+        for (setting, row) in WORLD_ROWS {
+            assert_eq!(row.len(), FIT_TABLE.len(), "{setting:?}");
+            for ((kind, _), cell) in FIT_TABLE.into_iter().zip(row.chars()) {
+                assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
+            }
+        }
+        // With the twenty-eight of `FIT_COLUMNS`, every world there is.
+        for s in Setting::ALL {
+            assert_eq!(
+                FIT_COLUMNS.contains(&s),
+                !WORLD_ROWS.iter().any(|(w, _)| *w == s),
+                "{s:?}"
+            );
+        }
+    }
+
+    /// §6.1: the drowned world keeps the cruise alone of the scifi base and
+    /// fights; the train keeps what a train can hold, and fights.
+    #[test]
+    fn the_drowned_world_and_the_last_train_have_short_lists() {
+        let bound = |s: Setting| -> Vec<EventKind> {
+            FIT_TABLE
+                .into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| k.fits(s))
+                .collect()
+        };
+        assert_eq!(bound(Setting::DrownedWorld), [OnACruise, FightingTogether]);
+        assert_eq!(
+            bound(Setting::LastTrain),
+            [
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnATrain,
+                FightingTogether,
+            ]
+        );
+    }
+
+    /// §6.1: the worlds whose list is another world's.
+    #[test]
+    fn some_v1_6_2_worlds_copy_a_column() {
+        use Setting as S;
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            for (copy, source) in [
+                (S::Literati, S::Renaissance),
+                (S::CookingDuels, S::Renaissance),
+                (S::BodyCult, S::AncientRome),
+                (S::ArabianNights, S::AncientRome),
+                (S::Frozen, S::Wasteland),
+                (S::Uploaded, S::Digital),
+                (S::Agrarian, S::Ancient),
+                (S::HarmonyRu, S::Ancient),
+                (S::DawnOfCreation, S::Paleolithic),
+                (S::Savanna, S::Paleolithic),
+                (S::Rainforest, S::Paleolithic),
+                (S::HighFantasy, S::Fantasy),
+                (S::DarkAge, S::Fantasy),
+                (S::HarmonyDao, S::Fantasy),
+                (S::HarmonyFo, S::Fantasy),
+                (S::Technocracy, S::Modern),
+                (S::AlienArrival, S::Modern),
+                (S::CardDuelists, S::Modern),
+                (S::Artists, S::Modern),
+                (S::Philosophers, S::Modern),
+                (S::Scientists, S::Modern),
+                (S::Economists, S::Modern),
+                (S::EternalNight, S::Modern),
+                (S::EternalDay, S::Modern),
+                (S::Anime, S::Modern),
+                (S::SurvivalCrisis, S::Modern),
+                (S::AiRule, S::Cyberpunk),
+                (S::Simulation, S::Cyberpunk),
+            ] {
+                assert_eq!(k.fits(copy), k.fits(source), "{k:?} {copy:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2: `savanna` has no toilets, so
+    /// `using_toilet` is never drawn there; every other world draws it. The
+    /// kind is bound to no world.
+    #[test]
+    fn only_savanna_has_no_toilets() {
+        for setting in Setting::ALL {
+            assert_eq!(
+                setting.has_toilets(),
+                setting != Setting::Savanna,
+                "{setting:?}"
+            );
+            let p = PersonaTraits {
+                setting,
+                ..Default::default()
+            };
+            for rung in 0..=3 {
+                assert_eq!(
+                    pick_with(&p, None, rung, &[], &[UsingToilet], rolls(0.0, 0.0)),
+                    (setting != Setting::Savanna).then_some(UsingToilet),
+                    "{setting:?} rung {rung}"
+                );
+            }
+            assert!(UsingToilet.fits(setting), "{setting:?}");
+            assert!(UsingToiletTogether.fits(setting), "{setting:?}");
+        }
+        // A savanna persona still draws any other short kind.
+        let savanna = PersonaTraits {
+            setting: Setting::Savanna,
+            ..Default::default()
+        };
+        assert_eq!(
+            pick_with(&savanna, None, 3, &[], &[Bathing], rolls(0.0, 0.0)),
+            Some(Bathing)
+        );
+    }
+
+    /// §6.2: in `outbreak` an absent `hygienic` reads `true` and what the
+    /// card writes is kept; every other world reads the card as it is.
+    #[test]
+    fn outbreak_reads_an_absent_hygienic_as_true() {
+        assert_eq!(Setting::Outbreak.hygienic(None), Some(true));
+        assert_eq!(Setting::Outbreak.hygienic(Some(true)), Some(true));
+        assert_eq!(Setting::Outbreak.hygienic(Some(false)), Some(false));
+        for s in Setting::ALL {
+            if s == Setting::Outbreak {
+                continue;
+            }
+            for card in [None, Some(true), Some(false)] {
+                assert_eq!(s.hygienic(card), card, "{s:?} {card:?}");
+            }
+        }
+    }
+
+    /// §6.2: in `boom_years` `loves_money` reads `true` unless the card
+    /// writes `false`; every other world reads `true` only for a `true`.
+    #[test]
+    fn boom_years_reads_loves_money_unless_the_card_says_no() {
+        assert!(Setting::BoomYears.loves_money(None));
+        assert!(Setting::BoomYears.loves_money(Some(true)));
+        assert!(!Setting::BoomYears.loves_money(Some(false)));
+        for s in Setting::ALL {
+            if s == Setting::BoomYears {
+                continue;
+            }
+            assert!(!s.loves_money(None), "{s:?}");
+            assert!(s.loves_money(Some(true)), "{s:?}");
+            assert!(!s.loves_money(Some(false)), "{s:?}");
+        }
+    }
+
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
-    /// thunder-design.md §2.1.
+    /// thunder-design.md §2.1; spec 2026-12-10-break-up-chemistry-ex-
+    /// relations-seven-actions-and-card-v1-6-2-worlds-design.md §6.1.
     #[test]
     fn each_world_has_its_class() {
         use Setting as S;
@@ -5077,6 +5563,23 @@ mod tests {
                     S::MonsterTrainer,
                     S::Unclothed,
                     S::Dream,
+                    S::Technocracy,
+                    S::Upheaval,
+                    S::WarTorn,
+                    S::Rebuilding,
+                    S::AlienArrival,
+                    S::CardDuelists,
+                    S::UncannyPowers,
+                    S::Artists,
+                    S::Philosophers,
+                    S::Scientists,
+                    S::Economists,
+                    S::EternalNight,
+                    S::EternalDay,
+                    S::Anime,
+                    S::Outbreak,
+                    S::SurvivalCrisis,
+                    S::BoomYears,
                 ][..],
             ),
             (
@@ -5097,13 +5600,43 @@ mod tests {
                     S::AncientGreece,
                     S::AncientEgypt,
                     S::Hellenistic,
+                    S::WizardSchool,
+                    S::HighFantasy,
+                    S::Literati,
+                    S::DawnOfCreation,
+                    S::CookingDuels,
+                    S::Agrarian,
+                    S::Savanna,
+                    S::DarkAge,
+                    S::Rainforest,
+                    S::HarmonyRu,
+                    S::HarmonyDao,
+                    S::HarmonyFo,
+                    S::BodyCult,
+                    S::ArabianNights,
                 ][..],
             ),
             (
                 WorldClass::Scifi,
-                &[S::Steampunk, S::Wasteland, S::Space][..],
+                &[
+                    S::Steampunk,
+                    S::Wasteland,
+                    S::Space,
+                    S::DrownedWorld,
+                    S::Frozen,
+                    S::LastTrain,
+                ][..],
             ),
-            (WorldClass::Cyber, &[S::Cyberpunk, S::Digital][..]),
+            (
+                WorldClass::Cyber,
+                &[
+                    S::Cyberpunk,
+                    S::Digital,
+                    S::Uploaded,
+                    S::AiRule,
+                    S::Simulation,
+                ][..],
+            ),
         ];
         let mut seen = Vec::new();
         for (class, worlds) in classes {
@@ -5120,12 +5653,19 @@ mod tests {
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
     /// thunder-design.md §4.3: a car is bought in every world of the modern,
     /// scifi and cyber classes but `communist_utopia`, and in no fantasy one.
+    /// Nor in `drowned_world` and `last_train`, which remove it (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-
+    /// v1-6-2-worlds-design.md §6.1).
     #[test]
     fn every_world_class_but_fantasy_buys_cars() {
         for s in Setting::ALL {
             assert_eq!(
                 CarBuyingTogether.fits(s),
-                s.class() != WorldClass::Fantasy && s != Setting::CommunistUtopia,
+                s.class() != WorldClass::Fantasy
+                    && !matches!(
+                        s,
+                        Setting::CommunistUtopia | Setting::DrownedWorld | Setting::LastTrain
+                    ),
                 "{s:?}"
             );
         }
@@ -5207,6 +5747,19 @@ mod tests {
             (Setting::Unclothed, Strip, Reading),
             (Setting::Unclothed, SawClothes, OnABus),
             (Setting::Unclothed, Streaking, Gaming),
+            (Setting::WizardSchool, Gaming, OnATrain),
+            (Setting::Upheaval, TakingSelfie, OnACarriage),
+            (Setting::WarTorn, DiscoTogether, FightingTogether),
+            (Setting::Rebuilding, OnACarriage, OnATrain),
+            (Setting::Uploaded, OutShopping, Gaming),
+            (Setting::DrownedWorld, OnATrain, OnACruise),
+            (Setting::Savanna, OnACarriage, OnTheRoad),
+            (Setting::Frozen, OnABus, Driving),
+            (Setting::Outbreak, OnTheRoad, FightingTogether),
+            (Setting::BodyCult, Gaming, Showering),
+            (Setting::LastTrain, OnACruise, OnATrain),
+            (Setting::BoomYears, TakingSelfie, Gaming),
+            (Setting::ArabianNights, OnATrain, AdmiringArt),
         ] {
             assert!(!lacks.fits(setting) && has.fits(setting), "{setting:?}");
             let p = PersonaTraits {

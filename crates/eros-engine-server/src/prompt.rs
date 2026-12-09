@@ -2528,6 +2528,9 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// `prefer_events` keeps only known `mid` kinds. The v1.5 booleans are `true`
 /// only for a JSON `true`, the v1.5 tastes read as `Taste::parse` does (spec
 /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
+/// `hygienic` and `loves_money` are read as her world reads them (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-
+/// worlds-design.md §6.2).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2545,6 +2548,9 @@ pub(crate) fn persona_traits(
         .as_deref()
         .is_none_or(|w| w.is_empty() || w == "human");
     let card_period = art.get("period").and_then(|v| v.as_bool());
+    let setting = meta_str(persona, "setting")
+        .and_then(Setting::parse)
+        .unwrap_or_default();
     PersonaTraits {
         female,
         health: meta_str(persona, "health")
@@ -2571,10 +2577,8 @@ pub(crate) fn persona_traits(
             .unwrap_or(false),
         homesick: art.get("homesick").and_then(|v| v.as_bool()),
         sex_addict: art.get("sex_addict").and_then(|v| v.as_bool()),
-        setting: meta_str(persona, "setting")
-            .and_then(Setting::parse)
-            .unwrap_or_default(),
-        hygienic: art.get("hygienic").and_then(|v| v.as_bool()),
+        setting,
+        hygienic: setting.hygienic(art.get("hygienic").and_then(|v| v.as_bool())),
         employed: meta_str(persona, "employed")
             .and_then(Employment::parse)
             .unwrap_or_default(),
@@ -2598,7 +2602,7 @@ pub(crate) fn persona_traits(
         bet: meta_str(persona, "bet")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
-        loves_money: art.get("loves_money").and_then(|v| v.as_bool()) == Some(true),
+        loves_money: setting.loves_money(art.get("loves_money").and_then(|v| v.as_bool())),
         fear_cold: art.get("fear_cold").and_then(|v| v.as_bool()) == Some(true),
         fear_heat: art.get("fear_heat").and_then(|v| v.as_bool()) == Some(true),
         narcissistic: art.get("narcissistic").and_then(|v| v.as_bool()) == Some(true),
@@ -2822,7 +2826,9 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// except `empathy` and `avoidant`, which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
-/// Anything else reads as absent. Read by the reply prompt only.
+/// Anything else reads as absent. `loves_money` is read as her world reads
+/// it (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+/// card-v1-6-2-worlds-design.md §6.2). Read by the reply prompt only.
 pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
     let art = &persona.genome.art_metadata;
     let flag = |key: &str, sentence: &'static str| {
@@ -2882,7 +2888,11 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("bet", "你爱打赌。", "你不爱打赌。"),
         flag("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
         flag("loves_family", "你很爱家人。"),
-        flag("loves_money", "你很爱钱。"),
+        if persona_traits(persona).loves_money {
+            "你很爱钱。"
+        } else {
+            ""
+        },
         flag("fear_cold", "你怕冷。"),
         flag("fear_heat", "你怕热。"),
         flag("narcissistic", "你很自恋。"),
@@ -8549,6 +8559,133 @@ mod tests {
                 Setting::BattleMaidens,
             ),
             (
+                serde_json::json!({"setting": "wizard_school"}),
+                Setting::WizardSchool,
+            ),
+            (
+                serde_json::json!({"setting": "high_fantasy"}),
+                Setting::HighFantasy,
+            ),
+            (
+                serde_json::json!({"setting": "technocracy"}),
+                Setting::Technocracy,
+            ),
+            (
+                serde_json::json!({"setting": "literati"}),
+                Setting::Literati,
+            ),
+            (
+                serde_json::json!({"setting": "upheaval"}),
+                Setting::Upheaval,
+            ),
+            (serde_json::json!({"setting": "war_torn"}), Setting::WarTorn),
+            (
+                serde_json::json!({"setting": "rebuilding"}),
+                Setting::Rebuilding,
+            ),
+            (
+                serde_json::json!({"setting": "alien_arrival"}),
+                Setting::AlienArrival,
+            ),
+            (
+                serde_json::json!({"setting": "uploaded"}),
+                Setting::Uploaded,
+            ),
+            (
+                serde_json::json!({"setting": "dawn_of_creation"}),
+                Setting::DawnOfCreation,
+            ),
+            (
+                serde_json::json!({"setting": "card_duelists"}),
+                Setting::CardDuelists,
+            ),
+            (
+                serde_json::json!({"setting": "cooking_duels"}),
+                Setting::CookingDuels,
+            ),
+            (
+                serde_json::json!({"setting": "drowned_world"}),
+                Setting::DrownedWorld,
+            ),
+            (
+                serde_json::json!({"setting": "agrarian"}),
+                Setting::Agrarian,
+            ),
+            (serde_json::json!({"setting": "savanna"}), Setting::Savanna),
+            (
+                serde_json::json!({"setting": "uncanny_powers"}),
+                Setting::UncannyPowers,
+            ),
+            (serde_json::json!({"setting": "artists"}), Setting::Artists),
+            (
+                serde_json::json!({"setting": "philosophers"}),
+                Setting::Philosophers,
+            ),
+            (
+                serde_json::json!({"setting": "scientists"}),
+                Setting::Scientists,
+            ),
+            (
+                serde_json::json!({"setting": "economists"}),
+                Setting::Economists,
+            ),
+            (serde_json::json!({"setting": "dark_age"}), Setting::DarkAge),
+            (
+                serde_json::json!({"setting": "eternal_night"}),
+                Setting::EternalNight,
+            ),
+            (
+                serde_json::json!({"setting": "eternal_day"}),
+                Setting::EternalDay,
+            ),
+            (serde_json::json!({"setting": "frozen"}), Setting::Frozen),
+            (serde_json::json!({"setting": "anime"}), Setting::Anime),
+            (
+                serde_json::json!({"setting": "rainforest"}),
+                Setting::Rainforest,
+            ),
+            (
+                serde_json::json!({"setting": "harmony_ru"}),
+                Setting::HarmonyRu,
+            ),
+            (
+                serde_json::json!({"setting": "harmony_dao"}),
+                Setting::HarmonyDao,
+            ),
+            (
+                serde_json::json!({"setting": "harmony_fo"}),
+                Setting::HarmonyFo,
+            ),
+            (
+                serde_json::json!({"setting": "outbreak"}),
+                Setting::Outbreak,
+            ),
+            (
+                serde_json::json!({"setting": "survival_crisis"}),
+                Setting::SurvivalCrisis,
+            ),
+            (
+                serde_json::json!({"setting": "body_cult"}),
+                Setting::BodyCult,
+            ),
+            (serde_json::json!({"setting": "ai_rule"}), Setting::AiRule),
+            (
+                serde_json::json!({"setting": "last_train"}),
+                Setting::LastTrain,
+            ),
+            (
+                serde_json::json!({"setting": "boom_years"}),
+                Setting::BoomYears,
+            ),
+            (
+                serde_json::json!({"setting": "simulation"}),
+                Setting::Simulation,
+            ),
+            (
+                serde_json::json!({"setting": "arabian_nights"}),
+                Setting::ArabianNights,
+            ),
+            (
                 serde_json::json!({"setting": "maplestory"}),
                 Setting::Modern,
             ),
@@ -8590,6 +8727,76 @@ mod tests {
             let t = persona_traits(&p);
             assert_eq!((t.hygienic, t.employed), (hygienic, employed));
         }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2: `outbreak` reads an absent
+    /// `hygienic` as `true`, `boom_years` reads `loves_money` as `true`
+    /// unless the card writes `false`, and the reply sentence follows; a
+    /// value of the wrong shape reads as absent. No other world reads a key
+    /// its own way.
+    #[test]
+    fn two_worlds_read_a_card_key_their_own_way() {
+        use serde_json::json;
+        let read = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            let t = persona_traits(&p);
+            (t.hygienic, t.loves_money, trait_sentences(&p))
+        };
+        let (plain, greedy) = (String::new(), "你很爱钱。".to_string());
+        for (art, want) in [
+            (json!({"setting": "outbreak"}), Some(true)),
+            (json!({"setting": "outbreak", "hygienic": true}), Some(true)),
+            (
+                json!({"setting": "outbreak", "hygienic": false}),
+                Some(false),
+            ),
+            (json!({"setting": "outbreak", "hygienic": "no"}), Some(true)),
+        ] {
+            assert_eq!(read(art.clone()), (want, false, plain.clone()), "{art}");
+        }
+        for (art, want) in [
+            (json!({"setting": "boom_years"}), true),
+            (json!({"setting": "boom_years", "loves_money": true}), true),
+            (
+                json!({"setting": "boom_years", "loves_money": false}),
+                false,
+            ),
+            (json!({"setting": "boom_years", "loves_money": 1}), true),
+        ] {
+            let sentence = if want { greedy.clone() } else { plain.clone() };
+            assert_eq!(read(art.clone()), (None, want, sentence), "{art}");
+        }
+        for setting in [
+            "modern",
+            "fantasy",
+            "wasteland",
+            "battle_maidens",
+            "technocracy",
+            "economists",
+            "survival_crisis",
+            "body_cult",
+            "savanna",
+            "boom_town",
+        ] {
+            assert_eq!(
+                read(json!({"setting": setting})),
+                (None, false, plain.clone()),
+                "{setting}"
+            );
+            assert_eq!(
+                read(json!({"setting": setting, "hygienic": false, "loves_money": true})),
+                (Some(false), true, greedy.clone()),
+                "{setting}"
+            );
+            assert_eq!(
+                read(json!({"setting": setting, "hygienic": true, "loves_money": false})),
+                (Some(true), false, plain.clone()),
+                "{setting}"
+            );
+        }
+        assert_eq!(read(json!({})), (None, false, plain));
     }
 
     #[test]

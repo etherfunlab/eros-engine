@@ -3077,6 +3077,33 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2: the `toilet_together` a world
+    /// without toilets refuses costs nothing; in any other world it costs
+    /// what it costs.
+    #[test]
+    fn a_world_without_toilets_refuses_a_toilet_together_for_free() {
+        use eros_engine_core::events::Setting;
+        use eros_engine_core::types::{ActionResponse, UserAction};
+        let mut toilet = user_turn("", Uuid::nil());
+        if let Event::UserMessage { action, .. } = &mut toilet {
+            *action = Some(UserAction::ToiletTogether);
+        }
+        let refused = ActionPlan {
+            action_response: Some(ActionResponse::Refuse),
+            ..reply_plan()
+        };
+        assert!(tier_drop_for(&toilet, &refused, Setting::Savanna).is_empty());
+        for setting in [Setting::Fantasy, Setting::Paleolithic, Setting::Rainforest] {
+            assert_eq!(
+                tier_drop_for(&toilet, &refused, setting),
+                UserAction::ToiletTogether.refusal_lines(),
+                "{setting:?}"
+            );
+        }
+        assert!(!UserAction::ToiletTogether.refusal_lines().is_empty());
+    }
+
     #[test]
     fn tier_drop_for_only_on_a_refused_action() {
         use eros_engine_core::affinity::AffinityLine;

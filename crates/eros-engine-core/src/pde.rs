@@ -285,7 +285,10 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 /// `setting`, so a `fight_together` outside `fantasy` and a `cycle_together`
 /// in it; and in a world without clothes, an action about clothes
 /// ([`is_about_clothes`]; spec 2026-12-09-unclothed-world-battle-maidens-
-/// and-four-wear-styles-design.md §2.3). Such a refusal drops no line.
+/// and-four-wear-styles-design.md §2.3); and in a world without toilets, a
+/// `toilet_together` (spec 2026-12-10-break-up-chemistry-ex-relations-seven-
+/// actions-and-card-v1-6-2-worlds-design.md §6.2). Such a refusal drops no
+/// line.
 pub fn world_ruled_out(event: &Event, setting: crate::events::Setting) -> bool {
     let Event::UserMessage {
         action: Some(action),
@@ -298,6 +301,7 @@ pub fn world_ruled_out(event: &Event, setting: crate::events::Setting) -> bool {
         .together_kind()
         .is_some_and(|kind| !kind.fits(setting))
         || (!setting.has_clothes() && is_about_clothes(action))
+        || (!setting.has_toilets() && matches!(action, UserAction::ToiletTogether))
 }
 
 /// The actions a world without clothes has no use for (spec 2026-12-09-
@@ -317,14 +321,16 @@ fn is_about_clothes(action: &UserAction) -> bool {
 }
 
 /// What the taste roll reads as her `naturism` (spec 2026-12-09-unclothed-
-/// world-battle-maidens-and-four-wear-styles-design.md §2.4, §3.2): nothing
-/// in a world without clothes; `love` for a neutral key in the battle
-/// maidens' world; the key otherwise.
+/// world-battle-maidens-and-four-wear-styles-design.md §2.4, §3.2; spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-
+/// worlds-design.md §6.2): nothing in a world without clothes; `love` for a
+/// neutral key in the battle maidens' world and in `body_cult`; the key
+/// otherwise.
 fn naturism_taste(persona: &crate::events::PersonaTraits) -> Option<crate::events::Taste> {
     use crate::events::{Setting, Taste};
     match (persona.setting, persona.naturism) {
         (s, _) if !s.has_clothes() => None,
-        (Setting::BattleMaidens, Taste::Neutral) => Some(Taste::Love),
+        (Setting::BattleMaidens | Setting::BodyCult, Taste::Neutral) => Some(Taste::Love),
         (_, taste) => Some(taste),
     }
 }
@@ -1854,6 +1860,136 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.1.
+    #[test]
+    fn the_v1_6_2_worlds_rule_out_what_they_lack() {
+        use crate::events::Setting::{
+            AiRule, Anime, BodyCult, BoomYears, DrownedWorld, Frozen, HighFantasy, LastTrain,
+            Literati, Outbreak, Rebuilding, Savanna, Technocracy, UncannyPowers, Upheaval,
+            Uploaded, WarTorn, WizardSchool,
+        };
+        let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
+        for (action, lacking, having) in [
+            (
+                UserAction::FightTogether,
+                vec![Technocracy, Upheaval, Rebuilding, BoomYears, Anime],
+                vec![
+                    WarTorn,
+                    UncannyPowers,
+                    Outbreak,
+                    DrownedWorld,
+                    LastTrain,
+                    Frozen,
+                    Uploaded,
+                    AiRule,
+                    HighFantasy,
+                    Savanna,
+                ],
+            ),
+            (
+                UserAction::DiscoTogether,
+                vec![Upheaval, WarTorn, Rebuilding, Frozen, LastTrain, BodyCult],
+                vec![Technocracy, BoomYears, Uploaded, AiRule],
+            ),
+            (
+                UserAction::CycleTogether,
+                vec![Uploaded, DrownedWorld, LastTrain, WizardSchool, Savanna],
+                vec![Frozen, Upheaval, Outbreak, AiRule],
+            ),
+            (
+                UserAction::ViewHouseTogether,
+                vec![Uploaded, DrownedWorld, LastTrain, Frozen, WizardSchool],
+                vec![Literati, BodyCult, Rebuilding, AiRule],
+            ),
+            (
+                UserAction::BuyCarTogether,
+                vec![DrownedWorld, LastTrain, Literati, Savanna],
+                vec![Frozen, Uploaded, WarTorn, BoomYears],
+            ),
+        ] {
+            for s in lacking {
+                assert!(ruled_out(action.clone(), s), "{action:?} {s:?}");
+            }
+            for s in having {
+                assert!(!ruled_out(action.clone(), s), "{action:?} {s:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2: a `toilet_together` is refused
+    /// before the judge in `savanna`, which has no toilets, and nowhere else;
+    /// `savanna` rules out nothing else that a fantasy world has.
+    #[test]
+    fn a_toilet_together_needs_a_world_with_toilets() {
+        use crate::events::Setting;
+        let toilet = action_msg(UserAction::ToiletTogether);
+        for s in Setting::ALL {
+            assert_eq!(world_ruled_out(&toilet, s), s == Setting::Savanna, "{s:?}");
+        }
+        for a in [
+            UserAction::HikeTogether,
+            UserAction::FightTogether,
+            UserAction::SkinnyDipTogether,
+            UserAction::Strip,
+            UserAction::Bet,
+        ] {
+            assert_eq!(
+                world_ruled_out(&action_msg(a.clone()), Setting::Savanna),
+                world_ruled_out(&action_msg(a.clone()), Setting::Fantasy),
+                "{a:?}"
+            );
+        }
+        assert!(!world_ruled_out(&user_msg("hi"), Setting::Savanna));
+    }
+
+    /// §6.2: in `body_cult` a neutral or absent `naturism` reads as `love`,
+    /// as in the battle maidens' world; `dislike` stays. In every other
+    /// world that has clothes a neutral key rolls nothing.
+    #[test]
+    fn body_cult_takes_to_the_naturism_group() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
+        let dip = action_msg(UserAction::SkinnyDipTogether);
+        let devotee = |naturism| PersonaTraits {
+            setting: Setting::BodyCult,
+            naturism,
+            ..Default::default()
+        };
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0), yes);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.99), None);
+        assert_eq!(
+            taste_roll(
+                &dip,
+                &PersonaTraits {
+                    setting: Setting::BodyCult,
+                    ..Default::default()
+                },
+                0.0
+            ),
+            yes
+        );
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.99), no);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0), None);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Love), 0.0), yes);
+        for setting in Setting::ALL {
+            if matches!(
+                setting,
+                Setting::BodyCult | Setting::BattleMaidens | Setting::Unclothed
+            ) {
+                continue;
+            }
+            let neutral = PersonaTraits {
+                setting,
+                ..Default::default()
+            };
+            for roll in [0.0, 0.99] {
+                assert_eq!(taste_roll(&dip, &neutral, roll), None, "{setting:?} {roll}");
+            }
+        }
+    }
+
     /// Spec 2026-11-24-focused-tone-four-together-actions-and-user-gender-
     /// design.md §6.
     #[test]
@@ -2966,12 +3102,19 @@ mod tests {
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
     /// thunder-design.md §4.3: a world without `car_buying_together` refuses
     /// `buy_car_together` before the judge; the other five fit every world.
+    /// `drowned_world` and `last_train` lack it too (spec 2026-12-10-break-
+    /// up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-
+    /// design.md §6.1).
     #[test]
     fn buy_car_follows_the_world_classes() {
         use crate::events::{Setting, WorldClass};
         let buy = action_msg(UserAction::BuyCarTogether);
         for s in Setting::ALL {
-            let lacks = s.class() == WorldClass::Fantasy || s == Setting::CommunistUtopia;
+            let lacks = s.class() == WorldClass::Fantasy
+                || matches!(
+                    s,
+                    Setting::CommunistUtopia | Setting::DrownedWorld | Setting::LastTrain
+                );
             assert_eq!(world_ruled_out(&buy, s), lacks, "{s:?}");
         }
         for s in [
