@@ -696,6 +696,13 @@ mod tests {
             Setting::BattleMaidens,
             Some(EventKind::HuntingTogether)
         ));
+        // `body_cult` shares the battle maidens' reading of `naturism` and
+        // nothing else (spec 2026-12-10-break-up-chemistry-ex-relations-
+        // seven-actions-and-card-v1-6-2-worlds-design.md §6.2).
+        assert!(!torn_in_fight(
+            Setting::BodyCult,
+            Some(EventKind::FightingTogether)
+        ));
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half

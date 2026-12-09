@@ -3008,6 +3008,38 @@ mod tests {
         assert_eq!(only_cue(&mock).await, json!(BATHE_CUE));
     }
 
+    /// In `outbreak` a card with no `hygienic` reads as hygienic (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-
+    /// v1-6-2-worlds-design.md §6.2): the same streak asks at chemistry
+    /// tier 2. A card that writes `false` keeps it, and is never asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_outbreak_persona_asks_for_a_bath_at_chemistry_2(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+
+        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
+        s.set_art(json!({"setting": "outbreak"})).await;
+        s.record_scopes("full", AffinityScope::chemistry()).await;
+        s.set_status("dating", false).await;
+        s.turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "two turns are not three");
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.tiers().await.1, 2, "chemistry tier 2");
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+
+        let mut no = scene_with_lines(&pool, 0.5, 0.25).await;
+        no.set_art(json!({"setting": "outbreak", "hygienic": false}))
+            .await;
+        no.set_zone(&zone_at_local_hour(3)).await;
+        no.record_scopes("full", AffinityScope::chemistry()).await;
+        no.set_status("dating", false).await;
+        for _ in 0..4 {
+            no.turn(&state, SEEN).await;
+        }
+        assert!(no.kinds().await.is_empty());
+    }
+
     /// The same streak at tier 2 asks nothing of a persona with no
     /// `hygienic`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
