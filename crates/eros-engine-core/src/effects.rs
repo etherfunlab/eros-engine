@@ -195,6 +195,8 @@ mod tests {
             // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
             // thunder-design.md §4.2.
             (UserAction::BbqTogether, GivenItem::Cuisine),
+            // Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md §4.
+            (UserAction::SeafoodTogether, GivenItem::Cuisine),
             (UserAction::TreatMilkTea, GivenItem::MilkTea),
             (UserAction::AskTreatMilkTea, GivenItem::MilkTea),
         ] {

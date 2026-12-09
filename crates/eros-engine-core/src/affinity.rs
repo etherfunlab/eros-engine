@@ -172,6 +172,12 @@ pub const BOND_FLOOR: f64 = -0.62;
 /// the floor of tier −2, which chemistry closes at.
 pub const CHEM_FLOOR: f64 = NEG2_LO;
 
+/// Where an accepted break-up lands both chemistry axes: the middle of
+/// tier −1 (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+/// §2).
+pub const BREAK_UP_CHEMISTRY: f64 = NEG1_LO / 2.0;
+
 /// Floor of the top intimacy rung, on `max(bond_score, chemistry_score)`. Sits
 /// *inside* tier 4 rather than on the tier-5 edge, deliberately loose: the rung
 /// ladder exists to stop a stranger talking their way into a nude, not to make
@@ -668,6 +674,21 @@ impl Affinity {
                 self.tension = b;
             }
         }
+    }
+
+    /// What an accepted break-up costs (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2): a chemistry score at `0` or above lands on [`BREAK_UP_CHEMISTRY`]
+    /// with both axes equal, and `true` is returned; a score already below
+    /// `0` is left as it is, as a break-up never raises it. Bond and the two
+    /// judge levels are not touched.
+    pub fn break_up_chemistry(&mut self) -> bool {
+        if self.chemistry_score() < 0.0 {
+            return false;
+        }
+        self.intimacy = BREAK_UP_CHEMISTRY;
+        self.tension = BREAK_UP_CHEMISTRY;
+        true
     }
 
     /// Hold `line` to a one-tier shift from `before`. When `self` has the line
@@ -2095,6 +2116,37 @@ mod tests {
                 after.chemistry_score()
             );
             s += 0.01;
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md §2.
+    #[test]
+    fn a_break_up_lands_chemistry_in_the_middle_of_tier_minus_one() {
+        assert_eq!(BREAK_UP_CHEMISTRY, -0.075);
+        // Tiers 5, 3 and 1, uneven splits, and a line at exactly zero.
+        for (intimacy, tension) in [(1.0, 0.9), (0.6, 0.3), (0.14, 0.02), (0.1, -0.1)] {
+            let before = line_affinity(0.5, 0.3, intimacy, tension);
+            let mut after = before.clone();
+            assert!(after.break_up_chemistry(), "from {intimacy}, {tension}");
+            assert_eq!((after.intimacy, after.tension), (-0.075, -0.075));
+            assert_eq!(after.chem_tier_signed(), -1);
+            assert_eq!(after.chem_tier(), 1, "tier −1 reads as tier 1");
+            assert_eq!((after.trust, after.intrigue), (0.5, 0.3), "bond stays");
+            assert_eq!(
+                (after.warmth_grade, after.patience_grade),
+                (before.warmth_grade, before.patience_grade)
+            );
+        }
+    }
+
+    #[test]
+    fn a_break_up_leaves_a_chemistry_score_below_zero_alone() {
+        // Tier −1 above and below the landing point, tier −2, the floor.
+        for (intimacy, tension) in [(-0.01, -0.03), (-0.2, 0.0), (-0.3, -0.2), (-0.35, -0.35)] {
+            let before = line_affinity(0.5, 0.3, intimacy, tension);
+            let mut after = before.clone();
+            assert!(!after.break_up_chemistry(), "from {intimacy}, {tension}");
+            assert_eq!(after, before);
         }
     }
 

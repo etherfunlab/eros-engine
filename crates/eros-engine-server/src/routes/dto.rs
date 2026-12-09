@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, LabelTransition, TurnLabelChanges};
-use eros_engine_core::relationship::composed_relation;
+use eros_engine_core::relationship::relation_name;
 use eros_engine_store::activity::ActivityRecord;
 use eros_engine_store::affinity::{EventDeltas, LineDeltas};
 
@@ -62,7 +62,10 @@ pub struct AffinitySnapshot {
     pub cold_war: bool,
     /// Key of what the two real tiers add up to (`best_buddy`,
     /// `more_than_friends`, `arch_enemies`, ...), or `null` at `(1, 1)`; tier
-    /// −1 reads as tier 1. The pair's compatibility is not applied here.
+    /// −1 reads as tier 1. While `relationship_status` is `ex` it is one of
+    /// the twelve ex relations instead (`parted_ex`, `lingering_ex`,
+    /// `amicable_ex`, ...) and never `null`. The pair's compatibility is not
+    /// applied here.
     pub composed_relation: Option<String>,
 }
 
@@ -86,8 +89,12 @@ impl From<Affinity> for AffinitySnapshot {
             chemistry_label: a.chemistry_label().as_key().to_string(),
             relationship_status: a.relationship.status.as_str().to_string(),
             cold_war: a.relationship.cold_war(),
-            composed_relation: composed_relation(a.bond_tier_signed(), a.chem_tier_signed())
-                .map(|c| c.key.to_string()),
+            composed_relation: relation_name(
+                a.relationship.status,
+                a.bond_tier_signed(),
+                a.chem_tier_signed(),
+            )
+            .map(|c| c.key.to_string()),
         }
     }
 }
@@ -255,6 +262,35 @@ mod tests {
         assert_eq!(json["relationship_status"], "peer");
         assert_eq!(json["cold_war"], true);
         assert_eq!(json["composed_relation"], "more_than_friends");
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md §3.1.
+    #[test]
+    fn snapshot_of_an_ex_carries_the_ex_relation_key() {
+        use eros_engine_core::relationship::RelationshipStatus;
+        // (3, 2) as stored: the ex table's bond 3..=5 row, chemistry 2–3 column.
+        let mut a = affinity(0.0, 0.40, 0.40, 0.20, 0.20);
+        a.relationship.status = RelationshipStatus::Ex;
+        let json = serde_json::to_value(AffinitySnapshot::from(a)).unwrap();
+        assert_eq!(json["relationship_status"], "ex");
+        assert_eq!(json["composed_relation"], "tender_ex");
+        // The bottom pair has a name while `ex`, and tier −1 reads as tier 1.
+        for chem in [0.0, -0.075] {
+            let mut a = affinity(0.0, 0.0, 0.0, chem, chem);
+            a.relationship.status = RelationshipStatus::Ex;
+            let json = serde_json::to_value(AffinitySnapshot::from(a)).unwrap();
+            assert_eq!(json["composed_relation"], "parted_ex", "chemistry {chem}");
+        }
+        // Every other status reads the composed table.
+        for status in RelationshipStatus::ALL {
+            if status == RelationshipStatus::Ex {
+                continue;
+            }
+            let mut a = affinity(0.0, 0.40, 0.40, 0.20, 0.20);
+            a.relationship.status = status;
+            let json = serde_json::to_value(AffinitySnapshot::from(a)).unwrap();
+            assert_eq!(json["composed_relation"], "more_than_friends", "{status:?}");
+        }
     }
 
     #[test]

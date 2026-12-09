@@ -373,6 +373,18 @@ pub enum UserAction {
     CampTogether,
     BbqTogether,
     HuntTogether,
+    /// The user asks her to farm, catch fish, catch fish naked or eat seafood
+    /// with them (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4), each with every rule of the action it mirrors. Farming is an
+    /// outdoor action as `camp_together`, read by no taste key; catching fish
+    /// (nets, traps, bare hands; not a water action) is as `hike_together`,
+    /// and catching fish naked is its naturism counterpart, as
+    /// `hike_naked_together`; seafood is a habit action as `bbq_together`.
+    FarmTogether,
+    CatchFishTogether,
+    CatchFishNakedTogether,
+    SeafoodTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
     /// `custom_together`. A general action: not emotional, and a refusal
@@ -386,6 +398,14 @@ pub enum UserAction {
     /// refusal drops nothing (spec 2026-11-23 §4).
     Challenge,
     Bet,
+    /// The user asks her to play mahjong or poker, or challenges her to a
+    /// cook-off: social actions as `challenge` and `bet` are (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5). Her answer says whether she takes it up; no winner is decided, no
+    /// event is placed, and a refusal drops nothing.
+    PlayMahjong,
+    PlayPoker,
+    ChallengeCooking,
     Custom {
         text: String,
     },
@@ -490,7 +510,7 @@ impl DateDuration {
 /// The together actions she may turn down only for not caring for the
 /// outdoors: a refusal drops bond (spec 2026-11-27-swim-outfit-ladder-and-
 /// fish-together-design.md §7).
-const OUTDOOR_ACTIONS: [UserAction; 7] = [
+const OUTDOOR_ACTIONS: [UserAction; 9] = [
     UserAction::JogTogether,
     UserAction::HikeTogether,
     UserAction::SkiTogether,
@@ -498,6 +518,8 @@ const OUTDOOR_ACTIONS: [UserAction; 7] = [
     UserAction::CycleTogether,
     UserAction::RideHorseTogether,
     UserAction::CampTogether,
+    UserAction::FarmTogether,
+    UserAction::CatchFishTogether,
 ];
 
 impl UserAction {
@@ -650,6 +672,10 @@ impl UserAction {
             UserAction::CampTogether => Some(EventKind::CampingTogether),
             UserAction::BbqTogether => Some(EventKind::BarbecuingTogether),
             UserAction::HuntTogether => Some(EventKind::HuntingTogether),
+            UserAction::FarmTogether => Some(EventKind::FarmingTogether),
+            UserAction::CatchFishTogether => Some(EventKind::CatchingFishTogether),
+            UserAction::CatchFishNakedTogether => Some(EventKind::NakedCatchingFishTogether),
+            UserAction::SeafoodTogether => Some(EventKind::EatingSeafoodTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
             _ => None,
         }
@@ -764,7 +790,8 @@ impl UserAction {
             | UserAction::TreatMeal
             | UserAction::AskTreatMeal
             | UserAction::CookTogether
-            | UserAction::BbqTogether => Some((GivenItem::Cuisine, 1)),
+            | UserAction::BbqTogether
+            | UserAction::SeafoodTogether => Some((GivenItem::Cuisine, 1)),
             UserAction::TreatMilkTea | UserAction::AskTreatMilkTea => Some((GivenItem::MilkTea, 1)),
             _ => None,
         }
@@ -776,7 +803,8 @@ impl UserAction {
     /// action, or a jog, a hike, a fishing trip, a bike ride or a horse ride,
     /// which she may turn down only for not caring for the outdoors. Both
     /// lines: the naturism counterpart of one of those outdoor five (a
-    /// streak, a naked hike, a naked ride), and a `sex_together` that names
+    /// streak, a naked hike, a naked ride, catching fish naked), and a
+    /// `sex_together` that names
     /// its act (spec 2026-11-27-passion-group-design.md §6). An `ask_wear`
     /// is turned down on the line of its group: bond in the thrill group
     /// (`topless`), chemistry otherwise (spec 2026-12-01-ask-wear-design.md
@@ -784,7 +812,10 @@ impl UserAction {
     /// (spec 2026-10-11 §6), seeing through a bluff, a threat or a trick
     /// (spec 2026-11-08 §2.2), turning down a date, a proposal, a break-up, a
     /// challenge, a bet or a quarrel (spec 2026-12-09-world-classes-six-
-    /// together-actions-leaf-makeup-thunder-design.md §4.2).
+    /// together-actions-leaf-makeup-thunder-design.md §4.2), a game of
+    /// mahjong or poker or a cooking challenge (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5).
     pub fn refusal_lines(&self) -> &'static [AffinityLine] {
         use AffinityLine::{Bond, Chemistry};
         match self {
@@ -796,6 +827,9 @@ impl UserAction {
             | UserAction::BreakUp
             | UserAction::Challenge
             | UserAction::Bet
+            | UserAction::PlayMahjong
+            | UserAction::PlayPoker
+            | UserAction::ChallengeCooking
             | UserAction::Date { .. }
             | UserAction::QuarrelTogether => &[],
             UserAction::Give { .. } | UserAction::Gift { .. } => &[Bond],
@@ -1973,19 +2007,22 @@ mod tests {
     #[test]
     fn refusal_lines_by_group_and_counterpart() {
         use AffinityLine::{Bond, Chemistry};
-        const OUTDOOR: [UserAction; 6] = [
+        const OUTDOOR: [UserAction; 8] = [
             UserAction::JogTogether,
             UserAction::HikeTogether,
             UserAction::SkiTogether,
             UserAction::FishTogether,
             UserAction::CycleTogether,
             UserAction::RideHorseTogether,
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
         ];
-        const BOTH: [UserAction; 4] = [
+        const BOTH: [UserAction; 5] = [
             UserAction::StreakTogether,
             UserAction::HikeNakedTogether,
             UserAction::SkiNakedTogether,
             UserAction::RideHorseNakedTogether,
+            UserAction::CatchFishNakedTogether,
         ];
         for a in all_actions()
             .into_iter()
@@ -2292,9 +2329,16 @@ mod tests {
             UserAction::dance_naked_together(),
             MassageTogether,
             MassageNakedTogether,
+            FarmTogether,
+            CatchFishTogether,
+            CatchFishNakedTogether,
+            SeafoodTogether,
             CustomTogether { text: "x".into() },
             Challenge,
             Bet,
+            PlayMahjong,
+            PlayPoker,
+            ChallengeCooking,
             Custom { text: "x".into() },
             Tip { amount_usd: 5.0 },
             Gift {
@@ -2333,7 +2377,8 @@ mod tests {
         );
     }
 
-    const NUDE_ACTIONS: [UserAction; 13] = [
+    const NUDE_ACTIONS: [UserAction; 14] = [
+        UserAction::CatchFishNakedTogether,
         UserAction::FreeDiveTogether,
         UserAction::SurfNakedTogether,
         UserAction::SkiNakedTogether,
@@ -2421,6 +2466,125 @@ mod tests {
             assert_eq!(a.together_kind(), None, "{a:?}");
             assert_eq!(a.refusal_lines(), [] as [AffinityLine; 0], "{a:?}");
             assert!(!a.speaks_emotionally(), "{a:?}");
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5: social actions of the `challenge` / `bet` family, with no field.
+    #[test]
+    fn mahjong_poker_and_a_cooking_challenge_are_social_actions() {
+        for (a, wire) in [
+            (UserAction::PlayMahjong, "play_mahjong"),
+            (UserAction::PlayPoker, "play_poker"),
+            (UserAction::ChallengeCooking, "challenge_cooking"),
+        ] {
+            let v = serde_json::json!({ "type": wire });
+            assert_eq!(serde_json::to_value(&a).unwrap(), v);
+            assert_eq!(serde_json::from_value::<UserAction>(v).unwrap(), a);
+            assert_eq!(a.together_kind(), None, "{a:?}");
+            assert_eq!(a.group(), None, "{a:?}");
+            assert_eq!(a.refusal_lines(), [] as [AffinityLine; 0], "{a:?}");
+            assert!(!a.speaks_emotionally(), "{a:?}");
+            assert!(!a.is_passion(), "{a:?}");
+            assert_eq!(a.consumed(), None, "{a:?}");
+            assert_eq!(a.status_ask(), None, "{a:?}");
+            for compatible in [true, false] {
+                assert_eq!(a.fkk_undress(true, compatible), None, "{a:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4: wire names, kinds, refusal costs, `fkk` and the seafood give.
+    #[test]
+    fn the_four_together_actions_of_v2_11_3() {
+        use crate::events::{EventKind, Undress};
+        use AffinityLine::{Bond, Chemistry};
+        let cases: [(UserAction, &str, EventKind, &[AffinityLine], UserAction); 4] = [
+            (
+                UserAction::FarmTogether,
+                "farm_together",
+                EventKind::FarmingTogether,
+                &[Bond],
+                UserAction::CampTogether,
+            ),
+            (
+                UserAction::CatchFishTogether,
+                "catch_fish_together",
+                EventKind::CatchingFishTogether,
+                &[Bond],
+                UserAction::HikeTogether,
+            ),
+            (
+                UserAction::CatchFishNakedTogether,
+                "catch_fish_naked_together",
+                EventKind::NakedCatchingFishTogether,
+                &[Bond, Chemistry],
+                UserAction::HikeNakedTogether,
+            ),
+            (
+                UserAction::SeafoodTogether,
+                "seafood_together",
+                EventKind::EatingSeafoodTogether,
+                &[Chemistry],
+                UserAction::BbqTogether,
+            ),
+        ];
+        for (a, wire, kind, lines, mirror) in cases {
+            assert_eq!(
+                serde_json::to_value(&a).unwrap(),
+                serde_json::json!({ "type": wire })
+            );
+            assert_eq!(
+                serde_json::from_value::<UserAction>(serde_json::json!({ "type": wire })).unwrap(),
+                a
+            );
+            assert_eq!(a.together_kind(), Some(kind), "{a:?}");
+            assert_eq!(a.refusal_lines(), lines, "{a:?}");
+            assert_eq!(a.refusal_lines(), mirror.refusal_lines(), "{a:?}");
+            assert_eq!(a.group(), mirror.group(), "{a:?}");
+            assert_eq!(a.consumed(), mirror.consumed(), "{a:?}");
+            assert_eq!(a.speaks_emotionally(), mirror.speaks_emotionally(), "{a:?}");
+            for compatible in [true, false] {
+                assert_eq!(
+                    a.fkk_undress(true, compatible),
+                    mirror.fkk_undress(true, compatible),
+                    "{a:?} {compatible}"
+                );
+                assert_eq!(a.fkk_undress(false, compatible), None, "{a:?}");
+            }
+            assert_eq!(a.together_text(), None, "{a:?}");
+            assert_eq!(a.status_ask(), None, "{a:?}");
+            assert!(!a.is_passion(), "{a:?}");
+        }
+        // The naturism counterpart alone is answered in the `emotional` tone.
+        assert!(UserAction::CatchFishNakedTogether.speaks_emotionally());
+        // `fkk` on catching fish reads as it does on a hike: half undressed
+        // for a compatible pair, clothed otherwise; the naked one ignores it.
+        assert_eq!(
+            UserAction::CatchFishTogether.fkk_undress(true, true),
+            Some(Undress::Half)
+        );
+        assert_eq!(UserAction::CatchFishTogether.fkk_undress(true, false), None);
+        assert_eq!(
+            UserAction::CatchFishNakedTogether.fkk_undress(true, true),
+            None
+        );
+        assert_eq!(
+            UserAction::FarmTogether.fkk_undress(true, false),
+            Some(Undress::Naked)
+        );
+        // Seafood is one dish she takes; the other three hand her nothing.
+        assert_eq!(
+            UserAction::SeafoodTogether.consumed(),
+            Some((GivenItem::Cuisine, 1))
+        );
+        for a in [
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
+            UserAction::CatchFishNakedTogether,
+        ] {
+            assert_eq!(a.consumed(), None, "{a:?}");
         }
     }
 

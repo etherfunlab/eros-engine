@@ -3225,7 +3225,16 @@ mod tests {
             ),
             [AffinityLine::Chemistry]
         );
-        for a in [UserAction::Challenge, UserAction::Bet] {
+        // The three social actions of spec
+        // 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+        // §5 cost nothing either.
+        for a in [
+            UserAction::Challenge,
+            UserAction::Bet,
+            UserAction::PlayMahjong,
+            UserAction::PlayPoker,
+            UserAction::ChallengeCooking,
+        ] {
             for setting in [Setting::Modern, Setting::Fantasy] {
                 assert_eq!(
                     tier_drop_for(&event(a.clone()), &refused, setting),

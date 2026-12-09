@@ -213,6 +213,10 @@ pub enum EventKindDto {
     CampingTogether,
     BarbecuingTogether,
     HuntingTogether,
+    FarmingTogether,
+    CatchingFishTogether,
+    NakedCatchingFishTogether,
+    EatingSeafoodTogether,
     CustomTogether,
 }
 
@@ -381,6 +385,10 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::CampingTogether => EventKind::CampingTogether,
             EventKindDto::BarbecuingTogether => EventKind::BarbecuingTogether,
             EventKindDto::HuntingTogether => EventKind::HuntingTogether,
+            EventKindDto::FarmingTogether => EventKind::FarmingTogether,
+            EventKindDto::CatchingFishTogether => EventKind::CatchingFishTogether,
+            EventKindDto::NakedCatchingFishTogether => EventKind::NakedCatchingFishTogether,
+            EventKindDto::EatingSeafoodTogether => EventKind::EatingSeafoodTogether,
             EventKindDto::FormalDinnerTogether => EventKind::FormalDinnerTogether,
             EventKindDto::CustomTogether => EventKind::CustomTogether,
         }
@@ -536,6 +544,10 @@ impl From<EventKind> for EventKindDto {
             EventKind::CampingTogether => EventKindDto::CampingTogether,
             EventKind::BarbecuingTogether => EventKindDto::BarbecuingTogether,
             EventKind::HuntingTogether => EventKindDto::HuntingTogether,
+            EventKind::FarmingTogether => EventKindDto::FarmingTogether,
+            EventKind::CatchingFishTogether => EventKindDto::CatchingFishTogether,
+            EventKind::NakedCatchingFishTogether => EventKindDto::NakedCatchingFishTogether,
+            EventKind::EatingSeafoodTogether => EventKindDto::EatingSeafoodTogether,
             EventKind::FormalDinnerTogether => EventKindDto::FormalDinnerTogether,
             EventKind::CustomTogether => EventKindDto::CustomTogether,
         }
@@ -3344,6 +3356,33 @@ mod tests {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
             assert_eq!(EventKind::from(dto), kind);
+            assert!(
+                serde_json::from_value::<DrawEventRequest>(
+                    json!({"event_key": "k", "kinds": [wire]})
+                )
+                .is_err(),
+                "{wire}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4: placed, never drawn.
+    #[test]
+    fn the_four_together_kinds_of_v2_11_3_are_placed_kinds_on_the_wire() {
+        for (kind, wire) in [
+            (EventKind::FarmingTogether, "farming_together"),
+            (EventKind::CatchingFishTogether, "catching_fish_together"),
+            (
+                EventKind::NakedCatchingFishTogether,
+                "naked_catching_fish_together",
+            ),
+            (EventKind::EatingSeafoodTogether, "eating_seafood_together"),
+        ] {
+            let dto = EventKindDto::from(kind);
+            assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
+            assert_eq!(EventKind::from(dto), kind);
+            assert_eq!(EventKind::parse(wire), Some(kind));
             assert!(
                 serde_json::from_value::<DrawEventRequest>(
                     json!({"event_key": "k", "kinds": [wire]})

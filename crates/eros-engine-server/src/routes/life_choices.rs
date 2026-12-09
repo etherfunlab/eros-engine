@@ -10,9 +10,9 @@
 //!   way; a decline makes them `peer`. Neither drops anything.
 //! - `propose`: an accept makes them `engaged` and ends the incident under
 //!   way; a decline keeps the status and drops both lines one tier.
-//! - `break_up`: an accept makes them `ex` and ends the cold war; a decline
-//!   keeps the status and the cold war, starting one if none was on. Neither
-//!   drops anything.
+//! - `break_up`: an accept makes them `ex`, ends the cold war and lands
+//!   chemistry in tier −1; a decline keeps the status and the cold war,
+//!   starting one if none was on, and drops nothing.
 //! - `sleep_together`: an accept starts an hour of sex together and costs
 //!   nothing; a decline drops chemistry one tier.
 //! - `fall_asleep_together`: an accept starts one to four hours asleep
@@ -231,9 +231,12 @@ fn invalid_payload(message: String) -> AppError {
 /// incident under way ends. A decline keeps the status and drops bond and
 /// chemistry one tier each.
 ///
-/// `break_up`: an accept makes the status `ex` and ends the cold war. A
-/// decline keeps the status and the cold war, starting one now if none was
-/// on. Neither costs anything.
+/// `break_up`: an accept makes the status `ex`, ends the cold war, and lands
+/// a chemistry line at `0` or above in tier −1 (both its axes at −0.075; a
+/// line already below `0` stays, and bond is not touched); the `relationship`
+/// affinity event carries that move, and an intimate incident under way ends
+/// when the chemistry tier fell. A decline keeps the status and the cold war,
+/// starting one now if none was on, and costs nothing.
 ///
 /// `sleep_together`: an accept starts a `having_sex_together` incident of one
 /// hour now, costing nothing; an incident under way ends. A decline drops
@@ -510,7 +513,8 @@ async fn resolve_choice(
         None => None,
     };
     // An accept that places nothing still ends what she was doing; an
-    // accepted break-up leaves it.
+    // accepted break-up leaves it, but for an intimate event its chemistry
+    // fall ends below.
     if accepted
         && matches!(
             kind,
@@ -523,6 +527,10 @@ async fn resolve_choice(
     // row's lock. A status the kind is no longer asked from (it moved while
     // the ask waited) closes the answer: the dropped transaction writes
     // nothing. Before the drop, so the drop's read already holds the move.
+    // An accepted break-up lands chemistry in tier −1 in that same write
+    // (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    // §2).
+    let mut break_up_chem_fell = false;
     if let Some(ask) = kind.status_ask() {
         let from = AffinityRepo::relationship_for_update_in_tx(&mut tx, session_id)
             .await?
@@ -530,14 +538,16 @@ async fn resolve_choice(
         let Some(to) = settle(ask, from, accepted, now) else {
             return Err(closed());
         };
-        AffinityRepo::write_relationship_in_tx(
+        break_up_chem_fell = AffinityRepo::write_relationship_in_tx(
             &mut tx,
             session_id,
             from,
             to,
             RelationshipCause::Choice(choice.id),
+            &state.config.affinity_tuning,
         )
-        .await?;
+        .await?
+        .chem_fell;
     }
     // The lines a decline costs; an accept costs none.
     let lines: Option<&[AffinityLine]> = match (kind, req.response) {
@@ -582,8 +592,14 @@ async fn resolve_choice(
     // A decline whose drop carried chemistry down a tier ends an intimate
     // event of hers under way since before the answer (spec 2026-11-26-more-
     // together-actions-bath-outfit-chemistry-drop-and-custom-together-
-    // design.md §6), in a write of its own: the answer is in either way.
-    if let (LifeChoiceAnswer::Decline, Some((_, true))) = (req.response, &dropped) {
+    // design.md §6), in a write of its own: the answer is in either way. An
+    // accepted break-up whose cost did the same ends it by the same rule.
+    if break_up_chem_fell
+        || matches!(
+            (req.response, &dropped),
+            (LifeChoiceAnswer::Decline, Some((_, true)))
+        )
+    {
         if let Err(e) = (EventRepo { pool: &state.pool })
             .end_intimate_after(instance_id, now, Utc::now())
             .await
@@ -1897,8 +1913,11 @@ mod tests {
         );
     }
 
-    /// An accepted break-up makes an ex and ends the cold war; it costs
-    /// nothing and leaves what she was doing alone.
+    /// An accepted break-up makes an ex and ends the cold war; it lands
+    /// chemistry in tier −1 on the status write (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2), with no drop event of its own, and leaves what she was doing
+    /// alone.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn accepting_a_break_up_makes_an_ex_and_ends_the_cold_war(pool: PgPool) {
         let mock = companion_mock(Some("好。")).await;
@@ -1924,15 +1943,133 @@ mod tests {
             s.relationship_events().await,
             vec![json!({"from": "dating", "to": "ex", "cold_war": "ended", "choice_id": choice})]
         );
-        assert_eq!(s.tiers().await, (3, 4));
+        assert_eq!(s.tiers().await, (3, -1));
+        assert_eq!(s.axes().await, (0.45, 0.45, -0.075, -0.075));
         assert!(s.drops().await.is_empty());
         assert_eq!(s.ends_at("reading").await, reading_ends);
         assert_eq!(out.affinity.relationship_status, "ex");
         assert!(!out.affinity.cold_war);
+        assert_eq!(out.affinity.chem_tier, -1);
+        assert_eq!(
+            out.affinity.composed_relation.as_deref(),
+            Some("amicable_ex")
+        );
         assert_eq!(
             last_user_turn(&calls(&mock).await[0]),
             json!("（对方同意了分手。）")
         );
+    }
+
+    /// The state the break-up's `relationship` event carries: the chemistry
+    /// tier before and after, and the chemistry line's delta.
+    async fn break_up_event(s: &Scene) -> (serde_json::Value, serde_json::Value, f64) {
+        sqlx::query_as(
+            "SELECT e.state_before->'chem_tier', e.state_after->'chem_tier', \
+                    (e.effective_line_deltas->>'chemistry')::float8 \
+               FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+              WHERE a.session_id = $1 AND e.event_type = 'relationship' \
+                AND e.context->>'to' = 'ex'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2: from every breakable status, chemistry at tiers 5, 3 and 1 lands
+    /// at −0.075 on both axes, bond stays, and the one event carries it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_break_up_lands_chemistry_in_tier_minus_one(pool: PgPool) {
+        let mock = companion_mock(Some("好。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for status in ["dating", "partner", "fwb", "situationship", "engaged"] {
+            for (chemistry, tier) in [(0.95, 5), (0.5, 3), (0.1, 1)] {
+                let s = scene(&pool).await;
+                s.set_status(status, None).await;
+                s.set_chemistry(chemistry).await;
+                let choice = s.ask_kind("break_up", recent(30)).await;
+
+                let out = s
+                    .respond(&state, choice, LifeChoiceAnswer::Accept, recent(0))
+                    .await
+                    .unwrap();
+
+                let what = format!("{status} from tier {tier}");
+                assert_eq!(s.relationship().await, ("ex".into(), None), "{what}");
+                assert_eq!(s.axes().await, (0.45, 0.45, -0.075, -0.075), "{what}");
+                assert_eq!(s.tiers().await, (3, -1), "{what}");
+                assert_eq!(s.affinity_event_count().await, 1, "{what}");
+                let (before, after, delta) = break_up_event(&s).await;
+                assert_eq!((before, after), (json!(tier), json!(-1)), "{what}");
+                assert!((delta - (-0.075 - chemistry)).abs() < 1e-9, "{what}");
+                assert_eq!(out.affinity.chem_tier, -1, "{what}");
+                assert_eq!(out.affinity.bond_tier, 3, "{what}");
+                assert_eq!(out.affinity.intimacy, -0.075, "{what}");
+            }
+        }
+    }
+
+    /// A chemistry score already below zero stays where it is: a break-up
+    /// never raises it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_break_up_leaves_chemistry_below_zero_alone(pool: PgPool) {
+        let mock = companion_mock(Some("好。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (chemistry, tier) in [(-0.02, -1), (-0.25, -2)] {
+            let s = scene(&pool).await;
+            s.set_status("dating", None).await;
+            s.set_chemistry(chemistry).await;
+            let choice = s.ask_kind("break_up", recent(30)).await;
+
+            s.respond(&state, choice, LifeChoiceAnswer::Accept, recent(0))
+                .await
+                .unwrap();
+
+            assert_eq!(s.relationship().await, ("ex".into(), None));
+            assert_eq!(s.axes().await, (0.45, 0.45, chemistry, chemistry));
+            let (before, after, delta) = break_up_event(&s).await;
+            assert_eq!((before, after, delta), (json!(tier), json!(tier), 0.0));
+        }
+    }
+
+    /// An accepted break-up that carries the felt chemistry tier down ends
+    /// an intimate event of hers under way since before the answer; one that
+    /// starts at tier 1 or below zero is no felt fall and ends none.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_a_break_up_ends_an_intimate_event_when_chemistry_fell(pool: PgPool) {
+        let mock = companion_mock(Some("好。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (chemistry, ended) in [(0.70, true), (0.1, false), (-0.2, false)] {
+            let s = scene(&pool).await;
+            s.set_status("dating", None).await;
+            s.set_chemistry(chemistry).await;
+            let choice = s.ask_kind("break_up", recent(30)).await;
+            let now = recent(0);
+            let (shower_ends, reading_ends) =
+                (now + Duration::minutes(20), now + Duration::minutes(100));
+            s.put(
+                "showering_together",
+                now - Duration::minutes(10),
+                shower_ends,
+            )
+            .await;
+            s.put("reading", now - Duration::minutes(20), reading_ends)
+                .await;
+
+            s.respond(&state, choice, LifeChoiceAnswer::Accept, now)
+                .await
+                .unwrap();
+
+            let ends = s.ends_at("showering_together").await;
+            if ended {
+                assert!(ends >= now && ends <= Utc::now(), "{chemistry}: {ends}");
+            } else {
+                assert_eq!(ends, shower_ends, "{chemistry}");
+            }
+            assert_eq!(s.ends_at("reading").await, reading_ends, "{chemistry}");
+        }
     }
 
     /// A refused break-up keeps the status and the cold war: one starts now

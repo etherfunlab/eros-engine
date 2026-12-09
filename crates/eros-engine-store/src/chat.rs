@@ -1229,11 +1229,16 @@ impl<'a> ChatRepo<'a> {
     /// [`crate::events::points_at_the_user`] names points at `user_message_id`.
     ///
     /// `relationship` is the affinity session and the status ask the action
-    /// puts (spec 2026-11-23-affinity-50-design.md §8): the answer settles
-    /// that session's relationship under its row lock, in the same
-    /// transaction, and the `relationship` event records this message. An
-    /// ask the status is no longer put from, or a session without an
-    /// affinity row, writes nothing.
+    /// puts (spec 2026-11-23-affinity-50-design.md §8), with the tuning its
+    /// write reads: the answer settles that session's relationship under its
+    /// row lock, in the same transaction, and the `relationship` event
+    /// records this message. An ask the status is no longer put from, or a
+    /// session without an affinity row, writes nothing.
+    ///
+    /// Returns whether an accepted `break_up` carried the felt chemistry tier
+    /// down (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2); `false` on every other answer.
     pub async fn set_action_response(
         &self,
         user_message_id: Uuid,
@@ -1241,8 +1246,12 @@ impl<'a> ChatRepo<'a> {
         instance_id: Uuid,
         journal_tz: Option<chrono_tz::Tz>,
         place: Option<&crate::events::NewEvent<'_>>,
-        relationship: Option<(Uuid, eros_engine_core::relationship::StatusAsk)>,
-    ) -> Result<(), sqlx::Error> {
+        relationship: Option<(
+            Uuid,
+            eros_engine_core::relationship::StatusAsk,
+            &eros_engine_core::affinity::AffinityTuning,
+        )>,
+    ) -> Result<bool, sqlx::Error> {
         use crate::affinity::{AffinityRepo, RelationshipCause};
         use eros_engine_core::types::ActionResponse;
         let mut tx = self.pool.begin().await?;
@@ -1251,7 +1260,8 @@ impl<'a> ChatRepo<'a> {
             crate::events::EventRepo::place_together_in_tx(&mut tx, e, user_message_id).await?;
         }
         // After the instance's lock, as everywhere: then the affinity row's.
-        if let Some((session_id, ask)) = relationship {
+        let mut chem_fell = false;
+        if let Some((session_id, ask, tuning)) = relationship {
             if let Some(from) =
                 AffinityRepo::relationship_for_update_in_tx(&mut tx, session_id).await?
             {
@@ -1259,14 +1269,16 @@ impl<'a> ChatRepo<'a> {
                 if let Some(to) =
                     eros_engine_core::relationship::settle(ask, from, accepted, Utc::now())
                 {
-                    AffinityRepo::write_relationship_in_tx(
+                    chem_fell = AffinityRepo::write_relationship_in_tx(
                         &mut tx,
                         session_id,
                         from,
                         to,
                         RelationshipCause::UserMessage(user_message_id),
+                        tuning,
                     )
-                    .await?;
+                    .await?
+                    .chem_fell;
                 }
             }
         }
@@ -1313,7 +1325,8 @@ impl<'a> ChatRepo<'a> {
                 crate::journal::insert_journal(&mut *tx, &moment).await?;
             }
         }
-        tx.commit().await
+        tx.commit().await?;
+        Ok(chem_fell)
     }
 
     /// Whether she accepted an `ask_strip` or a `strip` on a user's message
@@ -4115,6 +4128,112 @@ mod tests {
         .fetch_all(pool)
         .await
         .unwrap()
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2: an accepted `break_up` moves the status and lands chemistry in
+    /// tier −1 in the one write, and says whether the felt tier fell; a
+    /// refused one, and an answer that settles no status, cost nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_break_up_costs_chemistry_and_reports_the_fall(pool: PgPool) {
+        use crate::affinity::AffinityRepo;
+        use eros_engine_core::affinity::AffinityTuning;
+        use eros_engine_core::relationship::{RelationshipStatus, StatusAsk};
+        use eros_engine_core::types::ActionResponse;
+        let tuning = AffinityTuning::default();
+        let repo = ChatRepo { pool: &pool };
+        // (chemistry on both axes, the answer, whether a status ask rides on
+        //  it) → (the fall reported, the status after, the chemistry after).
+        for (chemistry, response, asks, fell, status, after) in [
+            (
+                0.7,
+                ActionResponse::Accept,
+                true,
+                true,
+                RelationshipStatus::Ex,
+                -0.075,
+            ),
+            (
+                0.1,
+                ActionResponse::Accept,
+                true,
+                false,
+                RelationshipStatus::Ex,
+                -0.075,
+            ),
+            (
+                -0.2,
+                ActionResponse::Accept,
+                true,
+                false,
+                RelationshipStatus::Ex,
+                -0.2,
+            ),
+            (
+                0.7,
+                ActionResponse::Refuse,
+                true,
+                false,
+                RelationshipStatus::Dating,
+                0.7,
+            ),
+            (
+                0.7,
+                ActionResponse::Accept,
+                false,
+                false,
+                RelationshipStatus::Dating,
+                0.7,
+            ),
+        ] {
+            let s = throwaway_session(&pool).await;
+            let instance_id = s.instance_id.unwrap();
+            AffinityRepo { pool: &pool }
+                .load_or_create(s.id, s.user_id, instance_id)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE engine.companion_affinity \
+                    SET relationship_status = 'dating', intimacy = $2, tension = $2 \
+                  WHERE session_id = $1",
+            )
+            .bind(s.id)
+            .bind(chemistry)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let id = gift_row(&pool, s.id, serde_json::json!({"type": "break_up"})).await;
+
+            let reported = repo
+                .set_action_response(
+                    id,
+                    response,
+                    instance_id,
+                    None,
+                    None,
+                    asks.then_some((s.id, StatusAsk::BreakUp, &tuning)),
+                )
+                .await
+                .unwrap();
+
+            let what = format!("{chemistry} {response:?} asks={asks}");
+            assert_eq!(reported, fell, "{what}");
+            let a = AffinityRepo { pool: &pool }
+                .load(s.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(a.relationship.status, status, "{what}");
+            assert_eq!((a.intimacy, a.tension), (after, after), "{what}");
+            let stored: String = sqlx::query_scalar(
+                "SELECT metadata -> 'action' ->> 'response' FROM engine.chat_messages WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(stored, response.as_str(), "{what}");
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -3055,12 +3055,20 @@ fn accepted_together(
 /// status: on a BYOC instance (§6.5), and on an action the status gate
 /// refused before the judge, which has no effect whatever the row holds by
 /// the time the answer is stored.
+///
+/// An accepted `break_up` lands chemistry in tier −1 in that write, and one
+/// that carried the felt chemistry tier down ends an intimate event of hers
+/// under way since before its message, in a write of its own after the
+/// commit (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+/// §2).
 async fn store_action_response(
     chat_repo: &ChatRepo<'_>,
     user_msg: &PersistedUserMessage,
     response: eros_engine_core::types::ActionResponse,
     on_date: bool,
     relationship: Option<Uuid>,
+    tuning: &eros_engine_core::affinity::AffinityTuning,
 ) {
     let kind = accepted_together(user_msg.action.as_ref(), Some(response)).filter(|_| !on_date);
     let event_key = kind.map(|k| format!("action:{}:{}", user_msg.user_message_id, k.as_str()));
@@ -3076,8 +3084,10 @@ async fn store_action_response(
             ends_at: now + eros_engine_core::events::lasts(kind, roll),
         }
     });
-    let status_ask = relationship.zip(user_msg.action.as_ref().and_then(|a| a.status_ask()));
-    if let Err(e) = chat_repo
+    let status_ask = relationship
+        .zip(user_msg.action.as_ref().and_then(|a| a.status_ask()))
+        .map(|(session_id, ask)| (session_id, ask, tuning));
+    match chat_repo
         .set_action_response(
             user_msg.user_message_id,
             response,
@@ -3088,7 +3098,22 @@ async fn store_action_response(
         )
         .await
     {
-        tracing::warn!("stream: action response write failed: {e}");
+        Ok(true) => {
+            if let Err(e) = (eros_engine_store::events::EventRepo {
+                pool: chat_repo.pool,
+            })
+            .end_intimate_after_message(
+                user_msg.instance_id,
+                user_msg.user_message_id,
+                chrono::Utc::now(),
+            )
+            .await
+            {
+                tracing::warn!("stream: ending an intimate event failed: {e}");
+            }
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!("stream: action response write failed: {e}"),
     }
 }
 
@@ -3186,6 +3211,8 @@ pub(crate) fn action_text(
                 | eros_engine_core::types::UserAction::AskStrip
                 | eros_engine_core::types::UserAction::AskWear { .. }
                 | eros_engine_core::types::UserAction::Bet
+                | eros_engine_core::types::UserAction::PlayMahjong
+                | eros_engine_core::types::UserAction::PlayPoker
                 | eros_engine_core::types::UserAction::Date { .. }
                 | eros_engine_core::types::UserAction::Propose
                 | eros_engine_core::types::UserAction::BreakUp,
@@ -7912,6 +7939,7 @@ pub(crate) fn run_stream_with(
                             response,
                             on_date,
                             status_session,
+                            &state.config.affinity_tuning,
                         )
                         .await;
                     }
@@ -8531,6 +8559,7 @@ pub(crate) fn run_stream_with(
                         response,
                         on_date,
                         status_session,
+                        &state.config.affinity_tuning,
                     )
                     .await;
                 }
@@ -35141,6 +35170,23 @@ data: [DONE]\n\n"
         byoc: bool,
         response: &str,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+        run_status_turn_at(pool, action, status, cold_war, byoc, response, None, false).await
+    }
+
+    /// [`run_status_turn`] with both chemistry axes at `chemistry` when
+    /// given, and, when `showering`, a `showering_together` of hers under
+    /// way since ten minutes before the turn.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_status_turn_at(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        status: &str,
+        cold_war: bool,
+        byoc: bool,
+        response: &str,
+        chemistry: Option<f64>,
+        showering: bool,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -35213,6 +35259,30 @@ data: [DONE]\n\n"
         .execute(pool)
         .await
         .unwrap();
+        if let Some(chemistry) = chemistry {
+            sqlx::query(
+                "UPDATE engine.companion_affinity SET intimacy = $2, tension = $2 \
+                  WHERE session_id = $1",
+            )
+            .bind(session_id)
+            .bind(chemistry)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        if showering {
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'showering_together', 'showering_together', \
+                         now() - interval '10 minutes', now() + interval '1 hour')",
+            )
+            .bind(instance_id)
+            .bind(session_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = Arc::new(
@@ -35416,6 +35486,190 @@ data: [DONE]\n\n"
                 Some(umid)
             )]
         );
+    }
+
+    /// `(state_before, state_after, effective_line_deltas, label_changes)`
+    /// of the session's one `relationship` event.
+    async fn relationship_event_state(
+        pool: &PgPool,
+        session: Uuid,
+    ) -> (
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+    ) {
+        sqlx::query_as(
+            "SELECT e.state_before, e.state_after, e.effective_line_deltas, e.label_changes \
+               FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+              WHERE a.session_id = $1 AND e.event_type = 'relationship'",
+        )
+        .bind(session)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Whether the session's `showering_together` has ended.
+    async fn shower_ended(pool: &PgPool, session: Uuid) -> bool {
+        sqlx::query_scalar(
+            "SELECT ends_at <= now() FROM engine.persona_events \
+              WHERE session_id = $1 AND kind = 'showering_together'",
+        )
+        .bind(session)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2: from every breakable status, an accepted break-up lands chemistry
+    /// at −0.075 on both axes in the status write, and its `relationship`
+    /// event carries the move; bond stays.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_break_up_lands_chemistry_in_tier_minus_one(pool: PgPool) {
+        for status in ["dating", "partner", "fwb", "situationship", "engaged"] {
+            // Chemistry at tier 5, tier 3 and tier 1.
+            for (chemistry, tier) in [(0.95, 5), (0.5, 3), (0.1, 1)] {
+                let (frames, _, _, session) = run_status_turn_at(
+                    &pool,
+                    eros_engine_core::types::UserAction::BreakUp,
+                    status,
+                    false,
+                    false,
+                    "accept",
+                    Some(chemistry),
+                    false,
+                )
+                .await;
+                let what = format!("{status} from tier {tier}");
+                assert_eq!(action_response_of(&frames), "accept", "{what}");
+                let (before, after, lines, labels) = relationship_event_state(&pool, session).await;
+                let (before, after, lines) = (before.unwrap(), after.unwrap(), lines.unwrap());
+                assert_eq!(before["chem_tier"], tier, "{what}");
+                assert_eq!(after["chem_tier"], -1, "{what}");
+                assert_eq!(after["intimacy"].as_f64(), Some(-0.075), "{what}");
+                assert_eq!(after["tension"].as_f64(), Some(-0.075), "{what}");
+                assert_eq!(after["bond"], before["bond"], "{what}");
+                assert_eq!(lines["bond"].as_f64(), Some(0.0), "{what}");
+                assert!(
+                    (lines["chemistry"].as_f64().unwrap() - (-0.075 - chemistry)).abs() < 1e-9,
+                    "{what}: {lines}"
+                );
+                assert_eq!(labels.is_some(), tier > 1, "{what}");
+            }
+        }
+    }
+
+    /// A chemistry score already below zero stays where it is.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_break_up_leaves_chemistry_below_zero_alone(pool: PgPool) {
+        let (_, _, _, session) = run_status_turn_at(
+            &pool,
+            eros_engine_core::types::UserAction::BreakUp,
+            "dating",
+            false,
+            false,
+            "accept",
+            Some(-0.2),
+            false,
+        )
+        .await;
+        assert_eq!(status_row(&pool, session).await, ("ex".into(), false));
+        let (_, after, lines, labels) = relationship_event_state(&pool, session).await;
+        let (after, lines) = (after.unwrap(), lines.unwrap());
+        assert_eq!(after["intimacy"].as_f64(), Some(-0.2));
+        assert_eq!(after["tension"].as_f64(), Some(-0.2));
+        assert_eq!(lines["chemistry"].as_f64(), Some(0.0));
+        assert_eq!(labels, None);
+    }
+
+    /// An accepted break-up that carries the felt chemistry tier down ends an
+    /// intimate event of hers under way since before its message; from
+    /// tier 1 the fall is not felt and the event runs on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_break_up_ends_an_intimate_event_when_chemistry_fell(pool: PgPool) {
+        for (chemistry, ended) in [(0.7, true), (0.1, false)] {
+            let (frames, _, _, session) = run_status_turn_at(
+                &pool,
+                eros_engine_core::types::UserAction::BreakUp,
+                "dating",
+                false,
+                false,
+                "accept",
+                Some(chemistry),
+                true,
+            )
+            .await;
+            assert_eq!(action_response_of(&frames), "accept");
+            assert_eq!(status_row(&pool, session).await, ("ex".into(), false));
+            assert_eq!(shower_ended(&pool, session).await, ended, "{chemistry}");
+        }
+    }
+
+    /// A refused break-up costs no chemistry: its `relationship` event
+    /// carries no state, and the intimate event under way runs on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_break_up_costs_no_chemistry(pool: PgPool) {
+        let (frames, _, umid, session) = run_status_turn_at(
+            &pool,
+            eros_engine_core::types::UserAction::BreakUp,
+            "dating",
+            false,
+            false,
+            "refuse",
+            Some(0.7),
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(status_row(&pool, session).await, ("dating".into(), true));
+        assert_eq!(
+            relationship_event_state(&pool, session).await,
+            (None, None, None, None)
+        );
+        assert!(!shower_ended(&pool, session).await);
+        judged_turn_context(&pool, umid).await;
+        let chem_tier: i16 = sqlx::query_scalar(
+            "SELECT chem_tier FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(chem_tier, 4);
+    }
+
+    /// A BYOC instance is outside the status system: its break-up is refused
+    /// before the judge, whatever the judge would say, so no status moves and
+    /// nothing drops.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_byoc_break_up_moves_nothing_and_costs_no_chemistry(pool: PgPool) {
+        let (frames, _, umid, session) = run_status_turn_at(
+            &pool,
+            eros_engine_core::types::UserAction::BreakUp,
+            "dating",
+            false,
+            true,
+            "accept",
+            Some(0.7),
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(status_row(&pool, session).await, ("dating".into(), false));
+        assert!(relationship_events(&pool, session).await.is_empty());
+        assert!(!shower_ended(&pool, session).await);
+        judged_turn_context(&pool, umid).await;
+        let chem_tier: i16 = sqlx::query_scalar(
+            "SELECT chem_tier FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(chem_tier, 4);
     }
 
     /// A refused break-up keeps the status, starts a cold war and drops
@@ -36803,6 +37057,154 @@ data: [DONE]\n\n"
                 "{art}: both outcomes within 64 turns"
             );
         }
+    }
+
+    /// How many events the engine holds, of any persona.
+    async fn events_placed(pool: &PgPool) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.persona_events")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5: `bet = love` takes a game the judge refused two times in three,
+    /// and `bet = dislike` turns down one the judge accepted two times in
+    /// three, whatever `risky` says. Either way no event is placed and the
+    /// refusal drops no line. The roll is random: each card runs until both
+    /// outcomes show.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_two_games_are_rolled_on_bet_and_place_nothing(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        for (action, asked) in [
+            (
+                UserAction::PlayMahjong,
+                "[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）",
+            ),
+            (
+                UserAction::PlayPoker,
+                "[用户动作] 对方想和你打扑克（accept：你答应打扑克；refuse：你没答应）",
+            ),
+        ] {
+            for (art, judged, ending, forced) in [
+                (
+                    serde_json::json!({"bet": "love", "risky": "dislike"}),
+                    "refuse",
+                    "，这次你会答应",
+                    "accept",
+                ),
+                (
+                    serde_json::json!({"bet": "dislike", "risky": "love"}),
+                    "accept",
+                    "，这次你不会答应",
+                    "refuse",
+                ),
+            ] {
+                let (mut seen_forced, mut seen_judged) = (false, false);
+                for _ in 0..64 {
+                    let (frames, mock, umid) = run_together_turn_mock(
+                        &pool,
+                        action.clone(),
+                        Some(judged),
+                        "reply_text",
+                        true,
+                        &[],
+                        false,
+                        Some(art.clone()),
+                    )
+                    .await;
+                    let judge = judge_request(&mock.received_requests().await.unwrap());
+                    let answer = if judge.contains(&format!("{asked}{ending}\\n")) {
+                        seen_forced = true;
+                        forced
+                    } else {
+                        seen_judged = true;
+                        assert!(judge.contains(&format!("{asked}\\n")), "{judge}");
+                        judged
+                    };
+                    assert_eq!(action_response_of(&frames), answer, "{action:?}");
+                    if answer == "refuse" {
+                        let context = judged_turn_context(&pool, umid).await;
+                        assert!(context.get("tier_drop").is_none(), "{context}");
+                    }
+                    if seen_forced && seen_judged {
+                        break;
+                    }
+                }
+                assert!(
+                    seen_forced && seen_judged,
+                    "{action:?} {art}: both outcomes within 64 turns"
+                );
+            }
+        }
+        assert_eq!(events_placed(&pool).await, 0, "a game places no event");
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5: a neutral or absent `bet` rolls nothing on the two games, whatever
+    /// `risky` says, and no key is rolled on a cooking challenge: the judge
+    /// decides and the line has no ending. Nothing is placed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_neutral_bet_and_a_cooking_challenge_are_left_to_the_judge(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        for (action, art, judged) in [
+            (
+                UserAction::PlayMahjong,
+                serde_json::json!({"risky": "love"}),
+                "refuse",
+            ),
+            (
+                UserAction::PlayPoker,
+                serde_json::json!({"bet": "neutral", "risky": "dislike"}),
+                "accept",
+            ),
+            (
+                UserAction::ChallengeCooking,
+                serde_json::json!({"bet": "love", "risky": "love"}),
+                "refuse",
+            ),
+            (
+                UserAction::ChallengeCooking,
+                serde_json::json!({"bet": "dislike", "risky": "dislike", "cooking": false}),
+                "accept",
+            ),
+        ] {
+            for _ in 0..8 {
+                let (frames, mock, _) = run_together_turn_mock(
+                    &pool,
+                    action.clone(),
+                    Some(judged),
+                    "reply_text",
+                    true,
+                    &[],
+                    false,
+                    Some(art.clone()),
+                )
+                .await;
+                let judge = judge_request(&mock.received_requests().await.unwrap());
+                for ending in ["这次你会答应", "这次你不会答应", "这次你不会收下"]
+                {
+                    assert!(!judge.contains(ending), "{action:?} {art}: {judge}");
+                }
+                assert_eq!(action_response_of(&frames), judged, "{action:?} {art}");
+            }
+        }
+        let judge_line = |a: &UserAction| {
+            let mut input = fixture_decision_input();
+            if let eros_engine_core::types::Event::UserMessage { action, .. } = &mut input.event {
+                *action = Some(a.clone());
+            }
+            action_text(&input, None)
+        };
+        assert_eq!(
+            judge_line(&UserAction::ChallengeCooking).as_deref(),
+            Some("对方向你发起厨艺挑战（accept：你应战了；refuse：你没应战）")
+        );
+        assert_eq!(
+            events_placed(&pool).await,
+            0,
+            "none of the three places an event"
+        );
     }
 
     /// Spec 2026-12-07-sex-together-protection-design.md §6: a persona who
