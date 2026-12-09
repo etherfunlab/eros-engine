@@ -17135,6 +17135,28 @@ data: [DONE]\n\n";
         assert!(context.get("tier_drop").is_none(), "{context}");
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: the world refusal comes before `fighting`. A
+    /// modern persona who loves fights is refused a fight at no cost, and
+    /// nothing is placed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_modern_persona_who_loves_fights_is_still_refused_one(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn_in(
+            &pool,
+            eros_engine_core::types::UserAction::FightTogether,
+            None,
+            true,
+            &[],
+            false,
+            Some(serde_json::json!({"setting": "modern", "fighting": "love"})),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert!(events_of_kind(&pool, "fighting_together").await.is_empty());
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
     /// The same cycle in a modern persona's world is accepted and placed.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_modern_persona_cycles_together(pool: PgPool) {
@@ -37934,12 +37956,24 @@ data: [DONE]\n\n"
     /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §3.3: a fight in the battle maidens' world tears the line
     /// she wears, in the picture and the reply; the row keeps the untorn
-    /// line; the same fight in `fantasy` tears nothing.
+    /// line; the same fight in `fantasy` tears nothing. Spec
+    /// 2026-12-09-world-classes-six-together-actions-leaf-makeup-thunder-
+    /// design.md §4.3: a spar tears as a fight does, a hunt does not.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_fight_tears_a_battle_maidens_clothes(pool: PgPool) {
-        for (setting, shown) in [
-            ("battle_maidens", "皮甲，在战斗中被撕破了大半"),
-            ("fantasy", "皮甲"),
+        for (setting, kind, shown) in [
+            (
+                "battle_maidens",
+                "fighting_together",
+                "皮甲，在战斗中被撕破了大半",
+            ),
+            (
+                "battle_maidens",
+                "sparring_together",
+                "皮甲，在战斗中被撕破了大半",
+            ),
+            ("battle_maidens", "hunting_together", "皮甲"),
+            ("fantasy", "fighting_together", "皮甲"),
         ] {
             let art = || Some(serde_json::json!({ "setting": setting }));
             let (_, mock, _) = steward_turn_placed(
@@ -37949,7 +37983,7 @@ data: [DONE]\n\n"
                 None,
                 art(),
                 &[],
-                &[("fighting_together", 10)],
+                &[(kind, 10)],
                 |m| {
                     m.image = None;
                     m.outfit = Some("皮甲".into());
@@ -37959,28 +37993,22 @@ data: [DONE]\n\n"
             let reply = primary_system_prompt(&mock).await;
             assert!(
                 reply.contains(&format!("- 此刻的穿着：{shown}\n")),
-                "{setting}: {reply}"
+                "{setting} {kind}: {reply}"
             );
-            let (_, mock, session) = steward_turn_placed(
-                &pool,
-                "",
-                vec![],
-                None,
-                art(),
-                &[],
-                &[("fighting_together", 10)],
-                |m| m.outfit = Some("皮甲".into()),
-            )
-            .await;
+            let (_, mock, session) =
+                steward_turn_placed(&pool, "", vec![], None, art(), &[], &[(kind, 10)], |m| {
+                    m.outfit = Some("皮甲".into())
+                })
+                .await;
             let composer = &payloads_to(&mock, "composer").await[0];
             assert!(
                 composer.contains(&format!("[此刻穿着]\n{shown}\n")),
-                "{setting}: {composer}"
+                "{setting} {kind}: {composer}"
             );
             assert_eq!(
                 newest_inputs(&pool, session).await["clothing"],
                 "皮甲",
-                "{setting}"
+                "{setting} {kind}"
             );
         }
     }

@@ -1203,11 +1203,13 @@ impl EventKind {
     /// `on_a_carriage` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
     /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
     /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
-    /// The other worlds each have or lack each of those twenty-seven kinds
-    /// (spec 2026-12-09-card-v1-6-1-design.md §7.3), written as their
-    /// class's base and each world's difference (spec 2026-12-09-world-
-    /// classes-six-together-actions-leaf-makeup-thunder-design.md §2); a kind
-    /// bound to no world fits every world.
+    /// `car_buying_together` fits the modern, sci-fi and cyber classes but
+    /// `communist_utopia`, and no fantasy world (spec 2026-12-09-world-classes-six-together-actions-
+    /// leaf-makeup-thunder-design.md §4.3). The other worlds each have or
+    /// lack each of those twenty-eight kinds (spec 2026-12-09-card-v1-6-1-
+    /// design.md §7.3), written as their class's base and each world's
+    /// difference (§2 of the world-classes spec); a kind bound to no world
+    /// fits every world.
     /// `strip` and `streaking` fit every world that has clothes (spec
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §2.1), and so does `changing_clothes` (spec 2026-12-09-
