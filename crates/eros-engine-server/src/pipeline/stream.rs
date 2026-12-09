@@ -4818,6 +4818,8 @@ pub(crate) struct PictureState {
     pub clothing_override: Option<String>,
     pub wear: Option<String>,
     pub undress: Option<eros_engine_core::events::Undress>,
+    /// The foreground kind the picture reads, the starting one included.
+    pub foreground: Option<eros_engine_core::events::EventKind>,
 }
 
 impl PictureState {
@@ -5262,6 +5264,7 @@ pub(crate) async fn state_for_picture(
         wear: dress.and_then(|d| d.wear),
         clothing_override: clothing,
         undress,
+        foreground: foreground.map(|(kind, _, _)| kind),
     }
 }
 
@@ -7751,6 +7754,10 @@ pub(crate) fn run_stream_with(
                     action_undress,
                     action_response: plan.action_response,
                     undress,
+                    torn: crate::pipeline::turn::torn_in_fight(
+                        traits.setting,
+                        foreground.map(|(kind, _, _)| kind),
+                    ),
                     ..Default::default()
                 };
                 if scene_director.is_some() && !answered {
@@ -16235,6 +16242,7 @@ data: [DONE]\n\n";
             clothing_override: Some(crate::prompt::COAT_LINE.into()),
             wear: Some("swimsuit".into()),
             undress: Some(Undress::Half),
+            foreground: None,
         };
         let bare = dressed.clone().clothes_free();
         assert_eq!(bare.clothing_override.as_deref(), Some("什么都没穿"));
@@ -37744,6 +37752,60 @@ data: [DONE]\n\n"
             let inputs = newest_inputs(&pool, session).await;
             assert_eq!(inputs["clothing"], "什么都没穿", "{kind}: {inputs}");
             assert_eq!(inputs["clothing_source"], "engine", "{kind}: {inputs}");
+        }
+    }
+
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §3.3: a fight in the battle maidens' world tears the line
+    /// she wears, in the picture and the reply; the row keeps the untorn
+    /// line; the same fight in `fantasy` tears nothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_fight_tears_a_battle_maidens_clothes(pool: PgPool) {
+        for (setting, shown) in [
+            ("battle_maidens", "皮甲，在战斗中被撕破了大半"),
+            ("fantasy", "皮甲"),
+        ] {
+            let art = || Some(serde_json::json!({ "setting": setting }));
+            let (_, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| {
+                    m.image = None;
+                    m.outfit = Some("皮甲".into());
+                },
+            )
+            .await;
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{shown}\n")),
+                "{setting}: {reply}"
+            );
+            let (_, mock, session) = steward_turn_placed(
+                &pool,
+                "",
+                vec![],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| m.outfit = Some("皮甲".into()),
+            )
+            .await;
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert!(
+                composer.contains(&format!("[此刻穿着]\n{shown}\n")),
+                "{setting}: {composer}"
+            );
+            assert_eq!(
+                newest_inputs(&pool, session).await["clothing"],
+                "皮甲",
+                "{setting}"
+            );
         }
     }
 

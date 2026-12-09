@@ -622,8 +622,8 @@ pub(crate) fn run_group_turn(
             // picture's read on a turn that draws, else her events at the
             // user's message (spec 2026-12-05-fkk-and-thrill-moves-design.md
             // §6). Fail-open: a failed read is warned and reads as none.
-            let undress = if draws {
-                picture.undress
+            let (undress, fighting) = if draws {
+                (picture.undress, picture.foreground)
             } else {
                 match (eros_engine_store::events::EventRepo { pool: &state.pool })
                     .current(
@@ -634,14 +634,24 @@ pub(crate) fn run_group_turn(
                     )
                     .await
                 {
-                    Ok(current) => foreground_undress(&current, compatible),
+                    Ok(current) => (
+                        foreground_undress(&current, compatible),
+                        current.foreground.as_ref().map(|e| e.kind),
+                    ),
                     Err(e) => {
                         tracing::warn!(instance_id = %seat.instance_id, "group: event read failed: {e}");
-                        None
+                        (None, None)
                     }
                 }
             };
             let undress = undress.filter(|_| nothing_on.is_none());
+            // A fight in the battle maidens' world tears her clothes (spec
+            // 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+            // design.md §3.3).
+            let torn = crate::pipeline::turn::torn_in_fight(
+                crate::prompt::persona_traits(&seat.persona).setting,
+                fighting,
+            );
             // The speaker's picture: what she is doing, the engine's clothing,
             // the `wear` of the outfit she keeps into the water (spec
             // 2026-12-01-ask-wear-design.md §10) and her `undress`; the write
@@ -655,6 +665,7 @@ pub(crate) fn run_group_turn(
                 engine_clothing: picture.clothing_override,
                 inherited: picture.wear,
                 undress,
+                torn,
                 ..picture_of_turn.clone()
             };
 
@@ -815,6 +826,7 @@ pub(crate) fn run_group_turn(
                     before,
                     engine_clothing: nothing_on.clone(),
                     undress,
+                    torn,
                     ..Default::default()
                 },
                 Some(&view),

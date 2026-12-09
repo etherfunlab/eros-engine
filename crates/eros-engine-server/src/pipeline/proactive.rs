@@ -837,6 +837,10 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         engine_clothing: crate::prompt::world_clothing(&g.persona),
         undress: foreground_undress(&current, compatible)
             .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
+        torn: crate::pipeline::turn::torn_in_fight(
+            traits.setting,
+            current.foreground.as_ref().map(|e| e.kind),
+        ),
         ..Default::default()
     };
     // Her own messages neither ask the director nor the secretary: while the
@@ -1019,6 +1023,10 @@ async fn store(
                 engine_clothing: shown.clothing_override,
                 inherited: shown.wear,
                 undress: shown.undress,
+                torn: crate::pipeline::turn::torn_in_fight(
+                    crate::prompt::persona_traits(&g.persona).setting,
+                    shown.foreground,
+                ),
                 body_state,
                 ..Default::default()
             },
