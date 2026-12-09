@@ -573,10 +573,11 @@ pub struct UserActionDto {
     /// `favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,
     /// `hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,
     /// `hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,
-    /// `yukata`, `leaves`, `ninja`, `samurai`, or `custom` with `name`. It
-    /// names the outfit to her and in the picture; `underwear`, `towel`,
-    /// `leaves`, `lingerie`, `sexy_pajamas` and `topless` also put the ask
-    /// under the rules of their group.
+    /// `yukata`, `leaves`, `ninja`, `samurai`, `nurse`, `nun`, `monk`,
+    /// `naked_apron`, or `custom` with `name`. It names the outfit to her and
+    /// in the picture; `underwear`, `towel`, `leaves`, `naked_apron`,
+    /// `lingerie`, `sexy_pajamas` and `topless` also put the ask under the
+    /// rules of their group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     /// `sex_together` only: the act as base64 (STANDARD) of UTF-8 text,
