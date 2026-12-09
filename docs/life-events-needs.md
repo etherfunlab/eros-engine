@@ -1355,7 +1355,7 @@ composer's user line:
 | `leaf` | 想让你只用几片树叶遮住身体 |
 | `custom` | 想让你换上「{name}」 |
 
-`leaf` is a few leaves over her and nothing else, not `leaves`, which is clothing made of leaves.
+`leaf` is a few leaves over her and nothing else; `leaves` is clothing made of leaves.
 The judge's line says what each answer means:
 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, for `topless`
 `（accept：上身脱光，下身不动；refuse：不脱）`, and for `leaf`
@@ -1629,8 +1629,8 @@ with them; their words are 想和你切磋, 想和你吵架, 想和你一起买�
 and 想和你一起打猎. None carries a field. None happens in water, so her period rolls nothing for
 any, and none has a naturism counterpart, so `fkk` puts both of them naked for any pair.
 
-- **A spar** is a friendly bout between the two of them, not a fight side by side
-  (`fight_together`): a thrill action that fits every world, where `fighting_together` is
+- **A spar** is a friendly bout between the two of them; `fight_together` is a fight side by
+  side. The spar is a thrill action that fits every world, where `fighting_together` is
   world-bound. It rolls on `fighting` when that key is `love` or `dislike`, on `risky` otherwise
   ([what she loves and dislikes](#what-she-loves-and-dislikes)). In `battle_maidens` it tears her
   clothes as a fight does ([the battle maidens' world](#the-battle-maidens-world)).
@@ -2305,8 +2305,8 @@ in](#outdoors-or-in)); no background rules them out, a hospital included, no eve
 likelier and no needs factor touches them. `changing_clothes` fits a world as `strip` does: every
 world but `unclothed` ([a world without clothes](#a-world-without-clothes)).
 
-**Half undone in every picture.** While either is her foreground, she is half undressed, as an
-event the user's `fkk` half undresses has her: her clothing line in the picture's `[此刻穿着]` and
+**Half undone in every picture.** While either is her foreground, she is half undressed, as in an
+event the user's `fkk` half undresses: her clothing line in the picture's `[此刻穿着]` and
 in her reply's outfit line is the line she would otherwise wear followed by `，解开了一半`, or
 `衣服，解开了一半` when there is none; 什么都没穿, 半裸 and a line already half undone stay as they
 are. It holds on a 1:1 turn, a group speaker's turn and a message she sends on her own. It reads no
@@ -2319,7 +2319,8 @@ itself, as for every `fkk`.
   `doing_makeup` is under way: she is dressed as she would be with no event. `changing_clothes`
   undoes her whatever `decorum` says; `neutral`, `dislike` and absent change neither.
 - **The turn rules** of an event's `fkk` hold. On a turn an accepted `ask_wear` dresses, the ask's
-  own `fkk` decides, and the incident does not; on a turn a passion act dresses, it does not apply.
+  own `fkk` decides, and the incident does not; on a turn a passion act dresses, the half undress
+  does not apply.
   Starting a together action ends the incident, and the half undress with it. A `sex_together`
   with `remain_clothing: true` asked while one of the two has her half undone keeps her as she was,
   half undone ([the passion group](#the-passion-group)).
