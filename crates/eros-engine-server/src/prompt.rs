@@ -973,6 +973,12 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AskTreatMeal => "想让你请客吃饭".into(),
         UserAction::AskTreatMilkTea => "想让你请客喝奶茶".into(),
         UserAction::CookTogether => "想和你一起下厨".into(),
+        UserAction::SparTogether => "想和你切磋".into(),
+        UserAction::QuarrelTogether => "想和你吵架".into(),
+        UserAction::BuyCarTogether => "想和你一起买车".into(),
+        UserAction::CampTogether => "想和你一起露营".into(),
+        UserAction::BbqTogether => "想和你一起烧烤".into(),
+        UserAction::HuntTogether => "想和你一起打猎".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
@@ -1482,6 +1488,12 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         DrinkingMilkTeaTogether => "和对方一起喝奶茶",
         CookingTogether => "和对方一起下厨",
         FormalDinnerTogether => "和对方一起吃正式大餐",
+        SparringTogether => "和对方切磋",
+        QuarrelingTogether => "和对方吵架",
+        CarBuyingTogether => "和对方一起买车",
+        CampingTogether => "和对方一起露营",
+        BarbecuingTogether => "和对方一起烧烤",
+        HuntingTogether => "和对方一起打猎",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -12621,6 +12633,33 @@ mod tests {
         assert_eq!(with(serde_json::json!(false)), Some(false));
         assert_eq!(with(serde_json::json!("true")), None);
         assert_eq!(with(serde_json::json!(1)), None);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1.
+    #[test]
+    fn the_six_together_actions_of_this_batch_read_as_the_spec_says() {
+        use eros_engine_core::events::EventKind;
+        for (a, marker) in [
+            (UserAction::SparTogether, "想和你切磋"),
+            (UserAction::QuarrelTogether, "想和你吵架"),
+            (UserAction::BuyCarTogether, "想和你一起买车"),
+            (UserAction::CampTogether, "想和你一起露营"),
+            (UserAction::BbqTogether, "想和你一起烧烤"),
+            (UserAction::HuntTogether, "想和你一起打猎"),
+        ] {
+            assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
+        }
+        for (k, label) in [
+            (EventKind::SparringTogether, "和对方切磋"),
+            (EventKind::QuarrelingTogether, "和对方吵架"),
+            (EventKind::CarBuyingTogether, "和对方一起买车"),
+            (EventKind::CampingTogether, "和对方一起露营"),
+            (EventKind::BarbecuingTogether, "和对方一起烧烤"),
+            (EventKind::HuntingTogether, "和对方一起打猎"),
+        ] {
+            assert_eq!(event_label(k), label, "{k:?}");
+        }
     }
 
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.

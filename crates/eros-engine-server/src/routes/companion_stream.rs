@@ -225,6 +225,12 @@ pub enum UserActionKind {
     AskTreatMeal,
     AskTreatMilkTea,
     CookTogether,
+    SparTogether,
+    QuarrelTogether,
+    BuyCarTogether,
+    CampTogether,
+    BbqTogether,
+    HuntTogether,
     CustomTogether,
     Challenge,
     Bet,
@@ -889,6 +895,12 @@ impl UserActionDto {
             UserActionKind::AskTreatMeal => UserAction::AskTreatMeal,
             UserActionKind::AskTreatMilkTea => UserAction::AskTreatMilkTea,
             UserActionKind::CookTogether => UserAction::CookTogether,
+            UserActionKind::SparTogether => UserAction::SparTogether,
+            UserActionKind::QuarrelTogether => UserAction::QuarrelTogether,
+            UserActionKind::BuyCarTogether => UserAction::BuyCarTogether,
+            UserActionKind::CampTogether => UserAction::CampTogether,
+            UserActionKind::BbqTogether => UserAction::BbqTogether,
+            UserActionKind::HuntTogether => UserAction::HuntTogether,
             UserActionKind::CustomTogether => UserAction::CustomTogether {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom_together")?,
@@ -6574,6 +6586,53 @@ mod validate_payload_tests {
                 serde_json::to_value(&want).unwrap(),
                 serde_json::json!({"type": wire})
             );
+            let view = UserActionView::from_metadata_action(
+                &serde_json::json!({"type": wire, "response": "accept"}),
+            )
+            .unwrap_or_else(|| panic!("history parses a stored {wire}"));
+            assert_eq!(view.action.kind, kind);
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1.
+    #[test]
+    fn the_six_together_actions_of_this_batch_map_one_to_one() {
+        for (wire, kind, want) in [
+            (
+                "spar_together",
+                UserActionKind::SparTogether,
+                UserAction::SparTogether,
+            ),
+            (
+                "quarrel_together",
+                UserActionKind::QuarrelTogether,
+                UserAction::QuarrelTogether,
+            ),
+            (
+                "buy_car_together",
+                UserActionKind::BuyCarTogether,
+                UserAction::BuyCarTogether,
+            ),
+            (
+                "camp_together",
+                UserActionKind::CampTogether,
+                UserAction::CampTogether,
+            ),
+            (
+                "bbq_together",
+                UserActionKind::BbqTogether,
+                UserAction::BbqTogether,
+            ),
+            (
+                "hunt_together",
+                UserActionKind::HuntTogether,
+                UserAction::HuntTogether,
+            ),
+        ] {
+            let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
+                .unwrap_or_else(|e| panic!("{wire}: {e}"));
+            assert_eq!(dto.to_core().unwrap(), want, "{wire}");
             let view = UserActionView::from_metadata_action(
                 &serde_json::json!({"type": wire, "response": "accept"}),
             )

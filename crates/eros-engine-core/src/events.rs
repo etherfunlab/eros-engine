@@ -349,6 +349,18 @@ pub enum EventKind {
     /// her `formal_dinner` (spec 2026-12-08-card-v1-6-cooking-treats-and-
     /// meal-invitations-design.md §4.1).
     FormalDinnerTogether,
+    /// She and the user spar, quarrel, buy a car, camp, barbecue or hunt:
+    /// written when she accepts the user's `spar_together`,
+    /// `quarrel_together`, `buy_car_together`, `camp_together`,
+    /// `bbq_together` or `hunt_together` (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §4). A car is bought
+    /// only in a world that has it (§4.3).
+    SparringTogether,
+    QuarrelingTogether,
+    CarBuyingTogether,
+    CampingTogether,
+    BarbecuingTogether,
+    HuntingTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -460,7 +472,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 57] = [
+    pub const SPECIAL: [EventKind; 63] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -517,6 +529,12 @@ impl EventKind {
         EventKind::DrinkingMilkTeaTogether,
         EventKind::CookingTogether,
         EventKind::FormalDinnerTogether,
+        EventKind::SparringTogether,
+        EventKind::QuarrelingTogether,
+        EventKind::CarBuyingTogether,
+        EventKind::CampingTogether,
+        EventKind::BarbecuingTogether,
+        EventKind::HuntingTogether,
         EventKind::CustomTogether,
     ];
 
@@ -720,6 +738,12 @@ impl EventKind {
             EventKind::DrinkingMilkTeaTogether => "drinking_milk_tea_together",
             EventKind::CookingTogether => "cooking_together",
             EventKind::FormalDinnerTogether => "formal_dinner_together",
+            EventKind::SparringTogether => "sparring_together",
+            EventKind::QuarrelingTogether => "quarreling_together",
+            EventKind::CarBuyingTogether => "car_buying_together",
+            EventKind::CampingTogether => "camping_together",
+            EventKind::BarbecuingTogether => "barbecuing_together",
+            EventKind::HuntingTogether => "hunting_together",
         }
     }
 
@@ -816,6 +840,10 @@ impl EventKind {
             | EatingTogether
             | DrinkingMilkTeaTogether
             | CookingTogether
+            | SparringTogether
+            | QuarrelingTogether
+            | CarBuyingTogether
+            | BarbecuingTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether
             | FightingTogether
@@ -830,6 +858,8 @@ impl EventKind {
             | EatingMushroomsTogether
             | OnHighSpeedRailTogether
             | FormalDinnerTogether
+            | CampingTogether
+            | HuntingTogether
             | TempWork
             | ExMessage
             | GotHitByStranger
@@ -984,7 +1014,9 @@ impl EventKind {
             | SkiingTogether
             | DiscoTogether
             | RockClimbingTogether
-            | EatingMushroomsTogether => Some(ActionGroup::Thrill),
+            | EatingMushroomsTogether
+            | SparringTogether
+            | HuntingTogether => Some(ActionGroup::Thrill),
             WalkingTogether
             | JoggingTogether
             | YogaTogether
@@ -1011,7 +1043,11 @@ impl EventKind {
             | EatingTogether
             | DrinkingMilkTeaTogether
             | CookingTogether
-            | FormalDinnerTogether => Some(ActionGroup::General),
+            | FormalDinnerTogether
+            | QuarrelingTogether
+            | CarBuyingTogether
+            | CampingTogether
+            | BarbecuingTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -1319,6 +1355,12 @@ fn rule(kind: EventKind) -> Rule {
         DrinkingMilkTeaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         CookingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         FormalDinnerTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        SparringTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        QuarrelingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        CarBuyingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        CampingTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        BarbecuingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        HuntingTogether => (0.0, 0, Lasts::Hours(2, 3)),
     };
     Rule {
         weight,
@@ -1371,7 +1413,7 @@ impl Health {
 
 /// The kinds bound to a world: each fits only the worlds that have it
 /// (`Setting::has_bound`). Every other kind fits every world.
-const WORLD_BOUND: [EventKind; 27] = {
+const WORLD_BOUND: [EventKind; 28] = {
     use EventKind::*;
     [
         PoliceEncounter,
@@ -1401,6 +1443,7 @@ const WORLD_BOUND: [EventKind; 27] = {
         OnTheRoad,
         OnACarriage,
         FightingTogether,
+        CarBuyingTogether,
     ]
 };
 
@@ -1607,11 +1650,13 @@ impl Setting {
                 OutShopping,
                 HouseViewingTogether,
                 WantToQuitJob,
+                CarBuyingTogether,
             ],
             Setting::MonsterTrainer => &[OnAPlane],
             Setting::Unclothed => &[SawClothes],
             Setting::Paleolithic | Setting::Space => &[OnACarriage],
-            // Every kind of the steampunk base but cycling.
+            // Every kind of the steampunk base but cycling; a car is still
+            // bought (§2.3).
             Setting::Wasteland => &[
                 PoliceEncounter,
                 Showering,
@@ -1665,7 +1710,8 @@ pub enum WorldClass {
 
 impl WorldClass {
     /// The bound kinds every world of the class has unless it removes them
-    /// (§2.2): the list of its namesake world.
+    /// (§2.2): the list of its namesake world, and `car_buying_together` in
+    /// every class but fantasy (§4.3).
     fn base(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {
@@ -1694,6 +1740,7 @@ impl WorldClass {
                 DiscoTogether,
                 HouseViewingTogether,
                 OnHighSpeedRailTogether,
+                CarBuyingTogether,
             ],
             WorldClass::Fantasy => &[OnTheRoad, OnACarriage, FightingTogether],
             WorldClass::Scifi => &[
@@ -1714,6 +1761,7 @@ impl WorldClass {
                 CyclingTogether,
                 HouseViewingTogether,
                 OnACarriage,
+                CarBuyingTogether,
             ],
             WorldClass::Cyber => &[
                 PoliceEncounter,
@@ -1741,6 +1789,7 @@ impl WorldClass {
                 HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
+                CarBuyingTogether,
             ],
         }
     }
@@ -3782,7 +3831,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 82);
-        assert_eq!(EventKind::SPECIAL.len(), 57);
+        assert_eq!(EventKind::SPECIAL.len(), 63);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -4859,7 +4908,7 @@ mod tests {
     /// Spec 2026-12-09-card-v1-6-1-design.md §7.3, row for row: `x` fits,
     /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
     #[rustfmt::skip]
-    const FIT_TABLE: [(EventKind, &str); 27] = [
+    const FIT_TABLE: [(EventKind, &str); 28] = [
         (PoliceEncounter, "x.xxx....x.x........x.xxx.x."),
         (Showering, "x.xxx....x.x.xxxx..xxxxxx.x."),
         (TakingSelfie, "x..xx......x........xxx.x.x."),
@@ -4887,6 +4936,9 @@ mod tests {
         (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x.x"),
         (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x.x"),
         (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x.x"),
+        // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+        // thunder-design.md §4.3.
+        (CarBuyingTogether, "xxxxx....x.x........x.xxx.x."),
     ];
 
     const FIT_COLUMNS: [Setting; 28] = [
@@ -4985,6 +5037,20 @@ mod tests {
         }
         assert_eq!(seen.len(), Setting::ALL.len());
         assert_eq!(Setting::default().class(), WorldClass::Modern);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.3: a car is bought in every world of the modern,
+    /// scifi and cyber classes but `communist_utopia`, and in no fantasy one.
+    #[test]
+    fn every_world_class_but_fantasy_buys_cars() {
+        for s in Setting::ALL {
+            assert_eq!(
+                CarBuyingTogether.fits(s),
+                s.class() != WorldClass::Fantasy && s != Setting::CommunistUtopia,
+                "{s:?}"
+            );
+        }
     }
 
     /// The worlds whose column copies another's (§7.3).
@@ -5458,7 +5524,7 @@ mod tests {
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
     /// design.md §5.
-    const MODERN_ONLY: [EventKind; 24] = [
+    const MODERN_ONLY: [EventKind; 25] = [
         OnATaxi,
         OnACruise,
         OnABus,
@@ -5483,6 +5549,7 @@ mod tests {
         DiscoTogether,
         HouseViewingTogether,
         OnHighSpeedRailTogether,
+        CarBuyingTogether,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
@@ -7202,6 +7269,71 @@ mod tests {
         assert!(SwimmingTogether.is_wet());
         assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
         assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1: placed, never drawn, each as a kind of its
+    /// group and length.
+    #[test]
+    fn the_six_together_kinds_of_this_batch_mirror_their_models() {
+        for (kind, model, wire) in [
+            (
+                SparringTogether,
+                PlayingWithFireTogether,
+                "sparring_together",
+            ),
+            (QuarrelingTogether, WalkingTogether, "quarreling_together"),
+            (
+                CarBuyingTogether,
+                HouseViewingTogether,
+                "car_buying_together",
+            ),
+            (CampingTogether, HikingTogether, "camping_together"),
+            (
+                BarbecuingTogether,
+                EatingHotpotTogether,
+                "barbecuing_together",
+            ),
+            (HuntingTogether, AdventuringTogether, "hunting_together"),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
+            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            assert_eq!(kind.category(), model.category(), "{kind:?}");
+            assert_eq!(kind.slot(), model.slot(), "{kind:?}");
+            assert_eq!(kind.place(), model.place(), "{kind:?}");
+            assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
+            assert!(!kind.speaks_emotionally(), "{kind:?}");
+            for roll in [0.0, 0.5, 0.99] {
+                assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
+            }
+            assert_eq!(kind.clothed_counterpart(), None);
+            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            for compatible in [true, false] {
+                assert_eq!(
+                    kind.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked)
+                );
+            }
+            assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind));
+            assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&kind));
+            assert!(!kind.is_wet(), "{kind:?}");
+        }
+        for k in [SparringTogether, HuntingTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
+        }
+        for k in [
+            QuarrelingTogether,
+            CarBuyingTogether,
+            CampingTogether,
+            BarbecuingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
+        }
+        assert_eq!(lasts(CampingTogether, 0.0), Duration::hours(2));
+        assert_eq!(lasts(HuntingTogether, 0.99), Duration::hours(3));
+        assert_eq!(lasts(SparringTogether, 0.5), Duration::hours(1));
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-

@@ -2890,6 +2890,76 @@ mod tests {
         assert_eq!(UserAction::MushroomTogether.consumed(), None);
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.3: a world without `car_buying_together` refuses
+    /// `buy_car_together` before the judge; the other five fit every world.
+    #[test]
+    fn buy_car_follows_the_world_classes() {
+        use crate::events::{Setting, WorldClass};
+        let buy = action_msg(UserAction::BuyCarTogether);
+        for s in Setting::ALL {
+            let lacks = s.class() == WorldClass::Fantasy || s == Setting::CommunistUtopia;
+            assert_eq!(world_ruled_out(&buy, s), lacks, "{s:?}");
+        }
+        for s in [
+            Setting::IndustrialRevolution,
+            Setting::Wasteland,
+            Setting::Modern,
+            Setting::Cyberpunk,
+            Setting::Space,
+            Setting::Dream,
+        ] {
+            assert!(!world_ruled_out(&buy, s), "{s:?}");
+        }
+        for a in [
+            UserAction::SparTogether,
+            UserAction::QuarrelTogether,
+            UserAction::CampTogether,
+            UserAction::BbqTogether,
+            UserAction::HuntTogether,
+        ] {
+            for s in Setting::ALL {
+                assert!(!world_ruled_out(&action_msg(a.clone()), s), "{a:?} {s:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.2: a barbecue is rolled as a meal is, on
+    /// `gluttony` and `diet`; `fear_heat` does not read it.
+    #[test]
+    fn a_barbecue_rolls_as_a_meal() {
+        use crate::needs::Habits;
+        let bbq = action_msg(UserAction::BbqTogether);
+        let meal = action_msg(UserAction::TreatMeal);
+        for (h, refused) in [
+            (
+                Habits {
+                    gluttony: Some(false),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (
+                Habits {
+                    diet: Some(true),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (Habits::default(), false),
+        ] {
+            let p = with_habits(h);
+            assert_eq!(refuses_give(&bbq, &p, 0.99), refused, "{h:?}");
+            assert_eq!(refuses_give(&bbq, &p, 0.99), refuses_give(&meal, &p, 0.99));
+        }
+        let hot = crate::events::PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        assert!(!refuses_give(&bbq, &hot, 0.99));
+    }
+
     /// Spec 2026-12-06 §2.2: a hot pot is a dish she takes, but the habit
     /// roll reads it on `hotpot` and `diet`, never on `gluttony`.
     #[test]

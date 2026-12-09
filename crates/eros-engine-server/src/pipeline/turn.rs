@@ -200,13 +200,20 @@ const TORN_CLOTHES: &str = "衣服在战斗中被撕破了大半";
 /// Whether her clothes are torn this turn (spec 2026-12-09-unclothed-world-
 /// battle-maidens-and-four-wear-styles-design.md §3.3): her world is the
 /// battle maidens' and `foreground`, the kind under way or starting this
-/// turn, is `fighting_together`.
+/// turn, is `fighting_together` or `sparring_together` (spec 2026-12-09-
+/// world-classes-six-together-actions-leaf-makeup-thunder-design.md §4.2).
 pub(crate) fn torn_in_fight(
     setting: eros_engine_core::events::Setting,
     foreground: Option<eros_engine_core::events::EventKind>,
 ) -> bool {
     setting == eros_engine_core::events::Setting::BattleMaidens
-        && foreground == Some(eros_engine_core::events::EventKind::FightingTogether)
+        && matches!(
+            foreground,
+            Some(
+                eros_engine_core::events::EventKind::FightingTogether
+                    | eros_engine_core::events::EventKind::SparringTogether
+            )
+        )
 }
 
 impl TurnFacts {
@@ -674,6 +681,21 @@ mod tests {
             Some(EventKind::WalkingTogether)
         ));
         assert!(!torn_in_fight(Setting::BattleMaidens, None));
+        // A spar tears as a fight does, a hunt does not (spec 2026-12-09-
+        // world-classes-six-together-actions-leaf-makeup-thunder-design.md
+        // §4.2).
+        assert!(torn_in_fight(
+            Setting::BattleMaidens,
+            Some(EventKind::SparringTogether)
+        ));
+        assert!(!torn_in_fight(
+            Setting::Fantasy,
+            Some(EventKind::SparringTogether)
+        ));
+        assert!(!torn_in_fight(
+            Setting::BattleMaidens,
+            Some(EventKind::HuntingTogether)
+        ));
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half

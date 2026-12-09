@@ -572,6 +572,12 @@ fn plain_kind_cue(
         | CookingTogether
         | FormalDinnerTogether
         | OnHighSpeedRailTogether
+        | SparringTogether
+        | QuarrelingTogether
+        | CarBuyingTogether
+        | CampingTogether
+        | BarbecuingTogether
+        | HuntingTogether
         | CustomTogether => {
             unreachable!("{kind:?} is never told")
         }

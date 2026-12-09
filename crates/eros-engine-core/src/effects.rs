@@ -192,6 +192,9 @@ mod tests {
             (UserAction::TreatMeal, GivenItem::Cuisine),
             (UserAction::AskTreatMeal, GivenItem::Cuisine),
             (UserAction::CookTogether, GivenItem::Cuisine),
+            // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+            // thunder-design.md §4.2.
+            (UserAction::BbqTogether, GivenItem::Cuisine),
             (UserAction::TreatMilkTea, GivenItem::MilkTea),
             (UserAction::AskTreatMilkTea, GivenItem::MilkTea),
         ] {
