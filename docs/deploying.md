@@ -249,11 +249,14 @@ a deploy change:
    `town_enabled = true` per owner to also enable the feed, and
    `stories_enabled = true` to also enable World Stories.
 
-- `engine.world_worldviews` — per-owner worldview text (1..=10000 chars).
-  Downstream-written, engine-read. The engine ships no default: enrolled
-  owners without a row (or with blank content) get **no** World System LLM
-  activity until one is provided. Updating the content resets that owner's
-  world on the next tick (published town posts are kept as history).
+- `engine.world_worldviews` — optional per-owner custom worldview text
+  (1..=10000 chars). Downstream-written, engine-read. Enrolment is the only
+  switch: an enrolled owner without a row (or with blank content) runs on the
+  worlds its characters' cards name (`art_metadata.setting`), and the custom
+  text, when there is one, is laid over them as the frame. Writing, changing,
+  blanking or deleting the text resets that owner's world on the next tick
+  (published town posts are kept as history); a card's `setting` or the
+  roster changing resets nothing.
 
 Operational switches, all optional:
 
@@ -266,12 +269,12 @@ Operational switches, all optional:
 | `WORLD_STORIES_DISABLED=true` | Stories only: no life rounds, no `[world_stories]` injection; memories keep running |
 | `WORLD_STORIES_PROMPT_DISABLED=true` | Keep simulating lives, but don't touch chat prompts (staged-rollout valve) |
 
-Cost shape: one director call per enrolled owner **with a usable worldview**
-per `interval_hours`, plus (town only) activity-gated hourly comment rounds
-and per-owner-capped replies, plus (stories only) per-instance life rounds on
-their own cadence. Owners without a worldview (see above) are skipped entirely
-and cost nothing. A world nobody interacts with costs exactly the director
-call. Details, data model, and the boot-validation rules are in
+Cost shape: one director call per enrolled owner per `interval_hours`, with
+or without a custom worldview, plus (town only) activity-gated hourly comment
+rounds and per-owner-capped replies, plus (stories only) per-instance life
+rounds on their own cadence. A world nobody interacts with costs exactly the
+director call, and an enrolled owner with no active character costs none. To
+keep an owner idle, delete its `engine.world_enrollments` row. Details, data model, and the boot-validation rules are in
 [World system](world-system.md).
 
 - **Env vars:** the complete variable list lives in [`.env.example`](../.env.example); it is deliberately terse — details live in this guide and in [model-config.md](model-config.md).
@@ -311,7 +314,7 @@ call. Details, data model, and the boot-validation rules are in
   - `FACTS_EXPORT_SECRET` (`x-facts-export-secret`) mounts `GET /svc/v1/facts/changes`, the fact ledger as a keyset stream, and `GET /svc/v1/facts/deletions`, the same erased-user stream for the facts mirror.
   - Either of the two export secrets also mounts `GET /svc/v1/rows/deletions`, the single memories and facts their owners deleted, which a mirror of either must also read. Either header opens it.
   - `USER_ERASE_SECRET` (`x-user-erase-secret`) mounts `POST /svc/v1/users/{user_id}/erase`, which removes everything the engine derived about a user. It works on a deployment that enables no export. Call it before deleting the user's sessions. The erasure is permanent and the engine derives nothing more about the user afterwards, even from chat history the deployment keeps ([Insights → Erasure](insights.md#erasure)).
-  - `GENOME_WRITE_SECRET` (`x-genome-write-secret`) mounts `POST /svc/v1/genomes` and `PUT /svc/v1/genomes/{id}`, which create and overwrite a persona genome from an [eros-character](eros-character/eros-character-v1.6.2.md) card, so a downstream server that authors personas need not write `engine.persona_genomes` itself. The routes check no ownership: no user is on the request, and the caller does its own. They work on a deployment that enables no export and no erasure.
+  - `GENOME_WRITE_SECRET` (`x-genome-write-secret`) mounts `POST /svc/v1/genomes` and `PUT /svc/v1/genomes/{id}`, which create and overwrite a persona genome from an [eros-character](eros-character/eros-character-v1.7.md) card, so a downstream server that authors personas need not write `engine.persona_genomes` itself. The routes check no ownership: no user is on the request, and the caller does its own. They work on a deployment that enables no export and no erasure.
 - **Health probe:** `GET /healthz` returns 200 with `{ status: "ok", service, version, timestamp }`. Wire this into your platform's health check.
 - **OpenAPI / Scalar:** `GET /docs` serves a live Scalar reference. The raw OpenAPI JSON is not served over HTTP — dump it with the `print-openapi` subcommand.
 - **Affinity for the frontend:** `GET /bff/v1/comp/affinity/{session_id}` returns the absolute vector refreshed at read time, and `.../event` returns the per-turn delta plus the post-turn state. `GET /bff/v1/comp/affinities/{user_id}` is the list form of the first — every companion's refreshed value in one paginated round trip, for a client rendering a conversation list. All three are JWT + ownership checked and always registered — the old `EXPOSE_AFFINITY_DEBUG` gate and the debug routes it hid are gone as of `v1.3.1`. See [migrating/v1-3-1-affinity-4-0.md](migrating/v1-3-1-affinity-4-0.md).

@@ -253,6 +253,7 @@ and the rules are per member anyway.
   challenges still have no winner.
 - An engine before this version reads an array `setting` as absent
   (`modern`), rejects `spec_version` `"1.7"` and ignores the four keys.
+- A worldview text inserted by a transaction still open while a round commits may wait for the owner's next interval to reset, not the next tick.
 
 ## 7. Tests
 
