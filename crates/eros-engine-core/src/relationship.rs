@@ -244,6 +244,64 @@ pub fn composed_relation(bond_tier: i8, chem_tier: i8) -> Option<ComposedRelatio
     (!key.is_empty()).then_some(ComposedRelation { key, zh })
 }
 
+/// The ex relations: what the pair's two tiers add up to while the status is
+/// `ex` (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+/// §3.1). Rows are the signed bond tier in three bands (−3 and −2; −1, 1 and
+/// 2; 3..=5), columns the signed chemistry tier in four (−2; −1 and 1; 2 and
+/// 3; 4 and 5). Every cell has a name.
+const EX_RELATIONS: [[(&str, &str); 4]; 3] = [
+    [
+        ("severed_ex", "恩断义绝之人"),
+        ("estranged_ex", "形同陌路之人"),
+        ("ill_fated_ex", "孽缘未了之人"),
+        ("love_hate_ex", "相爱相杀的旧人"),
+    ],
+    [
+        ("bitter_ex", "不欢而散的旧人"),
+        ("parted_ex", "一别两宽的故人"),
+        ("lingering_ex", "藕断丝连的旧人"),
+        ("rekindled_ex", "旧情复燃的人"),
+    ],
+    [
+        ("entangled_ex", "剪不断理还乱的故人"),
+        ("amicable_ex", "好聚好散的老友"),
+        ("tender_ex", "余情未了的故人"),
+        ("mending_ex", "只差破镜重圆的人"),
+    ],
+];
+
+/// The ex relation for a pair of signed tiers. Tier −1 (and `0`) reads as
+/// tier 1; out-of-range tiers clamp to each line's ends.
+pub fn ex_relation(bond_tier: i8, chem_tier: i8) -> ComposedRelation {
+    let row = match bond_tier {
+        ..=-2 => 0,
+        -1..=2 => 1,
+        _ => 2,
+    };
+    let col = match chem_tier {
+        ..=-2 => 0,
+        -1..=1 => 1,
+        2..=3 => 2,
+        _ => 3,
+    };
+    let (key, zh) = EX_RELATIONS[row][col];
+    ComposedRelation { key, zh }
+}
+
+/// The name of the pair's relation at `status`: the ex relation while the
+/// status is `ex`, the composed relation at every other status.
+pub fn relation_name(
+    status: RelationshipStatus,
+    bond_tier: i8,
+    chem_tier: i8,
+) -> Option<ComposedRelation> {
+    match status {
+        RelationshipStatus::Ex => Some(ex_relation(bond_tier, chem_tier)),
+        _ => composed_relation(bond_tier, chem_tier),
+    }
+}
+
 /// The line with the higher tier leads; on equal tiers the higher score does,
 /// and an exact tie is bond's.
 pub fn leading_line(a: &Affinity) -> AffinityLine {
@@ -523,6 +581,91 @@ mod tests {
         assert_eq!(cell(-9, -9), cell(-3, -2));
         assert_eq!(cell(9, 9), cell(5, 5));
         assert_eq!(cell(-3, -3), cell(-3, -2));
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md §3.1.
+    #[test]
+    fn ex_relation_names_twelve_cells_and_folds_tier_minus_one() {
+        type Row = [(&'static str, &'static str); 4];
+        let table: [(&[i8], Row); 3] = [
+            (
+                &[-3, -2],
+                [
+                    ("severed_ex", "恩断义绝之人"),
+                    ("estranged_ex", "形同陌路之人"),
+                    ("ill_fated_ex", "孽缘未了之人"),
+                    ("love_hate_ex", "相爱相杀的旧人"),
+                ],
+            ),
+            (
+                &[-1, 1, 2],
+                [
+                    ("bitter_ex", "不欢而散的旧人"),
+                    ("parted_ex", "一别两宽的故人"),
+                    ("lingering_ex", "藕断丝连的旧人"),
+                    ("rekindled_ex", "旧情复燃的人"),
+                ],
+            ),
+            (
+                &[3, 4, 5],
+                [
+                    ("entangled_ex", "剪不断理还乱的故人"),
+                    ("amicable_ex", "好聚好散的老友"),
+                    ("tender_ex", "余情未了的故人"),
+                    ("mending_ex", "只差破镜重圆的人"),
+                ],
+            ),
+        ];
+        let chem_bands: [&[i8]; 4] = [&[-2], &[-1, 1], &[2, 3], &[4, 5]];
+        let mut keys = std::collections::HashSet::new();
+        for (bonds, row) in table {
+            for (chems, (key, zh)) in chem_bands.into_iter().zip(row) {
+                assert!(keys.insert(key), "duplicate key {key}");
+                for word in ["伴侣", "伙伴", "同事", "前任", "未婚", "床伴"] {
+                    assert!(!zh.contains(word), "{zh} uses a status word");
+                }
+                for &b in bonds {
+                    for &c in chems {
+                        let r = ex_relation(b, c);
+                        assert_eq!((r.key, r.zh), (key, zh), "bond {b}, chemistry {c}");
+                    }
+                }
+            }
+        }
+        assert_eq!(keys.len(), 12);
+        for b in [-3i8, -2, 1, 2, 3, 4, 5] {
+            assert_eq!(ex_relation(b, -1), ex_relation(b, 1));
+        }
+        for c in [-2i8, 1, 2, 3, 4, 5] {
+            assert_eq!(ex_relation(-1, c), ex_relation(1, c));
+        }
+        // `0` reads as tier 1; out of range clamps to each line's ends.
+        assert_eq!(ex_relation(0, 0), ex_relation(1, 1));
+        assert_eq!(ex_relation(-9, -9), ex_relation(-3, -2));
+        assert_eq!(ex_relation(9, 9), ex_relation(5, 5));
+    }
+
+    #[test]
+    fn relation_name_reads_the_ex_table_only_at_ex() {
+        let tiers = [-3i8, -2, -1, 1, 2, 3, 4, 5];
+        for status in RelationshipStatus::ALL {
+            for b in tiers {
+                for c in tiers {
+                    let named = relation_name(status, b, c);
+                    if status == RelationshipStatus::Ex {
+                        assert_eq!(named, Some(ex_relation(b, c)), "{b}, {c}");
+                    } else {
+                        assert_eq!(named, composed_relation(b, c), "{status:?} {b}, {c}");
+                    }
+                }
+            }
+        }
+        // Two strangers have no composed relation; two exes have a name.
+        assert_eq!(
+            relation_name(RelationshipStatus::Ex, 1, 1).map(|r| r.key),
+            Some("parted_ex")
+        );
+        assert_eq!(relation_name(RelationshipStatus::None, 1, 1), Option::None);
     }
 
     #[test]

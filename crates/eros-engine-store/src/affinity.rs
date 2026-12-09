@@ -190,6 +190,18 @@ pub enum RelationshipCause {
     Streak,
 }
 
+/// What [`AffinityRepo::write_relationship_in_tx`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RelationshipWrite {
+    /// Whether the row and its `relationship` event were written.
+    pub wrote: bool,
+    /// Whether an accepted break-up carried the felt chemistry tier down
+    /// (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2); `false` on every other write.
+    pub chem_fell: bool,
+}
+
 /// A date's one verdict, as settlement hands it to
 /// [`AffinityRepo::persist_activity_in_tx`] (spec
 /// 2026-11-12-activity-sub-session-design.md §6.3–6.4).
@@ -1336,8 +1348,8 @@ impl<'a> AffinityRepo<'a> {
     /// Move the session's relationship from `from` to `to` and write the
     /// `relationship` event that records it, inside the caller's transaction
     /// (which holds the row lock, [`Self::relationship_for_update_in_tx`]);
-    /// nothing here commits. `false`, with nothing written, when the two are
-    /// equal or the session has no row.
+    /// nothing here commits. Nothing is written when the two are equal or the
+    /// session has no row.
     ///
     /// The event's `context` is `from` and `to` (status keys), plus
     /// `cold_war` as `entered` or `ended` when the flag switched, plus
@@ -1346,30 +1358,22 @@ impl<'a> AffinityRepo<'a> {
     /// `deltas` keeps its default and no state snapshot is taken: it is no
     /// turn, so `latest_turn_event` and `last_judged_endpoints` skip it. The
     /// row's `updated_at` is left alone, as that is the time-decay clock.
+    ///
+    /// A move from a breakable status to `ex` is an accepted break-up, which
+    /// costs chemistry in the same write (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2): see [`Self::write_break_up_in_tx`].
     pub async fn write_relationship_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         session_id: Uuid,
         from: Relationship,
         to: Relationship,
         cause: RelationshipCause,
-    ) -> Result<bool, sqlx::Error> {
+        tuning: &AffinityTuning,
+    ) -> Result<RelationshipWrite, sqlx::Error> {
         if from == to {
-            return Ok(false);
+            return Ok(RelationshipWrite::default());
         }
-        let Some(affinity_id) = sqlx::query_scalar::<_, Uuid>(
-            "UPDATE engine.companion_affinity \
-                SET relationship_status = $2, cold_war_since = $3 \
-              WHERE session_id = $1 \
-              RETURNING id",
-        )
-        .bind(session_id)
-        .bind(to.status.as_str())
-        .bind(to.cold_war_since)
-        .fetch_optional(&mut **tx)
-        .await?
-        else {
-            return Ok(false);
-        };
         let mut context = serde_json::json!({
             "from": from.status.as_str(),
             "to": to.status.as_str(),
@@ -1385,6 +1389,31 @@ impl<'a> AffinityRepo<'a> {
             RelationshipCause::UserMessage(message_id) => Some(message_id),
             RelationshipCause::Streak => None,
         };
+        if from.status.is_breakable() && to.status == RelationshipStatus::Ex {
+            return Self::write_break_up_in_tx(
+                tx,
+                session_id,
+                to,
+                context,
+                user_message_id,
+                tuning,
+            )
+            .await;
+        }
+        let Some(affinity_id) = sqlx::query_scalar::<_, Uuid>(
+            "UPDATE engine.companion_affinity \
+                SET relationship_status = $2, cold_war_since = $3 \
+              WHERE session_id = $1 \
+              RETURNING id",
+        )
+        .bind(session_id)
+        .bind(to.status.as_str())
+        .bind(to.cold_war_since)
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(RelationshipWrite::default());
+        };
         sqlx::query(
             "INSERT INTO engine.companion_affinity_events \
                (affinity_id, event_type, context, user_message_id) \
@@ -1395,7 +1424,140 @@ impl<'a> AffinityRepo<'a> {
         .bind(user_message_id)
         .execute(&mut **tx)
         .await?;
-        Ok(true)
+        Ok(RelationshipWrite {
+            wrote: true,
+            chem_fell: false,
+        })
+    }
+
+    /// The write of an accepted break-up (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2): the move to `to` and what it costs, on the one `relationship`
+    /// event. A chemistry score at `0` or above lands in the middle of
+    /// tier −1 ([`Affinity::break_up_chemistry`]); one below `0` stays. Bond
+    /// and the two judge levels are not touched, and chemistry's
+    /// threshold-gate balance is cleared.
+    ///
+    /// Time decay and the endpoint refresh run before the `state_before`
+    /// snapshot, exactly as in [`Self::persist_life_choice_drop_in_tx`], so
+    /// `effective_deltas` is the break-up alone; no judge ran, so `deltas`
+    /// carries the same figures. The row's `updated_at` moves, as the decay
+    /// it restarts was just applied. The `tier_reached` journal rows of
+    /// labels the fall went below go too when under 24 hours old.
+    /// `chem_fell` is whether the felt chemistry tier fell from where the
+    /// post-decay snapshot had it.
+    async fn write_break_up_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        session_id: Uuid,
+        to: Relationship,
+        context: serde_json::Value,
+        user_message_id: Option<Uuid>,
+        tuning: &AffinityTuning,
+    ) -> Result<RelationshipWrite, sqlx::Error> {
+        let Some(locked) = sqlx::query_as::<_, AffinityRow>(
+            "SELECT * FROM engine.companion_affinity WHERE session_id = $1 FOR UPDATE",
+        )
+        .bind(session_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(RelationshipWrite::default());
+        };
+        let mut pending_after: PendingDeltas = locked
+            .pending_deltas
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let mut current = locked.into_domain();
+
+        current.apply_time_decay();
+        current.refresh_endpoints(tuning);
+        let before = current.clone();
+
+        current.break_up_chemistry();
+        pending_after.clear_line(AffinityLine::Chemistry);
+        current.relationship = to;
+        // The endpoints follow the line at decay ≈ 1: the absence gap is
+        // already in `before`.
+        current.updated_at = Utc::now();
+        current.refresh_endpoints(tuning);
+
+        let label_changes = eros_engine_core::affinity::diff_labels(&before, &current)
+            .and_then(|c| serde_json::to_value(&c).ok());
+        let effective_line_deltas = serde_json::json!({
+            "bond": current.bond_score() - before.bond_score(),
+            "chemistry": current.chemistry_score() - before.chemistry_score(),
+        });
+        let effective = AffinityDeltas {
+            warmth: current.warmth - before.warmth,
+            trust: current.trust - before.trust,
+            intrigue: current.intrigue - before.intrigue,
+            intimacy: current.intimacy - before.intimacy,
+            patience: current.patience - before.patience,
+            tension: current.tension - before.tension,
+        };
+
+        let (returned_updated_at,): (DateTime<Utc>,) = sqlx::query_as(
+            "UPDATE engine.companion_affinity \
+             SET warmth = $2, trust = $3, intrigue = $4, intimacy = $5, \
+                 patience = $6, tension = $7, \
+                 bond_tier = $8, chem_tier = $9, \
+                 pending_deltas = $10, \
+                 relationship_status = $11, cold_war_since = $12, updated_at = now() \
+             WHERE id = $1 \
+             RETURNING updated_at",
+        )
+        .bind(current.id)
+        .bind(current.warmth)
+        .bind(current.trust)
+        .bind(current.intrigue)
+        .bind(current.intimacy)
+        .bind(current.patience)
+        .bind(current.tension)
+        .bind(i16::from(current.bond_tier_signed()))
+        .bind(i16::from(current.chem_tier_signed()))
+        .bind(serde_json::to_value(pending_after).ok())
+        .bind(to.status.as_str())
+        .bind(to.cold_war_since)
+        .fetch_one(&mut **tx)
+        .await?;
+        current.updated_at = returned_updated_at;
+
+        let effective_json = serde_json::to_value(&effective).unwrap_or_default();
+        let event_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.companion_affinity_events \
+               (affinity_id, event_type, deltas, effective_deltas, label_changes, \
+                effective_line_deltas, context, state_before, state_after, user_message_id) \
+             VALUES ($1, 'relationship', $2, $2, $3, $4, $5, $6, $7, $8) \
+             RETURNING id",
+        )
+        .bind(current.id)
+        .bind(effective_json)
+        .bind(label_changes)
+        .bind(effective_line_deltas)
+        .bind(context)
+        .bind(state_snapshot(&before))
+        .bind(state_snapshot(&current))
+        .bind(user_message_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        // The fall takes back tier moments under 24 hours old, as a falling
+        // turn does. It only deletes, so the date (which dates new rows) is
+        // moot.
+        crate::journal::record_label_moves(
+            tx,
+            &before,
+            &current,
+            event_id,
+            Utc::now().date_naive(),
+        )
+        .await?;
+
+        Ok(RelationshipWrite {
+            wrote: true,
+            chem_fell: current.chemistry_label().rank() < before.chemistry_label().rank(),
+        })
     }
 
     /// Start (`on`) or end the session's cold war in its own transaction: the
@@ -1420,16 +1582,18 @@ impl<'a> AffinityRepo<'a> {
             status: from.status,
             cold_war_since: on.then_some(now),
         };
-        let wrote = Self::write_relationship_in_tx(
+        // The status stays, so this is no break-up and the tuning is not read.
+        let write = Self::write_relationship_in_tx(
             &mut tx,
             session_id,
             from,
             to,
             RelationshipCause::Streak,
+            &AffinityTuning::default(),
         )
         .await?;
         tx.commit().await?;
-        Ok(wrote)
+        Ok(write.wrote)
     }
 
     /// Fold a date's one verdict into the parent session's affinity (spec
@@ -4658,11 +4822,18 @@ mod tests {
             status,
             cold_war_since: from.cold_war_since,
         };
-        let wrote = AffinityRepo::write_relationship_in_tx(&mut tx, session, from, to, cause)
-            .await
-            .unwrap();
+        let write = AffinityRepo::write_relationship_in_tx(
+            &mut tx,
+            session,
+            from,
+            to,
+            cause,
+            &AffinityTuning::default(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
-        wrote
+        write.wrote
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -4696,10 +4867,11 @@ mod tests {
             from,
             dating,
             RelationshipCause::Choice(choice_id),
+            &AffinityTuning::default(),
         )
         .await
         .unwrap();
-        assert!(wrote);
+        assert!(wrote.wrote);
         // The same relationship again: nothing to write.
         let again = AffinityRepo::write_relationship_in_tx(
             &mut tx,
@@ -4707,10 +4879,11 @@ mod tests {
             dating,
             dating,
             RelationshipCause::Choice(choice_id),
+            &AffinityTuning::default(),
         )
         .await
         .unwrap();
-        assert!(!again);
+        assert!(!again.wrote);
         tx.commit().await.unwrap();
 
         let after = repo.load(session).await.unwrap().unwrap();
@@ -4806,6 +4979,459 @@ mod tests {
         assert_eq!(relationship_events(&pool, session).await.len(), 2);
         // No row, nothing to write.
         assert!(!repo.set_cold_war(Uuid::new_v4(), true, t).await.unwrap());
+    }
+
+    /// The spec the break-up tests below follow.
+    const BREAK_UP_SPEC: &str =
+        "2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md §2";
+
+    /// A relationship at `status` with the four line axes given, bond's and
+    /// chemistry's balances both holding something, last written `days_ago`.
+    async fn relationship_at_status(
+        pool: &PgPool,
+        status: RelationshipStatus,
+        cold_war_since: Option<DateTime<Utc>>,
+        axes: (f64, f64, f64, f64),
+        days_ago: i32,
+    ) -> Affinity {
+        let a = relationship_at(pool, axes, days_ago).await;
+        sqlx::query(
+            "UPDATE engine.companion_affinity \
+                SET relationship_status = $2, cold_war_since = $3, \
+                    pending_deltas = '{\"trust\":0.01,\"intrigue\":0.01,\"intimacy\":0.02,\"tension\":0.02}'::jsonb \
+              WHERE id = $1",
+        )
+        .bind(a.id)
+        .bind(status.as_str())
+        .bind(cold_war_since)
+        .execute(pool)
+        .await
+        .unwrap();
+        AffinityRepo { pool }
+            .load(a.session_id)
+            .await
+            .unwrap()
+            .expect("row")
+    }
+
+    /// Answer a break-up in one transaction, as its two callers do.
+    async fn answer_break_up(
+        pool: &PgPool,
+        session: Uuid,
+        accepted: bool,
+        cause: RelationshipCause,
+    ) -> RelationshipWrite {
+        use eros_engine_core::relationship::{settle, StatusAsk};
+        let mut tx = pool.begin().await.unwrap();
+        let from = AffinityRepo::relationship_for_update_in_tx(&mut tx, session)
+            .await
+            .unwrap()
+            .expect("row");
+        let to = settle(StatusAsk::BreakUp, from, accepted, Utc::now()).expect("breakable");
+        let write = AffinityRepo::write_relationship_in_tx(
+            &mut tx,
+            session,
+            from,
+            to,
+            cause,
+            &AffinityTuning::default(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        write
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_lands_chemistry_in_tier_minus_one_from_every_breakable_status(
+        pool: PgPool,
+    ) {
+        let repo = AffinityRepo { pool: &pool };
+        let breakable = RelationshipStatus::ALL
+            .into_iter()
+            .filter(|s| s.is_breakable());
+        for status in breakable {
+            // Chemistry at tier 5, tier 3 and tier 1.
+            for (intimacy, tension, tier) in [(1.0, 0.9, 5), (0.6, 0.3, 3), (0.14, 0.02, 1)] {
+                let a =
+                    relationship_at_status(&pool, status, None, (0.5, 0.3, intimacy, tension), 0)
+                        .await;
+                assert_eq!(a.chem_tier_signed(), tier);
+
+                let write =
+                    answer_break_up(&pool, a.session_id, true, RelationshipCause::Streak).await;
+                assert!(write.wrote, "{BREAK_UP_SPEC}");
+                assert_eq!(
+                    write.chem_fell,
+                    tier > 1,
+                    "{status:?} from tier {tier}: tier 1 to tier −1 is no felt fall"
+                );
+
+                let after = repo.load(a.session_id).await.unwrap().unwrap();
+                assert_eq!(after.relationship.status, RelationshipStatus::Ex);
+                assert_eq!(
+                    (after.intimacy, after.tension),
+                    (-0.075, -0.075),
+                    "{status:?} from tier {tier}"
+                );
+                assert_eq!((after.trust, after.intrigue), (0.5, 0.3), "bond stays");
+                assert_eq!(
+                    (after.warmth_grade, after.patience_grade),
+                    (a.warmth_grade, a.patience_grade)
+                );
+                assert_eq!(stored_tiers(&pool, a.session_id).await, (3, -1));
+                let pending = stored_pending(&pool, a.session_id).await;
+                for axis in ["trust", "intrigue"] {
+                    assert_eq!(pending[axis].as_f64(), Some(0.01), "{axis}: {pending}");
+                }
+                for axis in ["intimacy", "tension"] {
+                    assert_eq!(pending[axis].as_f64(), Some(0.0), "{axis}: {pending}");
+                }
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_is_recorded_on_its_relationship_event(pool: PgPool) {
+        use chrono::TimeZone;
+        let repo = AffinityRepo { pool: &pool };
+        let cold_war = Utc.with_ymd_and_hms(2026, 3, 1, 12, 0, 0).unwrap();
+        // Chemistry 0.80 (tier 4), bond 0.40 (tier 3), a cold war on.
+        let a = relationship_at_status(
+            &pool,
+            RelationshipStatus::Dating,
+            Some(cold_war),
+            (0.5, 0.3, 0.9, 0.7),
+            0,
+        )
+        .await;
+        let message = insert_cutoff_msg(&pool, a.session_id).await;
+
+        let write = answer_break_up(
+            &pool,
+            a.session_id,
+            true,
+            RelationshipCause::UserMessage(message),
+        )
+        .await;
+        assert!(write.wrote && write.chem_fell, "{BREAK_UP_SPEC}");
+        let after = repo.load(a.session_id).await.unwrap().unwrap();
+        assert_eq!(
+            after.relationship,
+            Relationship {
+                status: RelationshipStatus::Ex,
+                cold_war_since: None
+            }
+        );
+        assert!(after.warmth < a.warmth, "warmth follows chemistry");
+
+        // One event, the `relationship` one: no second row carries the drop.
+        let events = repo.list_events(a.session_id, 10, 0, None).await.unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        let e = &events[0];
+        assert_eq!(e.event_type, "relationship");
+        assert_eq!(e.user_message_id, Some(message));
+        assert_eq!(
+            relationship_events(&pool, a.session_id).await[0].0,
+            serde_json::json!({ "from": "dating", "to": "ex", "cold_war": "ended" })
+        );
+        let (before, state_after) = (
+            e.state_before.as_ref().expect("state_before"),
+            e.state_after.as_ref().expect("state_after"),
+        );
+        let effective = e.effective_deltas.as_ref().expect("effective_deltas");
+        assert_eq!(&e.deltas, effective, "no judge ran: the same figures");
+        for axis in [
+            "warmth", "trust", "intrigue", "intimacy", "patience", "tension",
+        ] {
+            let diff = state_after[axis].as_f64().unwrap() - before[axis].as_f64().unwrap();
+            assert!(
+                (effective[axis].as_f64().unwrap() - diff).abs() < 1e-12,
+                "{axis}: effective {effective} vs after − before {diff}"
+            );
+        }
+        assert_eq!(effective["trust"].as_f64(), Some(0.0));
+        assert_eq!(effective["intrigue"].as_f64(), Some(0.0));
+        assert!((effective["intimacy"].as_f64().unwrap() - (-0.075 - 0.9)).abs() < 1e-12);
+        assert!((effective["tension"].as_f64().unwrap() - (-0.075 - 0.7)).abs() < 1e-12);
+        assert_eq!(
+            (&before["chem_tier"], &before["bond_tier"]),
+            (&4.into(), &3.into())
+        );
+        assert_eq!(state_after["chem_tier"], -1);
+        assert_eq!(state_after["bond_tier"], 3);
+        assert!((state_after["chemistry"].as_f64().unwrap() + 0.075).abs() < 1e-12);
+        let lines = e.effective_line_deltas.as_ref().expect("line deltas");
+        assert_eq!(lines["bond"].as_f64(), Some(0.0));
+        assert!((lines["chemistry"].as_f64().unwrap() - (-0.075 - 0.80)).abs() < 1e-9);
+        assert_eq!(
+            e.label_changes,
+            Some(serde_json::json!({ "chemistry": { "from": "lover", "to": "spark" } }))
+        );
+
+        // No turn: the turn readers skip it.
+        assert!(repo
+            .latest_turn_event(a.session_id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(repo
+            .last_judged_endpoints(a.session_id, None, 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_leaves_a_chemistry_score_below_zero_where_it_is(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        // Tier −1 above the landing point, tier −1 below it, tier −2.
+        for (intimacy, tension, tier) in [(-0.01, -0.03, -1), (-0.2, -0.06, -1), (-0.3, -0.2, -2)] {
+            let a = relationship_at_status(
+                &pool,
+                RelationshipStatus::Engaged,
+                None,
+                (0.5, 0.3, intimacy, tension),
+                0,
+            )
+            .await;
+            let write = answer_break_up(&pool, a.session_id, true, RelationshipCause::Streak).await;
+            assert_eq!(
+                write,
+                RelationshipWrite {
+                    wrote: true,
+                    chem_fell: false
+                },
+                "{BREAK_UP_SPEC}"
+            );
+            let after = repo.load(a.session_id).await.unwrap().unwrap();
+            assert_eq!(after.relationship.status, RelationshipStatus::Ex);
+            assert_eq!((after.intimacy, after.tension), (intimacy, tension));
+            assert_eq!((after.trust, after.intrigue), (0.5, 0.3));
+            assert_eq!(stored_tiers(&pool, a.session_id).await, (3, tier));
+            // The balance goes all the same: nothing buffered lands later.
+            let pending = stored_pending(&pool, a.session_id).await;
+            assert_eq!(pending["intimacy"].as_f64(), Some(0.0), "{pending}");
+            assert_eq!(pending["tension"].as_f64(), Some(0.0), "{pending}");
+            let events = repo
+                .list_events(a.session_id, 10, 0, Some("relationship"))
+                .await
+                .unwrap();
+            assert_eq!(events.len(), 1);
+            let lines = events[0].effective_line_deltas.as_ref().expect("lines");
+            assert_eq!(lines["chemistry"].as_f64(), Some(0.0));
+            assert_eq!(events[0].label_changes, None);
+        }
+    }
+
+    /// Time decay runs before the `state_before` snapshot, so the event's
+    /// deltas are the break-up alone and bond's are zero.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_decays_before_its_snapshot(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let a = relationship_at_status(
+            &pool,
+            RelationshipStatus::Dating,
+            None,
+            (0.5, 0.3, 0.9, 0.7),
+            10,
+        )
+        .await;
+        answer_break_up(&pool, a.session_id, true, RelationshipCause::Streak).await;
+
+        let after = repo.load(a.session_id).await.unwrap().unwrap();
+        assert!(
+            (after.intrigue - 0.2).abs() < 1e-3,
+            "ten days cool intrigue by 0.1: {}",
+            after.intrigue
+        );
+        assert_eq!(after.trust, 0.5);
+        assert!(after.updated_at > a.updated_at, "the decay clock restarts");
+        let events = repo
+            .list_events(a.session_id, 10, 0, Some("relationship"))
+            .await
+            .unwrap();
+        let e = &events[0];
+        let before = e.state_before.as_ref().expect("state_before");
+        assert!((before["intrigue"].as_f64().unwrap() - 0.2).abs() < 1e-3);
+        assert!((before["tension"].as_f64().unwrap() - 0.65).abs() < 1e-3);
+        let effective = e.effective_deltas.as_ref().expect("effective_deltas");
+        assert_eq!(effective["intrigue"].as_f64(), Some(0.0));
+        assert_eq!(effective["trust"].as_f64(), Some(0.0));
+    }
+
+    /// A refused break-up and every status change that is no break-up move no
+    /// axis, clear no balance and leave the decay clock alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn only_an_accepted_break_up_costs_chemistry(pool: PgPool) {
+        use RelationshipStatus as S;
+        let repo = AffinityRepo { pool: &pool };
+        let unmoved = |before: &Affinity, after: &Affinity, what: &str| {
+            assert_eq!(
+                (after.trust, after.intrigue, after.intimacy, after.tension),
+                (
+                    before.trust,
+                    before.intrigue,
+                    before.intimacy,
+                    before.tension
+                ),
+                "{what}"
+            );
+            assert_eq!(after.updated_at, before.updated_at, "{what}");
+        };
+        // Every status change the machine makes that is no break-up.
+        for (from, to) in [
+            (S::None, S::Dating),
+            (S::None, S::Partner),
+            (S::None, S::Peer),
+            (S::Partner, S::Fwb),
+            (S::Peer, S::Situationship),
+            (S::Peer, S::Partner),
+            (S::Dating, S::Engaged),
+            (S::Fwb, S::Engaged),
+            (S::Situationship, S::Engaged),
+            (S::Ex, S::Dating),
+            (S::Ex, S::Partner),
+            (S::Ex, S::Peer),
+        ] {
+            let a = relationship_at_status(&pool, from, None, (0.5, 0.3, 0.9, 0.7), 0).await;
+            assert!(move_status(&pool, a.session_id, to, RelationshipCause::Streak).await);
+            let after = repo.load(a.session_id).await.unwrap().unwrap();
+            assert_eq!(after.relationship.status, to);
+            unmoved(&a, &after, &format!("{from:?} to {to:?}"));
+            assert_eq!(
+                stored_pending(&pool, a.session_id).await["intimacy"].as_f64(),
+                Some(0.02)
+            );
+            let events = repo
+                .list_events(a.session_id, 10, 0, Some("relationship"))
+                .await
+                .unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].deltas, serde_json::json!({}));
+            assert!(events[0].state_before.is_none() && events[0].state_after.is_none());
+        }
+        // A refused break-up starts a cold war and costs nothing.
+        for from in RelationshipStatus::ALL
+            .into_iter()
+            .filter(|s| s.is_breakable())
+        {
+            let a = relationship_at_status(&pool, from, None, (0.5, 0.3, 0.9, 0.7), 0).await;
+            let write =
+                answer_break_up(&pool, a.session_id, false, RelationshipCause::Streak).await;
+            assert_eq!(
+                write,
+                RelationshipWrite {
+                    wrote: true,
+                    chem_fell: false
+                }
+            );
+            let after = repo.load(a.session_id).await.unwrap().unwrap();
+            assert_eq!(after.relationship.status, from);
+            assert!(after.relationship.cold_war());
+            unmoved(&a, &after, &format!("{from:?} refused"));
+            assert_eq!(
+                stored_pending(&pool, a.session_id).await["intimacy"].as_f64(),
+                Some(0.02)
+            );
+        }
+        // A cold war starting and ending on an ex.
+        let a = relationship_at_status(&pool, S::Ex, None, (0.5, 0.3, 0.9, 0.7), 0).await;
+        assert!(repo
+            .set_cold_war(a.session_id, true, Utc::now())
+            .await
+            .unwrap());
+        assert!(repo
+            .set_cold_war(a.session_id, false, Utc::now())
+            .await
+            .unwrap());
+        let after = repo.load(a.session_id).await.unwrap().unwrap();
+        unmoved(&a, &after, "a cold war on an ex");
+    }
+
+    /// The caller owns the transaction: a rollback takes the status and the
+    /// drop together.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_rolls_back_with_the_caller(pool: PgPool) {
+        use eros_engine_core::relationship::{settle, StatusAsk};
+        let repo = AffinityRepo { pool: &pool };
+        let a = relationship_at_status(
+            &pool,
+            RelationshipStatus::Dating,
+            None,
+            (0.5, 0.3, 0.9, 0.7),
+            0,
+        )
+        .await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let from = AffinityRepo::relationship_for_update_in_tx(&mut tx, a.session_id)
+            .await
+            .unwrap()
+            .expect("row");
+        let to = settle(StatusAsk::BreakUp, from, true, Utc::now()).unwrap();
+        AffinityRepo::write_relationship_in_tx(
+            &mut tx,
+            a.session_id,
+            from,
+            to,
+            RelationshipCause::Streak,
+            &AffinityTuning::default(),
+        )
+        .await
+        .unwrap();
+        tx.rollback().await.unwrap();
+
+        let stored = repo.load(a.session_id).await.unwrap().unwrap();
+        assert_eq!(stored.relationship.status, RelationshipStatus::Dating);
+        assert_eq!((stored.intimacy, stored.tension), (0.9, 0.7));
+        assert_eq!(
+            stored_pending(&pool, a.session_id).await["intimacy"].as_f64(),
+            Some(0.02)
+        );
+        assert!(relationship_events(&pool, a.session_id).await.is_empty());
+    }
+
+    /// A chemistry tier reached within the last 24 hours and lost to a
+    /// break-up is no moment, the same as one lost to a falling turn.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_break_up_undoes_a_fresh_chemistry_tier_moment(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session, mut a) = fresh_affinity(&pool).await;
+        persist_rule(
+            &repo,
+            &mut a,
+            AffinityDeltas {
+                intimacy: 0.2,
+                tension: 0.2,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            tier_rows(&pool, a.instance_id)
+                .await
+                .into_iter()
+                .map(|r| r.0)
+                .collect::<Vec<_>>(),
+            ["chemistry:flirtation"]
+        );
+        assert!(
+            move_status(
+                &pool,
+                session,
+                RelationshipStatus::Dating,
+                RelationshipCause::Streak
+            )
+            .await
+        );
+
+        let write = answer_break_up(&pool, session, true, RelationshipCause::Streak).await;
+        assert!(write.chem_fell, "{BREAK_UP_SPEC}");
+        assert!(
+            tier_rows(&pool, a.instance_id).await.is_empty(),
+            "the fresh moment is taken back"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -129,7 +129,11 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// `risky` for a thrill-group together action and an `ask_wear` of the group.
 /// A `bet` reads `bet` when it is `love` or `dislike`, `risky` otherwise
 /// (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md
-/// §2.2). A `tip`, and a `give` of a valuable, read `love` for a persona who
+/// §2.2). A `play_mahjong` or `play_poker` reads `bet` when it is `love` or
+/// `dislike` and nothing otherwise, never `risky`; a `challenge_cooking`
+/// reads none (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+/// §5). A `tip`, and a `give` of a valuable, read `love` for a persona who
 /// `loves_money` (§2.3). A `sex_together` without protection reads `risky`
 /// and `is_virgin` together ([`unprotected_taste`]); with protection it reads
 /// none. An `ask_wear` of `underwear` reads `underwear` when it is `love` or
@@ -154,6 +158,9 @@ fn taste_of(
             Taste::Neutral => persona.risky,
             bet => bet,
         }),
+        UserAction::PlayMahjong | UserAction::PlayPoker if persona.bet != Taste::Neutral => {
+            Some(persona.bet)
+        }
         UserAction::FightTogether | UserAction::SparTogether => Some(match persona.fighting {
             Taste::Neutral => persona.risky,
             fighting => fighting,
@@ -3174,6 +3181,197 @@ mod tests {
             ..Default::default()
         };
         assert!(!refuses_give(&bbq, &hot, 0.99));
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4: seafood is rolled as a barbecue is, on `gluttony` and `diet`.
+    #[test]
+    fn seafood_rolls_as_a_barbecue() {
+        use crate::needs::Habits;
+        let seafood = action_msg(UserAction::SeafoodTogether);
+        let bbq = action_msg(UserAction::BbqTogether);
+        for (h, refused) in [
+            (
+                Habits {
+                    gluttony: Some(false),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (
+                Habits {
+                    diet: Some(true),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (Habits::default(), false),
+        ] {
+            let p = with_habits(h);
+            assert_eq!(refuses_give(&seafood, &p, 0.99), refused, "{h:?}");
+            assert!(!refuses_give(&seafood, &p, 0.0), "{h:?}");
+            assert_eq!(
+                refuses_give(&seafood, &p, 0.99),
+                refuses_give(&bbq, &p, 0.99)
+            );
+        }
+        let hot = crate::events::PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        assert!(!refuses_give(&seafood, &hot, 0.99));
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4: farming and catching fish read no taste key; catching fish naked
+    /// reads `naturism` as a naked hike does; none of the four is world-bound,
+    /// in water, or gated on romance.
+    #[test]
+    fn the_four_together_actions_read_what_their_mirrors_read() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        let all = |t: Taste| PersonaTraits {
+            dance: t,
+            naturism: t,
+            risky: t,
+            bet: t,
+            fighting: t,
+            camping: t,
+            ..Default::default()
+        };
+        for a in [
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
+            UserAction::SeafoodTogether,
+        ] {
+            for t in [Taste::Love, Taste::Dislike] {
+                assert_eq!(taste_of(&a, &all(t)), None, "{a:?}");
+            }
+        }
+        for t in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            let p = PersonaTraits {
+                naturism: t,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&UserAction::CatchFishNakedTogether, &p), Some(t));
+            assert_eq!(
+                taste_of(&UserAction::CatchFishNakedTogether, &p),
+                taste_of(&UserAction::HikeNakedTogether, &p)
+            );
+        }
+        // In the world without clothes it rolls nothing, and in the battle
+        // maidens' world a neutral key reads `love`, as for a naked hike.
+        for s in [Setting::Unclothed, Setting::BattleMaidens] {
+            let p = PersonaTraits {
+                setting: s,
+                ..Default::default()
+            };
+            assert_eq!(
+                taste_of(&UserAction::CatchFishNakedTogether, &p),
+                taste_of(&UserAction::HikeNakedTogether, &p),
+                "{s:?}"
+            );
+        }
+        for a in [
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
+            UserAction::CatchFishNakedTogether,
+            UserAction::SeafoodTogether,
+        ] {
+            let e = action_msg(a.clone());
+            for s in Setting::ALL {
+                assert!(!world_ruled_out(&e, s), "{a:?} {s:?}");
+            }
+            for roll in [0.0, 0.99] {
+                assert!(!period_refuses(&e, true, roll), "{a:?} is not in water");
+            }
+            assert!(!together_ruled_out(&e, true, 0.0), "{a:?}");
+            assert!(!romance_ruled_out(&e, 0.0), "{a:?}");
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §5: the two games read `bet` when it is `love` or `dislike` and
+    /// nothing otherwise, never `risky`; the cooking challenge reads no key.
+    #[test]
+    fn the_two_games_read_bet_alone_and_the_cooking_challenge_reads_nothing() {
+        use crate::events::{PersonaTraits, Taste::*};
+        use crate::needs::Habits;
+        for a in [UserAction::PlayMahjong, UserAction::PlayPoker] {
+            let e = action_msg(a.clone());
+            let lover = PersonaTraits {
+                bet: Love,
+                risky: Dislike,
+                ..Default::default()
+            };
+            assert_eq!(taste_roll(&e, &lover, 0.0), Some(ActionResponse::Accept));
+            assert_eq!(
+                taste_roll(&e, &lover, LOVER_ACCEPT - 1e-9),
+                Some(ActionResponse::Accept),
+                "{a:?}"
+            );
+            assert_eq!(taste_roll(&e, &lover, LOVER_ACCEPT), None, "{a:?}");
+            let hater = PersonaTraits {
+                bet: Dislike,
+                risky: Love,
+                ..Default::default()
+            };
+            assert_eq!(
+                taste_roll(&e, &hater, UNUSED_SUBSTANCE_ACCEPT),
+                Some(ActionResponse::Refuse),
+                "{a:?}"
+            );
+            assert_eq!(
+                taste_roll(&e, &hater, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                None,
+                "{a:?}"
+            );
+            // A neutral or absent `bet` rolls nothing, whatever `risky` says.
+            for risky in [Love, Neutral, Dislike] {
+                let p = PersonaTraits {
+                    risky,
+                    ..Default::default()
+                };
+                assert_eq!(taste_of(&a, &p), None, "{a:?} {risky:?}");
+                for roll in [0.0, 0.99] {
+                    assert_eq!(taste_roll(&e, &p, roll), None, "{a:?} {risky:?}");
+                }
+            }
+        }
+        let cook_off = action_msg(UserAction::ChallengeCooking);
+        for t in [Love, Dislike] {
+            let p = PersonaTraits {
+                dance: t,
+                naturism: t,
+                risky: t,
+                bet: t,
+                fighting: t,
+                camping: t,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&UserAction::ChallengeCooking, &p), None);
+            for roll in [0.0, 0.99] {
+                assert_eq!(taste_roll(&cook_off, &p, roll), None);
+            }
+        }
+        // Not a meal: the habit roll does not read it, nor the two games.
+        let no_cooking = with_habits(Habits {
+            cooking: Some(false),
+            gluttony: Some(false),
+            diet: Some(true),
+            ..Habits::default()
+        });
+        for a in [
+            UserAction::ChallengeCooking,
+            UserAction::PlayMahjong,
+            UserAction::PlayPoker,
+        ] {
+            let e = action_msg(a.clone());
+            assert!(!refuses_give(&e, &no_cooking, 0.99), "{a:?}");
+            for s in crate::events::Setting::ALL {
+                assert!(!world_ruled_out(&e, s), "{a:?} {s:?}");
+            }
+            assert!(!romance_ruled_out(&e, 0.0), "{a:?}");
+        }
     }
 
     /// Spec 2026-12-06 §2.2: a hot pot is a dish she takes, but the habit

@@ -231,9 +231,16 @@ pub enum UserActionKind {
     CampTogether,
     BbqTogether,
     HuntTogether,
+    FarmTogether,
+    CatchFishTogether,
+    CatchFishNakedTogether,
+    SeafoodTogether,
     CustomTogether,
     Challenge,
     Bet,
+    PlayMahjong,
+    PlayPoker,
+    ChallengeCooking,
     Custom,
     Tip,
     Gift,
@@ -539,11 +546,22 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// accepted, the pair is `engaged`. `break_up` ends the relationship and
 /// starts no event: it is refused unless the pair's status is breakable
 /// (`dating`, `partner`, `fwb`, `situationship`, `engaged`); accepted, the
-/// pair is `ex`, and refused, a cold war starts. On a BYOC instance no status
-/// moves: `propose` is hers to answer and `break_up` is always refused. On a
-/// date both act on the inviting session's relationship. `challenge` and `bet`
-/// ask whether she takes the user up on it; no winner is decided and a
-/// refusal costs nothing.
+/// pair is `ex` and a chemistry line at `0` or above lands in tier −1 (both
+/// its axes at −0.075), and refused, a cold war starts. On a BYOC instance no
+/// status moves: `propose` is hers to answer and `break_up` is always refused.
+/// On a date both act on the inviting session's relationship. `challenge` and
+/// `bet` ask whether she takes the user up on it; no winner is decided and a
+/// refusal costs nothing. `play_mahjong`, `play_poker` and
+/// `challenge_cooking` are asked the same way and start no event; her `bet`
+/// key, when `love` or `dislike`, is rolled before the judge on the two
+/// games. `farm_together` → `farming_together`, `catch_fish_together` →
+/// `catching_fish_together` and `catch_fish_naked_together` →
+/// `naked_catching_fish_together` (two to three hours each) and
+/// `seafood_together` → `eating_seafood_together` (one hour) start an event as
+/// the other together actions do. A refused `farm_together` or
+/// `catch_fish_together` costs bond, a refused `catch_fish_naked_together`
+/// bond and chemistry; an accepted `seafood_together` also counts as a `give`
+/// of one cuisine.
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct UserActionDto {
     #[serde(rename = "type")]
@@ -901,12 +919,19 @@ impl UserActionDto {
             UserActionKind::CampTogether => UserAction::CampTogether,
             UserActionKind::BbqTogether => UserAction::BbqTogether,
             UserActionKind::HuntTogether => UserAction::HuntTogether,
+            UserActionKind::FarmTogether => UserAction::FarmTogether,
+            UserActionKind::CatchFishTogether => UserAction::CatchFishTogether,
+            UserActionKind::CatchFishNakedTogether => UserAction::CatchFishNakedTogether,
+            UserActionKind::SeafoodTogether => UserAction::SeafoodTogether,
             UserActionKind::CustomTogether => UserAction::CustomTogether {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom_together")?,
             },
             UserActionKind::Challenge => UserAction::Challenge,
             UserActionKind::Bet => UserAction::Bet,
+            UserActionKind::PlayMahjong => UserAction::PlayMahjong,
+            UserActionKind::PlayPoker => UserAction::PlayPoker,
+            UserActionKind::ChallengeCooking => UserAction::ChallengeCooking,
             UserActionKind::Custom => UserAction::Custom {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom")?,
@@ -6638,6 +6663,79 @@ mod validate_payload_tests {
             )
             .unwrap_or_else(|| panic!("history parses a stored {wire}"));
             assert_eq!(view.action.kind, kind);
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4, §5: seven actions, none with a field; `fkk` goes with the four
+    /// together actions only.
+    #[test]
+    fn the_seven_actions_of_v2_11_3_map_one_to_one() {
+        let together = [
+            (
+                "farm_together",
+                UserActionKind::FarmTogether,
+                UserAction::FarmTogether,
+            ),
+            (
+                "catch_fish_together",
+                UserActionKind::CatchFishTogether,
+                UserAction::CatchFishTogether,
+            ),
+            (
+                "catch_fish_naked_together",
+                UserActionKind::CatchFishNakedTogether,
+                UserAction::CatchFishNakedTogether,
+            ),
+            (
+                "seafood_together",
+                UserActionKind::SeafoodTogether,
+                UserAction::SeafoodTogether,
+            ),
+        ];
+        let social = [
+            (
+                "play_mahjong",
+                UserActionKind::PlayMahjong,
+                UserAction::PlayMahjong,
+            ),
+            (
+                "play_poker",
+                UserActionKind::PlayPoker,
+                UserAction::PlayPoker,
+            ),
+            (
+                "challenge_cooking",
+                UserActionKind::ChallengeCooking,
+                UserAction::ChallengeCooking,
+            ),
+        ];
+        for (is_together, (wire, kind, want)) in together
+            .into_iter()
+            .map(|c| (true, c))
+            .chain(social.into_iter().map(|c| (false, c)))
+        {
+            let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
+                .unwrap_or_else(|e| panic!("{wire}: {e}"));
+            assert_eq!(dto.to_core().unwrap(), want, "{wire}");
+            assert_eq!(
+                serde_json::to_value(&dto).unwrap(),
+                serde_json::json!({"type": wire})
+            );
+            for response in ["accept", "refuse"] {
+                let view = UserActionView::from_metadata_action(
+                    &serde_json::json!({"type": wire, "response": response}),
+                )
+                .unwrap_or_else(|| panic!("history parses a stored {wire}"));
+                assert_eq!(view.action.kind, kind);
+            }
+            let with_fkk: UserActionDto =
+                serde_json::from_value(serde_json::json!({"type": wire, "fkk": true})).unwrap();
+            assert_eq!(with_fkk.to_core().is_ok(), is_together, "{wire} with fkk");
+            let styled: UserActionDto =
+                serde_json::from_value(serde_json::json!({"type": wire, "style": "tango"}))
+                    .unwrap();
+            assert!(styled.to_core().is_err(), "{wire} takes no style");
         }
     }
 

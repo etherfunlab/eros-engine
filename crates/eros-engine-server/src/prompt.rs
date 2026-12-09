@@ -29,7 +29,7 @@ use eros_engine_core::affinity::Affinity;
 use eros_engine_core::effects::{ActiveEffect, EffectPhase};
 use eros_engine_core::events::Undress;
 use eros_engine_core::persona::CompanionPersona;
-use eros_engine_core::relationship::{composed_relation, RelationshipStatus};
+use eros_engine_core::relationship::{relation_name, RelationshipStatus};
 use eros_engine_core::scope::{romance_compatible, AffinityScope};
 use eros_engine_core::types::PromptTrait;
 use eros_engine_core::types::QuotedMessage;
@@ -460,7 +460,14 @@ pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String
     )
 }
 
-/// The `[relationship]` block: who the user is to the persona, in up to three
+/// How she is with an ex, the one line the `[relationship]` block adds while
+/// the status is `ex` (spec
+/// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+/// §3.2).
+const EX_MANNER: &str =
+    "你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定";
+
+/// The `[relationship]` block: who the user is to the persona, in up to four
 /// lines, each present only when it has something to say. Identity only; how
 /// she acts on it stays [mood]'s and [feelings]'s job.
 ///
@@ -468,13 +475,17 @@ pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String
 /// - the composed relation of the pair's two signed tiers, `论感情，你们现在是{名}`
 ///   after a status line and `你是用户的{名}` without one; a cell with a line
 ///   at tier −2 or below names the pair instead, `你和用户目前的关系是{名}`
-///   (spec 2026-12-08-affinity-51-design.md §6.4). A pair that is not
-///   romantically compatible reads chemistry tier 1;
+///   (spec 2026-12-08-affinity-51-design.md §6.4). While the status is `ex`
+///   the name is the ex relation (spec
+///   2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+///   §3.1). A pair that is not romantically compatible reads chemistry
+///   tier 1;
+/// - [`EX_MANNER`] while the status is `ex`;
 /// - `你们正在冷战` while a cold war is on.
 ///
-/// With none of the three the block falls back to the warmth × patience
+/// With none of them the block falls back to the warmth × patience
 /// quadrant split at 0.5, under the same scope gate [mood] applies to a
-/// missing axis. The three settled lines are conclusions about the pair, not
+/// missing axis. The settled lines are conclusions about the pair, not
 /// an axis steering the reply, so no single axis gates them: only a missing
 /// affinity or an empty scope omits the block.
 fn relationship_ground(
@@ -496,7 +507,7 @@ fn relationship_ground(
     } else {
         1
     };
-    let composed = composed_relation(bond_tier, chem_tier).map(|c| {
+    let composed = relation_name(a.relationship.status, bond_tier, chem_tier).map(|c| {
         if status.is_some() {
             format!("论感情，你们现在是{}", c.zh)
         } else if bond_tier <= -2 || chem_tier <= -2 {
@@ -505,11 +516,16 @@ fn relationship_ground(
             format!("你是用户的{}", c.zh)
         }
     });
+    let ex_manner =
+        (a.relationship.status == RelationshipStatus::Ex).then(|| EX_MANNER.to_string());
     let cold_war = a
         .relationship
         .cold_war()
         .then(|| "你们正在冷战".to_string());
-    let mut lines: Vec<String> = [status, composed, cold_war].into_iter().flatten().collect();
+    let mut lines: Vec<String> = [status, composed, ex_manner, cold_war]
+        .into_iter()
+        .flatten()
+        .collect();
     if lines.is_empty() {
         if !(scope.warmth && scope.patience) {
             return String::new();
@@ -979,9 +995,16 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::CampTogether => "想和你一起露营".into(),
         UserAction::BbqTogether => "想和你一起烧烤".into(),
         UserAction::HuntTogether => "想和你一起打猎".into(),
+        UserAction::FarmTogether => "想和你一起种田".into(),
+        UserAction::CatchFishTogether => "想和你一起捕鱼".into(),
+        UserAction::CatchFishNakedTogether => "想和你一起裸身捕鱼".into(),
+        UserAction::SeafoodTogether => "想和你一起吃海鲜".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
+        UserAction::PlayMahjong => "想和你打麻将".into(),
+        UserAction::PlayPoker => "想和你打扑克".into(),
+        UserAction::ChallengeCooking => "向你发起厨艺挑战".into(),
         UserAction::Custom { text } => text.clone(),
         UserAction::Tip { amount_usd } => {
             format!("给你发了一个红包，相当于{}", tip_value_noun(*amount_usd))
@@ -1497,6 +1520,10 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         CampingTogether => "和对方一起露营",
         BarbecuingTogether => "和对方一起烧烤",
         HuntingTogether => "和对方一起打猎",
+        FarmingTogether => "和对方一起种田",
+        CatchingFishTogether => "和对方一起捕鱼",
+        NakedCatchingFishTogether => "和对方一起裸身捕鱼",
+        EatingSeafoodTogether => "和对方一起吃海鲜",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -2035,8 +2062,10 @@ pub(crate) fn social_outcomes(a: &UserAction) -> Option<(&'static str, &'static 
         UserAction::Bluff => Some(("你信了", "你没信")),
         UserAction::Threaten => Some(("你被吓到了", "你没吃这一套")),
         UserAction::Trick => Some(("你上当了", "你识破了")),
-        UserAction::Challenge => Some(("你应战了", "你没应战")),
+        UserAction::Challenge | UserAction::ChallengeCooking => Some(("你应战了", "你没应战")),
         UserAction::Bet => Some(("你答应打这个赌", "你没答应")),
+        UserAction::PlayMahjong => Some(("你答应打麻将", "你没答应")),
+        UserAction::PlayPoker => Some(("你答应打扑克", "你没答应")),
         UserAction::BreakUp => Some(("你同意分手", "你不同意分手")),
         _ => None,
     }
@@ -6060,7 +6089,6 @@ mod tests {
             RelationshipStatus::Peer,
             RelationshipStatus::Fwb,
             RelationshipStatus::Situationship,
-            RelationshipStatus::Ex,
         ] {
             a.relationship.status = status;
             assert_eq!(
@@ -6077,13 +6105,80 @@ mod tests {
         for (status, noun) in [
             (RelationshipStatus::Partner, "伙伴"),
             (RelationshipStatus::Peer, "同事"),
-            (RelationshipStatus::Ex, "前任"),
         ] {
             a.relationship.status = status;
             assert_eq!(
                 relationship_ground(Some(&a), AffinityScope::full(), &p),
                 format!("\n\n[relationship]\n你是用户的{noun}")
             );
+        }
+        a.relationship.status = RelationshipStatus::Ex;
+        assert!(relationship_ground(Some(&a), AffinityScope::full(), &p)
+            .starts_with("\n\n[relationship]\n你是用户的前任\n"));
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §3: an ex reads the ex relation and the manner line, in that order,
+    /// before the cold-war line.
+    #[test]
+    fn an_ex_reads_the_ex_relation_and_the_manner_line() {
+        let p = persona_with_gender("female");
+        let manner =
+            "你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定";
+        // (1, −1) right after a break-up: the bottom pair has a name.
+        let mut a = lines(0.0, -0.075);
+        a.relationship.status = RelationshipStatus::Ex;
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            format!(
+                "\n\n[relationship]\n你是用户的前任\n论感情，你们现在是一别两宽的故人\n{manner}"
+            )
+        );
+        // (4, 4) with a cold war on.
+        let mut a = lines(0.70, 0.70);
+        a.relationship.status = RelationshipStatus::Ex;
+        a.relationship.cold_war_since = Some(chrono::Utc::now());
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            format!(
+                "\n\n[relationship]\n你是用户的前任\n论感情，你们现在是只差破镜重圆的人\n{manner}\n你们正在冷战"
+            )
+        );
+        // A negative cell keeps the same shape: the status line leads.
+        let mut a = lines(-0.5, -0.3); // (−3, −2)
+        a.relationship.status = RelationshipStatus::Ex;
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &p),
+            format!("\n\n[relationship]\n你是用户的前任\n论感情，你们现在是恩断义绝之人\n{manner}")
+        );
+    }
+
+    #[test]
+    fn an_incompatible_ex_reads_the_chemistry_one_column() {
+        let p = persona_with_gender("female");
+        for chem in [-0.3, 0.2, 0.95] {
+            let mut a = lines(0.40, chem); // bond tier 3
+            a.relationship.status = RelationshipStatus::Ex;
+            let block = relationship_ground(Some(&a), AffinityScope::bond(), &p);
+            assert!(
+                block.contains("\n论感情，你们现在是好聚好散的老友\n"),
+                "chemistry {chem}: {block}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_other_status_gains_the_manner_line_or_an_ex_name() {
+        let p = persona_with_gender("female");
+        for status in RelationshipStatus::ALL {
+            if status == RelationshipStatus::Ex {
+                continue;
+            }
+            let mut a = lines(0.70, 0.70); // (4, 4)
+            a.relationship.status = status;
+            let block = relationship_ground(Some(&a), AffinityScope::full(), &p);
+            assert!(block.contains("知心爱人"), "{status:?}: {block}");
+            assert!(!block.contains("分手"), "{status:?}: {block}");
         }
     }
 
@@ -7600,6 +7695,7 @@ mod tests {
                 NakedYogaTogether,
                 NakedHikingTogether,
                 NakedHotSpringTogether,
+                NakedCatchingFishTogether,
             ] {
                 for compatible in [true, false] {
                     assert_eq!(
@@ -7843,9 +7939,10 @@ mod tests {
     #[test]
     fn coat_applies_on_dry_naked_events() {
         use eros_engine_core::events::EventKind::{
-            CyclingTogether, HavingSexTogether, NakedDancingTogether, NakedHikingTogether,
-            NakedHorseRidingTogether, NakedMassagingTogether, NakedSkiingTogether,
-            NakedYogaTogether, StreakingTogether, SunbathingTogether, WalkingTogether,
+            CyclingTogether, HavingSexTogether, NakedCatchingFishTogether, NakedDancingTogether,
+            NakedHikingTogether, NakedHorseRidingTogether, NakedMassagingTogether,
+            NakedSkiingTogether, NakedYogaTogether, StreakingTogether, SunbathingTogether,
+            WalkingTogether,
         };
         use eros_engine_core::events::{ActionGroup, EventKind, Undress};
         const NAKED: &str = "什么都没穿";
@@ -7853,6 +7950,7 @@ mod tests {
             NakedSkiingTogether,
             NakedYogaTogether,
             NakedHikingTogether,
+            NakedCatchingFishTogether,
             NakedHorseRidingTogether,
             NakedDancingTogether,
             NakedMassagingTogether,
@@ -12894,6 +12992,33 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §3.2: the ex relation and the manner line ride in every prompt that
+    /// carries the `[relationship]` block.
+    #[test]
+    fn every_prompt_with_the_relationship_block_carries_the_ex_lines() {
+        let mut a = lines(0.40, 0.20); // (3, 2)
+        a.relationship.status = RelationshipStatus::Ex;
+        let block = "\n\n[relationship]\n你是用户的前任\n论感情，你们现在是余情未了的故人\n\
+                     你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定";
+        assert_eq!(
+            relationship_ground(Some(&a), AffinityScope::full(), &fixture_persona()),
+            block
+        );
+        let nudges = TurnNudges {
+            affirm: false,
+            share_slice: false,
+            open_question: false,
+        };
+        for (which, p) in [
+            ("default", default_prompt_of(&a, None, &[], nudges)),
+            ("focused", focused_prompt_of(&a, None)),
+            ("erotic", erotic(&a, AffinityScope::full(), None)),
+        ] {
+            assert!(p.contains(block), "{which}: {p}");
+        }
+    }
+
     #[test]
     fn an_erotic_prompt_holds_its_line_in_every_reply_mode() {
         for (score, line) in [(0.20, 0), (0.50, 0), (0.70, 1), (0.95, 2)] {
@@ -12965,6 +13090,74 @@ mod tests {
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4, §5: the words the judge, the reply and the composer read.
+    #[test]
+    fn the_seven_actions_of_v2_11_3_read_as_the_spec_says() {
+        use eros_engine_core::events::EventKind;
+        for (a, words) in [
+            (UserAction::FarmTogether, "想和你一起种田"),
+            (UserAction::CatchFishTogether, "想和你一起捕鱼"),
+            (UserAction::CatchFishNakedTogether, "想和你一起裸身捕鱼"),
+            (UserAction::SeafoodTogether, "想和你一起吃海鲜"),
+            (UserAction::PlayMahjong, "想和你打麻将"),
+            (UserAction::PlayPoker, "想和你打扑克"),
+            (UserAction::ChallengeCooking, "向你发起厨艺挑战"),
+        ] {
+            assert_eq!(action_phrase(&a), words, "{a:?}");
+            assert_eq!(action_marker(&a, None), format!("（{words}）"), "{a:?}");
+        }
+        for (k, label) in [
+            (EventKind::FarmingTogether, "和对方一起种田"),
+            (EventKind::CatchingFishTogether, "和对方一起捕鱼"),
+            (EventKind::NakedCatchingFishTogether, "和对方一起裸身捕鱼"),
+            (EventKind::EatingSeafoodTogether, "和对方一起吃海鲜"),
+        ] {
+            assert_eq!(event_label(k), label, "{k:?}");
+        }
+        // `fkk` words catching fish as it words a hike.
+        assert_eq!(
+            action_marker(&UserAction::CatchFishTogether, Some(Undress::Half)),
+            action_marker(&UserAction::HikeTogether, Some(Undress::Half)).replace("爬山", "捕鱼")
+        );
+        assert_eq!(
+            social_outcomes(&UserAction::PlayMahjong),
+            Some(("你答应打麻将", "你没答应"))
+        );
+        assert_eq!(
+            social_outcomes(&UserAction::PlayPoker),
+            Some(("你答应打扑克", "你没答应"))
+        );
+        assert_eq!(
+            social_outcomes(&UserAction::ChallengeCooking),
+            Some(("你应战了", "你没应战"))
+        );
+        for a in [
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
+            UserAction::CatchFishNakedTogether,
+            UserAction::SeafoodTogether,
+        ] {
+            assert_eq!(social_outcomes(&a), None, "{a:?}");
+        }
+        assert_eq!(
+            action_outcome(&UserAction::PlayMahjong, None, ActionResponse::Accept),
+            "对方想和你打麻将，你答应打麻将。"
+        );
+        assert_eq!(
+            action_outcome(&UserAction::PlayPoker, None, ActionResponse::Refuse),
+            "对方想和你打扑克，你没答应。"
+        );
+        assert_eq!(
+            action_outcome(&UserAction::ChallengeCooking, None, ActionResponse::Accept),
+            "对方向你发起厨艺挑战，你应战了。"
+        );
+        assert_eq!(
+            action_outcome(&UserAction::SeafoodTogether, None, ActionResponse::Refuse),
+            "对方想和你一起吃海鲜，你没有接受。"
+        );
     }
 
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.

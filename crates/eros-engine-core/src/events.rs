@@ -371,6 +371,16 @@ pub enum EventKind {
     CampingTogether,
     BarbecuingTogether,
     HuntingTogether,
+    /// She and the user farm, catch fish, catch fish naked or eat seafood:
+    /// written when she accepts the user's `farm_together`,
+    /// `catch_fish_together`, `catch_fish_naked_together` or
+    /// `seafood_together` (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4). None is world-bound and none is in water.
+    FarmingTogether,
+    CatchingFishTogether,
+    NakedCatchingFishTogether,
+    EatingSeafoodTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -485,7 +495,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 63] = [
+    pub const SPECIAL: [EventKind; 67] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -548,6 +558,10 @@ impl EventKind {
         EventKind::CampingTogether,
         EventKind::BarbecuingTogether,
         EventKind::HuntingTogether,
+        EventKind::FarmingTogether,
+        EventKind::CatchingFishTogether,
+        EventKind::NakedCatchingFishTogether,
+        EventKind::EatingSeafoodTogether,
         EventKind::CustomTogether,
     ];
 
@@ -557,7 +571,7 @@ impl EventKind {
     /// actions-bath-outfit-chemistry-drop-and-custom-together-design.md §6;
     /// spec 2026-11-27-together-action-groups-design.md §5.1). A test pins it
     /// to `together_group`.
-    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 14] = [
+    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 15] = [
         EventKind::ShoweringTogether,
         EventKind::BathingTogether,
         EventKind::HavingSexTogether,
@@ -572,6 +586,7 @@ impl EventKind {
         EventKind::NakedHotSpringTogether,
         EventKind::NakedDancingTogether,
         EventKind::NakedMassagingTogether,
+        EventKind::NakedCatchingFishTogether,
     ];
 
     /// The kinds under which she holds back her `bathe_together` and
@@ -760,6 +775,10 @@ impl EventKind {
             EventKind::CampingTogether => "camping_together",
             EventKind::BarbecuingTogether => "barbecuing_together",
             EventKind::HuntingTogether => "hunting_together",
+            EventKind::FarmingTogether => "farming_together",
+            EventKind::CatchingFishTogether => "catching_fish_together",
+            EventKind::NakedCatchingFishTogether => "naked_catching_fish_together",
+            EventKind::EatingSeafoodTogether => "eating_seafood_together",
         }
     }
 
@@ -863,6 +882,7 @@ impl EventKind {
             | QuarrelingTogether
             | CarBuyingTogether
             | BarbecuingTogether
+            | EatingSeafoodTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether
             | FightingTogether
@@ -879,6 +899,9 @@ impl EventKind {
             | FormalDinnerTogether
             | CampingTogether
             | HuntingTogether
+            | FarmingTogether
+            | CatchingFishTogether
+            | NakedCatchingFishTogether
             | TempWork
             | ExMessage
             | GotHitByStranger
@@ -1020,7 +1043,8 @@ impl EventKind {
             | NakedSkiingTogether
             | NakedHotSpringTogether
             | NakedDancingTogether
-            | NakedMassagingTogether => Some(ActionGroup::Nude),
+            | NakedMassagingTogether
+            | NakedCatchingFishTogether => Some(ActionGroup::Nude),
             AdventuringTogether
             | CommittingCrimeTogether
             | PlayingWithFireTogether
@@ -1065,7 +1089,10 @@ impl EventKind {
             | QuarrelingTogether
             | CarBuyingTogether
             | CampingTogether
-            | BarbecuingTogether => Some(ActionGroup::General),
+            | BarbecuingTogether
+            | FarmingTogether
+            | CatchingFishTogether
+            | EatingSeafoodTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -1106,6 +1133,7 @@ impl EventKind {
             NakedHorseRidingTogether => Some(HorseRidingTogether),
             NakedDancingTogether => Some(DancingTogether),
             NakedMassagingTogether => Some(MassagingTogether),
+            NakedCatchingFishTogether => Some(CatchingFishTogether),
             _ => None,
         }
     }
@@ -1404,6 +1432,10 @@ fn rule(kind: EventKind) -> Rule {
         CampingTogether => (0.0, 0, Lasts::Hours(2, 3)),
         BarbecuingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         HuntingTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        FarmingTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        CatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        NakedCatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        EatingSeafoodTogether => (0.0, 0, Lasts::Hours(1, 1)),
     };
     Rule {
         weight,
@@ -4154,7 +4186,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 85);
-        assert_eq!(EventKind::SPECIAL.len(), 63);
+        assert_eq!(EventKind::SPECIAL.len(), 67);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -6021,7 +6053,8 @@ mod tests {
                 NakedSkiingTogether,
                 NakedHotSpringTogether,
                 NakedDancingTogether,
-                NakedMassagingTogether
+                NakedMassagingTogether,
+                NakedCatchingFishTogether,
             ]
         );
         assert_eq!(
@@ -6100,6 +6133,7 @@ mod tests {
             (FreeDivingTogether, ScubaDivingTogether),
             (NakedSurfingTogether, SurfingTogether),
             (NakedSkiingTogether, SkiingTogether),
+            (NakedCatchingFishTogether, CatchingFishTogether),
         ];
         for k in every() {
             let want = pairs.iter().find(|(n, _)| *n == k).map(|(_, c)| *c);
@@ -7948,12 +7982,12 @@ mod tests {
     }
 
     #[test]
-    fn the_naturism_counterparts_are_the_eleven() {
+    fn the_naturism_counterparts_are_the_twelve() {
         let have: Vec<_> = EventKind::SPECIAL
             .into_iter()
             .filter(|k| k.has_naturism_counterpart())
             .collect();
-        assert_eq!(have.len(), 11);
+        assert_eq!(have.len(), 12);
         for k in [
             JoggingTogether,
             HikingTogether,
@@ -7966,8 +8000,110 @@ mod tests {
             HorseRidingTogether,
             DancingTogether,
             MassagingTogether,
+            CatchingFishTogether,
         ] {
             assert!(k.has_naturism_counterpart(), "{k:?}");
+        }
+    }
+
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §4: each of the four has every property of the kind it mirrors. None
+    /// is drawn, world-bound or in water.
+    #[test]
+    fn the_four_together_kinds_of_v2_11_3_mirror_their_models() {
+        for (kind, model, wire) in [
+            (FarmingTogether, CampingTogether, "farming_together"),
+            (
+                CatchingFishTogether,
+                HikingTogether,
+                "catching_fish_together",
+            ),
+            (
+                NakedCatchingFishTogether,
+                NakedHikingTogether,
+                "naked_catching_fish_together",
+            ),
+            (
+                EatingSeafoodTogether,
+                BarbecuingTogether,
+                "eating_seafood_together",
+            ),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
+            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            assert_eq!(kind.category(), model.category(), "{kind:?}");
+            assert_eq!(kind.slot(), model.slot(), "{kind:?}");
+            assert_eq!(kind.place(), model.place(), "{kind:?}");
+            assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
+            assert!(!kind.speaks_emotionally(), "{kind:?}");
+            for roll in [0.0, 0.5, 0.99] {
+                assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
+            }
+            assert_eq!(
+                kind.has_naturism_counterpart(),
+                model.has_naturism_counterpart(),
+                "{kind:?}"
+            );
+            for compatible in [true, false] {
+                assert_eq!(
+                    kind.undressed_by_fkk(true, compatible),
+                    model.undressed_by_fkk(true, compatible),
+                    "{kind:?} {compatible}"
+                );
+            }
+            assert_eq!(
+                EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind),
+                EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&model),
+                "{kind:?}"
+            );
+            assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&kind));
+            assert!(!EventKind::SEX.contains(&kind));
+            assert!(!kind.is_wet(), "{kind:?}");
+            assert!(!kind.may_be_offline(), "{kind:?}");
+            for s in Setting::ALL {
+                assert!(kind.fits(s), "{kind:?} fits {s:?}");
+            }
+            for rung in 0..=5 {
+                assert!(
+                    !is_told(kind, rung, &PersonaTraits::default()),
+                    "rung {rung}"
+                );
+            }
+        }
+        for k in [FarmingTogether, CatchingFishTogether, EatingSeafoodTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
+            assert_eq!(k.clothed_counterpart(), None, "{k:?}");
+        }
+        assert_eq!(
+            NakedCatchingFishTogether.together_group(),
+            Some(ActionGroup::Nude)
+        );
+        assert_eq!(
+            NakedCatchingFishTogether.clothed_counterpart(),
+            Some(CatchingFishTogether)
+        );
+        // Catching fish is half-and-half under `fkk` for a compatible pair,
+        // as a hike is; farming and seafood have no naturism counterpart.
+        assert_eq!(
+            CatchingFishTogether.undressed_by_fkk(true, true),
+            Some(Undress::Half)
+        );
+        assert_eq!(CatchingFishTogether.undressed_by_fkk(true, false), None);
+        for k in [FarmingTogether, EatingSeafoodTogether] {
+            assert_eq!(k.undressed_by_fkk(true, false), Some(Undress::Naked));
+        }
+        for k in [
+            FarmingTogether,
+            CatchingFishTogether,
+            NakedCatchingFishTogether,
+        ] {
+            assert_eq!(lasts(k, 0.0), Duration::hours(2), "{k:?}");
+            assert_eq!(lasts(k, 0.99), Duration::hours(3), "{k:?}");
+        }
+        for roll in [0.0, 0.99] {
+            assert_eq!(lasts(EatingSeafoodTogether, roll), Duration::hours(1));
         }
     }
 
