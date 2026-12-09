@@ -1111,6 +1111,19 @@ impl EventKind {
             .any(|k| k.clothed_counterpart() == Some(self))
     }
 
+    /// How far this kind undresses her while it is her foreground, whatever
+    /// the pair (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6.2): half while she changes clothes, half
+    /// while she does her makeup unless her `decorum` is `love`. `None` for
+    /// every other kind. It reaches her clothing alone, never a label.
+    pub fn dressing_undress(self, decorum: Taste) -> Option<Undress> {
+        match self {
+            EventKind::ChangingClothes => Some(Undress::Half),
+            EventKind::DoingMakeup if decorum != Taste::Love => Some(Undress::Half),
+            _ => None,
+        }
+    }
+
     /// How far a user's `fkk` undresses this together kind (spec
     /// 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` without `fkk`,
     /// for a kind no together action places and for the naturism and passion
@@ -2033,6 +2046,11 @@ pub struct PersonaTraits {
     /// thunder-design.md §5).
     pub fighting: Taste,
     pub camping: Taste,
+    /// `art_metadata.decorum`: a reply sentence, a line for the wardrobe
+    /// steward, and, as `love`, what keeps her dressed while she does her
+    /// makeup (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6.2).
+    pub decorum: Taste,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
@@ -6678,6 +6696,31 @@ mod tests {
             }
             for background in [Hospitalized, PostSurgery, TravelingTogether] {
                 assert!(!rules_out(background, k), "{background:?} -> {k:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: half undone while she changes, whatever her
+    /// `decorum`; while she does her makeup unless it is `love`; no other
+    /// kind. The labels stay plain: no fkk undress.
+    #[test]
+    fn decorum_love_keeps_her_dressed_only_for_makeup() {
+        for decorum in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            assert_eq!(
+                ChangingClothes.dressing_undress(decorum),
+                Some(Undress::Half),
+                "{decorum:?}"
+            );
+            let makeup = (decorum != Taste::Love).then_some(Undress::Half);
+            assert_eq!(DoingMakeup.dressing_undress(decorum), makeup, "{decorum:?}");
+            for k in [Reading, Showering, JoggingTogether, Strip] {
+                assert_eq!(k.dressing_undress(decorum), None, "{k:?}");
+            }
+        }
+        for k in [DoingMakeup, ChangingClothes] {
+            for compatible in [true, false] {
+                assert_eq!(k.undressed_by_fkk(true, compatible), None, "{k:?}");
             }
         }
     }

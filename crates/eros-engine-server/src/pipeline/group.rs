@@ -635,7 +635,11 @@ pub(crate) fn run_group_turn(
                     .await
                 {
                     Ok(current) => (
-                        foreground_undress(&current, compatible),
+                        foreground_undress(
+                            &current,
+                            compatible,
+                            crate::prompt::persona_traits(&seat.persona).decorum,
+                        ),
                         current.foreground.as_ref().map(|e| e.kind),
                     ),
                     Err(e) => {

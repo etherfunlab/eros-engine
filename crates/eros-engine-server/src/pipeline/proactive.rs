@@ -845,8 +845,12 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         // no `fkk` undresses her (spec 2026-12-09-unclothed-world-battle-
         // maidens-and-four-wear-styles-design.md §2.2, §2.4).
         engine_clothing: crate::prompt::world_clothing(&g.persona),
-        undress: foreground_undress(&current, compatible)
-            .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
+        undress: foreground_undress(
+            &current,
+            compatible,
+            crate::prompt::persona_traits(&g.persona).decorum,
+        )
+        .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
         torn: crate::pipeline::turn::torn_in_fight(
             traits.setting,
             current.foreground.as_ref().map(|e| e.kind),
@@ -3032,6 +3036,81 @@ mod stream_tests {
             } else {
                 assert!(system.contains("- 此刻的穿着：女仆装"), "{system}");
                 assert!(!system.contains(&half), "{system}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: her own message while she changes clothes
+    /// carries her outfit half undone, for any pair; while she does her
+    /// makeup only without `decorum: love`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_message_while_she_changes_or_does_her_makeup_is_half_undone(pool: PgPool) {
+        let state = state_for(pool.clone(), "http://127.0.0.1:9");
+        let half = crate::prompt::half_undressed("女仆装");
+        for (kind, compatible, decorum, undone) in [
+            ("changing_clothes", true, None, true),
+            ("changing_clothes", false, None, true),
+            ("changing_clothes", false, Some("love"), true),
+            ("doing_makeup", false, None, true),
+            ("doing_makeup", false, Some("love"), false),
+        ] {
+            let now = Utc::now();
+            let mut g = Greeting {
+                now: NowContext {
+                    now,
+                    ..Default::default()
+                },
+                affinity_scope: if compatible {
+                    AffinityScope::full()
+                } else {
+                    AffinityScope::default()
+                },
+                ..greeting(&state).await
+            };
+            if let Some(d) = decorum {
+                g.persona.genome.art_metadata = json!({ "decorum": d });
+            }
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'k', $3, now() - interval '10 minutes', \
+                         now() + interval '20 minutes')",
+            )
+            .bind(g.instance_id)
+            .bind(g.session_id)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+            crate::pipeline::scene::test_support::seed_picture(
+                &pool,
+                g.instance_id,
+                "女仆装",
+                Some("engine"),
+                Some("maid"),
+                now - chrono::Duration::minutes(5),
+            )
+            .await;
+
+            let prep = prepare(&state, &g).await.unwrap();
+            let system = prep
+                .chat_req
+                .messages
+                .iter()
+                .filter(|m| m.role == "system")
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let case = format!("{kind} {compatible} {decorum:?}");
+            if undone {
+                assert!(
+                    system.contains(&format!("- 此刻的穿着：{half}")),
+                    "{case}: {system}"
+                );
+            } else {
+                assert!(system.contains("- 此刻的穿着：女仆装"), "{case}: {system}");
+                assert!(!system.contains(&half), "{case}: {system}");
             }
         }
     }

@@ -1085,6 +1085,7 @@ mod tests {
             chemistry,
             coin: true,
             cold: false,
+            decorum: Default::default(),
         }
     }
 

@@ -2343,11 +2343,16 @@ pub(crate) struct WaterWear {
     pub chemistry: f64,
     pub coin: bool,
     pub cold: bool,
+    /// The card's `decorum`: what keeps her dressed while she does her makeup
+    /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2).
+    pub decorum: eros_engine_core::events::Taste,
 }
 
 impl WaterWear {
-    /// The persona's gender, card virginity and `fear_cold`, the pair's
-    /// compatibility and chemistry as `pair` reads them, and a fair coin.
+    /// The persona's gender, card virginity, `fear_cold` and `decorum`, the
+    /// pair's compatibility and chemistry as `pair` reads them, and a fair
+    /// coin.
     pub(crate) fn of(persona: &CompanionPersona, pair: eros_engine_core::scope::PairRead) -> Self {
         let traits = persona_traits(persona);
         WaterWear {
@@ -2357,7 +2362,21 @@ impl WaterWear {
             chemistry: pair.chemistry,
             coin: rand::thread_rng().gen(),
             cold: traits.fear_cold,
+            decorum: traits.decorum,
         }
+    }
+
+    /// How far her foreground of `kind` undresses her, with the user's `fkk`
+    /// on it: the `fkk` undress by this pair, else the undress the kind
+    /// itself carries (spec 2026-12-09-world-classes-six-together-actions-
+    /// leaf-makeup-thunder-design.md §6.2).
+    pub(crate) fn undress(
+        &self,
+        kind: eros_engine_core::events::EventKind,
+        fkk: bool,
+    ) -> Option<eros_engine_core::events::Undress> {
+        kind.undressed_by_fkk(fkk, self.romance_compatible)
+            .or_else(|| kind.dressing_undress(self.decorum))
     }
 
     /// Whether her sex history can change the line: a swim or a hot spring,
@@ -2593,6 +2612,9 @@ pub(crate) fn persona_traits(
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
         camping: meta_str(persona, "camping")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        decorum: meta_str(persona, "decorum")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
         machine,
@@ -7414,6 +7436,7 @@ mod tests {
             chemistry,
             coin,
             cold: false,
+            decorum: Default::default(),
         }
     }
 
@@ -8316,6 +8339,7 @@ mod tests {
                 underwear: Default::default(),
                 fighting: Default::default(),
                 camping: Default::default(),
+                decorum: Default::default(),
                 machine: false,
                 period: true,
             }
@@ -12967,6 +12991,7 @@ mod tests {
                     chemistry,
                     coin: false,
                     cold: false,
+                    decorum: Default::default(),
                 };
                 for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
                     assert_eq!(
