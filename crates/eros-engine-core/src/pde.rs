@@ -135,7 +135,11 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// none. An `ask_wear` of `underwear` reads `underwear` when it is `love` or
 /// `dislike` and `naturism` otherwise, and one of `lingerie` reads
 /// `underwear` when it is `love` or `dislike` and nothing otherwise (spec
-/// 2026-12-09-card-v1-6-1-design.md §5.5). An action her fear covers
+/// 2026-12-09-card-v1-6-1-design.md §5.5). A `fight_together` or
+/// `spar_together` reads `fighting` when it is `love` or `dislike`, `risky`
+/// otherwise, and a `camp_together` reads `camping` (spec 2026-12-09-world-
+/// classes-six-together-actions-leaf-makeup-thunder-design.md §5). An action
+/// her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
 fn taste_of(
@@ -150,6 +154,11 @@ fn taste_of(
             Taste::Neutral => persona.risky,
             bet => bet,
         }),
+        UserAction::FightTogether | UserAction::SparTogether => Some(match persona.fighting {
+            Taste::Neutral => persona.risky,
+            fighting => fighting,
+        }),
+        UserAction::CampTogether => Some(persona.camping),
         UserAction::Tip { .. } if persona.loves_money => Some(Taste::Love),
         UserAction::Give { item, .. } if persona.loves_money && is_valuable(*item) => {
             Some(Taste::Love)
@@ -2888,6 +2897,70 @@ mod tests {
             [crate::affinity::AffinityLine::Chemistry]
         );
         assert_eq!(UserAction::MushroomTogether.consumed(), None);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: `fighting` reads a fight and a spar ahead of
+    /// `risky` when it is `love` or `dislike`; an adventure and a hunt read
+    /// `risky` whatever it says.
+    #[test]
+    fn fighting_reads_fights_ahead_of_risky() {
+        use crate::events::{PersonaTraits, Taste};
+        let tastes = [Taste::Love, Taste::Neutral, Taste::Dislike];
+        for fighting in tastes {
+            for risky in tastes {
+                let p = PersonaTraits {
+                    fighting,
+                    risky,
+                    ..Default::default()
+                };
+                let want = match fighting {
+                    Taste::Neutral => risky,
+                    f => f,
+                };
+                for a in [UserAction::FightTogether, UserAction::SparTogether] {
+                    assert_eq!(taste_of(&a, &p), Some(want), "{a:?} {fighting:?} {risky:?}");
+                }
+                for a in [UserAction::AdventureTogether, UserAction::HuntTogether] {
+                    assert_eq!(taste_of(&a, &p), Some(risky), "{a:?} {fighting:?}");
+                }
+                assert_eq!(taste_of(&UserAction::QuarrelTogether, &p), None);
+            }
+        }
+        let lover = PersonaTraits {
+            fighting: Taste::Love,
+            ..Default::default()
+        };
+        let spar = action_msg(UserAction::SparTogether);
+        assert_eq!(taste_roll(&spar, &lover, 0.0), Some(ActionResponse::Accept));
+        assert_eq!(taste_roll(&spar, &lover, 0.99), None);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: `camping` reads `camp_together` alone.
+    #[test]
+    fn camping_reads_camp_together() {
+        use crate::events::{PersonaTraits, Taste};
+        for camping in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            let p = PersonaTraits {
+                camping,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&UserAction::CampTogether, &p), Some(camping));
+            assert_eq!(taste_of(&UserAction::HikeTogether, &p), None);
+        }
+        let camp = action_msg(UserAction::CampTogether);
+        for roll in [0.0, 0.5, 0.99] {
+            assert_eq!(taste_roll(&camp, &PersonaTraits::default(), roll), None);
+        }
+        let hater = PersonaTraits {
+            camping: Taste::Dislike,
+            ..Default::default()
+        };
+        assert_eq!(
+            taste_roll(&camp, &hater, 0.99),
+            Some(ActionResponse::Refuse)
+        );
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-

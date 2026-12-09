@@ -2587,6 +2587,12 @@ pub(crate) fn persona_traits(
         underwear: meta_str(persona, "underwear")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
+        fighting: meta_str(persona, "fighting")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        camping: meta_str(persona, "camping")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2781,11 +2787,13 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// What the card says about her character, as the sentences that follow the
 /// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
 /// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
-/// §3), concatenated in this order and empty when none applies: `reading`,
-/// `bet`, `traditional`, `loves_family`, `loves_money`, `fear_cold`,
-/// `fear_heat`, `narcissistic`, `decorum`, `politics`, `empathy`, `carsick`,
-/// `avoidant`, `likes_butt`, `likes_chest`, `likes_legs`, `gaming`,
-/// `love_animal`, `underwear`. A boolean says something only as JSON `true`,
+/// §3; spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+/// thunder-design.md §5), concatenated in this order and empty when none
+/// applies: `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
+/// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
+/// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
+/// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
+/// `camping`. A boolean says something only as JSON `true`,
 /// except `empathy` and `avoidant`, which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
@@ -2876,6 +2884,8 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         gaming,
         animal,
         taste("underwear", "你爱穿好看的内衣。", "你不爱穿内衣。"),
+        taste("fighting", "你爱打架。", "你不爱打架。"),
+        taste("camping", "你爱露营。", "你不爱露营。"),
     ]
     .concat()
 }
@@ -8300,6 +8310,8 @@ mod tests {
                 animal_lover: false,
                 bird_lover: false,
                 underwear: Default::default(),
+                fighting: Default::default(),
+                camping: Default::default(),
                 machine: false,
                 period: true,
             }
@@ -11181,6 +11193,58 @@ mod tests {
         set_meta(&mut p, "love_animal", serde_json::json!("cat"));
         set_meta(&mut p, "underwear", serde_json::json!("love"));
         assert_eq!(trait_sentences(&p), "你喜欢猫。你爱穿好看的内衣。");
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5.
+    #[test]
+    fn the_fighting_and_camping_keys_follow_underwear_and_reach_the_roll() {
+        use eros_engine_core::events::Taste;
+        let with = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            p
+        };
+        for (word, taste) in [
+            ("love", Taste::Love),
+            ("dislike", Taste::Dislike),
+            ("neutral", Taste::Neutral),
+            ("Love", Taste::Neutral),
+        ] {
+            let p = with("fighting", serde_json::json!(word));
+            assert_eq!(persona_traits(&p).fighting, taste, "{word}");
+            let p = with("camping", serde_json::json!(word));
+            assert_eq!(persona_traits(&p).camping, taste, "{word}");
+        }
+        for (key, love, dislike) in [
+            ("fighting", "你爱打架。", "你不爱打架。"),
+            ("camping", "你爱露营。", "你不爱露营。"),
+        ] {
+            assert_eq!(trait_sentences(&with(key, serde_json::json!("love"))), love);
+            assert_eq!(
+                trait_sentences(&with(key, serde_json::json!("dislike"))),
+                dislike
+            );
+            for other in [
+                serde_json::json!("neutral"),
+                serde_json::json!(true),
+                serde_json::json!("x"),
+                serde_json::Value::Null,
+            ] {
+                let p = with(key, other.clone());
+                assert_eq!(trait_sentences(&p), "", "{key} {other}");
+                assert_eq!(persona_traits(&p).fighting, Taste::Neutral);
+                assert_eq!(persona_traits(&p).camping, Taste::Neutral);
+            }
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "camping", serde_json::json!("love"));
+        set_meta(&mut p, "fighting", serde_json::json!("dislike"));
+        set_meta(&mut p, "underwear", serde_json::json!("love"));
+        assert_eq!(
+            trait_sentences(&p),
+            "你爱穿好看的内衣。你不爱打架。你爱露营。"
+        );
     }
 
     #[test]

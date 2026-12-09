@@ -2008,6 +2008,13 @@ pub struct PersonaTraits {
     /// steward, and what the taste roll reads on an `ask_wear` of `underwear`
     /// or `lingerie` when it is `love` or `dislike` (spec 2026-12-09-card-v1-6-1-design.md §5.5).
     pub underwear: Taste,
+    /// `art_metadata.fighting` and `camping`: a reply sentence each, and what
+    /// the taste roll reads on a `fight_together` or `spar_together` ahead of
+    /// `risky` when it is `love` or `dislike`, and on a `camp_together`
+    /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5).
+    pub fighting: Taste,
+    pub camping: Taste,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
