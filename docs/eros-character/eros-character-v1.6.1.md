@@ -204,6 +204,8 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.6.2: [eros-character-v1.6.2.md](eros-character-v1.6.2.md).
+
 - **1.6.1** adds the `empathy`, `carsick`, `avoidant`, `likes_butt`,
   `likes_chest`, `likes_legs`, `music_taste`, `gaming`, `love_animal` and
   `underwear` keys, the `species` words `angel`, `half_demon` and

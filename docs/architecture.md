@@ -219,7 +219,7 @@ crates/
 │       ├── needs.rs          # the persona's four needs and her habits (levels + time carry-forward)
 │       ├── pde.rs            # rules-based action decision
 │       ├── persona.rs        # PersonaGenome + Instance + CompanionPersona
-│       ├── relationship.rs   # relationship status, cold-war streaks, composed relation
+│       ├── relationship.rs   # relationship status, cold-war streaks, composed relation, ex relations
 │       ├── scope.rs          # per-request injection scope (InsightMode / MemoryScope)
 │       ├── tone.rs           # the chat tone a turn draws (default / emotional / focused / erotic / mean / drowsy)
 │       └── types.rs          # ActionType / Event / DecisionInput / ConversationSignals

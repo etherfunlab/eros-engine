@@ -4,7 +4,7 @@
 
 ## 1. 概要
 
-Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 2 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)と、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)である。
+Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 3 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)、そして受け入れられた別れ話が chemistry ラインに払わせる代償([別れ話の代償](#別れ話の代償)を参照)である。
 
 6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。
 
@@ -165,13 +165,13 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。
 
 - **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
-- **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
+- **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
 - **拒否されたチップ：** `tip` はラインを下げない。返信はジャッジの判定に従い、ターンは通常どおり採点される。
-- **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは通常どおり採点される。
-- **脱衣：** `affinity_scope` が恋愛的に相容れないペアからの `strip` は、ジャッジの判定にかかわらず拒否となり、拒否された身体的アクションと同じく Chemistry を一段下げる。そのようなペアからの `sex_together` も、`ignore_orientation` を指定しない限り同様に拒否となり、拒否された `sex_together` と同じラインを下げる。そのようなペアからの `french_kiss`・`tease`・`lick`・`touch`・`ask_massage`([the passion attribute](life-events-needs.md#the-passion-attribute) を参照)、`ask_strip`、`lingerie` と `sexy_pajamas` の `ask_wear`([asking her to change](life-events-needs.md#asking-her-to-change) を参照)も同様に拒否となり、Chemistry を一段下げる。機械のペルソナへの `toilet_together` も拒否となる。ペアの Chemistry がティア 5 にあるとき、スコープを理由とする上記の拒否は行われない([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5) を参照)。世界(`setting`)に対応するイベントがないペルソナへの `fight_together`・`cycle_together`・`disco_together`・`view_house_together`・`high_speed_rail_together`・`buy_car_together`([her world](life-events-needs.md#her-world) を参照)も同じく拒否となるが、ラインは下げない。`unclothed` の世界での `ask_wear`・`strip`・`ask_strip`・衣服の `gift` も同じである([a world without clothes](life-events-needs.md#a-world-without-clothes) を参照)。ほかの一緒にするアクションには(`shower_together`・`bath_together`・`streak_together`・`skinny_dip_together` なども含め)この規則がない。習慣のロールで断られた `smoke_together`・`drink_together`・`hotpot_together`・`treat_meal`・`treat_milk_tea`・`ask_treat_meal`・`ask_treat_milk_tea`・`cook_together`・`bbq_together` も Chemistry を一段下げ、Bond は下げない。`smoke_weed_together` は上のとおり Bond を下げる。
+- **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet`・`play_mahjong`・`play_poker`・`challenge_cooking` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは通常どおり採点される。
+- **脱衣：** `affinity_scope` が恋愛的に相容れないペアからの `strip` は、ジャッジの判定にかかわらず拒否となり、拒否された身体的アクションと同じく Chemistry を一段下げる。そのようなペアからの `sex_together` も、`ignore_orientation` を指定しない限り同様に拒否となり、拒否された `sex_together` と同じラインを下げる。そのようなペアからの `french_kiss`・`tease`・`lick`・`touch`・`ask_massage`([the passion attribute](life-events-needs.md#the-passion-attribute) を参照)、`ask_strip`、`lingerie` と `sexy_pajamas` の `ask_wear`([asking her to change](life-events-needs.md#asking-her-to-change) を参照)も同様に拒否となり、Chemistry を一段下げる。機械のペルソナへの `toilet_together` も拒否となる。ペアの Chemistry がティア 5 にあるとき、スコープを理由とする上記の拒否は行われない([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5) を参照)。世界(`setting`)に対応するイベントがないペルソナへの `fight_together`・`cycle_together`・`disco_together`・`view_house_together`・`high_speed_rail_together`・`buy_car_together`([her world](life-events-needs.md#her-world) を参照)も同じく拒否となるが、ラインは下げない。`unclothed` の世界での `ask_wear`・`strip`・`ask_strip`・衣服の `gift` も同じである([a world without clothes](life-events-needs.md#a-world-without-clothes) を参照)。`savanna` の世界での `toilet_together` も同じである([four world rules](life-events-needs.md#four-world-rules) を参照)。ほかの一緒にするアクションには(`shower_together`・`bath_together`・`streak_together`・`skinny_dip_together` なども含め)この規則がない。習慣のロールで断られた `smoke_together`・`drink_together`・`hotpot_together`・`treat_meal`・`treat_milk_tea`・`ask_treat_meal`・`ask_treat_milk_tea`・`cook_together`・`bbq_together`・`seafood_together` も Chemistry を一段下げ、Bond は下げない。`smoke_weed_together` は上のとおり Bond を下げる。
 - **生理期：** 生理期のあいだ、上の規則で拒否されなかった `sex_together` と、水の中でする一緒にするアクション(`swim_together`・`scuba_dive_together`・`surf_together`・`hot_spring_together`・`sauna_together`・`shower_together`・`bath_together`・`skinny_dip_together`・`free_dive_together`・`surf_naked_together`・`hot_spring_naked_together`)は、3 回に 2 回、ジャッジの前にロールで拒否となり([her cycle](life-events-needs.md#her-cycle) を参照)、ラインは下げない。残りの 1 回は通常どおりジャッジが決める。
-- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、拒否されたアクションによる降格も含め、進行中の `showering_together`・`bathing_together`・`streaking_together`・`skinny_dipping_together`・`free_diving_together`・`naked_surfing_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_skiing_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`having_sex_together` はその場で終わる([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。ティア1とティア −1 の間の移動は下降に数えず、ティア −2 への下降は数える。
-- **プロポーズと別れ話：** 断られた `propose` や `break_up` はラインを下げず、ターンは通常どおり採点される。関係ステータスが `dating`・`fwb`・`situationship` 以外のときの `propose` と、別れられないステータスのときの `break_up` は、ジャッジの前に同じく拒否となる。回答されたものは[関係ステータス](#6-関係ステータス)を動かす。
+- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、拒否されたアクションによる降格と、受け入れられた別れ話の代償も含め、進行中の `showering_together`・`bathing_together`・`streaking_together`・`skinny_dipping_together`・`free_diving_together`・`naked_surfing_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_skiing_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`naked_catching_fish_together`・`having_sex_together` はその場で終わる([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。ティア1とティア −1 の間の移動は下降に数えず、ティア −2 への下降は数える。
+- **プロポーズと別れ話：** 断られた `propose` や `break_up` はラインを下げず、ターンは通常どおり採点される。関係ステータスが `dating`・`fwb`・`situationship` 以外のときの `propose` と、別れられないステータスのときの `break_up` は、ジャッジの前に同じく拒否となる。回答されたものは[関係ステータス](#6-関係ステータス)を動かし、受け入れられた `break_up` はさらに Chemistry をティア −1 に着地させる([別れ話の代償](#別れ話の代償)を参照)。
 - **ギフト：** 受け取られると、キャラクターの持ち物かワードローブにも加わる。断られると何も加わらず、断られた `give` と同じく Bond が一段下がる。
 - **デート：** 断られた `date` の誘いはラインを下げず、ターンは通常どおり採点される。受け入れられた誘いは採点されない。その誘いがデートを開き、デートは精算時に一度だけ評価される([下記](#デート)を参照)。
 
@@ -181,14 +181,14 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 
 彼女がユーザーに生活選択を切り出すと、答えによっては関係に代償が生じる([生活選択](life-events-needs.md#life-choices)を参照)。ここにチャットのターンはなく、ジャッジも動かない。
 
-- **降格。** ラインを下げるのは decline だけであり、どのラインを下げるかは種別による。
+- **降格。** この形でラインを下げるのは decline だけであり、どのラインを下げるかは種別による。
 
   | 種別 | accept | decline |
   |---|---|---|
   | `confess` | 降格なし | chemistry |
   | `partner_up` | 降格なし | 降格なし |
   | `propose` | 降格なし | bond と chemistry |
-  | `break_up` | 降格なし | 降格なし |
+  | `break_up` | この形の降格はない。ステータスの書き込みの中で chemistry がティア −1 に着地する([別れ話の代償](#別れ話の代償)を参照) | 降格なし |
   | `sleep_together` | 降格なし | chemistry |
   | `fall_asleep_together` | 降格なし | chemistry |
   | `bathe_together` | 降格なし | chemistry |
@@ -261,10 +261,10 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 
 ## 6. 関係ステータス
 
-2本のラインが示すのはペアの近さであり、互いに何であるかではない。その上に2つのものが重なる。どちらも6軸、ティア、書き込みパイプラインには影響しない。
+2本のラインが示すのはペアの近さであり、互いに何であるかではない。その上に2つのものが重なる。どちらも6軸、ティア、書き込みパイプラインには影響しない。例外は1つ、受け入れられた別れ話である([別れ話の代償](#別れ話の代償)を参照)。
 
 - **関係ステータス**: ペアが互いに何であると決めたか。セッションごとに保存され、回答された申し出だけが動かす。どのステータスの上にも**冷戦**が重なりうる。
-- **合成関係**: ペアの bond ティア × chemistry ティアに付けた名前。導出されるだけで保存されず、読むのは彼女のプロンプトだけである。
+- **合成関係**: ペアの bond ティア × chemistry ティアに付けた名前。導出されるだけで保存されず、読むのは彼女のプロンプトだけである。ステータスが `ex` のあいだ、名前は[元恋人の関係](#元恋人の関係)から取る。
 
 ### 6.1 ステータス
 
@@ -295,12 +295,27 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 | `none`、`ex`、`peer` | `partner_up` が受け入れられた | `partner` |
 | `none`、`ex`、`peer` | `partner_up` が断られた | `peer` |
 | `dating`、`fwb`、`situationship` | `propose` が受け入れられた | `engaged` |
-| 別れられるステータス | `break_up` が受け入れられた | `ex`。冷戦は終わる |
+| 別れられるステータス | `break_up` が受け入れられた | `ex`。冷戦は終わり、chemistry はティア −1 に着地する |
 | 別れられるステータス | `break_up` が断られた | 変わらない。冷戦中でなければ冷戦が始まる |
 
 断られた `confess` や `propose` はステータスを変えない。各申し出は、その行にあるステータスからしか持ち出されない。ほかのステータスでは彼女は持ち出さず、ユーザーの `propose` や `break_up` はジャッジの前に拒否され、何も起きない。一度到達したステータスは、呼び出し側の scope が変わっても取り消されない。
 
 変更は、申し出を解決するトランザクションの中で、親密度の行ロックの下で書かれる。彼女の申し出は生活選択ルートで回答されたときに書かれ、ステータスがその種別を持ち出さないものに変わっていれば、ルートは `409` を返して何も書かない。ユーザーのアクションは、その回答が保存されるときに、そのターンのセッションに書かれる(デート中は誘いを送ったセッション)。ステータスか冷戦が変わるたびに、`relationship` イベント行が1行書かれる([イベント行](#イベント行companion_affinity_events)を参照)。
+
+### 別れ話の代償
+
+受け入れられた別れ話は、ステータスを別れられるものから `ex` に動かし、同じ書き込みの中で chemistry ラインをティア −1 に着地させる。ステータスの変更のうちラインを動かすのはこれだけである。彼女の `break_up` をユーザーが受け入れた場合も、ユーザーの `break_up` をジャッジが受け入れた場合も同じで、ジャッジが失敗したターンも含む。
+
+- **Chemistry。** chemistry スコアが `0` 以上なら、`intimacy` と `tension` はどちらも `−0.075`(ティア −1 の中央)になる。すでに `0` 未満のスコアはそのままで、別れ話がそれを引き上げることはない。
+- **変わらないもの。** Bond と、基礎ペアに対するジャッジの2つのレベル(`warmth_grade`、`patience_grade`)。`warmth` と `patience` は通常どおりラインから再導出されるため、`warmth` は chemistry に従って下がる。
+- **ゲートの残高。** chemistry の `pending_deltas` は、降格のときと同じくクリアされる。bond の分は残る。
+- **減衰が先。** 時間減衰とエンドポイント再計算は、生活選択の降格と同じく `state_before` のスナップショットより前に行われるため、記録される数値は別れ話の分だけである。
+- **そのイベント行。** `ex` への移動を記録する `relationship` 行が代償を持つ。同じ値の `deltas` と `effective_deltas`(ジャッジは動いていない)、`effective_line_deltas`、`label_changes`、前後2つの状態スナップショットである([イベント行](#イベント行companion_affinity_events)を参照)。2行目は書かれない。chemistry がすでに `0` 未満だった別れ話も同じ行を書くが、chemistry のデルタはない。
+- **ジャーナル。** 下降で下回ったラベルの `tier_reached` 行のうち、24 時間以内のものは、どの下降でもそうであるように取り消される。
+- **進行中の親密なイベント**は、chemistry のティアが実際に下がったときに終わる([拒否されたアクション](#拒否されたアクション)を参照)。ティア1にあったラインや `0` 未満のラインは、下がったことにならない。
+- **BYOC。** そこではステータスが動かないため、何も下がらない。
+
+ティアを読む箇所はどこもティア −1 をティア1として読むので、別れ話の後は chemistry のゲート、ラダー、ラベルのすべてが最下段を読む。`ex` からの彼女の `confess` は、従来どおり chemistry がリードしてティア3以上にあることを要する([the romantic choices](life-events-needs.md#the-romantic-choices) を参照)。`dating` に戻るには、その道のりをすべて登り直すことになる。`partner` の別れ話も同じ代償を払い、chemistry がもともとティア1にあったペアも同じである。断られた別れ話はラインを動かさない。
 
 ### 6.3 冷戦
 
@@ -338,9 +353,24 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 - **プロンプトでは**、そのターンの `affinity_scope` が恋愛的に相容れないペアは、chemistry にかかわらず chemistry 1 の列の名前を取る(宿敌、话不投机之人、普通朋友、死党、知音、莫逆之交。bond ティア1ではなし)。0 未満の chemistry はそこで名指されないが、0 未満の bond は名指される。
 - **API では**、`composed_relation` は実際のティアのセルのキーであり、相性は適用しない。スナップショットは scope を持たず、ペアを相容れるとしたかどうかは呼び出し側が知っている。
 
+### 元恋人の関係
+
+ステータスが `ex` のあいだ、ペアの名前は合成関係ではなく専用の表から取る。行は bond ティアを3つの帯に、列は chemistry ティアを4つの帯に分けたもので、両ラインともティア −1 はティア1として読み、どのセルにも名前がある。名前はプロンプト内の実際の文字列でありそのまま引用する。キーは API が返す値である。
+
+| bond \ chemistry | −2 | 1(と −1) | 2–3 | 4–5 |
+|---|---|---|---|---|
+| **−3、−2** | 恩断义绝之人 `severed_ex` | 形同陌路之人 `estranged_ex` | 孽缘未了之人 `ill_fated_ex` | 相爱相杀的旧人 `love_hate_ex` |
+| **1、2**(と −1) | 不欢而散的旧人 `bitter_ex` | 一别两宽的故人 `parted_ex` | 藕断丝连的旧人 `lingering_ex` | 旧情复燃的人 `rekindled_ex` |
+| **3、4、5** | 剪不断理还乱的故人 `entangled_ex` | 好聚好散的老友 `amicable_ex` | 余情未了的故人 `tender_ex` | 只差破镜重圆的人 `mending_ex` |
+
+ステータスの語を使う名前はなく、合成関係と同じく、元恋人の関係も何のゲートにもならない。ほかのステータスはすべて合成関係を読む。
+
+- **プロンプトでは**、`[relationship]` ブロックの合成関係の行が、ステータス行 `你是用户的前任` の後に元恋人の関係の名前を持つ。そのターンの `affinity_scope` が恋愛的に相容れないペアは、chemistry にかかわらず chemistry 1 の列の名前を取る(形同陌路之人、一别两宽的故人、好聚好散的老友)。ジャッジの `[关系]` 行は 前任 のままで、名前を読まない。
+- **API では**、`relationship_status` が `ex` のあいだ、`composed_relation` は元恋人の関係のキーになる。保存された2つの符号付きティアから取り、そこでは `null` にならない。相性は適用しない。
+
 ### 6.6 `[relationship]`
 
-テキストチャットのプロンプトの `[relationship]` ブロックは、ユーザーが彼女にとって誰であるかを最大3行で伝える。各行は伝えることがあるときだけ現れる。
+テキストチャットのプロンプトの `[relationship]` ブロックは、ユーザーが彼女にとって誰であるかを最大4行で伝える。各行は伝えることがあるときだけ現れる。
 
 ```
 [relationship]
@@ -349,17 +379,27 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 你们正在冷战
 ```
 
+別れた直後の元恋人の場合:
+
+```
+[relationship]
+你是用户的前任
+论感情，你们现在是一别两宽的故人
+你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定
+```
+
 - **ステータス行**(ステータスが `none` でないとき): `你是用户的{呼称}`。`dating` は 女朋友 か 男朋友、`engaged` は 未婚妻 か 未婚夫 になり、ペルソナの `art_metadata.gender`(`female` / `male`。それ以外の値やないときは 伴侣 と 订婚对象)で決まる。ほかのステータスは上表の表記を読む。
-- **合成関係の行**(合成関係があるとき。相容れないペアは chemistry 1 の列の名前): ステータス行の後では `论感情，你们现在是{名前}`、ステータス行がなければ `你是用户的{名前}`。ただしステータス行がなく、そのセルのどちらかのラインがティア −2 以下なら `你和用户目前的关系是{名前}`。
+- **合成関係の行**(合成関係があるとき。相容れないペアは chemistry 1 の列の名前): ステータス行の後では `论感情，你们现在是{名前}`、ステータス行がなければ `你是用户的{名前}`。ただしステータス行がなく、そのセルのどちらかのラインがティア −2 以下なら `你和用户目前的关系是{名前}`。ステータスが `ex` のあいだ、名前は[元恋人の関係](#元恋人の関係)であり、どのセルにもあるので、元恋人には必ずこの行がある。
+- **接し方の行**(ステータスが `ex` のときだけ): 元恋人にどう接するかを伝える。`你们在一起过，已经分手：那段日子你都记得，如今你把对方当旧人相处，分寸由你此刻的心意定`。
 - **冷戦の行**(冷戦中): `你们正在冷战`。
 
-3行のどれもないとき、ブロックは基礎ペアの象限の名詞になり([§2.1](#21-基礎ペア--warmth-と-patience)参照)、象限の scope ゲートに従う。3行はペアについての確定した結論であり、返信を左右する軸ではないため、`affinity_scope` の個々の軸ではゲートされない。親密度の行がないときか scope が空のときにだけ、ブロックは省略される。グループチャットの発言者のプロンプトにも同じブロックが入り、そのメンバーの 1:1 セッションから読み取る。音声のプロンプトとグループチャットのディレクターはステータスを読まず、ティアラベルの行を使い続ける。
+どの行もないとき、ブロックは基礎ペアの象限の名詞になり([§2.1](#21-基礎ペア--warmth-と-patience)参照)、象限の scope ゲートに従う。これらの行はペアについての確定した結論であり、返信を左右する軸ではないため、`affinity_scope` の個々の軸ではゲートされない。親密度の行がないときか scope が空のときにだけ、ブロックは省略される。グループチャットの発言者のプロンプトにも同じブロックが入り、そのメンバーの 1:1 セッションから読み取る。このブロックを持つプロンプトはどれも、元恋人の行を一緒に持つ。1:1 の返信、グループチャットの発言者のターン、彼女が自分から送るメッセージ、そしてこのブロックを描画するトーン別のプロンプトである。音声のプロンプトとグループチャットのディレクターはステータスを読まず、ティアラベルの行を使い続ける。
 
 ## 7. 親密度の読み取り先(利用先マップ)
 
 親密度の値を実際に読み取る先は、次のとおりである。
 
-- `[relationship]` — ステータス行、2つのティアの合成関係、冷戦の行を使い、3つとも伝えることがないときは基礎ペアの象限を使う([§6.6](#66-relationship)参照)。
+- `[relationship]` — ステータス行、2つのティアの合成関係(ステータスが `ex` のあいだは元恋人の関係)、元恋人への接し方の行、冷戦の行を使い、どれも伝えることがないときは基礎ペアの象限を使う([§6.6](#66-relationship)参照)。
 
 - `[mood]` — 軸ごとの閾値ゲートを使う(cold 禁止と warm 解禁)。
 
@@ -438,7 +478,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - `relationship_status text NOT NULL DEFAULT 'none'`。8つのキーに対する CHECK が付く。
 - `cold_war_since timestamptz`。冷戦が始まった時刻。NULL は冷戦がないことを表し、冷戦フラグの唯一の保持先である。
 
-これらが正である。ステータスが生活選択やチャットメッセージから再導出されることはない。書き込んでも行の `updated_at` は変わらない。それが時間減衰の時計だからである。
+これらが正である。ステータスが生活選択やチャットメッセージから再導出されることはない。書き込んでも行の `updated_at` は変わらない。それが時間減衰の時計だからである。受け入れられた別れ話の書き込みだけは、減衰を適用するので `updated_at` を動かす([別れ話の代償](#別れ話の代償)を参照)。
 
 ### イベント行(`companion_affinity_events`)
 
@@ -456,7 +496,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 `event_type` は `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity`、`relationship` のいずれかである。後ろの 4 つはターンではなく、ターンごとの delta ルートが読むのは `message`、`gift`、`proactive`、`ghost` だけである。
 
-`relationship` 行は、ステータスか冷戦フラグが変わるたびに、その変更を行うトランザクションの中で書かれ、変わったときだけ書かれる。回答の後どちらも変わらない場合(`peer` からの `partner_up` が断られた場合など)は書かれない。`deltas` はデフォルトのままで、状態スナップショットは取らない。ジャッジが採点したターンではないが、生活選択のストリークの起点を動かす。
+`relationship` 行は、ステータスか冷戦フラグが変わるたびに、その変更を行うトランザクションの中で書かれ、変わったときだけ書かれる。回答の後どちらも変わらない場合(`peer` からの `partner_up` が断られた場合など)は書かれない。`deltas` はデフォルトのままで、状態スナップショットは取らない。例外は受け入れられた別れ話の行、つまり別れられるステータスから `ex` への移動の行で、同じ値の `deltas` と `effective_deltas`、`label_changes`、`effective_line_deltas`、`state_before`、`state_after` を持つ([別れ話の代償](#別れ話の代償)を参照)。ジャッジが採点したターンではないが、生活選択のストリークの起点を動かす。
 
 ### API インターフェース
 
@@ -485,7 +525,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 }
 ```
 
-`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。生活選択の回答とデートの終了ルートも同じ形を返す。
+`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。`relationship_status` が `ex` のあいだは、12 ある[元恋人の関係](#元恋人の関係)のいずれかになり、`null` にはならない。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。生活選択の回答とデートの終了ルートも同じ形を返す。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
 
@@ -549,10 +589,10 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 実装を直接確認する場合の参照先は、次のとおりである。
 
-- `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`
-- `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
+- `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
+- `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
-- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`
+- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)
@@ -568,3 +608,4 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-11-12-activity-sub-session-design.md` — サブセッションとしてのデート、重み付きの判定、1 段階の上限
 - 設計仕様書: `docs/superpowers/specs/2026-11-23-affinity-50-design.md` — 関係ステータス、冷戦とその半減、合成関係
 - 設計仕様書: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` — 0 未満のティア、その名前と合成関係
+- 設計仕様書: `docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` — 別れ話の代償、元恋人の関係

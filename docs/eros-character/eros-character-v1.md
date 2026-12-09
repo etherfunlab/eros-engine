@@ -81,7 +81,7 @@ BYOC does not serve life events yet.
 
 ## Versions
 
-The current version is [1.6.1](eros-character-v1.6.1.md). [1.1](eros-character-v1.1.md)
+The current version is [1.6.2](eros-character-v1.6.2.md). [1.1](eros-character-v1.1.md)
 added the `gluttony` habit key and the `setting`, `hygienic`, `employed`,
 `outdoorsy` and `moody` keys; [1.2](eros-character-v1.2.md) added the `sugar`,
 `salty` and `spicy` habit keys, the `diet` key, and the `dance`, `naturism` and
@@ -90,10 +90,12 @@ added the `gluttony` habit key and the `setting`, `hygienic`, `employed`,
 `lucky_color` key; [1.5](eros-character-v1.5.md) added the `milk_tea` habit
 key and the `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
 `fear_cold`, `fear_heat`, `narcissistic`, `decorum` and `politics` keys;
-[1.6](eros-character-v1.6.md) added the `cooking` habit key; 1.6.1 adds the
+[1.6](eros-character-v1.6.md) added the `cooking` habit key;
+[1.6.1](eros-character-v1.6.1.md) added the
 `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`, `likes_legs`,
 `music_taste`, `gaming`, `love_animal` and `underwear` keys, three `species`
-words and twenty-four values of `setting`.
+words and twenty-four values of `setting`; 1.6.2 adds thirty-seven values of
+`setting`.
 
 The engine reads `spec` and `spec_version` first and rejects a pair it does
 not know. A later version of this format raises `spec_version`; a card in
