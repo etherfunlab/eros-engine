@@ -3017,6 +3017,66 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.3: the clothing actions a world without clothes refuses
+    /// cost nothing; in `modern` they cost what they cost.
+    #[test]
+    fn a_world_without_clothes_refuses_its_clothing_actions_for_free() {
+        use eros_engine_core::events::Setting;
+        use eros_engine_core::types::{ActionResponse, ItemKind, UserAction, WearStyle};
+        let event = |action: UserAction| Event::UserMessage {
+            content: String::new(),
+            message_id: Uuid::nil(),
+            prompt_traits: vec![],
+            audit: None,
+            tier: None,
+            memory_scope: Default::default(),
+            affinity_scope: Default::default(),
+            quote: None,
+            action: Some(action),
+            outfit: None,
+            fkk: false,
+        };
+        let refused = ActionPlan {
+            action_type: ActionType::ReplyText,
+            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: Vec::new(),
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: None,
+            image_caption: None,
+            image_ref: eros_engine_core::types::ImageRef::Face,
+            aspect_ratio: None,
+            action_response: Some(ActionResponse::Refuse),
+            refusal_free: false,
+        };
+        for action in [
+            UserAction::AskWear {
+                style: Some(WearStyle::Maid),
+                name: None,
+            },
+            UserAction::Strip,
+            UserAction::AskStrip,
+            UserAction::Gift {
+                kind: ItemKind::Clothing,
+                name: "红色旗袍".into(),
+            },
+        ] {
+            assert!(
+                tier_drop_for(&event(action.clone()), &refused, Setting::Unclothed).is_empty(),
+                "{action:?}"
+            );
+            assert_eq!(
+                tier_drop_for(&event(action.clone()), &refused, Setting::Modern),
+                action.refusal_lines(),
+                "{action:?}"
+            );
+            assert!(!action.refusal_lines().is_empty(), "{action:?}");
+        }
+    }
+
     #[test]
     fn tier_drop_for_only_on_a_refused_action() {
         use eros_engine_core::affinity::AffinityLine;

@@ -4812,12 +4812,28 @@ pub(crate) fn partner_gender_of(
 /// (spec 2026-12-01-ask-wear-design.md §10), and how far the user's `fkk`
 /// on the foreground undresses her, the picture's `TurnFacts::undress`
 /// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct PictureState {
     pub state: Option<String>,
     pub clothing_override: Option<String>,
     pub wear: Option<String>,
     pub undress: Option<eros_engine_core::events::Undress>,
+    /// The foreground kind the picture reads, the starting one included.
+    pub foreground: Option<eros_engine_core::events::EventKind>,
+}
+
+impl PictureState {
+    /// The picture of a persona in a world without clothes: nothing on,
+    /// nothing kept into the water, nothing undressed (spec 2026-12-09-
+    /// unclothed-world-battle-maidens-and-four-wear-styles-design.md §2.2).
+    pub(crate) fn clothes_free(self) -> Self {
+        PictureState {
+            clothing_override: Some(crate::prompt::NOTHING_ON.to_string()),
+            wear: None,
+            undress: None,
+            ..self
+        }
+    }
 }
 
 /// What she wears in the water or naked: the engine's line, and the `wear` of
@@ -5248,6 +5264,7 @@ pub(crate) async fn state_for_picture(
         wear: dress.and_then(|d| d.wear),
         clothing_override: clothing,
         undress,
+        foreground: foreground.map(|(kind, _, _)| kind),
     }
 }
 
@@ -7599,7 +7616,12 @@ pub(crate) fn run_stream_with(
                     Option<String>,
                     Option<String>,
                     Option<eros_engine_core::events::Undress>,
-                ) = if let Some(a) = &asked {
+                ) = if let Some(nothing) = crate::prompt::world_clothing(&input.persona) {
+                    // A world without clothes: nothing on, before every other
+                    // line, and no coat (spec 2026-12-09-unclothed-world-
+                    // battle-maidens-and-four-wear-styles-design.md §2.2).
+                    (Some(nothing), None, None)
+                } else if let Some(a) = &asked {
                     let clothing = a.engine.clone().or_else(|| {
                         a.fallback
                             .clone()
@@ -7732,6 +7754,10 @@ pub(crate) fn run_stream_with(
                     action_undress,
                     action_response: plan.action_response,
                     undress,
+                    torn: crate::pipeline::turn::torn_in_fight(
+                        traits.setting,
+                        foreground.map(|(kind, _, _)| kind),
+                    ),
                     ..Default::default()
                 };
                 if scene_director.is_some() && !answered {
@@ -16204,6 +16230,48 @@ data: [DONE]\n\n";
     /// hers; a refused one, or one accepted before the event began, leaves
     /// it on. Never in the water, never without `fear_cold`. A foreground
     /// starting at the picture began then. The event's naked wording stays.
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.2: an event or group picture of a persona in a world
+    /// without clothes dresses her in nothing, keeps nothing and undresses
+    /// nothing.
+    #[test]
+    fn a_world_without_clothes_takes_the_picture_state_off() {
+        use eros_engine_core::events::Undress;
+        let dressed = PictureState {
+            state: Some("和对方一起散步".into()),
+            clothing_override: Some(crate::prompt::COAT_LINE.into()),
+            wear: Some("swimsuit".into()),
+            undress: Some(Undress::Half),
+            foreground: None,
+        };
+        let bare = dressed.clone().clothes_free();
+        assert_eq!(bare.clothing_override.as_deref(), Some("什么都没穿"));
+        assert_eq!(bare.wear, None);
+        assert_eq!(bare.undress, None);
+        assert_eq!(bare.state, dressed.state);
+        let persona = |art: serde_json::Value| {
+            let mut p = test_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        assert_eq!(
+            crate::prompt::world_clothing(&persona(serde_json::json!({"setting": "unclothed"})))
+                .as_deref(),
+            Some("什么都没穿")
+        );
+        for art in [
+            serde_json::json!({}),
+            serde_json::json!({"setting": "battle_maidens"}),
+            serde_json::json!({"setting": "Unclothed"}),
+        ] {
+            assert_eq!(
+                crate::prompt::world_clothing(&persona(art.clone())),
+                None,
+                "{art}"
+            );
+        }
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_cold_persona_keeps_a_coat_on_in_state_for_picture(pool: PgPool) {
         use crate::prompt::COAT_LINE;
@@ -37634,6 +37702,143 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_text_and_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
         only_the_judge_reads_an_earlier_caption(&pool, "reply_text_image").await;
+    }
+
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §2.2: in a world without clothes she wears nothing, with no
+    /// coat over it, in the water as on dry land, and the steward is not
+    /// asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unclothed_persona_is_drawn_naked_with_no_coat_and_no_steward(pool: PgPool) {
+        let art = || Some(serde_json::json!({"setting": "unclothed", "fear_cold": true}));
+        for kind in ["naked_skiing_together", "hot_spring_together"] {
+            let (_, mock, _) = steward_turn_placed(
+                &pool,
+                STEWARD_ON,
+                vec![
+                    ("primary", primary_replies()),
+                    ("steward", answers("gen_w", "米色开衫")),
+                ],
+                None,
+                art(),
+                &[],
+                &[(kind, 10)],
+                |m| m.image = None,
+            )
+            .await;
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains("- 此刻的穿着：什么都没穿\n"),
+                "{kind}: {reply}"
+            );
+            let (frames, mock, session) = steward_turn_placed(
+                &pool,
+                STEWARD_ON,
+                vec![("steward", answers("gen_w", "米色开衫"))],
+                None,
+                art(),
+                &[],
+                &[(kind, 10)],
+                |_| {},
+            )
+            .await;
+            assert_eq!(image_requests(&frames), 1, "{kind}");
+            assert!(payloads_to(&mock, "steward").await.is_empty(), "{kind}");
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert!(
+                composer.contains("[此刻穿着]\n什么都没穿\n"),
+                "{kind}: {composer}"
+            );
+            let inputs = newest_inputs(&pool, session).await;
+            assert_eq!(inputs["clothing"], "什么都没穿", "{kind}: {inputs}");
+            assert_eq!(inputs["clothing_source"], "engine", "{kind}: {inputs}");
+        }
+    }
+
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §3.3: a fight in the battle maidens' world tears the line
+    /// she wears, in the picture and the reply; the row keeps the untorn
+    /// line; the same fight in `fantasy` tears nothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_fight_tears_a_battle_maidens_clothes(pool: PgPool) {
+        for (setting, shown) in [
+            ("battle_maidens", "皮甲，在战斗中被撕破了大半"),
+            ("fantasy", "皮甲"),
+        ] {
+            let art = || Some(serde_json::json!({ "setting": setting }));
+            let (_, mock, _) = steward_turn_placed(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| {
+                    m.image = None;
+                    m.outfit = Some("皮甲".into());
+                },
+            )
+            .await;
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{shown}\n")),
+                "{setting}: {reply}"
+            );
+            let (_, mock, session) = steward_turn_placed(
+                &pool,
+                "",
+                vec![],
+                None,
+                art(),
+                &[],
+                &[("fighting_together", 10)],
+                |m| m.outfit = Some("皮甲".into()),
+            )
+            .await;
+            let composer = &payloads_to(&mock, "composer").await[0];
+            assert!(
+                composer.contains(&format!("[此刻穿着]\n{shown}\n")),
+                "{setting}: {composer}"
+            );
+            assert_eq!(
+                newest_inputs(&pool, session).await["clothing"],
+                "皮甲",
+                "{setting}"
+            );
+        }
+    }
+
+    /// The engine's line wins over a named outfit, and the reply carries no
+    /// outfit stored before.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unclothed_persona_wears_nothing_over_an_outfit_or_a_carried_one(pool: PgPool) {
+        let art = || Some(serde_json::json!({"setting": "unclothed"}));
+        let (_, mock, _) = steward_turn(
+            &pool,
+            STEWARD_ON,
+            vec![("steward", answers("gen_w", "米色开衫"))],
+            None,
+            art(),
+            None,
+            |m| m.outfit = Some("红色旗袍".into()),
+        )
+        .await;
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(composer.contains("[此刻穿着]\n什么都没穿\n"), "{composer}");
+        let (_, mock, _) = steward_turn(
+            &pool,
+            STEWARD_ON,
+            vec![("primary", primary_replies())],
+            None,
+            art(),
+            Some(("米色开衫", Some("steward"))),
+            |m| m.image = None,
+        )
+        .await;
+        let reply = primary_system_prompt(&mock).await;
+        assert!(reply.contains("- 此刻的穿着：什么都没穿\n"), "{reply}");
+        assert!(!reply.contains("米色开衫"), "{reply}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

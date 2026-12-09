@@ -2298,6 +2298,16 @@ pub(crate) fn intimacy(
 /// 2026-11-27 §4): a line inside tier 5.
 pub(crate) const SWIM_NAKED_CHEMISTRY: f64 = 0.95;
 
+/// The engine's line for a persona with nothing on.
+pub(crate) const NOTHING_ON: &str = "什么都没穿";
+
+/// The engine's clothing line of her world: [`NOTHING_ON`] in a world without
+/// clothes, `None` in every other (spec 2026-12-09-unclothed-world-battle-
+/// maidens-and-four-wear-styles-design.md §2.2).
+pub(crate) fn world_clothing(persona: &CompanionPersona) -> Option<String> {
+    (!persona_traits(persona).setting.has_clothes()).then(|| NOTHING_ON.to_string())
+}
+
 /// What the water clothing reads besides the kind (spec 2026-11-27 §4).
 /// `virgin` starts as the card's `is_virgin`; `coin` picks tier 1's swimsuit.
 /// `romance_compatible` and `chemistry` are the pair as
@@ -8468,6 +8478,14 @@ mod tests {
             (
                 serde_json::json!({"setting": "wartime_spy"}),
                 Setting::WartimeSpy,
+            ),
+            (
+                serde_json::json!({"setting": "unclothed"}),
+                Setting::Unclothed,
+            ),
+            (
+                serde_json::json!({"setting": "battle_maidens"}),
+                Setting::BattleMaidens,
             ),
             (
                 serde_json::json!({"setting": "maplestory"}),

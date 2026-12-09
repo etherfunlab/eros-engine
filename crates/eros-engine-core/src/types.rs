@@ -1046,12 +1046,19 @@ pub enum WearStyle {
     Leaves,
     Ninja,
     Samurai,
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §4.
+    Nurse,
+    Nun,
+    Monk,
+    /// An apron and nothing else: a naturism outfit (§4).
+    NakedApron,
     Custom,
 }
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 34] = [
+    pub const ALL: [WearStyle; 38] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -1085,6 +1092,10 @@ impl WearStyle {
         WearStyle::Leaves,
         WearStyle::Ninja,
         WearStyle::Samurai,
+        WearStyle::Nurse,
+        WearStyle::Nun,
+        WearStyle::Monk,
+        WearStyle::NakedApron,
         WearStyle::Custom,
     ];
 
@@ -1124,6 +1135,10 @@ impl WearStyle {
             WearStyle::Leaves => "leaves",
             WearStyle::Ninja => "ninja",
             WearStyle::Samurai => "samurai",
+            WearStyle::Nurse => "nurse",
+            WearStyle::Nun => "nun",
+            WearStyle::Monk => "monk",
+            WearStyle::NakedApron => "naked_apron",
             WearStyle::Custom => "custom",
         }
     }
@@ -1169,18 +1184,24 @@ impl WearStyle {
             WearStyle::Leaves => "树叶做的衣服",
             WearStyle::Ninja => "忍者服",
             WearStyle::Samurai => "日本武士服",
+            WearStyle::Nurse => "护士服",
+            WearStyle::Nun => "修女服",
+            WearStyle::Monk => "和尚服",
+            WearStyle::NakedApron => "裸体围裙",
             WearStyle::Custom => return None,
         })
     }
 
     /// The group of an `ask_wear` of this style (spec
     /// 2026-12-01-ask-wear-design.md §4; spec 2026-12-04-ask-wear-more-styles-
-    /// design.md): `underwear`, `towel` and `leaves` naturism, `lingerie` and
-    /// `sexy_pajamas` passion, `topless` thrill, every other style, `custom`
-    /// included, general.
+    /// design.md): `underwear`, `towel`, `leaves` and `naked_apron` naturism,
+    /// `lingerie` and `sexy_pajamas` passion, `topless` thrill, every other
+    /// style, `custom` included, general.
     pub fn group(self) -> ActionGroup {
         match self {
-            WearStyle::Underwear | WearStyle::Towel | WearStyle::Leaves => ActionGroup::Nude,
+            WearStyle::Underwear | WearStyle::Towel | WearStyle::Leaves | WearStyle::NakedApron => {
+                ActionGroup::Nude
+            }
             WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
             _ => ActionGroup::General,
@@ -3271,6 +3292,10 @@ mod tests {
             (WearStyle::Leaves, "leaves", Some("树叶做的衣服"), Nude),
             (WearStyle::Ninja, "ninja", Some("忍者服"), General),
             (WearStyle::Samurai, "samurai", Some("日本武士服"), General),
+            (WearStyle::Nurse, "nurse", Some("护士服"), General),
+            (WearStyle::Nun, "nun", Some("修女服"), General),
+            (WearStyle::Monk, "monk", Some("和尚服"), General),
+            (WearStyle::NakedApron, "naked_apron", Some("裸体围裙"), Nude),
             (WearStyle::Custom, "custom", None, General),
         ];
         assert_eq!(

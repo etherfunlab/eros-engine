@@ -185,6 +185,28 @@ pub(crate) struct TurnFacts {
     /// and the reply ([`Self::shown_clothing`]); the scene state keeps the
     /// clothing itself (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
     pub undress: Option<Undress>,
+    /// A fight in the battle maidens' world tears what she wears, in the
+    /// picture and the reply ([`Self::shown_clothing`]); the scene state keeps
+    /// the untorn line (spec 2026-12-09-unclothed-world-battle-maidens-and-
+    /// four-wear-styles-design.md §3.3). Set by [`torn_in_fight`].
+    pub torn: bool,
+}
+
+/// What a fight adds after her line.
+const TORN: &str = "，在战斗中被撕破了大半";
+/// A torn line when she has no line.
+const TORN_CLOTHES: &str = "衣服在战斗中被撕破了大半";
+
+/// Whether her clothes are torn this turn (spec 2026-12-09-unclothed-world-
+/// battle-maidens-and-four-wear-styles-design.md §3.3): her world is the
+/// battle maidens' and `foreground`, the kind under way or starting this
+/// turn, is `fighting_together`.
+pub(crate) fn torn_in_fight(
+    setting: eros_engine_core::events::Setting,
+    foreground: Option<eros_engine_core::events::EventKind>,
+) -> bool {
+    setting == eros_engine_core::events::Setting::BattleMaidens
+        && foreground == Some(eros_engine_core::events::EventKind::FightingTogether)
 }
 
 impl TurnFacts {
@@ -250,12 +272,22 @@ impl TurnFacts {
     /// half undress, `line` half undone ([`half_over`]: over 「衣服」 when
     /// `line` is blank or missing, 「什么都没穿」 and a line already half
     /// undone left as they are); otherwise `line` unchanged (spec
-    /// 2026-12-05-fkk-and-thrill-moves-design.md §6, §8).
+    /// 2026-12-05-fkk-and-thrill-moves-design.md §6, §8). A torn turn then
+    /// adds what the fight did, a naked line left as it is ([`Self::torn`]).
     pub(crate) fn shown_clothing(&self, line: Option<&str>) -> Option<String> {
-        if self.undress != Some(Undress::Half) {
-            return line.map(str::to_string);
+        let shown = if self.undress == Some(Undress::Half) {
+            Some(half_over(line))
+        } else {
+            line.map(str::to_string)
+        };
+        if !self.torn {
+            return shown;
         }
-        Some(half_over(line))
+        Some(match shown {
+            Some(line) if crate::prompt::is_naked_line(&line) => line,
+            Some(line) if !line.trim().is_empty() => format!("{line}{TORN}"),
+            _ => TORN_CLOTHES.to_string(),
+        })
     }
 
     /// `[上次所在]`: the stored place with its age, without a limit (spec
@@ -589,6 +621,59 @@ mod tests {
         assert_eq!(stored_outfit(&before(" ", 60), turn), None);
         assert_eq!(stored_outfit(&before("", 60), turn), None);
         assert_eq!(stored_outfit(&SceneBefore::default(), turn), None);
+    }
+
+    /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
+    /// design.md §3.3: a fight tears the line she would wear, or her clothes
+    /// without one; a naked line stays as it is.
+    #[test]
+    fn a_fight_tears_the_line() {
+        use crate::prompt::COAT_LINE;
+        let torn = TurnFacts {
+            torn: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            torn.shown_clothing(Some("皮甲")).as_deref(),
+            Some("皮甲，在战斗中被撕破了大半")
+        );
+        for blank in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                torn.shown_clothing(blank).as_deref(),
+                Some("衣服在战斗中被撕破了大半"),
+                "{blank:?}"
+            );
+        }
+        for naked in ["什么都没穿", COAT_LINE] {
+            assert_eq!(torn.shown_clothing(Some(naked)).as_deref(), Some(naked));
+        }
+        let whole = TurnFacts::default();
+        for line in [Some("皮甲"), None, Some("什么都没穿")] {
+            assert_eq!(whole.shown_clothing(line).as_deref(), line);
+        }
+        assert_eq!(
+            torn.reply_outfit(&plan(None), Some("旗袍".into()))
+                .as_deref(),
+            Some("旗袍，在战斗中被撕破了大半")
+        );
+    }
+
+    #[test]
+    fn only_a_fight_in_the_battle_maidens_world_tears() {
+        use eros_engine_core::events::{EventKind, Setting};
+        assert!(torn_in_fight(
+            Setting::BattleMaidens,
+            Some(EventKind::FightingTogether)
+        ));
+        assert!(!torn_in_fight(
+            Setting::Fantasy,
+            Some(EventKind::FightingTogether)
+        ));
+        assert!(!torn_in_fight(
+            Setting::BattleMaidens,
+            Some(EventKind::WalkingTogether)
+        ));
+        assert!(!torn_in_fight(Setting::BattleMaidens, None));
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6, §8: a half
