@@ -491,6 +491,7 @@ fn plain_kind_cue(
         OnACarriage => "（你正在马车上。）".into(),
         UsingToilet => "（你正在上厕所。）".into(),
         Raining => "（外面下雨了。）".into(),
+        Thundering => "（外面打雷了。）".into(),
         DoingMakeup => "（你正在化妆。）".into(),
         ChangingClothes => "（你正在换衣服。）".into(),
         Snowing => "（外面下雪了。）".into(),
@@ -646,6 +647,7 @@ fn event_cue(
             }
             EventKind::Raining => return "（你们一起出来玩，外面下雨了。）".into(),
             EventKind::Snowing => return "（你们一起出来玩，外面下雪了。）".into(),
+            EventKind::Thundering => return "（你们一起出来玩，外面打雷了。）".into(),
             EventKind::DoingMakeup => return "（你们一起出来玩，正在化妆。）".into(),
             EventKind::ChangingClothes => return "（你们一起出来玩，正在换衣服。）".into(),
             _ => {}
@@ -1652,6 +1654,12 @@ mod tests {
                 "（外面下雪了。）",
                 "（你正在短途旅行。外面下雪了。）",
                 "（你们一起出来玩，外面下雪了。）",
+            ),
+            (
+                EventKind::Thundering,
+                "（外面打雷了。）",
+                "（你正在短途旅行。外面打雷了。）",
+                "（你们一起出来玩，外面打雷了。）",
             ),
             (
                 EventKind::OnATaxi,

@@ -1437,6 +1437,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         OnACarriage => "在马车上",
         UsingToilet => "上厕所中",
         Raining => "外面在下雨",
+        Thundering => "外面在打雷",
         DoingMakeup => "在化妆",
         ChangingClothes => "在换衣服",
         Snowing => "外面在下雪",
@@ -8291,6 +8292,7 @@ mod tests {
                 "外面在下雪",
                 "在化妆",
                 "在换衣服",
+                "外面在打雷",
             ]
         );
     }
@@ -12749,7 +12751,8 @@ mod tests {
             (EventKind::CampingTogether, "和对方一起露营"),
             (EventKind::BarbecuingTogether, "和对方一起烧烤"),
             (EventKind::HuntingTogether, "和对方一起打猎"),
-            // §6.1.
+            // §6.1, §7.
+            (EventKind::Thundering, "外面在打雷"),
             (EventKind::DoingMakeup, "在化妆"),
             (EventKind::ChangingClothes, "在换衣服"),
         ] {

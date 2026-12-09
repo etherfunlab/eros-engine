@@ -200,6 +200,10 @@ pub enum EventKind {
     /// February on her clock (spec 2026-12-08-card-v1-5-persona-keys-weather-
     /// rides-and-coat-design.md §4).
     Snowing,
+    /// It is thundering where she is: drawn only while rain is her newest
+    /// event and ended within the hour (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §7).
+    Thundering,
     /// She is doing her makeup, or changing clothes: a female persona's, half
     /// an hour, and every picture while either is under way shows her half
     /// undone (spec 2026-12-09-world-classes-six-together-actions-leaf-
@@ -392,7 +396,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 84] = [
+    pub const ALL: [EventKind; 85] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -477,6 +481,7 @@ impl EventKind {
         EventKind::Snowing,
         EventKind::DoingMakeup,
         EventKind::ChangingClothes,
+        EventKind::Thundering,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
@@ -694,6 +699,7 @@ impl EventKind {
             EventKind::UsingToilet => "using_toilet",
             EventKind::Raining => "raining",
             EventKind::Snowing => "snowing",
+            EventKind::Thundering => "thundering",
             EventKind::DoingMakeup => "doing_makeup",
             EventKind::ChangingClothes => "changing_clothes",
             EventKind::ShoweringTogether => "showering_together",
@@ -812,6 +818,7 @@ impl EventKind {
             | UsingToilet
             | Raining
             | Snowing
+            | Thundering
             | DoingMakeup
             | ChangingClothes
             | ShoweringTogether
@@ -1332,6 +1339,7 @@ fn rule(kind: EventKind) -> Rule {
         UsingToilet => (1.0, 12, Lasts::Minutes(30)),
         Raining => (2.0, 24, Lasts::Hours(1, 1)),
         Snowing => (1.0, 48, Lasts::Hours(1, 1)),
+        Thundering => (2.0, 24, Lasts::Minutes(30)),
         DoingMakeup => (2.0, 24, Lasts::Minutes(30)),
         ChangingClothes => (2.0, 12, Lasts::Minutes(30)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -2215,7 +2223,25 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
                 PonderingLife
             )
             | (PonderingLife, WantToSeeSea)
+            | (Raining, Thundering)
     )
+}
+
+/// How long after rain ends thunder can still be drawn (spec 2026-12-09-
+/// world-classes-six-together-actions-leaf-makeup-thunder-design.md §7).
+const THUNDER_WINDOW_MINUTES: i64 = 60;
+
+/// Whether rain has just ended: her newest event, of any kind, is `raining`,
+/// and it ended no more than [`THUNDER_WINDOW_MINUTES`] before `now` (§7).
+fn just_rained(history: &[PastEvent], now: DateTime<Utc>) -> bool {
+    history
+        .iter()
+        .max_by_key(|e| e.started_at)
+        .is_some_and(|e| {
+            e.kind == EventKind::Raining
+                && e.ends_at <= now
+                && now - e.ends_at <= Duration::minutes(THUNDER_WINDOW_MINUTES)
+        })
 }
 
 /// `FOLLOW_FACTOR` once for every distinct live prior of `kind`: under way
@@ -2600,6 +2626,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
             EventKind::Period => cycle.period.is_none(),
             EventKind::PeriodScare => scare_allowed,
             EventKind::Snowing => matches!(input.month, 12 | 1 | 2),
+            EventKind::Thundering => just_rained(input.history, input.now),
             _ => true,
         })
         .filter(|k| {
@@ -3341,7 +3368,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [45, 31, 4, 4],
+            [46, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -3370,7 +3397,8 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 54] = [
+    const ADDED: [EventKind; 55] = [
+        Thundering,
         DoingMakeup,
         ChangingClothes,
         Raining,
@@ -3869,7 +3897,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 84);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     #[test]
@@ -3878,7 +3906,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 84);
+        assert_eq!(EventKind::ALL.len(), 85);
         assert_eq!(EventKind::SPECIAL.len(), 63);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -6286,7 +6314,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 84);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -6388,7 +6416,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 84);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -6733,6 +6761,80 @@ mod tests {
         for s in Setting::ALL {
             assert_eq!(ChangingClothes.fits(s), s.has_clothes(), "{s:?}");
             assert!(DoingMakeup.fits(s), "{s:?}");
+        }
+    }
+
+    /// `kind` started `started` minutes ago and lasting `lasts` minutes.
+    fn past_minutes(kind: EventKind, started: i64, lasts: i64) -> PastEvent {
+        let started_at = now() - Duration::minutes(started);
+        PastEvent {
+            kind,
+            started_at,
+            ends_at: started_at + Duration::minutes(lasts),
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §7: thunder only while rain is her newest event and
+    /// ended within the hour.
+    #[test]
+    fn thunder_needs_rain_to_be_her_newest_event() {
+        let thunder = |history: &[PastEvent]| pick(history, &[Thundering], rolls(0.0, 0.0));
+        // Rain of an hour that ended 1, 60 and 61 minutes ago.
+        assert_eq!(thunder(&[past_minutes(Raining, 61, 60)]), Some(Thundering));
+        assert_eq!(thunder(&[past_minutes(Raining, 120, 60)]), Some(Thundering));
+        assert_eq!(thunder(&[past_minutes(Raining, 121, 60)]), None);
+        // Something started after the rain: no thunder.
+        let rain = past_minutes(Raining, 70, 60);
+        assert_eq!(thunder(&[rain, past_minutes(Reading, 5, 2)]), None);
+        assert_eq!(thunder(&[rain, past_minutes(ShortTrip, 5, 24 * 60)]), None);
+        // A trip that began before the rain and is still under way leaves
+        // the rain her newest event.
+        assert_eq!(
+            thunder(&[past_minutes(ShortTrip, 24 * 60, 48 * 60), rain]),
+            Some(Thundering)
+        );
+        // No rain, or snow: no thunder.
+        assert_eq!(thunder(&[]), None);
+        assert_eq!(thunder(&[past_minutes(Snowing, 70, 60)]), None);
+    }
+
+    /// §7: rain weighs thunder three times while it is live.
+    #[test]
+    fn rain_weighs_thunder_three_times() {
+        let rain = [past_minutes(Raining, 70, 60)];
+        assert!((follow_factor(Thundering, &rain, None, now()) - FOLLOW_FACTOR).abs() < E);
+        assert!(follows(Raining, Thundering));
+        assert!((follow_factor(Thundering, &[], None, now()) - 1.0).abs() < E);
+    }
+
+    /// §7: short, told, neutral, every world, no gate.
+    #[test]
+    fn thunder_is_short_and_told() {
+        let p = PersonaTraits::default();
+        let k = Thundering;
+        assert_eq!(k.as_str(), "thundering");
+        assert_eq!(EventKind::parse("thundering"), Some(k));
+        assert_eq!(serde_json::to_value(k).unwrap(), "thundering");
+        assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+        assert_eq!(k.category(), EventCategory::Short);
+        assert_eq!(k.place(), Place::Neutral);
+        assert_eq!(needs_background(k), None);
+        assert!((rule(k).weight - 2.0).abs() < E);
+        assert_eq!(rule(k).cooldown_hours, 24);
+        assert_eq!(lasts(k, 0.0), Duration::minutes(30));
+        assert_eq!(lasts(k, 0.999), Duration::minutes(30));
+        assert!(is_told(k, 0, &p));
+        assert!(!k.is_offline(&p) && !k.may_be_offline());
+        assert!(!k.is_photo() && !k.speaks_emotionally() && !k.is_shared());
+        for s in Setting::ALL {
+            assert!(k.fits(s), "{s:?}");
+        }
+        for rung in 0..=4 {
+            assert!(passes_gate(k, rung, &p, false), "rung {rung}");
+        }
+        for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert!(!rules_out(other, k), "{other:?}");
         }
     }
 
