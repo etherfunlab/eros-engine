@@ -2343,7 +2343,7 @@ hospital window too, and the cue opens with the background as every incident's d
 any of the three.
 
 **Thunder follows rain.** A draw never happens while an incident is under way, and `raining` is
-one, so thunder comes only when rain has just ended and no other event has started since. Inside that
+one, so thunder comes only when rain has just ended and is still her newest event. Inside that
 hour `raining` is a live prior of `thundering`, which then weighs 6 ([follow-on
 factors](#follow-on-factors)). Naming `thundering` in the caller's `kinds` does not lift its gate.
 It has no season.
