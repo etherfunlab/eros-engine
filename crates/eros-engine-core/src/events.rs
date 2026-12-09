@@ -200,6 +200,16 @@ pub enum EventKind {
     /// February on her clock (spec 2026-12-08-card-v1-5-persona-keys-weather-
     /// rides-and-coat-design.md §4).
     Snowing,
+    /// It is thundering where she is: drawn only while rain is her newest
+    /// event and ended within the hour (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §7).
+    Thundering,
+    /// She is doing her makeup, or changing clothes: a female persona's, half
+    /// an hour, and every picture while either is under way shows her half
+    /// undone (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6). She changes only in a world with clothes.
+    DoingMakeup,
+    ChangingClothes,
     /// She and the user shower together: written when she accepts the user's
     /// `shower_together`.
     ShoweringTogether,
@@ -349,6 +359,18 @@ pub enum EventKind {
     /// her `formal_dinner` (spec 2026-12-08-card-v1-6-cooking-treats-and-
     /// meal-invitations-design.md §4.1).
     FormalDinnerTogether,
+    /// She and the user spar, quarrel, buy a car, camp, barbecue or hunt:
+    /// written when she accepts the user's `spar_together`,
+    /// `quarrel_together`, `buy_car_together`, `camp_together`,
+    /// `bbq_together` or `hunt_together` (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §4). A car is bought
+    /// only in a world that has it (§4.3).
+    SparringTogether,
+    QuarrelingTogether,
+    CarBuyingTogether,
+    CampingTogether,
+    BarbecuingTogether,
+    HuntingTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -374,7 +396,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 82] = [
+    pub const ALL: [EventKind; 85] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -457,10 +479,13 @@ impl EventKind {
         EventKind::UsingToilet,
         EventKind::Raining,
         EventKind::Snowing,
+        EventKind::DoingMakeup,
+        EventKind::ChangingClothes,
+        EventKind::Thundering,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 57] = [
+    pub const SPECIAL: [EventKind; 63] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -517,6 +542,12 @@ impl EventKind {
         EventKind::DrinkingMilkTeaTogether,
         EventKind::CookingTogether,
         EventKind::FormalDinnerTogether,
+        EventKind::SparringTogether,
+        EventKind::QuarrelingTogether,
+        EventKind::CarBuyingTogether,
+        EventKind::CampingTogether,
+        EventKind::BarbecuingTogether,
+        EventKind::HuntingTogether,
         EventKind::CustomTogether,
     ];
 
@@ -668,6 +699,9 @@ impl EventKind {
             EventKind::UsingToilet => "using_toilet",
             EventKind::Raining => "raining",
             EventKind::Snowing => "snowing",
+            EventKind::Thundering => "thundering",
+            EventKind::DoingMakeup => "doing_makeup",
+            EventKind::ChangingClothes => "changing_clothes",
             EventKind::ShoweringTogether => "showering_together",
             EventKind::SaunaTogether => "sauna_together",
             EventKind::UsingToiletTogether => "using_toilet_together",
@@ -720,6 +754,12 @@ impl EventKind {
             EventKind::DrinkingMilkTeaTogether => "drinking_milk_tea_together",
             EventKind::CookingTogether => "cooking_together",
             EventKind::FormalDinnerTogether => "formal_dinner_together",
+            EventKind::SparringTogether => "sparring_together",
+            EventKind::QuarrelingTogether => "quarreling_together",
+            EventKind::CarBuyingTogether => "car_buying_together",
+            EventKind::CampingTogether => "camping_together",
+            EventKind::BarbecuingTogether => "barbecuing_together",
+            EventKind::HuntingTogether => "hunting_together",
         }
     }
 
@@ -778,6 +818,9 @@ impl EventKind {
             | UsingToilet
             | Raining
             | Snowing
+            | Thundering
+            | DoingMakeup
+            | ChangingClothes
             | ShoweringTogether
             | SaunaTogether
             | UsingToiletTogether
@@ -816,6 +859,10 @@ impl EventKind {
             | EatingTogether
             | DrinkingMilkTeaTogether
             | CookingTogether
+            | SparringTogether
+            | QuarrelingTogether
+            | CarBuyingTogether
+            | BarbecuingTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether
             | FightingTogether
@@ -830,6 +877,8 @@ impl EventKind {
             | EatingMushroomsTogether
             | OnHighSpeedRailTogether
             | FormalDinnerTogether
+            | CampingTogether
+            | HuntingTogether
             | TempWork
             | ExMessage
             | GotHitByStranger
@@ -900,9 +949,8 @@ impl EventKind {
             | GotHitByStranger => Place::Outdoor,
             Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
             | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
-            | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient => {
-                Place::Indoor
-            }
+            | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient
+            | DoingMakeup | ChangingClothes => Place::Indoor,
             _ => Place::Neutral,
         }
     }
@@ -984,7 +1032,9 @@ impl EventKind {
             | SkiingTogether
             | DiscoTogether
             | RockClimbingTogether
-            | EatingMushroomsTogether => Some(ActionGroup::Thrill),
+            | EatingMushroomsTogether
+            | SparringTogether
+            | HuntingTogether => Some(ActionGroup::Thrill),
             WalkingTogether
             | JoggingTogether
             | YogaTogether
@@ -1011,7 +1061,11 @@ impl EventKind {
             | EatingTogether
             | DrinkingMilkTeaTogether
             | CookingTogether
-            | FormalDinnerTogether => Some(ActionGroup::General),
+            | FormalDinnerTogether
+            | QuarrelingTogether
+            | CarBuyingTogether
+            | CampingTogether
+            | BarbecuingTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -1062,6 +1116,19 @@ impl EventKind {
         EventKind::SPECIAL
             .into_iter()
             .any(|k| k.clothed_counterpart() == Some(self))
+    }
+
+    /// How far this kind undresses her while it is her foreground, whatever
+    /// the pair (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6.2): half while she changes clothes, half
+    /// while she does her makeup unless her `decorum` is `love`. `None` for
+    /// every other kind. It reaches her clothing alone, never a label.
+    pub fn dressing_undress(self, decorum: Taste) -> Option<Undress> {
+        match self {
+            EventKind::ChangingClothes => Some(Undress::Half),
+            EventKind::DoingMakeup if decorum != Taste::Love => Some(Undress::Half),
+            _ => None,
+        }
     }
 
     /// How far a user's `fkk` undresses this together kind (spec
@@ -1136,17 +1203,26 @@ impl EventKind {
     /// `on_a_carriage` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
     /// and-coat-design.md §5) and `fighting_together` (spec 2026-11-23-hot-
     /// spring-fight-challenge-bet-design.md §5); every other kind fits both.
-    /// The other worlds each have or lack each of those twenty-seven kinds
-    /// ([`Setting::bound_kinds`]; spec 2026-12-09-card-v1-6-1-design.md
-    /// §7.3); a kind bound to no world fits every world.
+    /// `car_buying_together` fits the modern, sci-fi and cyber classes but
+    /// `communist_utopia`, and no fantasy world (spec 2026-12-09-world-classes-six-together-actions-
+    /// leaf-makeup-thunder-design.md §4.3). The other worlds each have or
+    /// lack each of those twenty-eight kinds (spec 2026-12-09-card-v1-6-1-
+    /// design.md §7.3), written as their class's base and each world's
+    /// difference (§2 of the world-classes spec); a kind bound to no world
+    /// fits every world.
     /// `strip` and `streaking` fit every world that has clothes (spec
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
-    /// design.md §2.1).
+    /// design.md §2.1), and so does `changing_clothes` (spec 2026-12-09-
+    /// world-classes-six-together-actions-leaf-makeup-thunder-design.md
+    /// §6.1).
     pub fn fits(self, setting: Setting) -> bool {
-        if matches!(self, EventKind::Strip | EventKind::Streaking) {
+        if matches!(
+            self,
+            EventKind::Strip | EventKind::Streaking | EventKind::ChangingClothes
+        ) {
             return setting.has_clothes();
         }
-        !WORLD_BOUND.contains(&self) || setting.bound_kinds().contains(&self)
+        !WORLD_BOUND.contains(&self) || setting.has_bound(self)
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1265,6 +1341,9 @@ fn rule(kind: EventKind) -> Rule {
         UsingToilet => (1.0, 12, Lasts::Minutes(30)),
         Raining => (2.0, 24, Lasts::Hours(1, 1)),
         Snowing => (1.0, 48, Lasts::Hours(1, 1)),
+        Thundering => (2.0, 24, Lasts::Minutes(30)),
+        DoingMakeup => (2.0, 24, Lasts::Minutes(30)),
+        ChangingClothes => (2.0, 12, Lasts::Minutes(30)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
         SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -1317,6 +1396,12 @@ fn rule(kind: EventKind) -> Rule {
         DrinkingMilkTeaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         CookingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         FormalDinnerTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        SparringTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        QuarrelingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        CarBuyingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        CampingTogether => (0.0, 0, Lasts::Hours(2, 3)),
+        BarbecuingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        HuntingTogether => (0.0, 0, Lasts::Hours(2, 3)),
     };
     Rule {
         weight,
@@ -1367,9 +1452,9 @@ impl Health {
     }
 }
 
-/// The kinds bound to a world: each fits only the worlds whose
-/// [`Setting::bound_kinds`] list it. Every other kind fits every world.
-const WORLD_BOUND: [EventKind; 27] = {
+/// The kinds bound to a world: each fits only the worlds that have it
+/// (`Setting::has_bound`). Every other kind fits every world.
+const WORLD_BOUND: [EventKind; 28] = {
     use EventKind::*;
     [
         PoliceEncounter,
@@ -1399,6 +1484,7 @@ const WORLD_BOUND: [EventKind; 27] = {
         OnTheRoad,
         OnACarriage,
         FightingTogether,
+        CarBuyingTogether,
     ]
 };
 
@@ -1501,128 +1587,37 @@ impl Setting {
         self != Setting::Unclothed
     }
 
-    /// The kinds of [`WORLD_BOUND`] this world has (spec 2026-11-08-strip-
-    /// and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
-    /// §7.3). Worlds that share a list have the same kinds.
-    fn bound_kinds(self) -> &'static [EventKind] {
+    /// The class this world belongs to (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §2.1). It carries the
+    /// part of the bound kinds its worlds share and reaches no prompt.
+    pub fn class(self) -> WorldClass {
+        use Setting::*;
+        match self {
+            Modern | Racing | IndustrialRevolution | WartimeSpy | CommunistUtopia
+            | MonsterTrainer | Unclothed | Dream => WorldClass::Modern,
+            Fantasy | Mythology | BattleMaidens | Mmorpg | Paleolithic | Ancient | Medieval
+            | Steppe | Shang | Renaissance | AgeOfDiscovery | AncientRome | AncientGreece
+            | AncientEgypt | Hellenistic => WorldClass::Fantasy,
+            Steampunk | Wasteland | Space => WorldClass::Scifi,
+            Cyberpunk | Digital => WorldClass::Cyber,
+        }
+    }
+
+    /// Whether this world has a kind of [`WORLD_BOUND`]: its class's base
+    /// list, plus the kinds it adds, minus the kinds it removes; `dream` has
+    /// every one (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §2.2, §2.3).
+    fn has_bound(self, kind: EventKind) -> bool {
+        if self == Setting::Dream {
+            return WORLD_BOUND.contains(&kind);
+        }
+        (self.class().base().contains(&kind) || self.adds().contains(&kind))
+            && !self.removes().contains(&kind)
+    }
+
+    /// The bound kinds this world has beyond its class's base (§2.3).
+    fn adds(self) -> &'static [EventKind] {
         use EventKind::*;
-        const MODERN: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const FANTASY: &[EventKind] = &[OnTheRoad, OnACarriage, FightingTogether];
-        const CYBERPUNK: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-            FightingTogether,
-        ];
-        const WASTELAND: &[EventKind] = &[Driving, CyclingTogether, OnTheRoad, FightingTogether];
-        const STEAMPUNK: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnATrain,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            HouseViewingTogether,
-            OnACarriage,
-        ];
-        const DIGITAL: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            TempWork,
-            WantToQuitJob,
-            OnATrain,
-            Driving,
-            DiscoTogether,
-            OnHighSpeedRailTogether,
-            FightingTogether,
-        ];
-        const MONSTER_TRAINER: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-            OnTheRoad,
-            FightingTogether,
-        ];
-        const ANCIENT: &[EventKind] = &[WatchingShow, OnTheRoad, OnACarriage, FightingTogether];
         const RENAISSANCE: &[EventKind] = &[
             WatchingShow,
             BusinessTrip,
@@ -1633,21 +1628,8 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
-        ];
-        const MMORPG: &[EventKind] = &[
-            WatchingShow,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
         ];
         const CLASSICAL: &[EventKind] = &[
-            Showering,
             WatchingShow,
             BusinessTrip,
             TempWork,
@@ -1657,107 +1639,199 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
-        ];
-        const PALEOLITHIC: &[EventKind] = &[OnTheRoad, FightingTogether];
-        const COMMUNIST_UTOPIA: &[EventKind] = &[
             Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const WARTIME_SPY: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            SawClothes,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            HouseViewingTogether,
-            FightingTogether,
-        ];
-        const UNCLOTHED: &[EventKind] = &[
-            PoliceEncounter,
-            Showering,
-            TakingSelfie,
-            Gaming,
-            WatchingShow,
-            BusinessTrip,
-            Hospitalized,
-            PostSurgery,
-            TempWork,
-            WantToQuitJob,
-            OnACruise,
-            OnABus,
-            OnATaxi,
-            OnATrain,
-            OnAPlane,
-            Driving,
-            SawBag,
-            OutShopping,
-            AdmiringArt,
-            CyclingTogether,
-            DiscoTogether,
-            HouseViewingTogether,
-            OnHighSpeedRailTogether,
-        ];
-        const SHANG: &[EventKind] = &[
-            Showering,
-            WatchingShow,
-            OnTheRoad,
-            OnACarriage,
-            FightingTogether,
         ];
         match self {
-            Setting::Modern | Setting::Racing => MODERN,
-            Setting::Fantasy | Setting::Mythology | Setting::BattleMaidens => FANTASY,
-            Setting::Cyberpunk | Setting::Space => CYBERPUNK,
-            Setting::Wasteland => WASTELAND,
-            Setting::Steampunk | Setting::IndustrialRevolution => STEAMPUNK,
-            Setting::Digital => DIGITAL,
-            Setting::MonsterTrainer => MONSTER_TRAINER,
-            Setting::Ancient | Setting::Medieval | Setting::Steppe => ANCIENT,
+            Setting::IndustrialRevolution => &[OnACarriage],
+            Setting::WartimeSpy => &[FightingTogether],
+            Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
+            Setting::Ancient | Setting::Medieval | Setting::Steppe => &[WatchingShow],
+            Setting::Shang => &[WatchingShow, Showering],
             Setting::Renaissance | Setting::AgeOfDiscovery => RENAISSANCE,
-            Setting::Mmorpg => MMORPG,
             Setting::AncientRome
             | Setting::AncientGreece
             | Setting::AncientEgypt
             | Setting::Hellenistic => CLASSICAL,
-            Setting::Paleolithic => PALEOLITHIC,
-            Setting::Shang => SHANG,
-            Setting::CommunistUtopia => COMMUNIST_UTOPIA,
-            Setting::Dream => &WORLD_BOUND,
-            Setting::WartimeSpy => WARTIME_SPY,
-            Setting::Unclothed => UNCLOTHED,
+            Setting::Mmorpg => &[WatchingShow, SawBag, SawClothes, OutShopping],
+            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether],
+            Setting::Space => &[
+                TakingSelfie,
+                Gaming,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                Driving,
+                DiscoTogether,
+                OnHighSpeedRailTogether,
+                FightingTogether,
+            ],
+            _ => &[],
+        }
+    }
+
+    /// The bound kinds of its class's base this world lacks (§2.3).
+    fn removes(self) -> &'static [EventKind] {
+        use EventKind::*;
+        match self {
+            Setting::IndustrialRevolution => &[
+                TakingSelfie,
+                Gaming,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                Driving,
+                DiscoTogether,
+                OnHighSpeedRailTogether,
+            ],
+            Setting::WartimeSpy => &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether],
+            Setting::CommunistUtopia => &[
+                PoliceEncounter,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                HouseViewingTogether,
+                WantToQuitJob,
+                CarBuyingTogether,
+            ],
+            Setting::MonsterTrainer => &[OnAPlane],
+            Setting::Unclothed => &[SawClothes],
+            Setting::Paleolithic | Setting::Space => &[OnACarriage],
+            // Every kind of the steampunk base but cycling; a car is still
+            // bought (§2.3).
+            Setting::Wasteland => &[
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                HouseViewingTogether,
+                OnACarriage,
+            ],
+            Setting::Digital => &[
+                Hospitalized,
+                PostSurgery,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+            ],
+            _ => &[],
+        }
+    }
+}
+
+/// The four classes the worlds fall into (spec 2026-12-09-world-classes-six-
+/// together-actions-leaf-makeup-thunder-design.md §2.1): `modern` from the
+/// Industrial Revolution on; `fantasy`, and every age before it, the ancient
+/// ones as a literary backdrop; `scifi`, science fiction and steampunk, the
+/// wasteland included; `cyber`. It follows from `setting` and reaches no
+/// prompt and no wire field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldClass {
+    Modern,
+    Fantasy,
+    Scifi,
+    Cyber,
+}
+
+impl WorldClass {
+    /// The bound kinds every world of the class has unless it removes them
+    /// (§2.2): the list of its namesake world, and `car_buying_together` in
+    /// every class but fantasy (§4.3).
+    fn base(self) -> &'static [EventKind] {
+        use EventKind::*;
+        match self {
+            WorldClass::Modern => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                DiscoTogether,
+                HouseViewingTogether,
+                OnHighSpeedRailTogether,
+                CarBuyingTogether,
+            ],
+            WorldClass::Fantasy => &[OnTheRoad, OnACarriage, FightingTogether],
+            WorldClass::Scifi => &[
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                HouseViewingTogether,
+                OnACarriage,
+                CarBuyingTogether,
+            ],
+            WorldClass::Cyber => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                AdmiringArt,
+                CyclingTogether,
+                DiscoTogether,
+                HouseViewingTogether,
+                OnHighSpeedRailTogether,
+                FightingTogether,
+                CarBuyingTogether,
+            ],
         }
     }
 }
@@ -1975,6 +2049,18 @@ pub struct PersonaTraits {
     /// steward, and what the taste roll reads on an `ask_wear` of `underwear`
     /// or `lingerie` when it is `love` or `dislike` (spec 2026-12-09-card-v1-6-1-design.md §5.5).
     pub underwear: Taste,
+    /// `art_metadata.fighting` and `camping`: a reply sentence each, and what
+    /// the taste roll reads on a `fight_together` or `spar_together` ahead of
+    /// `risky` when it is `love` or `dislike`, and on a `camp_together`
+    /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5).
+    pub fighting: Taste,
+    pub camping: Taste,
+    /// `art_metadata.decorum`: a reply sentence, a line for the wardrobe
+    /// steward, and, as `love`, what keeps her dressed while she does her
+    /// makeup (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6.2).
+    pub decorum: Taste,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
@@ -2013,7 +2099,10 @@ fn passes_gate(
         EventKind::Smoking => persona.habits.smoking == Some(true),
         EventKind::SmokingWeed => persona.habits.drug == Some(true),
         EventKind::WantToQuitJob => persona.employed != Employment::Free,
-        EventKind::SawBag | EventKind::SawClothes => persona.female,
+        EventKind::SawBag
+        | EventKind::SawClothes
+        | EventKind::DoingMakeup
+        | EventKind::ChangingClothes => persona.female,
         EventKind::Period => persona.period,
         EventKind::PeriodScare => persona.period && rung >= CONFIDE_MIN_RUNG,
         EventKind::PregnancyScare => persona.female && !persona.machine && rung >= DESIRE_MIN_RUNG,
@@ -2136,7 +2225,25 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
                 PonderingLife
             )
             | (PonderingLife, WantToSeeSea)
+            | (Raining, Thundering)
     )
+}
+
+/// How long after rain ends thunder can still be drawn (spec 2026-12-09-
+/// world-classes-six-together-actions-leaf-makeup-thunder-design.md §7).
+const THUNDER_WINDOW_MINUTES: i64 = 60;
+
+/// Whether rain has just ended: her newest event, of any kind, is `raining`,
+/// and it ended no more than [`THUNDER_WINDOW_MINUTES`] before `now` (§7).
+fn just_rained(history: &[PastEvent], now: DateTime<Utc>) -> bool {
+    history
+        .iter()
+        .max_by_key(|e| e.started_at)
+        .is_some_and(|e| {
+            e.kind == EventKind::Raining
+                && e.ends_at <= now
+                && now - e.ends_at <= Duration::minutes(THUNDER_WINDOW_MINUTES)
+        })
 }
 
 /// `FOLLOW_FACTOR` once for every distinct live prior of `kind`: under way
@@ -2521,6 +2628,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
             EventKind::Period => cycle.period.is_none(),
             EventKind::PeriodScare => scare_allowed,
             EventKind::Snowing => matches!(input.month, 12 | 1 | 2),
+            EventKind::Thundering => just_rained(input.history, input.now),
             _ => true,
         })
         .filter(|k| {
@@ -3262,7 +3370,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [43, 31, 4, 4],
+            [46, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -3291,7 +3399,10 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 52] = [
+    const ADDED: [EventKind; 55] = [
+        Thundering,
+        DoingMakeup,
+        ChangingClothes,
         Raining,
         Snowing,
         OnATaxi,
@@ -3788,7 +3899,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     #[test]
@@ -3797,8 +3908,8 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 82);
-        assert_eq!(EventKind::SPECIAL.len(), 57);
+        assert_eq!(EventKind::ALL.len(), 85);
+        assert_eq!(EventKind::SPECIAL.len(), 63);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -4875,7 +4986,7 @@ mod tests {
     /// Spec 2026-12-09-card-v1-6-1-design.md §7.3, row for row: `x` fits,
     /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
     #[rustfmt::skip]
-    const FIT_TABLE: [(EventKind, &str); 27] = [
+    const FIT_TABLE: [(EventKind, &str); 28] = [
         (PoliceEncounter, "x.xxx....x.x........x.xxx.x."),
         (Showering, "x.xxx....x.x.xxxx..xxxxxx.x."),
         (TakingSelfie, "x..xx......x........xxx.x.x."),
@@ -4903,6 +5014,9 @@ mod tests {
         (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x.x"),
         (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x.x"),
         (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x.x"),
+        // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+        // thunder-design.md §4.3.
+        (CarBuyingTogether, "xxxxx....x.x........x.xxx.x."),
     ];
 
     const FIT_COLUMNS: [Setting; 28] = [
@@ -4946,6 +5060,77 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §2.1.
+    #[test]
+    fn each_world_has_its_class() {
+        use Setting as S;
+        let classes = [
+            (
+                WorldClass::Modern,
+                &[
+                    S::Modern,
+                    S::Racing,
+                    S::IndustrialRevolution,
+                    S::WartimeSpy,
+                    S::CommunistUtopia,
+                    S::MonsterTrainer,
+                    S::Unclothed,
+                    S::Dream,
+                ][..],
+            ),
+            (
+                WorldClass::Fantasy,
+                &[
+                    S::Fantasy,
+                    S::Mythology,
+                    S::BattleMaidens,
+                    S::Mmorpg,
+                    S::Paleolithic,
+                    S::Ancient,
+                    S::Medieval,
+                    S::Steppe,
+                    S::Shang,
+                    S::Renaissance,
+                    S::AgeOfDiscovery,
+                    S::AncientRome,
+                    S::AncientGreece,
+                    S::AncientEgypt,
+                    S::Hellenistic,
+                ][..],
+            ),
+            (
+                WorldClass::Scifi,
+                &[S::Steampunk, S::Wasteland, S::Space][..],
+            ),
+            (WorldClass::Cyber, &[S::Cyberpunk, S::Digital][..]),
+        ];
+        let mut seen = Vec::new();
+        for (class, worlds) in classes {
+            for s in worlds {
+                assert_eq!(s.class(), class, "{s:?}");
+                assert!(!seen.contains(s), "{s:?} twice");
+                seen.push(*s);
+            }
+        }
+        assert_eq!(seen.len(), Setting::ALL.len());
+        assert_eq!(Setting::default().class(), WorldClass::Modern);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.3: a car is bought in every world of the modern,
+    /// scifi and cyber classes but `communist_utopia`, and in no fantasy one.
+    #[test]
+    fn every_world_class_but_fantasy_buys_cars() {
+        for s in Setting::ALL {
+            assert_eq!(
+                CarBuyingTogether.fits(s),
+                s.class() != WorldClass::Fantasy && s != Setting::CommunistUtopia,
+                "{s:?}"
+            );
+        }
+    }
+
     /// The worlds whose column copies another's (§7.3).
     #[test]
     fn some_worlds_copy_a_column() {
@@ -4984,7 +5169,9 @@ mod tests {
     #[test]
     fn every_other_kind_fits_every_world() {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-            if FIT_TABLE.iter().any(|(bound, _)| *bound == k) || matches!(k, Strip | Streaking) {
+            if FIT_TABLE.iter().any(|(bound, _)| *bound == k)
+                || matches!(k, Strip | Streaking | ChangingClothes)
+            {
                 continue;
             }
             for setting in Setting::ALL {
@@ -5417,7 +5604,7 @@ mod tests {
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
     /// design.md §5.
-    const MODERN_ONLY: [EventKind; 24] = [
+    const MODERN_ONLY: [EventKind; 25] = [
         OnATaxi,
         OnACruise,
         OnABus,
@@ -5442,6 +5629,7 @@ mod tests {
         DiscoTogether,
         HouseViewingTogether,
         OnHighSpeedRailTogether,
+        CarBuyingTogether,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
@@ -5740,6 +5928,8 @@ mod tests {
             Gaming,
             WantToGoHome,
             UsingToilet,
+            DoingMakeup,
+            ChangingClothes,
         ];
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             let want = if outdoor.contains(&k) {
@@ -6126,7 +6316,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -6228,7 +6418,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 85);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -6501,6 +6691,152 @@ mod tests {
                 None,
                 "{k:?} the trip is over"
             );
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1.
+    #[test]
+    fn makeup_and_changing_are_hers_alone() {
+        let her = female();
+        let him = PersonaTraits::default();
+        for (k, name, weight, cooldown) in [
+            (DoingMakeup, "doing_makeup", 2.0, 24),
+            (ChangingClothes, "changing_clothes", 2.0, 12),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.place(), Place::Indoor, "{k:?}");
+            assert_eq!(needs_background(k), None, "{k:?}");
+            assert!((rule(k).weight - weight).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, cooldown, "{k:?}");
+            assert_eq!(lasts(k, 0.0), Duration::minutes(30), "{k:?}");
+            assert_eq!(lasts(k, 0.999), Duration::minutes(30), "{k:?}");
+            assert!(is_told(k, 0, &her), "{k:?}");
+            assert!(!k.is_offline(&her) && !k.may_be_offline(), "{k:?}");
+            assert!(!k.is_photo() && !k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            assert_eq!(k.together_group(), None, "{k:?}");
+            for rung in [1, 3] {
+                assert!(passes_gate(k, rung, &her, false), "{k:?} rung {rung}");
+                assert!(!passes_gate(k, rung, &him, true), "{k:?} rung {rung}");
+            }
+            for background in [Hospitalized, PostSurgery, TravelingTogether] {
+                assert!(!rules_out(background, k), "{background:?} -> {k:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: half undone while she changes, whatever her
+    /// `decorum`; while she does her makeup unless it is `love`; no other
+    /// kind. The labels stay plain: no fkk undress.
+    #[test]
+    fn decorum_love_keeps_her_dressed_only_for_makeup() {
+        for decorum in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            assert_eq!(
+                ChangingClothes.dressing_undress(decorum),
+                Some(Undress::Half),
+                "{decorum:?}"
+            );
+            let makeup = (decorum != Taste::Love).then_some(Undress::Half);
+            assert_eq!(DoingMakeup.dressing_undress(decorum), makeup, "{decorum:?}");
+            for k in [Reading, Showering, JoggingTogether, Strip] {
+                assert_eq!(k.dressing_undress(decorum), None, "{k:?}");
+            }
+        }
+        for k in [DoingMakeup, ChangingClothes] {
+            for compatible in [true, false] {
+                assert_eq!(k.undressed_by_fkk(true, compatible), None, "{k:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1: she changes clothes only where there are
+    /// clothes; she does her makeup everywhere.
+    #[test]
+    fn changing_clothes_needs_clothes() {
+        for s in Setting::ALL {
+            assert_eq!(ChangingClothes.fits(s), s.has_clothes(), "{s:?}");
+            assert!(DoingMakeup.fits(s), "{s:?}");
+        }
+    }
+
+    /// `kind` started `started` minutes ago and lasting `lasts` minutes.
+    fn past_minutes(kind: EventKind, started: i64, lasts: i64) -> PastEvent {
+        let started_at = now() - Duration::minutes(started);
+        PastEvent {
+            kind,
+            started_at,
+            ends_at: started_at + Duration::minutes(lasts),
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §7: thunder only while rain is her newest event and
+    /// ended within the hour.
+    #[test]
+    fn thunder_needs_rain_to_be_her_newest_event() {
+        let thunder = |history: &[PastEvent]| pick(history, &[Thundering], rolls(0.0, 0.0));
+        // Rain of an hour that ended 1, 60 and 61 minutes ago.
+        assert_eq!(thunder(&[past_minutes(Raining, 61, 60)]), Some(Thundering));
+        assert_eq!(thunder(&[past_minutes(Raining, 120, 60)]), Some(Thundering));
+        assert_eq!(thunder(&[past_minutes(Raining, 121, 60)]), None);
+        // Something started after the rain: no thunder.
+        let rain = past_minutes(Raining, 70, 60);
+        assert_eq!(thunder(&[rain, past_minutes(Reading, 5, 2)]), None);
+        assert_eq!(thunder(&[rain, past_minutes(ShortTrip, 5, 24 * 60)]), None);
+        // A trip that began before the rain and is still under way leaves
+        // the rain her newest event.
+        assert_eq!(
+            thunder(&[past_minutes(ShortTrip, 24 * 60, 48 * 60), rain]),
+            Some(Thundering)
+        );
+        // No rain, or snow: no thunder.
+        assert_eq!(thunder(&[]), None);
+        assert_eq!(thunder(&[past_minutes(Snowing, 70, 60)]), None);
+    }
+
+    /// §7: rain weighs thunder three times while it is live.
+    #[test]
+    fn rain_weighs_thunder_three_times() {
+        let rain = [past_minutes(Raining, 70, 60)];
+        assert!((follow_factor(Thundering, &rain, None, now()) - FOLLOW_FACTOR).abs() < E);
+        assert!(follows(Raining, Thundering));
+        assert!((follow_factor(Thundering, &[], None, now()) - 1.0).abs() < E);
+    }
+
+    /// §7: short, told, neutral, every world, no gate.
+    #[test]
+    fn thunder_is_short_and_told() {
+        let p = PersonaTraits::default();
+        let k = Thundering;
+        assert_eq!(k.as_str(), "thundering");
+        assert_eq!(EventKind::parse("thundering"), Some(k));
+        assert_eq!(serde_json::to_value(k).unwrap(), "thundering");
+        assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+        assert_eq!(k.category(), EventCategory::Short);
+        assert_eq!(k.place(), Place::Neutral);
+        assert_eq!(needs_background(k), None);
+        assert!((rule(k).weight - 2.0).abs() < E);
+        assert_eq!(rule(k).cooldown_hours, 24);
+        assert_eq!(lasts(k, 0.0), Duration::minutes(30));
+        assert_eq!(lasts(k, 0.999), Duration::minutes(30));
+        assert!(is_told(k, 0, &p));
+        assert!(!k.is_offline(&p) && !k.may_be_offline());
+        assert!(!k.is_photo() && !k.speaks_emotionally() && !k.is_shared());
+        for s in Setting::ALL {
+            assert!(k.fits(s), "{s:?}");
+        }
+        for rung in 0..=4 {
+            assert!(passes_gate(k, rung, &p, false), "rung {rung}");
+        }
+        for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert!(!rules_out(other, k), "{other:?}");
         }
     }
 
@@ -7161,6 +7497,71 @@ mod tests {
         assert!(SwimmingTogether.is_wet());
         assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
         assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1: placed, never drawn, each as a kind of its
+    /// group and length.
+    #[test]
+    fn the_six_together_kinds_of_this_batch_mirror_their_models() {
+        for (kind, model, wire) in [
+            (
+                SparringTogether,
+                PlayingWithFireTogether,
+                "sparring_together",
+            ),
+            (QuarrelingTogether, WalkingTogether, "quarreling_together"),
+            (
+                CarBuyingTogether,
+                HouseViewingTogether,
+                "car_buying_together",
+            ),
+            (CampingTogether, HikingTogether, "camping_together"),
+            (
+                BarbecuingTogether,
+                EatingHotpotTogether,
+                "barbecuing_together",
+            ),
+            (HuntingTogether, AdventuringTogether, "hunting_together"),
+        ] {
+            assert_eq!(kind.as_str(), wire);
+            assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
+            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            assert_eq!(kind.category(), model.category(), "{kind:?}");
+            assert_eq!(kind.slot(), model.slot(), "{kind:?}");
+            assert_eq!(kind.place(), model.place(), "{kind:?}");
+            assert_eq!(kind.is_shared(), model.is_shared(), "{kind:?}");
+            assert!(!kind.speaks_emotionally(), "{kind:?}");
+            for roll in [0.0, 0.5, 0.99] {
+                assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
+            }
+            assert_eq!(kind.clothed_counterpart(), None);
+            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            for compatible in [true, false] {
+                assert_eq!(
+                    kind.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked)
+                );
+            }
+            assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&kind));
+            assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&kind));
+            assert!(!kind.is_wet(), "{kind:?}");
+        }
+        for k in [SparringTogether, HuntingTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
+        }
+        for k in [
+            QuarrelingTogether,
+            CarBuyingTogether,
+            CampingTogether,
+            BarbecuingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
+        }
+        assert_eq!(lasts(CampingTogether, 0.0), Duration::hours(2));
+        assert_eq!(lasts(HuntingTogether, 0.99), Duration::hours(3));
+        assert_eq!(lasts(SparringTogether, 0.5), Duration::hours(1));
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-

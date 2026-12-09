@@ -491,6 +491,9 @@ fn plain_kind_cue(
         OnACarriage => "（你正在马车上。）".into(),
         UsingToilet => "（你正在上厕所。）".into(),
         Raining => "（外面下雨了。）".into(),
+        Thundering => "（外面打雷了。）".into(),
+        DoingMakeup => "（你正在化妆。）".into(),
+        ChangingClothes => "（你正在换衣服。）".into(),
         Snowing => "（外面下雪了。）".into(),
         WantToGoOut => "（你现在很想出门走走。）".into(),
         WantToGoHome => "（你现在很想回家。）".into(),
@@ -572,6 +575,12 @@ fn plain_kind_cue(
         | CookingTogether
         | FormalDinnerTogether
         | OnHighSpeedRailTogether
+        | SparringTogether
+        | QuarrelingTogether
+        | CarBuyingTogether
+        | CampingTogether
+        | BarbecuingTogether
+        | HuntingTogether
         | CustomTogether => {
             unreachable!("{kind:?} is never told")
         }
@@ -638,6 +647,9 @@ fn event_cue(
             }
             EventKind::Raining => return "（你们一起出来玩，外面下雨了。）".into(),
             EventKind::Snowing => return "（你们一起出来玩，外面下雪了。）".into(),
+            EventKind::Thundering => return "（你们一起出来玩，外面打雷了。）".into(),
+            EventKind::DoingMakeup => return "（你们一起出来玩，正在化妆。）".into(),
+            EventKind::ChangingClothes => return "（你们一起出来玩，正在换衣服。）".into(),
             _ => {}
         }
     }
@@ -835,8 +847,12 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         // no `fkk` undresses her (spec 2026-12-09-unclothed-world-battle-
         // maidens-and-four-wear-styles-design.md §2.2, §2.4).
         engine_clothing: crate::prompt::world_clothing(&g.persona),
-        undress: foreground_undress(&current, compatible)
-            .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
+        undress: foreground_undress(
+            &current,
+            compatible,
+            crate::prompt::persona_traits(&g.persona).decorum,
+        )
+        .filter(|_| crate::prompt::world_clothing(&g.persona).is_none()),
         torn: crate::pipeline::turn::torn_in_fight(
             traits.setting,
             current.foreground.as_ref().map(|e| e.kind),
@@ -1640,6 +1656,12 @@ mod tests {
                 "（你们一起出来玩，外面下雪了。）",
             ),
             (
+                EventKind::Thundering,
+                "（外面打雷了。）",
+                "（你正在短途旅行。外面打雷了。）",
+                "（你们一起出来玩，外面打雷了。）",
+            ),
+            (
                 EventKind::OnATaxi,
                 "（你正在出租车上。）",
                 "（你正在短途旅行。你正在出租车上。）",
@@ -1676,6 +1698,41 @@ mod tests {
             ),
             "（你正在住院。外面下雨了。）"
         );
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1.
+    #[test]
+    fn the_makeup_and_changing_cues() {
+        let h = Duration::minutes(30);
+        let p = PersonaTraits {
+            female: true,
+            ..Default::default()
+        };
+        for (kind, alone, on_a_trip, together) in [
+            (
+                EventKind::DoingMakeup,
+                "（你正在化妆。）",
+                "（你正在短途旅行。你正在化妆。）",
+                "（你们一起出来玩，正在化妆。）",
+            ),
+            (
+                EventKind::ChangingClothes,
+                "（你正在换衣服。）",
+                "（你正在短途旅行。你正在换衣服。）",
+                "（你们一起出来玩，正在换衣服。）",
+            ),
+        ] {
+            assert_eq!(kind_cue(kind, h, 1, &p, None, false), alone, "{kind:?}");
+            let during = |bg| event_cue(kind, h, bg, 1, &p, None, false, false);
+            assert_eq!(during(None), alone, "{kind:?}");
+            assert_eq!(during(Some(EventKind::ShortTrip)), on_a_trip, "{kind:?}");
+            assert_eq!(
+                during(Some(EventKind::TravelingTogether)),
+                together,
+                "{kind:?}"
+            );
+        }
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §5.1.
@@ -2987,6 +3044,81 @@ mod stream_tests {
             } else {
                 assert!(system.contains("- 此刻的穿着：女仆装"), "{system}");
                 assert!(!system.contains(&half), "{system}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: her own message while she changes clothes
+    /// carries her outfit half undone, for any pair; while she does her
+    /// makeup only without `decorum: love`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_message_while_she_changes_or_does_her_makeup_is_half_undone(pool: PgPool) {
+        let state = state_for(pool.clone(), "http://127.0.0.1:9");
+        let half = crate::prompt::half_undressed("女仆装");
+        for (kind, compatible, decorum, undone) in [
+            ("changing_clothes", true, None, true),
+            ("changing_clothes", false, None, true),
+            ("changing_clothes", false, Some("love"), true),
+            ("doing_makeup", false, None, true),
+            ("doing_makeup", false, Some("love"), false),
+        ] {
+            let now = Utc::now();
+            let mut g = Greeting {
+                now: NowContext {
+                    now,
+                    ..Default::default()
+                },
+                affinity_scope: if compatible {
+                    AffinityScope::full()
+                } else {
+                    AffinityScope::default()
+                },
+                ..greeting(&state).await
+            };
+            if let Some(d) = decorum {
+                g.persona.genome.art_metadata = json!({ "decorum": d });
+            }
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'k', $3, now() - interval '10 minutes', \
+                         now() + interval '20 minutes')",
+            )
+            .bind(g.instance_id)
+            .bind(g.session_id)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+            crate::pipeline::scene::test_support::seed_picture(
+                &pool,
+                g.instance_id,
+                "女仆装",
+                Some("engine"),
+                Some("maid"),
+                now - chrono::Duration::minutes(5),
+            )
+            .await;
+
+            let prep = prepare(&state, &g).await.unwrap();
+            let system = prep
+                .chat_req
+                .messages
+                .iter()
+                .filter(|m| m.role == "system")
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let case = format!("{kind} {compatible} {decorum:?}");
+            if undone {
+                assert!(
+                    system.contains(&format!("- 此刻的穿着：{half}")),
+                    "{case}: {system}"
+                );
+            } else {
+                assert!(system.contains("- 此刻的穿着：女仆装"), "{case}: {system}");
+                assert!(!system.contains(&half), "{case}: {system}");
             }
         }
     }

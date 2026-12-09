@@ -360,6 +360,19 @@ pub enum UserAction {
     AskTreatMeal,
     AskTreatMilkTea,
     CookTogether,
+    /// The user asks her to spar, quarrel, buy a car, camp, barbecue or hunt
+    /// with them (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §4). Sparring and hunting are thrill, the
+    /// other four general; camping is an outdoor action, the barbecue a
+    /// habit action as `treat_meal`, the quarrel an emotional scene whose
+    /// refusal costs nothing, and a car is bought only in a world that has
+    /// it.
+    SparTogether,
+    QuarrelTogether,
+    BuyCarTogether,
+    CampTogether,
+    BbqTogether,
+    HuntTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
     /// `custom_together`. A general action: not emotional, and a refusal
@@ -477,13 +490,14 @@ impl DateDuration {
 /// The together actions she may turn down only for not caring for the
 /// outdoors: a refusal drops bond (spec 2026-11-27-swim-outfit-ladder-and-
 /// fish-together-design.md §7).
-const OUTDOOR_ACTIONS: [UserAction; 6] = [
+const OUTDOOR_ACTIONS: [UserAction; 7] = [
     UserAction::JogTogether,
     UserAction::HikeTogether,
     UserAction::SkiTogether,
     UserAction::FishTogether,
     UserAction::CycleTogether,
     UserAction::RideHorseTogether,
+    UserAction::CampTogether,
 ];
 
 impl UserAction {
@@ -520,6 +534,7 @@ impl UserAction {
                     | UserAction::BreakUp
                     | UserAction::Threaten
                     | UserAction::Tip { .. }
+                    | UserAction::QuarrelTogether
             )
     }
 
@@ -629,6 +644,12 @@ impl UserAction {
                 Some(EventKind::DrinkingMilkTeaTogether)
             }
             UserAction::CookTogether => Some(EventKind::CookingTogether),
+            UserAction::SparTogether => Some(EventKind::SparringTogether),
+            UserAction::QuarrelTogether => Some(EventKind::QuarrelingTogether),
+            UserAction::BuyCarTogether => Some(EventKind::CarBuyingTogether),
+            UserAction::CampTogether => Some(EventKind::CampingTogether),
+            UserAction::BbqTogether => Some(EventKind::BarbecuingTogether),
+            UserAction::HuntTogether => Some(EventKind::HuntingTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
             _ => None,
         }
@@ -639,13 +660,15 @@ impl UserAction {
     /// §6); for an `ask_wear`, the outfit asked for half undressed, never
     /// naked, when the pair reads as compatible and the style is not
     /// `topless`, which is a way of wearing what she has on (spec 2026-12-05-
-    /// sauna-ladder-and-ask-wear-fkk-design.md §7.2). `None` for every other
+    /// sauna-ladder-and-ask-wear-fkk-design.md §7.2), nor `leaf`, which has
+    /// nothing to undo (spec 2026-12-09-world-classes-six-together-actions-
+    /// leaf-makeup-thunder-design.md §3). `None` for every other
     /// action. `romance_compatible` is the pair as `scope::pair_read` reads
     /// it.
     pub fn fkk_undress(&self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
         if let UserAction::AskWear { style, .. } = self {
-            return (fkk && romance_compatible && *style != Some(WearStyle::Topless))
-                .then_some(Undress::Half);
+            let ignores_fkk = matches!(style, Some(WearStyle::Topless | WearStyle::Leaf));
+            return (fkk && romance_compatible && !ignores_fkk).then_some(Undress::Half);
         }
         self.together_kind()?
             .undressed_by_fkk(fkk, romance_compatible)
@@ -740,7 +763,8 @@ impl UserAction {
             UserAction::HotpotTogether
             | UserAction::TreatMeal
             | UserAction::AskTreatMeal
-            | UserAction::CookTogether => Some((GivenItem::Cuisine, 1)),
+            | UserAction::CookTogether
+            | UserAction::BbqTogether => Some((GivenItem::Cuisine, 1)),
             UserAction::TreatMilkTea | UserAction::AskTreatMilkTea => Some((GivenItem::MilkTea, 1)),
             _ => None,
         }
@@ -759,7 +783,8 @@ impl UserAction {
     /// §5). Romance (`chemistry`): every other physical gesture. None: a tip
     /// (spec 2026-10-11 §6), seeing through a bluff, a threat or a trick
     /// (spec 2026-11-08 §2.2), turning down a date, a proposal, a break-up, a
-    /// challenge or a bet.
+    /// challenge, a bet or a quarrel (spec 2026-12-09-world-classes-six-
+    /// together-actions-leaf-makeup-thunder-design.md §4.2).
     pub fn refusal_lines(&self) -> &'static [AffinityLine] {
         use AffinityLine::{Bond, Chemistry};
         match self {
@@ -771,7 +796,8 @@ impl UserAction {
             | UserAction::BreakUp
             | UserAction::Challenge
             | UserAction::Bet
-            | UserAction::Date { .. } => &[],
+            | UserAction::Date { .. }
+            | UserAction::QuarrelTogether => &[],
             UserAction::Give { .. } | UserAction::Gift { .. } => &[Bond],
             // A named passion act (spec 2026-11-27-passion-group-design.md §6).
             UserAction::SexTogether { name: Some(_), .. } => &[Bond, Chemistry],
@@ -1044,6 +1070,10 @@ pub enum WearStyle {
     /// A few leaves for clothes: a naturism outfit (spec 2026-12-06-together-
     /// actions-dances-items-habits-and-lucky-color-design.md §4.4).
     Leaves,
+    /// A few leaves over her and nothing else, not clothes made of leaves
+    /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §3).
+    Leaf,
     Ninja,
     Samurai,
     /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
@@ -1058,7 +1088,7 @@ pub enum WearStyle {
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 38] = [
+    pub const ALL: [WearStyle; 39] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -1090,6 +1120,7 @@ impl WearStyle {
         WearStyle::Jersey,
         WearStyle::Yukata,
         WearStyle::Leaves,
+        WearStyle::Leaf,
         WearStyle::Ninja,
         WearStyle::Samurai,
         WearStyle::Nurse,
@@ -1133,6 +1164,7 @@ impl WearStyle {
             WearStyle::Jersey => "jersey",
             WearStyle::Yukata => "yukata",
             WearStyle::Leaves => "leaves",
+            WearStyle::Leaf => "leaf",
             WearStyle::Ninja => "ninja",
             WearStyle::Samurai => "samurai",
             WearStyle::Nurse => "nurse",
@@ -1182,6 +1214,7 @@ impl WearStyle {
             WearStyle::Jersey => "球衣",
             WearStyle::Yukata => "日式浴衣",
             WearStyle::Leaves => "树叶做的衣服",
+            WearStyle::Leaf => "几片树叶",
             WearStyle::Ninja => "忍者服",
             WearStyle::Samurai => "日本武士服",
             WearStyle::Nurse => "护士服",
@@ -1194,14 +1227,16 @@ impl WearStyle {
 
     /// The group of an `ask_wear` of this style (spec
     /// 2026-12-01-ask-wear-design.md §4; spec 2026-12-04-ask-wear-more-styles-
-    /// design.md): `underwear`, `towel`, `leaves` and `naked_apron` naturism,
+    /// design.md): `underwear`, `towel`, `leaves`, `leaf` and `naked_apron` naturism,
     /// `lingerie` and `sexy_pajamas` passion, `topless` thrill, every other
     /// style, `custom` included, general.
     pub fn group(self) -> ActionGroup {
         match self {
-            WearStyle::Underwear | WearStyle::Towel | WearStyle::Leaves | WearStyle::NakedApron => {
-                ActionGroup::Nude
-            }
+            WearStyle::Underwear
+            | WearStyle::Towel
+            | WearStyle::Leaves
+            | WearStyle::Leaf
+            | WearStyle::NakedApron => ActionGroup::Nude,
             WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
             _ => ActionGroup::General,
@@ -3290,6 +3325,7 @@ mod tests {
             (WearStyle::Jersey, "jersey", Some("球衣"), General),
             (WearStyle::Yukata, "yukata", Some("日式浴衣"), General),
             (WearStyle::Leaves, "leaves", Some("树叶做的衣服"), Nude),
+            (WearStyle::Leaf, "leaf", Some("几片树叶"), Nude),
             (WearStyle::Ninja, "ninja", Some("忍者服"), General),
             (WearStyle::Samurai, "samurai", Some("日本武士服"), General),
             (WearStyle::Nurse, "nurse", Some("护士服"), General),
@@ -3528,6 +3564,95 @@ mod tests {
         assert_eq!(UserAction::Kiss.fkk_undress(true, true), None);
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.
+    #[test]
+    fn the_six_together_actions_of_this_batch() {
+        use crate::events::{EventKind, Undress};
+        for (a, wire, kind) in [
+            (
+                UserAction::SparTogether,
+                "spar_together",
+                EventKind::SparringTogether,
+            ),
+            (
+                UserAction::QuarrelTogether,
+                "quarrel_together",
+                EventKind::QuarrelingTogether,
+            ),
+            (
+                UserAction::BuyCarTogether,
+                "buy_car_together",
+                EventKind::CarBuyingTogether,
+            ),
+            (
+                UserAction::CampTogether,
+                "camp_together",
+                EventKind::CampingTogether,
+            ),
+            (
+                UserAction::BbqTogether,
+                "bbq_together",
+                EventKind::BarbecuingTogether,
+            ),
+            (
+                UserAction::HuntTogether,
+                "hunt_together",
+                EventKind::HuntingTogether,
+            ),
+        ] {
+            assert_eq!(
+                serde_json::to_value(&a).unwrap(),
+                serde_json::json!({ "type": wire })
+            );
+            assert_eq!(
+                serde_json::from_value::<UserAction>(serde_json::json!({ "type": wire })).unwrap(),
+                a
+            );
+            assert_eq!(a.together_kind(), Some(kind), "{a:?}");
+            for compatible in [true, false] {
+                assert_eq!(
+                    a.fkk_undress(true, compatible),
+                    Some(Undress::Naked),
+                    "{a:?}"
+                );
+            }
+            assert_eq!(
+                a.speaks_emotionally(),
+                a == UserAction::QuarrelTogether,
+                "{a:?}"
+            );
+            let consumed = (a == UserAction::BbqTogether).then_some((GivenItem::Cuisine, 1));
+            assert_eq!(a.consumed(), consumed, "{a:?}");
+        }
+        for a in [
+            UserAction::SparTogether,
+            UserAction::HuntTogether,
+            UserAction::CampTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), &[AffinityLine::Bond], "{a:?}");
+        }
+        for a in [UserAction::BuyCarTogether, UserAction::BbqTogether] {
+            assert_eq!(a.refusal_lines(), &[AffinityLine::Chemistry], "{a:?}");
+        }
+        assert_eq!(UserAction::QuarrelTogether.refusal_lines(), &[]);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §3: `fkk` is ignored on `leaf`, as on `topless`, and
+    /// a refusal drops chemistry.
+    #[test]
+    fn leaf_ignores_fkk() {
+        let leaf = UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            name: None,
+        };
+        assert_eq!(leaf.fkk_undress(true, true), None);
+        assert_eq!(leaf.refusal_lines(), &[AffinityLine::Chemistry]);
+        assert_eq!(leaf.group(), Some(ActionGroup::Nude));
+        assert_eq!(WearStyle::parse("leaf"), Some(WearStyle::Leaf));
+    }
+
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.2: `fkk` on
     /// an `ask_wear` is the outfit half undressed for a pair that reads as
     /// compatible, never naked, and nothing on `topless`.
@@ -3540,7 +3665,8 @@ mod tests {
                 style: Some(style),
                 name: (style == WearStyle::Custom).then(|| "白衬衫".to_string()),
             };
-            let want = (style != WearStyle::Topless).then_some(Undress::Half);
+            let want =
+                (!matches!(style, WearStyle::Topless | WearStyle::Leaf)).then_some(Undress::Half);
             assert_eq!(named.fkk_undress(true, true), want, "{style:?}");
             assert_eq!(named.fkk_undress(true, false), None, "{style:?}");
             assert_eq!(named.fkk_undress(false, true), None, "{style:?}");

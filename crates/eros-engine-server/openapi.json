@@ -6269,6 +6269,9 @@
           "using_toilet",
           "raining",
           "snowing",
+          "doing_makeup",
+          "changing_clothes",
+          "thundering",
           "showering_together",
           "sauna_together",
           "using_toilet_together",
@@ -6320,6 +6323,12 @@
           "drinking_milk_tea_together",
           "cooking_together",
           "formal_dinner_together",
+          "sparring_together",
+          "quarreling_together",
+          "car_buying_together",
+          "camping_together",
+          "barbecuing_together",
+          "hunting_together",
           "custom_together"
         ]
       },
@@ -9240,7 +9249,7 @@
               "string",
               "null"
             ],
-            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, `disco`, `street`, `breaking`, `popping`, `locking`,\n`waacking`, `voguing`, `krump`, `shuffle`, `hula`, `turkish`, `taike`,\n`belly`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\n`yukata`, `leaves`, `ninja`, `samurai`, `nurse`, `nun`, `monk`,\n`naked_apron`, or `custom` with `name`. It names the outfit to her and\nin the picture; `underwear`, `towel`, `leaves`, `naked_apron`,\n`lingerie`, `sexy_pajamas` and `topless` also put the ask under the\nrules of their group."
+            "description": "`ask_dancing`, `dance_together`, `dance_naked_together` and\n`ask_wear` only, optional: which dance, or which outfit.\nOn a dance, one of `ballroom`, `courtly`, `sexy`, `tiktok`,\n`house`, `hiphop`, `flamenco`, `oriental`, `indian`, `arabic`,\n`ballet`, `jazz`, `latin`, `tango`, `cossack`, `austronesian`,\n`indigenous`, `african`, `kpop`, `pole`, `folk`, `contemporary`,\n`geisha`, `disco`, `street`, `breaking`, `popping`, `locking`,\n`waacking`, `voguing`, `krump`, `shuffle`, `hula`, `turkish`, `taike`,\n`belly`, or `custom` with `name`. Wording only: it names the dance to\nher and in the picture, and changes no rule.\nOn `ask_wear`, one of `home`, `casual`, `sportswear`, `work_uniform`,\n`underwear`, `lingerie`, `swimsuit`, `formal`, `gown`, `military`,\n`favorite`, `folk`, `summer`, `winter`, `maid`, `kimono`, `qipao`,\n`hawaiian`, `towel`, `bathrobe`, `topless`, `pajamas`, `sexy_pajamas`,\n`hanfu`, `court_dress`, `yuppie`, `gentleman`, `jk_uniform`, `jersey`,\n`yukata`, `leaves`, `leaf`, `ninja`, `samurai`, `nurse`, `nun`, `monk`,\n`naked_apron`, or `custom` with `name`. It names the outfit to her and\nin the picture; `underwear`, `towel`, `leaves`, `leaf`, `naked_apron`,\n`lingerie`, `sexy_pajamas` and `topless` also put the ask under the\nrules of their group."
           },
           "text": {
             "type": [
@@ -9334,6 +9343,12 @@
           "ask_treat_meal",
           "ask_treat_milk_tea",
           "cook_together",
+          "spar_together",
+          "quarrel_together",
+          "buy_car_together",
+          "camp_together",
+          "bbq_together",
+          "hunt_together",
           "custom_together",
           "challenge",
           "bet",

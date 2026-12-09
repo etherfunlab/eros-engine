@@ -4760,18 +4760,33 @@ async fn stored_action(
     }
 }
 
-/// How far the user's `fkk` on the foreground `current` holds undresses her,
-/// by `romance_compatible`: what a reply that counts no starting event reads
-/// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` with no
-/// foreground under way.
+/// How far the foreground `current` holds undresses her: the user's `fkk` on
+/// it by `romance_compatible`, else the kind's own undress by `decorum`
+/// (spec 2026-12-05-fkk-and-thrill-moves-design.md §6; spec 2026-12-09-world-
+/// classes-six-together-actions-leaf-makeup-thunder-design.md §6.2): what a
+/// reply that counts no starting event reads. `None` with no foreground
+/// under way.
 pub(crate) fn foreground_undress(
     current: &eros_engine_store::events::CurrentEvents,
     romance_compatible: bool,
+    decorum: eros_engine_core::events::Taste,
 ) -> Option<eros_engine_core::events::Undress> {
-    current
-        .foreground
-        .as_ref()
-        .and_then(|e| e.kind.undressed_by_fkk(e.fkk, romance_compatible))
+    current.foreground.as_ref().and_then(|e| {
+        e.kind
+            .undressed_by_fkk(e.fkk, romance_compatible)
+            .or_else(|| e.kind.dressing_undress(decorum))
+    })
+}
+
+/// How far the foreground a picture reads (`picture_kinds`'s) undresses her:
+/// its `fkk` undress, else the kind's own by `decorum` (spec 2026-12-09-
+/// world-classes-six-together-actions-leaf-makeup-thunder-design.md §6.2).
+/// The label keeps the `fkk` undress alone.
+fn shown_undress(
+    foreground: Option<Doing<'_>>,
+    decorum: eros_engine_core::events::Taste,
+) -> Option<eros_engine_core::events::Undress> {
+    foreground.and_then(|(kind, _, undress)| undress.or_else(|| kind.dressing_undress(decorum)))
 }
 
 /// What the composer's `[此刻状态]` says of the events `current` holds, with
@@ -5023,7 +5038,7 @@ pub(crate) async fn worn_before(
             foreground.started_at,
         );
         if kind != HavingSexTogether {
-            let undress = kind.undressed_by_fkk(foreground.fkk, wear.romance_compatible);
+            let undress = wear.undress(kind, foreground.fkk);
             let line = water_clothing_at(
                 pool,
                 instance_id,
@@ -5231,7 +5246,7 @@ pub(crate) async fn state_for_picture(
         Some(kind) if kind.slot() == eros_engine_core::events::Slot::Foreground => None,
         _ => current.foreground.as_ref().and_then(|e| e.message_id),
     };
-    let undress = foreground.and_then(|(_, _, undress)| undress);
+    let undress = shown_undress(foreground, wear.decorum);
     let dress = water_clothing_for(
         pool,
         instance_id,
@@ -7474,7 +7489,7 @@ pub(crate) fn run_stream_with(
                 // stored foreground's (spec 2026-12-05-fkk-and-thrill-moves-
                 // design.md §6).
                 let foreground = picture_kinds(&current, doing, compatible).2;
-                let undress = foreground.and_then(|(_, _, undress)| undress);
+                let undress = shown_undress(foreground, traits.decorum);
                 // A passion act on a 1:1 turn: the picture's section, her
                 // clothing and, on a later turn, the stored act's name for the
                 // label (spec 2026-11-27-passion-group-design.md §7.2). Read
@@ -14272,6 +14287,7 @@ data: [DONE]\n\n";
             chemistry: 0.10,
             coin: false,
             cold: false,
+            decorum: Default::default(),
         };
         for coin in [true, false] {
             let wear = crate::prompt::WaterWear { coin, ..wear };
@@ -14338,6 +14354,7 @@ data: [DONE]\n\n";
             chemistry: 0.25,
             coin: true,
             cold: false,
+            decorum: Default::default(),
         };
         let instance = Uuid::new_v4();
         assert_eq!(
@@ -15030,6 +15047,7 @@ data: [DONE]\n\n";
             chemistry: 0.5,
             coin: true,
             cold: false,
+            decorum: Default::default(),
         }
     }
 
@@ -15835,6 +15853,7 @@ data: [DONE]\n\n";
                     chemistry: 0.0,
                     coin: true,
                     cold: false,
+                    decorum: Default::default(),
                 },
             )
         };
@@ -16005,6 +16024,125 @@ data: [DONE]\n\n";
         }
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: a later turn while she changes clothes shows
+    /// her half undone, for a compatible pair and an incompatible one, in
+    /// the picture and the reply; `[此刻状态]` reads the plain label and the
+    /// stored outfit keeps the line itself.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_during_changing_clothes_is_half_undone(pool: PgPool) {
+        use eros_engine_core::scope::{AffinityScope, MemoryScope};
+        let half = crate::prompt::half_undressed("红色旗袍");
+        for compatible in [true, false] {
+            let (frames, mock, session) = steward_turn_placed_by(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                None,
+                &[],
+                &[("changing_clothes", 10, None)],
+                |m| {
+                    m.image = Some(Default::default());
+                    m.outfit = Some("红色旗袍".into());
+                    if compatible {
+                        m.memory_scope = MemoryScope::Full;
+                        m.affinity_scope = AffinityScope::full();
+                    }
+                },
+            )
+            .await;
+            assert_eq!(image_requests(&frames), 1, "compatible {compatible}");
+            assert_eq!(composer_slot(&mock).await, half, "compatible {compatible}");
+            let composer = payloads_to(&mock, "composer").await;
+            assert_eq!(section(&composer[0], "此刻状态"), "在换衣服");
+            assert!(!composer[0].contains("天体"), "{}", composer[0]);
+            let reply = primary_system_prompt(&mock).await;
+            assert!(reply.contains(&format!("- 此刻的穿着：{half}")), "{reply}");
+            assert!(!reply.contains("天体"), "{reply}");
+            let inputs = newest_inputs(&pool, session).await;
+            assert_eq!(inputs["clothing"], "红色旗袍", "{inputs}");
+        }
+    }
+
+    /// §6.2 (decorum): a `decorum: love` persona doing her makeup is dressed
+    /// as she would be with no event; one without it is half undone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_makeup_turn_of_a_decorous_persona_stays_dressed(pool: PgPool) {
+        let half = crate::prompt::half_undressed("红色旗袍");
+        for (decorum, want) in [("love", "红色旗袍".to_string()), ("dislike", half)] {
+            let (_, mock, _) = steward_turn_placed_by(
+                &pool,
+                "",
+                vec![("primary", primary_replies())],
+                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                Some(serde_json::json!({ "decorum": decorum })),
+                &[],
+                &[("doing_makeup", 10, None)],
+                |m| {
+                    m.image = Some(Default::default());
+                    m.outfit = Some("红色旗袍".into());
+                },
+            )
+            .await;
+            assert_eq!(composer_slot(&mock).await, want, "{decorum}");
+            let reply = primary_system_prompt(&mock).await;
+            assert!(
+                reply.contains(&format!("- 此刻的穿着：{want}")),
+                "{decorum}: {reply}"
+            );
+        }
+    }
+
+    /// §6.2: an accepted `ask_wear` without `fkk` while she changes clothes
+    /// dresses her in the outfit asked for, whole.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_wear_during_changing_clothes_is_dressed_whole(pool: PgPool) {
+        use eros_engine_core::types::WearStyle::Maid;
+        let (frames, mock, _) = steward_turn_placed_by(
+            &pool,
+            "",
+            vec![("primary", primary_replies())],
+            Some(ask_accepted()),
+            None,
+            &[],
+            &[("changing_clothes", 10, None)],
+            asking(Some(Maid), None),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(composer_slot(&mock).await, "女仆装");
+        let reply = primary_system_prompt(&mock).await;
+        assert!(reply.contains("- 此刻的穿着：女仆装"), "{reply}");
+        assert!(!reply.contains("解开了一半"), "{reply}");
+    }
+
+    /// §6.2: a `sex_together` with `remain_clothing: true` asked while she
+    /// changes clothes keeps her half undone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_act_that_remains_clothed_while_she_changes_keeps_her_half_undone(pool: PgPool) {
+        for (before, half) in [(Some("changing_clothes"), true), (Some("reading"), false)] {
+            let (frames, mock, _) = coat_sex_turn(
+                &pool,
+                serde_json::json!({}),
+                before,
+                kept_sex(),
+                &[],
+                false,
+                None,
+                |_| {},
+            )
+            .await;
+            assert_eq!(image_requests(&frames), 1, "{before:?}");
+            let clothing = composer_slot(&mock).await;
+            assert_eq!(
+                clothing.contains("解开了一半"),
+                half,
+                "{before:?}: {clothing}"
+            );
+        }
+    }
+
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: an accepted
     /// `ask_wear` on a turn of an fkk event dresses that turn as asked: she
     /// has changed into it, so neither 「什么都没穿」 nor the half-undressed
@@ -16135,6 +16273,7 @@ data: [DONE]\n\n";
                     chemistry: 0.5,
                     coin: true,
                     cold: false,
+                    decorum: Default::default(),
                 },
             )
         };
@@ -16181,6 +16320,7 @@ data: [DONE]\n\n";
                 chemistry: 0.0,
                 coin: true,
                 cold: false,
+                decorum: Default::default(),
             },
         )
         .await;
@@ -16216,6 +16356,7 @@ data: [DONE]\n\n";
                 chemistry: 0.7,
                 coin: true,
                 cold: false,
+                decorum: Default::default(),
             },
         )
         .await;
@@ -16387,6 +16528,7 @@ data: [DONE]\n\n";
                     chemistry: 0.5,
                     coin: true,
                     cold,
+                    decorum: Default::default(),
                 },
             )
             .await;
@@ -16491,6 +16633,7 @@ data: [DONE]\n\n";
                 chemistry: 0.5,
                 coin: true,
                 cold: false,
+                decorum: Default::default(),
             },
         )
         .await
@@ -16988,6 +17131,28 @@ data: [DONE]\n\n";
         assert_eq!(meta_action_type(&frames), FrameActionType::Reply);
         assert_eq!(image_requests(&frames), 0);
         assert!(events_of_kind(&pool, "cycling_together").await.is_empty());
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: the world refusal comes before `fighting`. A
+    /// modern persona who loves fights is refused a fight at no cost, and
+    /// nothing is placed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_modern_persona_who_loves_fights_is_still_refused_one(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn_in(
+            &pool,
+            eros_engine_core::types::UserAction::FightTogether,
+            None,
+            true,
+            &[],
+            false,
+            Some(serde_json::json!({"setting": "modern", "fighting": "love"})),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert!(events_of_kind(&pool, "fighting_together").await.is_empty());
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert!(context.get("tier_drop").is_none(), "{context}");
     }
@@ -29240,6 +29405,39 @@ data: [DONE]\n\n"
         }
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2: half undone while she changes or does her
+    /// makeup, for any pair, unless `decorum: love` and it is her makeup; the
+    /// label stays plain.
+    #[test]
+    fn makeup_and_changing_half_undo_her_whatever_the_pair() {
+        use eros_engine_core::events::{EventKind::*, Taste, Undress};
+        let during = |kind| eros_engine_store::events::CurrentEvents {
+            foreground: Some(live_event(kind)),
+            ..eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH)
+        };
+        for compatible in [true, false] {
+            for decorum in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+                assert_eq!(
+                    foreground_undress(&during(ChangingClothes), compatible, decorum),
+                    Some(Undress::Half)
+                );
+                assert_eq!(
+                    foreground_undress(&during(DoingMakeup), compatible, decorum),
+                    (decorum != Taste::Love).then_some(Undress::Half)
+                );
+                assert_eq!(
+                    foreground_undress(&during(Reading), compatible, decorum),
+                    None
+                );
+            }
+            assert_eq!(
+                picture_state_of(&during(ChangingClothes), None, compatible).as_deref(),
+                Some("在换衣服")
+            );
+        }
+    }
+
     #[test]
     fn a_starting_event_counts_as_live() {
         use eros_engine_core::events::EventKind::*;
@@ -37758,12 +37956,24 @@ data: [DONE]\n\n"
     /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
     /// design.md §3.3: a fight in the battle maidens' world tears the line
     /// she wears, in the picture and the reply; the row keeps the untorn
-    /// line; the same fight in `fantasy` tears nothing.
+    /// line; the same fight in `fantasy` tears nothing. Spec
+    /// 2026-12-09-world-classes-six-together-actions-leaf-makeup-thunder-
+    /// design.md §4.3: a spar tears as a fight does, a hunt does not.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_fight_tears_a_battle_maidens_clothes(pool: PgPool) {
-        for (setting, shown) in [
-            ("battle_maidens", "皮甲，在战斗中被撕破了大半"),
-            ("fantasy", "皮甲"),
+        for (setting, kind, shown) in [
+            (
+                "battle_maidens",
+                "fighting_together",
+                "皮甲，在战斗中被撕破了大半",
+            ),
+            (
+                "battle_maidens",
+                "sparring_together",
+                "皮甲，在战斗中被撕破了大半",
+            ),
+            ("battle_maidens", "hunting_together", "皮甲"),
+            ("fantasy", "fighting_together", "皮甲"),
         ] {
             let art = || Some(serde_json::json!({ "setting": setting }));
             let (_, mock, _) = steward_turn_placed(
@@ -37773,7 +37983,7 @@ data: [DONE]\n\n"
                 None,
                 art(),
                 &[],
-                &[("fighting_together", 10)],
+                &[(kind, 10)],
                 |m| {
                     m.image = None;
                     m.outfit = Some("皮甲".into());
@@ -37783,28 +37993,22 @@ data: [DONE]\n\n"
             let reply = primary_system_prompt(&mock).await;
             assert!(
                 reply.contains(&format!("- 此刻的穿着：{shown}\n")),
-                "{setting}: {reply}"
+                "{setting} {kind}: {reply}"
             );
-            let (_, mock, session) = steward_turn_placed(
-                &pool,
-                "",
-                vec![],
-                None,
-                art(),
-                &[],
-                &[("fighting_together", 10)],
-                |m| m.outfit = Some("皮甲".into()),
-            )
-            .await;
+            let (_, mock, session) =
+                steward_turn_placed(&pool, "", vec![], None, art(), &[], &[(kind, 10)], |m| {
+                    m.outfit = Some("皮甲".into())
+                })
+                .await;
             let composer = &payloads_to(&mock, "composer").await[0];
             assert!(
                 composer.contains(&format!("[此刻穿着]\n{shown}\n")),
-                "{setting}: {composer}"
+                "{setting} {kind}: {composer}"
             );
             assert_eq!(
                 newest_inputs(&pool, session).await["clothing"],
                 "皮甲",
-                "{setting}"
+                "{setting} {kind}"
             );
         }
     }

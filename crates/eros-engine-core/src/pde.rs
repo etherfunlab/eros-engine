@@ -135,7 +135,11 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// none. An `ask_wear` of `underwear` reads `underwear` when it is `love` or
 /// `dislike` and `naturism` otherwise, and one of `lingerie` reads
 /// `underwear` when it is `love` or `dislike` and nothing otherwise (spec
-/// 2026-12-09-card-v1-6-1-design.md §5.5). An action her fear covers
+/// 2026-12-09-card-v1-6-1-design.md §5.5). A `fight_together` or
+/// `spar_together` reads `fighting` when it is `love` or `dislike`, `risky`
+/// otherwise, and a `camp_together` reads `camping` (spec 2026-12-09-world-
+/// classes-six-together-actions-leaf-makeup-thunder-design.md §5). An action
+/// her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
 fn taste_of(
@@ -150,6 +154,11 @@ fn taste_of(
             Taste::Neutral => persona.risky,
             bet => bet,
         }),
+        UserAction::FightTogether | UserAction::SparTogether => Some(match persona.fighting {
+            Taste::Neutral => persona.risky,
+            fighting => fighting,
+        }),
+        UserAction::CampTogether => Some(persona.camping),
         UserAction::Tip { .. } if persona.loves_money => Some(Taste::Love),
         UserAction::Give { item, .. } if persona.loves_money && is_valuable(*item) => {
             Some(Taste::Love)
@@ -1672,6 +1681,14 @@ mod tests {
             name: None,
         });
         assert_eq!(taste_roll(&underwear, &maiden(Taste::Neutral), 0.0), yes);
+        let leaf = action_msg(UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            name: None,
+        });
+        assert_eq!(taste_roll(&leaf, &maiden(Taste::Neutral), 0.0), yes);
+        for roll in [0.0, 0.99] {
+            assert_eq!(taste_roll(&leaf, &PersonaTraits::default(), roll), None);
+        }
         // `fear_heat` lowers love to neutral: no roll.
         let spring = action_msg(UserAction::HotSpringNakedTogether);
         let hot = PersonaTraits {
@@ -2880,6 +2897,140 @@ mod tests {
             [crate::affinity::AffinityLine::Chemistry]
         );
         assert_eq!(UserAction::MushroomTogether.consumed(), None);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: `fighting` reads a fight and a spar ahead of
+    /// `risky` when it is `love` or `dislike`; an adventure and a hunt read
+    /// `risky` whatever it says.
+    #[test]
+    fn fighting_reads_fights_ahead_of_risky() {
+        use crate::events::{PersonaTraits, Taste};
+        let tastes = [Taste::Love, Taste::Neutral, Taste::Dislike];
+        for fighting in tastes {
+            for risky in tastes {
+                let p = PersonaTraits {
+                    fighting,
+                    risky,
+                    ..Default::default()
+                };
+                let want = match fighting {
+                    Taste::Neutral => risky,
+                    f => f,
+                };
+                for a in [UserAction::FightTogether, UserAction::SparTogether] {
+                    assert_eq!(taste_of(&a, &p), Some(want), "{a:?} {fighting:?} {risky:?}");
+                }
+                for a in [UserAction::AdventureTogether, UserAction::HuntTogether] {
+                    assert_eq!(taste_of(&a, &p), Some(risky), "{a:?} {fighting:?}");
+                }
+                assert_eq!(taste_of(&UserAction::QuarrelTogether, &p), None);
+            }
+        }
+        let lover = PersonaTraits {
+            fighting: Taste::Love,
+            ..Default::default()
+        };
+        let spar = action_msg(UserAction::SparTogether);
+        assert_eq!(taste_roll(&spar, &lover, 0.0), Some(ActionResponse::Accept));
+        assert_eq!(taste_roll(&spar, &lover, 0.99), None);
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5: `camping` reads `camp_together` alone.
+    #[test]
+    fn camping_reads_camp_together() {
+        use crate::events::{PersonaTraits, Taste};
+        for camping in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            let p = PersonaTraits {
+                camping,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&UserAction::CampTogether, &p), Some(camping));
+            assert_eq!(taste_of(&UserAction::HikeTogether, &p), None);
+        }
+        let camp = action_msg(UserAction::CampTogether);
+        for roll in [0.0, 0.5, 0.99] {
+            assert_eq!(taste_roll(&camp, &PersonaTraits::default(), roll), None);
+        }
+        let hater = PersonaTraits {
+            camping: Taste::Dislike,
+            ..Default::default()
+        };
+        assert_eq!(
+            taste_roll(&camp, &hater, 0.99),
+            Some(ActionResponse::Refuse)
+        );
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.3: a world without `car_buying_together` refuses
+    /// `buy_car_together` before the judge; the other five fit every world.
+    #[test]
+    fn buy_car_follows_the_world_classes() {
+        use crate::events::{Setting, WorldClass};
+        let buy = action_msg(UserAction::BuyCarTogether);
+        for s in Setting::ALL {
+            let lacks = s.class() == WorldClass::Fantasy || s == Setting::CommunistUtopia;
+            assert_eq!(world_ruled_out(&buy, s), lacks, "{s:?}");
+        }
+        for s in [
+            Setting::IndustrialRevolution,
+            Setting::Wasteland,
+            Setting::Modern,
+            Setting::Cyberpunk,
+            Setting::Space,
+            Setting::Dream,
+        ] {
+            assert!(!world_ruled_out(&buy, s), "{s:?}");
+        }
+        for a in [
+            UserAction::SparTogether,
+            UserAction::QuarrelTogether,
+            UserAction::CampTogether,
+            UserAction::BbqTogether,
+            UserAction::HuntTogether,
+        ] {
+            for s in Setting::ALL {
+                assert!(!world_ruled_out(&action_msg(a.clone()), s), "{a:?} {s:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.2: a barbecue is rolled as a meal is, on
+    /// `gluttony` and `diet`; `fear_heat` does not read it.
+    #[test]
+    fn a_barbecue_rolls_as_a_meal() {
+        use crate::needs::Habits;
+        let bbq = action_msg(UserAction::BbqTogether);
+        let meal = action_msg(UserAction::TreatMeal);
+        for (h, refused) in [
+            (
+                Habits {
+                    gluttony: Some(false),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (
+                Habits {
+                    diet: Some(true),
+                    ..Habits::default()
+                },
+                true,
+            ),
+            (Habits::default(), false),
+        ] {
+            let p = with_habits(h);
+            assert_eq!(refuses_give(&bbq, &p, 0.99), refused, "{h:?}");
+            assert_eq!(refuses_give(&bbq, &p, 0.99), refuses_give(&meal, &p, 0.99));
+        }
+        let hot = crate::events::PersonaTraits {
+            fear_heat: true,
+            ..Default::default()
+        };
+        assert!(!refuses_give(&bbq, &hot, 0.99));
     }
 
     /// Spec 2026-12-06 §2.2: a hot pot is a dish she takes, but the habit

@@ -153,6 +153,9 @@ pub enum EventKindDto {
     UsingToilet,
     Raining,
     Snowing,
+    DoingMakeup,
+    ChangingClothes,
+    Thundering,
     ShoweringTogether,
     SaunaTogether,
     UsingToiletTogether,
@@ -204,6 +207,12 @@ pub enum EventKindDto {
     DrinkingMilkTeaTogether,
     CookingTogether,
     FormalDinnerTogether,
+    SparringTogether,
+    QuarrelingTogether,
+    CarBuyingTogether,
+    CampingTogether,
+    BarbecuingTogether,
+    HuntingTogether,
     CustomTogether,
 }
 
@@ -312,6 +321,9 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::OnACarriage => EventKind::OnACarriage,
             EventKindDto::UsingToilet => EventKind::UsingToilet,
             EventKindDto::Raining => EventKind::Raining,
+            EventKindDto::DoingMakeup => EventKind::DoingMakeup,
+            EventKindDto::ChangingClothes => EventKind::ChangingClothes,
+            EventKindDto::Thundering => EventKind::Thundering,
             EventKindDto::Snowing => EventKind::Snowing,
             EventKindDto::ShoweringTogether => EventKind::ShoweringTogether,
             EventKindDto::SaunaTogether => EventKind::SaunaTogether,
@@ -363,6 +375,12 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::EatingTogether => EventKind::EatingTogether,
             EventKindDto::DrinkingMilkTeaTogether => EventKind::DrinkingMilkTeaTogether,
             EventKindDto::CookingTogether => EventKind::CookingTogether,
+            EventKindDto::SparringTogether => EventKind::SparringTogether,
+            EventKindDto::QuarrelingTogether => EventKind::QuarrelingTogether,
+            EventKindDto::CarBuyingTogether => EventKind::CarBuyingTogether,
+            EventKindDto::CampingTogether => EventKind::CampingTogether,
+            EventKindDto::BarbecuingTogether => EventKind::BarbecuingTogether,
+            EventKindDto::HuntingTogether => EventKind::HuntingTogether,
             EventKindDto::FormalDinnerTogether => EventKind::FormalDinnerTogether,
             EventKindDto::CustomTogether => EventKind::CustomTogether,
         }
@@ -458,6 +476,9 @@ impl From<EventKind> for EventKindDto {
             EventKind::OnACarriage => EventKindDto::OnACarriage,
             EventKind::UsingToilet => EventKindDto::UsingToilet,
             EventKind::Raining => EventKindDto::Raining,
+            EventKind::DoingMakeup => EventKindDto::DoingMakeup,
+            EventKind::ChangingClothes => EventKindDto::ChangingClothes,
+            EventKind::Thundering => EventKindDto::Thundering,
             EventKind::Snowing => EventKindDto::Snowing,
             EventKind::ShoweringTogether => EventKindDto::ShoweringTogether,
             EventKind::SaunaTogether => EventKindDto::SaunaTogether,
@@ -509,6 +530,12 @@ impl From<EventKind> for EventKindDto {
             EventKind::EatingTogether => EventKindDto::EatingTogether,
             EventKind::DrinkingMilkTeaTogether => EventKindDto::DrinkingMilkTeaTogether,
             EventKind::CookingTogether => EventKindDto::CookingTogether,
+            EventKind::SparringTogether => EventKindDto::SparringTogether,
+            EventKind::QuarrelingTogether => EventKindDto::QuarrelingTogether,
+            EventKind::CarBuyingTogether => EventKindDto::CarBuyingTogether,
+            EventKind::CampingTogether => EventKindDto::CampingTogether,
+            EventKind::BarbecuingTogether => EventKindDto::BarbecuingTogether,
+            EventKind::HuntingTogether => EventKindDto::HuntingTogether,
             EventKind::FormalDinnerTogether => EventKindDto::FormalDinnerTogether,
             EventKind::CustomTogether => EventKindDto::CustomTogether,
         }
@@ -3292,6 +3319,31 @@ mod tests {
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
             assert_eq!(EventKind::from(dto), kind);
             assert_eq!(EventKind::parse(wire), Some(kind));
+            assert!(
+                serde_json::from_value::<DrawEventRequest>(
+                    json!({"event_key": "k", "kinds": [wire]})
+                )
+                .is_err(),
+                "{wire}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1: placed, never drawn.
+    #[test]
+    fn the_six_together_kinds_of_this_batch_are_placed_kinds_on_the_wire() {
+        for (kind, wire) in [
+            (EventKind::SparringTogether, "sparring_together"),
+            (EventKind::QuarrelingTogether, "quarreling_together"),
+            (EventKind::CarBuyingTogether, "car_buying_together"),
+            (EventKind::CampingTogether, "camping_together"),
+            (EventKind::BarbecuingTogether, "barbecuing_together"),
+            (EventKind::HuntingTogether, "hunting_together"),
+        ] {
+            let dto = EventKindDto::from(kind);
+            assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));
+            assert_eq!(EventKind::from(dto), kind);
             assert!(
                 serde_json::from_value::<DrawEventRequest>(
                     json!({"event_key": "k", "kinds": [wire]})

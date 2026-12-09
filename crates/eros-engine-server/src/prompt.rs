@@ -894,6 +894,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         // custom one; a `custom` without a name reads as an ask without a style.
         UserAction::AskWear { style, name } => match style {
             Some(WearStyle::Topless) => "想让你把上身的衣服脱了".into(),
+            Some(WearStyle::Leaf) => "想让你只用几片树叶遮住身体".into(),
             Some(style) => match wear_words(*style, name.as_deref()) {
                 Some(words) => format!("想让你换上{words}"),
                 None => "想让你换身衣服".into(),
@@ -972,6 +973,12 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AskTreatMeal => "想让你请客吃饭".into(),
         UserAction::AskTreatMilkTea => "想让你请客喝奶茶".into(),
         UserAction::CookTogether => "想和你一起下厨".into(),
+        UserAction::SparTogether => "想和你切磋".into(),
+        UserAction::QuarrelTogether => "想和你吵架".into(),
+        UserAction::BuyCarTogether => "想和你一起买车".into(),
+        UserAction::CampTogether => "想和你一起露营".into(),
+        UserAction::BbqTogether => "想和你一起烧烤".into(),
+        UserAction::HuntTogether => "想和你一起打猎".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
@@ -1430,6 +1437,9 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         OnACarriage => "在马车上",
         UsingToilet => "上厕所中",
         Raining => "外面在下雨",
+        Thundering => "外面在打雷",
+        DoingMakeup => "在化妆",
+        ChangingClothes => "在换衣服",
         Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
@@ -1481,6 +1491,12 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         DrinkingMilkTeaTogether => "和对方一起喝奶茶",
         CookingTogether => "和对方一起下厨",
         FormalDinnerTogether => "和对方一起吃正式大餐",
+        SparringTogether => "和对方切磋",
+        QuarrelingTogether => "和对方吵架",
+        CarBuyingTogether => "和对方一起买车",
+        CampingTogether => "和对方一起露营",
+        BarbecuingTogether => "和对方一起烧烤",
+        HuntingTogether => "和对方一起打猎",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -2098,7 +2114,9 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
 
 /// What `accept` and `refuse` mean on an `ask_wear` (spec
 /// 2026-12-01-ask-wear-design.md §7): 换上 and 不换, and for `topless` how far
-/// a yes goes. `None` for every other action.
+/// a yes goes, for `leaf` what she has on (spec 2026-12-09-world-classes-six-
+/// together-actions-leaf-makeup-thunder-design.md §3). `None` for every other
+/// action.
 pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'static str)> {
     use eros_engine_core::types::WearStyle;
     match a {
@@ -2106,6 +2124,10 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             style: Some(WearStyle::Topless),
             ..
         } => Some(("上身脱光，下身不动", "不脱")),
+        UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            ..
+        } => Some(("只用几片树叶遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
         _ => None,
     }
@@ -2322,11 +2344,16 @@ pub(crate) struct WaterWear {
     pub chemistry: f64,
     pub coin: bool,
     pub cold: bool,
+    /// The card's `decorum`: what keeps her dressed while she does her makeup
+    /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.2).
+    pub decorum: eros_engine_core::events::Taste,
 }
 
 impl WaterWear {
-    /// The persona's gender, card virginity and `fear_cold`, the pair's
-    /// compatibility and chemistry as `pair` reads them, and a fair coin.
+    /// The persona's gender, card virginity, `fear_cold` and `decorum`, the
+    /// pair's compatibility and chemistry as `pair` reads them, and a fair
+    /// coin.
     pub(crate) fn of(persona: &CompanionPersona, pair: eros_engine_core::scope::PairRead) -> Self {
         let traits = persona_traits(persona);
         WaterWear {
@@ -2336,7 +2363,21 @@ impl WaterWear {
             chemistry: pair.chemistry,
             coin: rand::thread_rng().gen(),
             cold: traits.fear_cold,
+            decorum: traits.decorum,
         }
+    }
+
+    /// How far her foreground of `kind` undresses her, with the user's `fkk`
+    /// on it: the `fkk` undress by this pair, else the undress the kind
+    /// itself carries (spec 2026-12-09-world-classes-six-together-actions-
+    /// leaf-makeup-thunder-design.md §6.2).
+    pub(crate) fn undress(
+        &self,
+        kind: eros_engine_core::events::EventKind,
+        fkk: bool,
+    ) -> Option<eros_engine_core::events::Undress> {
+        kind.undressed_by_fkk(fkk, self.romance_compatible)
+            .or_else(|| kind.dressing_undress(self.decorum))
     }
 
     /// Whether her sex history can change the line: a swim or a hot spring,
@@ -2568,6 +2609,15 @@ pub(crate) fn persona_traits(
         underwear: meta_str(persona, "underwear")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
+        fighting: meta_str(persona, "fighting")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        camping: meta_str(persona, "camping")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
+        decorum: meta_str(persona, "decorum")
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default(),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2762,11 +2812,13 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// What the card says about her character, as the sentences that follow the
 /// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
 /// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
-/// §3), concatenated in this order and empty when none applies: `reading`,
-/// `bet`, `traditional`, `loves_family`, `loves_money`, `fear_cold`,
-/// `fear_heat`, `narcissistic`, `decorum`, `politics`, `empathy`, `carsick`,
-/// `avoidant`, `likes_butt`, `likes_chest`, `likes_legs`, `gaming`,
-/// `love_animal`, `underwear`. A boolean says something only as JSON `true`,
+/// §3; spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+/// thunder-design.md §5), concatenated in this order and empty when none
+/// applies: `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
+/// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
+/// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
+/// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
+/// `camping`. A boolean says something only as JSON `true`,
 /// except `empathy` and `avoidant`, which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
@@ -2857,6 +2909,8 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         gaming,
         animal,
         taste("underwear", "你爱穿好看的内衣。", "你不爱穿内衣。"),
+        taste("fighting", "你爱打架。", "你不爱打架。"),
+        taste("camping", "你爱露营。", "你不爱露营。"),
     ]
     .concat()
 }
@@ -7383,6 +7437,7 @@ mod tests {
             chemistry,
             coin,
             cold: false,
+            decorum: Default::default(),
         }
     }
 
@@ -8235,6 +8290,9 @@ mod tests {
                 "上厕所中",
                 "外面在下雨",
                 "外面在下雪",
+                "在化妆",
+                "在换衣服",
+                "外面在打雷",
             ]
         );
     }
@@ -8281,6 +8339,9 @@ mod tests {
                 animal_lover: false,
                 bird_lover: false,
                 underwear: Default::default(),
+                fighting: Default::default(),
+                camping: Default::default(),
+                decorum: Default::default(),
                 machine: false,
                 period: true,
             }
@@ -9793,13 +9854,26 @@ mod tests {
             "想让你换身衣服"
         );
         for s in WearStyle::ALL {
-            if !matches!(s, WearStyle::Topless | WearStyle::Custom) {
+            if !matches!(s, WearStyle::Topless | WearStyle::Leaf | WearStyle::Custom) {
                 assert_eq!(
                     action_phrase(&ask(Some(s), None)),
                     format!("想让你换上{}", s.zh().unwrap())
                 );
             }
         }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §3.
+    #[test]
+    fn leaf_reads_as_the_spec_says() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let leaf = UserAction::AskWear {
+            style: Some(WearStyle::Leaf),
+            name: None,
+        };
+        assert_eq!(action_phrase(&leaf), "想让你只用几片树叶遮住身体");
+        assert_eq!(ask_wear_outcomes(&leaf), Some(("只用几片树叶遮着", "不换")));
     }
 
     /// What the judge reads an `ask_wear`'s answers as (spec
@@ -11149,6 +11223,58 @@ mod tests {
         set_meta(&mut p, "love_animal", serde_json::json!("cat"));
         set_meta(&mut p, "underwear", serde_json::json!("love"));
         assert_eq!(trait_sentences(&p), "你喜欢猫。你爱穿好看的内衣。");
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §5.
+    #[test]
+    fn the_fighting_and_camping_keys_follow_underwear_and_reach_the_roll() {
+        use eros_engine_core::events::Taste;
+        let with = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            p
+        };
+        for (word, taste) in [
+            ("love", Taste::Love),
+            ("dislike", Taste::Dislike),
+            ("neutral", Taste::Neutral),
+            ("Love", Taste::Neutral),
+        ] {
+            let p = with("fighting", serde_json::json!(word));
+            assert_eq!(persona_traits(&p).fighting, taste, "{word}");
+            let p = with("camping", serde_json::json!(word));
+            assert_eq!(persona_traits(&p).camping, taste, "{word}");
+        }
+        for (key, love, dislike) in [
+            ("fighting", "你爱打架。", "你不爱打架。"),
+            ("camping", "你爱露营。", "你不爱露营。"),
+        ] {
+            assert_eq!(trait_sentences(&with(key, serde_json::json!("love"))), love);
+            assert_eq!(
+                trait_sentences(&with(key, serde_json::json!("dislike"))),
+                dislike
+            );
+            for other in [
+                serde_json::json!("neutral"),
+                serde_json::json!(true),
+                serde_json::json!("x"),
+                serde_json::Value::Null,
+            ] {
+                let p = with(key, other.clone());
+                assert_eq!(trait_sentences(&p), "", "{key} {other}");
+                assert_eq!(persona_traits(&p).fighting, Taste::Neutral);
+                assert_eq!(persona_traits(&p).camping, Taste::Neutral);
+            }
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "camping", serde_json::json!("love"));
+        set_meta(&mut p, "fighting", serde_json::json!("dislike"));
+        set_meta(&mut p, "underwear", serde_json::json!("love"));
+        assert_eq!(
+            trait_sentences(&p),
+            "你爱穿好看的内衣。你不爱打架。你爱露营。"
+        );
     }
 
     #[test]
@@ -12603,6 +12729,37 @@ mod tests {
         assert_eq!(with(serde_json::json!(1)), None);
     }
 
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §4.1.
+    #[test]
+    fn the_six_together_actions_of_this_batch_read_as_the_spec_says() {
+        use eros_engine_core::events::EventKind;
+        for (a, marker) in [
+            (UserAction::SparTogether, "想和你切磋"),
+            (UserAction::QuarrelTogether, "想和你吵架"),
+            (UserAction::BuyCarTogether, "想和你一起买车"),
+            (UserAction::CampTogether, "想和你一起露营"),
+            (UserAction::BbqTogether, "想和你一起烧烤"),
+            (UserAction::HuntTogether, "想和你一起打猎"),
+        ] {
+            assert_eq!(action_marker(&a, None), format!("（{marker}）"), "{a:?}");
+        }
+        for (k, label) in [
+            (EventKind::SparringTogether, "和对方切磋"),
+            (EventKind::QuarrelingTogether, "和对方吵架"),
+            (EventKind::CarBuyingTogether, "和对方一起买车"),
+            (EventKind::CampingTogether, "和对方一起露营"),
+            (EventKind::BarbecuingTogether, "和对方一起烧烤"),
+            (EventKind::HuntingTogether, "和对方一起打猎"),
+            // §6.1, §7.
+            (EventKind::Thundering, "外面在打雷"),
+            (EventKind::DoingMakeup, "在化妆"),
+            (EventKind::ChangingClothes, "在换衣服"),
+        ] {
+            assert_eq!(event_label(k), label, "{k:?}");
+        }
+    }
+
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.
     #[test]
     fn dance_and_massage_markers_and_labels() {
@@ -12837,6 +12994,7 @@ mod tests {
                     chemistry,
                     coin: false,
                     cold: false,
+                    decorum: Default::default(),
                 };
                 for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
                     assert_eq!(

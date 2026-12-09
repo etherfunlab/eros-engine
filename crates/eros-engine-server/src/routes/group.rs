@@ -3496,4 +3496,76 @@ mod tests {
             }
         }
     }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-thunder-design.md
+    /// §6: while she changes clothes, a group reply shows the cue's clothing
+    /// half undone for any pair and without fkk, on a turn that draws and on
+    /// one that does not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_reply_while_she_changes_is_half_undone_for_any_pair(pool: PgPool) {
+        let half = crate::prompt::half_undressed("运动背心");
+        for (action, compatible, client_msg_id) in [
+            ("reply_text", true, "01JGROUPCHANGINGTEXTFULLSG"),
+            ("reply_text_image", true, "01JGROUPCHANGINGIMAGEFULLG"),
+            ("reply_text", false, "01JGROUPCHANGINGTEXTBONDSG"),
+        ] {
+            let verdict = format!(
+                r#"{{"speakers":[{{"member":"m1","action":"{action}","inner_state":null,"reply_mode":null,"clothing":"运动背心"}}],"reason":null}}"#
+            );
+            let mut f = fixture_with(
+                pool.clone(),
+                Some(director_sse(&verdict)),
+                200,
+                None,
+                COMPOSE_TASK,
+                |_| {},
+            )
+            .await;
+            mount_composer(&f._server).await;
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'k', 'changing_clothes', now() - interval '5 minutes', \
+                         now() + interval '25 minutes')",
+            )
+            .bind(instance_of(&f.pool, f.a).await)
+            .bind(f.a)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+            let mut body = json!({"content": "在干嘛", "client_msg_id": client_msg_id});
+            if compatible {
+                body["member_scopes"] = json!({f.a.to_string(): {"affinity_scope": "full"}});
+            }
+            if action == "reply_text_image" {
+                body["image"] = json!({});
+            }
+            let (s, resp) = send(&mut f, body).await;
+            assert_eq!(s, StatusCode::OK, "{resp}");
+            let bodies: Vec<Value> = f
+                ._server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter_map(|r| serde_json::from_slice::<Value>(&r.body).ok())
+                .collect();
+            assert_eq!(
+                bodies.iter().any(|b| b["model"] == "composer-model"),
+                action == "reply_text_image",
+                "{action}: the turn draws only when asked to"
+            );
+            let system = bodies
+                .iter()
+                .find(|b| b["model"] == "chat-model")
+                .expect("the speaker's reply request")["messages"][0]["content"]
+                .as_str()
+                .expect("the reply's system prompt")
+                .to_owned();
+            assert!(
+                system.contains(&format!("- 此刻的穿着：{half}")),
+                "{action} compatible={compatible}: {system}"
+            );
+        }
+    }
 }
