@@ -68,8 +68,9 @@ impl<'a> WorldRepo<'a> {
     /// and-four-keys-design.md §3.3). A deleted row leaves no timestamp to
     /// compare, so an owner without a row is due when its stored hash is not
     /// `no_worldview_hash`, the hash a round stamps for an owner with no
-    /// custom text, and it has an active persona to run a round for (an empty
-    /// roster stamps no hash, and would be claimed again every tick). Same
+    /// custom text, and its roster ([`Self::list_active_roster`]) is not
+    /// empty (an empty roster stamps no hash, and would be claimed again
+    /// every tick). Same
     /// statement shape as the dreaming picker: concurrent sweepers see
     /// disjoint sets.
     /// A content-identical touch (trigger only bumps `updated_at` on real
@@ -104,6 +105,7 @@ impl<'a> WorldRepo<'a> {
                             AND ws.worldview_hash IS DISTINCT FROM $4 \
                             AND EXISTS ( \
                                 SELECT 1 FROM engine.persona_instances pi \
+                                JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
                                 WHERE pi.owner_uid = ws.owner_uid \
                                   AND pi.status = 'active'))) \
                    AND (ws.claimed_at IS NULL OR ws.claimed_at < $2) \
@@ -718,14 +720,16 @@ mod tests {
         assert_eq!(claimed_owners(&repo).await, vec![owner]);
     }
 
-    /// The hash alone claims no owner without an active persona: its round
-    /// would stamp no hash, and the owner would come due every tick.
+    /// The hash alone claims no owner whose roster is empty: its round would
+    /// stamp no hash, and the owner would come due every tick.
     #[sqlx::test(migrations = "./migrations")]
     async fn claim_due_by_hash_waits_for_an_active_persona(pool: PgPool) {
         let repo = WorldRepo { pool: &pool };
         let owner = Uuid::new_v4();
         enroll_without_worldview(&pool, owner).await;
         seed_instance(&pool, owner, "Gone", "archived").await;
+        // A BYOC instance has no genome and is on no roster.
+        crate::testutil::seed_byoc_instance(&pool, owner).await;
         for hash in [None, Some("hash-of-a-custom-text")] {
             ran_with_hash(&pool, owner, "1 hour", hash).await;
             assert!(claimed_owners(&repo).await.is_empty(), "{hash:?}");
