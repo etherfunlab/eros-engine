@@ -3572,6 +3572,9 @@ mod tests {
             let mut s = chemistry_led(&pool, "none").await;
             s.set_art(json!({"hygienic": false, "avoidant": avoidant}))
                 .await;
+            // The card above replaces the one that pinned her clock: pin it
+            // again, out of the meal hours, so no meal invitation comes first.
+            s.set_zone(&zone_at_local_hour(3)).await;
             let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
             let state = with_models(test_state(pool.clone()), &mock.uri());
 
