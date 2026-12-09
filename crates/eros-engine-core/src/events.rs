@@ -200,6 +200,12 @@ pub enum EventKind {
     /// February on her clock (spec 2026-12-08-card-v1-5-persona-keys-weather-
     /// rides-and-coat-design.md §4).
     Snowing,
+    /// She is doing her makeup, or changing clothes: a female persona's, half
+    /// an hour, and every picture while either is under way shows her half
+    /// undone (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// makeup-thunder-design.md §6). She changes only in a world with clothes.
+    DoingMakeup,
+    ChangingClothes,
     /// She and the user shower together: written when she accepts the user's
     /// `shower_together`.
     ShoweringTogether,
@@ -386,7 +392,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 82] = [
+    pub const ALL: [EventKind; 84] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -469,6 +475,8 @@ impl EventKind {
         EventKind::UsingToilet,
         EventKind::Raining,
         EventKind::Snowing,
+        EventKind::DoingMakeup,
+        EventKind::ChangingClothes,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
@@ -686,6 +694,8 @@ impl EventKind {
             EventKind::UsingToilet => "using_toilet",
             EventKind::Raining => "raining",
             EventKind::Snowing => "snowing",
+            EventKind::DoingMakeup => "doing_makeup",
+            EventKind::ChangingClothes => "changing_clothes",
             EventKind::ShoweringTogether => "showering_together",
             EventKind::SaunaTogether => "sauna_together",
             EventKind::UsingToiletTogether => "using_toilet_together",
@@ -802,6 +812,8 @@ impl EventKind {
             | UsingToilet
             | Raining
             | Snowing
+            | DoingMakeup
+            | ChangingClothes
             | ShoweringTogether
             | SaunaTogether
             | UsingToiletTogether
@@ -930,9 +942,8 @@ impl EventKind {
             | GotHitByStranger => Place::Outdoor,
             Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
             | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
-            | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient => {
-                Place::Indoor
-            }
+            | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient
+            | DoingMakeup | ChangingClothes => Place::Indoor,
             _ => Place::Neutral,
         }
     }
@@ -1179,9 +1190,14 @@ impl EventKind {
     /// bound to no world fits every world.
     /// `strip` and `streaking` fit every world that has clothes (spec
     /// 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
-    /// design.md §2.1).
+    /// design.md §2.1), and so does `changing_clothes` (spec 2026-12-09-
+    /// world-classes-six-together-actions-leaf-makeup-thunder-design.md
+    /// §6.1).
     pub fn fits(self, setting: Setting) -> bool {
-        if matches!(self, EventKind::Strip | EventKind::Streaking) {
+        if matches!(
+            self,
+            EventKind::Strip | EventKind::Streaking | EventKind::ChangingClothes
+        ) {
             return setting.has_clothes();
         }
         !WORLD_BOUND.contains(&self) || setting.has_bound(self)
@@ -1303,6 +1319,8 @@ fn rule(kind: EventKind) -> Rule {
         UsingToilet => (1.0, 12, Lasts::Minutes(30)),
         Raining => (2.0, 24, Lasts::Hours(1, 1)),
         Snowing => (1.0, 48, Lasts::Hours(1, 1)),
+        DoingMakeup => (2.0, 24, Lasts::Minutes(30)),
+        ChangingClothes => (2.0, 12, Lasts::Minutes(30)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
         SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -2053,7 +2071,10 @@ fn passes_gate(
         EventKind::Smoking => persona.habits.smoking == Some(true),
         EventKind::SmokingWeed => persona.habits.drug == Some(true),
         EventKind::WantToQuitJob => persona.employed != Employment::Free,
-        EventKind::SawBag | EventKind::SawClothes => persona.female,
+        EventKind::SawBag
+        | EventKind::SawClothes
+        | EventKind::DoingMakeup
+        | EventKind::ChangingClothes => persona.female,
         EventKind::Period => persona.period,
         EventKind::PeriodScare => persona.period && rung >= CONFIDE_MIN_RUNG,
         EventKind::PregnancyScare => persona.female && !persona.machine && rung >= DESIRE_MIN_RUNG,
@@ -3302,7 +3323,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [43, 31, 4, 4],
+            [45, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -3331,7 +3352,9 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 52] = [
+    const ADDED: [EventKind; 54] = [
+        DoingMakeup,
+        ChangingClothes,
         Raining,
         Snowing,
         OnATaxi,
@@ -3828,7 +3851,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 84);
     }
 
     #[test]
@@ -3837,7 +3860,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 84);
         assert_eq!(EventKind::SPECIAL.len(), 63);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -5098,7 +5121,9 @@ mod tests {
     #[test]
     fn every_other_kind_fits_every_world() {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-            if FIT_TABLE.iter().any(|(bound, _)| *bound == k) || matches!(k, Strip | Streaking) {
+            if FIT_TABLE.iter().any(|(bound, _)| *bound == k)
+                || matches!(k, Strip | Streaking | ChangingClothes)
+            {
                 continue;
             }
             for setting in Setting::ALL {
@@ -5855,6 +5880,8 @@ mod tests {
             Gaming,
             WantToGoHome,
             UsingToilet,
+            DoingMakeup,
+            ChangingClothes,
         ];
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             let want = if outdoor.contains(&k) {
@@ -6241,7 +6268,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 84);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -6343,7 +6370,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 82);
+        assert_eq!(EventKind::ALL.len(), 84);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -6616,6 +6643,53 @@ mod tests {
                 None,
                 "{k:?} the trip is over"
             );
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1.
+    #[test]
+    fn makeup_and_changing_are_hers_alone() {
+        let her = female();
+        let him = PersonaTraits::default();
+        for (k, name, weight, cooldown) in [
+            (DoingMakeup, "doing_makeup", 2.0, 24),
+            (ChangingClothes, "changing_clothes", 2.0, 12),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.place(), Place::Indoor, "{k:?}");
+            assert_eq!(needs_background(k), None, "{k:?}");
+            assert!((rule(k).weight - weight).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, cooldown, "{k:?}");
+            assert_eq!(lasts(k, 0.0), Duration::minutes(30), "{k:?}");
+            assert_eq!(lasts(k, 0.999), Duration::minutes(30), "{k:?}");
+            assert!(is_told(k, 0, &her), "{k:?}");
+            assert!(!k.is_offline(&her) && !k.may_be_offline(), "{k:?}");
+            assert!(!k.is_photo() && !k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            assert_eq!(k.together_group(), None, "{k:?}");
+            for rung in [1, 3] {
+                assert!(passes_gate(k, rung, &her, false), "{k:?} rung {rung}");
+                assert!(!passes_gate(k, rung, &him, true), "{k:?} rung {rung}");
+            }
+            for background in [Hospitalized, PostSurgery, TravelingTogether] {
+                assert!(!rules_out(background, k), "{background:?} -> {k:?}");
+            }
+        }
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1: she changes clothes only where there are
+    /// clothes; she does her makeup everywhere.
+    #[test]
+    fn changing_clothes_needs_clothes() {
+        for s in Setting::ALL {
+            assert_eq!(ChangingClothes.fits(s), s.has_clothes(), "{s:?}");
+            assert!(DoingMakeup.fits(s), "{s:?}");
         }
     }
 

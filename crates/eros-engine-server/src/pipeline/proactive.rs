@@ -491,6 +491,8 @@ fn plain_kind_cue(
         OnACarriage => "（你正在马车上。）".into(),
         UsingToilet => "（你正在上厕所。）".into(),
         Raining => "（外面下雨了。）".into(),
+        DoingMakeup => "（你正在化妆。）".into(),
+        ChangingClothes => "（你正在换衣服。）".into(),
         Snowing => "（外面下雪了。）".into(),
         WantToGoOut => "（你现在很想出门走走。）".into(),
         WantToGoHome => "（你现在很想回家。）".into(),
@@ -644,6 +646,8 @@ fn event_cue(
             }
             EventKind::Raining => return "（你们一起出来玩，外面下雨了。）".into(),
             EventKind::Snowing => return "（你们一起出来玩，外面下雪了。）".into(),
+            EventKind::DoingMakeup => return "（你们一起出来玩，正在化妆。）".into(),
+            EventKind::ChangingClothes => return "（你们一起出来玩，正在换衣服。）".into(),
             _ => {}
         }
     }
@@ -1682,6 +1686,41 @@ mod tests {
             ),
             "（你正在住院。外面下雨了。）"
         );
+    }
+
+    /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
+    /// thunder-design.md §6.1.
+    #[test]
+    fn the_makeup_and_changing_cues() {
+        let h = Duration::minutes(30);
+        let p = PersonaTraits {
+            female: true,
+            ..Default::default()
+        };
+        for (kind, alone, on_a_trip, together) in [
+            (
+                EventKind::DoingMakeup,
+                "（你正在化妆。）",
+                "（你正在短途旅行。你正在化妆。）",
+                "（你们一起出来玩，正在化妆。）",
+            ),
+            (
+                EventKind::ChangingClothes,
+                "（你正在换衣服。）",
+                "（你正在短途旅行。你正在换衣服。）",
+                "（你们一起出来玩，正在换衣服。）",
+            ),
+        ] {
+            assert_eq!(kind_cue(kind, h, 1, &p, None, false), alone, "{kind:?}");
+            let during = |bg| event_cue(kind, h, bg, 1, &p, None, false, false);
+            assert_eq!(during(None), alone, "{kind:?}");
+            assert_eq!(during(Some(EventKind::ShortTrip)), on_a_trip, "{kind:?}");
+            assert_eq!(
+                during(Some(EventKind::TravelingTogether)),
+                together,
+                "{kind:?}"
+            );
+        }
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §5.1.
