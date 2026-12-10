@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+use eros_engine_core::events::Setting;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{wear_words, ItemKind, WearStyle};
 use eros_engine_llm::failure::AttemptFailure;
@@ -17,8 +18,8 @@ use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
 use super::turn::{TurnFacts, WINDOW_MINUTES};
 use crate::prompt::{
-    item_list, lucky_color, meta_str, persona_local_time, swimsuit, towel_line, NowContext,
-    WaterWear,
+    item_list, lucky_color, meta_str, persona_local_time, persona_traits, swimsuit, towel_line,
+    NowContext, WaterWear,
 };
 use crate::state::AppState;
 
@@ -200,6 +201,10 @@ pub(crate) async fn inherited(
 /// design.md §6). `[穿衣倾向]`, right after `[幸运色]` (after `[穿搭设定]`
 /// without one), is [`leanings`], and absent without one (spec
 /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §8.1).
+/// `[世界规则]`, right before `[衣柜]`, is [`world_rules`], and absent when no
+/// world of hers has a clothing line (spec 2026-12-10-one-pass-over-the-
+/// worlds-the-nature-class-world-rules-four-give-items-and-two-life-events-
+/// design.md §5.3).
 /// Pure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn steward_payload(
@@ -231,8 +236,11 @@ pub(crate) fn steward_payload(
     let leanings = leanings(persona)
         .map(|l| format!("[穿衣倾向]\n{l}\n\n"))
         .unwrap_or_default();
+    let rules = world_rules(persona)
+        .map(|r| format!("[世界规则]\n{r}\n\n"))
+        .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n{lucky}{leanings}[衣柜]\n{items}\n\n\
+        "[人物外观]\n{appearance}\n\n[穿搭设定]\n{brief}\n\n{lucky}{leanings}{rules}[衣柜]\n{items}\n\n\
          [上次穿着]\n{last_worn}\n\n{asked}{state}{place}{last_place}[此刻时间]\n{now}\n\n\
          [最近场景]\n{scene}\n\n[对方最新消息]\n{latest}",
         appearance = present(meta_str(persona, "appearance")).unwrap_or(NONE),
@@ -253,7 +261,10 @@ pub(crate) fn steward_payload(
 /// `[幸运色]`, and `fear_cold: true`, `fear_heat: true`, `decorum` and
 /// `underwear` (`"love"` or `"dislike"`) each only when `[穿衣倾向]` has its
 /// line (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
-/// design.md §8.1; spec 2026-12-09-card-v1-6-1-design.md §5.5).
+/// design.md §8.1; spec 2026-12-09-card-v1-6-1-design.md §5.5), and
+/// `world_rules`, the `[世界规则]` section as sent, only when the payload has
+/// it (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+/// four-give-items-and-two-life-events-design.md §5.3).
 /// Pure.
 fn steward_audit(
     persona: &CompanionPersona,
@@ -287,6 +298,9 @@ fn steward_audit(
     if let Some(u) = underwear(persona) {
         v["underwear"] = u.into();
     }
+    if let Some(r) = world_rules(persona) {
+        v["world_rules"] = r.into();
+    }
     if let Some(id) = generation_id {
         v["generation_id"] = id.into();
     }
@@ -312,8 +326,17 @@ fn decorum(persona: &CompanionPersona) -> Option<&'static str> {
     }
 }
 
-/// `underwear` as `love` or `dislike`; any other value reads as absent.
+/// `underwear` as `love` or `dislike`; any other value reads as absent, and
+/// so does the key with `no_underwear` among her worlds (spec 2026-12-10-one-
+/// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-two-
+/// life-events-design.md §5.3).
 fn underwear(persona: &CompanionPersona) -> Option<&'static str> {
+    if persona_traits(persona)
+        .setting
+        .contains(Setting::NoUnderwear)
+    {
+        return None;
+    }
     match meta_str(persona, "underwear") {
         Some("love") => Some("love"),
         Some("dislike") => Some("dislike"),
@@ -321,13 +344,22 @@ fn underwear(persona: &CompanionPersona) -> Option<&'static str> {
     }
 }
 
+/// `[世界规则]` (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-
+/// world-rules-four-give-items-and-two-life-events-design.md §5.3, §4.3): the
+/// clothing lines of her worlds, `；`-joined in the card's order. `None` when
+/// no world of hers has one.
+fn world_rules(persona: &CompanionPersona) -> Option<String> {
+    let lines = persona_traits(persona).setting.clothing_lines();
+    (!lines.is_empty()).then(|| lines.join("；"))
+}
+
 /// `[穿衣倾向]` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-
 /// coat-design.md §8.1; spec 2026-12-09-card-v1-6-1-design.md §5.5): one line per card
 /// key that says something, `\n`-joined, in this order: `怕冷`
 /// (`fear_cold: true`), `怕热` (`fear_heat: true`), `爱体面`
 /// (`decorum: love`) or `不在乎体面` (`decorum: dislike`), `爱穿好看的内衣`
-/// (`underwear: love`) or `不爱穿内衣` (`underwear: dislike`). `None` when no
-/// key does.
+/// (`underwear: love`) or `不爱穿内衣` (`underwear: dislike`), neither with
+/// `no_underwear` among her worlds ([`underwear`]). `None` when no key does.
 fn leanings(persona: &CompanionPersona) -> Option<String> {
     let lines: Vec<&str> = [
         leaning_flag(persona, "fear_cold").then_some("怕冷"),
@@ -797,6 +829,224 @@ mod tests {
         assert_eq!(audit["fear_heat"], true);
         assert!(audit.get("fear_cold").is_none());
         assert!(audit.get("decorum").is_none());
+    }
+
+    const NO_UNDERWEAR_LINE: &str = "这个世界没有人穿内衣";
+    const NO_OUTERWEAR_LINE: &str = "这个世界的人只穿内衣、泳装、浴袍、浴巾或性感睡衣，不穿外衣";
+    const LEAF_CLOTHES_LINE: &str = "这个世界的衣服只有树叶做的";
+    const NATURE_LINE: &str = "她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走";
+
+    /// The [`LEANINGS_META`] persona with `art` laid over it.
+    fn persona_with(art: serde_json::Value) -> CompanionPersona {
+        let mut p = test_persona_with_meta(&LEANINGS_META);
+        for (k, v) in art.as_object().unwrap() {
+            p.genome.art_metadata[k] = v.clone();
+        }
+        p
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.3, §4.3: `[世界规则]`
+    /// right before `[衣柜]`, the line of each of the four kinds of world,
+    /// and several joined with `；` in the card's order; in the audit too.
+    #[test]
+    fn the_world_rules_precede_the_wardrobe() {
+        use serde_json::json;
+        for (setting, line) in [
+            (json!("no_underwear"), NO_UNDERWEAR_LINE.to_string()),
+            (json!("no_outerwear"), NO_OUTERWEAR_LINE.to_string()),
+            (json!("leaf_clothes"), LEAF_CLOTHES_LINE.to_string()),
+            (json!("nature"), NATURE_LINE.to_string()),
+            (json!("steppe"), NATURE_LINE.to_string()),
+            (json!("seaside"), NATURE_LINE.to_string()),
+            (json!("remote_island"), NATURE_LINE.to_string()),
+            (json!("wild_west"), NATURE_LINE.to_string()),
+            (json!("drowned_world"), NATURE_LINE.to_string()),
+            (json!("frozen"), NATURE_LINE.to_string()),
+            // A member without a line adds nothing, in either order.
+            (json!(["modern", "frozen"]), NATURE_LINE.to_string()),
+            (json!(["seaside", "fantasy"]), NATURE_LINE.to_string()),
+            (
+                json!(["dream", "no_underwear", "artists"]),
+                NO_UNDERWEAR_LINE.to_string(),
+            ),
+            // Two joined, in the card's order.
+            (
+                json!(["no_underwear", "leaf_clothes"]),
+                format!("{NO_UNDERWEAR_LINE}；{LEAF_CLOTHES_LINE}"),
+            ),
+            (
+                json!(["leaf_clothes", "no_underwear"]),
+                format!("{LEAF_CLOTHES_LINE}；{NO_UNDERWEAR_LINE}"),
+            ),
+            (
+                json!(["seaside", "no_outerwear"]),
+                format!("{NATURE_LINE}；{NO_OUTERWEAR_LINE}"),
+            ),
+            (
+                json!(["no_outerwear", "fantasy", "seaside"]),
+                format!("{NO_OUTERWEAR_LINE}；{NATURE_LINE}"),
+            ),
+            // Two nature places say the line once.
+            (json!(["nature", "steppe"]), NATURE_LINE.to_string()),
+        ] {
+            let p = persona_with(json!({ "setting": setting }));
+            assert_eq!(
+                payload_for(&p),
+                EVERY_SECTION.replace(
+                    "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                    &format!("平时穿白衬衫配百褶裙\n\n[世界规则]\n{line}\n\n[衣柜]")
+                ),
+                "{setting}"
+            );
+            assert_eq!(audit_for(&p)["world_rules"], line, "{setting}");
+        }
+
+        // After `[幸运色]` and `[穿衣倾向]` when the card has them.
+        let p = persona_with(json!({
+            "setting": ["no_outerwear", "nature"],
+            "lucky_color": "红色",
+            "fear_cold": true,
+            "underwear": "love",
+        }));
+        assert_eq!(
+            payload_for(&p),
+            EVERY_SECTION.replace(
+                "平时穿白衬衫配百褶裙\n\n[衣柜]",
+                &format!(
+                    "平时穿白衬衫配百褶裙\n\n[幸运色]\n红色\n\n[穿衣倾向]\n怕冷\n爱穿好看的内衣\n\n\
+                     [世界规则]\n{NO_OUTERWEAR_LINE}；{NATURE_LINE}\n\n[衣柜]"
+                )
+            )
+        );
+    }
+
+    /// §5.3: with no clothing line among her worlds the payload is the one
+    /// a card without `setting` gets, byte for byte, and the audit has no
+    /// `world_rules`.
+    #[test]
+    fn no_world_line_no_section() {
+        use serde_json::json;
+        for setting in [
+            json!("modern"),
+            json!("fantasy"),
+            json!("cyberpunk"),
+            json!("space"),
+            json!("savanna"),
+            json!("atlantis"),
+            json!("no_firearms"),
+            json!("always_raining"),
+            json!("artists"),
+            json!("agrarian"),
+            json!(["modern", "fantasy", "artists"]),
+            json!(["shang", "mythology", "no_firearms"]),
+            json!(7),
+        ] {
+            let p = persona_with(json!({ "setting": setting }));
+            assert_eq!(payload_for(&p), EVERY_SECTION, "{setting}");
+            assert_eq!(world_rules(&p), None, "{setting}");
+            assert!(audit_for(&p).get("world_rules").is_none(), "{setting}");
+        }
+        let bare = test_persona_with_meta(&LEANINGS_META);
+        assert_eq!(payload_for(&bare), EVERY_SECTION);
+        assert!(audit_for(&bare).get("world_rules").is_none());
+    }
+
+    /// §5.3: with `no_underwear` among her worlds the `underwear` key says
+    /// nothing to the steward; under every other clothing line it does.
+    #[test]
+    fn the_underwear_key_is_silent_in_no_underwear() {
+        use serde_json::json;
+        for setting in [
+            json!("no_underwear"),
+            json!(["modern", "no_underwear"]),
+            json!(["no_underwear", "seaside"]),
+        ] {
+            for taste in ["love", "dislike"] {
+                let p = persona_with(json!({ "setting": setting, "underwear": taste }));
+                assert_eq!(leanings(&p), None, "{setting} {taste}");
+                assert!(audit_for(&p).get("underwear").is_none(), "{setting}");
+                // The payload is the one the card gets without the key.
+                assert_eq!(
+                    payload_for(&p),
+                    payload_for(&persona_with(json!({ "setting": setting }))),
+                    "{setting} {taste}"
+                );
+                // The other leanings stay.
+                let p = persona_with(json!({
+                    "setting": setting, "underwear": taste, "fear_cold": true, "decorum": "love",
+                }));
+                assert_eq!(leanings(&p).as_deref(), Some("怕冷\n爱体面"), "{setting}");
+                assert!(audit_for(&p).get("underwear").is_none(), "{setting}");
+            }
+        }
+        for setting in [
+            json!("no_outerwear"),
+            json!("leaf_clothes"),
+            json!("nature"),
+            json!("modern"),
+        ] {
+            let p = persona_with(json!({ "setting": setting, "underwear": "dislike" }));
+            assert_eq!(leanings(&p).as_deref(), Some("不爱穿内衣"), "{setting}");
+            assert_eq!(audit_for(&p)["underwear"], "dislike", "{setting}");
+        }
+    }
+
+    /// §5.3: with `unclothed` among her worlds the engine dresses her in
+    /// nothing, whatever line another member has, so the steward is not
+    /// asked; without it the engine writes no line and the steward is.
+    #[test]
+    fn unclothed_still_bypasses_the_steward() {
+        use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
+        use serde_json::json;
+        let plan = ActionPlan {
+            action_type: ActionType::ReplyText,
+            reply_style: ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: Vec::new(),
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: None,
+            image_caption: None,
+            image_ref: ImageRef::Face,
+            aspect_ratio: None,
+            action_response: None,
+            refusal_free: false,
+        };
+        let facts = |setting: &serde_json::Value| TurnFacts {
+            engine_clothing: crate::prompt::world_clothing(&persona_with(
+                json!({ "setting": setting }),
+            )),
+            ..Default::default()
+        };
+        for setting in [
+            json!("unclothed"),
+            json!(["unclothed", "no_underwear"]),
+            json!(["no_outerwear", "unclothed"]),
+            json!(["leaf_clothes", "unclothed", "fantasy"]),
+            json!(["seaside", "unclothed"]),
+        ] {
+            let f = facts(&setting);
+            assert_eq!(
+                f.engine_clothing.as_deref(),
+                Some(crate::prompt::NOTHING_ON),
+                "{setting}"
+            );
+            assert!(!f.needs_steward(&plan), "{setting}");
+        }
+        for setting in [
+            json!("no_underwear"),
+            json!("no_outerwear"),
+            json!("leaf_clothes"),
+            json!("nature"),
+            json!(["no_underwear", "leaf_clothes"]),
+            json!(["seaside", "no_outerwear"]),
+        ] {
+            let f = facts(&setting);
+            assert_eq!(f.engine_clothing, None, "{setting}");
+            assert!(f.needs_steward(&plan), "{setting}");
+        }
     }
 
     /// The payload [`payload_has_every_section_in_order`] builds.

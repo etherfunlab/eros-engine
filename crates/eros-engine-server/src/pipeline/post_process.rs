@@ -3171,6 +3171,67 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.3: an `ask_wear` of a
+    /// style a clothing rule does not leave is refused for free, alone or
+    /// over a place; a style the rule leaves, and any style where no rule
+    /// holds, costs what it costs when refused.
+    #[test]
+    fn a_clothing_rule_refuses_an_excluded_style_for_free() {
+        use eros_engine_core::events::{Setting, Worlds};
+        use eros_engine_core::types::{ActionResponse, UserAction, WearStyle};
+        let ask = |style| UserAction::AskWear {
+            style: Some(style),
+            name: (style == WearStyle::Custom).then(|| "白衬衫".to_string()),
+        };
+        let refused = ActionPlan {
+            action_response: Some(ActionResponse::Refuse),
+            ..reply_plan()
+        };
+        // The rule, a style it does not leave, a style it leaves.
+        for (rule, excluded, left) in [
+            (Setting::NoUnderwear, WearStyle::Underwear, WearStyle::Towel),
+            (Setting::NoUnderwear, WearStyle::Lingerie, WearStyle::Custom),
+            (Setting::NoOuterwear, WearStyle::Maid, WearStyle::Underwear),
+            (Setting::NoOuterwear, WearStyle::Custom, WearStyle::Lingerie),
+            (Setting::LeafClothes, WearStyle::Underwear, WearStyle::Leaf),
+            (Setting::LeafClothes, WearStyle::Custom, WearStyle::Leaves),
+        ] {
+            let turn = |style| {
+                let mut turn = user_turn("", Uuid::nil());
+                if let Event::UserMessage { action, .. } = &mut turn {
+                    *action = Some(ask(style));
+                }
+                turn
+            };
+            for worlds in [
+                Worlds::from(rule),
+                Worlds::of(&[Setting::Modern, rule]),
+                Worlds::of(&[rule, Setting::Seaside]),
+            ] {
+                assert!(
+                    tier_drop_for(&turn(excluded), &refused, worlds).is_empty(),
+                    "{excluded:?} in {worlds:?}"
+                );
+                assert_eq!(
+                    tier_drop_for(&turn(left), &refused, worlds),
+                    ask(left).refusal_lines(),
+                    "{left:?} in {worlds:?}"
+                );
+            }
+            // A nature place alone refuses nothing (§4.3).
+            for elsewhere in [Setting::Modern, Setting::Seaside] {
+                assert_eq!(
+                    tier_drop_for(&turn(excluded), &refused, elsewhere),
+                    ask(excluded).refusal_lines(),
+                    "{excluded:?} in {elsewhere:?}"
+                );
+            }
+            assert!(!ask(excluded).refusal_lines().is_empty(), "{excluded:?}");
+            assert!(!ask(left).refusal_lines().is_empty(), "{left:?}");
+        }
+    }
+
     #[test]
     fn tier_drop_for_only_on_a_refused_action() {
         use eros_engine_core::affinity::AffinityLine;

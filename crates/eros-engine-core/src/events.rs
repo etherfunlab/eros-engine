@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cycle::{self, CycleRows};
 use crate::needs::{Habits, NeedLevel, Needs};
+use crate::types::WearStyle;
 
 const DAY: i64 = 24;
 
@@ -1737,12 +1738,12 @@ pub enum Setting {
     Drinkers,
     /// A world that puts sex above everything (§5.2).
     ErosFirst,
-    /// A world where nobody wears underwear.
+    /// A world where nobody wears underwear (§5.3).
     NoUnderwear,
     /// A world where nobody wears outer clothes: underwear, swimwear,
-    /// bathrobes, towels and sexy nightwear only.
+    /// bathrobes, towels and sexy nightwear only (§5.3).
     NoOuterwear,
-    /// A world where leaves are the only clothes.
+    /// A world where leaves are the only clothes (§5.3).
     LeafClothes,
     /// A world without firearms (§5.1).
     NoFirearms,
@@ -1874,6 +1875,44 @@ impl Setting {
         self != Setting::Atlantis
     }
 
+    /// The line this world gives the wardrobe steward for `[世界规则]`, when
+    /// it has one (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-
+    /// world-rules-four-give-items-and-two-life-events-design.md §5.3): the
+    /// rule of each of the three clothing premises, and the one line every
+    /// place of the nature class shares (§4.3).
+    pub fn clothing_line(self) -> Option<&'static str> {
+        match self {
+            Setting::NoUnderwear => Some("这个世界没有人穿内衣"),
+            Setting::NoOuterwear => {
+                Some("这个世界的人只穿内衣、泳装、浴袍、浴巾或性感睡衣，不穿外衣")
+            }
+            Setting::LeafClothes => Some("这个世界的衣服只有树叶做的"),
+            s if s.class() == WorldClass::Nature => {
+                Some("她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走")
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether an `ask_wear` of `style` remains in this world (§5.3):
+    /// `no_underwear` leaves every style but `underwear` and `lingerie`;
+    /// `no_outerwear` leaves `underwear`, `lingerie`, `sexy_pajamas`,
+    /// `swimsuit`, `bathrobe` and `towel`; `leaf_clothes` leaves `leaves` and
+    /// `leaf`; every other world leaves them all. An ask for a style that
+    /// does not remain is refused before the judge.
+    pub fn wears(self, style: WearStyle) -> bool {
+        use WearStyle::*;
+        match self {
+            Setting::NoUnderwear => !matches!(style, Underwear | Lingerie),
+            Setting::NoOuterwear => matches!(
+                style,
+                Underwear | Lingerie | SexyPajamas | Swimsuit | Bathrobe | Towel
+            ),
+            Setting::LeafClothes => matches!(style, Leaves | Leaf),
+            _ => true,
+        }
+    }
+
     /// Whether this world is a premise, a statement about how things are
     /// with no era or land of its own, and not a place (spec 2026-12-10-
     /// card-v1-7-composite-worlds-world-system-follows-the-card-and-four-
@@ -1938,8 +1977,8 @@ impl Setting {
     /// break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-
     /// design.md §6.1; spec 2026-12-10-one-pass-over-the-worlds-the-nature-
     /// class-world-rules-four-give-items-and-two-life-events-design.md §3). It
-    /// carries the part of the bound kinds its worlds share and reaches no
-    /// prompt.
+    /// carries the part of the bound kinds its worlds share; the nature class
+    /// alone also reaches two prompts, through its places (§4.3).
     pub fn class(self) -> WorldClass {
         use Setting::*;
         match self {
@@ -2221,7 +2260,8 @@ impl Setting {
 /// wasteland included; `cyber`; and `nature`, life lived off the land, close
 /// to modern (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
 /// rules-four-give-items-and-two-life-events-design.md §4). It follows from
-/// `setting` and reaches no prompt and no wire field.
+/// `setting` and reaches no wire field, and no prompt but through a place of
+/// the nature class ([`Worlds::lives_off_the_land`]; §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldClass {
     Modern,
@@ -2543,6 +2583,34 @@ impl Worlds {
     /// Whether weapons exist ([`Setting::has_weapons`]; §5.1).
     pub fn has_weapons(&self) -> bool {
         self.members().iter().all(|s| s.has_weapons())
+    }
+
+    /// The lines her worlds give the wardrobe steward, in the card's order
+    /// ([`Setting::clothing_line`]; §5.3); empty when none of them has one.
+    /// The nature class's line is there once, however many of its places are
+    /// among them (§4.3).
+    pub fn clothing_lines(&self) -> Vec<&'static str> {
+        let mut lines = Vec::new();
+        for line in self.members().iter().filter_map(|s| s.clothing_line()) {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
+    /// Whether an `ask_wear` of `style` remains: `true` when every one of
+    /// her worlds leaves it ([`Setting::wears`]; §5.3).
+    pub fn wears(&self, style: WearStyle) -> bool {
+        self.members().iter().all(|s| s.wears(style))
+    }
+
+    /// Whether a place of the nature class is among her worlds (§4.3): one
+    /// is enough, in any order. A premise is no such place.
+    pub fn lives_off_the_land(&self) -> bool {
+        self.members()
+            .iter()
+            .any(|s| s.class() == WorldClass::Nature)
     }
 
     /// `art_metadata.hygienic` as her worlds read it: what the card writes,
@@ -9664,6 +9732,176 @@ mod tests {
         // A world without firearms still has weapons.
         assert!(Setting::NoFirearms.has_weapons());
         assert!(Worlds::of(&[Setting::Fantasy, Setting::NoFirearms]).has_weapons());
+    }
+
+    const NO_UNDERWEAR_LINE: &str = "这个世界没有人穿内衣";
+    const NO_OUTERWEAR_LINE: &str = "这个世界的人只穿内衣、泳装、浴袍、浴巾或性感睡衣，不穿外衣";
+    const LEAF_CLOTHES_LINE: &str = "这个世界的衣服只有树叶做的";
+    const NATURE_LINE: &str = "她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走";
+
+    /// The seven places of the nature class (§4.2).
+    const NATURE_PLACES: [Setting; 7] = [
+        Setting::Nature,
+        Setting::Steppe,
+        Setting::Seaside,
+        Setting::RemoteIsland,
+        Setting::WildWest,
+        Setting::DrownedWorld,
+        Setting::Frozen,
+    ];
+
+    /// §5.3, §4.3: the steward's line of each of the three clothing premises
+    /// and of every nature place; no other world has one.
+    #[test]
+    fn four_kinds_of_world_have_a_line_for_the_steward() {
+        for s in Setting::ALL {
+            let want = match s {
+                Setting::NoUnderwear => Some(NO_UNDERWEAR_LINE),
+                Setting::NoOuterwear => Some(NO_OUTERWEAR_LINE),
+                Setting::LeafClothes => Some(LEAF_CLOTHES_LINE),
+                s if NATURE_PLACES.contains(&s) => Some(NATURE_LINE),
+                _ => None,
+            };
+            assert_eq!(s.clothing_line(), want, "{s:?}");
+            assert_eq!(
+                Worlds::from(s).clothing_lines(),
+                want.into_iter().collect::<Vec<_>>(),
+                "{s:?}"
+            );
+        }
+    }
+
+    /// §5.3: several lines come in the card's order; a member without one
+    /// adds nothing; the nature line is there once (§4.3).
+    #[test]
+    fn the_lines_of_several_worlds_come_in_the_cards_order() {
+        use Setting::*;
+        for (worlds, want) in [
+            (
+                vec![NoUnderwear, LeafClothes],
+                vec![NO_UNDERWEAR_LINE, LEAF_CLOTHES_LINE],
+            ),
+            (
+                vec![LeafClothes, NoUnderwear],
+                vec![LEAF_CLOTHES_LINE, NO_UNDERWEAR_LINE],
+            ),
+            (
+                vec![Seaside, NoOuterwear],
+                vec![NATURE_LINE, NO_OUTERWEAR_LINE],
+            ),
+            (
+                vec![NoOuterwear, Fantasy, Seaside],
+                vec![NO_OUTERWEAR_LINE, NATURE_LINE],
+            ),
+            (vec![Modern, NoUnderwear, Dream], vec![NO_UNDERWEAR_LINE]),
+            (
+                vec![Nature, NoUnderwear, Steppe, Frozen],
+                vec![NATURE_LINE, NO_UNDERWEAR_LINE],
+            ),
+            (vec![Modern, Fantasy, Artists], vec![]),
+        ] {
+            assert_eq!(Worlds::of(&worlds).clothing_lines(), want, "{worlds:?}");
+        }
+    }
+
+    /// §5.3, row for row: the styles each clothing rule leaves; every other
+    /// world leaves them all; of several worlds, those every rule leaves.
+    #[test]
+    fn a_clothing_rule_leaves_some_styles() {
+        use crate::types::WearStyle::{self, *};
+        let but_underwear: Vec<WearStyle> = WearStyle::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Underwear | Lingerie))
+            .collect();
+        assert_eq!(but_underwear.len(), WearStyle::ALL.len() - 2);
+        let without_outerwear = vec![Underwear, Lingerie, SexyPajamas, Swimsuit, Bathrobe, Towel];
+        let leaves = vec![Leaves, Leaf];
+        let left = |worlds: Worlds| -> Vec<WearStyle> {
+            WearStyle::ALL
+                .into_iter()
+                .filter(|s| worlds.wears(*s))
+                .collect()
+        };
+        let sorted = |styles: &[WearStyle]| -> Vec<WearStyle> {
+            WearStyle::ALL
+                .into_iter()
+                .filter(|s| styles.contains(s))
+                .collect()
+        };
+        for s in Setting::ALL {
+            let want = match s {
+                Setting::NoUnderwear => sorted(&but_underwear),
+                Setting::NoOuterwear => sorted(&without_outerwear),
+                Setting::LeafClothes => sorted(&leaves),
+                _ => WearStyle::ALL.to_vec(),
+            };
+            assert_eq!(left(s.into()), want, "{s:?}");
+            for style in WearStyle::ALL {
+                assert_eq!(s.wears(style), want.contains(&style), "{s:?} {style:?}");
+            }
+            // Over a place, and beside a nature place, the rule holds as it
+            // does alone.
+            for worlds in [
+                Worlds::of(&[Setting::Fantasy, s]),
+                Worlds::of(&[s, Setting::Seaside]),
+            ] {
+                assert_eq!(left(worlds), want, "{worlds:?}");
+            }
+        }
+        // `custom` stays in `no_underwear` alone.
+        assert!(Setting::NoUnderwear.wears(Custom));
+        assert!(!Setting::NoOuterwear.wears(Custom));
+        assert!(!Setting::LeafClothes.wears(Custom));
+        // Per pair, in either order.
+        for (a, b, want) in [
+            (
+                Setting::NoUnderwear,
+                Setting::NoOuterwear,
+                vec![SexyPajamas, Swimsuit, Bathrobe, Towel],
+            ),
+            (
+                Setting::NoUnderwear,
+                Setting::LeafClothes,
+                vec![Leaves, Leaf],
+            ),
+            (Setting::NoOuterwear, Setting::LeafClothes, vec![]),
+        ] {
+            for worlds in [Worlds::of(&[a, b]), Worlds::of(&[b, a])] {
+                assert_eq!(left(worlds), sorted(&want), "{worlds:?}");
+            }
+        }
+        assert_eq!(
+            left(Worlds::of(&[
+                Setting::NoUnderwear,
+                Setting::NoOuterwear,
+                Setting::LeafClothes
+            ])),
+            vec![]
+        );
+    }
+
+    /// §4.3: a place of the nature class among her worlds, alone or in a
+    /// composite in either order, and never a premise or a place of another
+    /// class.
+    #[test]
+    fn a_nature_place_among_her_worlds_is_enough() {
+        for s in Setting::ALL {
+            let nature = NATURE_PLACES.contains(&s);
+            assert_eq!(s.class() == WorldClass::Nature, nature, "{s:?}");
+            assert_eq!(Worlds::from(s).lives_off_the_land(), nature, "{s:?}");
+            for worlds in [
+                Worlds::of(&[Setting::Modern, s]),
+                Worlds::of(&[s, Setting::Fantasy, Setting::Artists]),
+            ] {
+                assert_eq!(worlds.lives_off_the_land(), nature, "{worlds:?}");
+            }
+            for worlds in [
+                Worlds::of(&[Setting::Seaside, s]),
+                Worlds::of(&[s, Setting::Dream, Setting::Frozen]),
+            ] {
+                assert!(worlds.lives_off_the_land(), "{worlds:?}");
+            }
+        }
     }
 
     /// §5.1: `fighting_together` never fits with `atlantis` among her

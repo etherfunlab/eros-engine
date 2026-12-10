@@ -1800,6 +1800,26 @@ mod tests {
         assert_eq!(with, without);
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §4.3, §9: the nature
+    /// class's sentence does not reach the voice prompt.
+    #[test]
+    fn voice_prompt_carries_no_nature_sentence() {
+        let a = affinity_at(0.9, 0.2, 0.2, 0.9, 0.9);
+        let build = |setting: serde_json::Value| {
+            let mut g = genome();
+            g.art_metadata["setting"] = setting;
+            build_voice_prompt(&g, "DIRECTIVE", None, Some(&a), AffinityScope::full(), None)
+        };
+        let nature = build(serde_json::json!("nature"));
+        assert!(!nature.contains("你靠土地和时令过日子"), "{nature}");
+        assert_eq!(nature, build(serde_json::json!("modern")));
+        assert_eq!(
+            build(serde_json::json!(["fantasy", "seaside"])),
+            build(serde_json::json!("fantasy"))
+        );
+    }
+
     /// Deduplication runs before rendering: a fact present in both layers is
     /// kept in the profile section and dropped from `[shared_memories]`.
     #[test]

@@ -139,7 +139,10 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// none. An `ask_wear` of `underwear` reads `underwear` when it is `love` or
 /// `dislike` and `naturism` otherwise, and one of `lingerie` reads
 /// `underwear` when it is `love` or `dislike` and nothing otherwise (spec
-/// 2026-12-09-card-v1-6-1-design.md §5.5). A `fight_together` or
+/// 2026-12-09-card-v1-6-1-design.md §5.5); in `no_underwear` neither ask
+/// gets here, the world refusing both first ([`world_ruled_out`]; spec
+/// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+/// give-items-and-two-life-events-design.md §5.3). A `fight_together` or
 /// `spar_together` reads `fighting` when it is `love` or `dislike`, `risky`
 /// otherwise, and a `camp_together` reads `camping` (spec 2026-12-09-world-
 /// classes-six-together-actions-leaf-makeup-thunder-design.md §5). A
@@ -306,7 +309,9 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 /// member without firearms for a `give` of `gun`, and one without weapons for
 /// a `give` of `knife` or `gun` (spec 2026-12-10-one-pass-over-the-worlds-the-
 /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
-/// §5.1).
+/// §5.1), and an `ask_wear` of a style one member's clothing rule does not
+/// leave ([`crate::events::Worlds::wears`]; §5.3); an ask without a style is
+/// left to the judge.
 pub fn world_ruled_out(event: &Event, setting: impl Into<crate::events::Worlds>) -> bool {
     use crate::types::GivenItem;
     let setting = setting.into();
@@ -331,6 +336,9 @@ pub fn world_ruled_out(event: &Event, setting: impl Into<crate::events::Worlds>)
                 item: GivenItem::Knife,
                 ..
             } => !setting.has_weapons(),
+            UserAction::AskWear {
+                style: Some(style), ..
+            } => !setting.wears(*style),
             _ => false,
         }
 }
@@ -3923,6 +3931,169 @@ mod tests {
             &knife,
             Worlds::of(&[Setting::WarTorn, Setting::NoFirearms])
         ));
+    }
+
+    /// An `ask_wear` of `style`, a `custom` one with a name.
+    fn wear_msg(style: Option<crate::types::WearStyle>) -> Event {
+        action_msg(UserAction::AskWear {
+            style,
+            name: (style == Some(crate::types::WearStyle::Custom)).then(|| "白衬衫".to_string()),
+        })
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.3, row for row: an
+    /// `ask_wear` of a style a clothing rule does not leave is refused
+    /// before the judge, alone, over a place and per pair; an ask without a
+    /// style, `strip`, `ask_strip` and a clothing `gift` are untouched.
+    #[test]
+    fn a_clothing_rule_refuses_an_ask_for_a_style_it_does_not_leave() {
+        use crate::events::{Setting, Worlds};
+        use crate::types::ItemKind;
+        use crate::types::WearStyle::{self, *};
+        let untouched = [
+            wear_msg(None),
+            action_msg(UserAction::Strip),
+            action_msg(UserAction::AskStrip),
+            action_msg(UserAction::Gift {
+                kind: ItemKind::Clothing,
+                name: "红色旗袍".into(),
+            }),
+        ];
+        // The rule and the styles that remain under it.
+        let rows: [(Setting, Vec<WearStyle>); 3] = [
+            (
+                Setting::NoUnderwear,
+                WearStyle::ALL
+                    .into_iter()
+                    .filter(|s| !matches!(s, Underwear | Lingerie))
+                    .collect(),
+            ),
+            (
+                Setting::NoOuterwear,
+                vec![Underwear, Lingerie, SexyPajamas, Swimsuit, Bathrobe, Towel],
+            ),
+            (Setting::LeafClothes, vec![Leaves, Leaf]),
+        ];
+        for (rule, remain) in &rows {
+            for worlds in [
+                Worlds::from(*rule),
+                Worlds::of(&[Setting::Modern, *rule]),
+                Worlds::of(&[*rule, Setting::Fantasy]),
+                Worlds::of(&[Setting::Dream, *rule, Setting::Seaside]),
+            ] {
+                for style in WearStyle::ALL {
+                    assert_eq!(
+                        world_ruled_out(&wear_msg(Some(style)), worlds),
+                        !remain.contains(&style),
+                        "{style:?} in {worlds:?}"
+                    );
+                }
+                for e in &untouched {
+                    assert!(!world_ruled_out(e, worlds), "{e:?} in {worlds:?}");
+                }
+            }
+        }
+        // `custom`, with a name or without one.
+        for name in [Some("白衬衫".to_string()), None] {
+            let custom = action_msg(UserAction::AskWear {
+                style: Some(Custom),
+                name,
+            });
+            assert!(!world_ruled_out(&custom, Setting::NoUnderwear));
+            assert!(world_ruled_out(&custom, Setting::NoOuterwear));
+            assert!(world_ruled_out(&custom, Setting::LeafClothes));
+        }
+        // Per pair, in either order: the styles both rules leave.
+        for (a, b, remain) in [
+            (
+                Setting::NoUnderwear,
+                Setting::NoOuterwear,
+                vec![SexyPajamas, Swimsuit, Bathrobe, Towel],
+            ),
+            (
+                Setting::NoUnderwear,
+                Setting::LeafClothes,
+                vec![Leaves, Leaf],
+            ),
+            (Setting::NoOuterwear, Setting::LeafClothes, vec![]),
+        ] {
+            for worlds in [Worlds::of(&[a, b]), Worlds::of(&[b, a])] {
+                for style in WearStyle::ALL {
+                    assert_eq!(
+                        world_ruled_out(&wear_msg(Some(style)), worlds),
+                        !remain.contains(&style),
+                        "{style:?} in {worlds:?}"
+                    );
+                }
+                for e in &untouched {
+                    assert!(!world_ruled_out(e, worlds), "{e:?} in {worlds:?}");
+                }
+            }
+        }
+        // Every other world with clothes refuses no style, the nature
+        // places included (§4.3).
+        for s in Setting::ALL {
+            if rows.iter().any(|(rule, _)| *rule == s) || !s.has_clothes() {
+                continue;
+            }
+            for worlds in [Worlds::from(s), Worlds::of(&[Setting::Modern, s])] {
+                for style in WearStyle::ALL {
+                    assert!(
+                        !world_ruled_out(&wear_msg(Some(style)), worlds),
+                        "{style:?} in {worlds:?}"
+                    );
+                }
+            }
+        }
+        // With `unclothed` among them every ask is refused, whatever a rule
+        // leaves, and so is everything else about clothes.
+        for (rule, remain) in &rows {
+            for worlds in [
+                Worlds::of(&[Setting::Unclothed, *rule]),
+                Worlds::of(&[*rule, Setting::Unclothed]),
+            ] {
+                for style in remain {
+                    assert!(
+                        world_ruled_out(&wear_msg(Some(*style)), worlds),
+                        "{style:?} in {worlds:?}"
+                    );
+                }
+                for e in &untouched {
+                    assert!(world_ruled_out(e, worlds), "{e:?} in {worlds:?}");
+                }
+            }
+        }
+    }
+
+    /// §5.3: in `no_underwear` the `underwear` key rolls nothing. Both asks
+    /// the key reads are refused by the world, alone or among others, and
+    /// the taste roll is made only on a turn no rule refused.
+    #[test]
+    fn the_asks_the_underwear_key_reads_are_refused_in_no_underwear() {
+        use crate::events::{PersonaTraits, Setting, Taste, Worlds};
+        use crate::types::WearStyle;
+        for style in [WearStyle::Underwear, WearStyle::Lingerie] {
+            let ask = wear_msg(Some(style));
+            for worlds in [
+                Worlds::from(Setting::NoUnderwear),
+                Worlds::of(&[Setting::Modern, Setting::NoUnderwear]),
+                Worlds::of(&[Setting::NoUnderwear, Setting::BattleMaidens]),
+            ] {
+                assert!(world_ruled_out(&ask, worlds), "{style:?} in {worlds:?}");
+            }
+            // Elsewhere the ask reaches the roll, and the key decides it.
+            assert!(!world_ruled_out(&ask, Setting::Modern), "{style:?}");
+            let loves = PersonaTraits {
+                underwear: Taste::Love,
+                ..Default::default()
+            };
+            assert_eq!(
+                taste_roll(&ask, &loves, 0.0),
+                Some(ActionResponse::Accept),
+                "{style:?}"
+            );
+        }
     }
 
     /// §6: the four items can be given in every world, the two that lack
