@@ -210,6 +210,12 @@ pub enum EventKind {
     /// makeup-thunder-design.md §6). She changes only in a world with clothes.
     DoingMakeup,
     ChangingClothes,
+    /// An idea has just struck her, or she is creating something (spec
+    /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+    /// give-items-and-two-life-events-design.md §7): the idea makes the
+    /// creating likelier, and both weigh more in a world of artists.
+    FlashOfInspiration,
+    Creating,
     /// She and the user shower together: written when she accepts the user's
     /// `shower_together`.
     ShoweringTogether,
@@ -406,7 +412,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 85] = [
+    pub const ALL: [EventKind; 87] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -492,6 +498,8 @@ impl EventKind {
         EventKind::DoingMakeup,
         EventKind::ChangingClothes,
         EventKind::Thundering,
+        EventKind::FlashOfInspiration,
+        EventKind::Creating,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
@@ -717,6 +725,8 @@ impl EventKind {
             EventKind::Thundering => "thundering",
             EventKind::DoingMakeup => "doing_makeup",
             EventKind::ChangingClothes => "changing_clothes",
+            EventKind::FlashOfInspiration => "flash_of_inspiration",
+            EventKind::Creating => "creating",
             EventKind::ShoweringTogether => "showering_together",
             EventKind::SaunaTogether => "sauna_together",
             EventKind::UsingToiletTogether => "using_toilet_together",
@@ -840,6 +850,8 @@ impl EventKind {
             | Thundering
             | DoingMakeup
             | ChangingClothes
+            | FlashOfInspiration
+            | Creating
             | ShoweringTogether
             | SaunaTogether
             | UsingToiletTogether
@@ -973,7 +985,7 @@ impl EventKind {
             Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
             | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
             | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient
-            | DoingMakeup | ChangingClothes => Place::Indoor,
+            | DoingMakeup | ChangingClothes | Creating => Place::Indoor,
             _ => Place::Neutral,
         }
     }
@@ -1248,20 +1260,21 @@ impl EventKind {
     /// world-system-follows-the-card-and-four-keys-design.md §2.2), a bound
     /// kind fits when any place among them has it ([`Worlds`]), and the four
     /// clothes kinds (`strip`, `streaking`, `changing_clothes`,
-    /// `saw_clothes`) fit none that holds a world without clothes.
+    /// `saw_clothes`) fit none that holds a world without clothes. Nor does
+    /// `fighting_together` fit any that holds a world without weapons (spec
+    /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+    /// give-items-and-two-life-events-design.md §5.1).
     pub fn fits(self, worlds: impl Into<Worlds>) -> bool {
         let worlds = worlds.into();
-        let of_clothes = matches!(
-            self,
+        let exists = match self {
             EventKind::Strip
-                | EventKind::Streaking
-                | EventKind::ChangingClothes
-                | EventKind::SawClothes
-        );
-        if of_clothes && !worlds.has_clothes() {
-            return false;
-        }
-        !WORLD_BOUND.contains(&self) || worlds.has_bound(self)
+            | EventKind::Streaking
+            | EventKind::ChangingClothes
+            | EventKind::SawClothes => worlds.has_clothes(),
+            EventKind::FightingTogether => worlds.has_weapons(),
+            _ => true,
+        };
+        exists && (!WORLD_BOUND.contains(&self) || worlds.has_bound(self))
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1383,6 +1396,8 @@ fn rule(kind: EventKind) -> Rule {
         Thundering => (2.0, 24, Lasts::Minutes(30)),
         DoingMakeup => (2.0, 24, Lasts::Minutes(30)),
         ChangingClothes => (2.0, 12, Lasts::Minutes(30)),
+        FlashOfInspiration => (2.0, 24, Lasts::Minutes(30)),
+        Creating => (2.0, 24, Lasts::Hours(1, 1)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
         SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -1534,7 +1549,9 @@ const WORLD_BOUND: [EventKind; 28] = {
 /// The world a persona lives in, `art_metadata.setting` (spec
 /// 2026-11-08-strip-and-world-setting-design.md §4; spec 2026-12-09-card-v1-6-1-design.md
 /// §7; spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
-/// card-v1-6-2-worlds-design.md §6.1). Absent or unknown reads as `Modern`.
+/// card-v1-6-2-worlds-design.md §6.1; spec 2026-12-10-one-pass-over-the-
+/// worlds-the-nature-class-world-rules-four-give-items-and-two-life-events-
+/// design.md §3). Absent or unknown reads as `Modern`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Setting {
     #[default]
@@ -1546,7 +1563,8 @@ pub enum Setting {
     Wasteland,
     /// Brass, steam and gaslight.
     Steampunk,
-    /// An electronic future of light and grids.
+    /// An electronic future where everyone is digital life, a mind living in
+    /// data.
     Digital,
     /// A world of creatures their trainers catch, raise and battle.
     MonsterTrainer,
@@ -1562,15 +1580,14 @@ pub enum Setting {
     IndustrialRevolution,
     /// The adventure world of an online role-playing game.
     Mmorpg,
-    /// A modern world that turns on motor racing.
-    Racing,
-    /// The steppe, among nomads.
+    /// Nomad households on the grassland, following water and grass: a world
+    /// of the nature class (spec 2026-12-10-one-pass-over-the-worlds-the-
+    /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
+    /// §4).
     Steppe,
     AncientRome,
     AncientGreece,
     AncientEgypt,
-    /// The Hellenistic age.
-    Hellenistic,
     /// The Old Stone Age.
     Paleolithic,
     /// A world of gods and myths.
@@ -1594,9 +1611,8 @@ pub enum Setting {
     /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-
     /// v1-6-2-worlds-design.md §6, as are the worlds below).
     WizardSchool,
-    /// An epic continent of elves, dwarves and humans.
-    HighFantasy,
-    /// A society run by engineers and scientists.
+    /// A society that honours science and mathematics, run by engineers and
+    /// scientists.
     Technocracy,
     /// An age that puts the scholar above the soldier.
     Literati,
@@ -1608,18 +1624,10 @@ pub enum Setting {
     Rebuilding,
     /// An alien fleet is on its way, and mankind lives on a countdown.
     AlienArrival,
-    /// Everyone is digital life, a mind living in data.
-    Uploaded,
     /// The age when the world had just been made.
     DawnOfCreation,
-    /// A world where a card duel settles everything.
-    CardDuelists,
-    /// A world where a cooking duel settles everything.
-    CookingDuels,
     /// All land has sunk, and people drift on the sea.
     DrownedWorld,
-    /// A farming age of the plough and the loom.
-    Agrarian,
     /// Tribal life on the savanna, a world without toilets (§6.2).
     Savanna,
     /// A modern city where people with strange powers duel in secret.
@@ -1628,8 +1636,6 @@ pub enum Setting {
     Artists,
     /// A world where everyone is a philosopher.
     Philosophers,
-    /// A world where everyone is a scientist.
-    Scientists,
     /// A world where everyone is an economist.
     Economists,
     /// A dark age of fallen civilisation.
@@ -1640,36 +1646,112 @@ pub enum Setting {
     EternalDay,
     /// A world of ice, where people survive in the snow.
     Frozen,
-    /// The world inside an animation.
-    Anime,
     /// Tribal life deep in the rainforest.
     Rainforest,
-    /// The Confucian world of great harmony.
-    HarmonyRu,
-    /// The Daoist world of great harmony.
-    HarmonyDao,
-    /// The Buddhist world of great harmony.
-    HarmonyFo,
+    /// The world of great harmony, where all under heaven is held in common
+    /// (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §3.3).
+    Harmony,
     /// A virus and the walking dead; everyone keeps very clean (§6.2).
     Outbreak,
     /// Mankind is near extinction.
     SurvivalCrisis,
     /// A city-state that worships the body and likes to show it (§6.2).
     BodyCult,
-    /// A world ruled by AI.
-    AiRule,
     /// After the end, all of mankind lives on one train that never stops.
     LastTrain,
     /// The boom years of neon and city pop; everyone loves money (§6.2).
     BoomYears,
-    /// A virtual reality woven by machines, which a few have woken from.
-    Simulation,
     /// The golden age of the caliphs, as the Thousand and One Nights tell it.
     ArabianNights,
+    /// The eve of doomsday, judgment day about to come (spec 2026-12-10-one-
+    /// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-
+    /// two-life-events-design.md §3, as are the worlds below).
+    DoomsdayEve,
+    /// The Cold War years, either side of the Iron Curtain wary of the other.
+    IronCurtain,
+    /// The years of the Great Depression, every trade withered.
+    GreatDepression,
+    /// The years of the Great Leap Forward: everyone smelts steel and eats in
+    /// the commune canteen.
+    GreatLeap,
+    /// A sunny city overrun with crime, where everyone is after a score.
+    CrimeCity,
+    /// The last years of the Qing, the foreigners' black ships at the door.
+    LateQing,
+    /// A small market town where humans and beastfolk live together, slovenly
+    /// and easy-going.
+    BeastfolkTown,
+    /// The year the great cataclysm comes: landslides, tsunamis, everyone
+    /// fleeing.
+    Cataclysm,
+    /// The hidden village of the ninja.
+    NinjaVillage,
+    /// A fairy-tale world of princesses, castles and talking animals.
+    FairyTale,
+    /// The age of the Viking raiders.
+    Vikings,
+    /// The Vedic age.
+    Vedic,
+    /// The age of the Edo shogunate.
+    Edo,
+    /// Mesopotamia, the land between the two rivers.
+    Mesopotamia,
+    /// The age when dinosaurs roam.
+    DinosaurAge,
+    /// Atlantis, given over to pleasure, a world without weapons (§5.1).
+    Atlantis,
+    /// A feudal society of slavery, masters and slaves sharply apart.
+    SlaveFeudal,
+    /// The caravans and oasis city-states of the Silk Road.
+    SilkRoad,
+    /// The city-states of the old civilisations of the Maya and the Aztecs.
+    Mesoamerica,
+    /// The land of the dead, where the departed join their families on feast
+    /// days.
+    LandOfTheDead,
+    Atompunk,
+    /// The age when mankind sails and settles space: deep-space ships, star
+    /// fleets and a base on the Moon.
+    DeepSpace,
+    /// Mankind pilots giant humanoid weapons against the enemy that comes,
+    /// from the fortress cities of Earth out to the space colonies.
+    MechaWar,
+    /// Country households out in nature, living by farming, herding, fishing,
+    /// hunting and the woods (§4).
+    Nature,
+    /// Fishing villages by the sea and on its islands, living by the catch
+    /// (§4).
+    Seaside,
+    /// A small island cut off from the world (§4).
+    RemoteIsland,
+    /// The age of the cowboys of the West (§4).
+    WildWest,
+    /// A police state, with someone watching everywhere.
+    PoliceState,
+    /// A world where penguins rule mankind.
+    PenguinRule,
+    /// A world where time is the currency and lifespans are bought and sold.
+    TimeCurrency,
+    /// A world where everyone loves a drink and has a keen palate (§5.2).
+    Drinkers,
+    /// A world that puts sex above everything (§5.2).
+    ErosFirst,
+    /// A world where nobody wears underwear.
+    NoUnderwear,
+    /// A world where nobody wears outer clothes: underwear, swimwear,
+    /// bathrobes, towels and sexy nightwear only.
+    NoOuterwear,
+    /// A world where leaves are the only clothes.
+    LeafClothes,
+    /// A world without firearms (§5.1).
+    NoFirearms,
+    /// A world where the rain never stops (§5.4).
+    AlwaysRaining,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 65] = [
+    pub const ALL: [Setting; 89] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1683,12 +1765,10 @@ impl Setting {
         Setting::AgeOfDiscovery,
         Setting::IndustrialRevolution,
         Setting::Mmorpg,
-        Setting::Racing,
         Setting::Steppe,
         Setting::AncientRome,
         Setting::AncientGreece,
         Setting::AncientEgypt,
-        Setting::Hellenistic,
         Setting::Paleolithic,
         Setting::Mythology,
         Setting::Shang,
@@ -1699,42 +1779,68 @@ impl Setting {
         Setting::Unclothed,
         Setting::BattleMaidens,
         Setting::WizardSchool,
-        Setting::HighFantasy,
         Setting::Technocracy,
         Setting::Literati,
         Setting::Upheaval,
         Setting::WarTorn,
         Setting::Rebuilding,
         Setting::AlienArrival,
-        Setting::Uploaded,
         Setting::DawnOfCreation,
-        Setting::CardDuelists,
-        Setting::CookingDuels,
         Setting::DrownedWorld,
-        Setting::Agrarian,
         Setting::Savanna,
         Setting::UncannyPowers,
         Setting::Artists,
         Setting::Philosophers,
-        Setting::Scientists,
         Setting::Economists,
         Setting::DarkAge,
         Setting::EternalNight,
         Setting::EternalDay,
         Setting::Frozen,
-        Setting::Anime,
         Setting::Rainforest,
-        Setting::HarmonyRu,
-        Setting::HarmonyDao,
-        Setting::HarmonyFo,
+        Setting::Harmony,
         Setting::Outbreak,
         Setting::SurvivalCrisis,
         Setting::BodyCult,
-        Setting::AiRule,
         Setting::LastTrain,
         Setting::BoomYears,
-        Setting::Simulation,
         Setting::ArabianNights,
+        Setting::DoomsdayEve,
+        Setting::IronCurtain,
+        Setting::GreatDepression,
+        Setting::GreatLeap,
+        Setting::CrimeCity,
+        Setting::LateQing,
+        Setting::BeastfolkTown,
+        Setting::Cataclysm,
+        Setting::NinjaVillage,
+        Setting::FairyTale,
+        Setting::Vikings,
+        Setting::Vedic,
+        Setting::Edo,
+        Setting::Mesopotamia,
+        Setting::DinosaurAge,
+        Setting::Atlantis,
+        Setting::SlaveFeudal,
+        Setting::SilkRoad,
+        Setting::Mesoamerica,
+        Setting::LandOfTheDead,
+        Setting::Atompunk,
+        Setting::DeepSpace,
+        Setting::MechaWar,
+        Setting::Nature,
+        Setting::Seaside,
+        Setting::RemoteIsland,
+        Setting::WildWest,
+        Setting::PoliceState,
+        Setting::PenguinRule,
+        Setting::TimeCurrency,
+        Setting::Drinkers,
+        Setting::ErosFirst,
+        Setting::NoUnderwear,
+        Setting::NoOuterwear,
+        Setting::LeafClothes,
+        Setting::NoFirearms,
+        Setting::AlwaysRaining,
     ];
 
     /// Whether clothes exist in this world: `false` for `unclothed` alone
@@ -1752,24 +1858,51 @@ impl Setting {
         self != Setting::Savanna
     }
 
+    /// Whether firearms exist in this world: `false` for `no_firearms`, and
+    /// for `atlantis`, which has no weapons at all (spec 2026-12-10-one-pass-
+    /// over-the-worlds-the-nature-class-world-rules-four-give-items-and-two-
+    /// life-events-design.md §5.1). Without them a `give` of `gun` is refused
+    /// before the judge.
+    pub fn has_firearms(self) -> bool {
+        self != Setting::NoFirearms && self.has_weapons()
+    }
+
+    /// Whether weapons exist in this world: `false` for `atlantis` alone
+    /// (§5.1). Without them `fighting_together` never fits and a `give` of
+    /// `knife` is refused before the judge.
+    pub fn has_weapons(self) -> bool {
+        self != Setting::Atlantis
+    }
+
     /// Whether this world is a premise, a statement about how things are
     /// with no era or land of its own, and not a place (spec 2026-12-10-
     /// card-v1-7-composite-worlds-world-system-follows-the-card-and-four-
-    /// keys-design.md §2.2). Among several worlds a premise brings its rules
-    /// and no bound kinds; alone it is read as every world is.
+    /// keys-design.md §2.2; spec 2026-12-10-one-pass-over-the-worlds-the-
+    /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
+    /// §3.2). Among several worlds a premise brings its rules and no bound
+    /// kinds; alone it is read as every world is.
     pub fn is_premise(self) -> bool {
         matches!(
             self,
             Setting::Unclothed
                 | Setting::Technocracy
+                | Setting::AlienArrival
                 | Setting::Artists
                 | Setting::Philosophers
-                | Setting::Scientists
                 | Setting::Economists
                 | Setting::EternalNight
                 | Setting::EternalDay
-                | Setting::CardDuelists
                 | Setting::SurvivalCrisis
+                | Setting::PoliceState
+                | Setting::PenguinRule
+                | Setting::TimeCurrency
+                | Setting::Drinkers
+                | Setting::ErosFirst
+                | Setting::NoUnderwear
+                | Setting::NoOuterwear
+                | Setting::LeafClothes
+                | Setting::NoFirearms
+                | Setting::AlwaysRaining
         )
     }
 
@@ -1786,26 +1919,50 @@ impl Setting {
         card.unwrap_or(self == Setting::BoomYears)
     }
 
+    /// `art_metadata.alcoholic` as this world reads it (spec 2026-12-10-one-
+    /// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-
+    /// two-life-events-design.md §5.2): what the card writes, and in
+    /// `drinkers` an absent key reads `true`.
+    pub fn alcoholic(self, card: Option<bool>) -> Option<bool> {
+        card.or((self == Setting::Drinkers).then_some(true))
+    }
+
+    /// `art_metadata.sex_addict` as this world reads it (§5.2): what the
+    /// card writes, and in `eros_first` an absent key reads `true`.
+    pub fn sex_addict(self, card: Option<bool>) -> Option<bool> {
+        card.or((self == Setting::ErosFirst).then_some(true))
+    }
+
     /// The class this world belongs to (spec 2026-12-09-world-classes-six-
     /// together-actions-leaf-makeup-thunder-design.md §2.1; spec 2026-12-10-
     /// break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-
-    /// design.md §6.1). It carries the part of the bound kinds its worlds
-    /// share and reaches no prompt.
+    /// design.md §6.1; spec 2026-12-10-one-pass-over-the-worlds-the-nature-
+    /// class-world-rules-four-give-items-and-two-life-events-design.md §3). It
+    /// carries the part of the bound kinds its worlds share and reaches no
+    /// prompt.
     pub fn class(self) -> WorldClass {
         use Setting::*;
         match self {
-            Modern | Racing | IndustrialRevolution | WartimeSpy | CommunistUtopia
-            | MonsterTrainer | Unclothed | Dream | Technocracy | Upheaval | WarTorn
-            | Rebuilding | AlienArrival | CardDuelists | UncannyPowers | Artists | Philosophers
-            | Scientists | Economists | EternalNight | EternalDay | Anime | Outbreak
-            | SurvivalCrisis | BoomYears => WorldClass::Modern,
-            Fantasy | Mythology | BattleMaidens | Mmorpg | Paleolithic | Ancient | Medieval
-            | Steppe | Shang | Renaissance | AgeOfDiscovery | AncientRome | AncientGreece
-            | AncientEgypt | Hellenistic | WizardSchool | HighFantasy | Literati
-            | DawnOfCreation | CookingDuels | Agrarian | Savanna | DarkAge | Rainforest
-            | HarmonyRu | HarmonyDao | HarmonyFo | BodyCult | ArabianNights => WorldClass::Fantasy,
-            Steampunk | Wasteland | Space | DrownedWorld | Frozen | LastTrain => WorldClass::Scifi,
-            Cyberpunk | Digital | Uploaded | AiRule | Simulation => WorldClass::Cyber,
+            Modern | MonsterTrainer | IndustrialRevolution | CommunistUtopia | Dream
+            | WartimeSpy | Unclothed | Technocracy | Upheaval | WarTorn | Rebuilding
+            | AlienArrival | UncannyPowers | Artists | Philosophers | Economists | EternalNight
+            | EternalDay | Outbreak | SurvivalCrisis | BoomYears | DoomsdayEve | IronCurtain
+            | GreatDepression | GreatLeap | CrimeCity | LateQing | BeastfolkTown | Cataclysm
+            | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst | NoUnderwear
+            | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining => WorldClass::Modern,
+            Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
+            | AncientGreece | AncientEgypt | Paleolithic | Mythology | Shang | BattleMaidens
+            | WizardSchool | Literati | DawnOfCreation | Savanna | DarkAge | Rainforest
+            | Harmony | BodyCult | ArabianNights | NinjaVillage | FairyTale | Vikings | Vedic
+            | Edo | Mesopotamia | DinosaurAge | Atlantis | SlaveFeudal | SilkRoad | Mesoamerica
+            | LandOfTheDead => WorldClass::Fantasy,
+            Wasteland | Steampunk | Space | LastTrain | Atompunk | DeepSpace | MechaWar => {
+                WorldClass::Scifi
+            }
+            Cyberpunk | Digital => WorldClass::Cyber,
+            Steppe | DrownedWorld | Frozen | Nature | Seaside | RemoteIsland | WildWest => {
+                WorldClass::Nature
+            }
         }
     }
 
@@ -1814,7 +1971,8 @@ impl Setting {
     /// every one (spec 2026-12-09-world-classes-six-together-actions-leaf-
     /// makeup-thunder-design.md §2.2, §2.3; spec 2026-12-10-break-up-
     /// chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
-    /// §6.1).
+    /// §6.1; spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
+    /// rules-four-give-items-and-two-life-events-design.md §3).
     fn has_bound(self, kind: EventKind) -> bool {
         if self == Setting::Dream {
             return WORLD_BOUND.contains(&kind);
@@ -1850,30 +2008,42 @@ impl Setting {
             Showering,
         ];
         match self {
-            Setting::IndustrialRevolution | Setting::Upheaval => &[OnACarriage],
+            Setting::IndustrialRevolution
+            | Setting::Upheaval
+            | Setting::GreatDepression
+            | Setting::LateQing => &[OnACarriage],
             Setting::WartimeSpy
-            | Setting::DrownedWorld
             | Setting::UncannyPowers
             | Setting::Outbreak
-            | Setting::LastTrain => &[FightingTogether],
+            | Setting::LastTrain
+            | Setting::CrimeCity
+            | Setting::WildWest
+            | Setting::DrownedWorld
+            | Setting::Frozen => &[FightingTogether],
             Setting::WarTorn => &[OnACarriage, FightingTogether],
             Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
+            Setting::Cataclysm => &[OnTheRoad],
             Setting::Ancient
             | Setting::Medieval
-            | Setting::Steppe
-            | Setting::Agrarian
-            | Setting::HarmonyRu => &[WatchingShow],
+            | Setting::Harmony
+            | Setting::FairyTale
+            | Setting::Vedic
+            | Setting::SlaveFeudal
+            | Setting::Mesoamerica
+            | Setting::LandOfTheDead => &[WatchingShow],
             Setting::Shang => &[WatchingShow, Showering],
             Setting::Renaissance
             | Setting::AgeOfDiscovery
             | Setting::Literati
-            | Setting::CookingDuels => RENAISSANCE,
+            | Setting::Edo
+            | Setting::SilkRoad => RENAISSANCE,
             Setting::AncientRome
             | Setting::AncientGreece
             | Setting::AncientEgypt
-            | Setting::Hellenistic
             | Setting::BodyCult
-            | Setting::ArabianNights => CLASSICAL,
+            | Setting::ArabianNights
+            | Setting::Mesopotamia
+            | Setting::Atlantis => CLASSICAL,
             Setting::Mmorpg => &[WatchingShow, SawBag, SawClothes, OutShopping],
             Setting::WizardSchool => &[
                 OnATrain,
@@ -1883,8 +2053,8 @@ impl Setting {
                 OutShopping,
                 Showering,
             ],
-            Setting::Wasteland | Setting::Frozen => &[Driving, OnTheRoad, FightingTogether],
-            Setting::Space => &[
+            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether],
+            Setting::Space | Setting::DeepSpace | Setting::MechaWar => &[
                 TakingSelfie,
                 Gaming,
                 OnABus,
@@ -1903,7 +2073,7 @@ impl Setting {
     fn removes(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {
-            Setting::IndustrialRevolution => &[
+            Setting::IndustrialRevolution | Setting::LateQing => &[
                 TakingSelfie,
                 Gaming,
                 OnABus,
@@ -1913,9 +2083,13 @@ impl Setting {
                 DiscoTogether,
                 OnHighSpeedRailTogether,
             ],
-            Setting::WartimeSpy | Setting::Upheaval | Setting::WarTorn | Setting::Rebuilding => {
-                &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether]
-            }
+            Setting::WartimeSpy
+            | Setting::Upheaval
+            | Setting::WarTorn
+            | Setting::Rebuilding
+            | Setting::IronCurtain
+            | Setting::GreatDepression
+            | Setting::GreatLeap => &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether],
             Setting::BoomYears => &[TakingSelfie],
             Setting::CommunistUtopia => &[
                 PoliceEncounter,
@@ -1932,10 +2106,16 @@ impl Setting {
             | Setting::Space
             | Setting::DawnOfCreation
             | Setting::Savanna
-            | Setting::Rainforest => &[OnACarriage],
+            | Setting::Rainforest
+            | Setting::DinosaurAge
+            | Setting::DeepSpace
+            | Setting::MechaWar => &[OnACarriage],
+            Setting::Atlantis => &[FightingTogether],
+            Setting::RemoteIsland => &[OnAPlane, OnATrain, BusinessTrip, OnACarriage],
+            Setting::WildWest => &[TakingSelfie, Gaming, OnABus, OnATaxi, OnAPlane, Driving],
             // Every kind of the steampunk base but cycling; a car is still
             // bought (§2.3).
-            Setting::Wasteland | Setting::Frozen => &[
+            Setting::Wasteland => &[
                 PoliceEncounter,
                 Showering,
                 WatchingShow,
@@ -1953,23 +2133,53 @@ impl Setting {
                 HouseViewingTogether,
                 OnACarriage,
             ],
-            // Every kind of the scifi base but the cruise.
-            Setting::DrownedWorld => &[
+            // Every kind of the nature base but cycling, driving, the road on
+            // foot and the car she buys (spec 2026-12-10-one-pass-over-the-
+            // worlds-the-nature-class-world-rules-four-give-items-and-two-
+            // life-events-design.md §4.2).
+            Setting::Frozen => &[
                 PoliceEncounter,
                 Showering,
+                TakingSelfie,
+                Gaming,
                 WatchingShow,
                 BusinessTrip,
                 Hospitalized,
                 PostSurgery,
                 TempWork,
                 WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
                 OnATrain,
+                OnAPlane,
                 SawBag,
                 SawClothes,
                 OutShopping,
-                AdmiringArt,
+                OnACarriage,
+            ],
+            // Every kind of the nature base but the cruise (§4.2).
+            Setting::DrownedWorld => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
                 CyclingTogether,
-                HouseViewingTogether,
+                OnTheRoad,
                 OnACarriage,
                 CarBuyingTogether,
             ],
@@ -1985,7 +2195,7 @@ impl Setting {
                 OnACarriage,
                 CarBuyingTogether,
             ],
-            Setting::Digital | Setting::Uploaded => &[
+            Setting::Digital => &[
                 Hospitalized,
                 PostSurgery,
                 OnACruise,
@@ -2004,24 +2214,31 @@ impl Setting {
     }
 }
 
-/// The four classes the worlds fall into (spec 2026-12-09-world-classes-six-
+/// The five classes the worlds fall into (spec 2026-12-09-world-classes-six-
 /// together-actions-leaf-makeup-thunder-design.md §2.1): `modern` from the
 /// Industrial Revolution on; `fantasy`, and every age before it, the ancient
 /// ones as a literary backdrop; `scifi`, science fiction and steampunk, the
-/// wasteland included; `cyber`. It follows from `setting` and reaches no
-/// prompt and no wire field.
+/// wasteland included; `cyber`; and `nature`, life lived off the land, close
+/// to modern (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
+/// rules-four-give-items-and-two-life-events-design.md §4). It follows from
+/// `setting` and reaches no prompt and no wire field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldClass {
     Modern,
     Fantasy,
     Scifi,
     Cyber,
+    Nature,
 }
 
 impl WorldClass {
     /// The bound kinds every world of the class has unless it removes them
     /// (§2.2): the list of its namesake world, and `car_buying_together` in
-    /// every class but fantasy (§4.3).
+    /// every class but fantasy (§4.3). The nature class has `modern`'s
+    /// without the disco, the high-speed rail, the gallery and the house
+    /// viewing, and with the road on foot and the carriage (spec 2026-12-10-
+    /// one-pass-over-the-worlds-the-nature-class-world-rules-four-give-items-
+    /// and-two-life-events-design.md §4.1).
     fn base(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {
@@ -2101,6 +2318,31 @@ impl WorldClass {
                 FightingTogether,
                 CarBuyingTogether,
             ],
+            WorldClass::Nature => &[
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                OnATrain,
+                OnAPlane,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                CyclingTogether,
+                OnTheRoad,
+                OnACarriage,
+                CarBuyingTogether,
+            ],
         }
     }
 }
@@ -2121,12 +2363,10 @@ impl Setting {
             "age_of_discovery" => Some(Setting::AgeOfDiscovery),
             "industrial_revolution" => Some(Setting::IndustrialRevolution),
             "mmorpg" => Some(Setting::Mmorpg),
-            "racing" => Some(Setting::Racing),
             "steppe" => Some(Setting::Steppe),
             "ancient_rome" => Some(Setting::AncientRome),
             "ancient_greece" => Some(Setting::AncientGreece),
             "ancient_egypt" => Some(Setting::AncientEgypt),
-            "hellenistic" => Some(Setting::Hellenistic),
             "paleolithic" => Some(Setting::Paleolithic),
             "mythology" => Some(Setting::Mythology),
             "shang" => Some(Setting::Shang),
@@ -2137,42 +2377,68 @@ impl Setting {
             "unclothed" => Some(Setting::Unclothed),
             "battle_maidens" => Some(Setting::BattleMaidens),
             "wizard_school" => Some(Setting::WizardSchool),
-            "high_fantasy" => Some(Setting::HighFantasy),
             "technocracy" => Some(Setting::Technocracy),
             "literati" => Some(Setting::Literati),
             "upheaval" => Some(Setting::Upheaval),
             "war_torn" => Some(Setting::WarTorn),
             "rebuilding" => Some(Setting::Rebuilding),
             "alien_arrival" => Some(Setting::AlienArrival),
-            "uploaded" => Some(Setting::Uploaded),
             "dawn_of_creation" => Some(Setting::DawnOfCreation),
-            "card_duelists" => Some(Setting::CardDuelists),
-            "cooking_duels" => Some(Setting::CookingDuels),
             "drowned_world" => Some(Setting::DrownedWorld),
-            "agrarian" => Some(Setting::Agrarian),
             "savanna" => Some(Setting::Savanna),
             "uncanny_powers" => Some(Setting::UncannyPowers),
             "artists" => Some(Setting::Artists),
             "philosophers" => Some(Setting::Philosophers),
-            "scientists" => Some(Setting::Scientists),
             "economists" => Some(Setting::Economists),
             "dark_age" => Some(Setting::DarkAge),
             "eternal_night" => Some(Setting::EternalNight),
             "eternal_day" => Some(Setting::EternalDay),
             "frozen" => Some(Setting::Frozen),
-            "anime" => Some(Setting::Anime),
             "rainforest" => Some(Setting::Rainforest),
-            "harmony_ru" => Some(Setting::HarmonyRu),
-            "harmony_dao" => Some(Setting::HarmonyDao),
-            "harmony_fo" => Some(Setting::HarmonyFo),
+            "harmony" => Some(Setting::Harmony),
             "outbreak" => Some(Setting::Outbreak),
             "survival_crisis" => Some(Setting::SurvivalCrisis),
             "body_cult" => Some(Setting::BodyCult),
-            "ai_rule" => Some(Setting::AiRule),
             "last_train" => Some(Setting::LastTrain),
             "boom_years" => Some(Setting::BoomYears),
-            "simulation" => Some(Setting::Simulation),
             "arabian_nights" => Some(Setting::ArabianNights),
+            "doomsday_eve" => Some(Setting::DoomsdayEve),
+            "iron_curtain" => Some(Setting::IronCurtain),
+            "great_depression" => Some(Setting::GreatDepression),
+            "great_leap" => Some(Setting::GreatLeap),
+            "crime_city" => Some(Setting::CrimeCity),
+            "late_qing" => Some(Setting::LateQing),
+            "beastfolk_town" => Some(Setting::BeastfolkTown),
+            "cataclysm" => Some(Setting::Cataclysm),
+            "ninja_village" => Some(Setting::NinjaVillage),
+            "fairy_tale" => Some(Setting::FairyTale),
+            "vikings" => Some(Setting::Vikings),
+            "vedic" => Some(Setting::Vedic),
+            "edo" => Some(Setting::Edo),
+            "mesopotamia" => Some(Setting::Mesopotamia),
+            "dinosaur_age" => Some(Setting::DinosaurAge),
+            "atlantis" => Some(Setting::Atlantis),
+            "slave_feudal" => Some(Setting::SlaveFeudal),
+            "silk_road" => Some(Setting::SilkRoad),
+            "mesoamerica" => Some(Setting::Mesoamerica),
+            "land_of_the_dead" => Some(Setting::LandOfTheDead),
+            "atompunk" => Some(Setting::Atompunk),
+            "deep_space" => Some(Setting::DeepSpace),
+            "mecha_war" => Some(Setting::MechaWar),
+            "nature" => Some(Setting::Nature),
+            "seaside" => Some(Setting::Seaside),
+            "remote_island" => Some(Setting::RemoteIsland),
+            "wild_west" => Some(Setting::WildWest),
+            "police_state" => Some(Setting::PoliceState),
+            "penguin_rule" => Some(Setting::PenguinRule),
+            "time_currency" => Some(Setting::TimeCurrency),
+            "drinkers" => Some(Setting::Drinkers),
+            "eros_first" => Some(Setting::ErosFirst),
+            "no_underwear" => Some(Setting::NoUnderwear),
+            "no_outerwear" => Some(Setting::NoOuterwear),
+            "leaf_clothes" => Some(Setting::LeafClothes),
+            "no_firearms" => Some(Setting::NoFirearms),
+            "always_raining" => Some(Setting::AlwaysRaining),
             _ => None,
         }
     }
@@ -2183,7 +2449,9 @@ impl Setting {
 /// four-keys-design.md §2): one to five distinct [`Setting`]s in the card's
 /// order. One member is that world and nothing more; several combine as the
 /// union of what the places among them have, and a member's prohibition (no
-/// clothes, no toilets) holds for them all. `Default` is `modern` alone.
+/// clothes, no toilets, and those of spec 2026-12-10-one-pass-over-the-worlds-
+/// the-nature-class-world-rules-four-give-items-and-two-life-events-design.md
+/// §5.1) holds for them all. `Default` is `modern` alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Worlds {
     members: [Setting; Worlds::MAX],
@@ -2264,6 +2532,19 @@ impl Worlds {
         self.members().iter().all(|s| s.has_toilets())
     }
 
+    /// Whether firearms exist: `false` with a world without them among her
+    /// worlds ([`Setting::has_firearms`]; spec 2026-12-10-one-pass-over-the-
+    /// worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+    /// events-design.md §5.1).
+    pub fn has_firearms(&self) -> bool {
+        self.members().iter().all(|s| s.has_firearms())
+    }
+
+    /// Whether weapons exist ([`Setting::has_weapons`]; §5.1).
+    pub fn has_weapons(&self) -> bool {
+        self.members().iter().all(|s| s.has_weapons())
+    }
+
     /// `art_metadata.hygienic` as her worlds read it: what the card writes,
     /// else what any of them gives an absent key ([`Setting::hygienic`]).
     pub fn hygienic(&self, card: Option<bool>) -> Option<bool> {
@@ -2274,6 +2555,19 @@ impl Worlds {
     /// them reads it so ([`Setting::loves_money`]).
     pub fn loves_money(&self, card: Option<bool>) -> bool {
         self.members().iter().any(|s| s.loves_money(card))
+    }
+
+    /// `art_metadata.alcoholic` as her worlds read it: what the card writes,
+    /// else what any of them gives an absent key ([`Setting::alcoholic`]).
+    pub fn alcoholic(&self, card: Option<bool>) -> Option<bool> {
+        card.or_else(|| self.members().iter().find_map(|s| s.alcoholic(None)))
+    }
+
+    /// `art_metadata.sex_addict` as her worlds read it: what the card
+    /// writes, else what any of them gives an absent key
+    /// ([`Setting::sex_addict`]).
+    pub fn sex_addict(&self, card: Option<bool>) -> Option<bool> {
+        card.or_else(|| self.members().iter().find_map(|s| s.sex_addict(None)))
     }
 
     /// Whether her worlds have a kind of [`WORLD_BOUND`] (§2.2): a single
@@ -2385,7 +2679,8 @@ pub struct PersonaTraits {
     /// `art_metadata.homesick`: `true`, her home is her base; `false`, she
     /// roams; `None`, no preference. Steers where a trip goes (§5).
     pub homesick: Option<bool>,
-    /// `art_metadata.sex_addict`: `true` or `false` scales `sudden_desire`,
+    /// `art_metadata.sex_addict` as her worlds read it
+    /// ([`Worlds::sex_addict`]): `true` or `false` scales `sudden_desire`,
     /// `strip`, `streaking` and `just_have_sex`; `None` leaves them be. Only
     /// `true` draws `having_sex` and `masturbating`.
     pub sex_addict: Option<bool>,
@@ -2402,7 +2697,8 @@ pub struct PersonaTraits {
     /// kinds; `None` leaves them be.
     pub moody: Option<bool>,
     /// What she is hooked on (`smoking`, `alcoholic`, `drug`, …): the gates
-    /// on `drinking`, `smoking` and `smoking_weed`.
+    /// on `drinking`, `smoking` and `smoking_weed`. `alcoholic` is read as
+    /// her worlds read it ([`Worlds::alcoholic`]).
     pub habits: Habits,
     /// `art_metadata.outdoorsy`: scales the outdoor and indoor kinds.
     pub outdoorsy: Outdoorsy,
@@ -2656,6 +2952,7 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
             )
             | (PonderingLife, WantToSeeSea)
             | (Raining, Thundering)
+            | (FlashOfInspiration, Creating)
     )
 }
 
@@ -2786,6 +3083,26 @@ fn lucky_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
         (GotBumped | GotLost | MissedRide, Some(true)) => 1.0 / PREFERENCE_FACTOR,
         (GotBumped | GotLost | MissedRide, Some(false)) => PREFERENCE_FACTOR,
         _ => 1.0,
+    }
+}
+
+/// How her worlds scale a kind within its category (spec 2026-12-10-one-pass-
+/// over-the-worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+/// events-design.md §5.4): `raining` three times with `always_raining` among
+/// them, and `flash_of_inspiration` and `creating` three times each with
+/// `artists` among them.
+fn world_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    use EventKind::*;
+    let worlds = persona.setting;
+    let weighs = match kind {
+        Raining => worlds.contains(Setting::AlwaysRaining),
+        FlashOfInspiration | Creating => worlds.contains(Setting::Artists),
+        _ => false,
+    };
+    if weighs {
+        PREFERENCE_FACTOR
+    } else {
+        1.0
     }
 }
 
@@ -2971,7 +3288,9 @@ pub struct DrawInput<'a> {
     pub now: DateTime<Utc>,
     /// The month (1–12) of `now` on her clock: `snowing` is drawn only in
     /// December, January and February (spec 2026-12-08-card-v1-5-persona-keys-
-    /// weather-rides-and-coat-design.md §4).
+    /// weather-rides-and-coat-design.md §4), and never with `always_raining`
+    /// among her worlds (spec 2026-12-10-one-pass-over-the-worlds-the-nature-
+    /// class-world-rules-four-give-items-and-two-life-events-design.md §5.4).
     pub month: u32,
     /// The persona's needs carried to now; `None` without a rating.
     pub needs: Option<Needs>,
@@ -3070,7 +3389,10 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
         .filter(|k| match k {
             EventKind::Period => cycle.period.is_none(),
             EventKind::PeriodScare => scare_allowed,
-            EventKind::Snowing => matches!(input.month, 12 | 1 | 2),
+            EventKind::Snowing => {
+                matches!(input.month, 12 | 1 | 2)
+                    && !input.persona.setting.contains(Setting::AlwaysRaining)
+            }
             EventKind::Thundering => just_rained(input.history, input.now),
             _ => true,
         })
@@ -3133,6 +3455,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * sex_addict_factor(k, input.persona)
                 * hygienic_factor(k, input.persona)
                 * lucky_factor(k, input.persona)
+                * world_factor(k, input.persona)
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
@@ -3814,7 +4137,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [46, 31, 4, 4],
+            [48, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -3843,7 +4166,9 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 55] = [
+    const ADDED: [EventKind; 57] = [
+        FlashOfInspiration,
+        Creating,
         Thundering,
         DoingMakeup,
         ChangingClothes,
@@ -4343,7 +4668,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 85);
+        assert_eq!(EventKind::ALL.len(), 87);
     }
 
     #[test]
@@ -4352,7 +4677,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 85);
+        assert_eq!(EventKind::ALL.len(), 87);
         assert_eq!(EventKind::SPECIAL.len(), 67);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -5386,12 +5711,10 @@ mod tests {
         );
         for (word, world) in [
             ("mmorpg", Setting::Mmorpg),
-            ("racing", Setting::Racing),
             ("steppe", Setting::Steppe),
             ("ancient_rome", Setting::AncientRome),
             ("ancient_greece", Setting::AncientGreece),
             ("ancient_egypt", Setting::AncientEgypt),
-            ("hellenistic", Setting::Hellenistic),
             ("paleolithic", Setting::Paleolithic),
             ("mythology", Setting::Mythology),
             ("shang", Setting::Shang),
@@ -5402,47 +5725,73 @@ mod tests {
             ("unclothed", Setting::Unclothed),
             ("battle_maidens", Setting::BattleMaidens),
             ("wizard_school", Setting::WizardSchool),
-            ("high_fantasy", Setting::HighFantasy),
             ("technocracy", Setting::Technocracy),
             ("literati", Setting::Literati),
             ("upheaval", Setting::Upheaval),
             ("war_torn", Setting::WarTorn),
             ("rebuilding", Setting::Rebuilding),
             ("alien_arrival", Setting::AlienArrival),
-            ("uploaded", Setting::Uploaded),
             ("dawn_of_creation", Setting::DawnOfCreation),
-            ("card_duelists", Setting::CardDuelists),
-            ("cooking_duels", Setting::CookingDuels),
             ("drowned_world", Setting::DrownedWorld),
-            ("agrarian", Setting::Agrarian),
             ("savanna", Setting::Savanna),
             ("uncanny_powers", Setting::UncannyPowers),
             ("artists", Setting::Artists),
             ("philosophers", Setting::Philosophers),
-            ("scientists", Setting::Scientists),
             ("economists", Setting::Economists),
             ("dark_age", Setting::DarkAge),
             ("eternal_night", Setting::EternalNight),
             ("eternal_day", Setting::EternalDay),
             ("frozen", Setting::Frozen),
-            ("anime", Setting::Anime),
             ("rainforest", Setting::Rainforest),
-            ("harmony_ru", Setting::HarmonyRu),
-            ("harmony_dao", Setting::HarmonyDao),
-            ("harmony_fo", Setting::HarmonyFo),
+            ("harmony", Setting::Harmony),
             ("outbreak", Setting::Outbreak),
             ("survival_crisis", Setting::SurvivalCrisis),
             ("body_cult", Setting::BodyCult),
-            ("ai_rule", Setting::AiRule),
             ("last_train", Setting::LastTrain),
             ("boom_years", Setting::BoomYears),
-            ("simulation", Setting::Simulation),
             ("arabian_nights", Setting::ArabianNights),
+            ("doomsday_eve", Setting::DoomsdayEve),
+            ("iron_curtain", Setting::IronCurtain),
+            ("great_depression", Setting::GreatDepression),
+            ("great_leap", Setting::GreatLeap),
+            ("crime_city", Setting::CrimeCity),
+            ("late_qing", Setting::LateQing),
+            ("beastfolk_town", Setting::BeastfolkTown),
+            ("cataclysm", Setting::Cataclysm),
+            ("ninja_village", Setting::NinjaVillage),
+            ("fairy_tale", Setting::FairyTale),
+            ("vikings", Setting::Vikings),
+            ("vedic", Setting::Vedic),
+            ("edo", Setting::Edo),
+            ("mesopotamia", Setting::Mesopotamia),
+            ("dinosaur_age", Setting::DinosaurAge),
+            ("atlantis", Setting::Atlantis),
+            ("slave_feudal", Setting::SlaveFeudal),
+            ("silk_road", Setting::SilkRoad),
+            ("mesoamerica", Setting::Mesoamerica),
+            ("land_of_the_dead", Setting::LandOfTheDead),
+            ("atompunk", Setting::Atompunk),
+            ("deep_space", Setting::DeepSpace),
+            ("mecha_war", Setting::MechaWar),
+            ("nature", Setting::Nature),
+            ("seaside", Setting::Seaside),
+            ("remote_island", Setting::RemoteIsland),
+            ("wild_west", Setting::WildWest),
+            ("police_state", Setting::PoliceState),
+            ("penguin_rule", Setting::PenguinRule),
+            ("time_currency", Setting::TimeCurrency),
+            ("drinkers", Setting::Drinkers),
+            ("eros_first", Setting::ErosFirst),
+            ("no_underwear", Setting::NoUnderwear),
+            ("no_outerwear", Setting::NoOuterwear),
+            ("leaf_clothes", Setting::LeafClothes),
+            ("no_firearms", Setting::NoFirearms),
+            ("always_raining", Setting::AlwaysRaining),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 65);
+        assert_eq!(Setting::ALL.len(), 89);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -5466,43 +5815,135 @@ mod tests {
         assert_eq!(Setting::default(), Setting::Modern);
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §3.3, §3.4: a released
+    /// key that went is an unknown key, with no alias, and so is every world
+    /// asked for and not added; a card that writes one lives in `modern`.
+    #[test]
+    fn a_key_that_went_or_never_came_does_not_parse() {
+        let went = [
+            "hellenistic",
+            "racing",
+            "high_fantasy",
+            "agrarian",
+            "uploaded",
+            "scientists",
+            "harmony_ru",
+            "harmony_dao",
+            "harmony_fo",
+            "card_duelists",
+            "anime",
+            "cooking_duels",
+            "ai_rule",
+            "simulation",
+        ];
+        assert_eq!(went.len(), 14);
+        let never_added = [
+            "poland",
+            "baltic",
+            "hawaii",
+            "kazakhstan",
+            "mongolia",
+            "caucasus",
+            "berlin",
+            "scotland",
+            "java",
+            "mexico",
+            "macau",
+            "portugal",
+            "interwar_vienna",
+            "balkan_powder_keg",
+            "victorian_hong_kong",
+            "minguo",
+            "holy_roman_empire",
+            "feudal_wars",
+            "babylon",
+            "dutch_east_india",
+            "pirates",
+            "matriarchal_tribe",
+            "superheroes",
+            "galactic_war",
+            "twisted_fairy_tale",
+            "manga_artists",
+            "mathematics_supreme",
+            "alien_visitor",
+            "global_village",
+            "analog_era",
+            "fengshen",
+            "iga",
+            "aztec",
+            "fortress_city",
+            "starship_explorers",
+            "moon",
+            "koga",
+            "maya",
+            "vedic_india",
+            "surveillance_state",
+            "doll_land",
+            "social_experiment",
+            "gatherers",
+            "zen",
+            "madness",
+            "speechless",
+            "no_cameras",
+            "no_computers",
+            "all_women",
+            "all_men",
+            "everyone_armed",
+            "foul_mouthed",
+            "sweet_talk",
+        ];
+        for key in went.into_iter().chain(never_added) {
+            assert_eq!(Setting::parse(key), None, "{key}");
+            let card = serde_json::json!(key);
+            assert_eq!(Worlds::from_card(Some(&card)), None, "{key}");
+            // Beside a world that stayed it is dropped, as any unknown key is.
+            let beside = serde_json::json!(["shang", key]);
+            assert_eq!(
+                Worlds::from_card(Some(&beside)),
+                Some(Setting::Shang.into()),
+                "{key}"
+            );
+        }
+    }
+
     /// Spec 2026-12-09-card-v1-6-1-design.md §7.3, row for row: `x` fits,
     /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
     #[rustfmt::skip]
     const FIT_TABLE: [(EventKind, &str); 28] = [
-        (PoliceEncounter, "x.xxx....x.x........x.xxx.x."),
-        (Showering, "x.xxx....x.x.xxxx..xxxxxx.x."),
-        (TakingSelfie, "x..xx......x........xxx.x.x."),
-        (Gaming, "x..xx......x........xxx.x.x."),
-        (WatchingShow, "x.xxxxxxxxxxxxxxx..xxxxxx.x."),
-        (BusinessTrip, "x.xxx..xxx.x.xxxx...xxxxx.x."),
-        (Hospitalized, "x.x.x....x.x........xxxxx.x."),
-        (PostSurgery, "x.x.x....x.x........xxxxx.x."),
-        (TempWork, "x.xxx..xxx.x.xxxx...xxxxx.x."),
-        (WantToQuitJob, "x.xxx..xxx.x.xxxx...x.xxx.x."),
-        (OnACruise, "x.x.x....x.x........xxxxx.x."),
-        (OnABus, "x...x......x........xxxxx.x."),
-        (OnATaxi, "x...x......x........xxxxx.x."),
-        (OnATrain, "x.xxx....x.x........xxxxx.x."),
-        (OnAPlane, "x..........x........xxxxx.x."),
-        (Driving, "xx.xx......x........xxxxx.x."),
-        (SawBag, "x.x.x..xxxxx.xxxx...x.xxx.x."),
-        (SawClothes, "x.x.x..xxxxx.xxxx...x.xx..x."),
-        (OutShopping, "x.x.x..xxxxx.xxxx...x.xxx.x."),
-        (AdmiringArt, "x.x.x..xxx.x.xxxx...xxxxx.x."),
-        (CyclingTogether, "xxx.x....x.x........xxxxx.x."),
-        (DiscoTogether, "x..xx......x........xxx.x.x."),
-        (HouseViewingTogether, "x.x.x..xxx.x.xxxx...x.xxx.x."),
-        (OnHighSpeedRailTogether, "x..xx......x........xxx.x.x."),
-        (OnTheRoad, ".x..xxxxx.x.xxxxxxxx..x..x.x"),
-        (OnACarriage, "..x..xxxxxx.xxxxx.xx..x..x.x"),
-        (FightingTogether, "xx.xxxxxx.x.xxxxxxxxx.xx.x.x"),
+        (PoliceEncounter, "x.xxx....x.......x.xxx.x."),
+        (Showering, "x.xxx....x.xxx..xxxxxx.x."),
+        (TakingSelfie, "x..xx............xxx.x.x."),
+        (Gaming, "x..xx............xxx.x.x."),
+        (WatchingShow, "x.xxxxxxxxxxxx..xxxxxx.x."),
+        (BusinessTrip, "x.xxx..xxx.xxx...xxxxx.x."),
+        (Hospitalized, "x.x.x....x.......xxxxx.x."),
+        (PostSurgery, "x.x.x....x.......xxxxx.x."),
+        (TempWork, "x.xxx..xxx.xxx...xxxxx.x."),
+        (WantToQuitJob, "x.xxx..xxx.xxx...x.xxx.x."),
+        (OnACruise, "x.x.x....x.......xxxxx.x."),
+        (OnABus, "x...x............xxxxx.x."),
+        (OnATaxi, "x...x............xxxxx.x."),
+        (OnATrain, "x.xxx....x.......xxxxx.x."),
+        (OnAPlane, "x................xxxxx.x."),
+        (Driving, "xx.xx............xxxxx.x."),
+        (SawBag, "x.x.x..xxxxxxx...x.xxx.x."),
+        (SawClothes, "x.x.x..xxxxxxx...x.xx..x."),
+        (OutShopping, "x.x.x..xxxxxxx...x.xxx.x."),
+        (AdmiringArt, "x.x.x..xxx.xxx...xxxxx.x."),
+        (CyclingTogether, "xxx.x....x.......xxxxx.x."),
+        (DiscoTogether, "x..xx............xxx.x.x."),
+        (HouseViewingTogether, "x.x.x..xxx.xxx...x.xxx.x."),
+        (OnHighSpeedRailTogether, "x..xx............xxx.x.x."),
+        (OnTheRoad, ".x..xxxxx.xxxxxxx..x..x.x"),
+        (OnACarriage, "..x..xxxxxxxxx.xx..x..x.x"),
+        (FightingTogether, "xx.xxxxxx.xxxxxxxx.xx.x.x"),
         // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
         // thunder-design.md §4.3.
-        (CarBuyingTogether, "xxxxx....x.x........x.xxx.x."),
+        (CarBuyingTogether, "xxxxx....x.......x.xxx.x."),
     ];
 
-    const FIT_COLUMNS: [Setting; 28] = [
+    const FIT_COLUMNS: [Setting; 25] = [
         Setting::Cyberpunk,
         Setting::Wasteland,
         Setting::Steampunk,
@@ -5514,12 +5955,9 @@ mod tests {
         Setting::AgeOfDiscovery,
         Setting::IndustrialRevolution,
         Setting::Mmorpg,
-        Setting::Racing,
-        Setting::Steppe,
         Setting::AncientRome,
         Setting::AncientGreece,
         Setting::AncientEgypt,
-        Setting::Hellenistic,
         Setting::Paleolithic,
         Setting::Mythology,
         Setting::Shang,
@@ -5547,43 +5985,31 @@ mod tests {
     /// card-v1-6-2-worlds-design.md §6.1, world for world: the bound kinds
     /// each has, in the row order of [`FIT_TABLE`]; `x` has it, `.` does not.
     #[rustfmt::skip]
-    const WORLD_ROWS: [(Setting, &str); 37] = [
+    const WORLD_ROWS: [(Setting, &str); 25] = [
         (Setting::WizardSchool, ".x..x........x..xxx.....xxx."),
-        (Setting::HighFantasy, "........................xxx."),
         (Setting::Technocracy, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Literati, "....xx..xx......xxxx..x.xxx."),
         (Setting::Upheaval, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
         (Setting::WarTorn, "xx..xxxxxxxxxxxxxxxxx.x..xxx"),
         (Setting::Rebuilding, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::AlienArrival, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::Uploaded, "xxxxxx..xx...x.x.....x.x..xx"),
         (Setting::DawnOfCreation, "........................x.x."),
-        (Setting::CardDuelists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::CookingDuels, "....xx..xx......xxxx..x.xxx."),
         (Setting::DrownedWorld, "..........x...............x."),
-        (Setting::Agrarian, "....x...................xxx."),
         (Setting::Savanna, "........................x.x."),
         (Setting::UncannyPowers, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::Artists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Philosophers, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::Scientists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Economists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::DarkAge, "........................xxx."),
         (Setting::EternalNight, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::EternalDay, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Frozen, "...............x....x...x.xx"),
-        (Setting::Anime, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Rainforest, "........................x.x."),
-        (Setting::HarmonyRu, "....x...................xxx."),
-        (Setting::HarmonyDao, "........................xxx."),
-        (Setting::HarmonyFo, "........................xxx."),
         (Setting::Outbreak, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::SurvivalCrisis, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::BodyCult, ".x..xx..xx......xxxx..x.xxx."),
-        (Setting::AiRule, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::LastTrain, "xx..x.xxxx...x............x."),
         (Setting::BoomYears, "xx.xxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::Simulation, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::ArabianNights, ".x..xx..xx......xxxx..x.xxx."),
     ];
 
@@ -5595,17 +6021,21 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
-        // With the twenty-eight of `FIT_COLUMNS`, every world there is.
+        // With the twenty-five of `FIT_COLUMNS` and the thirty-nine of
+        // `MORE_WORLD_ROWS`, every world there is.
         for s in Setting::ALL {
             assert_eq!(
                 FIT_COLUMNS.contains(&s),
-                !WORLD_ROWS.iter().any(|(w, _)| *w == s),
+                !WORLD_ROWS
+                    .iter()
+                    .chain(&MORE_WORLD_ROWS)
+                    .any(|(w, _)| *w == s),
                 "{s:?}"
             );
         }
     }
 
-    /// §6.1: the drowned world keeps the cruise alone of the scifi base and
+    /// §6.1: the drowned world keeps the cruise alone of its class's base and
     /// fights; the train keeps what a train can hold, and fights.
     #[test]
     fn the_drowned_world_and_the_last_train_have_short_lists() {
@@ -5640,33 +6070,22 @@ mod tests {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             for (copy, source) in [
                 (S::Literati, S::Renaissance),
-                (S::CookingDuels, S::Renaissance),
                 (S::BodyCult, S::AncientRome),
                 (S::ArabianNights, S::AncientRome),
                 (S::Frozen, S::Wasteland),
-                (S::Uploaded, S::Digital),
-                (S::Agrarian, S::Ancient),
-                (S::HarmonyRu, S::Ancient),
                 (S::DawnOfCreation, S::Paleolithic),
                 (S::Savanna, S::Paleolithic),
                 (S::Rainforest, S::Paleolithic),
-                (S::HighFantasy, S::Fantasy),
+                (S::Harmony, S::Ancient),
                 (S::DarkAge, S::Fantasy),
-                (S::HarmonyDao, S::Fantasy),
-                (S::HarmonyFo, S::Fantasy),
                 (S::Technocracy, S::Modern),
                 (S::AlienArrival, S::Modern),
-                (S::CardDuelists, S::Modern),
                 (S::Artists, S::Modern),
                 (S::Philosophers, S::Modern),
-                (S::Scientists, S::Modern),
                 (S::Economists, S::Modern),
                 (S::EternalNight, S::Modern),
                 (S::EternalDay, S::Modern),
-                (S::Anime, S::Modern),
                 (S::SurvivalCrisis, S::Modern),
-                (S::AiRule, S::Cyberpunk),
-                (S::Simulation, S::Cyberpunk),
             ] {
                 assert_eq!(k.fits(copy), k.fits(source), "{k:?} {copy:?}");
             }
@@ -5744,9 +6163,317 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §3 and §4.2, world for
+    /// world: the bound kinds each has alone, in the row order of
+    /// [`FIT_TABLE`]; `x` has it, `.` does not. `steppe`, now of the nature
+    /// class, and `harmony`; then the new places by class (modern, fantasy,
+    /// scifi, nature) and the new premises, which read `modern`'s list.
+    #[rustfmt::skip]
+    const MORE_WORLD_ROWS: [(Setting, &str); 39] = [
+        (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
+        (Setting::Harmony, "....x...................xxx."),
+        (Setting::DoomsdayEve, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::IronCurtain, "xx..xxxxxxxxxxxxxxxxx.x....x"),
+        (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
+        (Setting::GreatLeap, "xx..xxxxxxxxxxxxxxxxx.x....x"),
+        (Setting::CrimeCity, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::LateQing, "xx..xxxxxxx..x..xxxxx.x..x.x"),
+        (Setting::BeastfolkTown, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Cataclysm, "xxxxxxxxxxxxxxxxxxxxxxxxx..x"),
+        (Setting::NinjaVillage, "........................xxx."),
+        (Setting::FairyTale, "....x...................xxx."),
+        (Setting::Vikings, "........................xxx."),
+        (Setting::Vedic, "....x...................xxx."),
+        (Setting::Edo, "....xx..xx......xxxx..x.xxx."),
+        (Setting::Mesopotamia, ".x..xx..xx......xxxx..x.xxx."),
+        (Setting::DinosaurAge, "........................x.x."),
+        (Setting::Atlantis, ".x..xx..xx......xxxx..x.xx.."),
+        (Setting::SlaveFeudal, "....x...................xxx."),
+        (Setting::SilkRoad, "....xx..xx......xxxx..x.xxx."),
+        (Setting::Mesoamerica, "....x...................xxx."),
+        (Setting::LandOfTheDead, "....x...................xxx."),
+        (Setting::Atompunk, "xx..xxxxxxx..x..xxxxx.x..x.x"),
+        (Setting::DeepSpace, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::MechaWar, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        (Setting::Nature, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
+        (Setting::Seaside, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
+        (Setting::RemoteIsland, "xxxxx.xxxxxxx..xxxx.x...x..x"),
+        (Setting::WildWest, "xx..xxxxxxx..x..xxx.x...xxxx"),
+        (Setting::PoliceState, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::PenguinRule, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::TimeCurrency, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::Drinkers, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::ErosFirst, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::NoUnderwear, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::NoOuterwear, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::LeafClothes, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::NoFirearms, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::AlwaysRaining, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+    ];
+
+    #[test]
+    fn the_new_and_the_moved_worlds_have_their_bound_kinds() {
+        for (setting, row) in MORE_WORLD_ROWS {
+            assert_eq!(row.len(), FIT_TABLE.len(), "{setting:?}");
+            for ((kind, _), cell) in FIT_TABLE.into_iter().zip(row.chars()) {
+                assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
+                assert_eq!(
+                    kind.fits(Worlds::of(&[setting])),
+                    cell == 'x',
+                    "{kind:?} in {setting:?}"
+                );
+            }
+        }
+        assert_eq!(Setting::ALL.len(), 89);
+        for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
+            assert!(
+                !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
+                "{s:?} twice"
+            );
+        }
+        // Every one of them has clothes and toilets, and the kinds bound to
+        // no world fit each.
+        for (s, _) in MORE_WORLD_ROWS {
+            assert!(s.has_clothes() && s.has_toilets(), "{s:?}");
+            for k in [
+                Strip,
+                Streaking,
+                ChangingClothes,
+                UsingToilet,
+                Raining,
+                Reading,
+                FlashOfInspiration,
+                Creating,
+                HuntingTogether,
+                SparringTogether,
+            ] {
+                assert!(k.fits(s), "{k:?} in {s:?}");
+            }
+        }
+    }
+
+    /// §4.1, §4.2: the nature class's base is `modern`'s without the disco,
+    /// the high-speed rail, the gallery and the house viewing, and with the
+    /// road on foot and the carriage; its seven worlds each have their list,
+    /// `drowned_world` and `frozen` the ones they had in the scifi class.
+    #[test]
+    fn the_nature_class_and_its_seven_worlds() {
+        let bound = |s: Setting| -> Vec<EventKind> {
+            FIT_TABLE
+                .into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| k.fits(s))
+                .collect()
+        };
+        let base = vec![
+            PoliceEncounter,
+            Showering,
+            TakingSelfie,
+            Gaming,
+            WatchingShow,
+            BusinessTrip,
+            Hospitalized,
+            PostSurgery,
+            TempWork,
+            WantToQuitJob,
+            OnACruise,
+            OnABus,
+            OnATaxi,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            SawBag,
+            SawClothes,
+            OutShopping,
+            CyclingTogether,
+            OnTheRoad,
+            OnACarriage,
+            CarBuyingTogether,
+        ];
+        let modern = bound(Setting::Modern);
+        for (k, _) in FIT_TABLE {
+            let want = match k {
+                DiscoTogether | OnHighSpeedRailTogether | AdmiringArt | HouseViewingTogether => {
+                    false
+                }
+                OnTheRoad | OnACarriage => true,
+                k => modern.contains(&k),
+            };
+            assert_eq!(base.contains(&k), want, "{k:?}");
+            assert_eq!(WorldClass::Nature.base().contains(&k), want, "{k:?}");
+        }
+        for s in [Setting::Nature, Setting::Steppe, Setting::Seaside] {
+            assert_eq!(bound(s), base, "{s:?}");
+        }
+        assert_eq!(
+            bound(Setting::RemoteIsland),
+            [
+                PoliceEncounter,
+                Showering,
+                TakingSelfie,
+                Gaming,
+                WatchingShow,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnABus,
+                OnATaxi,
+                Driving,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                CyclingTogether,
+                OnTheRoad,
+                CarBuyingTogether,
+            ]
+        );
+        assert_eq!(
+            bound(Setting::WildWest),
+            [
+                PoliceEncounter,
+                Showering,
+                WatchingShow,
+                BusinessTrip,
+                Hospitalized,
+                PostSurgery,
+                TempWork,
+                WantToQuitJob,
+                OnACruise,
+                OnATrain,
+                SawBag,
+                SawClothes,
+                OutShopping,
+                CyclingTogether,
+                OnTheRoad,
+                OnACarriage,
+                FightingTogether,
+                CarBuyingTogether,
+            ]
+        );
+        assert_eq!(bound(Setting::DrownedWorld), [OnACruise, FightingTogether]);
+        assert_eq!(
+            bound(Setting::Frozen),
+            [
+                Driving,
+                CyclingTogether,
+                OnTheRoad,
+                FightingTogether,
+                CarBuyingTogether,
+            ]
+        );
+        let nature = [
+            Setting::Nature,
+            Setting::Steppe,
+            Setting::Seaside,
+            Setting::RemoteIsland,
+            Setting::WildWest,
+            Setting::DrownedWorld,
+            Setting::Frozen,
+        ];
+        for s in Setting::ALL {
+            assert_eq!(
+                s.class() == WorldClass::Nature,
+                nature.contains(&s),
+                "{s:?}"
+            );
+        }
+        for s in nature {
+            assert!(!s.is_premise(), "{s:?}");
+            assert!(s.has_clothes() && s.has_toilets(), "{s:?}");
+            assert!(s.has_weapons() && s.has_firearms(), "{s:?}");
+        }
+        // A world before industry stays in the fantasy class.
+        for s in [
+            Setting::Savanna,
+            Setting::Rainforest,
+            Setting::Paleolithic,
+            Setting::DawnOfCreation,
+            Setting::Vikings,
+            Setting::DinosaurAge,
+        ] {
+            assert_eq!(s.class(), WorldClass::Fantasy, "{s:?}");
+        }
+        // Among several worlds a nature place gives what it has, as any
+        // place does, and is found by its class.
+        let village = Worlds::of(&[Setting::Fantasy, Setting::Nature, Setting::Drinkers]);
+        assert!(OnAPlane.fits(village) && FightingTogether.fits(village));
+        assert!(!DiscoTogether.fits(village) && !AdmiringArt.fits(village));
+        let of_nature = |w: Worlds| w.members().iter().any(|s| s.class() == WorldClass::Nature);
+        assert!(of_nature(village) && of_nature(Setting::Seaside.into()));
+        assert!(!of_nature(Worlds::of(&[
+            Setting::Fantasy,
+            Setting::Drinkers
+        ])));
+    }
+
+    /// The nineteen premises (§3.2).
+    const PREMISES: [Setting; 19] = [
+        Setting::Unclothed,
+        Setting::Technocracy,
+        Setting::AlienArrival,
+        Setting::Artists,
+        Setting::Philosophers,
+        Setting::Economists,
+        Setting::EternalNight,
+        Setting::EternalDay,
+        Setting::SurvivalCrisis,
+        Setting::PoliceState,
+        Setting::PenguinRule,
+        Setting::TimeCurrency,
+        Setting::Drinkers,
+        Setting::ErosFirst,
+        Setting::NoUnderwear,
+        Setting::NoOuterwear,
+        Setting::LeafClothes,
+        Setting::NoFirearms,
+        Setting::AlwaysRaining,
+    ];
+
+    /// §3.2: a premise alone reads `modern`'s list, and laid over a place it
+    /// brings none of it; seventy of the eighty-nine worlds are places.
+    #[test]
+    fn a_premise_brings_no_list() {
+        for s in Setting::ALL {
+            assert_eq!(s.is_premise(), PREMISES.contains(&s), "{s:?}");
+        }
+        assert_eq!(Setting::ALL.len() - PREMISES.len(), 70);
+        for premise in PREMISES {
+            assert_eq!(premise.class(), WorldClass::Modern, "{premise:?}");
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                let bare = premise == Setting::Unclothed && CLOTHES_KINDS.contains(&k);
+                let modern = k.fits(Setting::Modern) && !bare;
+                assert_eq!(k.fits(premise), modern, "{k:?} in {premise:?}");
+                // Over a place it adds nothing: `shang` has no plane and no
+                // selfie of its own.
+                for over in [
+                    Worlds::of(&[Setting::Shang, premise]),
+                    Worlds::of(&[premise, Setting::Shang]),
+                ] {
+                    assert_eq!(
+                        k.fits(over),
+                        k.fits(Setting::Shang) && !bare,
+                        "{k:?} in {over:?}"
+                    );
+                }
+                // With another premise and no place, `modern`'s list.
+                let two = Worlds::of(&[premise, Setting::EternalNight]);
+                assert_eq!(k.fits(two), modern, "{k:?} in {two:?}");
+            }
+        }
+        for premise in [Setting::PoliceState, Setting::AlienArrival] {
+            assert!(OnAPlane.fits(premise) && TakingSelfie.fits(premise));
+            let court = Worlds::of(&[Setting::Shang, premise]);
+            assert!(!OnAPlane.fits(court) && !TakingSelfie.fits(court));
+        }
+    }
+
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
-    /// thunder-design.md §2.1; spec 2026-12-10-break-up-chemistry-ex-
-    /// relations-seven-actions-and-card-v1-6-2-worlds-design.md §6.1.
+    /// thunder-design.md §2.1; spec 2026-12-10-one-pass-over-the-worlds-the-
+    /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
+    /// §3, §4.2. A premise is of the modern class, whose list it reads alone.
     #[test]
     fn each_world_has_its_class() {
         use Setting as S;
@@ -5755,85 +6482,108 @@ mod tests {
                 WorldClass::Modern,
                 &[
                     S::Modern,
-                    S::Racing,
-                    S::IndustrialRevolution,
-                    S::WartimeSpy,
-                    S::CommunistUtopia,
                     S::MonsterTrainer,
-                    S::Unclothed,
+                    S::IndustrialRevolution,
+                    S::CommunistUtopia,
                     S::Dream,
+                    S::WartimeSpy,
+                    S::Unclothed,
                     S::Technocracy,
                     S::Upheaval,
                     S::WarTorn,
                     S::Rebuilding,
                     S::AlienArrival,
-                    S::CardDuelists,
                     S::UncannyPowers,
                     S::Artists,
                     S::Philosophers,
-                    S::Scientists,
                     S::Economists,
                     S::EternalNight,
                     S::EternalDay,
-                    S::Anime,
                     S::Outbreak,
                     S::SurvivalCrisis,
                     S::BoomYears,
+                    S::DoomsdayEve,
+                    S::IronCurtain,
+                    S::GreatDepression,
+                    S::GreatLeap,
+                    S::CrimeCity,
+                    S::LateQing,
+                    S::BeastfolkTown,
+                    S::Cataclysm,
+                    S::PoliceState,
+                    S::PenguinRule,
+                    S::TimeCurrency,
+                    S::Drinkers,
+                    S::ErosFirst,
+                    S::NoUnderwear,
+                    S::NoOuterwear,
+                    S::LeafClothes,
+                    S::NoFirearms,
+                    S::AlwaysRaining,
                 ][..],
             ),
             (
                 WorldClass::Fantasy,
                 &[
                     S::Fantasy,
-                    S::Mythology,
-                    S::BattleMaidens,
-                    S::Mmorpg,
-                    S::Paleolithic,
                     S::Ancient,
                     S::Medieval,
-                    S::Steppe,
-                    S::Shang,
                     S::Renaissance,
                     S::AgeOfDiscovery,
+                    S::Mmorpg,
                     S::AncientRome,
                     S::AncientGreece,
                     S::AncientEgypt,
-                    S::Hellenistic,
+                    S::Paleolithic,
+                    S::Mythology,
+                    S::Shang,
+                    S::BattleMaidens,
                     S::WizardSchool,
-                    S::HighFantasy,
                     S::Literati,
                     S::DawnOfCreation,
-                    S::CookingDuels,
-                    S::Agrarian,
                     S::Savanna,
                     S::DarkAge,
                     S::Rainforest,
-                    S::HarmonyRu,
-                    S::HarmonyDao,
-                    S::HarmonyFo,
+                    S::Harmony,
                     S::BodyCult,
                     S::ArabianNights,
+                    S::NinjaVillage,
+                    S::FairyTale,
+                    S::Vikings,
+                    S::Vedic,
+                    S::Edo,
+                    S::Mesopotamia,
+                    S::DinosaurAge,
+                    S::Atlantis,
+                    S::SlaveFeudal,
+                    S::SilkRoad,
+                    S::Mesoamerica,
+                    S::LandOfTheDead,
                 ][..],
             ),
             (
                 WorldClass::Scifi,
                 &[
-                    S::Steampunk,
                     S::Wasteland,
+                    S::Steampunk,
                     S::Space,
-                    S::DrownedWorld,
-                    S::Frozen,
                     S::LastTrain,
+                    S::Atompunk,
+                    S::DeepSpace,
+                    S::MechaWar,
                 ][..],
             ),
+            (WorldClass::Cyber, &[S::Cyberpunk, S::Digital][..]),
             (
-                WorldClass::Cyber,
+                WorldClass::Nature,
                 &[
-                    S::Cyberpunk,
-                    S::Digital,
-                    S::Uploaded,
-                    S::AiRule,
-                    S::Simulation,
+                    S::Steppe,
+                    S::DrownedWorld,
+                    S::Frozen,
+                    S::Nature,
+                    S::Seaside,
+                    S::RemoteIsland,
+                    S::WildWest,
                 ][..],
             ),
         ];
@@ -5878,12 +6628,9 @@ mod tests {
             for (copy, source) in [
                 (S::AgeOfDiscovery, S::Renaissance),
                 (S::IndustrialRevolution, S::Steampunk),
-                (S::Racing, S::Modern),
-                (S::Steppe, S::Ancient),
                 (S::Medieval, S::Ancient),
                 (S::AncientGreece, S::AncientRome),
                 (S::AncientEgypt, S::AncientRome),
-                (S::Hellenistic, S::AncientRome),
                 (S::Mythology, S::Fantasy),
                 (S::Space, S::Cyberpunk),
                 (S::BattleMaidens, S::Fantasy),
@@ -5935,8 +6682,7 @@ mod tests {
             (Setting::AgeOfDiscovery, OnATrain, OnTheRoad),
             (Setting::IndustrialRevolution, OnTheRoad, OnATrain),
             (Setting::Mmorpg, Driving, OutShopping),
-            (Setting::Racing, OnTheRoad, Driving),
-            (Setting::Steppe, OutShopping, OnTheRoad),
+            (Setting::Steppe, DiscoTogether, OnTheRoad),
             (Setting::AncientRome, PoliceEncounter, Showering),
             (Setting::Paleolithic, OnACarriage, OnTheRoad),
             (Setting::Mythology, WatchingShow, FightingTogether),
@@ -5950,7 +6696,6 @@ mod tests {
             (Setting::Upheaval, TakingSelfie, OnACarriage),
             (Setting::WarTorn, DiscoTogether, FightingTogether),
             (Setting::Rebuilding, OnACarriage, OnATrain),
-            (Setting::Uploaded, OutShopping, Gaming),
             (Setting::DrownedWorld, OnATrain, OnACruise),
             (Setting::Savanna, OnACarriage, OnTheRoad),
             (Setting::Frozen, OnABus, Driving),
@@ -6684,6 +7429,7 @@ mod tests {
             UsingToilet,
             DoingMakeup,
             ChangingClothes,
+            Creating,
         ];
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             let want = if outdoor.contains(&k) {
@@ -7070,7 +7816,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 85);
+        assert_eq!(EventKind::ALL.len(), 87);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -7172,7 +7918,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 85);
+        assert_eq!(EventKind::ALL.len(), 87);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -8560,8 +9306,8 @@ mod tests {
     /// The four kinds a world without clothes takes with it (§2.2).
     const CLOTHES_KINDS: [EventKind; 4] = [Strip, Streaking, ChangingClothes, SawClothes];
 
-    /// §7, no change for a single world: each of the sixty-five, alone or
-    /// repeated, fits exactly the kinds its own lists give it.
+    /// §7, no change for a single world: each world, alone or repeated, fits
+    /// exactly the kinds its own lists give it.
     #[test]
     fn a_single_world_fits_what_its_own_lists_give_it() {
         for s in Setting::ALL {
@@ -8591,20 +9337,6 @@ mod tests {
         }
     }
 
-    /// The ten premises of §2.2.
-    const PREMISES: [Setting; 10] = [
-        Setting::Unclothed,
-        Setting::Technocracy,
-        Setting::Artists,
-        Setting::Philosophers,
-        Setting::Scientists,
-        Setting::Economists,
-        Setting::EternalNight,
-        Setting::EternalDay,
-        Setting::CardDuelists,
-        Setting::SurvivalCrisis,
-    ];
-
     /// §2.2: a kind fits when any place among her worlds has it, and a kind
     /// no place has does not; a premise brings no list, and two premises
     /// alone read `modern`'s; the four clothes kinds fit none with
@@ -8629,7 +9361,12 @@ mod tests {
                         (true, false) => k.fits(b),
                         (true, true) => k.fits(Setting::Modern),
                     };
-                    let want = if CLOTHES_KINDS.contains(&k) && !clothed {
+                    // A world without weapons takes the fight from the
+                    // other too (spec 2026-12-10-one-pass-over-the-worlds-
+                    // the-nature-class-world-rules-four-give-items-and-two-
+                    // life-events-design.md §5.1).
+                    let forbidden = k == FightingTogether && !(a.has_weapons() && b.has_weapons());
+                    let want = if (CLOTHES_KINDS.contains(&k) && !clothed) || forbidden {
                         false
                     } else {
                         united
@@ -8691,7 +9428,7 @@ mod tests {
         for premises in [
             Worlds::of(&[Setting::Unclothed, Setting::EternalNight]),
             Worlds::of(&[Setting::Modern, Setting::Unclothed]),
-            Worlds::of(&[Setting::Artists, Setting::Unclothed, Setting::CardDuelists]),
+            Worlds::of(&[Setting::Artists, Setting::Unclothed, Setting::EternalDay]),
         ] {
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
                 assert_eq!(
@@ -8706,7 +9443,7 @@ mod tests {
             Setting::Paleolithic,
             Setting::Savanna,
             Setting::Rainforest,
-            Setting::Steppe,
+            Setting::Vikings,
             Setting::Modern,
         ]);
         assert!(OnAPlane.fits(five));
@@ -8887,5 +9624,362 @@ mod tests {
         // false: 3, 2 — GotBumped below .6.
         assert_eq!(at(&with(Some(false)), 0.5), Some(GotBumped));
         assert_eq!(at(&with(Some(false)), 0.7), Some(PonderingLife));
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.1: firearms are
+    /// missing from `no_firearms` and from `atlantis`, weapons from
+    /// `atlantis` alone, and any member's lack holds for them all.
+    #[test]
+    fn two_worlds_lack_firearms_and_one_all_weapons() {
+        for s in Setting::ALL {
+            assert_eq!(
+                s.has_firearms(),
+                !matches!(s, Setting::NoFirearms | Setting::Atlantis),
+                "{s:?}"
+            );
+            assert_eq!(s.has_weapons(), s != Setting::Atlantis, "{s:?}");
+            let alone = Worlds::from(s);
+            assert_eq!(alone.has_firearms(), s.has_firearms(), "{s:?}");
+            assert_eq!(alone.has_weapons(), s.has_weapons(), "{s:?}");
+        }
+        for (lacking, has) in [
+            (
+                Setting::NoFirearms,
+                Worlds::has_firearms as fn(&Worlds) -> bool,
+            ),
+            (Setting::Atlantis, Worlds::has_firearms),
+            (Setting::Atlantis, Worlds::has_weapons),
+        ] {
+            for worlds in [
+                Worlds::of(&[Setting::Modern, lacking]),
+                Worlds::of(&[lacking, Setting::Dream]),
+                Worlds::of(&[Setting::Fantasy, Setting::WarTorn, lacking]),
+            ] {
+                assert!(!has(&worlds), "{worlds:?}");
+            }
+        }
+        let plain = Worlds::of(&[Setting::Modern, Setting::Fantasy, Setting::WarTorn]);
+        assert!(plain.has_firearms() && plain.has_weapons());
+        // A world without firearms still has weapons.
+        assert!(Setting::NoFirearms.has_weapons());
+        assert!(Worlds::of(&[Setting::Fantasy, Setting::NoFirearms]).has_weapons());
+    }
+
+    /// §5.1: `fighting_together` never fits with `atlantis` among her
+    /// worlds, alone or over a place that has it, `dream` included; no other
+    /// kind is touched, and a world without firearms takes no kind.
+    #[test]
+    fn the_fight_never_fits_with_atlantis_among_her_worlds() {
+        let fight = FightingTogether;
+        assert!(!fight.fits(Setting::Atlantis));
+        for has_it in [
+            Setting::Fantasy,
+            Setting::WarTorn,
+            Setting::Cyberpunk,
+            Setting::WildWest,
+            Setting::Dream,
+        ] {
+            assert!(fight.fits(has_it), "{has_it:?}");
+            for worlds in [
+                Worlds::of(&[has_it, Setting::Atlantis]),
+                Worlds::of(&[Setting::Atlantis, has_it]),
+                Worlds::of(&[has_it, Setting::Dream, Setting::Drinkers, Setting::Atlantis]),
+            ] {
+                assert!(!fight.fits(worlds), "{worlds:?}");
+                // Everything else either place has is still there.
+                for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                    if k != fight && (k.fits(has_it) || k.fits(Setting::Atlantis)) {
+                        assert!(k.fits(worlds), "{k:?} in {worlds:?}");
+                    }
+                }
+            }
+        }
+        // The spar and the hunt beside her remain.
+        for k in [SparringTogether, HuntingTogether] {
+            assert!(k.fits(Setting::Atlantis), "{k:?}");
+        }
+        // No firearms takes no kind: the fight fits as the place has it.
+        for place in [Setting::Modern, Setting::Fantasy, Setting::Space] {
+            for worlds in [
+                Worlds::of(&[place, Setting::NoFirearms]),
+                Worlds::of(&[Setting::NoFirearms, place]),
+            ] {
+                for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                    assert_eq!(k.fits(worlds), k.fits(place), "{k:?} in {worlds:?}");
+                }
+            }
+        }
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(
+                k.fits(Setting::NoFirearms),
+                k.fits(Setting::Modern),
+                "{k:?}"
+            );
+        }
+    }
+
+    /// §5.2: in `drinkers` an absent `alcoholic` reads `true`, in
+    /// `eros_first` an absent `sex_addict`; what the card writes stands, and
+    /// every other world reads the card as it is. Any member's reading
+    /// holds.
+    #[test]
+    fn drinkers_and_eros_first_read_an_absent_key_as_true() {
+        type Reading = fn(Setting, Option<bool>) -> Option<bool>;
+        type Readings = fn(&Worlds, Option<bool>) -> Option<bool>;
+        for (world, one, several) in [
+            (
+                Setting::Drinkers,
+                Setting::alcoholic as Reading,
+                Worlds::alcoholic as Readings,
+            ),
+            (Setting::ErosFirst, Setting::sex_addict, Worlds::sex_addict),
+        ] {
+            assert_eq!(one(world, None), Some(true));
+            assert_eq!(one(world, Some(true)), Some(true));
+            assert_eq!(one(world, Some(false)), Some(false));
+            for s in Setting::ALL {
+                if s == world {
+                    continue;
+                }
+                for card in [None, Some(true), Some(false)] {
+                    assert_eq!(one(s, card), card, "{s:?} {card:?}");
+                    assert_eq!(several(&s.into(), card), card, "{s:?} {card:?}");
+                }
+            }
+            for worlds in [
+                Worlds::from(world),
+                Worlds::of(&[Setting::Modern, world]),
+                Worlds::of(&[world, Setting::Fantasy, Setting::Dream]),
+            ] {
+                assert_eq!(several(&worlds, None), Some(true), "{worlds:?}");
+                assert_eq!(several(&worlds, Some(true)), Some(true), "{worlds:?}");
+                assert_eq!(several(&worlds, Some(false)), Some(false), "{worlds:?}");
+            }
+            let without = Worlds::of(&[Setting::Modern, Setting::Fantasy, Setting::PoliceState]);
+            for card in [None, Some(true), Some(false)] {
+                assert_eq!(several(&without, card), card, "{card:?}");
+            }
+        }
+        // Each world reads its own key and not the other's.
+        assert_eq!(Setting::Drinkers.sex_addict(None), None);
+        assert_eq!(Setting::ErosFirst.alcoholic(None), None);
+        let both = Worlds::of(&[Setting::Drinkers, Setting::ErosFirst]);
+        assert_eq!(both.alcoholic(None), Some(true));
+        assert_eq!(both.sex_addict(None), Some(true));
+        assert_eq!(both.hygienic(None), None);
+        assert!(!both.loves_money(None));
+    }
+
+    /// §5.4: with `always_raining` among her worlds `raining` weighs three
+    /// times and `snowing` is never drawn, winter or not; no other world and
+    /// no other kind is touched.
+    #[test]
+    fn it_always_rains_and_never_snows_in_always_raining() {
+        let in_worlds = |settings: &[Setting]| PersonaTraits {
+            setting: Worlds::of(settings),
+            ..Default::default()
+        };
+        let wet = [
+            in_worlds(&[Setting::AlwaysRaining]),
+            in_worlds(&[Setting::Modern, Setting::AlwaysRaining]),
+            in_worlds(&[
+                Setting::AlwaysRaining,
+                Setting::Fantasy,
+                Setting::PoliceState,
+            ]),
+        ];
+        for p in &wet {
+            assert!((world_factor(Raining, p) - PREFERENCE_FACTOR).abs() < E);
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                if k != Raining {
+                    assert!((world_factor(k, p) - 1.0).abs() < E, "{k:?}");
+                }
+            }
+            for month in 1..=12 {
+                for r in [rolls(0.0, 0.0), rolls(0.99, 0.99)] {
+                    assert_eq!(
+                        draw_in_month(month, p, &[], &[Snowing], r),
+                        None,
+                        "month {month}"
+                    );
+                    assert_eq!(
+                        draw_in_month(month, p, &[], &[Snowing, Raining], r),
+                        Some(Raining),
+                        "month {month}"
+                    );
+                }
+            }
+        }
+        for s in Setting::ALL {
+            if s == Setting::AlwaysRaining {
+                continue;
+            }
+            let p = in_worlds(&[s]);
+            assert!((world_factor(Raining, &p) - 1.0).abs() < E, "{s:?}");
+            assert!((world_factor(Snowing, &p) - 1.0).abs() < E, "{s:?}");
+            assert_eq!(
+                draw_in_month(1, &p, &[], &[Snowing], rolls(0.0, 0.0)),
+                Some(Snowing),
+                "{s:?}"
+            );
+            assert_eq!(
+                draw_in_month(7, &p, &[], &[Snowing], rolls(0.0, 0.0)),
+                None,
+                "{s:?}"
+            );
+        }
+        // Draw order is `ALL` order: PonderingLife 2, Raining 2 or 6.
+        let both = [PonderingLife, Raining];
+        let at = |p: &PersonaTraits, k| pick_ever(p, false, &both, rolls(0.0, k));
+        let dry = PersonaTraits::default();
+        assert_eq!(at(&dry, 0.4), Some(PonderingLife));
+        assert_eq!(at(&dry, 0.6), Some(Raining));
+        assert_eq!(at(&wet[0], 0.2), Some(PonderingLife));
+        assert_eq!(at(&wet[0], 0.3), Some(Raining));
+    }
+
+    /// §5.4: `flash_of_inspiration` and `creating` weigh three times each
+    /// with `artists` among her worlds; no other world and no other kind is
+    /// touched.
+    #[test]
+    fn the_creative_kinds_weigh_more_among_artists() {
+        let in_worlds = |settings: &[Setting]| PersonaTraits {
+            setting: Worlds::of(settings),
+            ..Default::default()
+        };
+        for settings in [
+            &[Setting::Artists][..],
+            &[Setting::Shang, Setting::Artists],
+            &[Setting::Artists, Setting::Modern, Setting::PoliceState],
+        ] {
+            let p = in_worlds(settings);
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                let want = if matches!(k, FlashOfInspiration | Creating) {
+                    PREFERENCE_FACTOR
+                } else {
+                    1.0
+                };
+                assert!((world_factor(k, &p) - want).abs() < E, "{k:?} {settings:?}");
+            }
+        }
+        for s in Setting::ALL {
+            if s == Setting::Artists {
+                continue;
+            }
+            let p = in_worlds(&[s]);
+            for k in [FlashOfInspiration, Creating] {
+                assert!((world_factor(k, &p) - 1.0).abs() < E, "{k:?} {s:?}");
+            }
+        }
+        // Draw order is `ALL` order: PonderingLife 2, Creating 2 or 6.
+        let both = [PonderingLife, Creating];
+        let at = |p: &PersonaTraits, k| pick_ever(p, false, &both, rolls(0.0, k));
+        let plain = PersonaTraits::default();
+        assert_eq!(at(&plain, 0.4), Some(PonderingLife));
+        assert_eq!(at(&plain, 0.6), Some(Creating));
+        let artist = in_worlds(&[Setting::Artists]);
+        assert_eq!(at(&artist, 0.2), Some(PonderingLife));
+        assert_eq!(at(&artist, 0.3), Some(Creating));
+    }
+
+    /// §7: short, told, never offline, no picture, no gate, every world; the
+    /// idea lasts half an hour anywhere, the creating an hour indoors.
+    #[test]
+    fn the_two_creative_kinds_are_short_and_told() {
+        let p = PersonaTraits::default();
+        for (k, name, minutes, place) in [
+            (
+                FlashOfInspiration,
+                "flash_of_inspiration",
+                30,
+                Place::Neutral,
+            ),
+            (Creating, "creating", 60, Place::Indoor),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.slot(), Slot::Foreground, "{k:?}");
+            assert_eq!(k.place(), place, "{k:?}");
+            assert_eq!(needs_background(k), None, "{k:?}");
+            assert!((rule(k).weight - 2.0).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, 24, "{k:?}");
+            for roll in [0.0, 0.999] {
+                assert_eq!(lasts(k, roll), Duration::minutes(minutes), "{k:?}");
+            }
+            for rung in 0..=4 {
+                assert!(is_told(k, rung, &p), "{k:?} rung {rung}");
+                assert!(is_told(k, rung, &female()), "{k:?} rung {rung}");
+                assert!(passes_gate(k, rung, &p, false), "{k:?} rung {rung}");
+            }
+            assert!(!k.is_offline(&p) && !k.is_offline(&female()), "{k:?}");
+            assert!(!k.may_be_offline(), "{k:?}");
+            assert!(!k.is_photo() && !k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            assert_eq!(k.dressing_undress(Taste::Neutral), None, "{k:?}");
+            for s in Setting::ALL {
+                assert!(k.fits(s), "{k:?} in {s:?}");
+            }
+            // No background rules it out, and each is drawn with no history.
+            for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert!(!rules_out(other, k), "{other:?} -> {k:?}");
+            }
+            for (persona, rung) in [(&p, 0), (&female(), 3)] {
+                assert_eq!(
+                    pick_with(persona, None, rung, &[], &[k], rolls(0.0, 0.0)),
+                    Some(k),
+                    "{k:?}"
+                );
+            }
+            // The cooldown holds to the hour.
+            let at = |ago: i64| pick_with(&p, None, 0, &[past(k, ago, 1)], &[k], rolls(0.0, 0.0));
+            assert_eq!(at(23), None, "{k:?} cooling");
+            assert_eq!(at(24), Some(k), "{k:?} cooled");
+        }
+    }
+
+    /// §7: an idea makes creating three times as likely while it is live,
+    /// and creating is drawn without one; nothing leads to the idea, and
+    /// creating leads nowhere.
+    #[test]
+    fn an_idea_leads_to_creating() {
+        assert!(follows(FlashOfInspiration, Creating));
+        for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert!(!follows(other, FlashOfInspiration), "{other:?} -> the idea");
+            assert!(!follows(Creating, other), "creating -> {other:?}");
+            assert_eq!(
+                follows(other, Creating),
+                other == FlashOfInspiration,
+                "{other:?} -> creating"
+            );
+            assert_eq!(
+                follows(FlashOfInspiration, other),
+                other == Creating,
+                "the idea -> {other:?}"
+            );
+        }
+        let idea = [past_minutes(FlashOfInspiration, 40, 30)];
+        assert!((follow_factor(Creating, &idea, None, now()) - FOLLOW_FACTOR).abs() < E);
+        assert!((follow_factor(Creating, &[], None, now()) - 1.0).abs() < E);
+        assert!((FOLLOW_FACTOR - 3.0).abs() < E);
+        // Draw order is `ALL` order: PonderingLife 2, Creating 2 or 6.
+        let both = [PonderingLife, Creating];
+        let at = |history: &[PastEvent], k| {
+            pick_with(
+                &PersonaTraits::default(),
+                None,
+                0,
+                history,
+                &both,
+                rolls(0.0, k),
+            )
+        };
+        assert_eq!(at(&[], 0.4), Some(PonderingLife));
+        assert_eq!(at(&[], 0.6), Some(Creating));
+        assert_eq!(at(&idea, 0.2), Some(PonderingLife));
+        assert_eq!(at(&idea, 0.3), Some(Creating));
     }
 }

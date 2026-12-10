@@ -156,6 +156,8 @@ pub enum EventKindDto {
     DoingMakeup,
     ChangingClothes,
     Thundering,
+    FlashOfInspiration,
+    Creating,
     ShoweringTogether,
     SaunaTogether,
     UsingToiletTogether,
@@ -328,6 +330,8 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::DoingMakeup => EventKind::DoingMakeup,
             EventKindDto::ChangingClothes => EventKind::ChangingClothes,
             EventKindDto::Thundering => EventKind::Thundering,
+            EventKindDto::FlashOfInspiration => EventKind::FlashOfInspiration,
+            EventKindDto::Creating => EventKind::Creating,
             EventKindDto::Snowing => EventKind::Snowing,
             EventKindDto::ShoweringTogether => EventKind::ShoweringTogether,
             EventKindDto::SaunaTogether => EventKind::SaunaTogether,
@@ -487,6 +491,8 @@ impl From<EventKind> for EventKindDto {
             EventKind::DoingMakeup => EventKindDto::DoingMakeup,
             EventKind::ChangingClothes => EventKindDto::ChangingClothes,
             EventKind::Thundering => EventKindDto::Thundering,
+            EventKind::FlashOfInspiration => EventKindDto::FlashOfInspiration,
+            EventKind::Creating => EventKindDto::Creating,
             EventKind::Snowing => EventKindDto::Snowing,
             EventKind::ShoweringTogether => EventKindDto::ShoweringTogether,
             EventKind::SaunaTogether => EventKindDto::SaunaTogether,
@@ -3060,6 +3066,38 @@ mod tests {
             ("snowing", EventKind::Snowing),
             ("on_a_taxi", EventKind::OnATaxi),
             ("on_a_carriage", EventKind::OnACarriage),
+        ] {
+            let dto: EventKindDto =
+                serde_json::from_value(json!(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(EventKind::from(dto), kind, "{name}");
+            assert_eq!(
+                serde_json::to_value(EventKindDto::from(kind)).unwrap(),
+                json!(name)
+            );
+            for kinds in [
+                json!([name]),
+                json!({"allow": [name]}),
+                json!({"disallow": [name]}),
+            ] {
+                assert!(
+                    serde_json::from_value::<DrawEventRequest>(
+                        json!({"event_key": "k", "kinds": kinds})
+                    )
+                    .is_ok(),
+                    "{kinds}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §7: the two creative
+    /// kinds are drawable, so a request may list them.
+    #[test]
+    fn the_two_creative_kinds_cross_the_wire() {
+        for (name, kind) in [
+            ("flash_of_inspiration", EventKind::FlashOfInspiration),
+            ("creating", EventKind::Creating),
         ] {
             let dto: EventKindDto =
                 serde_json::from_value(json!(name)).unwrap_or_else(|e| panic!("{name}: {e}"));

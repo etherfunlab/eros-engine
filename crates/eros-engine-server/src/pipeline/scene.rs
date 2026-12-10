@@ -85,7 +85,9 @@ pub(crate) fn world_line(art_metadata: &serde_json::Value) -> Option<String> {
     )
 }
 
-/// What the scene line calls a world.
+/// What the scene line calls a world (spec 2026-12-10-one-pass-over-the-
+/// worlds-the-nature-class-world-rules-four-give-items-and-two-life-events-
+/// design.md §3, §4.2).
 fn world_text(setting: Setting) -> &'static str {
     match setting {
         Setting::Modern => "现代",
@@ -93,7 +95,7 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::Cyberpunk => "赛博朋克",
         Setting::Wasteland => "末日废土",
         Setting::Steampunk => "蒸汽朋克",
-        Setting::Digital => "电子未来",
+        Setting::Digital => "电子未来，人人都是活在数据里的数字生命",
         Setting::MonsterTrainer => "精灵训练师",
         Setting::Ancient => "古代",
         Setting::Medieval => "中世纪",
@@ -101,12 +103,10 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::AgeOfDiscovery => "大航海时代",
         Setting::IndustrialRevolution => "工业革命",
         Setting::Mmorpg => "网游里的冒险世界",
-        Setting::Racing => "赛车",
-        Setting::Steppe => "草原游牧",
+        Setting::Steppe => "草原上的游牧人家，逐水草而居",
         Setting::AncientRome => "古罗马",
         Setting::AncientGreece => "古希腊",
         Setting::AncientEgypt => "古埃及",
-        Setting::Hellenistic => "希腊化时代",
         Setting::Paleolithic => "旧石器时代",
         Setting::Mythology => "神话",
         Setting::Shang => "酒池肉林的商朝",
@@ -117,44 +117,68 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::Unclothed => "没有衣服存在的纪元",
         Setting::BattleMaidens => "美斗士的大陆，斗士们不怕裸体",
         Setting::WizardSchool => "巫师与魔法学校的世界，魔法藏在寻常人看不见的地方",
-        Setting::HighFantasy => "精灵、矮人与人类并存的史诗大陆，黑暗势力正在集结",
-        Setting::Technocracy => "理工至上，工程师与科学家说了算的社会",
+        Setting::Technocracy => "理工至上，人人崇尚科学与数学，工程师与科学家说了算",
         Setting::Literati => "文人至上、重文轻武的时代，如北宋",
         Setting::Upheaval => "礼崩乐坏、新旧时代交替的动荡年代",
         Setting::WarTorn => "兵马倥偬、战事不断的年代",
         Setting::Rebuilding => "战争刚结束、百废待兴的新时代",
         Setting::AlienArrival => "外星文明的舰队正在驶来，人类活在倒计时里",
-        Setting::Uploaded => "所有人都是数字生命，意识活在数据里",
         Setting::DawnOfCreation => "天地初开、万物刚被创造的时代",
-        Setting::CardDuelists => "一切都靠卡牌对决决定的世界",
-        Setting::CookingDuels => "一切都靠料理对决决定的世界",
         Setting::DrownedWorld => "陆地全部沉没，人类在海上漂流求生",
-        Setting::Agrarian => "男耕女织的农业时代",
-        Setting::Savanna => "非洲大草原上的部落生活，没有厕所",
+        Setting::Savanna => "大草原上的部落生活，没有厕所",
         Setting::UncannyPowers => "身怀奇异能力的人在暗中对决的现代都市",
         Setting::Artists => "人人都是艺术家的世界",
         Setting::Philosophers => "人人都是哲学家的世界",
-        Setting::Scientists => "人人都是科学家的世界",
         Setting::Economists => "人人都是经济学家的世界",
         Setting::DarkAge => "文明衰落、蒙昧笼罩的黑暗时代",
         Setting::EternalNight => "太阳不再升起的永夜",
         Setting::EternalDay => "太阳永不落下的永昼",
         Setting::Frozen => "冰封的世界，人类在冰雪里求生",
-        Setting::Anime => "二次元，动画里的世界",
-        Setting::Rainforest => "亚马逊雨林深处的部落生活",
-        Setting::HarmonyRu => "儒家的大同世界，天下为公，讲信修睦",
-        Setting::HarmonyDao => "道家的大同世界，小国寡民，无为而治",
-        Setting::HarmonyFo => "佛家的大同世界，众生平等，慈悲为怀",
+        Setting::Rainforest => "雨林深处的部落生活",
+        Setting::Harmony => "大同世界，天下为公，讲信修睦",
         Setting::Outbreak => "病毒爆发、丧尸横行的世界，人人都极爱干净",
         Setting::SurvivalCrisis => "人类濒临灭绝，繁衍被看得高于一切",
-        Setting::BodyCult => {
-            "崇尚烟酒、草药与健身的城邦，人人自恋，乐于展示裸体，讲究妆容与体面，衣袍之下却是敞开的"
-        }
-        Setting::AiRule => "AI 统治人类的世界",
+        Setting::BodyCult => "崇尚烟酒、草药与健身的城邦，人人自恋，乐于展示裸体，讲究妆容与体面，衣袍之下却是敞开的",
         Setting::LastTrain => "末日后的废土上，全人类都活在一列不停的列车里",
         Setting::BoomYears => "经济腾飞的年代，人人爱钱，霓虹与 city pop 的都市",
-        Setting::Simulation => "人类活在机器编织的虚拟现实里，少数人已经醒来",
         Setting::ArabianNights => "《一千零一夜》里的哈里发黄金时代",
+        Setting::DoomsdayEve => "审判日就要到来的末日前夕",
+        Setting::IronCurtain => "冷战年代，铁幕两侧互相提防",
+        Setting::GreatDepression => "大萧条的年代，百业凋敝",
+        Setting::GreatLeap => "大跃进的年代，全民炼钢，吃公社食堂",
+        Setting::CrimeCity => "犯罪横行的阳光都市，人人都想捞一票",
+        Setting::LateQing => "清朝末年，洋人的黑船开到了家门口",
+        Setting::BeastfolkTown => "人与兽人混居的市井小城，日子邋遢散漫",
+        Setting::Cataclysm => "大灾变降临的一年，山崩海啸，人人逃难",
+        Setting::NinjaVillage => "忍者的隐里",
+        Setting::FairyTale => "童话世界，公主、城堡与会说话的动物",
+        Setting::Vikings => "维京海盗的时代",
+        Setting::Vedic => "吠陀时代",
+        Setting::Edo => "江户幕府的时代",
+        Setting::Mesopotamia => "两河流域的美索不达米亚",
+        Setting::DinosaurAge => "恐龙横行的时代",
+        Setting::Atlantis => "亚特兰蒂斯，人人耽于享受：泡汤、按摩、桑拿、美酒、烟草与药草，没有武器，爱穿漂亮衣服，爱照镜子",
+        Setting::SlaveFeudal => "奴隶制的封建社会，主人与奴隶界限分明",
+        Setting::SilkRoad => "西域丝绸之路上的驼队与绿洲城邦",
+        Setting::Mesoamerica => "玛雅、阿兹特克的古文明城邦",
+        Setting::LandOfTheDead => "亡灵的国度，逝者在节日里与家人团聚",
+        Setting::Atompunk => "原子朋克",
+        Setting::DeepSpace => "人类在太空航行与定居的时代：深空飞船、星际舰队与月球基地",
+        Setting::MechaWar => "人类驾驶巨型人形兵器迎击来敌的时代，从地球的要塞都市打到太空殖民地",
+        Setting::Nature => "大自然里的乡野人家，靠耕种、放牧、渔猎与山林为生",
+        Setting::Seaside => "海边与海岛的渔村，靠打渔与大海为生",
+        Setting::RemoteIsland => "与世隔绝的小岛",
+        Setting::WildWest => "西部牛仔的年代",
+        Setting::PoliceState => "警察国家，处处有人盯着",
+        Setting::PenguinRule => "企鹅统治人类的世界",
+        Setting::TimeCurrency => "时间就是货币的世界，寿命可以买卖",
+        Setting::Drinkers => "人人爱喝酒、味觉灵敏的世界",
+        Setting::ErosFirst => "性爱至上的世界，人人把欢爱看作头等大事",
+        Setting::NoUnderwear => "没有人穿内衣的世界",
+        Setting::NoOuterwear => "没有人穿外衣的世界，只穿内衣、泳装、浴袍、浴巾和性感睡衣",
+        Setting::LeafClothes => "只能用树叶当衣服的世界",
+        Setting::NoFirearms => "没有热兵器的世界",
+        Setting::AlwaysRaining => "雨下个不停的世界",
     }
 }
 
@@ -1007,7 +1031,7 @@ mod tests {
             ("cyberpunk", "世界：赛博朋克"),
             ("wasteland", "世界：末日废土"),
             ("steampunk", "世界：蒸汽朋克"),
-            ("digital", "世界：电子未来"),
+            ("digital", "世界：电子未来，人人都是活在数据里的数字生命"),
             ("monster_trainer", "世界：精灵训练师"),
             ("ancient", "世界：古代"),
             ("medieval", "世界：中世纪"),
@@ -1015,12 +1039,10 @@ mod tests {
             ("age_of_discovery", "世界：大航海时代"),
             ("industrial_revolution", "世界：工业革命"),
             ("mmorpg", "世界：网游里的冒险世界"),
-            ("racing", "世界：赛车"),
-            ("steppe", "世界：草原游牧"),
+            ("steppe", "世界：草原上的游牧人家，逐水草而居"),
             ("ancient_rome", "世界：古罗马"),
             ("ancient_greece", "世界：古希腊"),
             ("ancient_egypt", "世界：古埃及"),
-            ("hellenistic", "世界：希腊化时代"),
             ("paleolithic", "世界：旧石器时代"),
             ("mythology", "世界：神话"),
             ("shang", "世界：酒池肉林的商朝"),
@@ -1031,42 +1053,68 @@ mod tests {
             ("unclothed", "世界：没有衣服存在的纪元"),
             ("battle_maidens", "世界：美斗士的大陆，斗士们不怕裸体"),
             ("wizard_school", "世界：巫师与魔法学校的世界，魔法藏在寻常人看不见的地方"),
-            ("high_fantasy", "世界：精灵、矮人与人类并存的史诗大陆，黑暗势力正在集结"),
-            ("technocracy", "世界：理工至上，工程师与科学家说了算的社会"),
+            ("technocracy", "世界：理工至上，人人崇尚科学与数学，工程师与科学家说了算"),
             ("literati", "世界：文人至上、重文轻武的时代，如北宋"),
             ("upheaval", "世界：礼崩乐坏、新旧时代交替的动荡年代"),
             ("war_torn", "世界：兵马倥偬、战事不断的年代"),
             ("rebuilding", "世界：战争刚结束、百废待兴的新时代"),
             ("alien_arrival", "世界：外星文明的舰队正在驶来，人类活在倒计时里"),
-            ("uploaded", "世界：所有人都是数字生命，意识活在数据里"),
             ("dawn_of_creation", "世界：天地初开、万物刚被创造的时代"),
-            ("card_duelists", "世界：一切都靠卡牌对决决定的世界"),
-            ("cooking_duels", "世界：一切都靠料理对决决定的世界"),
             ("drowned_world", "世界：陆地全部沉没，人类在海上漂流求生"),
-            ("agrarian", "世界：男耕女织的农业时代"),
-            ("savanna", "世界：非洲大草原上的部落生活，没有厕所"),
+            ("savanna", "世界：大草原上的部落生活，没有厕所"),
             ("uncanny_powers", "世界：身怀奇异能力的人在暗中对决的现代都市"),
             ("artists", "世界：人人都是艺术家的世界"),
             ("philosophers", "世界：人人都是哲学家的世界"),
-            ("scientists", "世界：人人都是科学家的世界"),
             ("economists", "世界：人人都是经济学家的世界"),
             ("dark_age", "世界：文明衰落、蒙昧笼罩的黑暗时代"),
             ("eternal_night", "世界：太阳不再升起的永夜"),
             ("eternal_day", "世界：太阳永不落下的永昼"),
             ("frozen", "世界：冰封的世界，人类在冰雪里求生"),
-            ("anime", "世界：二次元，动画里的世界"),
-            ("rainforest", "世界：亚马逊雨林深处的部落生活"),
-            ("harmony_ru", "世界：儒家的大同世界，天下为公，讲信修睦"),
-            ("harmony_dao", "世界：道家的大同世界，小国寡民，无为而治"),
-            ("harmony_fo", "世界：佛家的大同世界，众生平等，慈悲为怀"),
+            ("rainforest", "世界：雨林深处的部落生活"),
+            ("harmony", "世界：大同世界，天下为公，讲信修睦"),
             ("outbreak", "世界：病毒爆发、丧尸横行的世界，人人都极爱干净"),
             ("survival_crisis", "世界：人类濒临灭绝，繁衍被看得高于一切"),
             ("body_cult", "世界：崇尚烟酒、草药与健身的城邦，人人自恋，乐于展示裸体，讲究妆容与体面，衣袍之下却是敞开的"),
-            ("ai_rule", "世界：AI 统治人类的世界"),
             ("last_train", "世界：末日后的废土上，全人类都活在一列不停的列车里"),
             ("boom_years", "世界：经济腾飞的年代，人人爱钱，霓虹与 city pop 的都市"),
-            ("simulation", "世界：人类活在机器编织的虚拟现实里，少数人已经醒来"),
             ("arabian_nights", "世界：《一千零一夜》里的哈里发黄金时代"),
+            ("doomsday_eve", "世界：审判日就要到来的末日前夕"),
+            ("iron_curtain", "世界：冷战年代，铁幕两侧互相提防"),
+            ("great_depression", "世界：大萧条的年代，百业凋敝"),
+            ("great_leap", "世界：大跃进的年代，全民炼钢，吃公社食堂"),
+            ("crime_city", "世界：犯罪横行的阳光都市，人人都想捞一票"),
+            ("late_qing", "世界：清朝末年，洋人的黑船开到了家门口"),
+            ("beastfolk_town", "世界：人与兽人混居的市井小城，日子邋遢散漫"),
+            ("cataclysm", "世界：大灾变降临的一年，山崩海啸，人人逃难"),
+            ("ninja_village", "世界：忍者的隐里"),
+            ("fairy_tale", "世界：童话世界，公主、城堡与会说话的动物"),
+            ("vikings", "世界：维京海盗的时代"),
+            ("vedic", "世界：吠陀时代"),
+            ("edo", "世界：江户幕府的时代"),
+            ("mesopotamia", "世界：两河流域的美索不达米亚"),
+            ("dinosaur_age", "世界：恐龙横行的时代"),
+            ("atlantis", "世界：亚特兰蒂斯，人人耽于享受：泡汤、按摩、桑拿、美酒、烟草与药草，没有武器，爱穿漂亮衣服，爱照镜子"),
+            ("slave_feudal", "世界：奴隶制的封建社会，主人与奴隶界限分明"),
+            ("silk_road", "世界：西域丝绸之路上的驼队与绿洲城邦"),
+            ("mesoamerica", "世界：玛雅、阿兹特克的古文明城邦"),
+            ("land_of_the_dead", "世界：亡灵的国度，逝者在节日里与家人团聚"),
+            ("atompunk", "世界：原子朋克"),
+            ("deep_space", "世界：人类在太空航行与定居的时代：深空飞船、星际舰队与月球基地"),
+            ("mecha_war", "世界：人类驾驶巨型人形兵器迎击来敌的时代，从地球的要塞都市打到太空殖民地"),
+            ("nature", "世界：大自然里的乡野人家，靠耕种、放牧、渔猎与山林为生"),
+            ("seaside", "世界：海边与海岛的渔村，靠打渔与大海为生"),
+            ("remote_island", "世界：与世隔绝的小岛"),
+            ("wild_west", "世界：西部牛仔的年代"),
+            ("police_state", "世界：警察国家，处处有人盯着"),
+            ("penguin_rule", "世界：企鹅统治人类的世界"),
+            ("time_currency", "世界：时间就是货币的世界，寿命可以买卖"),
+            ("drinkers", "世界：人人爱喝酒、味觉灵敏的世界"),
+            ("eros_first", "世界：性爱至上的世界，人人把欢爱看作头等大事"),
+            ("no_underwear", "世界：没有人穿内衣的世界"),
+            ("no_outerwear", "世界：没有人穿外衣的世界，只穿内衣、泳装、浴袍、浴巾和性感睡衣"),
+            ("leaf_clothes", "世界：只能用树叶当衣服的世界"),
+            ("no_firearms", "世界：没有热兵器的世界"),
+            ("always_raining", "世界：雨下个不停的世界"),
         ] {
             assert_eq!(
                 role_line(&persona_with_art(json!({"setting": setting}))),
@@ -1078,6 +1126,35 @@ mod tests {
             role_line(&persona_with_art(json!({"setting": "Cyberpunk"}))),
             "TestPersona"
         );
+        // A key that went names no world (spec 2026-12-10-one-pass-over-the-
+        // worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+        // events-design.md §3.3): no line, alone or beside a world that
+        // stayed.
+        for gone in [
+            "hellenistic",
+            "racing",
+            "high_fantasy",
+            "agrarian",
+            "uploaded",
+            "scientists",
+            "harmony_ru",
+            "harmony_dao",
+            "harmony_fo",
+            "card_duelists",
+            "anime",
+            "cooking_duels",
+            "ai_rule",
+            "simulation",
+        ] {
+            let alone = json!({"setting": gone});
+            assert_eq!(role_line(&persona_with_art(alone.clone())), "TestPersona");
+            assert_eq!(world_line(&alone), None, "{gone}");
+            assert_eq!(
+                world_line(&json!({"setting": ["shang", gone]})).as_deref(),
+                Some("酒池肉林的商朝"),
+                "{gone}"
+            );
+        }
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
@@ -1096,11 +1173,18 @@ mod tests {
             line(json!(["unclothed", "shang"])),
             "TestPersona；世界：没有衣服存在的纪元 + 酒池肉林的商朝"
         );
+        // A place under two premises (spec 2026-12-10-one-pass-over-the-
+        // worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+        // events-design.md §3.2).
+        assert_eq!(
+            line(json!(["edo", "no_firearms", "always_raining"])),
+            "TestPersona；世界：江户幕府的时代 + 没有热兵器的世界 + 雨下个不停的世界"
+        );
         assert_eq!(
             line(json!([
                 "modern", "nowhere", "savanna", "modern", 3, "dream"
             ])),
-            "TestPersona；世界：现代 + 非洲大草原上的部落生活，没有厕所 + 梦境，什么都可能发生"
+            "TestPersona；世界：现代 + 大草原上的部落生活，没有厕所 + 梦境，什么都可能发生"
         );
         assert_eq!(
             role_line(&persona_with_art(

@@ -1218,6 +1218,10 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Book => ("本", "书"),
         GivenItem::Knife => ("把", "防身的刀"),
         GivenItem::Gun => ("把", "防身的枪"),
+        GivenItem::Instrument => ("件", "乐器"),
+        GivenItem::Cassette => ("盒", "录音带"),
+        GivenItem::Cd => ("张", "CD"),
+        GivenItem::Vinyl => ("张", "黑胶唱片"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1281,7 +1285,11 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::Handbag
         | GivenItem::Book
         | GivenItem::Knife
-        | GivenItem::Gun => return "",
+        | GivenItem::Gun
+        | GivenItem::Instrument
+        | GivenItem::Cassette
+        | GivenItem::Cd
+        | GivenItem::Vinyl => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -1463,6 +1471,8 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         Thundering => "外面在打雷",
         DoingMakeup => "在化妆",
         ChangingClothes => "在换衣服",
+        FlashOfInspiration => "灵光一闪",
+        Creating => "在创作",
         Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
@@ -2561,10 +2571,13 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §2).
 /// `hygienic` and `loves_money` are read as her world reads them (spec
 /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-
-/// worlds-design.md §6.2). `setting` is one world or several (spec
-/// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
-/// four-keys-design.md §2.1); `lucky` is a boolean and `loves_stealing` is
-/// `true` only for a JSON `true` (§4).
+/// worlds-design.md §6.2), and so are `sex_addict` and, in
+/// [`persona_habits`], `alcoholic` (spec 2026-12-10-one-pass-over-the-worlds-
+/// the-nature-class-world-rules-four-give-items-and-two-life-events-design.md
+/// §5.2). `setting` is one world or several (spec 2026-12-10-card-v1-7-
+/// composite-worlds-world-system-follows-the-card-and-four-keys-design.md
+/// §2.1); `lucky` is a boolean and `loves_stealing` is `true` only for a JSON
+/// `true` (§4).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2608,7 +2621,7 @@ pub(crate) fn persona_traits(
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
         homesick: art.get("homesick").and_then(|v| v.as_bool()),
-        sex_addict: art.get("sex_addict").and_then(|v| v.as_bool()),
+        sex_addict: setting.sex_addict(art.get("sex_addict").and_then(|v| v.as_bool())),
         setting,
         hygienic: setting.hygienic(art.get("hygienic").and_then(|v| v.as_bool())),
         employed: meta_str(persona, "employed")
@@ -2671,11 +2684,17 @@ pub(crate) fn persona_traits(
 /// invitations-design.md §2): `art_metadata.smoking`, `alcoholic`, `drug`,
 /// `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`,
 /// `milk_tea`, `cooking`, `diet`; a key that is not a boolean reads as unset.
+/// `alcoholic` is read as her worlds read it (spec 2026-12-10-one-pass-over-
+/// the-worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+/// events-design.md §5.2).
 pub(crate) fn persona_habits(persona: &CompanionPersona) -> eros_engine_core::needs::Habits {
-    let key = |k: &str| persona.genome.art_metadata.get(k).and_then(|v| v.as_bool());
+    let art = &persona.genome.art_metadata;
+    let key = |k: &str| art.get(k).and_then(|v| v.as_bool());
+    let worlds =
+        eros_engine_core::events::Worlds::from_card(art.get("setting")).unwrap_or_default();
     eros_engine_core::needs::Habits {
         smoking: key("smoking"),
-        alcoholic: key("alcoholic"),
+        alcoholic: worlds.alcoholic(key("alcoholic")),
         drug: key("drug"),
         coffee: key("coffee"),
         gluttony: key("gluttony"),
@@ -8412,6 +8431,8 @@ mod tests {
                 "在化妆",
                 "在换衣服",
                 "外面在打雷",
+                "灵光一闪",
+                "在创作",
             ]
         );
     }
@@ -8515,6 +8536,118 @@ mod tests {
                 "{gender:?} {species:?} {period:?}"
             );
         }
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.2: in `drinkers` an
+    /// absent `alcoholic` reads `true`, in `eros_first` an absent
+    /// `sex_addict`, alone or among several worlds; a written value stands,
+    /// and a card in no such world reads as it is written. Each key has one
+    /// parse site, so every reader has the world's reading.
+    #[test]
+    fn drinkers_and_eros_first_read_their_keys() {
+        use eros_engine_core::needs::{NeedLevel, Needs};
+        use serde_json::json;
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            p
+        };
+        let alcoholic = |art: serde_json::Value| {
+            let p = with(art);
+            let habits = persona_habits(&p);
+            assert_eq!(persona_traits(&p).habits, habits);
+            habits.alcoholic
+        };
+        let sex_addict = |art: serde_json::Value| persona_traits(&with(art)).sex_addict;
+        for setting in [
+            json!("drinkers"),
+            json!(["shang", "drinkers"]),
+            json!(["drinkers", "nowhere", "modern"]),
+        ] {
+            assert_eq!(alcoholic(json!({"setting": setting})), Some(true));
+            assert_eq!(
+                alcoholic(json!({"setting": setting, "alcoholic": true})),
+                Some(true)
+            );
+            assert_eq!(
+                alcoholic(json!({"setting": setting, "alcoholic": false})),
+                Some(false)
+            );
+            // A value of the wrong shape reads as absent.
+            assert_eq!(
+                alcoholic(json!({"setting": setting, "alcoholic": "no"})),
+                Some(true)
+            );
+            assert_eq!(sex_addict(json!({"setting": setting})), None);
+        }
+        for setting in [
+            json!("eros_first"),
+            json!(["shang", "eros_first"]),
+            json!(["eros_first", "nowhere", "modern"]),
+        ] {
+            assert_eq!(sex_addict(json!({"setting": setting})), Some(true));
+            assert_eq!(
+                sex_addict(json!({"setting": setting, "sex_addict": true})),
+                Some(true)
+            );
+            assert_eq!(
+                sex_addict(json!({"setting": setting, "sex_addict": false})),
+                Some(false)
+            );
+            assert_eq!(
+                sex_addict(json!({"setting": setting, "sex_addict": 1})),
+                Some(true)
+            );
+            assert_eq!(alcoholic(json!({"setting": setting})), None);
+        }
+        for setting in [
+            json!("modern"),
+            json!("artists"),
+            json!(["fantasy", "police_state"]),
+            json!("nowhere"),
+        ] {
+            for card in [None, Some(true), Some(false)] {
+                let mut art = json!({"setting": setting});
+                if let Some(card) = card {
+                    art["alcoholic"] = card.into();
+                    art["sex_addict"] = card.into();
+                }
+                assert_eq!(alcoholic(art.clone()), card, "{setting} {card:?}");
+                assert_eq!(sex_addict(art), card, "{setting} {card:?}");
+            }
+        }
+        assert_eq!(alcoholic(json!({})), None);
+        assert_eq!(sex_addict(json!({})), None);
+        let both = json!({"setting": ["drinkers", "eros_first"]});
+        assert_eq!(alcoholic(both.clone()), Some(true));
+        assert_eq!(sex_addict(both), Some(true));
+        // No other habit is read through the world.
+        assert_eq!(
+            persona_habits(&with(json!({"setting": "drinkers"}))),
+            eros_engine_core::needs::Habits {
+                alcoholic: Some(true),
+                ..Default::default()
+            }
+        );
+        // A reader: with her indulgence high, a card in `drinkers` wants a
+        // drink.
+        let craving = Needs {
+            social: NeedLevel::Mid,
+            emotional: NeedLevel::Mid,
+            outing: NeedLevel::Mid,
+            indulgence: NeedLevel::High,
+        };
+        let line = |art| needs_line(&craving, persona_habits(&with(art)), 0.5);
+        assert_eq!(
+            line(json!({"setting": "drinkers"})).as_deref(),
+            Some("很想喝一杯")
+        );
+        assert_eq!(
+            line(json!({"setting": "drinkers", "alcoholic": false})).as_deref(),
+            Some("很想放纵一下")
+        );
+        assert_eq!(line(json!({})).as_deref(), Some("很想放纵一下"));
     }
 
     #[test]
@@ -8624,7 +8757,6 @@ mod tests {
                 Setting::IndustrialRevolution,
             ),
             (serde_json::json!({"setting": "mmorpg"}), Setting::Mmorpg),
-            (serde_json::json!({"setting": "racing"}), Setting::Racing),
             (serde_json::json!({"setting": "steppe"}), Setting::Steppe),
             (
                 serde_json::json!({"setting": "ancient_rome"}),
@@ -8637,10 +8769,6 @@ mod tests {
             (
                 serde_json::json!({"setting": "ancient_egypt"}),
                 Setting::AncientEgypt,
-            ),
-            (
-                serde_json::json!({"setting": "hellenistic"}),
-                Setting::Hellenistic,
             ),
             (
                 serde_json::json!({"setting": "paleolithic"}),
@@ -8674,10 +8802,6 @@ mod tests {
                 Setting::WizardSchool,
             ),
             (
-                serde_json::json!({"setting": "high_fantasy"}),
-                Setting::HighFantasy,
-            ),
-            (
                 serde_json::json!({"setting": "technocracy"}),
                 Setting::Technocracy,
             ),
@@ -8699,28 +8823,12 @@ mod tests {
                 Setting::AlienArrival,
             ),
             (
-                serde_json::json!({"setting": "uploaded"}),
-                Setting::Uploaded,
-            ),
-            (
                 serde_json::json!({"setting": "dawn_of_creation"}),
                 Setting::DawnOfCreation,
             ),
             (
-                serde_json::json!({"setting": "card_duelists"}),
-                Setting::CardDuelists,
-            ),
-            (
-                serde_json::json!({"setting": "cooking_duels"}),
-                Setting::CookingDuels,
-            ),
-            (
                 serde_json::json!({"setting": "drowned_world"}),
                 Setting::DrownedWorld,
-            ),
-            (
-                serde_json::json!({"setting": "agrarian"}),
-                Setting::Agrarian,
             ),
             (serde_json::json!({"setting": "savanna"}), Setting::Savanna),
             (
@@ -8731,10 +8839,6 @@ mod tests {
             (
                 serde_json::json!({"setting": "philosophers"}),
                 Setting::Philosophers,
-            ),
-            (
-                serde_json::json!({"setting": "scientists"}),
-                Setting::Scientists,
             ),
             (
                 serde_json::json!({"setting": "economists"}),
@@ -8750,22 +8854,9 @@ mod tests {
                 Setting::EternalDay,
             ),
             (serde_json::json!({"setting": "frozen"}), Setting::Frozen),
-            (serde_json::json!({"setting": "anime"}), Setting::Anime),
             (
                 serde_json::json!({"setting": "rainforest"}),
                 Setting::Rainforest,
-            ),
-            (
-                serde_json::json!({"setting": "harmony_ru"}),
-                Setting::HarmonyRu,
-            ),
-            (
-                serde_json::json!({"setting": "harmony_dao"}),
-                Setting::HarmonyDao,
-            ),
-            (
-                serde_json::json!({"setting": "harmony_fo"}),
-                Setting::HarmonyFo,
             ),
             (
                 serde_json::json!({"setting": "outbreak"}),
@@ -8779,7 +8870,6 @@ mod tests {
                 serde_json::json!({"setting": "body_cult"}),
                 Setting::BodyCult,
             ),
-            (serde_json::json!({"setting": "ai_rule"}), Setting::AiRule),
             (
                 serde_json::json!({"setting": "last_train"}),
                 Setting::LastTrain,
@@ -8789,12 +8879,145 @@ mod tests {
                 Setting::BoomYears,
             ),
             (
-                serde_json::json!({"setting": "simulation"}),
-                Setting::Simulation,
-            ),
-            (
                 serde_json::json!({"setting": "arabian_nights"}),
                 Setting::ArabianNights,
+            ),
+            // Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
+            // rules-four-give-items-and-two-life-events-design.md §3, §4.2.
+            (serde_json::json!({"setting": "modern"}), Setting::Modern),
+            (serde_json::json!({"setting": "harmony"}), Setting::Harmony),
+            (serde_json::json!({"setting": "nature"}), Setting::Nature),
+            (serde_json::json!({"setting": "seaside"}), Setting::Seaside),
+            (
+                serde_json::json!({"setting": "doomsday_eve"}),
+                Setting::DoomsdayEve,
+            ),
+            (
+                serde_json::json!({"setting": "iron_curtain"}),
+                Setting::IronCurtain,
+            ),
+            (
+                serde_json::json!({"setting": "great_depression"}),
+                Setting::GreatDepression,
+            ),
+            (
+                serde_json::json!({"setting": "police_state"}),
+                Setting::PoliceState,
+            ),
+            (
+                serde_json::json!({"setting": "great_leap"}),
+                Setting::GreatLeap,
+            ),
+            (
+                serde_json::json!({"setting": "penguin_rule"}),
+                Setting::PenguinRule,
+            ),
+            (
+                serde_json::json!({"setting": "remote_island"}),
+                Setting::RemoteIsland,
+            ),
+            (
+                serde_json::json!({"setting": "crime_city"}),
+                Setting::CrimeCity,
+            ),
+            (
+                serde_json::json!({"setting": "time_currency"}),
+                Setting::TimeCurrency,
+            ),
+            (
+                serde_json::json!({"setting": "wild_west"}),
+                Setting::WildWest,
+            ),
+            (
+                serde_json::json!({"setting": "late_qing"}),
+                Setting::LateQing,
+            ),
+            (
+                serde_json::json!({"setting": "beastfolk_town"}),
+                Setting::BeastfolkTown,
+            ),
+            (
+                serde_json::json!({"setting": "cataclysm"}),
+                Setting::Cataclysm,
+            ),
+            (
+                serde_json::json!({"setting": "ninja_village"}),
+                Setting::NinjaVillage,
+            ),
+            (
+                serde_json::json!({"setting": "fairy_tale"}),
+                Setting::FairyTale,
+            ),
+            (serde_json::json!({"setting": "vikings"}), Setting::Vikings),
+            (serde_json::json!({"setting": "vedic"}), Setting::Vedic),
+            (serde_json::json!({"setting": "edo"}), Setting::Edo),
+            (
+                serde_json::json!({"setting": "mesopotamia"}),
+                Setting::Mesopotamia,
+            ),
+            (
+                serde_json::json!({"setting": "dinosaur_age"}),
+                Setting::DinosaurAge,
+            ),
+            (
+                serde_json::json!({"setting": "atlantis"}),
+                Setting::Atlantis,
+            ),
+            (
+                serde_json::json!({"setting": "slave_feudal"}),
+                Setting::SlaveFeudal,
+            ),
+            (
+                serde_json::json!({"setting": "silk_road"}),
+                Setting::SilkRoad,
+            ),
+            (
+                serde_json::json!({"setting": "mesoamerica"}),
+                Setting::Mesoamerica,
+            ),
+            (
+                serde_json::json!({"setting": "land_of_the_dead"}),
+                Setting::LandOfTheDead,
+            ),
+            (
+                serde_json::json!({"setting": "atompunk"}),
+                Setting::Atompunk,
+            ),
+            (
+                serde_json::json!({"setting": "deep_space"}),
+                Setting::DeepSpace,
+            ),
+            (
+                serde_json::json!({"setting": "mecha_war"}),
+                Setting::MechaWar,
+            ),
+            (
+                serde_json::json!({"setting": "drinkers"}),
+                Setting::Drinkers,
+            ),
+            (
+                serde_json::json!({"setting": "eros_first"}),
+                Setting::ErosFirst,
+            ),
+            (
+                serde_json::json!({"setting": "no_underwear"}),
+                Setting::NoUnderwear,
+            ),
+            (
+                serde_json::json!({"setting": "no_outerwear"}),
+                Setting::NoOuterwear,
+            ),
+            (
+                serde_json::json!({"setting": "leaf_clothes"}),
+                Setting::LeafClothes,
+            ),
+            (
+                serde_json::json!({"setting": "no_firearms"}),
+                Setting::NoFirearms,
+            ),
+            (
+                serde_json::json!({"setting": "always_raining"}),
+                Setting::AlwaysRaining,
             ),
             (
                 serde_json::json!({"setting": "maplestory"}),
@@ -8812,6 +9035,28 @@ mod tests {
                 p.genome.art_metadata = serde_json::json!({"setting": [key]});
                 assert_eq!(persona_traits(&p), alone, "{key}");
             }
+        }
+        // A key that went reads as an unknown key does (spec 2026-12-10-one-
+        // pass-over-the-worlds-the-nature-class-world-rules-four-give-items-
+        // and-two-life-events-design.md §3.3).
+        for gone in [
+            "hellenistic",
+            "racing",
+            "high_fantasy",
+            "agrarian",
+            "uploaded",
+            "scientists",
+            "harmony_ru",
+            "harmony_dao",
+            "harmony_fo",
+            "card_duelists",
+            "anime",
+            "cooking_duels",
+            "ai_rule",
+            "simulation",
+        ] {
+            p.genome.art_metadata = serde_json::json!({"setting": gone});
+            assert_eq!(persona_traits(&p).setting, Worlds::default(), "{gone}");
         }
     }
 
@@ -11811,6 +12056,29 @@ mod tests {
         assert!(!persona_traits(&fixture_persona()).carsick);
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §6: the four items by
+    /// word and measure, and by the name the user gives.
+    #[test]
+    fn an_instrument_and_an_album_read_by_word_and_measure() {
+        assert_eq!(given_phrase(GivenItem::Instrument, None, 1), "1 件乐器");
+        assert_eq!(given_phrase(GivenItem::Cassette, None, 2), "2 盒录音带");
+        assert_eq!(given_phrase(GivenItem::Cd, None, 3), "3 张CD");
+        assert_eq!(given_phrase(GivenItem::Vinyl, None, 1), "1 张黑胶唱片");
+        assert_eq!(
+            given_phrase(GivenItem::Instrument, Some("吉他"), 1),
+            "1 件「吉他」"
+        );
+        assert_eq!(
+            action_phrase(&UserAction::Give {
+                item: GivenItem::Vinyl,
+                name: None,
+                quantity: 1,
+            }),
+            "递给你 1 张黑胶唱片"
+        );
+    }
+
     #[test]
     fn a_named_weapon_reads_by_its_name() {
         assert_eq!(
@@ -12405,6 +12673,10 @@ mod tests {
             GivenItem::Book,
             GivenItem::Knife,
             GivenItem::Gun,
+            GivenItem::Instrument,
+            GivenItem::Cassette,
+            GivenItem::Cd,
+            GivenItem::Vinyl,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -12447,6 +12719,10 @@ mod tests {
             (GivenItem::Book, "本", "书"),
             (GivenItem::Knife, "把", "防身的刀"),
             (GivenItem::Gun, "把", "防身的枪"),
+            (GivenItem::Instrument, "件", "乐器"),
+            (GivenItem::Cassette, "盒", "录音带"),
+            (GivenItem::Cd, "张", "CD"),
+            (GivenItem::Vinyl, "张", "黑胶唱片"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(
@@ -13303,6 +13579,10 @@ mod tests {
             (EventKind::Thundering, "外面在打雷"),
             (EventKind::DoingMakeup, "在化妆"),
             (EventKind::ChangingClothes, "在换衣服"),
+            // Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
+            // rules-four-give-items-and-two-life-events-design.md §7.
+            (EventKind::FlashOfInspiration, "灵光一闪"),
+            (EventKind::Creating, "在创作"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }

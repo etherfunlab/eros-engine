@@ -494,6 +494,8 @@ fn plain_kind_cue(
         Thundering => "（外面打雷了。）".into(),
         DoingMakeup => "（你正在化妆。）".into(),
         ChangingClothes => "（你正在换衣服。）".into(),
+        FlashOfInspiration => "（你突然灵光一闪，有了个点子。）".into(),
+        Creating => "（你正在创作。）".into(),
         Snowing => "（外面下雪了。）".into(),
         WantToGoOut => "（你现在很想出门走走。）".into(),
         WantToGoHome => "（你现在很想回家。）".into(),
@@ -654,6 +656,10 @@ fn event_cue(
             EventKind::Thundering => return "（你们一起出来玩，外面打雷了。）".into(),
             EventKind::DoingMakeup => return "（你们一起出来玩，正在化妆。）".into(),
             EventKind::ChangingClothes => return "（你们一起出来玩，正在换衣服。）".into(),
+            EventKind::FlashOfInspiration => {
+                return "（你们一起出来玩，你突然灵光一闪，有了个点子。）".into()
+            }
+            EventKind::Creating => return "（你们一起出来玩，你正在创作。）".into(),
             _ => {}
         }
     }
@@ -1737,6 +1743,62 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §7: the cue alone, opened
+    /// by her own background, and during a trip together; the same with or
+    /// without a picture, at every rung.
+    #[test]
+    fn the_two_creative_cues() {
+        let p = PersonaTraits::default();
+        for (kind, lasts, alone, on_a_trip, together) in [
+            (
+                EventKind::FlashOfInspiration,
+                Duration::minutes(30),
+                "（你突然灵光一闪，有了个点子。）",
+                "（你正在短途旅行。你突然灵光一闪，有了个点子。）",
+                "（你们一起出来玩，你突然灵光一闪，有了个点子。）",
+            ),
+            (
+                EventKind::Creating,
+                Duration::hours(1),
+                "（你正在创作。）",
+                "（你正在短途旅行。你正在创作。）",
+                "（你们一起出来玩，你正在创作。）",
+            ),
+        ] {
+            for rung in 0..=4 {
+                for picture in [false, true] {
+                    assert_eq!(
+                        kind_cue(kind, lasts, rung, &p, None, picture),
+                        alone,
+                        "{kind:?} rung {rung}"
+                    );
+                }
+            }
+            let during = |bg| event_cue(kind, lasts, bg, 1, &p, None, false, false);
+            assert_eq!(during(None), alone, "{kind:?}");
+            assert_eq!(during(Some(EventKind::ShortTrip)), on_a_trip, "{kind:?}");
+            assert_eq!(
+                during(Some(EventKind::TravelingTogether)),
+                together,
+                "{kind:?}"
+            );
+        }
+        assert_eq!(
+            event_cue(
+                EventKind::Creating,
+                Duration::hours(1),
+                Some(EventKind::Hospitalized),
+                1,
+                &p,
+                None,
+                false,
+                true
+            ),
+            "（你正在住院。你正在经期。你正在创作。）"
+        );
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §5.1.

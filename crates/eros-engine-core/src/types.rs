@@ -1371,6 +1371,13 @@ pub enum GivenItem {
     /// §6): a valuable, as `gun` is.
     Knife,
     Gun,
+    /// A musical instrument, and an album on cassette, CD or vinyl (spec
+    /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+    /// give-items-and-two-life-events-design.md §6): valuables.
+    Instrument,
+    Cassette,
+    Cd,
+    Vinyl,
 }
 
 /// Which of the persona's lists an item belongs to (spec
@@ -2996,6 +3003,10 @@ mod tests {
             (GivenItem::Book, "book"),
             (GivenItem::Knife, "knife"),
             (GivenItem::Gun, "gun"),
+            (GivenItem::Instrument, "instrument"),
+            (GivenItem::Cassette, "cassette"),
+            (GivenItem::Cd, "cd"),
+            (GivenItem::Vinyl, "vinyl"),
         ] {
             assert_eq!(serde_json::to_value(item).unwrap(), wire);
             assert_eq!(

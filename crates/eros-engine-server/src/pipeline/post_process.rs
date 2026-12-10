@@ -3104,6 +3104,73 @@ mod tests {
         assert!(!UserAction::ToiletTogether.refusal_lines().is_empty());
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.1: what a world
+    /// refuses because the thing does not exist there costs nothing, alone
+    /// or over a place; in any other world the refusal costs what it costs.
+    #[test]
+    fn a_world_refuses_what_does_not_exist_there_for_free() {
+        use eros_engine_core::events::{Setting, Worlds};
+        use eros_engine_core::types::{ActionResponse, GivenItem, UserAction};
+        let give = |item| UserAction::Give {
+            item,
+            name: None,
+            quantity: 1,
+        };
+        let refused = ActionPlan {
+            action_response: Some(ActionResponse::Refuse),
+            ..reply_plan()
+        };
+        for (world, action, elsewhere) in [
+            (Setting::NoFirearms, give(GivenItem::Gun), Setting::Modern),
+            (
+                Setting::Atlantis,
+                give(GivenItem::Gun),
+                Setting::Mesopotamia,
+            ),
+            (
+                Setting::Atlantis,
+                give(GivenItem::Knife),
+                Setting::Mesopotamia,
+            ),
+            (
+                Setting::Atlantis,
+                UserAction::FightTogether,
+                Setting::Mesopotamia,
+            ),
+        ] {
+            let mut turn = user_turn("", Uuid::nil());
+            if let Event::UserMessage { action: a, .. } = &mut turn {
+                *a = Some(action.clone());
+            }
+            for worlds in [
+                Worlds::from(world),
+                Worlds::of(&[elsewhere, world]),
+                Worlds::of(&[world, elsewhere]),
+            ] {
+                assert!(
+                    tier_drop_for(&turn, &refused, worlds).is_empty(),
+                    "{action:?} in {worlds:?}"
+                );
+            }
+            assert_eq!(
+                tier_drop_for(&turn, &refused, elsewhere),
+                action.refusal_lines(),
+                "{action:?} in {elsewhere:?}"
+            );
+            assert!(!action.refusal_lines().is_empty(), "{action:?}");
+        }
+        // A gun is the one thing `no_firearms` refuses for free.
+        let mut knife = user_turn("", Uuid::nil());
+        if let Event::UserMessage { action, .. } = &mut knife {
+            *action = Some(give(GivenItem::Knife));
+        }
+        assert_eq!(
+            tier_drop_for(&knife, &refused, Setting::NoFirearms),
+            give(GivenItem::Knife).refusal_lines()
+        );
+    }
+
     #[test]
     fn tier_drop_for_only_on_a_refused_action() {
         use eros_engine_core::affinity::AffinityLine;

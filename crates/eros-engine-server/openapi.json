@@ -6272,6 +6272,8 @@
           "doing_makeup",
           "changing_clothes",
           "thundering",
+          "flash_of_inspiration",
+          "creating",
           "showering_together",
           "sauna_together",
           "using_toilet_together",
@@ -6607,7 +6609,7 @@
       },
       "GivenItemDto": {
         "type": "string",
-        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`milk_tea`) linger on the persona; valuables (`watch` through `book`) do\nnot. `cash` is refused on a request (the money action is `tip`); it is\nstill returned for a stored give of it.",
+        "description": "What a `give` action hands over. Consumables (`cigarette` through\n`milk_tea`) linger on the persona; valuables (`watch` through `vinyl`) do\nnot. `cash` is refused on a request (the money action is `tip`); it is\nstill returned for a stored give of it.",
         "enum": [
           "cigarette",
           "alcohol",
@@ -6645,7 +6647,11 @@
           "handbag",
           "book",
           "knife",
-          "gun"
+          "gun",
+          "instrument",
+          "cassette",
+          "cd",
+          "vinyl"
         ]
       },
       "GreetingDto": {

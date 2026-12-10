@@ -68,7 +68,11 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Handbag
         | GivenItem::Book
         | GivenItem::Knife
-        | GivenItem::Gun => None,
+        | GivenItem::Gun
+        | GivenItem::Instrument
+        | GivenItem::Cassette
+        | GivenItem::Cd
+        | GivenItem::Vinyl => None,
     }
 }
 
@@ -367,7 +371,7 @@ mod tests {
     }
 
     /// Every valuable (spec 2026-10-13-give-categories-design.md §2).
-    const VALUABLES: [GivenItem; 24] = [
+    const VALUABLES: [GivenItem; 28] = [
         GivenItem::Watch,
         GivenItem::Gem,
         GivenItem::Gold,
@@ -392,6 +396,10 @@ mod tests {
         GivenItem::Book,
         GivenItem::Knife,
         GivenItem::Gun,
+        GivenItem::Instrument,
+        GivenItem::Cassette,
+        GivenItem::Cd,
+        GivenItem::Vinyl,
     ];
 
     /// Each new consumable takes the rows of the existing item that has its
@@ -440,6 +448,20 @@ mod tests {
         assert!(is_valuable(GivenItem::Book));
         assert!(is_valuable(GivenItem::Knife));
         assert!(is_valuable(GivenItem::Gun));
+        // Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
+        // rules-four-give-items-and-two-life-events-design.md §6: no curve at
+        // any quantity.
+        for item in [
+            GivenItem::Instrument,
+            GivenItem::Cassette,
+            GivenItem::Cd,
+            GivenItem::Vinyl,
+        ] {
+            assert!(is_valuable(item), "{item:?}");
+            for q in (0..=7u8).chain([99]) {
+                assert!(curve(item, q).is_empty(), "{item:?} ×{q}");
+            }
+        }
         assert!(!is_valuable(GivenItem::MilkTea));
         assert!(!is_valuable(GivenItem::Coffee));
         for item in VALUABLES {
