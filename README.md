@@ -60,9 +60,9 @@ cargo add eros-engine-core eros-engine-store eros-engine-llm
 
 ```toml
 [dependencies]
-eros-engine-core  = "2.11"
-eros-engine-store = "2.11"   # optional: Postgres + pgvector persistence
-eros-engine-llm   = "2.11"   # optional: model and embedding clients
+eros-engine-core  = "3.0"
+eros-engine-store = "3.0"   # optional: Postgres + pgvector persistence
+eros-engine-llm   = "3.0"   # optional: model and embedding clients
 ```
 
 `eros-engine-server` is not published to crates.io; run it as a Docker image instead.
@@ -72,14 +72,14 @@ eros-engine-llm   = "2.11"   # optional: model and embedding clients
 Multi-architecture images are published to GitHub Container Registry for every `v*` tag:
 
 ```bash
-docker pull ghcr.io/etherfunlab/eros-engine:2.11.3
+docker pull ghcr.io/etherfunlab/eros-engine:3.0.0
 # Or follow the latest tagged release
 docker pull ghcr.io/etherfunlab/eros-engine:latest
 ```
 
 ```bash
 docker run --rm -p 8080:8080 --env-file .env \
-  ghcr.io/etherfunlab/eros-engine:2.11.3 serve
+  ghcr.io/etherfunlab/eros-engine:3.0.0 serve
 ```
 
 Bring your own Postgres and `.env`; the same `docker/Dockerfile` can be deployed to any container host. See [Deploying](docs/deploying.md).
