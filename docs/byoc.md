@@ -231,11 +231,13 @@ nothing else of the character.
     the composer's subject — and `appearance` again in its `inputs` snapshot,
     for the stream, compose and image-edit routes. When the wardrobe steward
     was called for a picture, the row also keeps the card's `clothing` brief,
-    the wardrobe list, the `lucky_color` and the `fear_cold`, `fear_heat`,
-    `decorum` and `underwear` keys it sent, as `inputs.wardrobe.brief`,
+    the wardrobe list, the `lucky_color`, the `fear_cold`, `fear_heat`,
+    `decorum` and `underwear` keys it sent, and the clothing lines of the
+    worlds her `setting` names, as `inputs.wardrobe.brief`,
     `inputs.wardrobe.items`, `inputs.wardrobe.lucky_color`,
     `inputs.wardrobe.fear_cold`, `inputs.wardrobe.fear_heat`,
-    `inputs.wardrobe.decorum` and `inputs.wardrobe.underwear`.
+    `inputs.wardrobe.decorum`, `inputs.wardrobe.underwear` and
+    `inputs.wardrobe.world_rules`.
   - `engine.chat_scene_events` keeps, in each row's `payload.role`, the card's
     name, gender, age and world setting, as the
     [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in)
@@ -274,7 +276,7 @@ nothing else of the character.
 - The key is stored as is. A reader of the database finds keys, and of the
   cards only what the image audit keeps: the `appearance`, and, for a picture
   the wardrobe steward was called for, the `clothing` brief, the wardrobe
-  list, the `lucky_color`, `fear_cold`, `fear_heat`, `decorum` and `underwear`; and what the scene rows keep: the name, gender, age and world setting.
+  list, the `lucky_color`, `fear_cold`, `fear_heat`, `decorum` and `underwear`, and the clothing lines of her worlds; and what the scene rows keep: the name, gender, age and world setting.
 - A BYOC turn sends the whole reply prompt, the card included, to the model
   provider, as it does for any persona.
 - Where cards come from, who may bring one and what content is acceptable are

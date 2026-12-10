@@ -204,7 +204,10 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7: [eros-character-v1.7.md](eros-character-v1.7.md).
+The current version is 1.7: [eros-character-v1.7.md](eros-character-v1.7.md). The
+engine reads a card of every version with 1.7's world list: a `setting` value
+above that is not among its eighty-nine reads as `modern`, and `steppe` is the
+grassland of today ([the migrating guide](../migrating/v3-0-0-the-world-list.md)).
 
 - **1.6.1** adds the `empathy`, `carsick`, `avoidant`, `likes_butt`,
   `likes_chest`, `likes_legs`, `music_taste`, `gaming`, `love_animal` and

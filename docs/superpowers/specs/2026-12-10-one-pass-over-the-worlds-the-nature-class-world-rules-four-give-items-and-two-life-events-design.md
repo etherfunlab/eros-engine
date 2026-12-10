@@ -133,8 +133,9 @@ new line (§3.3).
 
 ### 3.2 Premises (19)
 
-A premise has no list: alone it reads `modern`'s, and in a composite it
-brings its line and its rules (card v1.7 §2.2).
+A premise has no list: alone it reads `modern`'s (`unclothed`, as before,
+`modern`'s without `saw_clothes`), and in a composite it brings its line and
+its rules (card v1.7 §2.2).
 
 Released, unchanged: `unclothed`, `artists`, `philosophers`, `economists`,
 `eternal_night`, `eternal_day`, `survival_crisis`. Released, with a new line
@@ -290,8 +291,8 @@ Each holds for every reader of the key, as `outbreak`'s reading of
 
 ### 5.3 A line for the wardrobe steward
 
-A world may carry one clothing line. The steward's payload gains
-`[世界规则] {line}`, after `[穿衣倾向]`; a composite with several joins them
+A world may carry one clothing line. The steward's payload gains a
+`[世界规则]` section holding it, after `[穿衣倾向]`; a composite with several joins them
 with `；` in the card's order. Three worlds' lines are rules that also
 exclude `ask_wear` styles: an ask for an excluded style is refused before
 the judge at no cost.
