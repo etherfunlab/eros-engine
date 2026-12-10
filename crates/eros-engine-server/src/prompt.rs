@@ -2866,6 +2866,12 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
         .filter(|c| !c.is_empty())
 }
 
+/// How a persona with a place of the nature class among her worlds sees
+/// getting by: the last of her trait sentences (spec 2026-12-10-one-pass-over-
+/// the-worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+/// events-design.md §4.3).
+const NATURE_SENTENCE: &str = "你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。";
+
 /// What the card says about her character, as the sentences that follow the
 /// identity sentence (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
 /// and-coat-design.md §2, §2.1, §6; spec 2026-12-09-card-v1-6-1-design.md
@@ -2876,7 +2882,10 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
 /// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
 /// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
-/// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`. A boolean says
+/// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`, and last the one
+/// sentence of the nature class, with a place of it among her worlds (spec
+/// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+/// give-items-and-two-life-events-design.md §4.3). A boolean says
 /// something only as JSON `true`, except `empathy`, `avoidant` and `lucky`,
 /// which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
@@ -2886,6 +2895,7 @@ pub(crate) fn music_taste(persona: &CompanionPersona) -> Option<&str> {
 /// card-v1-6-2-worlds-design.md §6.2). Read by the reply prompt only.
 pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
     let art = &persona.genome.art_metadata;
+    let traits = persona_traits(persona);
     let flag = |key: &str, sentence: &'static str| {
         if art.get(key).and_then(|v| v.as_bool()) == Some(true) {
             sentence
@@ -2943,7 +2953,7 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("bet", "你爱打赌。", "你不爱打赌。"),
         flag("traditional", "你看重传统价值，比如一夫一妻、孝道。"),
         flag("loves_family", "你很爱家人。"),
-        if persona_traits(persona).loves_money {
+        if traits.loves_money {
             "你很爱钱。"
         } else {
             ""
@@ -2980,6 +2990,11 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         flag("cute", "你很可爱。"),
         flag("loves_stealing", "你爱偷东西。"),
         flag("funny", "你爱搞笑。"),
+        if traits.setting.lives_off_the_land() {
+            NATURE_SENTENCE
+        } else {
+            ""
+        },
     ]
     .concat()
 }
@@ -12041,6 +12056,77 @@ mod tests {
             s.contains("你爱露营。你运气一向很差。你很可爱。你爱偷东西。你爱搞笑。\n"),
             "{s}"
         );
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §4.3: with a place of
+    /// the nature class among her worlds, alone or in a composite in either
+    /// order, one more trait sentence after `funny`'s; with none, the
+    /// sentences and the prompt are the ones the card gets without `setting`.
+    #[test]
+    fn a_nature_place_adds_the_last_trait_sentence() {
+        use serde_json::json;
+        const NATURE: &str = "你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。";
+        let with = |setting: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, "setting", setting);
+            p
+        };
+        let now = NowContext::default();
+        let base = origin_prompt(&fixture_persona(), &now);
+        assert!(!base.contains(NATURE), "{base}");
+        for setting in [
+            json!("nature"),
+            json!("steppe"),
+            json!("seaside"),
+            json!("remote_island"),
+            json!("wild_west"),
+            json!("drowned_world"),
+            json!("frozen"),
+            json!(["modern", "seaside"]),
+            json!(["seaside", "modern"]),
+            json!(["no_underwear", "fantasy", "frozen"]),
+            json!(["nature", "steppe"]),
+        ] {
+            let p = with(setting.clone());
+            assert_eq!(trait_sentences(&p), NATURE, "{setting}");
+            let s = origin_prompt(&p, &now);
+            assert_eq!(s.matches(NATURE).count(), 1, "{setting}: {s}");
+            assert_eq!(s.replacen(NATURE, "", 1), base, "{setting}");
+        }
+        // No nature place: a premise is none, nor is a place of another
+        // class, whatever its spirit.
+        for setting in [
+            json!("modern"),
+            json!("fantasy"),
+            json!("savanna"),
+            json!("rainforest"),
+            json!("paleolithic"),
+            json!("vikings"),
+            json!("wasteland"),
+            json!("no_underwear"),
+            json!("no_outerwear"),
+            json!("leaf_clothes"),
+            json!("agrarian"),
+            json!(["modern", "fantasy", "artists"]),
+        ] {
+            let p = with(setting.clone());
+            assert_eq!(trait_sentences(&p), "", "{setting}");
+            assert_eq!(origin_prompt(&p, &now), base, "{setting}");
+        }
+
+        // After `funny`'s, the last of them.
+        let mut p = with(json!(["fantasy", "nature"]));
+        set_meta(&mut p, "reading", json!("love"));
+        set_meta(&mut p, "funny", json!(true));
+        assert_eq!(trait_sentences(&p), format!("你爱看书。你爱搞笑。{NATURE}"));
+        let s = origin_prompt(&p, &now);
+        assert!(
+            s.contains(&format!("你爱看书。你爱搞笑。{NATURE}\n")),
+            "{s}"
+        );
+        set_meta(&mut p, "setting", json!("fantasy"));
+        assert_eq!(trait_sentences(&p), "你爱看书。你爱搞笑。");
     }
 
     #[test]
