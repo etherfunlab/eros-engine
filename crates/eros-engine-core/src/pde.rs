@@ -1680,6 +1680,33 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.2: no world refuses an accessory, a world without clothes
+    /// or one that rules out kinds of clothes included, and no taste rolls it.
+    #[test]
+    fn an_accessory_is_not_about_clothes() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        use crate::types::Accessory;
+        for accessory in Accessory::ALL {
+            let a = action_msg(UserAction::AskWearAccessory { accessory });
+            for s in [
+                Setting::Unclothed,
+                Setting::NoUnderwear,
+                Setting::NoOuterwear,
+                Setting::LeafClothes,
+                Setting::Modern,
+            ] {
+                assert!(!world_ruled_out(&a, s), "{accessory:?} {s:?}");
+            }
+            let p = PersonaTraits {
+                naturism: Taste::Dislike,
+                risky: Taste::Dislike,
+                ..Default::default()
+            };
+            assert_eq!(taste_roll(&a, &p, 0.0), None, "{accessory:?}");
+        }
+    }
+
     /// §2.4: no naturism roll in a world without clothes.
     #[test]
     fn no_naturism_roll_in_a_world_without_clothes() {
