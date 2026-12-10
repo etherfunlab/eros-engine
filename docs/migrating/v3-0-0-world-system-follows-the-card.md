@@ -1,4 +1,4 @@
-# Migrating to v2.12.0: the World system follows the card, and character card 1.7
+# Migrating to v3.0.0: the World system follows the card, and character card 1.7
 
 **Applies to:**
 - deployments that enrol owners in the World system, above all those with enrolled owners that have no worldview;
@@ -9,6 +9,8 @@
 No migration, route, frame or config key. One behaviour changes on upgrade: an enrolled owner without a worldview used to be left out of the World system, and now runs it on the worlds its characters' cards name. Character card 1.7 lets `art_metadata.setting` be an array of two to five worlds and adds four keys, `lucky`, `cute`, `loves_stealing` and `funny`. The World system's four payloads gain a `world` field per character.
 
 **Design:** [`2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](../superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
+
+The other notes for this release are [the world list: eighty-nine worlds, the nature class and world rules](v3-0-0-the-world-list.md).
 
 The rules are in:
 - [the worldview](../world-system.md#worldview) and [audit and cost](../world-system.md#audit--cost);
@@ -28,10 +30,10 @@ The rules are in:
 ## What does not change
 
 - **An owner with a custom worldview whose characters name no world** (no `setting`, or a word the engine does not know) gets byte-for-byte the payloads it got.
-- **A card whose `setting` is absent or one string** gets the prompts, draws, refusals and thresholds it got.
+- **A card whose `setting` is absent or one string** is read as one world, as before. Which words name a world, and what each world reads, is in [the world list](v3-0-0-the-world-list.md).
 - **The chat prompt** reads neither the worldview nor the `world` field. It carries the digests and the recalled fragments, as before.
 - **The reset rule for a changed worldview**, and what a reset clears. A card's `setting` changing resets nothing, and neither does a character joining or leaving the roster.
-- No example config and no built-in prompt changes.
+- Nothing in this note changes an example config or a built-in prompt.
 
 ## Deployments
 
@@ -61,7 +63,7 @@ Redeploy the previous image; there is nothing to undo in the database. On the pr
 
 ## Clients
 
-1. **Several worlds.** `art_metadata.setting` is a string, as before, or an array of two to five world keys. A card editor can offer several worlds. The engine reads the array in order, drops an unknown word, a value that is not a string and a repeat, and keeps the first five; it rejects no card for an array of another length. How the worlds combine is in [several worlds](../life-events-needs.md#several-worlds): the lists of the places among them unite, the ten premises add no list, and `unclothed` or `savanna` among them holds for them all.
+1. **Several worlds.** `art_metadata.setting` is a string, as before, or an array of two to five world keys. A card editor can offer several worlds. The engine reads the array in order, drops an unknown word, a value that is not a string and a repeat, and keeps the first five; it rejects no card for an array of another length. How the worlds combine is in [several worlds](../life-events-needs.md#several-worlds): the lists of the places among them unite, the nineteen premises add no list, and a prohibition among them (`unclothed` and `savanna`, and the ones [the world list](v3-0-0-the-world-list.md) adds) holds for them all.
 2. **The worldview screen is no longer mandatory.** A user who writes no worldview gets a world set in the worlds of their characters' cards. A client that blocked enrolment on a worldview, or wrote a default text for every owner, can stop. A text the user does write is laid over the cards' worlds and wins a conflict.
 3. **Removing a worldview resets the world.** So does writing one for an owner that ran without. Tell the user before either, as for a change of the text.
 4. **Four card keys.** `lucky` (`true` or `false`), `cute`, `loves_stealing` and `funny` (each `true`) add a sentence to her reply prompt. `lucky` also weighs the three mishap events `got_bumped`, `got_lost` and `missed_ride` a third or three times, and `loves_stealing` makes her take a `commit_crime_together` two times in three before the judge.

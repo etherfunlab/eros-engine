@@ -310,7 +310,9 @@ roll can refuse whatever the judge says
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
   ([a world without clothes](life-events-needs.md#a-world-without-clothes)), and, in `savanna`, a
-  `toilet_together` ([four world rules](life-events-needs.md#four-world-rules)). The other together actions,
+  `toilet_together`, in `no_firearms` a `give` of `gun`, in `atlantis` a `give` of `knife` or `gun`,
+  and in `no_underwear`, `no_outerwear` or `leaf_clothes` an `ask_wear` of a style the world rules
+  out ([world rules](life-events-needs.md#world-rules)). The other together actions,
   the naturism ones included, have no such rule. A `smoke_together`,
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
   `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
