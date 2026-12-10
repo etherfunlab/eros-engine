@@ -302,8 +302,13 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 /// line. Of several worlds, a together action is ruled out when its event
 /// fits none of them, and one member without clothes or without toilets
 /// rules out for them all (spec 2026-12-10-card-v1-7-composite-worlds-world-
-/// system-follows-the-card-and-four-keys-design.md §2.2).
+/// system-follows-the-card-and-four-keys-design.md §2.2). So does a
+/// member without firearms for a `give` of `gun`, and one without weapons for
+/// a `give` of `knife` or `gun` (spec 2026-12-10-one-pass-over-the-worlds-the-
+/// nature-class-world-rules-four-give-items-and-two-life-events-design.md
+/// §5.1).
 pub fn world_ruled_out(event: &Event, setting: impl Into<crate::events::Worlds>) -> bool {
+    use crate::types::GivenItem;
     let setting = setting.into();
     let Event::UserMessage {
         action: Some(action),
@@ -316,7 +321,18 @@ pub fn world_ruled_out(event: &Event, setting: impl Into<crate::events::Worlds>)
         .together_kind()
         .is_some_and(|kind| !kind.fits(setting))
         || (!setting.has_clothes() && is_about_clothes(action))
-        || (!setting.has_toilets() && matches!(action, UserAction::ToiletTogether))
+        || match action {
+            UserAction::ToiletTogether => !setting.has_toilets(),
+            UserAction::Give {
+                item: GivenItem::Gun,
+                ..
+            } => !setting.has_firearms(),
+            UserAction::Give {
+                item: GivenItem::Knife,
+                ..
+            } => !setting.has_weapons(),
+            _ => false,
+        }
 }
 
 /// The actions a world without clothes has no use for (spec 2026-12-09-
@@ -1791,14 +1807,13 @@ mod tests {
     fn the_new_worlds_rule_out_what_they_lack() {
         use crate::events::Setting::{
             AgeOfDiscovery, Ancient, Cyberpunk, Digital, IndustrialRevolution, Medieval, Mmorpg,
-            MonsterTrainer, Mythology, Paleolithic, Racing, Renaissance, Shang, Steampunk,
-            Wasteland,
+            MonsterTrainer, Mythology, Paleolithic, Renaissance, Shang, Steampunk, Wasteland,
         };
         let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
         for (action, lacking, having) in [
             (
                 UserAction::FightTogether,
-                vec![Steampunk, IndustrialRevolution, Racing],
+                vec![Steampunk, IndustrialRevolution],
                 vec![
                     Cyberpunk,
                     Wasteland,
@@ -1823,7 +1838,7 @@ mod tests {
                     Mmorpg,
                     Shang,
                 ],
-                vec![Cyberpunk, Digital, Racing],
+                vec![Cyberpunk, Digital],
             ),
             (
                 UserAction::CycleTogether,
@@ -1884,15 +1899,14 @@ mod tests {
     #[test]
     fn the_v1_6_2_worlds_rule_out_what_they_lack() {
         use crate::events::Setting::{
-            AiRule, Anime, BodyCult, BoomYears, DrownedWorld, Frozen, HighFantasy, LastTrain,
-            Literati, Outbreak, Rebuilding, Savanna, Technocracy, UncannyPowers, Upheaval,
-            Uploaded, WarTorn, WizardSchool,
+            BodyCult, BoomYears, DrownedWorld, Frozen, LastTrain, Literati, Outbreak, Rebuilding,
+            Savanna, Technocracy, UncannyPowers, Upheaval, WarTorn, WizardSchool,
         };
         let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
         for (action, lacking, having) in [
             (
                 UserAction::FightTogether,
-                vec![Technocracy, Upheaval, Rebuilding, BoomYears, Anime],
+                vec![Technocracy, Upheaval, Rebuilding, BoomYears],
                 vec![
                     WarTorn,
                     UncannyPowers,
@@ -1900,31 +1914,28 @@ mod tests {
                     DrownedWorld,
                     LastTrain,
                     Frozen,
-                    Uploaded,
-                    AiRule,
-                    HighFantasy,
                     Savanna,
                 ],
             ),
             (
                 UserAction::DiscoTogether,
                 vec![Upheaval, WarTorn, Rebuilding, Frozen, LastTrain, BodyCult],
-                vec![Technocracy, BoomYears, Uploaded, AiRule],
+                vec![Technocracy, BoomYears],
             ),
             (
                 UserAction::CycleTogether,
-                vec![Uploaded, DrownedWorld, LastTrain, WizardSchool, Savanna],
-                vec![Frozen, Upheaval, Outbreak, AiRule],
+                vec![DrownedWorld, LastTrain, WizardSchool, Savanna],
+                vec![Frozen, Upheaval, Outbreak],
             ),
             (
                 UserAction::ViewHouseTogether,
-                vec![Uploaded, DrownedWorld, LastTrain, Frozen, WizardSchool],
-                vec![Literati, BodyCult, Rebuilding, AiRule],
+                vec![DrownedWorld, LastTrain, Frozen, WizardSchool],
+                vec![Literati, BodyCult, Rebuilding],
             ),
             (
                 UserAction::BuyCarTogether,
                 vec![DrownedWorld, LastTrain, Literati, Savanna],
-                vec![Frozen, Uploaded, WarTorn, BoomYears],
+                vec![Frozen, WarTorn, BoomYears],
             ),
         ] {
             for s in lacking {
@@ -3493,12 +3504,28 @@ mod tests {
         let car = give(GivenItem::Car);
         let knife = give(GivenItem::Knife);
         let gun = give(GivenItem::Gun);
+        // An instrument and the three albums are valuables too (spec
+        // 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+        // four-give-items-and-two-life-events-design.md §6).
+        let instrument = give(GivenItem::Instrument);
+        let cassette = give(GivenItem::Cassette);
+        let cd = give(GivenItem::Cd);
+        let vinyl = give(GivenItem::Vinyl);
         let milk_tea = give(GivenItem::MilkTea);
         let greedy = PersonaTraits {
             loves_money: true,
             ..Default::default()
         };
-        for e in [&tip, &car, &knife, &gun] {
+        for e in [
+            &tip,
+            &car,
+            &knife,
+            &gun,
+            &instrument,
+            &cassette,
+            &cd,
+            &vinyl,
+        ] {
             assert_eq!(
                 taste_roll(e, &greedy, 0.0),
                 Some(ActionResponse::Accept),
@@ -3514,7 +3541,7 @@ mod tests {
         }
         for roll in [0.0, 0.5, 0.99] {
             assert_eq!(taste_roll(&milk_tea, &greedy, roll), None);
-            for e in [&tip, &car, &milk_tea] {
+            for e in [&tip, &car, &milk_tea, &instrument, &cassette, &cd, &vinyl] {
                 assert_eq!(
                     taste_roll(e, &PersonaTraits::default(), roll),
                     None,
@@ -3810,6 +3837,127 @@ mod tests {
                 taste_roll(&action_msg(UserAction::Kiss), &thief(Taste::Neutral), roll),
                 None
             );
+        }
+    }
+
+    /// A `give` of one `item`.
+    fn give_msg(item: crate::types::GivenItem) -> Event {
+        action_msg(UserAction::Give {
+            item,
+            name: None,
+            quantity: 1,
+        })
+    }
+
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §5.1, row for row: what
+    /// each of the two worlds refuses before the judge, alone and over a
+    /// place that has the thing, and what every other world lets through.
+    #[test]
+    fn a_world_refuses_what_it_says_does_not_exist() {
+        use crate::events::{Setting, Worlds};
+        use crate::types::GivenItem;
+        let gun = give_msg(GivenItem::Gun);
+        let knife = give_msg(GivenItem::Knife);
+        let fight = action_msg(UserAction::FightTogether);
+        let hunt = action_msg(UserAction::HuntTogether);
+        let spar = action_msg(UserAction::SparTogether);
+        let camera = give_msg(GivenItem::Camera);
+        // The world and what it refuses; `fantasy` has all of it.
+        let rows: [(Setting, Vec<&Event>); 2] = [
+            (Setting::NoFirearms, vec![&gun]),
+            (Setting::Atlantis, vec![&fight, &knife, &gun]),
+        ];
+        let all = [&gun, &knife, &fight, &hunt, &spar, &camera];
+        let place = Setting::Fantasy;
+        for e in all {
+            assert!(!world_ruled_out(e, place), "{e:?}");
+        }
+        for (world, refused) in &rows {
+            for worlds in [
+                Worlds::from(*world),
+                Worlds::of(&[place, *world]),
+                Worlds::of(&[*world, place]),
+                Worlds::of(&[Setting::Dream, *world, Setting::WarTorn]),
+            ] {
+                for e in refused {
+                    assert!(world_ruled_out(e, worlds), "{e:?} in {worlds:?}");
+                }
+            }
+            // Over a place that has them, it refuses nothing else.
+            let over = Worlds::of(&[place, *world]);
+            for e in all {
+                assert_eq!(
+                    world_ruled_out(e, over),
+                    refused.iter().any(|r| std::ptr::eq(*r, e)),
+                    "{e:?} in {over:?}"
+                );
+            }
+        }
+        // Every other world lets each through as it did.
+        for s in Setting::ALL {
+            assert_eq!(
+                world_ruled_out(&gun, s),
+                matches!(s, Setting::NoFirearms | Setting::Atlantis),
+                "{s:?}"
+            );
+            assert_eq!(world_ruled_out(&knife, s), s == Setting::Atlantis, "{s:?}");
+            for e in [&hunt, &spar, &camera] {
+                assert!(!world_ruled_out(e, s), "{e:?} in {s:?}");
+            }
+        }
+        // A fight is refused in `atlantis` though it is a fantasy world, and
+        // with it among her worlds whatever the others have; a fight is all
+        // a world without firearms leaves alone.
+        assert!(!world_ruled_out(&fight, Setting::Mesopotamia));
+        assert!(world_ruled_out(&fight, Setting::Atlantis));
+        assert!(world_ruled_out(
+            &fight,
+            Worlds::of(&[Setting::WarTorn, Setting::Atlantis])
+        ));
+        assert!(!world_ruled_out(
+            &fight,
+            Worlds::of(&[Setting::WarTorn, Setting::NoFirearms])
+        ));
+        assert!(!world_ruled_out(
+            &knife,
+            Worlds::of(&[Setting::WarTorn, Setting::NoFirearms])
+        ));
+    }
+
+    /// §6: the four items can be given in every world, the two that lack
+    /// something included, and no habit rolls on them.
+    #[test]
+    fn an_instrument_and_an_album_are_given_everywhere() {
+        use crate::events::Setting;
+        use crate::needs::Habits;
+        use crate::types::GivenItem;
+        for item in [
+            GivenItem::Instrument,
+            GivenItem::Cassette,
+            GivenItem::Cd,
+            GivenItem::Vinyl,
+        ] {
+            let e = give_msg(item);
+            for s in Setting::ALL {
+                assert!(!world_ruled_out(&e, s), "{item:?} in {s:?}");
+            }
+            assert!(is_valuable(item), "{item:?}");
+            let abstinent = with_habits(Habits {
+                smoking: Some(false),
+                alcoholic: Some(false),
+                drug: Some(false),
+                coffee: Some(false),
+                gluttony: Some(false),
+                sugar: Some(false),
+                ice: Some(false),
+                milk_tea: Some(false),
+                diet: Some(true),
+                ..Habits::default()
+            });
+            assert!(!abstinent.habits.rolls_on(item), "{item:?}");
+            assert_eq!(abstinent.habits.uses(item), None, "{item:?}");
+            assert!(!refuses_give(&e, &abstinent, 0.99), "{item:?}");
         }
     }
 }

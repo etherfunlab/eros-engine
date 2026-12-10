@@ -248,7 +248,7 @@ pub enum UserActionKind {
 }
 
 /// What a `give` action hands over. Consumables (`cigarette` through
-/// `milk_tea`) linger on the persona; valuables (`watch` through `book`) do
+/// `milk_tea`) linger on the persona; valuables (`watch` through `vinyl`) do
 /// not. `cash` is refused on a request (the money action is `tip`); it is
 /// still returned for a stored give of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
@@ -291,6 +291,10 @@ pub enum GivenItemDto {
     Book,
     Knife,
     Gun,
+    Instrument,
+    Cassette,
+    Cd,
+    Vinyl,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -334,6 +338,10 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Book => GivenItem::Book,
             GivenItemDto::Knife => GivenItem::Knife,
             GivenItemDto::Gun => GivenItem::Gun,
+            GivenItemDto::Instrument => GivenItem::Instrument,
+            GivenItemDto::Cassette => GivenItem::Cassette,
+            GivenItemDto::Cd => GivenItem::Cd,
+            GivenItemDto::Vinyl => GivenItem::Vinyl,
         }
     }
 }
@@ -379,6 +387,10 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Book => GivenItemDto::Book,
             GivenItem::Knife => GivenItemDto::Knife,
             GivenItem::Gun => GivenItemDto::Gun,
+            GivenItem::Instrument => GivenItemDto::Instrument,
+            GivenItem::Cassette => GivenItemDto::Cassette,
+            GivenItem::Cd => GivenItemDto::Cd,
+            GivenItem::Vinyl => GivenItemDto::Vinyl,
         }
     }
 }
@@ -5744,6 +5756,10 @@ mod validate_payload_tests {
             ("book", GivenItem::Book),
             ("knife", GivenItem::Knife),
             ("gun", GivenItem::Gun),
+            ("instrument", GivenItem::Instrument),
+            ("cassette", GivenItem::Cassette),
+            ("cd", GivenItem::Cd),
+            ("vinyl", GivenItem::Vinyl),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))

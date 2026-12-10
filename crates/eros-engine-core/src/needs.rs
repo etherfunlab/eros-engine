@@ -639,6 +639,28 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
+    /// four-give-items-and-two-life-events-design.md §6: an instrument and an
+    /// album move no need.
+    #[test]
+    fn an_instrument_and_an_album_move_no_need() {
+        let judged = all(High);
+        for item in [
+            GivenItem::Instrument,
+            GivenItem::Cassette,
+            GivenItem::Cd,
+            GivenItem::Vinyl,
+        ] {
+            assert_eq!(give_move(item), None, "{item:?}");
+            assert_eq!(
+                after_give(Some(all(Mid)), Some(judged), item),
+                Some(judged),
+                "{item:?}"
+            );
+            assert_eq!(after_give(Some(all(Mid)), None, item), None, "{item:?}");
+        }
+    }
+
     #[test]
     fn without_a_baseline_the_judge_is_written_unshifted_or_nothing() {
         let judged = all(High);
