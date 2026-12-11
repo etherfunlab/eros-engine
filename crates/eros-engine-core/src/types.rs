@@ -191,7 +191,9 @@ pub enum UserAction {
     /// accepted, the turn shows her picture in it, her clothes unchanged
     /// (spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-
     /// v1-7-1-design.md §4). It places no event; its group is general.
-    AskWearAccessory { accessory: Accessory },
+    AskWearAccessory {
+        accessory: Accessory,
+    },
     /// The user asks to shower, take a bath or take a sauna with her (spec
     /// 2026-11-20-together-actions-state-in-picture-and-genome-routes-
     /// design.md §5). Accepted, she is in the event `together_kind` names,
@@ -3681,7 +3683,10 @@ mod tests {
         for (accessory, wire, zh, worn, verb) in words {
             assert_eq!(accessory.as_str(), wire);
             assert_eq!(Accessory::parse(wire), Some(accessory));
-            assert_eq!((accessory.zh(), accessory.worn(), accessory.verb()), (zh, worn, verb));
+            assert_eq!(
+                (accessory.zh(), accessory.worn(), accessory.verb()),
+                (zh, worn, verb)
+            );
             let a = UserAction::AskWearAccessory { accessory };
             let v = serde_json::json!({ "type": "ask_wear_accessory", "accessory": wire });
             assert_eq!(serde_json::to_value(&a).unwrap(), v);

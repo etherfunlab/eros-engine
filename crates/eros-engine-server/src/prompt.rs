@@ -8837,7 +8837,6 @@ mod tests {
                 serde_json::json!({"setting": "upheaval"}),
                 Setting::Upheaval,
             ),
-            (serde_json::json!({"setting": "war_torn"}), Setting::WarTorn),
             (
                 serde_json::json!({"setting": "rebuilding"}),
                 Setting::Rebuilding,
@@ -8929,10 +8928,6 @@ mod tests {
                 Setting::PoliceState,
             ),
             (
-                serde_json::json!({"setting": "great_leap"}),
-                Setting::GreatLeap,
-            ),
-            (
                 serde_json::json!({"setting": "penguin_rule"}),
                 Setting::PenguinRule,
             ),
@@ -8953,10 +8948,6 @@ mod tests {
                 Setting::WildWest,
             ),
             (
-                serde_json::json!({"setting": "late_qing"}),
-                Setting::LateQing,
-            ),
-            (
                 serde_json::json!({"setting": "beastfolk_town"}),
                 Setting::BeastfolkTown,
             ),
@@ -8974,7 +8965,6 @@ mod tests {
             ),
             (serde_json::json!({"setting": "vikings"}), Setting::Vikings),
             (serde_json::json!({"setting": "vedic"}), Setting::Vedic),
-            (serde_json::json!({"setting": "edo"}), Setting::Edo),
             (
                 serde_json::json!({"setting": "mesopotamia"}),
                 Setting::Mesopotamia,

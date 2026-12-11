@@ -120,7 +120,6 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::Technocracy => "理工至上，人人崇尚科学与数学，工程师与科学家说了算",
         Setting::Literati => "文人至上、重文轻武的时代，如北宋",
         Setting::Upheaval => "礼崩乐坏、新旧时代交替的动荡年代",
-        Setting::WarTorn => "兵马倥偬、战事不断的年代",
         Setting::Rebuilding => "战争刚结束、百废待兴的新时代",
         Setting::AlienArrival => "外星文明的舰队正在驶来，人类活在倒计时里",
         Setting::DawnOfCreation => "天地初开、万物刚被创造的时代",
@@ -145,16 +144,13 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::DoomsdayEve => "审判日就要到来的末日前夕",
         Setting::IronCurtain => "冷战年代，铁幕两侧互相提防",
         Setting::GreatDepression => "大萧条的年代，百业凋敝",
-        Setting::GreatLeap => "大跃进的年代，全民炼钢，吃公社食堂",
         Setting::CrimeCity => "犯罪横行的阳光都市，人人都想捞一票",
-        Setting::LateQing => "清朝末年，洋人的黑船开到了家门口",
         Setting::BeastfolkTown => "人与兽人混居的市井小城，日子邋遢散漫",
         Setting::Cataclysm => "大灾变降临的一年，山崩海啸，人人逃难",
         Setting::NinjaVillage => "忍者的隐里",
         Setting::FairyTale => "童话世界，公主、城堡与会说话的动物",
         Setting::Vikings => "维京海盗的时代",
         Setting::Vedic => "吠陀时代",
-        Setting::Edo => "江户幕府的时代",
         Setting::Mesopotamia => "两河流域的美索不达米亚",
         Setting::DinosaurAge => "恐龙横行的时代",
         Setting::Atlantis => "亚特兰蒂斯，人人耽于享受：泡汤、按摩、桑拿、美酒、烟草与药草，没有武器，爱穿漂亮衣服，爱照镜子",
@@ -1056,7 +1052,6 @@ mod tests {
             ("technocracy", "世界：理工至上，人人崇尚科学与数学，工程师与科学家说了算"),
             ("literati", "世界：文人至上、重文轻武的时代，如北宋"),
             ("upheaval", "世界：礼崩乐坏、新旧时代交替的动荡年代"),
-            ("war_torn", "世界：兵马倥偬、战事不断的年代"),
             ("rebuilding", "世界：战争刚结束、百废待兴的新时代"),
             ("alien_arrival", "世界：外星文明的舰队正在驶来，人类活在倒计时里"),
             ("dawn_of_creation", "世界：天地初开、万物刚被创造的时代"),
@@ -1081,16 +1076,13 @@ mod tests {
             ("doomsday_eve", "世界：审判日就要到来的末日前夕"),
             ("iron_curtain", "世界：冷战年代，铁幕两侧互相提防"),
             ("great_depression", "世界：大萧条的年代，百业凋敝"),
-            ("great_leap", "世界：大跃进的年代，全民炼钢，吃公社食堂"),
             ("crime_city", "世界：犯罪横行的阳光都市，人人都想捞一票"),
-            ("late_qing", "世界：清朝末年，洋人的黑船开到了家门口"),
             ("beastfolk_town", "世界：人与兽人混居的市井小城，日子邋遢散漫"),
             ("cataclysm", "世界：大灾变降临的一年，山崩海啸，人人逃难"),
             ("ninja_village", "世界：忍者的隐里"),
             ("fairy_tale", "世界：童话世界，公主、城堡与会说话的动物"),
             ("vikings", "世界：维京海盗的时代"),
             ("vedic", "世界：吠陀时代"),
-            ("edo", "世界：江户幕府的时代"),
             ("mesopotamia", "世界：两河流域的美索不达米亚"),
             ("dinosaur_age", "世界：恐龙横行的时代"),
             ("atlantis", "世界：亚特兰蒂斯，人人耽于享受：泡汤、按摩、桑拿、美酒、烟草与药草，没有武器，爱穿漂亮衣服，爱照镜子"),
@@ -1177,8 +1169,8 @@ mod tests {
         // worlds-the-nature-class-world-rules-four-give-items-and-two-life-
         // events-design.md §3.2).
         assert_eq!(
-            line(json!(["edo", "no_firearms", "always_raining"])),
-            "TestPersona；世界：江户幕府的时代 + 没有热兵器的世界 + 雨下个不停的世界"
+            line(json!(["ancient", "no_firearms", "always_raining"])),
+            "TestPersona；世界：古代 + 没有热兵器的世界 + 雨下个不停的世界"
         );
         assert_eq!(
             line(json!([
