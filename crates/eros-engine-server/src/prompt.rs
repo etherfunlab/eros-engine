@@ -917,6 +917,9 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
             },
             None => "想让你换身衣服".into(),
         },
+        UserAction::AskWearAccessory { accessory } => {
+            format!("想让你{}{}", accessory.verb(), accessory.zh())
+        }
         UserAction::ShowerTogether => "想和你一起淋浴".into(),
         UserAction::BathTogether => "想和你一起泡澡".into(),
         UserAction::SaunaTogether => "想和你一起蒸桑拿".into(),
@@ -2152,7 +2155,9 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
 }
 
 /// What `accept` and `refuse` mean on an `ask_wear` (spec
-/// 2026-12-01-ask-wear-design.md §7): 换上 and 不换, and for `topless` how far
+/// 2026-12-01-ask-wear-design.md §7) or an `ask_wear_accessory` (spec
+/// 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+/// design.md §4.2): 换上 and 不换, 戴上 and 不戴 (涂上 and 不涂 for lipstick), and for `topless` how far
 /// a yes goes, for `leaf` what she has on (spec 2026-12-09-world-classes-six-
 /// together-actions-leaf-makeup-thunder-design.md §3). `None` for every other
 /// action.
@@ -2168,6 +2173,10 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             ..
         } => Some(("只用几片树叶遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
+        UserAction::AskWearAccessory {
+            accessory: eros_engine_core::types::Accessory::Lipstick,
+        } => Some(("涂上", "不涂")),
+        UserAction::AskWearAccessory { .. } => Some(("戴上", "不戴")),
         _ => None,
     }
 }
@@ -13999,6 +14008,24 @@ mod tests {
                 }
                 assert_eq!(water_clothing(Some(SkiingTogether), &wear), None);
             }
+        }
+    }
+
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.2: the action's line and its two outcomes.
+    #[test]
+    fn an_accessory_has_its_phrase_and_outcomes() {
+        use eros_engine_core::types::Accessory;
+        for (accessory, phrase, outcomes) in [
+            (Accessory::Mask, "想让你戴上口罩", ("戴上", "不戴")),
+            (Accessory::Necklace, "想让你戴上项链", ("戴上", "不戴")),
+            (Accessory::Earrings, "想让你戴上耳环", ("戴上", "不戴")),
+            (Accessory::Lipstick, "想让你涂上口红", ("涂上", "不涂")),
+        ] {
+            let a = UserAction::AskWearAccessory { accessory };
+            assert_eq!(action_phrase(&a), phrase);
+            assert_eq!(action_subject(&a, None), format!("对方{phrase}"));
+            assert_eq!(ask_wear_outcomes(&a), Some(outcomes));
         }
     }
 

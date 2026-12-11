@@ -4250,6 +4250,16 @@
   },
   "components": {
     "schemas": {
+      "AccessoryDto": {
+        "type": "string",
+        "description": "What an `ask_wear_accessory` asks her to put on.",
+        "enum": [
+          "mask",
+          "necklace",
+          "earrings",
+          "lipstick"
+        ]
+      },
       "ActionResponseDto": {
         "type": "string",
         "description": "The persona's response to an action, as history reports it.",
@@ -9129,6 +9139,17 @@
           "type"
         ],
         "properties": {
+          "accessory": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AccessoryDto",
+                "description": "`ask_wear_accessory` only, and required there: what she puts on over\nwhat she wears, one of `mask`, `necklace`, `earrings`, `lipstick`."
+              }
+            ]
+          },
           "active": {
             "oneOf": [
               {
@@ -9298,6 +9319,7 @@
           "strip",
           "ask_strip",
           "ask_wear",
+          "ask_wear_accessory",
           "shower_together",
           "bath_together",
           "sauna_together",

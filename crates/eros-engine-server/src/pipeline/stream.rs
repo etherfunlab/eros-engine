@@ -2933,6 +2933,7 @@ fn is_picture_action(action: &eros_engine_core::types::UserAction) -> bool {
             | UserAction::AskStrip
             | UserAction::AskDancing { .. }
             | UserAction::AskWear { .. }
+            | UserAction::AskWearAccessory { .. }
     ) || action.together_kind().is_some()
 }
 
@@ -3210,6 +3211,7 @@ pub(crate) fn action_text(
                 eros_engine_core::types::UserAction::AskDancing { .. }
                 | eros_engine_core::types::UserAction::AskStrip
                 | eros_engine_core::types::UserAction::AskWear { .. }
+                | eros_engine_core::types::UserAction::AskWearAccessory { .. }
                 | eros_engine_core::types::UserAction::Bet
                 | eros_engine_core::types::UserAction::PlayMahjong
                 | eros_engine_core::types::UserAction::PlayPoker
@@ -26536,6 +26538,9 @@ data: [DONE]\n\n";
             RideHorseTogether,
             StreakTogether,
             DrinkTogether,
+            eros_engine_core::types::UserAction::AskWearAccessory {
+                accessory: eros_engine_core::types::Accessory::Necklace,
+            },
         ] {
             assert!(is_picture_action(&a), "{a:?}");
             cases.extend([
