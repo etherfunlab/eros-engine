@@ -456,6 +456,11 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7.1: [eros-character-v1.7.1.md](eros-character-v1.7.1.md).
+The engine reads a card of every version with 1.7.1's world list: `edo`,
+`great_leap`, `late_qing` and `war_torn` below read as `modern`
+([the migrating guide](../migrating/v3-0-1-accessory-and-four-worlds.md)).
+
 - **1.7** lets `setting` be an array of two to five worlds, adds the
   `lucky`, `cute`, `loves_stealing` and `funny` keys, and has eighty-nine values
   of `setting`: thirty-eight more than 1.6.2, without fourteen of 1.6.2's

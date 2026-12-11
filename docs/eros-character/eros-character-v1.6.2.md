@@ -257,10 +257,12 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7: [eros-character-v1.7.md](eros-character-v1.7.md). The
-engine reads a card of every version with 1.7's world list: a `setting` value
-above that is not among its eighty-nine reads as `modern`, and `steppe` is the
-grassland of today ([the migrating guide](../migrating/v3-0-0-the-world-list.md)).
+The current version is 1.7.1: [eros-character-v1.7.1.md](eros-character-v1.7.1.md).
+The engine reads a card of every version with 1.7.1's world list: a `setting`
+value above that is not among its eighty-five reads as `modern`, and `steppe`
+is the grassland of today (the migrating guides for
+[v3.0.0](../migrating/v3-0-0-the-world-list.md) and
+[v3.0.1](../migrating/v3-0-1-accessory-and-four-worlds.md)).
 
 - **1.6.2** adds thirty-seven values of `setting`, from `wizard_school` to
   `arabian_nights`, and no key. Nothing else about the document changes.
