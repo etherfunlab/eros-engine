@@ -5523,8 +5523,9 @@ pub(crate) async fn build_delegated_image_prompt_for(
         None => None,
     };
     let (clothing, dressed_by) = facts
-        .worn(plan, dressed.as_ref().and_then(|d| d.clothing.as_deref()))
+        .dressed(plan, dressed.as_ref().and_then(|d| d.clothing.as_deref()))
         .unzip();
+    let clothing = clothing.as_deref();
     // A blank winner is the slot's `（无）`, which names no source (spec
     // 2026-11-28-wardrobe-steward-design.md §9).
     let clothing_source = dressed_by.filter(|_| clothing.is_some_and(|c| !c.trim().is_empty()));
@@ -5654,13 +5655,21 @@ pub(crate) async fn build_delegated_image_prompt_for(
     if let Some(by) = clothing_source {
         compose_inputs["clothing_source"] = by.into();
     }
+    // An accessory over her stored outfit keeps that outfit's `wear` (spec
+    // 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    // design.md §4.4).
+    let base_wear = facts.accessory_base().and_then(|w| w.wear);
     let wear = facts
         .asked
         .as_ref()
         .map(|a| a.wear)
-        .or(facts.inherited.as_deref());
+        .or(facts.inherited.as_deref())
+        .or(base_wear.as_deref());
     if let Some(wear) = wear {
         compose_inputs["wear"] = wear.into();
+    }
+    if let Some(a) = facts.accessory {
+        compose_inputs["accessory"] = a.as_str().into();
     }
     // Her outfit onto the scene state, with the values the audit row records
     // (spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2): a picture
@@ -7793,6 +7802,16 @@ pub(crate) fn run_stream_with(
                     engine_clothing: clothing_override,
                     inherited,
                     asked,
+                    // Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-
+                    // and-card-v1-7-1-design.md §4.3.
+                    accessory: user_msg
+                        .action
+                        .as_ref()
+                        .and_then(eros_engine_core::types::UserAction::accessory)
+                        .filter(|_| {
+                            plan.action_response
+                                == Some(eros_engine_core::types::ActionResponse::Accept)
+                        }),
                     user_text: user_msg.content.clone(),
                     action: user_msg.action.clone(),
                     action_undress,
@@ -37664,6 +37683,37 @@ data: [DONE]\n\n"
         );
     }
 
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.2: the judge's line of an `ask_wear_accessory`, open and
+    /// decided as refused.
+    #[test]
+    fn the_judge_line_of_an_accessory_says_what_an_accept_means() {
+        use eros_engine_core::types::{Accessory, ActionResponse, Event, UserAction};
+        let t = JudgeTranscript::default();
+        let mut input = fixture_decision_input();
+        if let Event::UserMessage { action, .. } = &mut input.event {
+            *action = Some(UserAction::AskWearAccessory {
+                accessory: Accessory::Lipstick,
+            });
+        }
+        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        assert!(
+            open.contains("[用户动作] 对方想让你涂上口红（accept：涂上；refuse：不涂）\n"),
+            "{open}"
+        );
+        let refused = build_pde_ctx_decided(
+            &t,
+            &input,
+            false,
+            None,
+            None,
+            None,
+            None,
+            Some(ActionResponse::Refuse),
+        );
+        assert!(refused.contains("，这次你不会答应\n"), "{refused}");
+    }
+
     /// An accepted `ask_wear` shows her picture, as an accepted
     /// `ask_dancing` does.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -39033,6 +39083,93 @@ data: [DONE]\n\n"
         assert_eq!(inputs["wear"], "maid", "{inputs}");
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
         assert_eq!(inputs["wardrobe"]["asked"], "女仆装", "{inputs}");
+    }
+
+    /// The tweak of an `ask_wear_accessory` turn: pictures allowed.
+    fn asking_accessory(
+        accessory: eros_engine_core::types::Accessory,
+    ) -> impl FnOnce(&mut PersistedUserMessage) {
+        move |m| {
+            m.image = Some(Default::default());
+            m.action = Some(eros_engine_core::types::UserAction::AskWearAccessory { accessory });
+        }
+    }
+
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.3, §4.4: an accepted accessory goes over her stored
+    /// outfit, whose source and `wear` the picture and the scene state keep,
+    /// and the steward is not asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_accessory_keeps_her_outfit_and_records_it(pool: PgPool) {
+        use eros_engine_core::types::Accessory::Necklace;
+        let (frames, mock, session) = steward_turn_seeded(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "白T恤")),
+                ("primary", primary_replies()),
+            ],
+            Some(ask_accepted()),
+            None,
+            &[(
+                5,
+                serde_json::json!({"clothing": "女仆装", "clothing_source": "engine", "wear": "maid"}),
+            )],
+            asking_accessory(Necklace),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        assert!(payloads_to(&mock, "steward").await.is_empty());
+        assert_eq!(composer_slot(&mock).await, "女仆装，戴着项链");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "女仆装，戴着项链", "{inputs}");
+        assert_eq!(inputs["clothing_source"], "engine", "{inputs}");
+        assert_eq!(inputs["wear"], "maid", "{inputs}");
+        assert_eq!(inputs["accessory"], "necklace", "{inputs}");
+        assert_eq!(
+            stored_outfit(&pool, session).await.as_deref(),
+            Some("女仆装，戴着项链")
+        );
+    }
+
+    /// §4.3: without a stored outfit the steward dresses her as on any
+    /// picture turn, told of the change and asked for no outfit, and the
+    /// accessory goes over its answer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accessory_without_a_stored_outfit_goes_over_the_stewards_answer(pool: PgPool) {
+        use eros_engine_core::types::Accessory::Lipstick;
+        let (frames, mock, session) = steward_turn_seeded(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "白T恤")),
+                ("primary", primary_replies()),
+            ],
+            Some(ask_accepted()),
+            None,
+            &[],
+            asking_accessory(Lipstick),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let steward = payloads_to(&mock, "steward").await;
+        assert_eq!(steward.len(), 1);
+        assert!(!steward[0].contains("[对方想让她换上]"), "{}", steward[0]);
+        assert!(
+            steward[0].contains("刚涂上对方想看的口红，正在给对方看"),
+            "{}",
+            steward[0]
+        );
+        assert_eq!(composer_slot(&mock).await, "白T恤，涂着口红");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+        assert_eq!(inputs["accessory"], "lipstick", "{inputs}");
+        assert!(inputs.get("wear").is_none(), "{inputs}");
+        assert_eq!(
+            stored_outfit(&pool, session).await.as_deref(),
+            Some("白T恤，涂着口红")
+        );
     }
 
     /// The outfit the scene state holds for the instance of `session`.
