@@ -12,6 +12,8 @@ No migration, route, frame, config key or card key. `art_metadata.setting` break
 
 The other notes for this release are [the World system follows the card, and character card 1.7](v3-0-0-world-system-follows-the-card.md).
 
+v3.0.1 removed four more keys, `edo`, `great_leap`, `late_qing` and `war_torn`, which leaves eighty-five worlds; the rows below that named one now name what replaces it ([`ask_wear_accessory`, four worlds removed, and character card 1.7.1](v3-0-1-accessory-and-four-worlds.md)).
+
 The rules are in:
 - [the character card](../eros-character/eros-character-v1.7.md#the-worlds) (every world, its class, its list and its line; the world rules);
 - [her world](../life-events-needs.md#her-world), [world rules](../life-events-needs.md#world-rules), [several worlds](../life-events-needs.md#several-worlds) and [an idea, and creating](../life-events-needs.md#an-idea-and-creating);
@@ -22,7 +24,7 @@ The rules are in:
 
 **The world on a card only decides which setting one character lives in.** A finer worldview is written in the card's `backstory`, or in the World system's [worldview](../world-system.md#worldview).
 
-- **A world names no present-day place.** No key and no line is a country, a region or a city of today. An era or a civilisation of the past is a setting (`shang`, `edo`, `ancient_rome`).
+- **A world names no present-day place.** No key and no line is a country, a region or a city of today. An era or a civilisation of the past is a setting (`shang`, `vikings`, `ancient_rome`).
 - **A world that the others and the card's text can say is not a key.** That is one remaining world and text, several worlds in an array, or both.
 - **A premise is a key only when the engine shows it or the card's text cannot carry it.**
 
@@ -92,8 +94,8 @@ A city is `modern`. Herders on the grassland are `steppe`, a fishing village or 
 | The world | `setting` |
 |---|---|
 | interwar Vienna | `great_depression` |
-| the Balkan powder keg | `war_torn` |
-| Victorian Hong Kong | `late_qing` |
+| the Balkan powder keg | `upheaval` |
+| Victorian Hong Kong | `industrial_revolution` |
 | the Republic of China | `upheaval` |
 | the Holy Roman Empire, the feudal wars | `medieval` |
 | Babylon | `mesopotamia` |

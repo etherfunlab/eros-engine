@@ -89,7 +89,7 @@ tone. BYOC does not serve life events yet.
 
 ## Versions
 
-The current version is 1.7: [eros-character-v1.7.md](eros-character-v1.7.md).
+The current version is 1.7.1: [eros-character-v1.7.1.md](eros-character-v1.7.1.md).
 
 - **1.1** adds the `gluttony` habit key and the `setting`, `hygienic`,
   `employed`, `outdoorsy` and `moody` keys. Nothing else about the document changes.
