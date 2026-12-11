@@ -1680,6 +1680,33 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.2: no world refuses an accessory, a world without clothes
+    /// or one that rules out kinds of clothes included, and no taste rolls it.
+    #[test]
+    fn an_accessory_is_not_about_clothes() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        use crate::types::Accessory;
+        for accessory in Accessory::ALL {
+            let a = action_msg(UserAction::AskWearAccessory { accessory });
+            for s in [
+                Setting::Unclothed,
+                Setting::NoUnderwear,
+                Setting::NoOuterwear,
+                Setting::LeafClothes,
+                Setting::Modern,
+            ] {
+                assert!(!world_ruled_out(&a, s), "{accessory:?} {s:?}");
+            }
+            let p = PersonaTraits {
+                naturism: Taste::Dislike,
+                risky: Taste::Dislike,
+                ..Default::default()
+            };
+            assert_eq!(taste_roll(&a, &p, 0.0), None, "{accessory:?}");
+        }
+    }
+
     /// §2.4: no naturism roll in a world without clothes.
     #[test]
     fn no_naturism_roll_in_a_world_without_clothes() {
@@ -1908,7 +1935,7 @@ mod tests {
     fn the_v1_6_2_worlds_rule_out_what_they_lack() {
         use crate::events::Setting::{
             BodyCult, BoomYears, DrownedWorld, Frozen, LastTrain, Literati, Outbreak, Rebuilding,
-            Savanna, Technocracy, UncannyPowers, Upheaval, WarTorn, WizardSchool,
+            Savanna, Technocracy, UncannyPowers, Upheaval, WartimeSpy, WizardSchool,
         };
         let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
         for (action, lacking, having) in [
@@ -1916,7 +1943,7 @@ mod tests {
                 UserAction::FightTogether,
                 vec![Technocracy, Upheaval, Rebuilding, BoomYears],
                 vec![
-                    WarTorn,
+                    WartimeSpy,
                     UncannyPowers,
                     Outbreak,
                     DrownedWorld,
@@ -1927,7 +1954,9 @@ mod tests {
             ),
             (
                 UserAction::DiscoTogether,
-                vec![Upheaval, WarTorn, Rebuilding, Frozen, LastTrain, BodyCult],
+                vec![
+                    Upheaval, WartimeSpy, Rebuilding, Frozen, LastTrain, BodyCult,
+                ],
                 vec![Technocracy, BoomYears],
             ),
             (
@@ -1943,7 +1972,7 @@ mod tests {
             (
                 UserAction::BuyCarTogether,
                 vec![DrownedWorld, LastTrain, Literati, Savanna],
-                vec![Frozen, WarTorn, BoomYears],
+                vec![Frozen, WartimeSpy, BoomYears],
             ),
         ] {
             for s in lacking {
@@ -3886,7 +3915,7 @@ mod tests {
                 Worlds::from(*world),
                 Worlds::of(&[place, *world]),
                 Worlds::of(&[*world, place]),
-                Worlds::of(&[Setting::Dream, *world, Setting::WarTorn]),
+                Worlds::of(&[Setting::Dream, *world, Setting::WartimeSpy]),
             ] {
                 for e in refused {
                     assert!(world_ruled_out(e, worlds), "{e:?} in {worlds:?}");
@@ -3921,15 +3950,15 @@ mod tests {
         assert!(world_ruled_out(&fight, Setting::Atlantis));
         assert!(world_ruled_out(
             &fight,
-            Worlds::of(&[Setting::WarTorn, Setting::Atlantis])
+            Worlds::of(&[Setting::WartimeSpy, Setting::Atlantis])
         ));
         assert!(!world_ruled_out(
             &fight,
-            Worlds::of(&[Setting::WarTorn, Setting::NoFirearms])
+            Worlds::of(&[Setting::WartimeSpy, Setting::NoFirearms])
         ));
         assert!(!world_ruled_out(
             &knife,
-            Worlds::of(&[Setting::WarTorn, Setting::NoFirearms])
+            Worlds::of(&[Setting::WartimeSpy, Setting::NoFirearms])
         ));
     }
 

@@ -9,7 +9,7 @@
 use uuid::Uuid;
 
 use eros_engine_core::events::Undress;
-use eros_engine_core::types::{ActionPlan, ActionResponse, UserAction};
+use eros_engine_core::types::{Accessory, ActionPlan, ActionResponse, UserAction};
 use eros_engine_store::image_events::LastWorn;
 use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
@@ -164,6 +164,9 @@ pub(crate) struct TurnFacts {
     pub inherited: Option<String>,
     /// The accepted `ask_wear`.
     pub asked: Option<AskedWear>,
+    /// The accepted `ask_wear_accessory`'s accessory (spec 2026-12-11-ask-
+    /// wear-accessory-four-worlds-removed-and-card-v1-7-1-design.md §4.3).
+    pub accessory: Option<Accessory>,
     /// The user's text as the reply model reads it.
     pub user_text: String,
     /// The picture the user sent, described or not.
@@ -235,16 +238,26 @@ impl TurnFacts {
 
     /// What she has on in this turn and who dressed her, the first source that
     /// has a value (spec 2026-12-04-turn-facts-and-scene-state-design.md
-    /// §4.5): the engine's clothing, the plan's, the steward's answer when one
-    /// is passed, an accepted `ask_wear`'s words. A set value that is blank
-    /// wins.
+    /// §4.5): the engine's clothing, on an accepted accessory her stored
+    /// outfit ([`Self::accessory_base`], by its own source), the plan's, the
+    /// steward's answer when one is passed, an accepted `ask_wear`'s words. A
+    /// set value that is blank wins. [`Self::dressed`] adds the accessory.
     pub(crate) fn worn<'a>(
         &'a self,
         plan: &'a ActionPlan,
         steward: Option<&'a str>,
     ) -> Option<(&'a str, &'static str)> {
+        let stored = self.accessory_outfit();
         [
             (self.engine_clothing.as_deref(), BY_ENGINE),
+            (
+                stored.map(|o| o.clothing.as_str()),
+                stored.map_or(BY_ENGINE, |o| match o.source.as_deref() {
+                    Some(BY_PLAN) => BY_PLAN,
+                    Some(BY_STEWARD) => BY_STEWARD,
+                    _ => BY_ENGINE,
+                }),
+            ),
             (plan.clothing.as_deref(), BY_PLAN),
             (steward, BY_STEWARD),
             (
@@ -256,10 +269,56 @@ impl TurnFacts {
         .find_map(|(line, by)| line.map(|line| (line, by)))
     }
 
-    /// Whether the steward is asked: neither the engine nor the plan dresses
-    /// her.
+    /// [`Self::worn`] with the accepted accessory's phrase after a line that
+    /// is not blank: `{line}，{phrase}`, a line that already has the phrase
+    /// left as it is (spec 2026-12-11-ask-wear-accessory-four-worlds-removed-
+    /// and-card-v1-7-1-design.md §4.3).
+    pub(crate) fn dressed(
+        &self,
+        plan: &ActionPlan,
+        steward: Option<&str>,
+    ) -> Option<(String, &'static str)> {
+        let (line, by) = self.worn(plan, steward)?;
+        let line = match self.accessory {
+            Some(a) if !line.trim().is_empty() && !line.contains(a.worn()) => {
+                format!("{line}，{}", a.worn())
+            }
+            _ => line.to_string(),
+        };
+        Some((line, by))
+    }
+
+    /// The stored outfit an accepted accessory goes over: inside the window
+    /// and not blank, whoever dressed her, when the engine does not dress her
+    /// this turn.
+    fn accessory_outfit(&self) -> Option<&eros_engine_store::scene_state::StoredOutfit> {
+        self.accessory?;
+        if self.engine_clothing.is_some() {
+            return None;
+        }
+        self.before
+            .outfit
+            .as_ref()
+            .filter(|o| within_window(o.seconds_ago) && !o.clothing.trim().is_empty())
+    }
+
+    /// [`Self::accessory_outfit`] as the picture's record reads it: its line,
+    /// source and `wear`.
+    pub(crate) fn accessory_base(&self) -> Option<LastWorn> {
+        self.accessory_outfit().map(|o| LastWorn {
+            clothing: o.clothing.clone(),
+            source: o.source.clone(),
+            wear: o.wear.clone(),
+            minutes: (o.seconds_ago / 60) as i32,
+        })
+    }
+
+    /// Whether the steward is asked: neither the engine, the stored outfit an
+    /// accessory goes over, nor the plan dresses her.
     pub(crate) fn needs_steward(&self, plan: &ActionPlan) -> bool {
-        self.engine_clothing.is_none() && plan.clothing.is_none()
+        self.engine_clothing.is_none()
+            && self.accessory_outfit().is_none()
+            && plan.clothing.is_none()
     }
 
     /// The reply's outfit line: [`Self::worn`] without a steward. A blank
@@ -272,8 +331,8 @@ impl TurnFacts {
         plan: &ActionPlan,
         carried: Option<String>,
     ) -> Option<String> {
-        let line = match self.worn(plan, None) {
-            Some((line, _)) => (!line.trim().is_empty()).then(|| line.to_string()),
+        let line = match self.dressed(plan, None) {
+            Some((line, _)) => (!line.trim().is_empty()).then_some(line),
             None if self.asked.is_some() => None,
             None => carried,
         };
@@ -353,12 +412,16 @@ impl TurnFacts {
     /// doing, and on a turn that accepts an `ask_wear` the change after it
     /// (spec 2026-12-05-ask-wear-turn-picture-inputs-design.md §4.2).
     pub(crate) fn picture_state(&self) -> Option<String> {
-        if self.asked.is_none() {
-            return self.doing.clone();
-        }
+        let changed = match (&self.asked, self.accessory) {
+            (Some(_), _) => CHANGED.to_string(),
+            // Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-
+            // card-v1-7-1-design.md §4.3.
+            (None, Some(a)) => format!("刚{}对方想看的{}，正在给对方看", a.verb(), a.zh()),
+            (None, None) => return self.doing.clone(),
+        };
         Some(match self.doing.as_deref() {
-            Some(doing) => format!("{doing}；{CHANGED}"),
-            None => CHANGED.to_string(),
+            Some(doing) => format!("{doing}；{changed}"),
+            None => changed,
         })
     }
 
@@ -411,7 +474,7 @@ mod tests {
     use super::*;
     use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
     use crate::prompt::{half_undressed, EventLines};
-    use eros_engine_core::types::{ActionPlan, ActionType, ImageRef, ReplyStyle};
+    use eros_engine_core::types::{Accessory, ActionPlan, ActionType, ImageRef, ReplyStyle};
     use eros_engine_store::scene_state::StoredOutfit;
 
     fn plan(clothing: Option<&str>) -> ActionPlan {
@@ -898,6 +961,140 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    // ── `ask_wear_accessory` (spec 2026-12-11-ask-wear-accessory-four-worlds-
+    // removed-and-card-v1-7-1-design.md §4.3) ──
+
+    fn with(f: TurnFacts, accessory: Accessory) -> TurnFacts {
+        TurnFacts {
+            accessory: Some(accessory),
+            ..f
+        }
+    }
+
+    #[test]
+    fn an_accessory_layers_over_the_stored_outfit() {
+        let f = with(
+            stored("女仆装", Some("steward"), None, 600),
+            Accessory::Necklace,
+        );
+        assert!(!f.needs_steward(&plan(None)));
+        assert_eq!(
+            f.dressed(&plan(Some("毛衣")), Some("衬衫")),
+            Some(("女仆装，戴着项链".to_string(), BY_STEWARD))
+        );
+        assert_eq!(
+            f.accessory_base().map(|w| w.clothing),
+            Some("女仆装".to_string())
+        );
+        let f = with(
+            stored("比基尼", Some("engine"), Some("swimsuit"), 600),
+            Accessory::Lipstick,
+        );
+        assert_eq!(
+            f.dressed(&plan(None), None),
+            Some(("比基尼，涂着口红".to_string(), BY_ENGINE))
+        );
+        assert_eq!(
+            f.accessory_base().and_then(|w| w.wear),
+            Some("swimsuit".to_string())
+        );
+        assert_eq!(
+            f.reply_outfit(&plan(None), None).as_deref(),
+            Some("比基尼，涂着口红")
+        );
+    }
+
+    #[test]
+    fn the_engines_clothing_is_the_accessory_base() {
+        let f = with(
+            TurnFacts {
+                engine_clothing: Some("什么都没穿".into()),
+                ..stored("女仆装", Some("steward"), None, 600)
+            },
+            Accessory::Necklace,
+        );
+        assert_eq!(f.accessory_base(), None);
+        assert_eq!(
+            f.dressed(&plan(None), None),
+            Some(("什么都没穿，戴着项链".to_string(), BY_ENGINE))
+        );
+    }
+
+    #[test]
+    fn a_second_accessory_is_appended_once() {
+        let f = with(
+            stored("女仆装，戴着项链", Some("steward"), None, 600),
+            Accessory::Necklace,
+        );
+        assert_eq!(
+            f.dressed(&plan(None), None).map(|(l, _)| l).as_deref(),
+            Some("女仆装，戴着项链")
+        );
+        let f = TurnFacts {
+            accessory: Some(Accessory::Earrings),
+            ..f
+        };
+        assert_eq!(
+            f.dressed(&plan(None), None).map(|(l, _)| l).as_deref(),
+            Some("女仆装，戴着项链，戴着耳环")
+        );
+    }
+
+    #[test]
+    fn an_old_or_blank_outfit_is_no_base() {
+        for f in [
+            stored("女仆装", Some("steward"), None, 46 * 60),
+            stored("  ", Some("steward"), None, 60),
+            TurnFacts::default(),
+        ] {
+            let f = with(f, Accessory::Necklace);
+            assert_eq!(f.accessory_base(), None);
+            assert!(f.needs_steward(&plan(None)));
+            assert_eq!(
+                f.dressed(&plan(Some("毛衣")), None),
+                Some(("毛衣，戴着项链".to_string(), BY_PLAN))
+            );
+            assert_eq!(
+                f.dressed(&plan(None), Some("衬衫")),
+                Some(("衬衫，戴着项链".to_string(), BY_STEWARD))
+            );
+            assert_eq!(f.dressed(&plan(None), None), None);
+        }
+    }
+
+    #[test]
+    fn no_accessory_no_base_and_no_phrase() {
+        let f = stored("女仆装", Some("steward"), None, 600);
+        assert_eq!(f.accessory_base(), None);
+        assert!(f.needs_steward(&plan(None)));
+        assert_eq!(
+            f.dressed(&plan(Some("毛衣")), None),
+            Some(("毛衣".to_string(), BY_PLAN))
+        );
+    }
+
+    #[test]
+    fn the_accessory_states_the_change() {
+        let f = with(
+            TurnFacts {
+                doing: Some("在看书".into()),
+                ..Default::default()
+            },
+            Accessory::Necklace,
+        );
+        assert_eq!(
+            f.picture_state().as_deref(),
+            Some("在看书；刚戴上对方想看的项链，正在给对方看")
+        );
+        let f = with(TurnFacts::default(), Accessory::Lipstick);
+        assert_eq!(
+            f.picture_state().as_deref(),
+            Some("刚涂上对方想看的口红，正在给对方看")
+        );
+        let f = with(TurnFacts::default(), Accessory::Mask);
+        assert_eq!(f.picture_scene("场景"), "场景");
     }
 
     #[test]

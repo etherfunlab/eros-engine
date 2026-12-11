@@ -738,6 +738,7 @@ mod tests {
                 place: None,
                 content: None,
                 fkk: None,
+                accessory: None,
             }),
             ..Default::default()
         };

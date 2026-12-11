@@ -170,6 +170,7 @@ pub enum UserActionKind {
     Strip,
     AskStrip,
     AskWear,
+    AskWearAccessory,
     ShowerTogether,
     BathTogether,
     SaunaTogether,
@@ -676,6 +677,32 @@ pub struct UserActionDto {
     /// outfit half undressed, for that turn; `topless` ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fkk: Option<bool>,
+    /// `ask_wear_accessory` only, and required there: what she puts on over
+    /// what she wears, one of `mask`, `necklace`, `earrings`, `lipstick`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accessory: Option<AccessoryDto>,
+}
+
+/// What an `ask_wear_accessory` asks her to put on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessoryDto {
+    Mask,
+    Necklace,
+    Earrings,
+    Lipstick,
+}
+
+impl From<AccessoryDto> for eros_engine_core::types::Accessory {
+    fn from(a: AccessoryDto) -> Self {
+        use eros_engine_core::types::Accessory;
+        match a {
+            AccessoryDto::Mask => Accessory::Mask,
+            AccessoryDto::Necklace => Accessory::Necklace,
+            AccessoryDto::Earrings => Accessory::Earrings,
+            AccessoryDto::Lipstick => Accessory::Lipstick,
+        }
+    }
 }
 
 impl UserActionDto {
@@ -766,6 +793,9 @@ impl UserActionDto {
                     .into(),
             );
         }
+        if self.accessory.is_some() && self.kind != UserActionKind::AskWearAccessory {
+            return Err("action.accessory is only for ask_wear_accessory".into());
+        }
         let action = match self.kind {
             UserActionKind::Give => {
                 let item = self.item.ok_or("action.item is required for give")?;
@@ -809,6 +839,17 @@ impl UserActionDto {
             UserActionKind::AskWear => {
                 let (style, name) = wear(self)?;
                 UserAction::AskWear { style, name }
+            }
+            UserActionKind::AskWearAccessory => {
+                if self.name.is_some() {
+                    return Err("action.name is not for ask_wear_accessory".into());
+                }
+                UserAction::AskWearAccessory {
+                    accessory: self
+                        .accessory
+                        .ok_or("action.accessory is required for ask_wear_accessory")?
+                        .into(),
+                }
             }
             UserActionKind::ShowerTogether => UserAction::ShowerTogether,
             UserActionKind::BathTogether => UserAction::BathTogether,
@@ -1212,15 +1253,20 @@ pub(crate) fn validate_payload(req: &StreamSendRequest) -> Result<(), AppError> 
     // An `ask_wear` dresses her by itself; a named outfit would be a second
     // dresser. A blank outfit reads as absent (spec 2026-12-01-ask-wear-
     // design.md §6).
-    if matches!(
-        req.action.as_ref().map(|a| a.kind),
-        Some(UserActionKind::AskWear)
-    ) && matches!(validated_outfit(req.outfit.as_deref()), Ok(Some(_)))
+    // An `ask_wear_accessory` keeps what she wears (spec 2026-12-11-ask-wear-
+    // accessory-four-worlds-removed-and-card-v1-7-1-design.md §4.1).
+    let dresses = match req.action.as_ref().map(|a| a.kind) {
+        Some(UserActionKind::AskWear) => Some("ask_wear"),
+        Some(UserActionKind::AskWearAccessory) => Some("ask_wear_accessory"),
+        _ => None,
+    };
+    if let Some(kind) =
+        dresses.filter(|_| matches!(validated_outfit(req.outfit.as_deref()), Ok(Some(_))))
     {
         return Err(AppError::StreamPre(StreamPreError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             code: "unprocessable",
-            message: "action ask_wear takes no outfit".into(),
+            message: format!("action {kind} takes no outfit"),
             user_message: "动作无效".into(),
             original_user_message_id: None,
         }));
@@ -5637,6 +5683,7 @@ mod validate_payload_tests {
             place: None,
             content: None,
             fkk: None,
+            accessory: None,
         }
     }
 
@@ -5659,6 +5706,7 @@ mod validate_payload_tests {
             place: None,
             content: None,
             fkk: None,
+            accessory: None,
         }
     }
 
@@ -6214,6 +6262,7 @@ mod validate_payload_tests {
             place: None,
             content: None,
             fkk: None,
+            accessory: None,
         }
     }
 
@@ -6253,6 +6302,7 @@ mod validate_payload_tests {
             place: None,
             content: None,
             fkk: None,
+            accessory: None,
         }
     }
 
@@ -7034,6 +7084,69 @@ mod validate_payload_tests {
 
     fn dto(action: serde_json::Value) -> UserActionDto {
         serde_json::from_value(action).unwrap()
+    }
+
+    // ── `ask_wear_accessory` (spec 2026-12-11-ask-wear-accessory-four-worlds-
+    // removed-and-card-v1-7-1-design.md §4.1) ──
+
+    #[test]
+    fn an_ask_wear_accessory_takes_an_accessory() {
+        use eros_engine_core::types::{Accessory, UserAction};
+        for accessory in Accessory::ALL {
+            let a = dto(serde_json::json!({
+                "type": "ask_wear_accessory",
+                "accessory": accessory.as_str(),
+            }));
+            assert_eq!(
+                a.to_core().unwrap(),
+                UserAction::AskWearAccessory { accessory }
+            );
+        }
+        let unknown: Result<UserActionDto, _> = serde_json::from_value(
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "hat"}),
+        );
+        assert!(unknown.is_err(), "an unknown accessory does not parse");
+    }
+
+    #[test]
+    fn an_ask_wear_accessory_is_checked() {
+        let missing = dto(serde_json::json!({"type": "ask_wear_accessory"}));
+        assert_eq!(
+            missing.to_core().unwrap_err(),
+            "action.accessory is required for ask_wear_accessory"
+        );
+        for other in [
+            serde_json::json!({"type": "kiss", "accessory": "mask"}),
+            serde_json::json!({"type": "ask_wear", "accessory": "mask"}),
+        ] {
+            assert_eq!(
+                dto(other).to_core().unwrap_err(),
+                "action.accessory is only for ask_wear_accessory"
+            );
+        }
+        for bad in [
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "mask", "style": "maid"}),
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "mask", "name": "x"}),
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "mask", "fkk": true}),
+        ] {
+            assert!(dto(bad.clone()).to_core().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ask_wear_accessory_with_an_outfit_is_refused() {
+        let mut r = base();
+        r.action = Some(dto(
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "necklace"}),
+        ));
+        r.outfit = Some("红色旗袍".into());
+        let Err(AppError::StreamPre(e)) = validate_payload(&r) else {
+            panic!("an ask_wear_accessory with an outfit is refused");
+        };
+        assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(e.message, "action ask_wear_accessory takes no outfit");
+        r.outfit = None;
+        assert!(validate_payload(&r).is_ok());
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §5.1; spec 2026-12-05-

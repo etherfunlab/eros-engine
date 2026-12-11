@@ -187,6 +187,13 @@ pub enum UserAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// The user asks her to put one accessory on over what she wears;
+    /// accepted, the turn shows her picture in it, her clothes unchanged
+    /// (spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-
+    /// v1-7-1-design.md §4). It places no event; its group is general.
+    AskWearAccessory {
+        accessory: Accessory,
+    },
     /// The user asks to shower, take a bath or take a sauna with her (spec
     /// 2026-11-20-together-actions-state-in-picture-and-genome-routes-
     /// design.md §5). Accepted, she is in the event `together_kind` names,
@@ -594,6 +601,7 @@ impl UserAction {
             UserAction::AskWear { style, .. } => {
                 Some(style.map_or(ActionGroup::General, WearStyle::group))
             }
+            UserAction::AskWearAccessory { .. } => Some(ActionGroup::General),
             _ => self.together_group(),
         }
     }
@@ -742,6 +750,15 @@ impl UserAction {
     pub fn wear(&self) -> Option<(Option<WearStyle>, Option<&str>)> {
         match self {
             UserAction::AskWear { style, name } => Some((*style, name.as_deref())),
+            _ => None,
+        }
+    }
+
+    /// The accessory of an `ask_wear_accessory`; `None` for every other
+    /// action.
+    pub fn accessory(&self) -> Option<Accessory> {
+        match self {
+            UserAction::AskWearAccessory { accessory } => Some(*accessory),
             _ => None,
         }
     }
@@ -1316,6 +1333,70 @@ pub fn wear_words(style: WearStyle, name: Option<&str>) -> Option<String> {
         (Some(words), _) => Some(words.to_string()),
         (None, Some(name)) => Some(format!("「{name}」")),
         (None, None) => None,
+    }
+}
+
+/// What an `ask_wear_accessory` asks her to put on (spec
+/// 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-design.md
+/// §4.1). Stored in the user row's `metadata.action`, so the serde names are a
+/// persisted contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accessory {
+    Mask,
+    Necklace,
+    Earrings,
+    Lipstick,
+}
+
+impl Accessory {
+    pub const ALL: [Accessory; 4] = [
+        Accessory::Mask,
+        Accessory::Necklace,
+        Accessory::Earrings,
+        Accessory::Lipstick,
+    ];
+
+    /// The stored and wire value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Accessory::Mask => "mask",
+            Accessory::Necklace => "necklace",
+            Accessory::Earrings => "earrings",
+            Accessory::Lipstick => "lipstick",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == s)
+    }
+
+    /// What the prompts call it.
+    pub fn zh(self) -> &'static str {
+        match self {
+            Accessory::Mask => "口罩",
+            Accessory::Necklace => "项链",
+            Accessory::Earrings => "耳环",
+            Accessory::Lipstick => "口红",
+        }
+    }
+
+    /// The phrase her clothing line ends with once she has it on.
+    pub fn worn(self) -> &'static str {
+        match self {
+            Accessory::Lipstick => "涂着口红",
+            Accessory::Mask => "戴着口罩",
+            Accessory::Necklace => "戴着项链",
+            Accessory::Earrings => "戴着耳环",
+        }
+    }
+
+    /// The verb of putting it on.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Accessory::Lipstick => "涂上",
+            _ => "戴上",
+        }
     }
 }
 
@@ -2293,6 +2374,9 @@ mod tests {
             Strip,
             AskStrip,
             UserAction::ask_wear(),
+            AskWearAccessory {
+                accessory: Accessory::Necklace,
+            },
             ShowerTogether,
             BathTogether,
             SaunaTogether,
@@ -3581,6 +3665,43 @@ mod tests {
         for a in [UserAction::Kiss, UserAction::AskStrip, UserAction::Bet] {
             assert_eq!(a.group(), None, "{a:?}");
         }
+    }
+
+    /// Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
+    /// design.md §4.1, §4.2: the action round-trips, is general, places no
+    /// event and costs what a general `ask_wear` costs.
+    #[test]
+    fn ask_wear_accessory_round_trips_and_is_general() {
+        use AffinityLine::Chemistry;
+        let words = [
+            (Accessory::Mask, "mask", "口罩", "戴着口罩", "戴上"),
+            (Accessory::Necklace, "necklace", "项链", "戴着项链", "戴上"),
+            (Accessory::Earrings, "earrings", "耳环", "戴着耳环", "戴上"),
+            (Accessory::Lipstick, "lipstick", "口红", "涂着口红", "涂上"),
+        ];
+        assert_eq!(Accessory::ALL.len(), words.len());
+        for (accessory, wire, zh, worn, verb) in words {
+            assert_eq!(accessory.as_str(), wire);
+            assert_eq!(Accessory::parse(wire), Some(accessory));
+            assert_eq!(
+                (accessory.zh(), accessory.worn(), accessory.verb()),
+                (zh, worn, verb)
+            );
+            let a = UserAction::AskWearAccessory { accessory };
+            let v = serde_json::json!({ "type": "ask_wear_accessory", "accessory": wire });
+            assert_eq!(serde_json::to_value(&a).unwrap(), v);
+            assert_eq!(serde_json::from_value::<UserAction>(v).unwrap(), a);
+            assert_eq!(a.group(), Some(ActionGroup::General), "{a:?}");
+            assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
+            assert_eq!(a.together_kind(), None, "{a:?}");
+            assert_eq!(a.wear(), None, "{a:?}");
+            assert_eq!(a.accessory(), Some(accessory), "{a:?}");
+            assert_eq!(a.fkk_undress(true, true), None, "{a:?}");
+            assert!(!a.speaks_emotionally(), "{a:?}");
+            assert!(!a.is_passion(), "{a:?}");
+        }
+        assert_eq!(Accessory::parse("hat"), None);
+        assert_eq!(UserAction::ask_wear().accessory(), None);
     }
 
     /// Spec 2026-12-01-ask-wear-design.md §5: an `ask_wear` follows its

@@ -1619,8 +1619,6 @@ pub enum Setting {
     Literati,
     /// Turbulent years between an old order and a new one.
     Upheaval,
-    /// Years of unending war.
-    WarTorn,
     /// A new era just after a war, everything to rebuild.
     Rebuilding,
     /// An alien fleet is on its way, and mankind lives on a countdown.
@@ -1673,13 +1671,8 @@ pub enum Setting {
     IronCurtain,
     /// The years of the Great Depression, every trade withered.
     GreatDepression,
-    /// The years of the Great Leap Forward: everyone smelts steel and eats in
-    /// the commune canteen.
-    GreatLeap,
     /// A sunny city overrun with crime, where everyone is after a score.
     CrimeCity,
-    /// The last years of the Qing, the foreigners' black ships at the door.
-    LateQing,
     /// A small market town where humans and beastfolk live together, slovenly
     /// and easy-going.
     BeastfolkTown,
@@ -1694,8 +1687,6 @@ pub enum Setting {
     Vikings,
     /// The Vedic age.
     Vedic,
-    /// The age of the Edo shogunate.
-    Edo,
     /// Mesopotamia, the land between the two rivers.
     Mesopotamia,
     /// The age when dinosaurs roam.
@@ -1752,7 +1743,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 89] = [
+    pub const ALL: [Setting; 85] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1783,7 +1774,6 @@ impl Setting {
         Setting::Technocracy,
         Setting::Literati,
         Setting::Upheaval,
-        Setting::WarTorn,
         Setting::Rebuilding,
         Setting::AlienArrival,
         Setting::DawnOfCreation,
@@ -1808,16 +1798,13 @@ impl Setting {
         Setting::DoomsdayEve,
         Setting::IronCurtain,
         Setting::GreatDepression,
-        Setting::GreatLeap,
         Setting::CrimeCity,
-        Setting::LateQing,
         Setting::BeastfolkTown,
         Setting::Cataclysm,
         Setting::NinjaVillage,
         Setting::FairyTale,
         Setting::Vikings,
         Setting::Vedic,
-        Setting::Edo,
         Setting::Mesopotamia,
         Setting::DinosaurAge,
         Setting::Atlantis,
@@ -1983,17 +1970,17 @@ impl Setting {
         use Setting::*;
         match self {
             Modern | MonsterTrainer | IndustrialRevolution | CommunistUtopia | Dream
-            | WartimeSpy | Unclothed | Technocracy | Upheaval | WarTorn | Rebuilding
-            | AlienArrival | UncannyPowers | Artists | Philosophers | Economists | EternalNight
-            | EternalDay | Outbreak | SurvivalCrisis | BoomYears | DoomsdayEve | IronCurtain
-            | GreatDepression | GreatLeap | CrimeCity | LateQing | BeastfolkTown | Cataclysm
-            | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst | NoUnderwear
-            | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining => WorldClass::Modern,
+            | WartimeSpy | Unclothed | Technocracy | Upheaval | Rebuilding | AlienArrival
+            | UncannyPowers | Artists | Philosophers | Economists | EternalNight | EternalDay
+            | Outbreak | SurvivalCrisis | BoomYears | DoomsdayEve | IronCurtain
+            | GreatDepression | CrimeCity | BeastfolkTown | Cataclysm | PoliceState
+            | PenguinRule | TimeCurrency | Drinkers | ErosFirst | NoUnderwear | NoOuterwear
+            | LeafClothes | NoFirearms | AlwaysRaining => WorldClass::Modern,
             Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
             | AncientGreece | AncientEgypt | Paleolithic | Mythology | Shang | BattleMaidens
             | WizardSchool | Literati | DawnOfCreation | Savanna | DarkAge | Rainforest
             | Harmony | BodyCult | ArabianNights | NinjaVillage | FairyTale | Vikings | Vedic
-            | Edo | Mesopotamia | DinosaurAge | Atlantis | SlaveFeudal | SilkRoad | Mesoamerica
+            | Mesopotamia | DinosaurAge | Atlantis | SlaveFeudal | SilkRoad | Mesoamerica
             | LandOfTheDead => WorldClass::Fantasy,
             Wasteland | Steampunk | Space | LastTrain | Atompunk | DeepSpace | MechaWar => {
                 WorldClass::Scifi
@@ -2047,10 +2034,9 @@ impl Setting {
             Showering,
         ];
         match self {
-            Setting::IndustrialRevolution
-            | Setting::Upheaval
-            | Setting::GreatDepression
-            | Setting::LateQing => &[OnACarriage],
+            Setting::IndustrialRevolution | Setting::Upheaval | Setting::GreatDepression => {
+                &[OnACarriage]
+            }
             Setting::WartimeSpy
             | Setting::UncannyPowers
             | Setting::Outbreak
@@ -2059,7 +2045,6 @@ impl Setting {
             | Setting::WildWest
             | Setting::DrownedWorld
             | Setting::Frozen => &[FightingTogether],
-            Setting::WarTorn => &[OnACarriage, FightingTogether],
             Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
             Setting::Cataclysm => &[OnTheRoad],
             Setting::Ancient
@@ -2074,7 +2059,6 @@ impl Setting {
             Setting::Renaissance
             | Setting::AgeOfDiscovery
             | Setting::Literati
-            | Setting::Edo
             | Setting::SilkRoad => RENAISSANCE,
             Setting::AncientRome
             | Setting::AncientGreece
@@ -2112,7 +2096,7 @@ impl Setting {
     fn removes(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {
-            Setting::IndustrialRevolution | Setting::LateQing => &[
+            Setting::IndustrialRevolution => &[
                 TakingSelfie,
                 Gaming,
                 OnABus,
@@ -2124,11 +2108,11 @@ impl Setting {
             ],
             Setting::WartimeSpy
             | Setting::Upheaval
-            | Setting::WarTorn
             | Setting::Rebuilding
             | Setting::IronCurtain
-            | Setting::GreatDepression
-            | Setting::GreatLeap => &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether],
+            | Setting::GreatDepression => {
+                &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether]
+            }
             Setting::BoomYears => &[TakingSelfie],
             Setting::CommunistUtopia => &[
                 PoliceEncounter,
@@ -2420,7 +2404,6 @@ impl Setting {
             "technocracy" => Some(Setting::Technocracy),
             "literati" => Some(Setting::Literati),
             "upheaval" => Some(Setting::Upheaval),
-            "war_torn" => Some(Setting::WarTorn),
             "rebuilding" => Some(Setting::Rebuilding),
             "alien_arrival" => Some(Setting::AlienArrival),
             "dawn_of_creation" => Some(Setting::DawnOfCreation),
@@ -2445,16 +2428,13 @@ impl Setting {
             "doomsday_eve" => Some(Setting::DoomsdayEve),
             "iron_curtain" => Some(Setting::IronCurtain),
             "great_depression" => Some(Setting::GreatDepression),
-            "great_leap" => Some(Setting::GreatLeap),
             "crime_city" => Some(Setting::CrimeCity),
-            "late_qing" => Some(Setting::LateQing),
             "beastfolk_town" => Some(Setting::BeastfolkTown),
             "cataclysm" => Some(Setting::Cataclysm),
             "ninja_village" => Some(Setting::NinjaVillage),
             "fairy_tale" => Some(Setting::FairyTale),
             "vikings" => Some(Setting::Vikings),
             "vedic" => Some(Setting::Vedic),
-            "edo" => Some(Setting::Edo),
             "mesopotamia" => Some(Setting::Mesopotamia),
             "dinosaur_age" => Some(Setting::DinosaurAge),
             "atlantis" => Some(Setting::Atlantis),
@@ -5796,7 +5776,6 @@ mod tests {
             ("technocracy", Setting::Technocracy),
             ("literati", Setting::Literati),
             ("upheaval", Setting::Upheaval),
-            ("war_torn", Setting::WarTorn),
             ("rebuilding", Setting::Rebuilding),
             ("alien_arrival", Setting::AlienArrival),
             ("dawn_of_creation", Setting::DawnOfCreation),
@@ -5821,16 +5800,13 @@ mod tests {
             ("doomsday_eve", Setting::DoomsdayEve),
             ("iron_curtain", Setting::IronCurtain),
             ("great_depression", Setting::GreatDepression),
-            ("great_leap", Setting::GreatLeap),
             ("crime_city", Setting::CrimeCity),
-            ("late_qing", Setting::LateQing),
             ("beastfolk_town", Setting::BeastfolkTown),
             ("cataclysm", Setting::Cataclysm),
             ("ninja_village", Setting::NinjaVillage),
             ("fairy_tale", Setting::FairyTale),
             ("vikings", Setting::Vikings),
             ("vedic", Setting::Vedic),
-            ("edo", Setting::Edo),
             ("mesopotamia", Setting::Mesopotamia),
             ("dinosaur_age", Setting::DinosaurAge),
             ("atlantis", Setting::Atlantis),
@@ -5859,7 +5835,7 @@ mod tests {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 89);
+        assert_eq!(Setting::ALL.len(), 85);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -5904,8 +5880,14 @@ mod tests {
             "cooking_duels",
             "ai_rule",
             "simulation",
+            // Spec 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-
+            // v1-7-1-design.md §5.
+            "edo",
+            "great_leap",
+            "late_qing",
+            "war_torn",
         ];
-        assert_eq!(went.len(), 14);
+        assert_eq!(went.len(), 18);
         let never_added = [
             "poland",
             "baltic",
@@ -6053,12 +6035,11 @@ mod tests {
     /// card-v1-6-2-worlds-design.md §6.1, world for world: the bound kinds
     /// each has, in the row order of [`FIT_TABLE`]; `x` has it, `.` does not.
     #[rustfmt::skip]
-    const WORLD_ROWS: [(Setting, &str); 25] = [
+    const WORLD_ROWS: [(Setting, &str); 24] = [
         (Setting::WizardSchool, ".x..x........x..xxx.....xxx."),
         (Setting::Technocracy, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Literati, "....xx..xx......xxxx..x.xxx."),
         (Setting::Upheaval, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
-        (Setting::WarTorn, "xx..xxxxxxxxxxxxxxxxx.x..xxx"),
         (Setting::Rebuilding, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::AlienArrival, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::DawnOfCreation, "........................x.x."),
@@ -6238,22 +6219,19 @@ mod tests {
     /// class, and `harmony`; then the new places by class (modern, fantasy,
     /// scifi, nature) and the new premises, which read `modern`'s list.
     #[rustfmt::skip]
-    const MORE_WORLD_ROWS: [(Setting, &str); 39] = [
+    const MORE_WORLD_ROWS: [(Setting, &str); 36] = [
         (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
         (Setting::Harmony, "....x...................xxx."),
         (Setting::DoomsdayEve, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::IronCurtain, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
-        (Setting::GreatLeap, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::CrimeCity, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
-        (Setting::LateQing, "xx..xxxxxxx..x..xxxxx.x..x.x"),
         (Setting::BeastfolkTown, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Cataclysm, "xxxxxxxxxxxxxxxxxxxxxxxxx..x"),
         (Setting::NinjaVillage, "........................xxx."),
         (Setting::FairyTale, "....x...................xxx."),
         (Setting::Vikings, "........................xxx."),
         (Setting::Vedic, "....x...................xxx."),
-        (Setting::Edo, "....xx..xx......xxxx..x.xxx."),
         (Setting::Mesopotamia, ".x..xx..xx......xxxx..x.xxx."),
         (Setting::DinosaurAge, "........................x.x."),
         (Setting::Atlantis, ".x..xx..xx......xxxx..x.xx.."),
@@ -6293,7 +6271,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Setting::ALL.len(), 89);
+        assert_eq!(Setting::ALL.len(), 85);
         for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
             assert!(
                 !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
@@ -6501,13 +6479,13 @@ mod tests {
     ];
 
     /// §3.2: a premise alone reads `modern`'s list, and laid over a place it
-    /// brings none of it; seventy of the eighty-nine worlds are places.
+    /// brings none of it; sixty-six of the eighty-five worlds are places.
     #[test]
     fn a_premise_brings_no_list() {
         for s in Setting::ALL {
             assert_eq!(s.is_premise(), PREMISES.contains(&s), "{s:?}");
         }
-        assert_eq!(Setting::ALL.len() - PREMISES.len(), 70);
+        assert_eq!(Setting::ALL.len() - PREMISES.len(), 66);
         for premise in PREMISES {
             assert_eq!(premise.class(), WorldClass::Modern, "{premise:?}");
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
@@ -6558,7 +6536,6 @@ mod tests {
                     S::Unclothed,
                     S::Technocracy,
                     S::Upheaval,
-                    S::WarTorn,
                     S::Rebuilding,
                     S::AlienArrival,
                     S::UncannyPowers,
@@ -6573,9 +6550,7 @@ mod tests {
                     S::DoomsdayEve,
                     S::IronCurtain,
                     S::GreatDepression,
-                    S::GreatLeap,
                     S::CrimeCity,
-                    S::LateQing,
                     S::BeastfolkTown,
                     S::Cataclysm,
                     S::PoliceState,
@@ -6619,7 +6594,6 @@ mod tests {
                     S::FairyTale,
                     S::Vikings,
                     S::Vedic,
-                    S::Edo,
                     S::Mesopotamia,
                     S::DinosaurAge,
                     S::Atlantis,
@@ -6762,7 +6736,6 @@ mod tests {
             (Setting::Unclothed, Streaking, Gaming),
             (Setting::WizardSchool, Gaming, OnATrain),
             (Setting::Upheaval, TakingSelfie, OnACarriage),
-            (Setting::WarTorn, DiscoTogether, FightingTogether),
             (Setting::Rebuilding, OnACarriage, OnATrain),
             (Setting::DrownedWorld, OnATrain, OnACruise),
             (Setting::Savanna, OnACarriage, OnTheRoad),
@@ -9722,12 +9695,12 @@ mod tests {
             for worlds in [
                 Worlds::of(&[Setting::Modern, lacking]),
                 Worlds::of(&[lacking, Setting::Dream]),
-                Worlds::of(&[Setting::Fantasy, Setting::WarTorn, lacking]),
+                Worlds::of(&[Setting::Fantasy, Setting::WartimeSpy, lacking]),
             ] {
                 assert!(!has(&worlds), "{worlds:?}");
             }
         }
-        let plain = Worlds::of(&[Setting::Modern, Setting::Fantasy, Setting::WarTorn]);
+        let plain = Worlds::of(&[Setting::Modern, Setting::Fantasy, Setting::WartimeSpy]);
         assert!(plain.has_firearms() && plain.has_weapons());
         // A world without firearms still has weapons.
         assert!(Setting::NoFirearms.has_weapons());
@@ -9913,7 +9886,7 @@ mod tests {
         assert!(!fight.fits(Setting::Atlantis));
         for has_it in [
             Setting::Fantasy,
-            Setting::WarTorn,
+            Setting::WartimeSpy,
             Setting::Cyberpunk,
             Setting::WildWest,
             Setting::Dream,
