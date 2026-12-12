@@ -81,7 +81,7 @@ BYOC does not serve life events yet.
 
 ## Versions
 
-The current version is [1.7.1](eros-character-v1.7.1.md). [1.1](eros-character-v1.1.md)
+The current version is [1.7.2](eros-character-v1.7.2.md). [1.1](eros-character-v1.1.md)
 added the `gluttony` habit key and the `setting`, `hygienic`, `employed`,
 `outdoorsy` and `moody` keys; [1.2](eros-character-v1.2.md) added the `sugar`,
 `salty` and `spicy` habit keys, the `diet` key, and the `dance`, `naturism` and
@@ -97,8 +97,10 @@ key and the `reading`, `bet`, `traditional`, `loves_family`, `loves_money`,
 words and twenty-four values of `setting`;
 [1.6.2](eros-character-v1.6.2.md) added thirty-seven values of `setting`;
 [1.7](eros-character-v1.7.md) let `setting` be an array of two to five worlds
-and added the `lucky`, `cute`, `loves_stealing` and `funny` keys; 1.7.1
-removed four values of `setting`.
+and added the `lucky`, `cute`, `loves_stealing` and `funny` keys;
+[1.7.1](eros-character-v1.7.1.md) removed four values of `setting`; 1.7.2
+removed six more, added `no_toilets`, made four values premises and lets an
+array hold up to five places and eight premises.
 
 The engine reads `spec` and `spec_version` first and rejects a pair it does
 not know. A later version of this format raises `spec_version`; a card in

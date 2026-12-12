@@ -456,10 +456,14 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.1: [eros-character-v1.7.1.md](eros-character-v1.7.1.md).
-The engine reads a card of every version with 1.7.1's world list: `edo`,
-`great_leap`, `late_qing` and `war_torn` below read as `modern`
-([the migrating guide](../migrating/v3-0-1-accessory-and-four-worlds.md)).
+The current version is 1.7.2: [eros-character-v1.7.2.md](eros-character-v1.7.2.md).
+The engine reads a card of every version with 1.7.2's world list: `edo`,
+`great_leap`, `late_qing`, `war_torn`, `doomsday_eve`, `cataclysm`,
+`iron_curtain`, `literati`, `savanna` and `mythology` above read as `modern`;
+`ancient`, `nature`, `uncanny_powers` and `crime_city` are premises; and an
+array holds up to five places and eight premises (the migrating guides for
+[v3.0.1](../migrating/v3-0-1-accessory-and-four-worlds.md) and
+[v3.0.2](../migrating/v3-0-2-worlds-into-premises.md)).
 
 - **1.7** lets `setting` be an array of two to five worlds, adds the
   `lucky`, `cute`, `loves_stealing` and `funny` keys, and has eighty-nine values

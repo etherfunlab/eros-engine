@@ -309,7 +309,7 @@ roll can refuse whatever the judge says
   `high_speed_rail_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
-  ([a world without clothes](life-events-needs.md#a-world-without-clothes)), and, in `savanna`, a
+  ([a world without clothes](life-events-needs.md#a-world-without-clothes)), and, in `no_toilets`, a
   `toilet_together`, in `no_firearms` a `give` of `gun`, in `atlantis` a `give` of `knife` or `gun`,
   and in `no_underwear`, `no_outerwear` or `leaf_clothes` an `ask_wear` of a style the world rules
   out ([world rules](life-events-needs.md#world-rules)). The other together actions,

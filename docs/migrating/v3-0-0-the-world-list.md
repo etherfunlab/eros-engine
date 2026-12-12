@@ -14,6 +14,8 @@ The other notes for this release are [the World system follows the card, and cha
 
 v3.0.1 removed four more keys, `edo`, `great_leap`, `late_qing` and `war_torn`, which leaves eighty-five worlds; the rows below that named one now name what replaces it ([`ask_wear_accessory`, four worlds removed, and character card 1.7.1](v3-0-1-accessory-and-four-worlds.md)).
 
+v3.0.2 removed six more, `doomsday_eve`, `cataclysm`, `iron_curtain`, `literati`, `savanna` and `mythology`, added the premise `no_toilets`, and made `ancient`, `nature`, `uncanny_powers` and `crime_city` premises, which leaves eighty worlds; the rows below that say what to write name what replaces a key that went ([worlds into premises, eight premises, and character card 1.7.2](v3-0-2-worlds-into-premises.md)).
+
 The rules are in:
 - [the character card](../eros-character/eros-character-v1.7.md#the-worlds) (every world, its class, its list and its line; the world rules);
 - [her world](../life-events-needs.md#her-world), [world rules](../life-events-needs.md#world-rules), [several worlds](../life-events-needs.md#several-worlds) and [an idea, and creating](../life-events-needs.md#an-idea-and-creating);
@@ -116,7 +118,7 @@ The place, the years and who rules go in `backstory`.
 | the alien visitor | `modern`, with `species: "alien"` |
 | the global village | `modern` |
 | the analog era | `boom_years`, with `loves_money: false` for a character who does not love money |
-| the Shang court with its gods | `["shang", "mythology"]` |
+| the Shang court with its gods | `["shang", "fantasy"]`, with the gods in `backstory` |
 | the electronic future of light and grids | `digital` |
 
 What is particular about it goes in `backstory`.
