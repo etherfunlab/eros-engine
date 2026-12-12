@@ -191,7 +191,7 @@ GROUP BY 1, 2
 ORDER BY 3 DESC;
 ```
 
-On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. On a row this version wrote, a `NULL` says only that no frame named a model.
+On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. On a row written by an image that writes the column, a `NULL` says only that no frame named a model.
 
 **Full task vocabulary.** Every `[tasks.*]` key that makes a chat-completion
 call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,

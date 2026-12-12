@@ -1916,7 +1916,7 @@ then `travel_together`, then `eat_together`.
 - `formal_dinner` is not asked again for 14 days after any answer (accepted,
   declined or ignored), and `eat_together` for 3; one that lapsed is asked
   again after a fresh streak.
-- `bail_out` is asked once for a `police_encounter`, across her sessions, whatever became of the ask.
+- `bail_out` is not asked again for a `police_encounter` it was already asked for, in any of her sessions, whatever became of the ask.
 
 How and when she asks, and what each path costs, is in
 [life choices](life-events-needs.md#life-choices),
