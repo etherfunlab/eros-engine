@@ -3821,10 +3821,6 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
-    /// card-and-four-keys-design.md §4: `loves_stealing` reads a
-    /// `commit_crime_together` as `love`, in place of `risky`, and no other
-    /// action.
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
     /// event-cue-absence-design.md §5.4: a `crime_city` card that writes
     /// neither key takes a crime and a bet as a lover of both does.
@@ -3848,6 +3844,10 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
+    /// card-and-four-keys-design.md §4: `loves_stealing` reads a
+    /// `commit_crime_together` as `love`, in place of `risky`, and no other
+    /// action.
     #[test]
     fn loves_stealing_takes_a_crime_over_risky() {
         use crate::events::{PersonaTraits, Taste};

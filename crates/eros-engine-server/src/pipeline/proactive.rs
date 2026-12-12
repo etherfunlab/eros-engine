@@ -1332,8 +1332,6 @@ mod tests {
         }
     }
 
-    /// `kind_cue` panics for a kind that is never told; it must not for any
-    /// kind `is_told` lets through at any rung.
     const S1: &str = "对方当时不在场，还不知道这件事。";
     const S2: &str = "你拿起手机，想跟对方说说。";
 
@@ -1408,6 +1406,8 @@ mod tests {
         }
     }
 
+    /// `kind_cue` panics for a kind that is never told; it must not for any
+    /// kind `is_told` lets through at any rung.
     #[test]
     fn every_kind_she_tells_has_a_cue() {
         for persona in [PersonaTraits::default(), female()] {

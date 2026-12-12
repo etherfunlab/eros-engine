@@ -1856,7 +1856,8 @@ impl Setting {
     /// it has one (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-
     /// world-rules-four-give-items-and-two-life-events-design.md §5.3): the
     /// rule of each of the three clothing premises, and the one line every
-    /// place of the nature class shares (§4.3).
+    /// world of the nature class shares (§4.3), the `nature` premise among
+    /// them.
     pub fn clothing_line(self) -> Option<&'static str> {
         match self {
             Setting::NoUnderwear => Some("这个世界没有人穿内衣"),
@@ -1895,8 +1896,12 @@ impl Setting {
     /// card-v1-7-composite-worlds-world-system-follows-the-card-and-four-
     /// keys-design.md §2.2; spec 2026-12-10-one-pass-over-the-worlds-the-
     /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
-    /// §3.2). Among several worlds a premise brings its rules and no bound
-    /// kinds; alone it is read as every world is.
+    /// §3.2). Among several worlds a premise brings its rules and no list,
+    /// but for `fighting_together` with `uncanny_powers` or `crime_city`,
+    /// and `ancient` or `nature` give the list when no place does (spec
+    /// 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-event-
+    /// cue-absence-design.md §5.1, §5.3); alone it is read as every world
+    /// is.
     pub fn is_premise(self) -> bool {
         matches!(
             self,
@@ -2251,8 +2256,9 @@ impl Setting {
 /// wasteland included; `cyber`; and `nature`, life lived off the land, close
 /// to modern (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-
 /// rules-four-give-items-and-two-life-events-design.md §4). It follows from
-/// `setting` and reaches no wire field, and no prompt but through a place of
-/// the nature class ([`Worlds::lives_off_the_land`]; §4.3).
+/// `setting` and reaches no wire field, and no prompt but through a world of
+/// the nature class, the `nature` premise included ([`Worlds::lives_off_the_land`];
+/// §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldClass {
     Modern,
@@ -2468,8 +2474,8 @@ impl Setting {
 
 /// The worlds a persona lives in at once, `art_metadata.setting` (spec
 /// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
-/// four-keys-design.md §2): one to five distinct [`Setting`]s in the card's
-/// order. One member is that world and nothing more; several combine as the
+/// four-keys-design.md §2): up to five distinct places and eight distinct
+/// premises ([`Worlds::of`]), in the card's order. One member is that world and nothing more; several combine as the
 /// union of what the places among them have, and a member's prohibition (no
 /// clothes, no toilets, and those of spec 2026-12-10-one-pass-over-the-worlds-
 /// the-nature-class-world-rules-four-give-items-and-two-life-events-design.md

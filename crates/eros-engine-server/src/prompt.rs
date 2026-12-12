@@ -2585,8 +2585,9 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// the-nature-class-world-rules-four-give-items-and-two-life-events-design.md
 /// §5.2). `setting` is one world or several (spec 2026-12-10-card-v1-7-
 /// composite-worlds-world-system-follows-the-card-and-four-keys-design.md
-/// §2.1); `lucky` is a boolean and `loves_stealing` is `true` only for a JSON
-/// `true` (§4).
+/// §2.1); `lucky` is a boolean, and `risky` and `loves_stealing` are read
+/// as her worlds read them (spec 2026-12-12-worlds-into-premises-eight-
+/// premises-card-v1-7-2-and-event-cue-absence-design.md §5.4).
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2894,15 +2895,15 @@ const NATURE_SENTENCE: &str = "你靠土地和时令过日子，看重实在的�
 /// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
 /// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
 /// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`, and last the one
-/// sentence of the nature class, with a place of it among her worlds (spec
+/// sentence of the nature class, with a world of it among her worlds (spec
 /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
 /// give-items-and-two-life-events-design.md §4.3). A boolean says
 /// something only as JSON `true`, except `empathy`, `avoidant` and `lucky`,
 /// which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
-/// Anything else reads as absent. `loves_money` is read as her world reads
-/// it (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+/// Anything else reads as absent. `loves_money` and `loves_stealing` are
+/// read as her worlds read them (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
 /// card-v1-6-2-worlds-design.md §6.2). Read by the reply prompt only.
 pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
     let art = &persona.genome.art_metadata;
@@ -9201,12 +9202,6 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
-    /// card-v1-6-2-worlds-design.md §6.2: `outbreak` reads an absent
-    /// `hygienic` as `true`, `boom_years` reads `loves_money` as `true`
-    /// unless the card writes `false`, and the reply sentence follows; a
-    /// value of the wrong shape reads as absent. No other world reads a key
-    /// its own way.
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
     /// event-cue-absence-design.md §5.4: `crime_city` reads `risky` and
     /// `loves_stealing` its own way, and her reply prompt says so; what the
@@ -9245,6 +9240,11 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
+    /// card-v1-6-2-worlds-design.md §6.2: `outbreak` reads an absent
+    /// `hygienic` as `true`, `boom_years` reads `loves_money` as `true`
+    /// unless the card writes `false`, and the reply sentence follows; a
+    /// value of the wrong shape reads as absent.
     #[test]
     fn two_worlds_read_a_card_key_their_own_way() {
         use serde_json::json;
