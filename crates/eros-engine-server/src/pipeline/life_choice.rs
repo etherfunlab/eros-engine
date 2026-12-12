@@ -166,8 +166,9 @@ pub(crate) async fn convert_ignored_ask(
     Ok(true)
 }
 
-/// Whether a separation she agreed to is under way for the instance: at
-/// `at_message`'s `sent_at`, or at `now` without one.
+/// Whether she is apart from the user for the instance, by a separation she
+/// agreed to or because she was taken away: at `at_message`'s `sent_at`, or
+/// at `now` without one.
 async fn separated(
     pool: &PgPool,
     instance_id: Uuid,
@@ -178,7 +179,7 @@ async fn separated(
         .current(instance_id, at_message, now, None)
         .await?
         .foreground
-        .is_some_and(|e| e.kind == EventKind::TakingSpace))
+        .is_some_and(|e| matches!(e.kind, EventKind::TakingSpace | EventKind::TakenAway)))
 }
 
 /// After a judged turn's affinity committed: start or end a cold war, then
@@ -337,6 +338,10 @@ fn arrested(police_event: Uuid) -> bool {
 /// loves stealing, whose newest `police_encounter` started within
 /// [`BAIL_WINDOW_MINUTES`] and ends in an arrest, once for that event. It
 /// reads nothing of the relationship, and a cold war does not hold it back.
+/// A decline is twelve hours of silence, so it follows the deployment's
+/// ghosting switch, as the offline kinds do in the events route; and she does
+/// not say she was arrested while she is with the user, in a together event
+/// or on a trip together.
 async fn try_bail(
     state: &AppState,
     session_id: Uuid,
@@ -344,26 +349,37 @@ async fn try_bail(
     instance_id: Uuid,
     persona: &CompanionPersona,
 ) -> Result<(), AppError> {
-    if !crate::prompt::persona_traits(persona).loves_stealing {
+    if !state.model_config.pde_ghosting_enabled()
+        || !crate::prompt::persona_traits(persona).loves_stealing
+    {
         return Ok(());
     }
     let now = Utc::now();
     let since = now - Duration::minutes(BAIL_WINDOW_MINUTES);
-    // Newest first.
-    let Some(police) = (EventRepo { pool: &state.pool })
+    let events = EventRepo { pool: &state.pool };
+    // Newest first; one that has not started yet is not hers to tell.
+    let Some(police) = events
         .recent(instance_id, since)
         .await?
         .into_iter()
-        .find(|e| e.kind == EventKind::PoliceEncounter)
+        .find(|e| e.kind == EventKind::PoliceEncounter && e.started_at <= now)
     else {
         return Ok(());
     };
     if !arrested(police.id) {
         return Ok(());
     }
+    let current = events.current(instance_id, None, now, None).await?;
+    if current.foreground.is_some_and(|e| e.kind.is_shared())
+        || current
+            .background
+            .is_some_and(|e| e.kind == EventKind::TravelingTogether)
+    {
+        return Ok(());
+    }
     let choices = LifeChoiceRepo { pool: &state.pool };
     if choices
-        .asked_since(session_id, LifeChoiceKind::BailOut, police.started_at)
+        .asked_since(instance_id, LifeChoiceKind::BailOut, police.started_at)
         .await?
         || !runway_clear(state, session_id, instance_id, now).await?
     {
@@ -3483,6 +3499,75 @@ mod tests {
             };
             assert_eq!(s.kinds().await, want, "{art} {minutes_ago}m");
         }
+    }
+
+    /// §10.2: she does not say she was arrested while she is with the user
+    /// (a together event under way, or a trip together), where ghosting is
+    /// switched off (a decline would be twelve hours of silence), or for a
+    /// police event that has not started.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bail_is_not_asked_with_the_user_without_ghosting_or_ahead_of_time(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(BAIL_TEXT)).await;
+        let on = with_models(test_state(pool.clone()), &mock.uri());
+        let mut off = with_models(test_state(pool.clone()), &mock.uri());
+        off.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n\
+                 [tasks.affinity_evaluation]\nmodel = \"judge\"\n\
+                 [tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
+            )
+            .unwrap(),
+        );
+        let thief = json!({"loves_stealing": true});
+
+        // With the user in a together event: the police event has run out.
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(thief.clone()).await;
+        s.police_encounter(ARREST + 300, 40).await;
+        s.event_under_way(EventKind::EatingTogether).await;
+        s.turn(&on, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "eating together");
+
+        // On a trip together.
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(thief.clone()).await;
+        s.police_encounter(ARREST + 303, 40).await;
+        s.event_under_way(EventKind::TravelingTogether).await;
+        s.turn(&on, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "traveling together");
+
+        // Ghosting off.
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(thief.clone()).await;
+        s.police_encounter(ARREST + 306, 10).await;
+        s.turn(&off, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "ghosting off");
+        // The same scene with ghosting on is asked: the switch alone held it.
+        s.turn(&on, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bail_out")]);
+
+        // A police event that has not started.
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(thief).await;
+        s.police_encounter(ARREST + 309, -5).await;
+        s.turn(&on, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "not started");
+    }
+
+    /// §10.3: taken away, she puts no choice to the user, as during a
+    /// separation.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_asks_nothing_while_taken_away(pool: PgPool) {
+        let s = scene_with_lines(&pool, 0.5, 0.5).await;
+        s.record_bond_only().await;
+        s.set_status("partner", false).await;
+        s.event_under_way(EventKind::TakenAway).await;
+        let mock = mock_llm(WARM, Some(TRAVEL_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert!(s.kinds().await.is_empty());
     }
 
     /// §10.2: a cold war does not hold the bail ask back, and it goes before

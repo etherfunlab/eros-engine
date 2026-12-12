@@ -7215,7 +7215,17 @@ mod tests {
     #[test]
     fn every_other_kind_fits_every_world() {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-            if WORLD_BOUND.contains(&k) || matches!(k, Strip | Streaking | ChangingClothes) {
+            if FIT_TABLE.iter().any(|(bound, _)| *bound == k)
+                || matches!(
+                    k,
+                    Strip
+                        | Streaking
+                        | ChangingClothes
+                        | WatchingTv
+                        | ListeningToRadio
+                        | ReadingNewspaper
+                )
+            {
                 continue;
             }
             for setting in Setting::ALL {

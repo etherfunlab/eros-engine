@@ -24685,6 +24685,113 @@ data: [DONE]\n\n";
         );
     }
 
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §11:
+    /// `served_model` is the hop's own. The primary names a model and is
+    /// walked past; the fallback's frames name none, so its row has the
+    /// configured entry in `model` and NULL in `served_model`, not the
+    /// primary's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_fallback_hop_that_names_no_model_records_no_served_model(pool: PgPool) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        use wiremock::matchers::{body_partial_json, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let garbled = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\u{0120}there\u{010A}bye\"}}],",
+            "\"id\":\"gen-first\",\"model\":\"served/first\"}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let unnamed = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi there\"}}],",
+            "\"id\":\"gen-second\"}\n\n",
+            "data: [DONE]\n\n"
+        );
+        for (model, body) in [("g/x", garbled), ("f/x", unnamed)] {
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_partial_json(serde_json::json!({"model": model})))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "text/event-stream")
+                        .set_body_raw(body, "text/event-stream"),
+                )
+                .mount(&mock)
+                .await;
+        }
+
+        let user_id = Uuid::new_v4();
+        let (_g, _instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let state = std::sync::Arc::new(state);
+
+        let chat_repo = ChatRepo { pool: &pool };
+        let user_message_id = match chat_repo
+            .upsert_user_message_idempotent(
+                session_id,
+                "hi",
+                "01JSERVEDMODELHOP0000000AA",
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+
+        let req = eros_engine_llm::openrouter::ChatRequest {
+            model: "g/x".into(),
+            fallback_model: vec!["f/x".into()],
+            messages: vec![eros_engine_llm::openrouter::ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            temperature: 0.0,
+            max_tokens: 64,
+            ..Default::default()
+        };
+        let outcome = std::sync::Arc::new(std::sync::Mutex::new(BurstOutcome::default()));
+        let chain = crate::byok::reply_chain(&req, None);
+        let burst = drive_chat_burst(
+            state.clone(),
+            session_id,
+            user_message_id,
+            FrameActionType::Reply,
+            "reply",
+            ActionType::ReplyText,
+            req,
+            None,
+            None,
+            vec![],
+            None,
+            Default::default(),
+            Default::default(),
+            None,
+            outcome.clone(),
+            chain,
+        );
+        let _frames: Vec<ProtocolFrame> = Box::pin(burst).collect().await;
+
+        let (model, served): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT model, served_model FROM engine.llm_generations \
+             WHERE generation_id = 'gen-second'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("the fallback answered and records its generation");
+        assert_eq!(model.as_deref(), Some("f/x"));
+        assert_eq!(served, None, "the primary named `served/first`");
+    }
+
     /// Codex P1 (round 5): a garbled non-final attempt superseded by a successful
     /// fallback must NOT remain in `produced` (which feeds memory/insight/affinity
     /// post-processing). Drives the burst directly to inspect the produced set.

@@ -1097,6 +1097,7 @@ mod tests {
         // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §4.
         for (accessory, want) in [
             (Accessory::Shoes, "刚穿上对方想看的鞋子，正在给对方看"),
+            (Accessory::Socks, "刚穿上对方想看的袜子，正在给对方看"),
             (Accessory::Stockings, "刚穿上对方想看的丝袜，正在给对方看"),
             (Accessory::Hat, "刚戴上对方想看的帽子，正在给对方看"),
             (

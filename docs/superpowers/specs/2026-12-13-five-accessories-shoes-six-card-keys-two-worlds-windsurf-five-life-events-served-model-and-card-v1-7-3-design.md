@@ -49,8 +49,7 @@ Non-goals:
 - bail that costs anything, an affinity cost for a decline, an arrest of a persona who does not
   love stealing, an arrest written by the events route;
 - a change to what `llm_generations.model` holds on any path, or a backfill of `served_model`;
-- another event cue for the model behind `gemma-4-uncensored@venice`: the cues that helped it
-  were measured on that model alone.
+- a change to any event cue.
 
 Anti-goals:
 
@@ -258,11 +257,14 @@ A new life choice. She has been arrested and asks the user to bail her out.
 It is asked after a judged turn of the user's, where every choice is, when all of these hold:
 
 - her `loves_stealing` reads `true`;
-- the newest `police_encounter` of the instance started no more than one hour before the turn's
-  affinity was written;
+- the newest `police_encounter` of the instance that has started did so no more than one hour
+  before the check, which runs once the turn's affinity is written;
 - that event's roll hits: one event in three, fixed by the event's id, so the same event gives
   the same answer on every turn;
-- no `bail_out` was asked in the session since that event started;
+- no `bail_out` was asked in any session of the instance since that event started;
+- she is not with the user: no together event in her foreground, no trip together;
+- the deployment has ghosting on (`[tasks.pde_decision].ghosting`, on by default): a decline is
+  twelve hours of silence, and a deployment that switched silence off gets no arrest;
 - the runway every ask needs is clear: nothing pending in the instance, no separation, no date,
   a 1:1 text session of a genome instance.
 
@@ -288,7 +290,8 @@ through the events route.
 |---|---|---|---|---|
 | `taken_away` | 被带走了 | `mid` | 12 h | every persona |
 
-While it lasts she does not reply, and no other foreground kind is drawn. After it she reads
+While it lasts she does not reply, no other foreground kind is drawn, and she puts no choice
+to the user, as during a separation. After it she reads
 what the user sent as she does after every offline stretch:
 被带走关了一阵，对方那时发来的消息你现在才看到.
 
@@ -362,8 +365,10 @@ In a pull request of their own, after the code:
 - The hour of §10.2 is counted to the judged turn, so a user who answers the police message
   later than that is never asked.
 - `windsurf_together` with `fkk` is bare for every pair (§8).
-- "Once per event" is counted in the session: a second 1:1 session of the same instance can
-  be asked for the same police event once the first ask is settled.
+- Asking for bail starts a new streak of judged turns, as every ask of hers does, so her warm
+  asks and the cold war count from it.
+- Two judged turns racing each other, with the user's answer landing between them, can ask
+  twice for one event: the check and the write are not one step, as for every ask.
 - `listening_to_radio` in `wartime_spy`, with television removed, is the only place the two
   kinds part within the `modern` class beside the three era worlds.
 - `charity` moves nothing but the reply.
@@ -386,9 +391,10 @@ In a pull request of their own, after the code:
   once per event; an accept ends her foreground and places nothing; a decline places
   `taken_away` for twelve hours and links it; an ignored ask places nothing; the three cues.
 - `taken_away` is special, offline for every persona, never told, and has its aftermath text.
-- A generation row carries `served_model` from a non-streamed call and from a streamed reply
-  whose provider names another model than the one configured; a stream that names none writes
-  the row with `NULL`; a second hop does not inherit the first hop's model.
+- A generation row carries `served_model` from a streamed reply whose provider names another
+  model than the one configured; a fallback hop whose frames name none writes its row with
+  `NULL`, whatever the hop before it named; the store writes and reads the column, `NULL`
+  included.
 - `"1.7.3"` is accepted and `"1.7.4"` is not.
 
 ## 16. Left to the builder

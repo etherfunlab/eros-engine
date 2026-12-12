@@ -135,10 +135,11 @@ const COLUMNS: &str = "id, session_id, kind, status, tier_gap, asked_at, resolve
                        message_id, event_id";
 
 /// One choice. `message_id` is the message that asked it, `event_id` the event
-/// an accept placed (a separation, a trip, a shower or a bath, sex, falling
-/// asleep together, a meal or a formal dinner); either is `None` once its row is gone, and `event_id` on
-/// every path but an accept that placed one (an accept of a kind that moves
-/// the status places none).
+/// an answer placed: an accept's (a separation, a trip, a shower or a bath,
+/// sex, falling asleep together, a meal or a formal dinner) or the
+/// `taken_away` a declined `bail_out` starts. Either is `None` once its row is
+/// gone, and `event_id` on every path but an answer that placed one (an accept
+/// of a kind that moves the status places none).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct LifeChoiceRecord {
     pub id: Uuid,
@@ -419,19 +420,22 @@ impl LifeChoiceRepo<'_> {
         .await
     }
 
-    /// Whether `kind` was asked in the session at or after `since`, whatever
-    /// became of the ask: pending, answered, converted or lapsed.
+    /// Whether `kind` was asked in any session of the instance at or after
+    /// `since`, whatever became of the ask: pending, answered, converted or
+    /// lapsed. She has one life, so an ask about an event of hers counts
+    /// across her sessions.
     pub async fn asked_since(
         &self,
-        session_id: Uuid,
+        instance_id: Uuid,
         kind: LifeChoiceKind,
         since: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM engine.life_choices \
-                             WHERE session_id = $1 AND kind = $2 AND asked_at >= $3)",
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices c \
+                              JOIN engine.chat_sessions s ON s.id = c.session_id \
+                             WHERE s.instance_id = $1 AND c.kind = $2 AND c.asked_at >= $3)",
         )
-        .bind(session_id)
+        .bind(instance_id)
         .bind(kind.as_str())
         .bind(since)
         .fetch_one(self.pool)
@@ -771,7 +775,8 @@ mod tests {
 
     /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
     /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2:
-    /// an ask counts from the moment it was asked, whatever became of it.
+    /// an ask counts from the moment it was asked, whatever became of it, in
+    /// any session of the instance.
     #[sqlx::test(migrations = "./migrations")]
     async fn asked_since_counts_every_ask_of_the_kind_from_the_instant(pool: PgPool) {
         let at: DateTime<Utc> = "2026-12-13T12:00:00Z".parse().unwrap();
@@ -783,8 +788,13 @@ mod tests {
             (bail, "accepted", -1, false),
             (LifeChoiceKind::Propose, "accepted", 5, false),
         ] {
-            let (_, _, session) = instance_and_session(&pool).await;
-            let (_, _, other) = instance_and_session(&pool).await;
+            let (owner, instance, session) = instance_and_session(&pool).await;
+            let (_, other, _) = instance_and_session(&pool).await;
+            // A sibling session of the same instance: the ask counts there too.
+            ChatRepo { pool: &pool }
+                .create_session(owner, instance)
+                .await
+                .unwrap();
             seed_resolved(
                 &pool,
                 session,
@@ -795,7 +805,7 @@ mod tests {
             .await;
             let repo = LifeChoiceRepo { pool: &pool };
             assert_eq!(
-                repo.asked_since(session, bail, at).await.unwrap(),
+                repo.asked_since(instance, bail, at).await.unwrap(),
                 want,
                 "{kind:?} {status} {minutes_after}m"
             );
