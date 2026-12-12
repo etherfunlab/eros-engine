@@ -473,7 +473,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
     `（你现在对上级憋着火，很想跟上级吵一架。对方当时不在场，还不知道这件事。）`。
 
   这两句属于种类本身，用哪种语气讲都一样。`traveling_together` 进行中时她和用户在一起，哪个提示都不加这两句：`got_lost` 和
-  `missed_ride` 用两人在一起的那句提示（`（你们一起出来玩，刚迷了路。）`），其余种类用不带这两句的提示。别的种类的提示都不加，
+  `missed_ride` 各用自己两人在一起的那句提示（`got_lost` 的是 `（你们一起出来玩，刚迷了路。）`），其余种类用不带这两句的提示。别的种类的提示都不加，
   `want_quarrel`（想跟对方吵架）和 `sudden_desire` 也不加。
 
 **情绪化语气。** 部署打开 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，
@@ -2127,7 +2127,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 | 项目 | 多个世界时 |
 |---|---|
-| 绑定世界的种类 | 她的世界里有任何一个地点有它，就适用；前提不添种类，所以 `["shang", "ancient"]` 是 `shang` 的清单，`["fantasy", "nature"]` 是 `fantasy` 的。里面一个地点都没有时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，都没有就是 `modern` 的：时代先于生计，所以 `["ancient", "nature"]` 是 `ancient` 的清单 |
+| 绑定世界的种类 | 她的世界里有任何一个地点有它，就适用；前提不添种类，`uncanny_powers` 和 `crime_city` 的打斗除外，所以 `["shang", "ancient"]` 是 `shang` 的清单，`["fantasy", "nature"]` 是 `fantasy` 的。里面一个地点都没有时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，都没有就是 `modern` 的：时代先于生计，所以 `["ancient", "nature"]` 是 `ancient` 的清单 |
 | 并肩作战（`uncanny_powers`、`crime_city`） | 里面有其中任何一个，不管那些地点有没有，都有 `fighting_together`；同时有 `atlantis` 时没有 |
 | 一个世界缺的东西 | 不算禁令：一个世界从大类基础清单里去掉的种类，只写它自己的清单。`fantasy` 没有飞机，`communist_utopia` 没有购物和警察；旁边放一个 `modern`，`modern` 有的它就有 |
 | 没有衣服（`unclothed`） | 不管排在数组的哪个位置，都对全部成立，[没有衣服的世界](#没有衣服的世界)里的每一条都算：她在每条路径上都 什么都没穿；`strip`、`streaking`、`changing_clothes` 和 `saw_clothes` 从不被抽到，不管哪个地点有 `saw_clothes`；用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒，不付任何代价；`naturism` 键不管任何动作 |

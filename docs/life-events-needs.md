@@ -654,7 +654,7 @@ added around it. Three cue variants:
 
   The sentences belong to the kind, whichever tone tells it. While `traveling_together` is under
   way she is with the user and no cue carries them: `got_lost` and `missed_ride` keep the cue in
-  which the two are together (`（你们一起出来玩，刚迷了路。）`), and every other kind has its cue
+  which the two are together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue
   without them. No other kind's cue carries them, `want_quarrel` (a quarrel with the user) and
   `sudden_desire` included.
 
@@ -2943,7 +2943,7 @@ weapons, or a kind of clothes ([world rules](#world-rules)).
 
 | what | with several worlds |
 |---|---|
-| a world-bound kind | fits when any place among her worlds has it; a premise adds none, so `["shang", "ancient"]` has `shang`'s list and `["fantasy", "nature"]` has `fantasy`'s. With no place among them, the list is `ancient`'s when `ancient` is among them, else `nature`'s when `nature` is, else `modern`'s: the era decides before the livelihood, so `["ancient", "nature"]` has `ancient`'s list |
+| a world-bound kind | fits when any place among her worlds has it; a premise adds none but the fight of `uncanny_powers` and `crime_city`, so `["shang", "ancient"]` has `shang`'s list and `["fantasy", "nature"]` has `fantasy`'s. With no place among them, the list is `ancient`'s when `ancient` is among them, else `nature`'s when `nature` is, else `modern`'s: the era decides before the livelihood, so `["ancient", "nature"]` has `ancient`'s list |
 | the fight (`uncanny_powers`, `crime_city`) | either among them gives `fighting_together`, whatever the places among them have, unless `atlantis` is among them too |
 | what a world lacks | is no prohibition: what a world removes from its class's base writes that world's own list only. `fantasy` has no plane and `communist_utopia` no shopping and no police, and with `modern` beside it each has what `modern` has |
 | no clothes (`unclothed`) | holds for them all, wherever it stands in the array, with everything of [a world without clothes](#a-world-without-clothes): she wears 什么都没穿 on every path; `strip`, `streaking`, `changing_clothes` and `saw_clothes` are never drawn, whichever place has `saw_clothes`; the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing are refused before the judge at no cost; the `naturism` key reads no action |
