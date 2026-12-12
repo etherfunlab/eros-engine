@@ -2647,9 +2647,11 @@ pub(crate) fn persona_traits(
         naturism: meta_str(persona, "naturism")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
-        risky: meta_str(persona, "risky")
-            .and_then(eros_engine_core::events::Taste::parse)
-            .unwrap_or_default(),
+        risky: setting.risky(
+            meta_str(persona, "risky")
+                .and_then(eros_engine_core::events::Taste::parse)
+                .unwrap_or_default(),
+        ),
         reading: meta_str(persona, "reading")
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
@@ -2677,7 +2679,7 @@ pub(crate) fn persona_traits(
             .and_then(eros_engine_core::events::Taste::parse)
             .unwrap_or_default(),
         lucky: art.get("lucky").and_then(|v| v.as_bool()),
-        loves_stealing: art.get("loves_stealing").and_then(|v| v.as_bool()) == Some(true),
+        loves_stealing: setting.loves_stealing(art.get("loves_stealing").and_then(|v| v.as_bool())),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2997,7 +2999,11 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("camping", "你爱露营。", "你不爱露营。"),
         either("lucky", "你运气一向很好。", "你运气一向很差。"),
         flag("cute", "你很可爱。"),
-        flag("loves_stealing", "你爱偷东西。"),
+        if traits.loves_stealing {
+            "你爱偷东西。"
+        } else {
+            ""
+        },
         flag("funny", "你爱搞笑。"),
         if traits.setting.lives_off_the_land() {
             NATURE_SENTENCE
@@ -9201,6 +9207,44 @@ mod tests {
     /// unless the card writes `false`, and the reply sentence follows; a
     /// value of the wrong shape reads as absent. No other world reads a key
     /// its own way.
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.4: `crime_city` reads `risky` and
+    /// `loves_stealing` its own way, and her reply prompt says so; what the
+    /// card writes is kept.
+    #[test]
+    fn crime_city_reads_risky_and_loves_stealing() {
+        use eros_engine_core::events::Taste;
+        use serde_json::json;
+        let read = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            p.genome.art_metadata = art;
+            let t = persona_traits(&p);
+            (
+                t.risky,
+                t.loves_stealing,
+                trait_sentences(&p).contains("你爱偷东西。"),
+            )
+        };
+        for (art, want) in [
+            (json!({"setting": "crime_city"}), (Taste::Love, true, true)),
+            (
+                json!({"setting": ["shang", "crime_city"]}),
+                (Taste::Love, true, true),
+            ),
+            (
+                json!({"setting": "crime_city", "risky": "dislike", "loves_stealing": false}),
+                (Taste::Dislike, false, false),
+            ),
+            (json!({"setting": "modern"}), (Taste::Neutral, false, false)),
+            (
+                json!({"setting": "modern", "loves_stealing": true}),
+                (Taste::Neutral, true, true),
+            ),
+        ] {
+            assert_eq!(read(art.clone()), want, "{art}");
+        }
+    }
+
     #[test]
     fn two_worlds_read_a_card_key_their_own_way() {
         use serde_json::json;

@@ -1940,6 +1940,24 @@ impl Setting {
         card.unwrap_or(self == Setting::BoomYears)
     }
 
+    /// `art_metadata.risky` as this world reads it (spec 2026-12-12-worlds-
+    /// into-premises-eight-premises-card-v1-7-2-and-event-cue-absence-
+    /// design.md §5.4): in `crime_city` a neutral or absent key reads
+    /// `love`; what the card writes otherwise is kept.
+    pub fn risky(self, card: Taste) -> Taste {
+        match card {
+            Taste::Neutral if self == Setting::CrimeCity => Taste::Love,
+            card => card,
+        }
+    }
+
+    /// `art_metadata.loves_stealing` as this world reads it (§5.4): what the
+    /// card writes; an absent key reads `true` in `crime_city` and `false`
+    /// everywhere else.
+    pub fn loves_stealing(self, card: Option<bool>) -> bool {
+        card.unwrap_or(self == Setting::CrimeCity)
+    }
+
     /// `art_metadata.alcoholic` as this world reads it (spec 2026-12-10-one-
     /// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-
     /// two-life-events-design.md §5.2): what the card writes, and in
@@ -2615,6 +2633,22 @@ impl Worlds {
         self.members().iter().any(|s| s.loves_money(card))
     }
 
+    /// `art_metadata.risky` as her worlds read it: `love` for a neutral or
+    /// absent key when any of them reads it so ([`Setting::risky`]).
+    pub fn risky(&self, card: Taste) -> Taste {
+        self.members()
+            .iter()
+            .map(|s| s.risky(card))
+            .find(|t| *t != card)
+            .unwrap_or(card)
+    }
+
+    /// `art_metadata.loves_stealing` as her worlds read it: `true` when any
+    /// of them reads it so ([`Setting::loves_stealing`]).
+    pub fn loves_stealing(&self, card: Option<bool>) -> bool {
+        self.members().iter().any(|s| s.loves_stealing(card))
+    }
+
     /// `art_metadata.alcoholic` as her worlds read it: what the card writes,
     /// else what any of them gives an absent key ([`Setting::alcoholic`]).
     pub fn alcoholic(&self, card: Option<bool>) -> Option<bool> {
@@ -2774,6 +2808,7 @@ pub struct PersonaTraits {
     /// not by the draw.
     pub dance: Taste,
     pub naturism: Taste,
+    /// `risky` as her worlds read it ([`Worlds::risky`]).
     pub risky: Taste,
     /// `art_metadata.reading`: a reply sentence, and what the draw reads on
     /// the `reading` life event: three times as likely for `love`, a third as
@@ -2851,9 +2886,10 @@ pub struct PersonaTraits {
     /// `None` leaves them be (spec 2026-12-10-card-v1-7-composite-worlds-
     /// world-system-follows-the-card-and-four-keys-design.md §4).
     pub lucky: Option<bool>,
-    /// `art_metadata.loves_stealing`: `true` only for a JSON `true`. A reply
-    /// sentence, and the taste roll reads a `commit_crime_together` as
-    /// `love`, in place of `risky` (§4).
+    /// `art_metadata.loves_stealing` as her worlds read it
+    /// ([`Worlds::loves_stealing`]): a JSON `true`, or absent in
+    /// `crime_city`. A reply sentence, and the taste roll reads a
+    /// `commit_crime_together` as `love`, in place of `risky` (§4).
     pub loves_stealing: bool,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
@@ -5899,6 +5935,35 @@ mod tests {
                     "{k:?} {p:?}"
                 );
             }
+        }
+    }
+
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.4: `crime_city`, alone or among her
+    /// worlds, reads a neutral or absent `risky` as `love` and an absent
+    /// `loves_stealing` as `true`; what the card writes otherwise is kept.
+    #[test]
+    fn crime_city_reads_risky_and_loves_stealing() {
+        use Setting::*;
+        for w in [
+            Worlds::from(CrimeCity),
+            Worlds::of(&[Shang, CrimeCity]),
+            Worlds::of(&[CrimeCity, Artists]),
+        ] {
+            assert_eq!(w.risky(Taste::Neutral), Taste::Love, "{w:?}");
+            assert_eq!(w.risky(Taste::Dislike), Taste::Dislike, "{w:?}");
+            assert_eq!(w.risky(Taste::Love), Taste::Love, "{w:?}");
+            assert!(w.loves_stealing(None), "{w:?}");
+            assert!(w.loves_stealing(Some(true)), "{w:?}");
+            assert!(!w.loves_stealing(Some(false)), "{w:?}");
+        }
+        for s in Setting::ALL.into_iter().filter(|s| *s != CrimeCity) {
+            assert_eq!(
+                Worlds::from(s).risky(Taste::Neutral),
+                Taste::Neutral,
+                "{s:?}"
+            );
+            assert!(!Worlds::from(s).loves_stealing(None), "{s:?}");
         }
     }
 
