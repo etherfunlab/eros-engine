@@ -3022,7 +3022,7 @@
           "companion"
         ],
         "summary": "Answer what she asked.",
-        "description": "One transaction answers the choice and pays for it; what an answer does\ndepends on the choice's `kind`. An accept makes the choice `accepted`, a\ndecline `declined`.\n\n`confess`: an accept moves the relationship status by where it stands:\n`none` or `ex` to `dating`, `partner` to `fwb`, `peer` to `situationship`;\nan incident under way ends, and it costs nothing. A decline keeps the\nstatus and drops chemistry one tier.\n\n`partner_up`: an accept makes the status `partner` and a decline `peer`;\nan accept ends an incident under way. Neither costs anything.\n\n`propose`: an accept makes the status `engaged` and costs nothing; an\nincident under way ends. A decline keeps the status and drops bond and\nchemistry one tier each.\n\n`break_up`: an accept makes the status `ex`, ends the cold war, and lands\na chemistry line at `0` or above in tier −1 (both its axes at −0.075; a\nline already below `0` stays, and bond is not touched); the `relationship`\naffinity event carries that move, and an intimate incident under way ends\nwhen the chemistry tier fell. A decline keeps the status and the cold war,\nstarting one now if none was on, and costs nothing.\n\n`sleep_together`: an accept starts a `having_sex_together` incident of one\nhour now, costing nothing; an incident under way ends. A decline drops\nchemistry one tier.\n\n`fall_asleep_together`: an accept starts an `asleep_together` incident of\none to four hours now, costing nothing; she keeps replying, and an incident\nunder way ends. A decline drops chemistry one tier.\n\n`travel_together`: an accept starts a `traveling_together` background of\ntwo to three days now; she keeps replying, and an incident under way ends.\nNeither answer costs anything.\n\n`bathe_together`: an accept starts a `showering_together` or\n`bathing_together` incident of 30 minutes now, one or the other at even\nodds, costing nothing; an incident under way ends. A decline drops\nchemistry one tier.\n\n`eat_together`: an accept starts an `eating_together` incident of one hour\nnow, costing nothing; an incident under way ends. A decline costs nothing.\n\n`formal_dinner`: an accept starts a `formal_dinner_together` incident of\ntwo to three hours now, costing nothing; an incident under way ends. A\ndecline costs nothing.\n\nEither way she then answers in one proactive message, persisted like any\nreply and returned; if that generation fails the call still succeeds with\n`message: null`. `event` is `null` for every answer but a\n`travel_together`, `bathe_together`, `sleep_together`,\n`fall_asleep_together`, `eat_together` or `formal_dinner` accept.\n\n`409` when the choice is no longer pending: answered already (an ordinary\nmessage from the user counts, and the first writer wins), or lapsed 24\nhours after she asked; when the status has moved to one the kind is not\nasked from (`confess`, `partner_up`, `propose`, `break_up`), with nothing\nwritten; and for the retired `ask_for_space`. `404` when the choice is not\nin this session.",
+        "description": "One transaction answers the choice and pays for it; what an answer does\ndepends on the choice's `kind`. An accept makes the choice `accepted`, a\ndecline `declined`.\n\n`confess`: an accept moves the relationship status by where it stands:\n`none` or `ex` to `dating`, `partner` to `fwb`, `peer` to `situationship`;\nan incident under way ends, and it costs nothing. A decline keeps the\nstatus and drops chemistry one tier.\n\n`partner_up`: an accept makes the status `partner` and a decline `peer`;\nan accept ends an incident under way. Neither costs anything.\n\n`propose`: an accept makes the status `engaged` and costs nothing; an\nincident under way ends. A decline keeps the status and drops bond and\nchemistry one tier each.\n\n`break_up`: an accept makes the status `ex`, ends the cold war, and lands\na chemistry line at `0` or above in tier −1 (both its axes at −0.075; a\nline already below `0` stays, and bond is not touched); the `relationship`\naffinity event carries that move, and an intimate incident under way ends\nwhen the chemistry tier fell. A decline keeps the status and the cold war,\nstarting one now if none was on, and costs nothing.\n\n`sleep_together`: an accept starts a `having_sex_together` incident of one\nhour now, costing nothing; an incident under way ends. A decline drops\nchemistry one tier.\n\n`fall_asleep_together`: an accept starts an `asleep_together` incident of\none to four hours now, costing nothing; she keeps replying, and an incident\nunder way ends. A decline drops chemistry one tier.\n\n`travel_together`: an accept starts a `traveling_together` background of\ntwo to three days now; she keeps replying, and an incident under way ends.\nNeither answer costs anything.\n\n`bathe_together`: an accept starts a `showering_together` or\n`bathing_together` incident of 30 minutes now, one or the other at even\nodds, costing nothing; an incident under way ends. A decline drops\nchemistry one tier.\n\n`eat_together`: an accept starts an `eating_together` incident of one hour\nnow, costing nothing; an incident under way ends. A decline costs nothing.\n\n`formal_dinner`: an accept starts a `formal_dinner_together` incident of\ntwo to three hours now, costing nothing; an incident under way ends. A\ndecline costs nothing.\n\n`bail_out`: an accept ends an incident under way and starts none. A\ndecline starts a `taken_away` incident of twelve hours now, ending an\nincident under way; she is out of reach while it lasts. Neither answer\ncosts anything.\n\nEither way she then answers in one proactive message, persisted like any\nreply and returned; if that generation fails the call still succeeds with\n`message: null`. `event` is `null` for every answer but a\n`travel_together`, `bathe_together`, `sleep_together`,\n`fall_asleep_together`, `eat_together` or `formal_dinner` accept and a\n`bail_out` decline.\n\n`409` when the choice is no longer pending: answered already (an ordinary\nmessage from the user counts, and the first writer wins), or lapsed 24\nhours after she asked; when the status has moved to one the kind is not\nasked from (`confess`, `partner_up`, `propose`, `break_up`), with nothing\nwritten; and for the retired `ask_for_space`. `404` when the choice is not\nin this session.",
         "operationId": "respond_to_life_choice",
         "parameters": [
           {
@@ -4257,7 +4257,12 @@
           "mask",
           "necklace",
           "earrings",
-          "lipstick"
+          "lipstick",
+          "shoes",
+          "socks",
+          "stockings",
+          "hat",
+          "tattoo_sticker"
         ]
       },
       "ActionResponseDto": {
@@ -5719,7 +5724,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"` or `\"1.7.2\"`, `data`),\nat most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"`, `\"1.7.2\"` or `\"1.7.3\"`, `data`),\nat most 64 KiB once serialised."
           },
           "id": {
             "type": [
@@ -6190,7 +6195,7 @@
       },
       "EventKindDto": {
         "type": "string",
-        "description": "A kind of life event. `taking_space`, `fell_out`, `traveling_together`,\n`bathing_together`, `on_a_date`, `showering_together`, `sauna_together`\nthe twelve kinds from `using_toilet_together` to `drinking_together`,\n`hot_spring_together`, `fighting_together`, `working_out_together`,\n`swimming_together`, `cycling_together`, `hiking_together`,\n`dancing_together`, `adventuring_together`, `playing_with_fire_together`,\n`singing_together`, `skinny_dipping_together`,\n`committing_crime_together`, `fishing_together`,\n`naked_horse_riding_together`, `naked_yoga_together`,\n`naked_hiking_together`, `naked_hot_spring_together` and\n`custom_together` are placed by the\nengine, never drawn: they appear in responses only, and a `kinds` filter\nthat lists one is rejected. The `message_id` of a together kind a user's\naction placed is the user's message that asked, not hers.",
+        "description": "A kind of life event. `taking_space`, `fell_out`, `taken_away`, `traveling_together`,\n`bathing_together`, `on_a_date`, `showering_together`, `sauna_together`\nthe twelve kinds from `using_toilet_together` to `drinking_together`,\n`hot_spring_together`, `fighting_together`, `working_out_together`,\n`swimming_together`, `cycling_together`, `hiking_together`,\n`dancing_together`, `adventuring_together`, `playing_with_fire_together`,\n`singing_together`, `skinny_dipping_together`,\n`committing_crime_together`, `fishing_together`,\n`naked_horse_riding_together`, `naked_yoga_together`,\n`naked_hiking_together`, `naked_hot_spring_together` and\n`custom_together` are placed by the\nengine, never drawn: they appear in responses only, and a `kinds` filter\nthat lists one is rejected. The `message_id` of a together kind a user's\naction placed is the user's message that asked, not hers.",
         "enum": [
           "police_encounter",
           "animal_encounter",
@@ -6248,6 +6253,7 @@
           "long_trip",
           "hometown_visit",
           "taking_space",
+          "taken_away",
           "fell_out",
           "traveling_together",
           "strip",
@@ -6284,6 +6290,11 @@
           "thundering",
           "flash_of_inspiration",
           "creating",
+          "watching_tv",
+          "listening_to_radio",
+          "reading_newspaper",
+          "want_to_play_water",
+          "want_to_swim",
           "showering_together",
           "sauna_together",
           "using_toilet_together",
@@ -6304,6 +6315,7 @@
           "swimming_together",
           "scuba_diving_together",
           "surfing_together",
+          "windsurfing_together",
           "cycling_together",
           "hiking_together",
           "skiing_together",
@@ -6661,7 +6673,8 @@
           "instrument",
           "cassette",
           "cd",
-          "vinyl"
+          "vinyl",
+          "shoes"
         ]
       },
       "GreetingDto": {
@@ -7539,7 +7552,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,\n`fall_asleep_together`, `travel_together`, `bathe_together`,\n`eat_together` or `formal_dinner`; on older rows, the retired\n`ask_for_space`."
+            "description": "`confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,\n`fall_asleep_together`, `travel_together`, `bathe_together`,\n`eat_together`, `formal_dinner` or `bail_out`; on older rows, the\nretired `ask_for_space`."
           },
           "resolved_at": {
             "type": [
@@ -7648,7 +7661,7 @@
               },
               {
                 "$ref": "#/components/schemas/EventView",
-                "description": "The trip a `travel_together` accept started, the shower or bath a\n`bathe_together` accept started, the `having_sex_together` a\n`sleep_together` accept started, the `asleep_together` a\n`fall_asleep_together` accept started, the `eating_together` an\n`eat_together` accept started, or the `formal_dinner_together` a\n`formal_dinner` accept started. `null` after any decline and for every\n`confess`, `partner_up`, `propose` or `break_up` answer."
+                "description": "The trip a `travel_together` accept started, the shower or bath a\n`bathe_together` accept started, the `having_sex_together` a\n`sleep_together` accept started, the `asleep_together` a\n`fall_asleep_together` accept started, the `eating_together` an\n`eat_together` accept started, or the `formal_dinner_together` a\n`formal_dinner` accept started, or the `taken_away` a `bail_out`\ndecline started. `null` after any other decline, for a `bail_out`\naccept, and for every `confess`, `partner_up`, `propose` or `break_up`\nanswer."
               }
             ]
           },
@@ -9127,14 +9140,14 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"` or `\"1.7.2\"`, `data`),\nat most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"`, `\"1.7.2\"` or `\"1.7.3\"`, `data`),\nat most 64 KiB once serialised."
           }
         },
         "additionalProperties": false
       },
       "UserActionDto": {
         "type": "object",
-        "description": "An action the user does to the persona this turn, besides talking. The\npersona accepts or does not; a refusal costs the relationship one tier on\neach line the action touches (`give`, `gift`, the thrill actions\n`adventure_together`, `commit_crime_together`, `play_with_fire_together`,\n`fight_together`, `toilet_together`, `smoke_weed_together`,\n`scuba_dive_together`, `surf_together` and `ski_together`, and\n`jog_together`, `hike_together`, `fish_together`, `cycle_together` and\n`ride_horse_together` → bond; `streak_together`, `hike_naked_together`,\n`ski_naked_together`, `ride_horse_naked_together` and a `sex_together`\nwith a `name` → bond and chemistry; every other physical or custom action\n→ chemistry); a refused `tip`, `bluff`, `threaten`, `trick`, `propose`, `break_up`,\n`challenge` or `bet` costs nothing.\nAn accepted `gift` joins the persona's items or wardrobe. A `date` asks her\nout; accepted, it runs in a session of its own for its `duration`, and\nnothing else is sent to the persona's text sessions meanwhile. An accepted\n`shower_together`, `bath_together` or `sauna_together` starts a\n`showering_together` (30 minutes), `bathing_together` (30 minutes) or\n`sauna_together` (one hour) event, ending the incident under way; on a\ndate it starts none. Twelve more together actions do the same:\n`toilet_together` → `using_toilet_together`, `smoke_together` →\n`smoking_together`, `smoke_weed_together` → `smoking_weed_together` and\n`streak_together` → `streaking_together` (30 minutes each);\n`sex_together` → `having_sex_together`, `walk_together` →\n`walking_together`, `jog_together` → `jogging_together`, `yoga_together`\n→ `yoga_together`, `stargaze_together` → `stargazing_together`,\n`ride_horse_together` → `horse_riding_together` and `drink_together` →\n`drinking_together` (one hour each); `fall_asleep_together` →\n`asleep_together` (one to four hours, and she still answers). An accepted\n`smoke_together`, `smoke_weed_together` or `drink_together` also counts as\na `give` of one cigarette, herb or alcohol. `hot_spring_together` starts\n`hot_spring_together` (one hour) and `fight_together` starts\n`fighting_together` (one to two hours); a `fight_together` to a persona\nwhose `setting` is not `fantasy` is refused and costs nothing.\n`workout_together` → `working_out_together`, `swim_together` →\n`swimming_together` and `cycle_together` → `cycling_together` (one hour\neach); `hike_together` → `hiking_together` (two to three hours). A\n`cycle_together` to a persona whose `setting` is `fantasy` is refused and\ncosts nothing. Six more together actions start an event the same way:\n`dance_together` → `dancing_together`, `play_with_fire_together` →\n`playing_with_fire_together`, `sing_together` → `singing_together`,\n`skinny_dip_together` → `skinny_dipping_together` and\n`commit_crime_together` → `committing_crime_together` (one hour each);\n`adventure_together` → `adventuring_together` (two to three hours).\n`fish_together` → `fishing_together` (two to three hours) and\n`ride_horse_naked_together` → `naked_horse_riding_together` (one hour)\nstart an event the same way, as do `yoga_naked_together` →\n`naked_yoga_together` and `hot_spring_naked_together` →\n`naked_hot_spring_together` (one hour each) and `hike_naked_together` →\n`naked_hiking_together` (two to three hours). A `sex_together` from a\npair whose scopes are not romance-compatible is refused before the judge\nunless it says `ignore_orientation`; no other together action is refused\nfor the pair's scopes. A `sex_together` may name the\nact (`name` or `name_base64`), say who leads (`active`) and what each side\nwears (`remain_clothing`); these shape her picture, and a read returns the\nact and custom clothing as base64. A `sex_together` may also say it is\nwithout protection (`protection: false`); her `risky` and `is_virgin` keys\nare then rolled before the judge. During her period a\n`sex_together`, or a together action that happens in water\n(`swim_together`, `hot_spring_together`, `sauna_together`,\n`shower_together`, `bath_together`, `skinny_dip_together`,\n`hot_spring_naked_together`), is refused two times in three before the\njudge, and that refusal costs nothing. `custom_together` asks her to do\nsomething with the user in the user's own `text` (required): accepted, it\nstarts a `custom_together` event (one hour), and nothing rules it out\nbefore the judge; refused, it costs chemistry. The `message_id` of the\nevent an accepted together action starts is the user's message that asked,\nnot hers.\n`propose` asks her to marry the user and starts no event: it\nis refused unless the pair is `dating`, `fwb` or `situationship`, and\naccepted, the pair is `engaged`. `break_up` ends the relationship and\nstarts no event: it is refused unless the pair's status is breakable\n(`dating`, `partner`, `fwb`, `situationship`, `engaged`); accepted, the\npair is `ex` and a chemistry line at `0` or above lands in tier −1 (both\nits axes at −0.075), and refused, a cold war starts. On a BYOC instance no\nstatus moves: `propose` is hers to answer and `break_up` is always refused.\nOn a date both act on the inviting session's relationship. `challenge` and\n`bet` ask whether she takes the user up on it; no winner is decided and a\nrefusal costs nothing. `play_mahjong`, `play_poker` and\n`challenge_cooking` are asked the same way and start no event; her `bet`\nkey, when `love` or `dislike`, is rolled before the judge on the two\ngames. `farm_together` → `farming_together`, `catch_fish_together` →\n`catching_fish_together` and `catch_fish_naked_together` →\n`naked_catching_fish_together` (two to three hours each) and\n`seafood_together` → `eating_seafood_together` (one hour) start an event as\nthe other together actions do. A refused `farm_together` or\n`catch_fish_together` costs bond, a refused `catch_fish_naked_together`\nbond and chemistry; an accepted `seafood_together` also counts as a `give`\nof one cuisine.",
+        "description": "An action the user does to the persona this turn, besides talking. The\npersona accepts or does not; a refusal costs the relationship one tier on\neach line the action touches (`give`, `gift`, the thrill actions\n`adventure_together`, `commit_crime_together`, `play_with_fire_together`,\n`fight_together`, `toilet_together`, `smoke_weed_together`,\n`scuba_dive_together`, `surf_together`, `windsurf_together` and `ski_together`, and\n`jog_together`, `hike_together`, `fish_together`, `cycle_together` and\n`ride_horse_together` → bond; `streak_together`, `hike_naked_together`,\n`ski_naked_together`, `ride_horse_naked_together` and a `sex_together`\nwith a `name` → bond and chemistry; every other physical or custom action\n→ chemistry); a refused `tip`, `bluff`, `threaten`, `trick`, `propose`, `break_up`,\n`challenge` or `bet` costs nothing.\nAn accepted `gift` joins the persona's items or wardrobe. A `date` asks her\nout; accepted, it runs in a session of its own for its `duration`, and\nnothing else is sent to the persona's text sessions meanwhile. An accepted\n`shower_together`, `bath_together` or `sauna_together` starts a\n`showering_together` (30 minutes), `bathing_together` (30 minutes) or\n`sauna_together` (one hour) event, ending the incident under way; on a\ndate it starts none. Twelve more together actions do the same:\n`toilet_together` → `using_toilet_together`, `smoke_together` →\n`smoking_together`, `smoke_weed_together` → `smoking_weed_together` and\n`streak_together` → `streaking_together` (30 minutes each);\n`sex_together` → `having_sex_together`, `walk_together` →\n`walking_together`, `jog_together` → `jogging_together`, `yoga_together`\n→ `yoga_together`, `stargaze_together` → `stargazing_together`,\n`ride_horse_together` → `horse_riding_together` and `drink_together` →\n`drinking_together` (one hour each); `fall_asleep_together` →\n`asleep_together` (one to four hours, and she still answers). An accepted\n`smoke_together`, `smoke_weed_together` or `drink_together` also counts as\na `give` of one cigarette, herb or alcohol. `hot_spring_together` starts\n`hot_spring_together` (one hour) and `fight_together` starts\n`fighting_together` (one to two hours); a `fight_together` to a persona\nwhose `setting` is not `fantasy` is refused and costs nothing.\n`workout_together` → `working_out_together`, `swim_together` →\n`swimming_together` and `cycle_together` → `cycling_together` (one hour\neach); `hike_together` → `hiking_together` (two to three hours). A\n`cycle_together` to a persona whose `setting` is `fantasy` is refused and\ncosts nothing. Six more together actions start an event the same way:\n`dance_together` → `dancing_together`, `play_with_fire_together` →\n`playing_with_fire_together`, `sing_together` → `singing_together`,\n`skinny_dip_together` → `skinny_dipping_together` and\n`commit_crime_together` → `committing_crime_together` (one hour each);\n`adventure_together` → `adventuring_together` (two to three hours).\n`fish_together` → `fishing_together` (two to three hours) and\n`ride_horse_naked_together` → `naked_horse_riding_together` (one hour)\nstart an event the same way, as do `yoga_naked_together` →\n`naked_yoga_together` and `hot_spring_naked_together` →\n`naked_hot_spring_together` (one hour each) and `hike_naked_together` →\n`naked_hiking_together` (two to three hours). A `sex_together` from a\npair whose scopes are not romance-compatible is refused before the judge\nunless it says `ignore_orientation`; no other together action is refused\nfor the pair's scopes. A `sex_together` may name the\nact (`name` or `name_base64`), say who leads (`active`) and what each side\nwears (`remain_clothing`); these shape her picture, and a read returns the\nact and custom clothing as base64. A `sex_together` may also say it is\nwithout protection (`protection: false`); her `risky` and `is_virgin` keys\nare then rolled before the judge. During her period a\n`sex_together`, or a together action that happens in water\n(`swim_together`, `hot_spring_together`, `sauna_together`,\n`shower_together`, `bath_together`, `skinny_dip_together`,\n`hot_spring_naked_together`), is refused two times in three before the\njudge, and that refusal costs nothing. `custom_together` asks her to do\nsomething with the user in the user's own `text` (required): accepted, it\nstarts a `custom_together` event (one hour), and nothing rules it out\nbefore the judge; refused, it costs chemistry. The `message_id` of the\nevent an accepted together action starts is the user's message that asked,\nnot hers.\n`propose` asks her to marry the user and starts no event: it\nis refused unless the pair is `dating`, `fwb` or `situationship`, and\naccepted, the pair is `engaged`. `break_up` ends the relationship and\nstarts no event: it is refused unless the pair's status is breakable\n(`dating`, `partner`, `fwb`, `situationship`, `engaged`); accepted, the\npair is `ex` and a chemistry line at `0` or above lands in tier −1 (both\nits axes at −0.075), and refused, a cold war starts. On a BYOC instance no\nstatus moves: `propose` is hers to answer and `break_up` is always refused.\nOn a date both act on the inviting session's relationship. `challenge` and\n`bet` ask whether she takes the user up on it; no winner is decided and a\nrefusal costs nothing. `play_mahjong`, `play_poker` and\n`challenge_cooking` are asked the same way and start no event; her `bet`\nkey, when `love` or `dislike`, is rolled before the judge on the two\ngames. `farm_together` → `farming_together`, `catch_fish_together` →\n`catching_fish_together` and `catch_fish_naked_together` →\n`naked_catching_fish_together` (two to three hours each) and\n`seafood_together` → `eating_seafood_together` (one hour) start an event as\nthe other together actions do. A refused `farm_together` or\n`catch_fish_together` costs bond, a refused `catch_fish_naked_together`\nbond and chemistry; an accepted `seafood_together` also counts as a `give`\nof one cuisine.",
         "required": [
           "type"
         ],
@@ -9146,7 +9159,7 @@
               },
               {
                 "$ref": "#/components/schemas/AccessoryDto",
-                "description": "`ask_wear_accessory` only, and required there: what she puts on over\nwhat she wears, one of `mask`, `necklace`, `earrings`, `lipstick`."
+                "description": "`ask_wear_accessory` only, and required there: what she puts on over\nwhat she wears, one of `mask`, `necklace`, `earrings`, `lipstick`,\n`shoes`, `socks`, `stockings`, `hat`, `tattoo_sticker`."
               }
             ]
           },
@@ -9343,6 +9356,7 @@
           "swim_together",
           "scuba_dive_together",
           "surf_together",
+          "windsurf_together",
           "cycle_together",
           "hike_together",
           "ski_together",

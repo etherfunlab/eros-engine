@@ -166,6 +166,7 @@ where
                     session_id: call.session_id,
                     generation_id: gen_id.as_deref(),
                     model: served.as_deref(),
+                    served_model: served.as_deref(),
                     usage: usage_json.as_ref(),
                 },
             )

@@ -194,6 +194,7 @@ pub enum UserActionKind {
     SwimTogether,
     ScubaDiveTogether,
     SurfTogether,
+    WindsurfTogether,
     CycleTogether,
     HikeTogether,
     SkiTogether,
@@ -296,6 +297,7 @@ pub enum GivenItemDto {
     Cassette,
     Cd,
     Vinyl,
+    Shoes,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -343,6 +345,7 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Cassette => GivenItem::Cassette,
             GivenItemDto::Cd => GivenItem::Cd,
             GivenItemDto::Vinyl => GivenItem::Vinyl,
+            GivenItemDto::Shoes => GivenItem::Shoes,
         }
     }
 }
@@ -392,6 +395,7 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Cassette => GivenItemDto::Cassette,
             GivenItem::Cd => GivenItemDto::Cd,
             GivenItem::Vinyl => GivenItemDto::Vinyl,
+            GivenItem::Shoes => GivenItemDto::Shoes,
         }
     }
 }
@@ -492,7 +496,7 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// each line the action touches (`give`, `gift`, the thrill actions
 /// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
 /// `fight_together`, `toilet_together`, `smoke_weed_together`,
-/// `scuba_dive_together`, `surf_together` and `ski_together`, and
+/// `scuba_dive_together`, `surf_together`, `windsurf_together` and `ski_together`, and
 /// `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
 /// `ride_horse_together` → bond; `streak_together`, `hike_naked_together`,
 /// `ski_naked_together`, `ride_horse_naked_together` and a `sex_together`
@@ -678,7 +682,8 @@ pub struct UserActionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fkk: Option<bool>,
     /// `ask_wear_accessory` only, and required there: what she puts on over
-    /// what she wears, one of `mask`, `necklace`, `earrings`, `lipstick`.
+    /// what she wears, one of `mask`, `necklace`, `earrings`, `lipstick`,
+    /// `shoes`, `socks`, `stockings`, `hat`, `tattoo_sticker`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessory: Option<AccessoryDto>,
 }
@@ -691,6 +696,11 @@ pub enum AccessoryDto {
     Necklace,
     Earrings,
     Lipstick,
+    Shoes,
+    Socks,
+    Stockings,
+    Hat,
+    TattooSticker,
 }
 
 impl From<AccessoryDto> for eros_engine_core::types::Accessory {
@@ -701,6 +711,11 @@ impl From<AccessoryDto> for eros_engine_core::types::Accessory {
             AccessoryDto::Necklace => Accessory::Necklace,
             AccessoryDto::Earrings => Accessory::Earrings,
             AccessoryDto::Lipstick => Accessory::Lipstick,
+            AccessoryDto::Shoes => Accessory::Shoes,
+            AccessoryDto::Socks => Accessory::Socks,
+            AccessoryDto::Stockings => Accessory::Stockings,
+            AccessoryDto::Hat => Accessory::Hat,
+            AccessoryDto::TattooSticker => Accessory::TattooSticker,
         }
     }
 }
@@ -928,6 +943,7 @@ impl UserActionDto {
             UserActionKind::SwimTogether => UserAction::SwimTogether,
             UserActionKind::ScubaDiveTogether => UserAction::ScubaDiveTogether,
             UserActionKind::SurfTogether => UserAction::SurfTogether,
+            UserActionKind::WindsurfTogether => UserAction::WindsurfTogether,
             UserActionKind::CycleTogether => UserAction::CycleTogether,
             UserActionKind::HikeTogether => UserAction::HikeTogether,
             UserActionKind::SkiTogether => UserAction::SkiTogether,
@@ -5808,6 +5824,7 @@ mod validate_payload_tests {
             ("cassette", GivenItem::Cassette),
             ("cd", GivenItem::Cd),
             ("vinyl", GivenItem::Vinyl),
+            ("shoes", GivenItem::Shoes),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))
@@ -6944,6 +6961,7 @@ mod validate_payload_tests {
             ("ski_together", UserAction::SkiTogether),
             ("ski_naked_together", UserAction::SkiNakedTogether),
             ("surf_together", UserAction::SurfTogether),
+            ("windsurf_together", UserAction::WindsurfTogether),
             ("surf_naked_together", UserAction::SurfNakedTogether),
         ] {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
@@ -7103,7 +7121,7 @@ mod validate_payload_tests {
             );
         }
         let unknown: Result<UserActionDto, _> = serde_json::from_value(
-            serde_json::json!({"type": "ask_wear_accessory", "accessory": "hat"}),
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "scarf"}),
         );
         assert!(unknown.is_err(), "an unknown accessory does not parse");
     }

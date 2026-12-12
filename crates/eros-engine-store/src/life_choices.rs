@@ -43,6 +43,11 @@ pub enum LifeChoiceKind {
     EatTogether,
     /// She invites the user to a formal dinner (§4).
     FormalDinner,
+    /// She has been arrested and asks the user to bail her out (spec
+    /// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+    /// five-life-events-served-model-and-card-v1-7-3-design.md §10.2). A
+    /// decline places `taken_away`.
+    BailOut,
 }
 
 impl LifeChoiceKind {
@@ -60,6 +65,7 @@ impl LifeChoiceKind {
             Self::BatheTogether => "bathe_together",
             Self::EatTogether => "eat_together",
             Self::FormalDinner => "formal_dinner",
+            Self::BailOut => "bail_out",
         }
     }
 
@@ -76,6 +82,7 @@ impl LifeChoiceKind {
             "bathe_together" => Some(Self::BatheTogether),
             "eat_together" => Some(Self::EatTogether),
             "formal_dinner" => Some(Self::FormalDinner),
+            "bail_out" => Some(Self::BailOut),
             _ => None,
         }
     }
@@ -128,10 +135,11 @@ const COLUMNS: &str = "id, session_id, kind, status, tier_gap, asked_at, resolve
                        message_id, event_id";
 
 /// One choice. `message_id` is the message that asked it, `event_id` the event
-/// an accept placed (a separation, a trip, a shower or a bath, sex, falling
-/// asleep together, a meal or a formal dinner); either is `None` once its row is gone, and `event_id` on
-/// every path but an accept that placed one (an accept of a kind that moves
-/// the status places none).
+/// an answer placed: an accept's (a separation, a trip, a shower or a bath,
+/// sex, falling asleep together, a meal or a formal dinner) or the
+/// `taken_away` a declined `bail_out` starts. Either is `None` once its row is
+/// gone, and `event_id` on every path but an answer that placed one (an accept
+/// of a kind that moves the status places none).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct LifeChoiceRecord {
     pub id: Uuid,
@@ -412,6 +420,28 @@ impl LifeChoiceRepo<'_> {
         .await
     }
 
+    /// Whether `kind` was asked in any session of the instance at or after
+    /// `since`, whatever became of the ask: pending, answered, converted or
+    /// lapsed. She has one life, so an ask about an event of hers counts
+    /// across her sessions.
+    pub async fn asked_since(
+        &self,
+        instance_id: Uuid,
+        kind: LifeChoiceKind,
+        since: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices c \
+                              JOIN engine.chat_sessions s ON s.id = c.session_id \
+                             WHERE s.instance_id = $1 AND c.kind = $2 AND c.asked_at >= $3)",
+        )
+        .bind(instance_id)
+        .bind(kind.as_str())
+        .bind(since)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Whether `kind` was answered in the session after `since`, with any of
     /// `accepted`, `declined` or `ignored`. A pending ask is not an answer.
     pub async fn answered_since(
@@ -605,6 +635,7 @@ mod tests {
             LifeChoiceKind::BreakUp,
             LifeChoiceKind::EatTogether,
             LifeChoiceKind::FormalDinner,
+            LifeChoiceKind::BailOut,
         ] {
             assert_eq!(k.user_ask(), None, "{k:?}");
         }
@@ -626,6 +657,7 @@ mod tests {
             (LifeChoiceKind::BatheTogether, None),
             (LifeChoiceKind::EatTogether, None),
             (LifeChoiceKind::FormalDinner, None),
+            (LifeChoiceKind::BailOut, None),
         ] {
             assert_eq!(kind.status_ask(), ask, "{kind:?}");
         }
@@ -649,6 +681,7 @@ mod tests {
             ),
             (LifeChoiceKind::EatTogether, "eat_together", false),
             (LifeChoiceKind::FormalDinner, "formal_dinner", true),
+            (LifeChoiceKind::BailOut, "bail_out", false),
         ] {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(LifeChoiceKind::parse(wire), Some(kind));
@@ -737,6 +770,46 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(got, want, "{kind:?} {status} {days_ago}d ago");
+        }
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2:
+    /// an ask counts from the moment it was asked, whatever became of it, in
+    /// any session of the instance.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn asked_since_counts_every_ask_of_the_kind_from_the_instant(pool: PgPool) {
+        let at: DateTime<Utc> = "2026-12-13T12:00:00Z".parse().unwrap();
+        let bail = LifeChoiceKind::BailOut;
+        for (kind, status, minutes_after, want) in [
+            (bail, "pending", 0, true),
+            (bail, "declined", 5, true),
+            (bail, "ignored", 5, true),
+            (bail, "accepted", -1, false),
+            (LifeChoiceKind::Propose, "accepted", 5, false),
+        ] {
+            let (owner, instance, session) = instance_and_session(&pool).await;
+            let (_, other, _) = instance_and_session(&pool).await;
+            // A sibling session of the same instance: the ask counts there too.
+            ChatRepo { pool: &pool }
+                .create_session(owner, instance)
+                .await
+                .unwrap();
+            seed_resolved(
+                &pool,
+                session,
+                kind,
+                status,
+                at + Duration::minutes(minutes_after),
+            )
+            .await;
+            let repo = LifeChoiceRepo { pool: &pool };
+            assert_eq!(
+                repo.asked_since(instance, bail, at).await.unwrap(),
+                want,
+                "{kind:?} {status} {minutes_after}m"
+            );
+            assert!(!repo.asked_since(other, bail, at).await.unwrap());
         }
     }
 

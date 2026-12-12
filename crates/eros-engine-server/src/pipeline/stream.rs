@@ -759,6 +759,9 @@ pub(crate) fn drive_chat_burst_for(
                 let mut acc = String::new();
                 let mut last_usage: Option<eros_engine_llm::openrouter::UsageBlock> = None;
                 let mut last_gen_id: Option<String> = None;
+                // The model the provider's frames named for this hop: what
+                // `served_model` records beside the configured `model_id`.
+                let mut last_model: Option<String> = None;
                 let mut truncated = false;
                 let mut empty_completion = false;
                 // Scrubs output_regex artifacts out of the wire deltas as they
@@ -845,6 +848,7 @@ pub(crate) fn drive_chat_burst_for(
                                     }
                                     if c.usage.is_some()         { last_usage = c.usage; }
                                     if c.generation_id.is_some() { last_gen_id = c.generation_id; }
+                                    if c.model.is_some()         { last_model = c.model; }
                                     // "content_filter" = mid-generation safety cut
                                     // (Gemini/OpenAI): the text is incomplete, so it
                                     // rides the same truncation → chain-advance path
@@ -1034,6 +1038,7 @@ pub(crate) fn drive_chat_burst_for(
                         session_id: Some(session_id),
                         generation_id: last_gen_id.as_deref(),
                         model: Some(model_id.as_str()),
+                        served_model: last_model.as_deref(),
                         usage: usage_full.as_ref(),
                     },
                 )
@@ -1277,6 +1282,8 @@ pub(crate) fn drive_chat_burst_for(
             let mut acc = String::new();
             let mut last_usage: Option<eros_engine_llm::openrouter::UsageBlock> = None;
             let mut last_gen_id: Option<String> = None;
+            // As in the live loop: the model this hop's frames named.
+            let mut last_model: Option<String> = None;
             let mut truncated = false;
             let mut empty_completion = false;
 
@@ -1337,6 +1344,7 @@ pub(crate) fn drive_chat_burst_for(
                                 }
                                 if c.usage.is_some() { last_usage = c.usage; }
                                 if c.generation_id.is_some() { last_gen_id = c.generation_id; }
+                                if c.model.is_some() { last_model = c.model; }
                                 match c.finish_reason.as_deref() {
                                     Some("length") => { truncated = true; attempt_outcome = "length"; }
                                     Some("content_filter") => { truncated = true; attempt_outcome = "content_filter"; }
@@ -1425,6 +1433,7 @@ pub(crate) fn drive_chat_burst_for(
                     session_id: Some(session_id),
                     generation_id: last_gen_id.as_deref(),
                     model: Some(model_id.as_str()),
+                    served_model: last_model.as_deref(),
                     usage: usage_full.as_ref(),
                 },
             )
@@ -2413,6 +2422,7 @@ fn run_output_filter(
                     session_id: Some(session_id),
                     generation_id: last_gen_id.as_deref(),
                     model: Some(model_id.as_str()),
+                    served_model: model_echo.as_deref(),
                     usage: usage_full.as_ref(),
                 },
             )
@@ -3654,6 +3664,7 @@ async fn run_vision(
                 session_id: Some(session_id),
                 generation_id: resp.generation_id.as_deref(),
                 model: resp.model.as_deref(),
+                served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
             },
         )
@@ -4029,6 +4040,7 @@ async fn run_input_filter(
                 session_id: Some(session_id),
                 generation_id: resp.generation_id.as_deref(),
                 model: resp.model.as_deref(),
+                served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
             },
         )
@@ -4527,6 +4539,7 @@ pub(crate) async fn run_image_prompt_compose(
                 session_id,
                 generation_id: resp.generation_id.as_deref(),
                 model: resp.model.as_deref(),
+                served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
             },
         )
@@ -7150,6 +7163,7 @@ pub(crate) fn run_stream_with(
                                 session_id: Some(user_msg.session_id),
                                 generation_id: Some(&id),
                                 model: served_model.as_deref(),
+                                served_model: served_model.as_deref(),
                                 usage: abandoned_usage.as_ref(),
                             },
                         )
@@ -7288,6 +7302,7 @@ pub(crate) fn run_stream_with(
                             session_id: Some(user_msg.session_id),
                             generation_id: last_gen_id.as_deref(),
                             model: served_model.as_deref(),
+                            served_model: served_model.as_deref(),
                             usage: audit_usage.as_ref(),
                         },
                     )
@@ -16720,6 +16735,7 @@ data: [DONE]\n\n";
                 ("swimming_together", in_swims),
                 ("scuba_diving_together", in_swims),
                 ("surfing_together", in_swims),
+                ("windsurfing_together", in_swims),
                 ("hot_spring_together", in_heat),
                 ("sauna_together", in_heat),
             ] {
@@ -22444,7 +22460,7 @@ data: [DONE]\n\n";
         // Chat ("deepseek/x"): the terminal SSE chunk carries the generation id
         // and a usage block — without an `id` there is nothing to record and the
         // assertions below could only ever fail.
-        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10},\"id\":\"gen-chat-1\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
+        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10},\"id\":\"gen-chat-1\",\"model\":\"provider/answered\"}\n\ndata: [DONE]\n\n";
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("deepseek/x"))
             .respond_with(
@@ -22528,15 +22544,22 @@ data: [DONE]\n\n";
             "the turn must have served the mocked reply; got {frames:?}",
         );
 
-        let (task, sid): (String, Option<Uuid>) = sqlx::query_as(
-            "SELECT task, session_id FROM engine.llm_generations \
-             WHERE generation_id = 'gen-chat-1'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("the chat reply must record its generation");
+        let (task, sid, model, served): (String, Option<Uuid>, Option<String>, Option<String>) =
+            sqlx::query_as(
+                "SELECT task, session_id, model, served_model FROM engine.llm_generations \
+                 WHERE generation_id = 'gen-chat-1'",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("the chat reply must record its generation");
         assert_eq!(task, "chat_companion");
         assert_eq!(sid, Some(session_id), "the chat turn's session, not NULL");
+        // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+        // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §11:
+        // the configured entry stays in `model`, and the model the provider's
+        // frames named is on record beside it.
+        assert_eq!(model.as_deref(), Some("deepseek/x"));
+        assert_eq!(served.as_deref(), Some("provider/answered"));
 
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT generation_id FROM engine.chat_messages \
@@ -24660,6 +24683,113 @@ data: [DONE]\n\n";
                 .any(|(content, truncated)| *truncated && content == repaired_text),
             "garbled+length-truncated attempt must persist as truncated with repaired text; rows: {all_rows:?}",
         );
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §11:
+    /// `served_model` is the hop's own. The primary names a model and is
+    /// walked past; the fallback's frames name none, so its row has the
+    /// configured entry in `model` and NULL in `served_model`, not the
+    /// primary's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_fallback_hop_that_names_no_model_records_no_served_model(pool: PgPool) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        use wiremock::matchers::{body_partial_json, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let garbled = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\u{0120}there\u{010A}bye\"}}],",
+            "\"id\":\"gen-first\",\"model\":\"served/first\"}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let unnamed = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi there\"}}],",
+            "\"id\":\"gen-second\"}\n\n",
+            "data: [DONE]\n\n"
+        );
+        for (model, body) in [("g/x", garbled), ("f/x", unnamed)] {
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_partial_json(serde_json::json!({"model": model})))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "text/event-stream")
+                        .set_body_raw(body, "text/event-stream"),
+                )
+                .mount(&mock)
+                .await;
+        }
+
+        let user_id = Uuid::new_v4();
+        let (_g, _instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let state = std::sync::Arc::new(state);
+
+        let chat_repo = ChatRepo { pool: &pool };
+        let user_message_id = match chat_repo
+            .upsert_user_message_idempotent(
+                session_id,
+                "hi",
+                "01JSERVEDMODELHOP0000000AA",
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+
+        let req = eros_engine_llm::openrouter::ChatRequest {
+            model: "g/x".into(),
+            fallback_model: vec!["f/x".into()],
+            messages: vec![eros_engine_llm::openrouter::ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            temperature: 0.0,
+            max_tokens: 64,
+            ..Default::default()
+        };
+        let outcome = std::sync::Arc::new(std::sync::Mutex::new(BurstOutcome::default()));
+        let chain = crate::byok::reply_chain(&req, None);
+        let burst = drive_chat_burst(
+            state.clone(),
+            session_id,
+            user_message_id,
+            FrameActionType::Reply,
+            "reply",
+            ActionType::ReplyText,
+            req,
+            None,
+            None,
+            vec![],
+            None,
+            Default::default(),
+            Default::default(),
+            None,
+            outcome.clone(),
+            chain,
+        );
+        let _frames: Vec<ProtocolFrame> = Box::pin(burst).collect().await;
+
+        let (model, served): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT model, served_model FROM engine.llm_generations \
+             WHERE generation_id = 'gen-second'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("the fallback answered and records its generation");
+        assert_eq!(model.as_deref(), Some("f/x"));
+        assert_eq!(served, None, "the primary named `served/first`");
     }
 
     /// Codex P1 (round 5): a garbled non-final attempt superseded by a successful

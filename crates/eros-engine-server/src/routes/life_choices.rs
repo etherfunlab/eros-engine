@@ -24,6 +24,11 @@
 //!   changes nothing.
 //! - `formal_dinner`: an accept starts two to three hours of a formal dinner
 //!   together; a decline changes nothing.
+//! - `bail_out`: an accept ends what she was doing and changes nothing else;
+//!   a decline starts twelve hours of `taken_away`, in which she is out of
+//!   reach. Neither moves the relationship (spec
+//!   2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
+//!   §10.2).
 //! - `ask_for_space`: retired; a stored one is not answered (`409`).
 //!
 //! A status kind answered once the status is no longer one it is asked from
@@ -133,8 +138,10 @@ pub struct LifeChoiceRespondResponse {
     /// `sleep_together` accept started, the `asleep_together` a
     /// `fall_asleep_together` accept started, the `eating_together` an
     /// `eat_together` accept started, or the `formal_dinner_together` a
-    /// `formal_dinner` accept started. `null` after any decline and for every
-    /// `confess`, `partner_up`, `propose` or `break_up` answer.
+    /// `formal_dinner` accept started, or the `taken_away` a `bail_out`
+    /// decline started. `null` after any other decline, for a `bail_out`
+    /// accept, and for every `confess`, `partner_up`, `propose` or `break_up`
+    /// answer.
     pub event: Option<EventView>,
 }
 
@@ -146,8 +153,8 @@ pub struct LifeChoiceReceiptDto {
     pub id: Uuid,
     /// `confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,
     /// `fall_asleep_together`, `travel_together`, `bathe_together`,
-    /// `eat_together` or `formal_dinner`; on older rows, the retired
-    /// `ask_for_space`.
+    /// `eat_together`, `formal_dinner` or `bail_out`; on older rows, the
+    /// retired `ask_for_space`.
     pub kind: String,
     /// `pending`, `accepted`, `declined`, `ignored`, or `expired` for a
     /// `pending` choice past its 24 hours.
@@ -262,11 +269,17 @@ fn invalid_payload(message: String) -> AppError {
 /// two to three hours now, costing nothing; an incident under way ends. A
 /// decline costs nothing.
 ///
+/// `bail_out`: an accept ends an incident under way and starts none. A
+/// decline starts a `taken_away` incident of twelve hours now, ending an
+/// incident under way; she is out of reach while it lasts. Neither answer
+/// costs anything.
+///
 /// Either way she then answers in one proactive message, persisted like any
 /// reply and returned; if that generation fails the call still succeeds with
 /// `message: null`. `event` is `null` for every answer but a
 /// `travel_together`, `bathe_together`, `sleep_together`,
-/// `fall_asleep_together`, `eat_together` or `formal_dinner` accept.
+/// `fall_asleep_together`, `eat_together` or `formal_dinner` accept and a
+/// `bail_out` decline.
 ///
 /// `409` when the choice is no longer pending: answered already (an ordinary
 /// message from the user counts, and the first writer wins), or lapsed 24
@@ -459,8 +472,9 @@ async fn resolve_choice(
         return Err(closed());
     };
     // The event an accept starts: a trip, a shower or a bath, sex, falling
-    // asleep together, a meal or a formal dinner. A running incident ends; a
-    // background keeps going.
+    // asleep together, a meal or a formal dinner; and the one a decline
+    // starts: twelve hours taken away, when she is not bailed out. A running
+    // incident ends; a background keeps going.
     let placed = match (kind, req.response) {
         (LifeChoiceKind::TravelTogether, LifeChoiceAnswer::Accept) => Some((
             EventKind::TravelingTogether,
@@ -491,6 +505,10 @@ async fn resolve_choice(
             EventKind::FormalDinnerTogether,
             events::lasts(EventKind::FormalDinnerTogether, rand::random()),
         )),
+        (LifeChoiceKind::BailOut, LifeChoiceAnswer::Decline) => Some((
+            EventKind::TakenAway,
+            events::lasts(EventKind::TakenAway, rand::random()),
+        )),
         _ => None,
     };
     let started = match placed {
@@ -518,7 +536,10 @@ async fn resolve_choice(
     if accepted
         && matches!(
             kind,
-            LifeChoiceKind::Confess | LifeChoiceKind::PartnerUp | LifeChoiceKind::Propose
+            LifeChoiceKind::Confess
+                | LifeChoiceKind::PartnerUp
+                | LifeChoiceKind::Propose
+                | LifeChoiceKind::BailOut
         )
     {
         EventRepo::end_foreground_in_tx(&mut tx, instance_id, now).await?;
@@ -567,7 +588,8 @@ async fn resolve_choice(
             | LifeChoiceKind::PartnerUp
             | LifeChoiceKind::BreakUp
             | LifeChoiceKind::EatTogether
-            | LifeChoiceKind::FormalDinner,
+            | LifeChoiceKind::FormalDinner
+            | LifeChoiceKind::BailOut,
             LifeChoiceAnswer::Decline,
         ) => None,
         (LifeChoiceKind::AskForSpace, LifeChoiceAnswer::Decline) => {
@@ -1346,6 +1368,104 @@ mod tests {
         assert_eq!(s.tiers().await, (3, 4));
         assert!(s.drops().await.is_empty());
         assert_eq!(out.message.expect("a reply").content, "好吧。");
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2:
+    /// bailed out, she is free: what she was doing ends, nothing starts and
+    /// nothing in the relationship moves.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_bail_ends_the_incident_and_places_nothing(pool: PgPool) {
+        let mock = companion_mock(Some("谢谢你来接我。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bail_out", recent(30)).await;
+        let axes = s.axes().await;
+        let now = recent(0);
+        s.put(
+            "police_encounter",
+            now - Duration::minutes(20),
+            now + Duration::minutes(10),
+        )
+        .await;
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "accepted");
+        assert!(out.event.is_none());
+        let events = s.events().await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].1, "police_encounter");
+        assert_eq!(events[0].5, now, "the incident ends at the answer");
+        assert_eq!(s.row(choice).await, ("accepted".into(), Some(now), None));
+        assert_eq!(s.axes().await, axes);
+        assert_eq!(s.tiers().await, (3, 4));
+        assert!(s.drops().await.is_empty());
+        assert_eq!(out.message.expect("a reply").content, "谢谢你来接我。");
+        assert_eq!(
+            last_user_turn(&calls(&mock).await[0]),
+            json!("（对方答应保释你，你被放出来了。）")
+        );
+    }
+
+    /// §10.2, §10.3: not bailed out, she is taken away for twelve hours from
+    /// the answer, out of reach; the incident under way ends, the choice
+    /// links to the new event, and nothing in the relationship moves.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn declining_bail_takes_her_away_for_twelve_hours(pool: PgPool) {
+        let mock = companion_mock(Some("……那我走了。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bail_out", recent(30)).await;
+        let axes = s.axes().await;
+        let now = recent(0);
+        s.put(
+            "police_encounter",
+            now - Duration::minutes(20),
+            now + Duration::minutes(10),
+        )
+        .await;
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Decline, now)
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "declined");
+        let event = serde_json::to_value(out.event.expect("taken away")).unwrap();
+        assert_eq!(event["kind"], json!("taken_away"));
+        assert_eq!(event["offline"], json!(true));
+        let events = s.events().await;
+        assert_eq!(events.len(), 2, "{events:?}");
+        let police = events
+            .iter()
+            .find(|e| e.1 == "police_encounter")
+            .expect("the police event");
+        assert_eq!(police.5, now, "it ends at the answer");
+        let (id, _, key, _, started_at, ends_at, message_id) = events
+            .iter()
+            .find(|e| e.1 == "taken_away")
+            .expect("taken away")
+            .clone();
+        assert_eq!(key, format!("life_choice:{choice}:taken_away"));
+        assert_eq!(started_at, now);
+        assert_eq!(ends_at - started_at, Duration::hours(12));
+        assert_eq!(message_id, None);
+        assert_eq!(
+            s.row(choice).await,
+            ("declined".into(), Some(now), Some(id))
+        );
+        assert_eq!(s.axes().await, axes);
+        assert_eq!(s.tiers().await, (3, 4));
+        assert!(s.drops().await.is_empty());
+        assert_eq!(out.message.expect("a reply").content, "……那我走了。");
+        assert_eq!(
+            last_user_turn(&calls(&mock).await[0]),
+            json!("（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）")
+        );
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-

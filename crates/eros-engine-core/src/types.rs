@@ -276,6 +276,11 @@ pub enum UserAction {
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
     /// `swim_together` does.
     SurfTogether,
+    /// The user asks her to windsurf with them (spec 2026-12-13-five-
+    /// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
+    /// served-model-and-card-v1-7-3-design.md §8): behaves as `surf_together`
+    /// does, with no naked counterpart.
+    WindsurfTogether,
     CycleTogether,
     HikeTogether,
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
@@ -642,6 +647,7 @@ impl UserAction {
             UserAction::SwimTogether => Some(EventKind::SwimmingTogether),
             UserAction::ScubaDiveTogether => Some(EventKind::ScubaDivingTogether),
             UserAction::SurfTogether => Some(EventKind::SurfingTogether),
+            UserAction::WindsurfTogether => Some(EventKind::WindsurfingTogether),
             UserAction::CycleTogether => Some(EventKind::CyclingTogether),
             UserAction::HikeTogether => Some(EventKind::HikingTogether),
             UserAction::SkiTogether => Some(EventKind::SkiingTogether),
@@ -1304,7 +1310,7 @@ impl WearStyle {
     pub fn kept_in(self, kind: EventKind) -> bool {
         use EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
-            SurfingTogether, SwimmingTogether,
+            SurfingTogether, SwimmingTogether, WindsurfingTogether,
         };
         match self {
             WearStyle::Swimsuit | WearStyle::Towel => matches!(
@@ -1313,6 +1319,7 @@ impl WearStyle {
                     | SunbathingTogether
                     | ScubaDivingTogether
                     | SurfingTogether
+                    | WindsurfingTogether
                     | HotSpringTogether
                     | SaunaTogether
             ),
@@ -1338,7 +1345,8 @@ pub fn wear_words(style: WearStyle, name: Option<&str>) -> Option<String> {
 
 /// What an `ask_wear_accessory` asks her to put on (spec
 /// 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-design.md
-/// §4.1). Stored in the user row's `metadata.action`, so the serde names are a
+/// §4.1; spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+/// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §4). Stored in the user row's `metadata.action`, so the serde names are a
 /// persisted contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1347,14 +1355,24 @@ pub enum Accessory {
     Necklace,
     Earrings,
     Lipstick,
+    Shoes,
+    Socks,
+    Stockings,
+    Hat,
+    TattooSticker,
 }
 
 impl Accessory {
-    pub const ALL: [Accessory; 4] = [
+    pub const ALL: [Accessory; 9] = [
         Accessory::Mask,
         Accessory::Necklace,
         Accessory::Earrings,
         Accessory::Lipstick,
+        Accessory::Shoes,
+        Accessory::Socks,
+        Accessory::Stockings,
+        Accessory::Hat,
+        Accessory::TattooSticker,
     ];
 
     /// The stored and wire value.
@@ -1364,6 +1382,11 @@ impl Accessory {
             Accessory::Necklace => "necklace",
             Accessory::Earrings => "earrings",
             Accessory::Lipstick => "lipstick",
+            Accessory::Shoes => "shoes",
+            Accessory::Socks => "socks",
+            Accessory::Stockings => "stockings",
+            Accessory::Hat => "hat",
+            Accessory::TattooSticker => "tattoo_sticker",
         }
     }
 
@@ -1378,6 +1401,11 @@ impl Accessory {
             Accessory::Necklace => "项链",
             Accessory::Earrings => "耳环",
             Accessory::Lipstick => "口红",
+            Accessory::Shoes => "鞋子",
+            Accessory::Socks => "袜子",
+            Accessory::Stockings => "丝袜",
+            Accessory::Hat => "帽子",
+            Accessory::TattooSticker => "纹身贴纸",
         }
     }
 
@@ -1388,6 +1416,11 @@ impl Accessory {
             Accessory::Mask => "戴着口罩",
             Accessory::Necklace => "戴着项链",
             Accessory::Earrings => "戴着耳环",
+            Accessory::Shoes => "穿着鞋子",
+            Accessory::Socks => "穿着袜子",
+            Accessory::Stockings => "穿着丝袜",
+            Accessory::Hat => "戴着帽子",
+            Accessory::TattooSticker => "贴着纹身贴纸",
         }
     }
 
@@ -1395,7 +1428,19 @@ impl Accessory {
     pub fn verb(self) -> &'static str {
         match self {
             Accessory::Lipstick => "涂上",
-            _ => "戴上",
+            Accessory::Shoes | Accessory::Socks | Accessory::Stockings => "穿上",
+            Accessory::TattooSticker => "贴上",
+            Accessory::Mask | Accessory::Necklace | Accessory::Earrings | Accessory::Hat => "戴上",
+        }
+    }
+
+    /// What a refusal of it is called.
+    pub fn refusal(self) -> &'static str {
+        match self {
+            Accessory::Lipstick => "不涂",
+            Accessory::Shoes | Accessory::Socks | Accessory::Stockings => "不穿",
+            Accessory::TattooSticker => "不贴",
+            Accessory::Mask | Accessory::Necklace | Accessory::Earrings | Accessory::Hat => "不戴",
         }
     }
 }
@@ -1459,6 +1504,10 @@ pub enum GivenItem {
     Cassette,
     Cd,
     Vinyl,
+    /// A pair of shoes (spec 2026-12-13-five-accessories-shoes-six-card-keys-
+    /// two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-
+    /// design.md §5): a valuable, as `handbag` is.
+    Shoes,
 }
 
 /// Which of the persona's lists an item belongs to (spec
@@ -2146,6 +2195,7 @@ mod tests {
             UserAction::SmokeWeedTogether,
             UserAction::ScubaDiveTogether,
             UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
             UserAction::SkiTogether,
         ] {
             assert_eq!(a.refusal_lines(), &[AffinityLine::Bond], "{a:?}");
@@ -2415,6 +2465,7 @@ mod tests {
             SkiTogether,
             SkiNakedTogether,
             SurfTogether,
+            WindsurfTogether,
             SurfNakedTogether,
             HotSpringNakedTogether,
             UserAction::dance_naked_together(),
@@ -2485,7 +2536,7 @@ mod tests {
         UserAction::HotSpringNakedTogether,
     ];
 
-    const THRILL_ACTIONS: [UserAction; 9] = [
+    const THRILL_ACTIONS: [UserAction; 10] = [
         UserAction::AdventureTogether,
         UserAction::CommitCrimeTogether,
         UserAction::PlayWithFireTogether,
@@ -2494,6 +2545,7 @@ mod tests {
         UserAction::SmokeWeedTogether,
         UserAction::ScubaDiveTogether,
         UserAction::SurfTogether,
+        UserAction::WindsurfTogether,
         UserAction::SkiTogether,
     ];
 
@@ -3091,6 +3143,7 @@ mod tests {
             (GivenItem::Cassette, "cassette"),
             (GivenItem::Cd, "cd"),
             (GivenItem::Vinyl, "vinyl"),
+            (GivenItem::Shoes, "shoes"),
         ] {
             assert_eq!(serde_json::to_value(item).unwrap(), wire);
             assert_eq!(
@@ -3448,6 +3501,14 @@ mod tests {
                 SurfingTogether,
                 UserAction::SwimTogether,
             ),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §8.
+            (
+                UserAction::WindsurfTogether,
+                "windsurf_together",
+                WindsurfingTogether,
+                UserAction::SwimTogether,
+            ),
             (
                 UserAction::SkiTogether,
                 "ski_together",
@@ -3480,7 +3541,10 @@ mod tests {
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
             let thrill = matches!(
                 a,
-                UserAction::ScubaDiveTogether | UserAction::SurfTogether | UserAction::SkiTogether
+                UserAction::ScubaDiveTogether
+                    | UserAction::SurfTogether
+                    | UserAction::WindsurfTogether
+                    | UserAction::SkiTogether
             );
             let (group, lines): (_, &[AffinityLine]) = if thrill {
                 (Some(ActionGroup::Thrill), &[AffinityLine::Bond])
@@ -3673,19 +3737,32 @@ mod tests {
     #[test]
     fn ask_wear_accessory_round_trips_and_is_general() {
         use AffinityLine::Chemistry;
+        #[rustfmt::skip]
         let words = [
-            (Accessory::Mask, "mask", "口罩", "戴着口罩", "戴上"),
-            (Accessory::Necklace, "necklace", "项链", "戴着项链", "戴上"),
-            (Accessory::Earrings, "earrings", "耳环", "戴着耳环", "戴上"),
-            (Accessory::Lipstick, "lipstick", "口红", "涂着口红", "涂上"),
+            (Accessory::Mask, "mask", "口罩", "戴着口罩", "戴上", "不戴"),
+            (Accessory::Necklace, "necklace", "项链", "戴着项链", "戴上", "不戴"),
+            (Accessory::Earrings, "earrings", "耳环", "戴着耳环", "戴上", "不戴"),
+            (Accessory::Lipstick, "lipstick", "口红", "涂着口红", "涂上", "不涂"),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §4.
+            (Accessory::Shoes, "shoes", "鞋子", "穿着鞋子", "穿上", "不穿"),
+            (Accessory::Socks, "socks", "袜子", "穿着袜子", "穿上", "不穿"),
+            (Accessory::Stockings, "stockings", "丝袜", "穿着丝袜", "穿上", "不穿"),
+            (Accessory::Hat, "hat", "帽子", "戴着帽子", "戴上", "不戴"),
+            (Accessory::TattooSticker, "tattoo_sticker", "纹身贴纸", "贴着纹身贴纸", "贴上", "不贴"),
         ];
         assert_eq!(Accessory::ALL.len(), words.len());
-        for (accessory, wire, zh, worn, verb) in words {
+        for (accessory, wire, zh, worn, verb, refusal) in words {
             assert_eq!(accessory.as_str(), wire);
             assert_eq!(Accessory::parse(wire), Some(accessory));
             assert_eq!(
-                (accessory.zh(), accessory.worn(), accessory.verb()),
-                (zh, worn, verb)
+                (
+                    accessory.zh(),
+                    accessory.worn(),
+                    accessory.verb(),
+                    accessory.refusal()
+                ),
+                (zh, worn, verb, refusal)
             );
             let a = UserAction::AskWearAccessory { accessory };
             let v = serde_json::json!({ "type": "ask_wear_accessory", "accessory": wire });
@@ -3700,7 +3777,7 @@ mod tests {
             assert!(!a.speaks_emotionally(), "{a:?}");
             assert!(!a.is_passion(), "{a:?}");
         }
-        assert_eq!(Accessory::parse("hat"), None);
+        assert_eq!(Accessory::parse("scarf"), None);
         assert_eq!(UserAction::ask_wear().accessory(), None);
     }
 
@@ -3752,6 +3829,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
         ];
@@ -3759,6 +3837,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
             SkinnyDippingTogether,

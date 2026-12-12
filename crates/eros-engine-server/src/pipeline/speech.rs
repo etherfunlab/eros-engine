@@ -302,6 +302,7 @@ fn item(
                         session_id: Some(shared.session_id),
                         generation_id: Some(&gid),
                         model: served_model.as_deref(),
+                        served_model: served_model.as_deref(),
                         usage: usage.as_ref(),
                     },
                 )
@@ -387,6 +388,7 @@ fn item(
                     session_id: Some(shared.session_id),
                     generation_id: last_gen_id.as_deref(),
                     model: served_model.as_deref(),
+                    served_model: served_model.as_deref(),
                     usage: usage.as_ref(),
                 },
             )

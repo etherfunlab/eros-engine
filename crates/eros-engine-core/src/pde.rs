@@ -148,7 +148,14 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// classes-six-together-actions-leaf-makeup-thunder-design.md §5). A
 /// `commit_crime_together` reads `love` for a persona who `loves_stealing`,
 /// in place of `risky` (spec 2026-12-10-card-v1-7-composite-worlds-world-
-/// system-follows-the-card-and-four-keys-design.md §4). An action
+/// system-follows-the-card-and-four-keys-design.md §4). A `surf_together`, a
+/// `windsurf_together` or a `scuba_dive_together` reads `sea_activities` when
+/// it is `love` or `dislike`, `risky` otherwise; a `swim_together` reads
+/// `water` when it is `love` or `dislike`; a `give` of `jewelry`, `necklace`
+/// or `gem`, ahead of `loves_money`, and an `ask_wear_accessory` of
+/// `necklace` or `earrings` read `jewelry` when it is `love` or `dislike`
+/// (spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+/// five-life-events-served-model-and-card-v1-7-3-design.md §6). An action
 /// her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
@@ -157,7 +164,7 @@ fn taste_of(
     persona: &crate::events::PersonaTraits,
 ) -> Option<crate::events::Taste> {
     use crate::events::{ActionGroup, Taste};
-    use crate::types::WearStyle;
+    use crate::types::{Accessory, GivenItem, WearStyle};
     let today = match action {
         UserAction::AskDancing { .. } | UserAction::DanceTogether { .. } => Some(persona.dance),
         UserAction::Bet => Some(match persona.bet {
@@ -172,6 +179,23 @@ fn taste_of(
             fighting => fighting,
         }),
         UserAction::CampTogether => Some(persona.camping),
+        // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+        // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
+        // §6.1–§6.3.
+        UserAction::SurfTogether | UserAction::WindsurfTogether | UserAction::ScubaDiveTogether => {
+            Some(match persona.sea_activities {
+                Taste::Neutral => persona.risky,
+                sea => sea,
+            })
+        }
+        UserAction::SwimTogether if persona.water != Taste::Neutral => Some(persona.water),
+        UserAction::Give {
+            item: GivenItem::Jewelry | GivenItem::Necklace | GivenItem::Gem,
+            ..
+        } if persona.jewelry != Taste::Neutral => Some(persona.jewelry),
+        UserAction::AskWearAccessory {
+            accessory: Accessory::Necklace | Accessory::Earrings,
+        } if persona.jewelry != Taste::Neutral => Some(persona.jewelry),
         UserAction::CommitCrimeTogether if persona.loves_stealing => Some(Taste::Love),
         UserAction::Tip { .. } if persona.loves_money => Some(Taste::Love),
         UserAction::Give { item, .. } if persona.loves_money && is_valuable(*item) => {
@@ -2708,6 +2732,7 @@ mod tests {
             UserAction::SmokeWeedTogether,
             UserAction::ScubaDiveTogether,
             UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
             UserAction::SkiTogether,
         ] {
             let e = action_msg(a.clone());
@@ -3135,6 +3160,127 @@ mod tests {
         let spar = action_msg(UserAction::SparTogether);
         assert_eq!(taste_roll(&spar, &lover, 0.0), Some(ActionResponse::Accept));
         assert_eq!(taste_roll(&spar, &lover, 0.99), None);
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6.1,
+    /// §6.2: `sea_activities` reads the three clothed sea actions ahead of
+    /// `risky`, `water` reads a swim, and the naked ones keep `naturism`.
+    #[test]
+    fn the_sea_and_the_water_read_their_actions() {
+        use crate::events::{PersonaTraits, Taste};
+        use Taste::*;
+        let sea = [
+            UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
+            UserAction::ScubaDiveTogether,
+        ];
+        for a in &sea {
+            for risky in [Love, Neutral, Dislike] {
+                for sea_activities in [Love, Dislike] {
+                    let p = PersonaTraits {
+                        sea_activities,
+                        risky,
+                        ..Default::default()
+                    };
+                    assert_eq!(taste_of(a, &p), Some(sea_activities), "{a:?} {risky:?}");
+                }
+                let p = PersonaTraits {
+                    risky,
+                    water: Love,
+                    ..Default::default()
+                };
+                assert_eq!(taste_of(a, &p), Some(risky), "{a:?}");
+            }
+        }
+        for water in [Love, Neutral, Dislike] {
+            let p = PersonaTraits {
+                water,
+                sea_activities: Dislike,
+                risky: Dislike,
+                ..Default::default()
+            };
+            let want = (water != Neutral).then_some(water);
+            assert_eq!(taste_of(&UserAction::SwimTogether, &p), want, "{water:?}");
+            // The thrill actions that are not at sea keep `risky`.
+            assert_eq!(taste_of(&UserAction::SkiTogether, &p), Some(Dislike));
+        }
+        // The naked ones are naturism's.
+        let p = PersonaTraits {
+            sea_activities: Dislike,
+            water: Dislike,
+            naturism: Love,
+            ..Default::default()
+        };
+        for a in [
+            UserAction::SurfNakedTogether,
+            UserAction::FreeDiveTogether,
+            UserAction::SkinnyDipTogether,
+        ] {
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+        }
+        // The rolls: a lover accepts, a hater refuses.
+        let lover = PersonaTraits {
+            sea_activities: Love,
+            water: Love,
+            risky: Dislike,
+            ..Default::default()
+        };
+        let hater = PersonaTraits {
+            sea_activities: Dislike,
+            water: Dislike,
+            risky: Love,
+            ..Default::default()
+        };
+        for a in sea.into_iter().chain([UserAction::SwimTogether]) {
+            let e = action_msg(a);
+            assert_eq!(taste_roll(&e, &lover, 0.0), Some(ActionResponse::Accept));
+            assert_eq!(taste_roll(&e, &hater, 0.99), Some(ActionResponse::Refuse));
+        }
+    }
+
+    /// §6.3: `jewelry` reads a give of jewellery ahead of `loves_money`, and
+    /// a necklace or earrings she is asked to wear; nothing else.
+    #[test]
+    fn jewelry_reads_jewellery_given_and_worn() {
+        use crate::events::{PersonaTraits, Taste};
+        use crate::types::{Accessory, GivenItem};
+        use Taste::*;
+        let give = |item| UserAction::Give {
+            item,
+            name: None,
+            quantity: 1,
+        };
+        let jewels = [GivenItem::Jewelry, GivenItem::Necklace, GivenItem::Gem];
+        for loves_money in [false, true] {
+            for jewelry in [Love, Neutral, Dislike] {
+                let p = PersonaTraits {
+                    jewelry,
+                    loves_money,
+                    ..Default::default()
+                };
+                let fallback = loves_money.then_some(Love);
+                for item in jewels {
+                    let want = if jewelry == Neutral {
+                        fallback
+                    } else {
+                        Some(jewelry)
+                    };
+                    assert_eq!(taste_of(&give(item), &p), want, "{item:?} {jewelry:?}");
+                }
+                // Any other valuable is `loves_money`'s, and food is no one's.
+                for item in [GivenItem::Watch, GivenItem::Shoes, GivenItem::Handbag] {
+                    assert_eq!(taste_of(&give(item), &p), fallback, "{item:?}");
+                }
+                assert_eq!(taste_of(&give(GivenItem::Food), &p), None);
+                for accessory in Accessory::ALL {
+                    let worn = matches!(accessory, Accessory::Necklace | Accessory::Earrings);
+                    let want = (worn && jewelry != Neutral).then_some(jewelry);
+                    let a = UserAction::AskWearAccessory { accessory };
+                    assert_eq!(taste_of(&a, &p), want, "{accessory:?} {jewelry:?}");
+                }
+            }
+        }
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
@@ -4158,6 +4304,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             let e = give_msg(item);
             for s in Setting::ALL {

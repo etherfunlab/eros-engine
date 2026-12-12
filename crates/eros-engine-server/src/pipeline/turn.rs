@@ -1093,6 +1093,21 @@ mod tests {
             f.picture_state().as_deref(),
             Some("刚涂上对方想看的口红，正在给对方看")
         );
+        // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+        // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §4.
+        for (accessory, want) in [
+            (Accessory::Shoes, "刚穿上对方想看的鞋子，正在给对方看"),
+            (Accessory::Socks, "刚穿上对方想看的袜子，正在给对方看"),
+            (Accessory::Stockings, "刚穿上对方想看的丝袜，正在给对方看"),
+            (Accessory::Hat, "刚戴上对方想看的帽子，正在给对方看"),
+            (
+                Accessory::TattooSticker,
+                "刚贴上对方想看的纹身贴纸，正在给对方看",
+            ),
+        ] {
+            let f = with(TurnFacts::default(), accessory);
+            assert_eq!(f.picture_state().as_deref(), Some(want));
+        }
         let f = with(TurnFacts::default(), Accessory::Mask);
         assert_eq!(f.picture_scene("场景"), "场景");
     }

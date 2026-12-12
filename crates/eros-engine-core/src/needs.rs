@@ -650,6 +650,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             assert_eq!(give_move(item), None, "{item:?}");
             assert_eq!(

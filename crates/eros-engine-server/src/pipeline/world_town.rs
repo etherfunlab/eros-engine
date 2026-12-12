@@ -245,6 +245,7 @@ async fn run_comment_round(
             session_id: None,
             generation_id: raw.generation_id.as_deref(),
             model: raw.model.as_deref(),
+            served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
         },
     )
@@ -377,6 +378,7 @@ async fn run_reply(
             session_id: None,
             generation_id: raw.generation_id.as_deref(),
             model: raw.model.as_deref(),
+            served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
         },
     )

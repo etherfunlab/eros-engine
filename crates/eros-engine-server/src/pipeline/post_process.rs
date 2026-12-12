@@ -1519,6 +1519,7 @@ async fn evaluate_affinity(
                         session_id: Some(session_id),
                         generation_id: resp.generation_id.as_deref(),
                         model: resp.model.as_deref(),
+                        served_model: resp.model.as_deref(),
                         usage: resp.usage.as_ref(),
                     },
                 )
@@ -1652,6 +1653,7 @@ async fn summarize_feeling(
             session_id: Some(session_id),
             generation_id: resp.generation_id.as_deref(),
             model: resp.model.as_deref(),
+            served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
         },
     )
@@ -1860,6 +1862,7 @@ async fn extract_facts(
                     session_id: Some(session_id),
                     generation_id: resp.generation_id.as_deref(),
                     model: resp.model.as_deref(),
+                    served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                 },
             )
@@ -2111,6 +2114,7 @@ async fn extract_character_facts(
                     session_id: Some(session_id),
                     generation_id: resp.generation_id.as_deref(),
                     model: resp.model.as_deref(),
+                    served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                 },
             )
@@ -2199,6 +2203,7 @@ async fn structure_character_insights(
                     session_id: Some(session_id),
                     generation_id: r.generation_id.as_deref(),
                     model: r.model.as_deref(),
+                    served_model: r.model.as_deref(),
                     usage: r.usage.as_ref(),
                 },
             )
@@ -2425,6 +2430,7 @@ async fn extract_user_facts(
                     session_id: Some(session_id),
                     generation_id: resp.generation_id.as_deref(),
                     model: resp.model.as_deref(),
+                    served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                 },
             )
@@ -2508,6 +2514,7 @@ async fn structure_user_insights(
                     session_id: Some(session_id),
                     generation_id: r.generation_id.as_deref(),
                     model: r.model.as_deref(),
+                    served_model: r.model.as_deref(),
                     usage: r.usage.as_ref(),
                 },
             )

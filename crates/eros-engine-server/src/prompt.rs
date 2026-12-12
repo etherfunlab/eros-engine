@@ -954,6 +954,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::SwimTogether => "想和你一起游泳".into(),
         UserAction::ScubaDiveTogether => "想和你一起水肺潜水".into(),
         UserAction::SurfTogether => "想和你一起冲浪".into(),
+        UserAction::WindsurfTogether => "想和你一起玩帆板".into(),
         UserAction::CycleTogether => "想和你一起骑单车".into(),
         UserAction::HikeTogether => "想和你一起爬山".into(),
         UserAction::SkiTogether => "想和你一起滑雪".into(),
@@ -1225,6 +1226,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Cassette => ("盒", "录音带"),
         GivenItem::Cd => ("张", "CD"),
         GivenItem::Vinyl => ("张", "黑胶唱片"),
+        GivenItem::Shoes => ("双", "鞋"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1292,7 +1294,8 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::Instrument
         | GivenItem::Cassette
         | GivenItem::Cd
-        | GivenItem::Vinyl => return "",
+        | GivenItem::Vinyl
+        | GivenItem::Shoes => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -1442,6 +1445,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         HometownVisit => "回老家",
         TakingSpace => "说好暂时分开",
         FellOut => "为分开的事闹得不愉快",
+        TakenAway => "被带走了",
         TravelingTogether => "和对方一起旅行",
         BathingTogether => "和对方一起洗澡",
         OnADate => "和对方约会",
@@ -1476,6 +1480,11 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         ChangingClothes => "在换衣服",
         FlashOfInspiration => "灵光一闪",
         Creating => "在创作",
+        WatchingTv => "在看电视",
+        ListeningToRadio => "在听广播",
+        ReadingNewspaper => "在看报纸",
+        WantToPlayWater => "想去玩水",
+        WantToSwim => "想去游泳",
         Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
@@ -1497,6 +1506,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         SwimmingTogether => "和对方一起游泳",
         ScubaDivingTogether => "和对方一起水肺潜水",
         SurfingTogether => "和对方一起冲浪",
+        WindsurfingTogether => "和对方一起玩帆板",
         CyclingTogether => "和对方一起骑单车",
         HikingTogether => "和对方一起爬山",
         SkiingTogether => "和对方一起滑雪",
@@ -1904,6 +1914,7 @@ fn aftermath_text(kind: eros_engine_core::events::EventKind) -> Option<&'static 
         PeriodScare => "以为月经没来，后来来了，是虚惊一场",
         PregnancyScare => "验出两条杠，后来复查是虚惊一场",
         TakingSpace => SEPARATION_UNREAD,
+        TakenAway => "被带走关了一阵，对方那时发来的消息你现在才看到",
         FellOut => return None,
         _ => return None,
     })
@@ -2157,7 +2168,8 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
 /// What `accept` and `refuse` mean on an `ask_wear` (spec
 /// 2026-12-01-ask-wear-design.md §7) or an `ask_wear_accessory` (spec
 /// 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
-/// design.md §4.2): 换上 and 不换, 戴上 and 不戴 (涂上 and 不涂 for lipstick), and for `topless` how far
+/// design.md §4.2): 换上 and 不换, the accessory's verb and its refusal (戴上 and 不戴, 涂上 and 不涂,
+/// 穿上 and 不穿, 贴上 and 不贴), and for `topless` how far
 /// a yes goes, for `leaf` what she has on (spec 2026-12-09-world-classes-six-
 /// together-actions-leaf-makeup-thunder-design.md §3). `None` for every other
 /// action.
@@ -2173,10 +2185,7 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             ..
         } => Some(("只用几片树叶遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
-        UserAction::AskWearAccessory {
-            accessory: eros_engine_core::types::Accessory::Lipstick,
-        } => Some(("涂上", "不涂")),
-        UserAction::AskWearAccessory { .. } => Some(("戴上", "不戴")),
+        UserAction::AskWearAccessory { accessory } => Some((accessory.verb(), accessory.refusal())),
         _ => None,
     }
 }
@@ -2443,6 +2452,7 @@ impl WaterWear {
                     | eros_engine_core::events::EventKind::SunbathingTogether
                     | eros_engine_core::events::EventKind::ScubaDivingTogether
                     | eros_engine_core::events::EventKind::SurfingTogether
+                    | eros_engine_core::events::EventKind::WindsurfingTogether
                     | eros_engine_core::events::EventKind::HotSpringTogether
             )
         ) && self.could_be_virgin()
@@ -2475,7 +2485,7 @@ pub(crate) fn water_clothing(
         ActionGroup,
         EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
-            SurfingTogether, SwimmingTogether,
+            SurfingTogether, SwimmingTogether, WindsurfingTogether,
         },
     };
     let towel = || Some(towel_line(wear.romance_compatible));
@@ -2489,7 +2499,7 @@ pub(crate) fn water_clothing(
         // dances-items-habits-and-lucky-color-design.md §2.1).
         SunbathingTogether => swimsuit(wear, true),
         ScubaDivingTogether => swimsuit(wear, true),
-        SurfingTogether => swimsuit(wear, true),
+        SurfingTogether | WindsurfingTogether => swimsuit(wear, true),
         HotSpringTogether => swimsuit(wear, true).or_else(towel),
         SaunaTogether => Some(sauna_line(wear)),
         _ => None,
@@ -2588,6 +2598,10 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// §2.1); `lucky` is a boolean, and `risky` and `loves_stealing` are read
 /// as her worlds read them (spec 2026-12-12-worlds-into-premises-eight-
 /// premises-card-v1-7-2-and-event-cue-absence-design.md §5.4).
+/// `sea_activities`, `water`, `tv`, `radio` and `jewelry` are tastes (spec
+/// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-
+/// life-events-served-model-and-card-v1-7-3-design.md §6); `charity` is a
+/// reply sentence alone and is not read here.
 pub(crate) fn persona_traits(
     persona: &CompanionPersona,
 ) -> eros_engine_core::events::PersonaTraits {
@@ -2606,6 +2620,11 @@ pub(crate) fn persona_traits(
         .is_none_or(|w| w.is_empty() || w == "human");
     let card_period = art.get("period").and_then(|v| v.as_bool());
     let setting = Worlds::from_card(art.get("setting")).unwrap_or_default();
+    let taste = |key: &str| {
+        meta_str(persona, key)
+            .and_then(eros_engine_core::events::Taste::parse)
+            .unwrap_or_default()
+    };
     PersonaTraits {
         female,
         health: meta_str(persona, "health")
@@ -2681,6 +2700,11 @@ pub(crate) fn persona_traits(
             .unwrap_or_default(),
         lucky: art.get("lucky").and_then(|v| v.as_bool()),
         loves_stealing: setting.loves_stealing(art.get("loves_stealing").and_then(|v| v.as_bool())),
+        sea_activities: taste("sea_activities"),
+        water: taste("water"),
+        tv: taste("tv"),
+        radio: taste("radio"),
+        jewelry: taste("jewelry"),
         machine,
         period: female && !machine && card_period.unwrap_or(human),
     }
@@ -2894,8 +2918,11 @@ const NATURE_SENTENCE: &str = "你靠土地和时令过日子，看重实在的�
 /// `fear_cold`, `fear_heat`, `narcissistic`, `decorum`, `politics`,
 /// `empathy`, `carsick`, `avoidant`, `likes_butt`, `likes_chest`,
 /// `likes_legs`, `gaming`, `love_animal`, `underwear`, `fighting`,
-/// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`, and last the one
-/// sentence of the nature class, with a world of it among her worlds (spec
+/// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`, `sea_activities`,
+/// `water`, `charity`, `tv`, `radio`, `jewelry` (spec 2026-12-13-five-
+/// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
+/// served-model-and-card-v1-7-3-design.md §6), and last the one sentence of
+/// the nature class, with a world of it among her worlds (spec
 /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
 /// give-items-and-two-life-events-design.md §4.3). A boolean says
 /// something only as JSON `true`, except `empathy`, `avoidant` and `lucky`,
@@ -3006,6 +3033,20 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
             ""
         },
         flag("funny", "你爱搞笑。"),
+        taste(
+            "sea_activities",
+            "你爱海上活动，比如冲浪、潜水、出海。",
+            "你不爱海上活动。",
+        ),
+        taste("water", "你爱玩水。", "你不爱下水。"),
+        taste(
+            "charity",
+            "你热心公益，愿意帮助有需要的人。",
+            "你对公益不感兴趣。",
+        ),
+        taste("tv", "你爱看电视。", "你不爱看电视。"),
+        taste("radio", "你爱听广播。", "你不爱听广播。"),
+        taste("jewelry", "你爱珠宝首饰。", "你不爱珠宝首饰。"),
         if traits.setting.lives_off_the_land() {
             NATURE_SENTENCE
         } else {
@@ -7375,6 +7416,10 @@ mod tests {
             (InBattle, "在打一场硬仗，对方那时发来的消息你现在才看到"),
             (Asleep, "睡着了，对方那时发来的消息你现在才看到"),
             (HavingSex, "在做爱，对方那时发来的消息你现在才看到"),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
+            // §10.3.
+            (TakenAway, "被带走关了一阵，对方那时发来的消息你现在才看到"),
         ] {
             assert_eq!(
                 just_now_text(Some(&rec(kind)), None, None, None).as_deref(),
@@ -7407,6 +7452,7 @@ mod tests {
             (SisGathering, "姐妹聚会"),
             (TakingSpace, "说好暂时分开"),
             (FellOut, "为分开的事闹得不愉快"),
+            (TakenAway, "被带走了"),
         ] {
             assert_eq!(event_label(kind), label, "{kind:?}");
         }
@@ -7696,6 +7742,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
         ] {
             for chemistry in [tier_floor(5), 0.97, 1.0] {
@@ -8036,7 +8083,7 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 11);
+        assert_eq!(wet.len(), 12);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
@@ -8464,6 +8511,11 @@ mod tests {
                 "外面在打雷",
                 "灵光一闪",
                 "在创作",
+                "在看电视",
+                "在听广播",
+                "在看报纸",
+                "想去玩水",
+                "想去游泳",
             ]
         );
     }
@@ -8515,6 +8567,11 @@ mod tests {
                 decorum: Default::default(),
                 lucky: None,
                 loves_stealing: false,
+                sea_activities: Default::default(),
+                water: Default::default(),
+                tv: Default::default(),
+                radio: Default::default(),
+                jewelry: Default::default(),
                 machine: false,
                 period: true,
             }
@@ -11994,6 +12051,94 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6:
+    /// the six tastes of card 1.7.3 speak after `funny` and before the nature
+    /// class, in order, for `love` and for `dislike`; five reach the draw and
+    /// the taste roll, `charity` the reply alone.
+    #[test]
+    fn the_six_keys_of_card_v1_7_3_follow_funny() {
+        use eros_engine_core::events::Taste;
+        use serde_json::json;
+        let with = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            p
+        };
+        let base = origin_prompt(&fixture_persona(), &NowContext::default());
+        let keys = [
+            (
+                "sea_activities",
+                "你爱海上活动，比如冲浪、潜水、出海。",
+                "你不爱海上活动。",
+            ),
+            ("water", "你爱玩水。", "你不爱下水。"),
+            (
+                "charity",
+                "你热心公益，愿意帮助有需要的人。",
+                "你对公益不感兴趣。",
+            ),
+            ("tv", "你爱看电视。", "你不爱看电视。"),
+            ("radio", "你爱听广播。", "你不爱听广播。"),
+            ("jewelry", "你爱珠宝首饰。", "你不爱珠宝首饰。"),
+        ];
+        for (key, love, dislike) in keys {
+            assert_eq!(trait_sentences(&with(key, json!("love"))), love, "{key}");
+            assert_eq!(
+                trait_sentences(&with(key, json!("dislike"))),
+                dislike,
+                "{key}"
+            );
+            for other in [
+                json!("neutral"),
+                json!("yes"),
+                json!(true),
+                json!(1),
+                serde_json::Value::Null,
+            ] {
+                let p = with(key, other.clone());
+                assert_eq!(trait_sentences(&p), "", "{key} {other}");
+                assert_eq!(
+                    origin_prompt(&p, &NowContext::default()),
+                    base,
+                    "{key} {other}"
+                );
+                assert_eq!(
+                    persona_traits(&p),
+                    persona_traits(&fixture_persona()),
+                    "{key} {other}"
+                );
+            }
+        }
+        // What the draw and the taste roll read.
+        for t in [("love", Taste::Love), ("dislike", Taste::Dislike)] {
+            let read = |key: &str| persona_traits(&with(key, json!(t.0)));
+            assert_eq!(read("sea_activities").sea_activities, t.1);
+            assert_eq!(read("water").water, t.1);
+            assert_eq!(read("tv").tv, t.1);
+            assert_eq!(read("radio").radio, t.1);
+            assert_eq!(read("jewelry").jewelry, t.1);
+            assert_eq!(read("charity"), persona_traits(&fixture_persona()));
+        }
+        // After `funny`'s and before the nature class's, in the table's order.
+        let mut p = fixture_persona();
+        set_meta(&mut p, "setting", json!(["fantasy", "nature"]));
+        set_meta(&mut p, "funny", json!(true));
+        for (key, _, _) in keys.iter().rev() {
+            set_meta(&mut p, key, json!("love"));
+        }
+        let all: String = keys.iter().map(|(_, love, _)| *love).collect();
+        assert_eq!(
+            trait_sentences(&p),
+            format!("你爱搞笑。{all}{NATURE_SENTENCE}")
+        );
+        let s = origin_prompt(&p, &NowContext::default());
+        assert!(
+            s.contains(&format!("你爱搞笑。{all}{NATURE_SENTENCE}\n")),
+            "{s}"
+        );
+    }
+
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
     /// card-and-four-keys-design.md §4: the five sentences of `lucky`,
     /// `cute`, `loves_stealing` and `funny`, after `camping`'s and in that
@@ -12791,6 +12936,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -12837,6 +12983,7 @@ mod tests {
             (GivenItem::Cassette, "盒", "录音带"),
             (GivenItem::Cd, "张", "CD"),
             (GivenItem::Vinyl, "张", "黑胶唱片"),
+            (GivenItem::Shoes, "双", "鞋"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(
@@ -13697,6 +13844,11 @@ mod tests {
             // rules-four-give-items-and-two-life-events-design.md §7.
             (EventKind::FlashOfInspiration, "灵光一闪"),
             (EventKind::Creating, "在创作"),
+            (EventKind::WatchingTv, "在看电视"),
+            (EventKind::ListeningToRadio, "在听广播"),
+            (EventKind::ReadingNewspaper, "在看报纸"),
+            (EventKind::WantToPlayWater, "想去玩水"),
+            (EventKind::WantToSwim, "想去游泳"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }
@@ -13965,6 +14117,12 @@ mod tests {
                 "和对方一起冲浪",
             ),
             (
+                UserAction::WindsurfTogether,
+                "想和你一起玩帆板",
+                WindsurfingTogether,
+                "和对方一起玩帆板",
+            ),
+            (
                 UserAction::SkiTogether,
                 "想和你一起滑雪",
                 SkiingTogether,
@@ -14006,7 +14164,12 @@ mod tests {
                     cold: false,
                     decorum: Default::default(),
                 };
-                for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
+                for k in [
+                    ScubaDivingTogether,
+                    SurfingTogether,
+                    WindsurfingTogether,
+                    SunbathingTogether,
+                ] {
                     assert_eq!(
                         water_clothing(Some(k), &wear),
                         water_clothing(Some(SwimmingTogether), &wear),
@@ -14040,6 +14203,15 @@ mod tests {
             (Accessory::Necklace, "想让你戴上项链", ("戴上", "不戴")),
             (Accessory::Earrings, "想让你戴上耳环", ("戴上", "不戴")),
             (Accessory::Lipstick, "想让你涂上口红", ("涂上", "不涂")),
+            (Accessory::Shoes, "想让你穿上鞋子", ("穿上", "不穿")),
+            (Accessory::Socks, "想让你穿上袜子", ("穿上", "不穿")),
+            (Accessory::Stockings, "想让你穿上丝袜", ("穿上", "不穿")),
+            (Accessory::Hat, "想让你戴上帽子", ("戴上", "不戴")),
+            (
+                Accessory::TattooSticker,
+                "想让你贴上纹身贴纸",
+                ("贴上", "不贴"),
+            ),
         ] {
             let a = UserAction::AskWearAccessory { accessory };
             assert_eq!(action_phrase(&a), phrase);
