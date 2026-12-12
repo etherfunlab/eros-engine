@@ -274,7 +274,7 @@ roll can refuse whatever the judge says
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
-  `surf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`,
+  `surf_together`, `windsurf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`,
   `spar_together`, `hunt_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
@@ -318,7 +318,7 @@ roll can refuse whatever the judge says
   `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
-  (`swim_together`, `scuba_dive_together`, `surf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
+  (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
   `bath_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above did
   not refuse is refused before the judge two times in three by a roll
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
@@ -364,6 +364,7 @@ a chat turn: no judge runs.
   | `travel_together` | no drop | no drop |
   | `formal_dinner` | no drop | no drop |
   | `eat_together` | no drop | no drop |
+  | `bail_out` | no drop | no drop |
 
   Each line named falls one tier by the landing rule of a refused action: the
   same relative position one tier down, a tier-1 line into tier −1 and a line

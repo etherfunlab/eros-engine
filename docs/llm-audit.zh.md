@@ -59,7 +59,7 @@ message 行。
 | `usage`         | `object?` | 解析后的 OpenRouter `usage` 块：`prompt_tokens`、`completion_tokens`、`total_tokens`，provider 给了 `cost` 时再加 `cost`。 |
 | `generation_id` | `string?` | OpenRouter `response.id`。之后可以用它查 `/api/v1/generation` 拿完整 metadata。          |
 
-这两个字段出现在 `done` 帧（`final` 之前的 per-turn 终止帧）。实际服务的模型在更早的 `meta` 帧里，字段是 `model`（[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）。后台路径
+这两个字段出现在 `done` 帧（`final` 之前的 per-turn 终止帧）。回答的那一跳的模型在更早的 `meta` 帧里，字段是 `model`（[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）：它由配置的 id 得出；provider 的响应里点名的模型记在 [`served_model`](#model-和-served_model) 里。后台路径
 （dreaming / post_process）**不**把它们返回给 client。
 
 ### 从响应里剔除字段
@@ -93,7 +93,7 @@ OPENROUTER_USAGE_HIDDEN_KEYS=cost,cost_details
 [LLM 生成记录表](#llm-生成记录表)。
 
 ```
-openrouter: call completed session=… generation_id=… model=…
+openrouter: call completed session=… generation_id=… model=… served_model=…
 prompt_tokens=… completion_tokens=… total_tokens=… cost=…
 ```
 
@@ -127,13 +127,44 @@ CREATE TABLE engine.llm_generations (
     task          TEXT NOT NULL,
     model         TEXT,
     usage         JSONB,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    served_model  TEXT
 );
 ```
+
+Migration `0098` 新增 `served_model`，可空，没有索引，也没有外键：它不指向任何表。
 
 `pipeline::record_generation` 在引擎里的每一个 LLM 调用点写这一行，取代了旧的
 `log_openrouter_usage`。它仍然打出上面那行完全相同的 `openrouter: call
 completed` tracing——落库是额外加的，不是取代那行日志。
+
+### `model` 和 `served_model`
+
+provider 可以用另一个模型来服务某个模型 id。`served_model` 是响应里的模型，照 provider 点名的写：响应体的 `model` 字段，或流里各帧的 `model` 字段。
+`model` 里是各条路径本来写在那里的东西：
+
+| 路径 | `model` | `served_model` |
+|---|---|---|
+| 流式的聊天回复、流式的主动消息、流式的输出过滤 | 配置里的 chain 条目 | 那一跳的帧里最后点名的模型；一帧都没点名时为 `NULL` |
+| 其余每一次调用 | 响应里的模型 | 同一个词 |
+
+- **每个调用点都写它**，BYOK 的一跳也一样。有记录行的生成，不管有没有点名模型，行都照写。
+- **后缀。** 来自模型配置里声明的 provider 时，两列都带 `@provider` 后缀。
+- **不点名模型的 provider。** 声明的 provider 在非流式调用上不点名模型时，两列都是配置的 id。
+- **按跳算。** 流式调用只留它自己的帧里最后点名的模型：第二跳不沿用第一跳的。独立的 compose 流在一帧都没点名时，两列都退回配置的 id。
+- **`0098` 之前写入的行**，`served_model` 为 `NULL`。不回填。
+
+要查「是哪个模型回答的」，读 `served_model`：
+
+```sql
+SELECT model, served_model, count(*)
+FROM engine.llm_generations
+WHERE task = 'chat_companion' AND created_at > now() - interval '7 days'
+GROUP BY 1, 2
+ORDER BY 3 DESC;
+```
+
+在流式的聊天回复上，两列不同的行给出的是 provider 对回答这个配置 id 的模型的叫法：可能是另一个模型，也可能是同一个模型带日期或更长的名字。在写这一列的镜像写入的行上，`NULL` 只表示没有哪一帧点名模型。
 
 **完整的任务词表。** 每一个会发起 chat-completion 调用的 `[tasks.*]` key
 现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、
@@ -198,7 +229,7 @@ engine 不会拿 token 数乘一张价格表去折算缺失的成本。那等于
 ### 失败语义：fail-open
 
 父行写入失败时，schema 本身能造成的结构性原因只有一个：`session_id` 没能通过
-外键校验——`task`、`model`、`usage` 都没有能失败的约束，`generation_id`
+外键校验——`task`、`model`、`served_model`、`usage` 都没有能失败的约束，`generation_id`
 撞车则由 `ON CONFLICT DO NOTHING` 吸收掉了。除此之外的失败都是数据库层面的
 瞬时错误。不管是哪种，helper 都打一条 `warn!`，返回 `None`，而不是让这一轮
 失败；调用方把这个 `None` 存进自己那个子表的 `generation_id` 列，值为
@@ -311,7 +342,7 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
 - **不持久化 `audit` 对象。**没有任何 DB 列保存 caller 传来的 `audit`
   （`user` / `session_id` / `metadata`）或 attribution 头——它们只是 surface
   字段，转发上游之后就丢弃。但 OpenRouter 的 `model` / `usage` /
-  `generation_id` 三元组**是**会落库的——`model` 和 `usage` 落在
+  `generation_id` 三元组**是**会落库的——`model`、`served_model` 和 `usage` 落在
   `engine.llm_generations`，`generation_id` 落在那次调用产出的那一行：聊天
   补全落在 `chat_messages.generation_id`（好感度评估和约会判官镜像在
   `companion_affinity_events`，人类链每次 `insight_extraction` 和
@@ -650,7 +681,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | `instance_id` | `UUID?` | 角色实例；caller 没有实例上下文时为 NULL。 |
 | `session_id` | `UUID?` | 聊天 session；独立端点没有 session，恒为 NULL。 |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`。 |
-| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`place` 是 `[此刻所在]` 那一段写的内容，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)给这一轮定的场景，这一段不存在时为 `""`，关闭场景主管时、独立端点、群聊回合和事件消息上永远如此。`last_place` 是 `[刚才所在]` 那一段写的内容，即这一轮没有场景主管给的场景时从之前带过来的地方，这一段不存在时为 `""`，关闭场景主管时、独立端点和群聊回合上永远如此。开始一件一起做的事而没拿到场景主管的 `after` 的那一轮，两者都是 `""`。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、日光浴、温泉或桑拿进行时是引擎自己写的（`什么都没穿`，怕冷的角色在陆地上光着身子时是 `身上只披着一件外套，里面什么都没穿`（见[那件外套](life-events-needs.zh.md#那件外套)）、泳装阶梯上的那一件、浴巾、桑拿阶梯上的那一句、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的；被接受的 `ask_wear_accessory` 的图上是底子加上配饰的说法，`女仆装，戴着项链`（见[请她戴上配饰](life-events-needs.zh.md#请她戴上配饰)）；`setting` 为 `unclothed` 的角色，每张图上都是 `什么都没穿`（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`battle_maidens` 里打斗期间，`[此刻穿着]` 显示的是撕破的那一行，`clothing` 记的是没撕破的（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。用户的 `fkk` 让她解开一半的、有天然组对应动作的事件进行时，`[此刻穿着]` 显示的是解开一半的底衣，`clothing` 记的是底衣本身，`current_state` 记的是不带后缀的标签，所以这一行自己看不出她当时解开了一半：要从事件指向的那条用户消息的动作上的 `fkk` 读；带 `remain_clothing: true` 的 `sex_together`，那一行本身就是引擎给她写的穿着，动作同时带 `fkk` 时是解开一半的，`clothing` 记的就是图里的那一行（[fkk 的规则](api-reference.zh.md#post-compchatsession_idmessagestream)）。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：`unclothed` 的 `什么都没穿`，水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或群聊导演的 `clothing`）或 `steward`，被接受的 `ask_wear_accessory` 以她存下的穿着为底子时，是那身穿着自己的来源；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式，被接受的 `ask_wear_accessory` 以她存下的穿着为底子时是那身穿着的 `wear`；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`accessory` 是被接受的 `ask_wear_accessory` 的线上取值（`mask`、`necklace`、`earrings` 或 `lipstick`），其余的图都没有这个键。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段；卡片带 `lucky_color` 时再加 `lucky_color`，即发出去的 `[幸运色]` 那一段；`[穿衣倾向]` 那一段发出了哪几行，就再加 `fear_cold: true`、`fear_heat: true`、`decorum` 和 `underwear`（后两个各为 `"love"` 或 `"dislike"`）中相应的那几个；载荷里有 `[世界规则]` 那一段时再加 `world_rules`，即发出去的那一段（见[世界规则](life-events-needs.zh.md#世界规则)）。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`place`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。用户发了图的 `chat_reply_text_image` 轮次里，该槽位前面先放回复读到的这张图的前导：`[用户发送了一张图片]` 和它的描述，没能识别时为 `[用户发送了一张图片，但内容无法识别]`。`recent_scene` 里她之前的图不带 caption：1:1 聊天回合的行和 `event` 行写作 `（发送了一张图片）`，群聊回合的行写作 `（发了一张照片）`。v2.10.5 之前写下的 1:1 行和 `event` 行在那里带着 caption，和判官读的对话记录一样。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。被接受的 `ask_wear` 的图上，`recent_scene` 是 `""`（composer 和服装管家都看不到换衣服之前的那些行），`current_state` 末尾是引擎写的那句 `刚换上对方想看的这一身，正在给对方看`。被接受的 `ask_wear_accessory` 的图上，`recent_scene` 照常保留，`current_state` 末尾是 `刚戴上对方想看的项链，正在给对方看`（口红是 `刚涂上对方想看的口红`），`wardrobe` 没有 `asked`。 |
+| `inputs` | `JSONB` | 合成器的槽位，结构化保存：`{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`。`current_state` 是 `[此刻状态]` 那一段写的内容（她当时在做什么的标签，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这一段不存在时为 `""`，独立端点上永远如此。`place` 是 `[此刻所在]` 那一段写的内容，即[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)给这一轮定的场景，这一段不存在时为 `""`，关闭场景主管时、独立端点、群聊回合和事件消息上永远如此。`last_place` 是 `[刚才所在]` 那一段写的内容，即这一轮没有场景主管给的场景时从之前带过来的地方，这一段不存在时为 `""`，关闭场景主管时、独立端点和群聊回合上永远如此。开始一件一起做的事而没拿到场景主管的 `after` 的那一轮，两者都是 `""`。`partner_gender` 是 `[对方]` 那一段写的内容（`男性` 或 `女性`），这一段不存在时为 `""`，独立端点上永远如此。`intimacy` 是发出去的 `[亲密]` 那一段，连标题行在内（1:1 聊天的图里激情组谁主动、对方穿着什么），这一段不存在时为 `""`，独立端点、群聊回合和事件消息上永远如此。`clothing` 是 `[此刻穿着]` 写的内容：天然组种类、性、游泳、日光浴、温泉或桑拿进行时是引擎自己写的（`什么都没穿`，怕冷的角色在陆地上光着身子时是 `身上只披着一件外套，里面什么都没穿`（见[那件外套](life-events-needs.zh.md#那件外套)）、泳装阶梯上的那一件、浴巾、桑拿阶梯上的那一句、激情组里她那一方的穿着，或她穿进水里的那一身，[见合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；被接受的 `ask_wear` 的图上是这次请求给她穿上的；被接受的 `ask_wear_accessory` 的图上是底子加上配饰的说法，`女仆装，戴着项链`（见[请她戴上配饰](life-events-needs.zh.md#请她戴上配饰)）；`setting` 为 `unclothed` 的角色，每张图上都是 `什么都没穿`（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`battle_maidens` 里打斗期间，`[此刻穿着]` 显示的是撕破的那一行，`clothing` 记的是没撕破的（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。用户的 `fkk` 让她解开一半的、有天然组对应动作的事件进行时，`[此刻穿着]` 显示的是解开一半的底衣，`clothing` 记的是底衣本身，`current_state` 记的是不带后缀的标签，所以这一行自己看不出她当时解开了一半：要从事件指向的那条用户消息的动作上的 `fkk` 读；带 `remain_clothing: true` 的 `sex_together`，那一行本身就是引擎给她写的穿着，动作同时带 `fkk` 时是解开一半的，`clothing` 记的就是图里的那一行（[fkk 的规则](api-reference.zh.md#post-compchatsession_idmessagestream)）。`clothing_source` 写明是谁定的穿着，按画图入口取用的顺序（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）：`engine`（引擎自己写的穿着：`unclothed` 的 `什么都没穿`，水里、天然组和性，穿进水里的那一身，以及被接受的 `ask_wear` 的泳衣、浴巾、款式的措辞或 `topless` 那一句）、`plan`（这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件，关闭服装管家时还有判官或群聊导演的 `clothing`）或 `steward`，被接受的 `ask_wear_accessory` 以她存下的穿着为底子时，是那身穿着自己的来源；开不开服装管家都写，这一格为 `（无）` 时没有这个键。`wear` 是她换上的款式：被接受的 `ask_wear` 的图上是它的线上取值（不带款式时为 `none`），把那一身穿进水里的图上是留着的那个款式，被接受的 `ask_wear_accessory` 以她存下的穿着为底子时是那身穿着的 `wear`；其余的图都没有这个键（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。`accessory` 是被接受的 `ask_wear_accessory` 的线上取值（`mask`、`necklace`、`earrings`、`lipstick`、`shoes`、`socks`、`stockings`、`hat` 或 `tattoo_sticker`），其余的图都没有这个键。`wardrobe` 只在问过服装管家时出现：`{status, generation_id, brief, items, last_worn, now}`，被接受的 `ask_wear` 的图上再加 `asked`，即发出去的 `[对方想让她换上]` 那一段；卡片带 `lucky_color` 时再加 `lucky_color`，即发出去的 `[幸运色]` 那一段；`[穿衣倾向]` 那一段发出了哪几行，就再加 `fear_cold: true`、`fear_heat: true`、`decorum` 和 `underwear`（后两个各为 `"love"` 或 `"dislike"`）中相应的那几个；载荷里有 `[世界规则]` 那一段时再加 `world_rules`，即发出去的那一段（见[世界规则](life-events-needs.zh.md#世界规则)）。`status` 为 `ok`，整条链没给出答案时为 `exhausted`；`generation_id` 是给出答案的那次尝试的，或最后一次有回应的尝试的；没有一次尝试有回应，或回应里没有 generation id 时没有这个键；`brief`（`[穿搭设定]`）、`items`（`[衣柜]`）、`last_worn`（`[上次穿着]`）和 `now`（`[此刻时间]`）是它载荷里这几段发出去的原样，`（无）` 记为 `""`。加上服装管家和合成器读得一样的 `appearance`、`current_state`、`place`、`recent_scene` 和 `latest_user_msg`，这一行就有服装管家的整个请求，卡片或衣柜改过之后也能拿另一份提示词重放这次调用；它的答案就是 `clothing`。群聊里画进第二个人的轮次多一个 `companion`：`{name, appearance, personality}`。空槽位记为 `""`，不是 prompt 渲染时用的 `（无）` 占位符——那个替换是渲染细节，不是输入本身。`latest_user_msg` 按 `source` 不同而不同：`chat_reply_image` 传的是原始的 `user_msg.content`，而 `chat_reply_text_image` 传的是 `effective_user_msg`——input filter 改写之后的版本。两者都如实记录了合成器那一轮实际看到的内容；跨这两个 source 比对行的运维应该预期这个差异，不要当成不一致。带用户动作的轮次里，该槽位是动作标记加上文本，再加一句说明已作出的回应的话。用户发了图的 `chat_reply_text_image` 轮次里，该槽位前面先放回复读到的这张图的前导：`[用户发送了一张图片]` 和它的描述，没能识别时为 `[用户发送了一张图片，但内容无法识别]`。`recent_scene` 里她之前的图不带 caption：1:1 聊天回合的行和 `event` 行写作 `（发送了一张图片）`，群聊回合的行写作 `（发了一张照片）`。v2.10.5 之前写下的 1:1 行和 `event` 行在那里带着 caption，和判官读的对话记录一样。`event` 行的 `latest_user_msg` 为空（这张图没有用户消息要），`recent_scene` 以她的话结尾，写作 `AI: …`。被接受的 `ask_wear` 的图上，`recent_scene` 是 `""`（composer 和服装管家都看不到换衣服之前的那些行），`current_state` 末尾是引擎写的那句 `刚换上对方想看的这一身，正在给对方看`。被接受的 `ask_wear_accessory` 的图上，`recent_scene` 照常保留，`current_state` 末尾是 `刚戴上对方想看的项链，正在给对方看`（口红是 `刚涂上对方想看的口红`），`wardrobe` 没有 `asked`。 |
 | `subject` | `TEXT?` | 合成器自己的 `prompt` 字段。`status = "ok"` 之外恒为 NULL。 |
 | `caption` | `TEXT?` | 合成器没写 caption 时为 NULL，包括非 JSON 回退的情形——此时整段回复变成 `subject`。 |
 | `composed_prompt` | `TEXT?` | 拼装出的线上 wire 字符串——style 预设 + 角色外观 + subject，也就是下游消费方实际拿到的那个字符串。**每一行只要产出过它就会保存**，包括聊天路径上的 `exhausted` 和 `not_configured`（肖像回退仍会拼出一个 wire prompt，这一列就是唯一记录了当时画的到底是什么的地方）；只有独立端点的 `exhausted` 行和 `image_edit` 端点的 `exhausted` 行是 NULL——两者失败时都没拼装任何东西（编辑端点同样没有肖像回退）。 |
@@ -840,7 +871,7 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 ## 可观测性
 
 `record_generation`——引擎里每一个 LLM 调用点都会走它——会打一条 info 级别的
-`openrouter: call completed` 日志，带 `generation_id` / `model` 以及
+`openrouter: call completed` 日志，带 `generation_id` / `model` / `served_model` 以及
 best-effort 解析出来的 token / cost，并把同样的事实落成一行（见上面的
 [LLM 生成记录表](#llm-生成记录表)）。`chat_companion` 额外还有一条
 per-attempt 的 `stream_metrics` 事件（`model` / `attempt` / `ttft_ms` /

@@ -62,8 +62,10 @@ The streaming endpoint's `done` frame carries two optional fields:
 | `generation_id` | `string?` | OpenRouter `response.id`. Query `/api/v1/generation` with it for full request metadata later. |
 
 These fields appear on the `done` frame (the per-turn terminal frame
-before `final`). The served model rides the earlier `meta` frame as `model`
-([API reference](api-reference.md#post-compchatsession_idmessagestream)). Background paths (dreaming / post_process) do **not**
+before `final`). The answering hop's model rides the earlier `meta` frame as `model`
+([API reference](api-reference.md#post-compchatsession_idmessagestream)): it is derived from the
+configured id, and the model the provider's response named is recorded as
+[`served_model`](#model-and-served_model). Background paths (dreaming / post_process) do **not**
 surface them to clients.
 
 ### Hiding fields from the response
@@ -102,7 +104,7 @@ other call site emits, plus — since migration `0059` — one row in
 ledger](#llm-generations-ledger) below.
 
 ```
-openrouter: call completed session=… generation_id=… model=…
+openrouter: call completed session=… generation_id=… model=… served_model=…
 prompt_tokens=… completion_tokens=… total_tokens=… cost=…
 ```
 
@@ -138,9 +140,13 @@ CREATE TABLE engine.llm_generations (
     task          TEXT NOT NULL,
     model         TEXT,
     usage         JSONB,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    served_model  TEXT
 );
 ```
+
+Migration `0098` adds `served_model`, nullable, with no index and no foreign key: it points at no
+table.
 
 `pipeline::record_generation` writes this row from every LLM call site in the
 engine, replacing the old `log_openrouter_usage`. It still emits the
@@ -152,6 +158,40 @@ engine mints as `byok-<32 hex digits>`, which joins to nothing on the
 provider's side; its `usage` carries no `cost` unless that provider sent one.
 That cost is the end user's spend, not the deployment's, so spend queries
 exclude `model LIKE '%@byok'` (see [byok.md](byok.md#what-is-recorded)).
+
+### `model` and `served_model`
+
+A provider can serve one model id with another model. `served_model` is the model of the response,
+as the provider named it: the `model` field of the response body, or of the stream's frames.
+`model` holds what each path writes there:
+
+| Path | `model` | `served_model` |
+|---|---|---|
+| The streamed chat reply, the streamed proactive message, the streamed output filter | the configured chain entry | the last model a frame of that hop named; `NULL` when none did |
+| Every other call | the response's model | the same word |
+
+- **Every call site writes it**, a BYOK hop included. A generation that has a row has it
+  whether or not a model was named.
+- **The suffix.** From a provider declared in the model config both columns carry the
+  `@provider` suffix.
+- **A provider that names no model.** On a non-streamed call from a declared provider, both
+  hold the configured id.
+- **Per hop.** A streamed call keeps the last model its own frames named: a second hop does not
+  inherit the first hop's. The standalone compose stream falls back to the configured id when
+  no frame named one, in both columns.
+- **Rows written before `0098`** have `NULL`. Nothing is backfilled.
+
+A query that asks which model answered reads `served_model`:
+
+```sql
+SELECT model, served_model, count(*)
+FROM engine.llm_generations
+WHERE task = 'chat_companion' AND created_at > now() - interval '7 days'
+GROUP BY 1, 2
+ORDER BY 3 DESC;
+```
+
+On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. On a row written by an image that writes the column, a `NULL` says only that no frame named a model.
 
 **Full task vocabulary.** Every `[tasks.*]` key that makes a chat-completion
 call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,
@@ -228,7 +268,7 @@ join key to it — which is what this table exists to give you.
 ### Failure semantics: fail-open
 
 The only structural cause the schema itself can produce for a parent write
-failing is `session_id` failing its foreign key: `task`, `model`, and
+failing is `session_id` failing its foreign key: `task`, `model`, `served_model` and
 `usage` carry no constraint that can fail, and a `generation_id` collision is
 absorbed by `ON CONFLICT DO NOTHING`. Anything else is a transient database
 error. Either way, the helper logs a `warn!` and returns `None` rather than
@@ -367,7 +407,7 @@ as shown above.
   `audit` (`user` / `session_id` / `metadata`) or the attribution headers —
   those are surface fields only, forwarded upstream and then dropped. The
   OpenRouter `model` / `usage` / `generation_id` triple **is** persisted —
-  `model` and `usage` in `engine.llm_generations`, and `generation_id` on the
+  `model`, `served_model` and `usage` in `engine.llm_generations`, and `generation_id` on the
   row that call produced: `chat_messages.generation_id` for the chat completion
   (mirrored on `companion_affinity_events` for the affinity eval and the
   activity judge, on
@@ -766,7 +806,7 @@ delegated image prompt, the standalone `POST
 | `instance_id` | `UUID?` | Persona instance; NULL when the caller has none in scope. |
 | `session_id` | `UUID?` | Chat session; NULL on the standalone endpoint (no session). |
 | `status` | `TEXT` | `ok` \| `exhausted` \| `not_configured`. |
-| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `place` is what the `[此刻所在]` section said, the turn's scene from the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in), and `""` when it was absent, as it always is with the director off, on the standalone endpoint, a group turn and an event message. `last_place` is what the `[刚才所在]` section said, the place carried from before on a picture whose turn has no scene from the director, and `""` when it was absent, as it always is with the director off, on the standalone endpoint and a group turn. Both are `""` on a turn that starts a together event and gets no `after` from the director. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, sunbathing, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, or `身上只披着一件外套，里面什么都没穿` for a persona who fears the cold, naked on dry land ([the coat](life-events-needs.md#the-coat)), the swimsuit of the ladder, a towel, the sauna's line, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her; on the picture of an accepted `ask_wear_accessory`, its base followed by the accessory's words, `女仆装，戴着项链` ([asking her to put something on](life-events-needs.md#asking-her-to-put-something-on)); for a persona whose `setting` is `unclothed`, `什么都没穿` on every picture ([a world without clothes](life-events-needs.md#a-world-without-clothes)). During a fight in `battle_maidens`, `[此刻穿着]` shows the line torn and `clothing` records it untorn ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). During an event of a kind with a naturism counterpart that the user's `fkk` leaves her half undressed, `[此刻穿着]` shows the base half undone, `clothing` records the base and `current_state` the plain label, so the row itself does not say she was half undressed: that is read from the `fkk` on the action of the user message the event points at; for a `sex_together` with `remain_clothing: true`, the line is the engine's own clothing for her, half undone when the action also carries `fkk`, so `clothing` records it as shown ([the fkk rules](api-reference.md#post-compchatsession_idmessagestream)). `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: `unclothed`'s `什么都没穿`, the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the group director's `clothing`) or `steward`, and over her stored outfit on an accepted `ask_wear_accessory`, that outfit's own source; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, the kept style on a picture that kept her outfit into the water, and the stored outfit's `wear` on an accepted `ask_wear_accessory` over that outfit; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `accessory` is the accepted `ask_wear_accessory`'s wire name (`mask`, `necklace`, `earrings` or `lipstick`), absent on every other picture. `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`, `lucky_color`, the `[幸运色]` section as sent, when the card has `lucky_color`, and from the `[穿衣倾向]` section `fear_cold: true`, `fear_heat: true`, `decorum` and `underwear` (each `"love"` or `"dislike"`), each only when its line was sent, and `world_rules`, the `[世界规则]` section as sent, only when the payload has it ([world rules](life-events-needs.md#world-rules)). `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `place`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On a `chat_reply_text_image` turn whose user sent a picture, the slot leads with the preamble the reply reads for that picture: `[用户发送了一张图片]` and its description, or `[用户发送了一张图片，但内容无法识别]` when it was not described. `recent_scene` shows an earlier picture of hers without its caption: `（发送了一张图片）` on a 1:1 chat turn's row and an `event` row, `（发了一张照片）` on a group turn's. A 1:1 or `event` row written before v2.10.5 holds the caption there, as the judge's transcript does. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. On the picture of an accepted `ask_wear`, `recent_scene` is `""`, since neither the composer nor the steward is shown the rows from before the change, and `current_state` ends with the engine's sentence `刚换上对方想看的这一身，正在给对方看`. On the picture of an accepted `ask_wear_accessory`, `recent_scene` is kept and `current_state` ends with `刚戴上对方想看的项链，正在给对方看` (`刚涂上对方想看的口红` for lipstick), and `wardrobe` has no `asked`. |
+| `inputs` | `JSONB` | The composer slots, structured: `{appearance, clothing, body_state, current_state, place, last_place, partner_gender, intimacy, recent_scene, latest_user_msg, style, aspect_ratio}`. `current_state` is what the `[此刻状态]` section said (the labels of what she was doing, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)), and `""` when the section was absent, as it always is on the standalone endpoint. `place` is what the `[此刻所在]` section said, the turn's scene from the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in), and `""` when it was absent, as it always is with the director off, on the standalone endpoint, a group turn and an event message. `last_place` is what the `[刚才所在]` section said, the place carried from before on a picture whose turn has no scene from the director, and `""` when it was absent, as it always is with the director off, on the standalone endpoint and a group turn. Both are `""` on a turn that starts a together event and gets no `after` from the director. `partner_gender` is what the `[对方]` section said (`男性` or `女性`), and `""` when it was absent, as it always is on the standalone endpoint. `intimacy` is the `[亲密]` section as sent, its header line included (who leads and what the partner wears in a passion act on a 1:1 chat picture), and `""` when it was absent, as it always is on the standalone endpoint, a group turn and an event message. `clothing` is what `[此刻穿着]` said: while a naturism kind, sex, a swim, a scuba dive, a surf, a windsurf, sunbathing, a hot spring or a sauna together is under way, the engine's own (`什么都没穿`, or `身上只披着一件外套，里面什么都没穿` for a persona who fears the cold, naked on dry land ([the coat](life-events-needs.md#the-coat)), the swimsuit of the ladder, a towel, the sauna's line, her side of a passion act, or what she kept on into the water, [see the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)); on the picture of an accepted `ask_wear`, what the ask put on her; on the picture of an accepted `ask_wear_accessory`, its base followed by the accessory's words, `女仆装，戴着项链` ([asking her to put something on](life-events-needs.md#asking-her-to-put-something-on)); for a persona whose `setting` is `unclothed`, `什么都没穿` on every picture ([a world without clothes](life-events-needs.md#a-world-without-clothes)). During a fight in `battle_maidens`, `[此刻穿着]` shows the line torn and `clothing` records it untorn ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). During an event of a kind with a naturism counterpart that the user's `fkk` leaves her half undressed, `[此刻穿着]` shows the base half undone, `clothing` records the base and `current_state` the plain label, so the row itself does not say she was half undressed: that is read from the `fkk` on the action of the user message the event points at; for a `sex_together` with `remain_clothing: true`, the line is the engine's own clothing for her, half undone when the action also carries `fkk`, so `clothing` records it as shown ([the fkk rules](api-reference.md#post-compchatsession_idmessagestream)). `clothing_source` says who dressed her, in the order the picture entrance takes them ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)): `engine` (the engine's own clothing: `unclothed`'s `什么都没穿`, the water, naturism and sex, an outfit kept into the water, and an accepted `ask_wear`'s swimsuit, towel, style's words or `topless` line), `plan` (the turn's own: a named outfit, an accepted `strip` or `ask_strip`, a `strip` event, or, with the steward off, the judge's or the group director's `clothing`) or `steward`, and over her stored outfit on an accepted `ask_wear_accessory`, that outfit's own source; it is written with the steward on or off, and absent when the slot was `（无）`. `wear` is the style she changed into: the `ask_wear`'s wire name (`none` for an ask without a style) on the picture of an accepted `ask_wear`, the kept style on a picture that kept her outfit into the water, and the stored outfit's `wear` on an accepted `ask_wear_accessory` over that outfit; absent on every other picture ([when she changed first](life-events-needs.md#when-she-changed-first)). `accessory` is the accepted `ask_wear_accessory`'s wire name (`mask`, `necklace`, `earrings`, `lipstick`, `shoes`, `socks`, `stockings`, `hat` or `tattoo_sticker`), absent on every other picture. `wardrobe` is present only when the steward was asked: `{status, generation_id, brief, items, last_worn, now}`, plus `asked`, the `[对方想让她换上]` section as sent, on the picture of an accepted `ask_wear`, `lucky_color`, the `[幸运色]` section as sent, when the card has `lucky_color`, and from the `[穿衣倾向]` section `fear_cold: true`, `fear_heat: true`, `decorum` and `underwear` (each `"love"` or `"dislike"`), each only when its line was sent, and `world_rules`, the `[世界规则]` section as sent, only when the payload has it ([world rules](life-events-needs.md#world-rules)). `status` is `ok`, or `exhausted` when the chain gave no answer; `generation_id` is the answering attempt's, or the last attempt that answered, and absent when no attempt answered or the answer carried no generation id; `brief` (`[穿搭设定]`), `items` (`[衣柜]`), `last_worn` (`[上次穿着]`) and `now` (`[此刻时间]`) are those sections of its payload as sent, `""` for `（无）`. With `appearance`, `current_state`, `place`, `recent_scene` and `latest_user_msg`, which the steward reads as the composer does, the row holds the steward's whole request, so a call can be replayed against another prompt after the card or the wardrobe has changed; its answer is `clothing`. A group turn with a second person in the picture adds `companion`: `{name, appearance, personality}`. Empty slots are `""`, not the `（无）` placeholder the prompt renders — that substitution is a rendering detail, not an input. `latest_user_msg` differs by `source`: `chat_reply_image` passes the raw `user_msg.content`, while `chat_reply_text_image` passes `effective_user_msg` — the post-input-filter rewrite. Both faithfully record what the composer actually saw on that turn; an operator diffing rows across the two sources should expect the difference, not read it as an inconsistency. On a turn that carries a user action, the slot is the action marker followed by the text, then a sentence stating the decided response. On a `chat_reply_text_image` turn whose user sent a picture, the slot leads with the preamble the reply reads for that picture: `[用户发送了一张图片]` and its description, or `[用户发送了一张图片，但内容无法识别]` when it was not described. `recent_scene` shows an earlier picture of hers without its caption: `（发送了一张图片）` on a 1:1 chat turn's row and an `event` row, `（发了一张照片）` on a group turn's. A 1:1 or `event` row written before v2.10.5 holds the caption there, as the judge's transcript does. On `event` rows `latest_user_msg` is empty (no user message asked for the picture) and `recent_scene` ends with her message as `AI: …`. On the picture of an accepted `ask_wear`, `recent_scene` is `""`, since neither the composer nor the steward is shown the rows from before the change, and `current_state` ends with the engine's sentence `刚换上对方想看的这一身，正在给对方看`. On the picture of an accepted `ask_wear_accessory`, `recent_scene` is kept and `current_state` ends with `刚戴上对方想看的项链，正在给对方看`, in the accessory's own verb and word (`刚涂上对方想看的口红` for lipstick, `刚穿上对方想看的丝袜` for stockings), and `wardrobe` has no `asked`. |
 | `subject` | `TEXT?` | The composer's own `prompt` field. NULL unless `status = "ok"`. |
 | `caption` | `TEXT?` | NULL when the composer produced none, including the non-JSON fallback reply, where the whole reply becomes `subject` instead. |
 | `composed_prompt` | `TEXT?` | The assembled wire string — style preset + persona appearance + subject, i.e. exactly what the downstream consumer is handed. Stored on **every** row that produced one, including `exhausted` and `not_configured` on the chat path (the portrait fallback still assembles a wire prompt, and this column is then the only record anywhere of what was drawn). NULL only on the standalone endpoint's `exhausted` rows and the `image_edit` endpoint's `exhausted` rows — both fail without assembling anything (the edit endpoint has no portrait fallback either). |
@@ -1042,7 +1082,7 @@ A group turn replaces the `pde_decision` judge with one `group_director` call.
 
 `record_generation` — called from every LLM call site in the engine — logs
 an `info`-level `openrouter: call completed` event carrying `generation_id`,
-`model`, and best-effort parsed token/cost fields from `usage`, and persists
+`model`, `served_model`, and best-effort parsed token/cost fields from `usage`, and persists
 the same facts as a row (see [LLM generations
 ledger](#llm-generations-ledger) above). `chat_companion` additionally logs a
 `stream_metrics` event per attempt (`model` / `attempt` / `ttft_ms` /

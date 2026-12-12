@@ -477,6 +477,15 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7.3: [eros-character-v1.7.3.md](eros-character-v1.7.3.md).
+It adds six taste keys, `sea_activities`, `water`, `charity`, `tv`, `radio` and
+`jewelry`, and two values of `setting`, the premise `undersea` and the place
+`video_game`. The engine reads a card of every version with 1.7.3's world
+lists, in which three more life-event kinds, `watching_tv`,
+`listening_to_radio` and `reading_newspaper`, are bound to a world, and
+`loves_stealing` above also brings the police more often and can end in an
+arrest ([the migrating guide](../migrating/v3-0-3-keys-worlds-the-arrest-and-served-model.md)).
+
 - **1.7.2** has eighty values of `setting`: 1.7.1's without `doomsday_eve`,
   `cataclysm`, `iron_curtain`, `literati`, `savanna` and `mythology`, and with
   `no_toilets`, a premise that carries the rule `savanna` had. `ancient`,
