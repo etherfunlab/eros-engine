@@ -79,7 +79,7 @@ When an incident of hers starts, the message she sends is generated with a stage
 
 - The sentences belong to the kind, whether the message is told in the `emotional` tone or not.
 - A background's state and her period still open the cue: `（你正在外地出差。你刚没赶上车。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）`.
-- While `traveling_together` is under way she is with the user, and no cue carries them: `got_lost` and `missed_ride` each keep their own cue for the two together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue without them.
+- While `traveling_together` is under way she is with the user, and no cue carries them: `got_lost` and `missed_ride` each keep their own cue in which she and the user are together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue without them.
 - Every other cue is unchanged, `want_quarrel` and `sudden_desire` included. No cue changes with her world.
 
 The sentences keep the message to what happened to her, told to a user who was not there. The cue is never stored, and no route, frame or row changes.
