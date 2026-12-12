@@ -619,9 +619,31 @@ fn background_state(kind: EventKind) -> Option<&'static str> {
     })
 }
 
-/// The kind's cue, opened with the background's state when one is under
-/// way, then with her period when `on_period` (spec 2026-11-24-period-cycle-
-/// design.md §7): 「（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。）」.
+/// What an incident's cue adds after its own sentence (spec 2026-12-12-
+/// worlds-into-premises-eight-premises-card-v1-7-2-and-event-cue-absence-
+/// design.md §7; #693): that the user was not there and does not know, and,
+/// for most, that she picks up her phone to tell them. Without it the model
+/// reads the stage direction as a scene the two of them share. `None` for
+/// every other kind.
+fn absence(kind: EventKind) -> Option<&'static str> {
+    use EventKind::*;
+    match kind {
+        HitStranger | HitSuperior | HitClient | GotHitByStranger | GotHitBySuperior
+        | GotHitByClient | ScoldedByStranger | ScoldedBySuperior | ScoldedByClient | GotBumped
+        | PoliceEncounter | ExWantsBack | JustHaveSex | AnimalEncounter | BirdEncounter
+        | GotLost | MissedRide | TempWork | ExMessage | Breakup | PregnancyScare | PeriodScare
+        | Streaking => Some("对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。"),
+        WantQuarrelStranger | WantQuarrelSuperior | WantQuarrelClient => {
+            Some("对方当时不在场，还不知道这件事。")
+        }
+        _ => None,
+    }
+}
+
+/// The kind's cue, with [`absence`] before its closing bracket unless the
+/// two travel together, opened with the background's state when one is
+/// under way, then with her period when `on_period` (spec 2026-11-24-period-cycle-
+/// design.md §7): 「（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。…）」.
 #[allow(clippy::too_many_arguments)]
 fn event_cue(
     kind: EventKind,
@@ -663,7 +685,12 @@ fn event_cue(
             _ => {}
         }
     }
-    let cue = kind_cue(kind, lasts, rung, traits, tip_personality, picture);
+    let mut cue = kind_cue(kind, lasts, rung, traits, tip_personality, picture);
+    if let Some(sentences) =
+        absence(kind).filter(|_| background != Some(EventKind::TravelingTogether))
+    {
+        cue = format!("{}{sentences}）", cue.trim_end_matches('）'));
+    }
     let opening: Vec<&str> = [
         background.and_then(background_state),
         background_state(EventKind::Period).filter(|_| on_period),
@@ -1307,6 +1334,80 @@ mod tests {
 
     /// `kind_cue` panics for a kind that is never told; it must not for any
     /// kind `is_told` lets through at any rung.
+    const S1: &str = "对方当时不在场，还不知道这件事。";
+    const S2: &str = "你拿起手机，想跟对方说说。";
+
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §7 (#693): an incident's cue says the
+    /// user was not there and, for most, that she now tells them; never while
+    /// the two travel together, and no other cue changes.
+    #[test]
+    fn incident_cues_say_the_user_was_not_there() {
+        use EventKind::*;
+        let h = Duration::hours(1);
+        let p = female();
+        let cue = |k, bg| event_cue(k, h, bg, 3, &p, None, false, false);
+        assert_eq!(
+            cue(GotBumped, None),
+            "（你刚走在路上，被擦撞了一下。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
+        );
+        assert_eq!(
+            cue(WantQuarrelSuperior, None),
+            "（你现在对上级憋着火，很想跟上级吵一架。对方当时不在场，还不知道这件事。）"
+        );
+        assert_eq!(
+            cue(MissedRide, Some(BusinessTrip)),
+            "（你正在外地出差。你刚没赶上车。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
+        );
+        let both = [
+            HitStranger,
+            HitSuperior,
+            HitClient,
+            GotHitByStranger,
+            GotHitBySuperior,
+            GotHitByClient,
+            ScoldedByStranger,
+            ScoldedBySuperior,
+            ScoldedByClient,
+            GotBumped,
+            PoliceEncounter,
+            ExWantsBack,
+            JustHaveSex,
+            AnimalEncounter,
+            BirdEncounter,
+            GotLost,
+            MissedRide,
+            TempWork,
+            ExMessage,
+            Breakup,
+            PregnancyScare,
+            PeriodScare,
+            Streaking,
+        ];
+        let first = [WantQuarrelStranger, WantQuarrelSuperior, WantQuarrelClient];
+        for k in both {
+            assert!(cue(k, None).ends_with(&format!("{S1}{S2}）")), "{k:?}");
+            let together = cue(k, Some(TravelingTogether));
+            assert!(!together.contains(S1) && !together.contains(S2), "{k:?}");
+        }
+        for k in first {
+            let c = cue(k, None);
+            assert!(c.ends_with(&format!("{S1}）")) && !c.contains(S2), "{k:?}");
+            assert!(!cue(k, Some(TravelingTogether)).contains(S1), "{k:?}");
+        }
+        // Her period opens the cue and the sentences still close it.
+        let on_period = event_cue(GotBumped, h, None, 3, &p, None, false, true);
+        assert!(on_period.starts_with("（你正在经期。"), "{on_period}");
+        assert!(on_period.ends_with(&format!("{S1}{S2}）")), "{on_period}");
+        // Every other told kind keeps its cue.
+        for k in EventKind::ALL {
+            if both.contains(&k) || first.contains(&k) || !is_told(k, 3, &p) {
+                continue;
+            }
+            assert!(!cue(k, None).contains(S1), "{k:?}");
+        }
+    }
+
     #[test]
     fn every_kind_she_tells_has_a_cue() {
         for persona in [PersonaTraits::default(), female()] {
@@ -1545,7 +1646,7 @@ mod tests {
         };
         assert_eq!(
             cue(Some(EventKind::ShortTrip)),
-            "（你正在短途旅行。你刚迷了路，找不到要去的地方。）"
+            "（你正在短途旅行。你刚迷了路，找不到要去的地方。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert_eq!(
             cue(Some(EventKind::TravelingTogether)),
@@ -1570,7 +1671,7 @@ mod tests {
         };
         assert_eq!(
             cue(Some(EventKind::ShortTrip)),
-            "（你正在短途旅行。你刚没赶上车。）"
+            "（你正在短途旅行。你刚没赶上车。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert_eq!(
             cue(Some(EventKind::TravelingTogether)),
@@ -1889,7 +1990,7 @@ mod tests {
         };
         assert_eq!(
             cue(EventKind::AnimalEncounter, Some(EventKind::BusinessTrip)),
-            "（你正在外地出差。你刚在路上遇到了一只小动物。）"
+            "（你正在外地出差。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert_eq!(
             cue(EventKind::WantToGoOut, Some(EventKind::Hospitalized)),
@@ -2008,7 +2109,7 @@ mod tests {
                 false,
                 false
             ),
-            "（你正在外地出差。按日子月经这两天就该来了，身体却一点动静都没有，你心里有点慌。）"
+            "（你正在外地出差。按日子月经这两天就该来了，身体却一点动静都没有，你心里有点慌。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
     }
 
@@ -2025,15 +2126,15 @@ mod tests {
                 Some(EventKind::BusinessTrip),
                 true
             ),
-            "（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。）"
+            "（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert_eq!(
             cue(EventKind::AnimalEncounter, None, true),
-            "（你正在经期。你刚在路上遇到了一只小动物。）"
+            "（你正在经期。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert_eq!(
             cue(EventKind::AnimalEncounter, None, false),
-            kind_cue(EventKind::AnimalEncounter, h, 1, &p, None, false)
+            "（你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         // The trip they take together keeps its own cues.
         assert_eq!(
