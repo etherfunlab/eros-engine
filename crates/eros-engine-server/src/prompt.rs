@@ -8798,10 +8798,6 @@ mod tests {
                 serde_json::json!({"setting": "paleolithic"}),
                 Setting::Paleolithic,
             ),
-            (
-                serde_json::json!({"setting": "mythology"}),
-                Setting::Mythology,
-            ),
             (serde_json::json!({"setting": "shang"}), Setting::Shang),
             (serde_json::json!({"setting": "space"}), Setting::Space),
             (
@@ -8830,10 +8826,6 @@ mod tests {
                 Setting::Technocracy,
             ),
             (
-                serde_json::json!({"setting": "literati"}),
-                Setting::Literati,
-            ),
-            (
                 serde_json::json!({"setting": "upheaval"}),
                 Setting::Upheaval,
             ),
@@ -8853,7 +8845,10 @@ mod tests {
                 serde_json::json!({"setting": "drowned_world"}),
                 Setting::DrownedWorld,
             ),
-            (serde_json::json!({"setting": "savanna"}), Setting::Savanna),
+            (
+                serde_json::json!({"setting": "no_toilets"}),
+                Setting::NoToilets,
+            ),
             (
                 serde_json::json!({"setting": "uncanny_powers"}),
                 Setting::UncannyPowers,
@@ -8912,14 +8907,6 @@ mod tests {
             (serde_json::json!({"setting": "nature"}), Setting::Nature),
             (serde_json::json!({"setting": "seaside"}), Setting::Seaside),
             (
-                serde_json::json!({"setting": "doomsday_eve"}),
-                Setting::DoomsdayEve,
-            ),
-            (
-                serde_json::json!({"setting": "iron_curtain"}),
-                Setting::IronCurtain,
-            ),
-            (
                 serde_json::json!({"setting": "great_depression"}),
                 Setting::GreatDepression,
             ),
@@ -8950,10 +8937,6 @@ mod tests {
             (
                 serde_json::json!({"setting": "beastfolk_town"}),
                 Setting::BeastfolkTown,
-            ),
-            (
-                serde_json::json!({"setting": "cataclysm"}),
-                Setting::Cataclysm,
             ),
             (
                 serde_json::json!({"setting": "ninja_village"}),
@@ -9102,7 +9085,7 @@ mod tests {
                 "shang",
                 "unclothed",
                 "dream",
-                "savanna",
+                "paleolithic",
                 "modern",
                 "fantasy"
             ]))
@@ -9111,7 +9094,7 @@ mod tests {
                 Setting::Shang,
                 Setting::Unclothed,
                 Setting::Dream,
-                Setting::Savanna,
+                Setting::Paleolithic,
                 Setting::Modern
             ]
         );
@@ -9258,7 +9241,7 @@ mod tests {
             "economists",
             "survival_crisis",
             "body_cult",
-            "savanna",
+            "dawn_of_creation",
             "boom_town",
         ] {
             assert_eq!(
@@ -12098,7 +12081,7 @@ mod tests {
         for setting in [
             json!("modern"),
             json!("fantasy"),
-            json!("savanna"),
+            json!("dawn_of_creation"),
             json!("rainforest"),
             json!("paleolithic"),
             json!("vikings"),

@@ -1842,7 +1842,7 @@ mod tests {
     fn the_new_worlds_rule_out_what_they_lack() {
         use crate::events::Setting::{
             AgeOfDiscovery, Ancient, Cyberpunk, Digital, IndustrialRevolution, Medieval, Mmorpg,
-            MonsterTrainer, Mythology, Paleolithic, Renaissance, Shang, Steampunk, Wasteland,
+            MonsterTrainer, Paleolithic, Renaissance, Shang, Steampunk, Wasteland,
         };
         let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
         for (action, lacking, having) in [
@@ -1877,14 +1877,7 @@ mod tests {
             ),
             (
                 UserAction::CycleTogether,
-                vec![
-                    Digital,
-                    AgeOfDiscovery,
-                    Mmorpg,
-                    Paleolithic,
-                    Mythology,
-                    Shang,
-                ],
+                vec![Digital, AgeOfDiscovery, Mmorpg, Paleolithic, Shang],
                 vec![Cyberpunk, Wasteland, Steampunk, IndustrialRevolution],
             ),
             (
@@ -1934,8 +1927,9 @@ mod tests {
     #[test]
     fn the_v1_6_2_worlds_rule_out_what_they_lack() {
         use crate::events::Setting::{
-            BodyCult, BoomYears, DrownedWorld, Frozen, LastTrain, Literati, Outbreak, Rebuilding,
-            Savanna, Technocracy, UncannyPowers, Upheaval, WartimeSpy, WizardSchool,
+            BodyCult, BoomYears, DawnOfCreation, DrownedWorld, Frozen, LastTrain, Outbreak,
+            Rebuilding, Renaissance, Technocracy, UncannyPowers, Upheaval, WartimeSpy,
+            WizardSchool,
         };
         let ruled_out = |a: UserAction, s| world_ruled_out(&action_msg(a), s);
         for (action, lacking, having) in [
@@ -1949,7 +1943,7 @@ mod tests {
                     DrownedWorld,
                     LastTrain,
                     Frozen,
-                    Savanna,
+                    DawnOfCreation,
                 ],
             ),
             (
@@ -1961,17 +1955,17 @@ mod tests {
             ),
             (
                 UserAction::CycleTogether,
-                vec![DrownedWorld, LastTrain, WizardSchool, Savanna],
+                vec![DrownedWorld, LastTrain, WizardSchool, DawnOfCreation],
                 vec![Frozen, Upheaval, Outbreak],
             ),
             (
                 UserAction::ViewHouseTogether,
                 vec![DrownedWorld, LastTrain, Frozen, WizardSchool],
-                vec![Literati, BodyCult, Rebuilding],
+                vec![Renaissance, BodyCult, Rebuilding],
             ),
             (
                 UserAction::BuyCarTogether,
-                vec![DrownedWorld, LastTrain, Literati, Savanna],
+                vec![DrownedWorld, LastTrain, Renaissance, DawnOfCreation],
                 vec![Frozen, WartimeSpy, BoomYears],
             ),
         ] {
@@ -1984,16 +1978,20 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
-    /// card-v1-6-2-worlds-design.md §6.2: a `toilet_together` is refused
-    /// before the judge in `savanna`, which has no toilets, and nowhere else;
-    /// `savanna` rules out nothing else that a fantasy world has.
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.5: a `toilet_together` is refused
+    /// before the judge in `no_toilets`, which has no toilets, and nowhere
+    /// else; alone, `no_toilets` rules out nothing else that `modern` has.
     #[test]
     fn a_toilet_together_needs_a_world_with_toilets() {
         use crate::events::Setting;
         let toilet = action_msg(UserAction::ToiletTogether);
         for s in Setting::ALL {
-            assert_eq!(world_ruled_out(&toilet, s), s == Setting::Savanna, "{s:?}");
+            assert_eq!(
+                world_ruled_out(&toilet, s),
+                s == Setting::NoToilets,
+                "{s:?}"
+            );
         }
         for a in [
             UserAction::HikeTogether,
@@ -2003,12 +2001,12 @@ mod tests {
             UserAction::Bet,
         ] {
             assert_eq!(
-                world_ruled_out(&action_msg(a.clone()), Setting::Savanna),
-                world_ruled_out(&action_msg(a.clone()), Setting::Fantasy),
+                world_ruled_out(&action_msg(a.clone()), Setting::NoToilets),
+                world_ruled_out(&action_msg(a.clone()), Setting::Modern),
                 "{a:?}"
             );
         }
-        assert!(!world_ruled_out(&user_msg("hi"), Setting::Savanna));
+        assert!(!world_ruled_out(&user_msg("hi"), Setting::NoToilets));
     }
 
     /// §6.2: in `body_cult` a neutral or absent `naturism` reads as `love`,
@@ -3764,15 +3762,15 @@ mod tests {
             assert!(!world_ruled_out(&action_msg(UserAction::Kiss), bare));
         }
         for dry in [
-            Worlds::of(&[Setting::Modern, Setting::Savanna]),
-            Worlds::of(&[Setting::Savanna, Setting::Modern]),
+            Worlds::of(&[Setting::Modern, Setting::NoToilets]),
+            Worlds::of(&[Setting::NoToilets, Setting::Modern]),
         ] {
             assert!(world_ruled_out(&action_msg(toilet.clone()), dry));
             for a in &clothing {
                 assert!(!world_ruled_out(&action_msg(a.clone()), dry), "{a:?}");
             }
         }
-        let both = Worlds::of(&[Setting::Savanna, Setting::Unclothed]);
+        let both = Worlds::of(&[Setting::NoToilets, Setting::Unclothed]);
         assert!(world_ruled_out(&action_msg(toilet.clone()), both));
         assert!(world_ruled_out(&action_msg(UserAction::Strip), both));
         let neither = Worlds::of(&[Setting::Shang, Setting::Modern]);

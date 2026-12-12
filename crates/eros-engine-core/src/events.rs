@@ -1591,8 +1591,6 @@ pub enum Setting {
     AncientEgypt,
     /// The Old Stone Age.
     Paleolithic,
-    /// A world of gods and myths.
-    Mythology,
     /// The Shang court of the lake of wine and the forest of meat.
     Shang,
     /// A space age where aliens have come and samurai are still about.
@@ -1601,7 +1599,9 @@ pub enum Setting {
     CommunistUtopia,
     /// A dream, where anything can happen: every kind fits.
     Dream,
-    /// The world of the Second World War's secret agents.
+    /// Secret agents from the Second World War through the Cold War (spec
+    /// 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-event-
+    /// cue-absence-design.md §4.2).
     WartimeSpy,
     /// An era in which clothes do not exist (spec 2026-12-09-unclothed-world-
     /// battle-maidens-and-four-wear-styles-design.md §2).
@@ -1615,8 +1615,6 @@ pub enum Setting {
     /// A society that honours science and mathematics, run by engineers and
     /// scientists.
     Technocracy,
-    /// An age that puts the scholar above the soldier.
-    Literati,
     /// Turbulent years between an old order and a new one.
     Upheaval,
     /// A new era just after a war, everything to rebuild.
@@ -1627,9 +1625,9 @@ pub enum Setting {
     DawnOfCreation,
     /// All land has sunk, and people drift on the sea.
     DrownedWorld,
-    /// Tribal life on the savanna, a world without toilets (§6.2).
-    Savanna,
-    /// A modern city where people with strange powers duel in secret.
+    /// A premise: some people have strange powers and duel in secret (spec
+    /// 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-event-
+    /// cue-absence-design.md §5).
     UncannyPowers,
     /// A world where everyone is an artist.
     Artists,
@@ -1663,22 +1661,16 @@ pub enum Setting {
     BoomYears,
     /// The golden age of the caliphs, as the Thousand and One Nights tell it.
     ArabianNights,
-    /// The eve of doomsday, judgment day about to come (spec 2026-12-10-one-
-    /// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-
-    /// two-life-events-design.md §3, as are the worlds below).
-    DoomsdayEve,
-    /// The Cold War years, either side of the Iron Curtain wary of the other.
-    IronCurtain,
-    /// The years of the Great Depression, every trade withered.
+    /// The years of the Great Depression (spec 2026-12-10-one-pass-over-the-
+    /// worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+    /// events-design.md §3, as are the worlds below), every trade withered.
     GreatDepression,
-    /// A sunny city overrun with crime, where everyone is after a score.
+    /// A premise: a city with a high crime rate, where everyone takes risks
+    /// and steals (v3.0.2 §5.4).
     CrimeCity,
     /// A small market town where humans and beastfolk live together, slovenly
     /// and easy-going.
     BeastfolkTown,
-    /// The year the great cataclysm comes: landslides, tsunamis, everyone
-    /// fleeing.
-    Cataclysm,
     /// The hidden village of the ninja.
     NinjaVillage,
     /// A fairy-tale world of princesses, castles and talking animals.
@@ -1740,10 +1732,13 @@ pub enum Setting {
     NoFirearms,
     /// A world where the rain never stops (§5.4).
     AlwaysRaining,
+    /// A world without toilets (spec 2026-12-12-worlds-into-premises-eight-
+    /// premises-card-v1-7-2-and-event-cue-absence-design.md §5.5).
+    NoToilets,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 85] = [
+    pub const ALL: [Setting; 80] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1762,7 +1757,6 @@ impl Setting {
         Setting::AncientGreece,
         Setting::AncientEgypt,
         Setting::Paleolithic,
-        Setting::Mythology,
         Setting::Shang,
         Setting::Space,
         Setting::CommunistUtopia,
@@ -1772,13 +1766,11 @@ impl Setting {
         Setting::BattleMaidens,
         Setting::WizardSchool,
         Setting::Technocracy,
-        Setting::Literati,
         Setting::Upheaval,
         Setting::Rebuilding,
         Setting::AlienArrival,
         Setting::DawnOfCreation,
         Setting::DrownedWorld,
-        Setting::Savanna,
         Setting::UncannyPowers,
         Setting::Artists,
         Setting::Philosophers,
@@ -1795,12 +1787,9 @@ impl Setting {
         Setting::LastTrain,
         Setting::BoomYears,
         Setting::ArabianNights,
-        Setting::DoomsdayEve,
-        Setting::IronCurtain,
         Setting::GreatDepression,
         Setting::CrimeCity,
         Setting::BeastfolkTown,
-        Setting::Cataclysm,
         Setting::NinjaVillage,
         Setting::FairyTale,
         Setting::Vikings,
@@ -1829,6 +1818,7 @@ impl Setting {
         Setting::LeafClothes,
         Setting::NoFirearms,
         Setting::AlwaysRaining,
+        Setting::NoToilets,
     ];
 
     /// Whether clothes exist in this world: `false` for `unclothed` alone
@@ -1838,12 +1828,12 @@ impl Setting {
         self != Setting::Unclothed
     }
 
-    /// Whether toilets exist in this world: `false` for `savanna` alone
-    /// (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
-    /// card-v1-6-2-worlds-design.md §6.2). Without them `using_toilet` is
+    /// Whether toilets exist in this world: `false` for `no_toilets` alone
+    /// (spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.5). Without them `using_toilet` is
     /// never drawn and a `toilet_together` is refused before the judge.
     pub fn has_toilets(self) -> bool {
-        self != Setting::Savanna
+        self != Setting::NoToilets
     }
 
     /// Whether firearms exist in this world: `false` for `no_firearms`, and
@@ -1929,6 +1919,11 @@ impl Setting {
                 | Setting::LeafClothes
                 | Setting::NoFirearms
                 | Setting::AlwaysRaining
+                | Setting::Ancient
+                | Setting::Nature
+                | Setting::UncannyPowers
+                | Setting::CrimeCity
+                | Setting::NoToilets
         )
     }
 
@@ -1972,16 +1967,16 @@ impl Setting {
             Modern | MonsterTrainer | IndustrialRevolution | CommunistUtopia | Dream
             | WartimeSpy | Unclothed | Technocracy | Upheaval | Rebuilding | AlienArrival
             | UncannyPowers | Artists | Philosophers | Economists | EternalNight | EternalDay
-            | Outbreak | SurvivalCrisis | BoomYears | DoomsdayEve | IronCurtain
-            | GreatDepression | CrimeCity | BeastfolkTown | Cataclysm | PoliceState
-            | PenguinRule | TimeCurrency | Drinkers | ErosFirst | NoUnderwear | NoOuterwear
-            | LeafClothes | NoFirearms | AlwaysRaining => WorldClass::Modern,
+            | Outbreak | SurvivalCrisis | BoomYears | GreatDepression | CrimeCity
+            | BeastfolkTown | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst
+            | NoUnderwear | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining | NoToilets => {
+                WorldClass::Modern
+            }
             Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
-            | AncientGreece | AncientEgypt | Paleolithic | Mythology | Shang | BattleMaidens
-            | WizardSchool | Literati | DawnOfCreation | Savanna | DarkAge | Rainforest
-            | Harmony | BodyCult | ArabianNights | NinjaVillage | FairyTale | Vikings | Vedic
-            | Mesopotamia | DinosaurAge | Atlantis | SlaveFeudal | SilkRoad | Mesoamerica
-            | LandOfTheDead => WorldClass::Fantasy,
+            | AncientGreece | AncientEgypt | Paleolithic | Shang | BattleMaidens | WizardSchool
+            | DawnOfCreation | DarkAge | Rainforest | Harmony | BodyCult | ArabianNights
+            | NinjaVillage | FairyTale | Vikings | Vedic | Mesopotamia | DinosaurAge | Atlantis
+            | SlaveFeudal | SilkRoad | Mesoamerica | LandOfTheDead => WorldClass::Fantasy,
             Wasteland | Steampunk | Space | LastTrain | Atompunk | DeepSpace | MechaWar => {
                 WorldClass::Scifi
             }
@@ -2046,7 +2041,6 @@ impl Setting {
             | Setting::DrownedWorld
             | Setting::Frozen => &[FightingTogether],
             Setting::MonsterTrainer => &[OnTheRoad, FightingTogether],
-            Setting::Cataclysm => &[OnTheRoad],
             Setting::Ancient
             | Setting::Medieval
             | Setting::Harmony
@@ -2056,10 +2050,7 @@ impl Setting {
             | Setting::Mesoamerica
             | Setting::LandOfTheDead => &[WatchingShow],
             Setting::Shang => &[WatchingShow, Showering],
-            Setting::Renaissance
-            | Setting::AgeOfDiscovery
-            | Setting::Literati
-            | Setting::SilkRoad => RENAISSANCE,
+            Setting::Renaissance | Setting::AgeOfDiscovery | Setting::SilkRoad => RENAISSANCE,
             Setting::AncientRome
             | Setting::AncientGreece
             | Setting::AncientEgypt
@@ -2109,7 +2100,6 @@ impl Setting {
             Setting::WartimeSpy
             | Setting::Upheaval
             | Setting::Rebuilding
-            | Setting::IronCurtain
             | Setting::GreatDepression => {
                 &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether]
             }
@@ -2128,7 +2118,6 @@ impl Setting {
             Setting::Paleolithic
             | Setting::Space
             | Setting::DawnOfCreation
-            | Setting::Savanna
             | Setting::Rainforest
             | Setting::DinosaurAge
             | Setting::DeepSpace
@@ -2392,7 +2381,6 @@ impl Setting {
             "ancient_greece" => Some(Setting::AncientGreece),
             "ancient_egypt" => Some(Setting::AncientEgypt),
             "paleolithic" => Some(Setting::Paleolithic),
-            "mythology" => Some(Setting::Mythology),
             "shang" => Some(Setting::Shang),
             "space" => Some(Setting::Space),
             "communist_utopia" => Some(Setting::CommunistUtopia),
@@ -2402,13 +2390,11 @@ impl Setting {
             "battle_maidens" => Some(Setting::BattleMaidens),
             "wizard_school" => Some(Setting::WizardSchool),
             "technocracy" => Some(Setting::Technocracy),
-            "literati" => Some(Setting::Literati),
             "upheaval" => Some(Setting::Upheaval),
             "rebuilding" => Some(Setting::Rebuilding),
             "alien_arrival" => Some(Setting::AlienArrival),
             "dawn_of_creation" => Some(Setting::DawnOfCreation),
             "drowned_world" => Some(Setting::DrownedWorld),
-            "savanna" => Some(Setting::Savanna),
             "uncanny_powers" => Some(Setting::UncannyPowers),
             "artists" => Some(Setting::Artists),
             "philosophers" => Some(Setting::Philosophers),
@@ -2425,12 +2411,9 @@ impl Setting {
             "last_train" => Some(Setting::LastTrain),
             "boom_years" => Some(Setting::BoomYears),
             "arabian_nights" => Some(Setting::ArabianNights),
-            "doomsday_eve" => Some(Setting::DoomsdayEve),
-            "iron_curtain" => Some(Setting::IronCurtain),
             "great_depression" => Some(Setting::GreatDepression),
             "crime_city" => Some(Setting::CrimeCity),
             "beastfolk_town" => Some(Setting::BeastfolkTown),
-            "cataclysm" => Some(Setting::Cataclysm),
             "ninja_village" => Some(Setting::NinjaVillage),
             "fairy_tale" => Some(Setting::FairyTale),
             "vikings" => Some(Setting::Vikings),
@@ -2459,6 +2442,7 @@ impl Setting {
             "leaf_clothes" => Some(Setting::LeafClothes),
             "no_firearms" => Some(Setting::NoFirearms),
             "always_raining" => Some(Setting::AlwaysRaining),
+            "no_toilets" => Some(Setting::NoToilets),
             _ => None,
         }
     }
@@ -5734,6 +5718,37 @@ mod tests {
         assert_eq!(at(rated(Mid, Mid, High), 0.6), Some(Busy));
     }
 
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §4, §5: eighty worlds, six keys gone with
+    /// no alias, `no_toilets` new, and twenty-four premises.
+    #[test]
+    fn six_worlds_are_gone_and_no_toilets_is_new() {
+        assert_eq!(Setting::ALL.len(), 80);
+        for gone in [
+            "doomsday_eve",
+            "cataclysm",
+            "iron_curtain",
+            "literati",
+            "savanna",
+            "mythology",
+        ] {
+            assert_eq!(Setting::parse(gone), None, "{gone}");
+        }
+        assert_eq!(Setting::parse("no_toilets"), Some(Setting::NoToilets));
+        assert!(Setting::NoToilets.is_premise());
+        assert!(!Setting::NoToilets.has_toilets());
+        assert_eq!(Setting::ALL.iter().filter(|s| !s.has_toilets()).count(), 1);
+        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 24);
+        for p in [
+            Setting::Ancient,
+            Setting::Nature,
+            Setting::UncannyPowers,
+            Setting::CrimeCity,
+        ] {
+            assert!(p.is_premise(), "{p:?}");
+        }
+    }
+
     #[test]
     fn setting_parses_every_world() {
         assert_eq!(Setting::parse("modern"), Some(Setting::Modern));
@@ -5764,7 +5779,6 @@ mod tests {
             ("ancient_greece", Setting::AncientGreece),
             ("ancient_egypt", Setting::AncientEgypt),
             ("paleolithic", Setting::Paleolithic),
-            ("mythology", Setting::Mythology),
             ("shang", Setting::Shang),
             ("space", Setting::Space),
             ("communist_utopia", Setting::CommunistUtopia),
@@ -5774,13 +5788,11 @@ mod tests {
             ("battle_maidens", Setting::BattleMaidens),
             ("wizard_school", Setting::WizardSchool),
             ("technocracy", Setting::Technocracy),
-            ("literati", Setting::Literati),
             ("upheaval", Setting::Upheaval),
             ("rebuilding", Setting::Rebuilding),
             ("alien_arrival", Setting::AlienArrival),
             ("dawn_of_creation", Setting::DawnOfCreation),
             ("drowned_world", Setting::DrownedWorld),
-            ("savanna", Setting::Savanna),
             ("uncanny_powers", Setting::UncannyPowers),
             ("artists", Setting::Artists),
             ("philosophers", Setting::Philosophers),
@@ -5797,12 +5809,9 @@ mod tests {
             ("last_train", Setting::LastTrain),
             ("boom_years", Setting::BoomYears),
             ("arabian_nights", Setting::ArabianNights),
-            ("doomsday_eve", Setting::DoomsdayEve),
-            ("iron_curtain", Setting::IronCurtain),
             ("great_depression", Setting::GreatDepression),
             ("crime_city", Setting::CrimeCity),
             ("beastfolk_town", Setting::BeastfolkTown),
-            ("cataclysm", Setting::Cataclysm),
             ("ninja_village", Setting::NinjaVillage),
             ("fairy_tale", Setting::FairyTale),
             ("vikings", Setting::Vikings),
@@ -5831,11 +5840,12 @@ mod tests {
             ("leaf_clothes", Setting::LeafClothes),
             ("no_firearms", Setting::NoFirearms),
             ("always_raining", Setting::AlwaysRaining),
+            ("no_toilets", Setting::NoToilets),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 85);
+        assert_eq!(Setting::ALL.len(), 80);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -5961,39 +5971,39 @@ mod tests {
     /// `.` does not. Columns, in [`FIT_COLUMNS`] order.
     #[rustfmt::skip]
     const FIT_TABLE: [(EventKind, &str); 28] = [
-        (PoliceEncounter, "x.xxx....x.......x.xxx.x."),
-        (Showering, "x.xxx....x.xxx..xxxxxx.x."),
-        (TakingSelfie, "x..xx............xxx.x.x."),
-        (Gaming, "x..xx............xxx.x.x."),
-        (WatchingShow, "x.xxxxxxxxxxxx..xxxxxx.x."),
-        (BusinessTrip, "x.xxx..xxx.xxx...xxxxx.x."),
-        (Hospitalized, "x.x.x....x.......xxxxx.x."),
-        (PostSurgery, "x.x.x....x.......xxxxx.x."),
-        (TempWork, "x.xxx..xxx.xxx...xxxxx.x."),
-        (WantToQuitJob, "x.xxx..xxx.xxx...x.xxx.x."),
-        (OnACruise, "x.x.x....x.......xxxxx.x."),
-        (OnABus, "x...x............xxxxx.x."),
-        (OnATaxi, "x...x............xxxxx.x."),
-        (OnATrain, "x.xxx....x.......xxxxx.x."),
-        (OnAPlane, "x................xxxxx.x."),
-        (Driving, "xx.xx............xxxxx.x."),
-        (SawBag, "x.x.x..xxxxxxx...x.xxx.x."),
-        (SawClothes, "x.x.x..xxxxxxx...x.xx..x."),
-        (OutShopping, "x.x.x..xxxxxxx...x.xxx.x."),
-        (AdmiringArt, "x.x.x..xxx.xxx...xxxxx.x."),
-        (CyclingTogether, "xxx.x....x.......xxxxx.x."),
-        (DiscoTogether, "x..xx............xxx.x.x."),
-        (HouseViewingTogether, "x.x.x..xxx.xxx...x.xxx.x."),
-        (OnHighSpeedRailTogether, "x..xx............xxx.x.x."),
-        (OnTheRoad, ".x..xxxxx.xxxxxxx..x..x.x"),
-        (OnACarriage, "..x..xxxxxxxxx.xx..x..x.x"),
-        (FightingTogether, "xx.xxxxxx.xxxxxxxx.xx.x.x"),
+        (PoliceEncounter, "x.xxx....x......x.xxx.x."),
+        (Showering, "x.xxx....x.xxx.xxxxxx.x."),
+        (TakingSelfie, "x..xx...........xxx.x.x."),
+        (Gaming, "x..xx...........xxx.x.x."),
+        (WatchingShow, "x.xxxxxxxxxxxx.xxxxxx.x."),
+        (BusinessTrip, "x.xxx..xxx.xxx..xxxxx.x."),
+        (Hospitalized, "x.x.x....x......xxxxx.x."),
+        (PostSurgery, "x.x.x....x......xxxxx.x."),
+        (TempWork, "x.xxx..xxx.xxx..xxxxx.x."),
+        (WantToQuitJob, "x.xxx..xxx.xxx..x.xxx.x."),
+        (OnACruise, "x.x.x....x......xxxxx.x."),
+        (OnABus, "x...x...........xxxxx.x."),
+        (OnATaxi, "x...x...........xxxxx.x."),
+        (OnATrain, "x.xxx....x......xxxxx.x."),
+        (OnAPlane, "x...............xxxxx.x."),
+        (Driving, "xx.xx...........xxxxx.x."),
+        (SawBag, "x.x.x..xxxxxxx..x.xxx.x."),
+        (SawClothes, "x.x.x..xxxxxxx..x.xx..x."),
+        (OutShopping, "x.x.x..xxxxxxx..x.xxx.x."),
+        (AdmiringArt, "x.x.x..xxx.xxx..xxxxx.x."),
+        (CyclingTogether, "xxx.x....x......xxxxx.x."),
+        (DiscoTogether, "x..xx...........xxx.x.x."),
+        (HouseViewingTogether, "x.x.x..xxx.xxx..x.xxx.x."),
+        (OnHighSpeedRailTogether, "x..xx...........xxx.x.x."),
+        (OnTheRoad, ".x..xxxxx.xxxxxx..x..x.x"),
+        (OnACarriage, "..x..xxxxxxxxx.x..x..x.x"),
+        (FightingTogether, "xx.xxxxxx.xxxxxxx.xx.x.x"),
         // Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
         // thunder-design.md §4.3.
-        (CarBuyingTogether, "xxxxx....x.......x.xxx.x."),
+        (CarBuyingTogether, "xxxxx....x......x.xxx.x."),
     ];
 
-    const FIT_COLUMNS: [Setting; 25] = [
+    const FIT_COLUMNS: [Setting; 24] = [
         Setting::Cyberpunk,
         Setting::Wasteland,
         Setting::Steampunk,
@@ -6009,7 +6019,6 @@ mod tests {
         Setting::AncientGreece,
         Setting::AncientEgypt,
         Setting::Paleolithic,
-        Setting::Mythology,
         Setting::Shang,
         Setting::Space,
         Setting::CommunistUtopia,
@@ -6035,16 +6044,14 @@ mod tests {
     /// card-v1-6-2-worlds-design.md §6.1, world for world: the bound kinds
     /// each has, in the row order of [`FIT_TABLE`]; `x` has it, `.` does not.
     #[rustfmt::skip]
-    const WORLD_ROWS: [(Setting, &str); 24] = [
+    const WORLD_ROWS: [(Setting, &str); 22] = [
         (Setting::WizardSchool, ".x..x........x..xxx.....xxx."),
         (Setting::Technocracy, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::Literati, "....xx..xx......xxxx..x.xxx."),
         (Setting::Upheaval, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
         (Setting::Rebuilding, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::AlienArrival, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::DawnOfCreation, "........................x.x."),
         (Setting::DrownedWorld, "..........x...............x."),
-        (Setting::Savanna, "........................x.x."),
         (Setting::UncannyPowers, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::Artists, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::Philosophers, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
@@ -6070,7 +6077,7 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
-        // With the twenty-five of `FIT_COLUMNS` and the thirty-nine of
+        // With the twenty-four of `FIT_COLUMNS` and the thirty-four of
         // `MORE_WORLD_ROWS`, every world there is.
         for s in Setting::ALL {
             assert_eq!(
@@ -6118,12 +6125,10 @@ mod tests {
         use Setting as S;
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             for (copy, source) in [
-                (S::Literati, S::Renaissance),
                 (S::BodyCult, S::AncientRome),
                 (S::ArabianNights, S::AncientRome),
                 (S::Frozen, S::Wasteland),
                 (S::DawnOfCreation, S::Paleolithic),
-                (S::Savanna, S::Paleolithic),
                 (S::Rainforest, S::Paleolithic),
                 (S::Harmony, S::Ancient),
                 (S::DarkAge, S::Fantasy),
@@ -6141,16 +6146,16 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
-    /// card-v1-6-2-worlds-design.md §6.2: `savanna` has no toilets, so
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.5: `no_toilets` has no toilets, so
     /// `using_toilet` is never drawn there; every other world draws it. The
     /// kind is bound to no world.
     #[test]
-    fn only_savanna_has_no_toilets() {
+    fn only_no_toilets_has_no_toilets() {
         for setting in Setting::ALL {
             assert_eq!(
                 setting.has_toilets(),
-                setting != Setting::Savanna,
+                setting != Setting::NoToilets,
                 "{setting:?}"
             );
             let p = PersonaTraits {
@@ -6160,20 +6165,20 @@ mod tests {
             for rung in 0..=3 {
                 assert_eq!(
                     pick_with(&p, None, rung, &[], &[UsingToilet], rolls(0.0, 0.0)),
-                    (setting != Setting::Savanna).then_some(UsingToilet),
+                    (setting != Setting::NoToilets).then_some(UsingToilet),
                     "{setting:?} rung {rung}"
                 );
             }
             assert!(UsingToilet.fits(setting), "{setting:?}");
             assert!(UsingToiletTogether.fits(setting), "{setting:?}");
         }
-        // A savanna persona still draws any other short kind.
-        let savanna = PersonaTraits {
-            setting: Setting::Savanna.into(),
+        // A persona without toilets still draws any other short kind.
+        let no_toilets = PersonaTraits {
+            setting: Setting::NoToilets.into(),
             ..Default::default()
         };
         assert_eq!(
-            pick_with(&savanna, None, 3, &[], &[Bathing], rolls(0.0, 0.0)),
+            pick_with(&no_toilets, None, 3, &[], &[Bathing], rolls(0.0, 0.0)),
             Some(Bathing)
         );
     }
@@ -6219,15 +6224,12 @@ mod tests {
     /// class, and `harmony`; then the new places by class (modern, fantasy,
     /// scifi, nature) and the new premises, which read `modern`'s list.
     #[rustfmt::skip]
-    const MORE_WORLD_ROWS: [(Setting, &str); 36] = [
+    const MORE_WORLD_ROWS: [(Setting, &str); 34] = [
         (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
         (Setting::Harmony, "....x...................xxx."),
-        (Setting::DoomsdayEve, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::IronCurtain, "xx..xxxxxxxxxxxxxxxxx.x....x"),
         (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
         (Setting::CrimeCity, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
         (Setting::BeastfolkTown, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
-        (Setting::Cataclysm, "xxxxxxxxxxxxxxxxxxxxxxxxx..x"),
         (Setting::NinjaVillage, "........................xxx."),
         (Setting::FairyTale, "....x...................xxx."),
         (Setting::Vikings, "........................xxx."),
@@ -6256,6 +6258,7 @@ mod tests {
         (Setting::LeafClothes, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::NoFirearms, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::AlwaysRaining, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::NoToilets, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
     ];
 
     #[test]
@@ -6271,17 +6274,18 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Setting::ALL.len(), 85);
+        assert_eq!(Setting::ALL.len(), 80);
         for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
             assert!(
                 !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
                 "{s:?} twice"
             );
         }
-        // Every one of them has clothes and toilets, and the kinds bound to
-        // no world fit each.
+        // Every one of them has clothes, every one but `no_toilets` has
+        // toilets, and the kinds bound to no world fit each.
         for (s, _) in MORE_WORLD_ROWS {
-            assert!(s.has_clothes() && s.has_toilets(), "{s:?}");
+            assert!(s.has_clothes(), "{s:?}");
+            assert_eq!(s.has_toilets(), s != Setting::NoToilets, "{s:?}");
             for k in [
                 Strip,
                 Streaking,
@@ -6426,14 +6430,15 @@ mod tests {
                 "{s:?}"
             );
         }
+        // `nature` is a premise of the class; the six others are places.
+        assert!(Setting::Nature.is_premise());
         for s in nature {
-            assert!(!s.is_premise(), "{s:?}");
+            assert_eq!(s.is_premise(), s == Setting::Nature, "{s:?}");
             assert!(s.has_clothes() && s.has_toilets(), "{s:?}");
             assert!(s.has_weapons() && s.has_firearms(), "{s:?}");
         }
         // A world before industry stays in the fantasy class.
         for s in [
-            Setting::Savanna,
             Setting::Rainforest,
             Setting::Paleolithic,
             Setting::DawnOfCreation,
@@ -6444,7 +6449,7 @@ mod tests {
         }
         // Among several worlds a nature place gives what it has, as any
         // place does, and is found by its class.
-        let village = Worlds::of(&[Setting::Fantasy, Setting::Nature, Setting::Drinkers]);
+        let village = Worlds::of(&[Setting::Fantasy, Setting::Seaside, Setting::Drinkers]);
         assert!(OnAPlane.fits(village) && FightingTogether.fits(village));
         assert!(!DiscoTogether.fits(village) && !AdmiringArt.fits(village));
         let of_nature = |w: Worlds| w.members().iter().any(|s| s.class() == WorldClass::Nature);
@@ -6455,8 +6460,9 @@ mod tests {
         ])));
     }
 
-    /// The nineteen premises (§3.2).
-    const PREMISES: [Setting; 19] = [
+    /// The twenty-four premises (§3.2; spec 2026-12-12-worlds-into-premises-
+    /// eight-premises-card-v1-7-2-and-event-cue-absence-design.md §5).
+    const PREMISES: [Setting; 24] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -6476,17 +6482,47 @@ mod tests {
         Setting::LeafClothes,
         Setting::NoFirearms,
         Setting::AlwaysRaining,
+        Setting::Ancient,
+        Setting::Nature,
+        Setting::UncannyPowers,
+        Setting::CrimeCity,
+        Setting::NoToilets,
     ];
 
-    /// §3.2: a premise alone reads `modern`'s list, and laid over a place it
-    /// brings none of it; sixty-six of the eighty-five worlds are places.
+    /// The premises that bring no list of their own: every premise but the
+    /// four that were places before v3.0.2 (§5.1, §5.3).
+    const LISTLESS: [Setting; 20] = [
+        Setting::Unclothed,
+        Setting::Technocracy,
+        Setting::AlienArrival,
+        Setting::Artists,
+        Setting::Philosophers,
+        Setting::Economists,
+        Setting::EternalNight,
+        Setting::EternalDay,
+        Setting::SurvivalCrisis,
+        Setting::PoliceState,
+        Setting::PenguinRule,
+        Setting::TimeCurrency,
+        Setting::Drinkers,
+        Setting::ErosFirst,
+        Setting::NoUnderwear,
+        Setting::NoOuterwear,
+        Setting::LeafClothes,
+        Setting::NoFirearms,
+        Setting::AlwaysRaining,
+        Setting::NoToilets,
+    ];
+
+    /// §3.2: a listless premise alone reads `modern`'s list, and laid over a
+    /// place it brings none of it; fifty-six of the eighty worlds are places.
     #[test]
     fn a_premise_brings_no_list() {
         for s in Setting::ALL {
             assert_eq!(s.is_premise(), PREMISES.contains(&s), "{s:?}");
         }
-        assert_eq!(Setting::ALL.len() - PREMISES.len(), 66);
-        for premise in PREMISES {
+        assert_eq!(Setting::ALL.len() - PREMISES.len(), 56);
+        for premise in LISTLESS {
             assert_eq!(premise.class(), WorldClass::Modern, "{premise:?}");
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
                 let bare = premise == Setting::Unclothed && CLOTHES_KINDS.contains(&k);
@@ -6547,12 +6583,9 @@ mod tests {
                     S::Outbreak,
                     S::SurvivalCrisis,
                     S::BoomYears,
-                    S::DoomsdayEve,
-                    S::IronCurtain,
                     S::GreatDepression,
                     S::CrimeCity,
                     S::BeastfolkTown,
-                    S::Cataclysm,
                     S::PoliceState,
                     S::PenguinRule,
                     S::TimeCurrency,
@@ -6563,6 +6596,7 @@ mod tests {
                     S::LeafClothes,
                     S::NoFirearms,
                     S::AlwaysRaining,
+                    S::NoToilets,
                 ][..],
             ),
             (
@@ -6578,13 +6612,10 @@ mod tests {
                     S::AncientGreece,
                     S::AncientEgypt,
                     S::Paleolithic,
-                    S::Mythology,
                     S::Shang,
                     S::BattleMaidens,
                     S::WizardSchool,
-                    S::Literati,
                     S::DawnOfCreation,
-                    S::Savanna,
                     S::DarkAge,
                     S::Rainforest,
                     S::Harmony,
@@ -6673,7 +6704,6 @@ mod tests {
                 (S::Medieval, S::Ancient),
                 (S::AncientGreece, S::AncientRome),
                 (S::AncientEgypt, S::AncientRome),
-                (S::Mythology, S::Fantasy),
                 (S::Space, S::Cyberpunk),
                 (S::BattleMaidens, S::Fantasy),
             ] {
@@ -6727,7 +6757,6 @@ mod tests {
             (Setting::Steppe, DiscoTogether, OnTheRoad),
             (Setting::AncientRome, PoliceEncounter, Showering),
             (Setting::Paleolithic, OnACarriage, OnTheRoad),
-            (Setting::Mythology, WatchingShow, FightingTogether),
             (Setting::Shang, OutShopping, Showering),
             (Setting::CommunistUtopia, HouseViewingTogether, Gaming),
             (Setting::WartimeSpy, TakingSelfie, FightingTogether),
@@ -6738,7 +6767,6 @@ mod tests {
             (Setting::Upheaval, TakingSelfie, OnACarriage),
             (Setting::Rebuilding, OnACarriage, OnATrain),
             (Setting::DrownedWorld, OnATrain, OnACruise),
-            (Setting::Savanna, OnACarriage, OnTheRoad),
             (Setting::Frozen, OnABus, Driving),
             (Setting::Outbreak, OnTheRoad, FightingTogether),
             (Setting::BodyCult, Gaming, Showering),
@@ -9288,14 +9316,21 @@ mod tests {
         let two = read(json!(["shang", "unclothed"])).unwrap();
         assert_eq!(two.members(), [Setting::Shang, Setting::Unclothed]);
         assert_ne!(two, read(json!(["unclothed", "shang"])).unwrap());
-        let five = read(json!(["shang", "unclothed", "dream", "savanna", "modern"])).unwrap();
+        let five = read(json!([
+            "shang",
+            "unclothed",
+            "dream",
+            "paleolithic",
+            "modern"
+        ]))
+        .unwrap();
         assert_eq!(
             five.members(),
             [
                 Setting::Shang,
                 Setting::Unclothed,
                 Setting::Dream,
-                Setting::Savanna,
+                Setting::Paleolithic,
                 Setting::Modern
             ]
         );
@@ -9322,7 +9357,7 @@ mod tests {
                 "unclothed",
                 "dream",
                 "shang",
-                "savanna",
+                "paleolithic",
                 "modern",
                 "fantasy",
                 "space"
@@ -9422,7 +9457,11 @@ mod tests {
         assert!(!OnAPlane.fits(Setting::Fantasy) && !OnTheRoad.fits(Setting::Modern));
         assert!(OnAPlane.fits(mixed) && OnTheRoad.fits(mixed));
         // A kind none of them has still does not fit.
-        let old = Worlds::of(&[Setting::Paleolithic, Setting::Savanna, Setting::Rainforest]);
+        let old = Worlds::of(&[
+            Setting::Paleolithic,
+            Setting::DawnOfCreation,
+            Setting::Rainforest,
+        ]);
         assert!(!OnAPlane.fits(old) && !Gaming.fits(old));
         // `dream` has every bound kind, so its composite has them all.
         let dreamt = Worlds::of(&[Setting::Paleolithic, Setting::Dream]);
@@ -9453,9 +9492,9 @@ mod tests {
                 );
             }
         }
-        // Each premise alone fits what its own list gives it, `modern`'s for
-        // every one but the clothes kinds of `unclothed`.
-        for premise in PREMISES {
+        // Each listless premise alone fits what its own list gives it,
+        // `modern`'s for every one but the clothes kinds of `unclothed`.
+        for premise in LISTLESS {
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
                 let bare = premise == Setting::Unclothed && CLOTHES_KINDS.contains(&k);
                 assert_eq!(
@@ -9482,7 +9521,7 @@ mod tests {
         // A third and a fifth member count as the first two do.
         let five = Worlds::of(&[
             Setting::Paleolithic,
-            Setting::Savanna,
+            Setting::DawnOfCreation,
             Setting::Rainforest,
             Setting::Vikings,
             Setting::Modern,
@@ -9536,8 +9575,8 @@ mod tests {
         }
 
         for worlds in [
-            Worlds::of(&[Setting::Modern, Setting::Savanna]),
-            Worlds::of(&[Setting::Savanna, Setting::Modern]),
+            Worlds::of(&[Setting::Modern, Setting::NoToilets]),
+            Worlds::of(&[Setting::NoToilets, Setting::Modern]),
         ] {
             assert!(!worlds.has_toilets());
             assert!(worlds.has_clothes());

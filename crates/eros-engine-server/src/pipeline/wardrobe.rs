@@ -932,14 +932,14 @@ mod tests {
             json!("fantasy"),
             json!("cyberpunk"),
             json!("space"),
-            json!("savanna"),
+            json!("no_toilets"),
             json!("atlantis"),
             json!("no_firearms"),
             json!("always_raining"),
             json!("artists"),
             json!("agrarian"),
             json!(["modern", "fantasy", "artists"]),
-            json!(["shang", "mythology", "no_firearms"]),
+            json!(["shang", "fantasy", "no_firearms"]),
             json!(7),
         ] {
             let p = persona_with(json!({ "setting": setting }));
