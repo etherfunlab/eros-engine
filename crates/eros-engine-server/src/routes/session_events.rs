@@ -1727,7 +1727,7 @@ mod tests {
         assert_eq!(last["role"], json!("user"));
         assert_eq!(
             last["content"],
-            json!("（你刚临时接到一份工作，得马上去处理。）")
+            json!("（你刚临时接到一份工作，得马上去处理。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）")
         );
     }
 
@@ -2214,7 +2214,7 @@ mod tests {
         let msgs = c[0]["messages"].as_array().unwrap();
         assert_eq!(
             msgs.last().unwrap()["content"],
-            json!("（你正在外地出差。你刚在路上遇到了一只小动物。）")
+            json!("（你正在外地出差。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）")
         );
         assert!(
             c[0].to_string()
@@ -2266,7 +2266,7 @@ mod tests {
         let msgs = c[0]["messages"].as_array().unwrap();
         assert_eq!(
             msgs.last().unwrap()["content"],
-            json!("（你正在经期。你刚在路上遇到了一只小动物。）")
+            json!("（你正在经期。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）")
         );
         assert!(
             c[0].to_string()
@@ -4053,7 +4053,7 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!(
             last_content(&c[0]),
-            "（你刚临时接到一份工作，得马上去处理。）"
+            "（你刚临时接到一份工作，得马上去处理。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）"
         );
         assert!(out.message.is_some() && out.image_request.is_none());
     }

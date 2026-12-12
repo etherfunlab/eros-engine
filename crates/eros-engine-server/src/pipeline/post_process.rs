@@ -3093,7 +3093,7 @@ mod tests {
             action_response: Some(ActionResponse::Refuse),
             ..reply_plan()
         };
-        assert!(tier_drop_for(&toilet, &refused, Setting::Savanna).is_empty());
+        assert!(tier_drop_for(&toilet, &refused, Setting::NoToilets).is_empty());
         for setting in [Setting::Fantasy, Setting::Paleolithic, Setting::Rainforest] {
             assert_eq!(
                 tier_drop_for(&toilet, &refused, setting),
