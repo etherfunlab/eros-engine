@@ -555,7 +555,7 @@ mod tests {
             serde_json::json!({"spec":"eros-character","spec_version":"1.7.2","data":{"name":"A","system_prompt":"p"}})
         )
         .is_ok());
-        for unknown in ["1.8", "1.7.3", "1.6.3", "1.7 ", "1.7.2 "] {
+        for unknown in ["1.8", "1.7.3", "1.6.3", "1.7 ", "1.7.1 ", "1.7.2 "] {
             assert_eq!(
                 ok(serde_json::json!({"spec":"eros-character","spec_version":unknown,"data":{"name":"A","system_prompt":"p"}}))
                     .err()
