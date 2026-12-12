@@ -2930,7 +2930,7 @@ wrote them. One left is that world, exactly as the string reads; none left reads
 absent or unknown string does. The engine rejects no card for an array of another length.
 
 **Places and premises.** A world is a place (an era, a land, a genre) or a premise: a statement
-about how things are, with no era or land of its own, which can be laid over any place. Twenty-four
+about how things are, which can be laid over any place. Twenty-four
 of the eighty are premises: `ancient`, `unclothed`, `technocracy`, `alien_arrival`, `uncanny_powers`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `crime_city`, `nature`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining` and `no_toilets`; the other fifty-six are places. Alone, a
 premise is read as every world is, with the list the tables above give it: `modern`'s, without
 `saw_clothes` for `unclothed`, with `fighting_together` for `uncanny_powers` and `crime_city`;

@@ -34,7 +34,7 @@ The `modern` class now has twelve places, the `fantasy` class twenty-nine and th
 
 ## Four worlds that are premises now
 
-`ancient`, `nature`, `uncanny_powers` and `crime_city` keep their keys and are premises: no era or land of their own, laid over any place.
+`ancient`, `nature`, `uncanny_powers` and `crime_city` keep their keys and are premises, which can be laid over any place.
 
 | Key | Scene line |
 |---|---|

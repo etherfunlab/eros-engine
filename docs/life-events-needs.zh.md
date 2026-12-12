@@ -2119,7 +2119,7 @@ chemistry 第 3 档的性向相容的一对来读：
 **怎么读数组。** engine 按卡上的顺序读数组，丢掉不认识的词、不是字符串的值和重复的词，然后在剩下的里面留下前五个地点和前八个前提，两边分开数。第六个地点或第九个前提就在它所在的位置被丢掉，排在它后面的成员照样读，所以 engine 能整个读下的数组最长十三个成员。留下的成员保持卡上的顺序，地点和前提照卡上写的那样交错排列。只剩一个时就是那个世界，和直接写那个词完全一样；
 一个都不剩时读作 `modern`，和不写或写了不认识的词一样。engine 不会因为数组是别的长度而拒收卡片。
 
-**地点和前提。** 一个世界要么是一个地点（一个时代、一片土地、一种题材），要么是一条前提：说事情是怎样的，自己不带时代和土地，可以叠在任何地点上。八十个里有二十四个是前提：
+**地点和前提。** 一个世界要么是一个地点（一个时代、一片土地、一种题材），要么是一条前提：说事情是怎样的，可以叠在任何地点上。八十个里有二十四个是前提：
 `ancient`、`unclothed`、`technocracy`、`alien_arrival`、`uncanny_powers`、`artists`、`philosophers`、`economists`、`eternal_night`、`eternal_day`、`survival_crisis`、`crime_city`、`nature`、`police_state`、`penguin_rule`、`time_currency`、`drinkers`、`eros_first`、`no_underwear`、`no_outerwear`、`leaf_clothes`、`no_firearms`、`always_raining` 和 `no_toilets`；
 其余五十六个是地点。单独写时，前提和每个世界一样读，清单就是上面几张表给它的那份：`modern` 的，`unclothed` 再去掉 `saw_clothes`，`uncanny_powers` 和 `crime_city` 再加 `fighting_together`；`ancient` 的是 `fantasy` 大类的基础清单加 `watching_show`，`nature` 的是 `nature` 大类的基础清单。放在多个世界里，它带来自己的那一行和自己的规则，不带清单，下表另说的除外。
 
