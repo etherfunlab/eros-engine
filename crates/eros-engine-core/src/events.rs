@@ -2458,7 +2458,7 @@ impl Setting {
 /// §5.1) holds for them all. `Default` is `modern` alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Worlds {
-    members: [Setting; Worlds::MAX],
+    members: [Setting; Worlds::PLACES + Worlds::PREMISES],
     len: usize,
 }
 
@@ -2471,25 +2471,48 @@ impl Default for Worlds {
 impl From<Setting> for Worlds {
     fn from(setting: Setting) -> Self {
         Worlds {
-            members: [setting; Worlds::MAX],
+            members: [setting; Worlds::PLACES + Worlds::PREMISES],
             len: 1,
         }
     }
 }
 
 impl Worlds {
-    /// How many worlds a card can live in at once (§2.1).
-    pub const MAX: usize = 5;
+    /// How many places a card can live in at once (spec 2026-12-12-worlds-
+    /// into-premises-eight-premises-card-v1-7-2-and-event-cue-absence-
+    /// design.md §6).
+    pub const PLACES: usize = 5;
 
-    /// The first [`Worlds::MAX`] distinct worlds of `settings`, in their
-    /// order; `modern` alone when there is none.
+    /// How many premises a card can lay over them, counted apart (§6).
+    pub const PREMISES: usize = 8;
+
+    /// The first [`Worlds::PLACES`] distinct places and the first
+    /// [`Worlds::PREMISES`] distinct premises of `settings`, in their order:
+    /// a member past its own cap is dropped where it stands and the members
+    /// after it are still read. `modern` alone when there is none.
     pub fn of(settings: &[Setting]) -> Self {
         let mut worlds = Worlds {
-            members: [settings.first().copied().unwrap_or_default(); Worlds::MAX],
+            members: [settings.first().copied().unwrap_or_default();
+                Worlds::PLACES + Worlds::PREMISES],
             len: 0,
         };
+        let (mut places, mut premises) = (0, 0);
         for &setting in settings {
-            if worlds.len < Worlds::MAX && !worlds.contains(setting) {
+            if worlds.contains(setting) {
+                continue;
+            }
+            let count = if setting.is_premise() {
+                &mut premises
+            } else {
+                &mut places
+            };
+            let cap = if setting.is_premise() {
+                Worlds::PREMISES
+            } else {
+                Worlds::PLACES
+            };
+            if *count < cap {
+                *count += 1;
                 worlds.members[worlds.len] = setting;
                 worlds.len += 1;
             }
@@ -2499,7 +2522,8 @@ impl Worlds {
     }
 
     /// The worlds a card's `setting` names (§2.1): a string names one, an
-    /// array up to five, its unknown keys, non-strings and repeats dropped.
+    /// array up to five places and eight premises ([`Worlds::of`]), its
+    /// unknown keys, non-strings and repeats dropped.
     /// `None` when it names no world the engine knows; that card lives in
     /// `modern` ([`Worlds::default`]).
     pub fn from_card(setting: Option<&serde_json::Value>) -> Option<Self> {
@@ -2569,8 +2593,10 @@ impl Worlds {
         self.members().iter().all(|s| s.wears(style))
     }
 
-    /// Whether a place of the nature class is among her worlds (§4.3): one
-    /// is enough, in any order. A premise is no such place.
+    /// Whether a world of the nature class is among her worlds (§4.3): one
+    /// is enough, in any order. The `nature` premise counts, over any place
+    /// (spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §5.2).
     pub fn lives_off_the_land(&self) -> bool {
         self.members()
             .iter()
@@ -2604,17 +2630,27 @@ impl Worlds {
 
     /// Whether her worlds have a kind of [`WORLD_BOUND`] (§2.2): a single
     /// world by its own list; several when any place among them has it, a
-    /// premise ([`Setting::is_premise`]) bringing no list, and by `modern`'s
-    /// list when none of them is a place.
+    /// premise ([`Setting::is_premise`]) bringing no list. With no place
+    /// among them the list is `ancient`'s, else `nature`'s, else `modern`'s;
+    /// and `uncanny_powers` or `crime_city` among them gives
+    /// `fighting_together` whatever the places have (spec 2026-12-12-worlds-
+    /// into-premises-eight-premises-card-v1-7-2-and-event-cue-absence-
+    /// design.md §5.1, §5.3).
     fn has_bound(&self, kind: EventKind) -> bool {
         if let [alone] = self.members() {
             return alone.has_bound(kind);
         }
+        let fights = kind == EventKind::FightingTogether
+            && (self.contains(Setting::UncannyPowers) || self.contains(Setting::CrimeCity));
         let mut places = self.members().iter().filter(|s| !s.is_premise()).peekable();
         if places.peek().is_none() {
-            return Setting::Modern.has_bound(kind);
+            let lister = [Setting::Ancient, Setting::Nature]
+                .into_iter()
+                .find(|s| self.contains(*s))
+                .unwrap_or(Setting::Modern);
+            return fights || lister.has_bound(kind);
         }
-        places.any(|s| s.has_bound(kind))
+        fights || places.any(|s| s.has_bound(kind))
     }
 }
 
@@ -5716,6 +5752,170 @@ mod tests {
         assert_eq!(at(rated(Mid, High, Mid), 0.4), Some(Irritable));
         assert_eq!(at(rated(Mid, High, High), 0.6), Some(Irritable));
         assert_eq!(at(rated(Mid, Mid, High), 0.6), Some(Busy));
+    }
+
+    /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
+    /// event-cue-absence-design.md §6: five places and eight premises,
+    /// counted apart, in the card's order.
+    #[test]
+    fn five_places_and_eight_premises_are_kept_apart() {
+        use Setting::*;
+        let card = [
+            Shang,
+            Fantasy,
+            Medieval,
+            Vikings,
+            Vedic,
+            Renaissance,
+            Unclothed,
+            Artists,
+            Philosophers,
+            Economists,
+            EternalNight,
+            EternalDay,
+            PoliceState,
+            PenguinRule,
+            Drinkers,
+            Ancient,
+        ];
+        assert_eq!(
+            Worlds::of(&card).members(),
+            &[
+                Shang,
+                Fantasy,
+                Medieval,
+                Vikings,
+                Vedic,
+                Unclothed,
+                Artists,
+                Philosophers,
+                Economists,
+                EternalNight,
+                EternalDay,
+                PoliceState,
+                PenguinRule,
+            ]
+        );
+        // A sixth place does not push out a later premise.
+        let w = Worlds::of(&[
+            Shang,
+            Fantasy,
+            Medieval,
+            Vikings,
+            Vedic,
+            Renaissance,
+            NoFirearms,
+        ]);
+        assert!(w.contains(NoFirearms) && !w.contains(Renaissance));
+        // A ninth premise does not push out a later place.
+        let w = Worlds::of(&[
+            Unclothed,
+            Artists,
+            Philosophers,
+            Economists,
+            EternalNight,
+            EternalDay,
+            PoliceState,
+            PenguinRule,
+            Drinkers,
+            Shang,
+        ]);
+        assert!(w.contains(Shang) && !w.contains(Drinkers));
+        // Places and premises interleave as the card writes them.
+        assert_eq!(
+            Worlds::of(&[Artists, Shang, Ancient]).members(),
+            &[Artists, Shang, Ancient]
+        );
+    }
+
+    /// §5.1: with no place among her worlds, `ancient` gives the list, then
+    /// `nature`, then `modern`; a place among them decides alone.
+    #[test]
+    fn ancient_then_nature_then_modern_give_the_list_without_a_place() {
+        use Setting::*;
+        for alone in [Ancient, Nature, UncannyPowers, CrimeCity, NoToilets] {
+            for k in WORLD_BOUND {
+                assert_eq!(
+                    k.fits(Worlds::of(&[alone])),
+                    k.fits(alone),
+                    "{k:?} {alone:?}"
+                );
+            }
+        }
+        assert!(
+            WatchingShow.fits(Ancient) && !OnAPlane.fits(Ancient) && !TakingSelfie.fits(Ancient)
+        );
+        for k in WORLD_BOUND {
+            assert_eq!(
+                k.fits(Worlds::of(&[Ancient, Philosophers])),
+                k.fits(Ancient),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.fits(Worlds::of(&[Nature, Ancient])),
+                k.fits(Ancient),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.fits(Worlds::of(&[Nature, Artists])),
+                k.fits(Nature),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.fits(Worlds::of(&[Shang, Ancient])),
+                k.fits(Shang),
+                "{k:?}"
+            );
+            assert_eq!(
+                k.fits(Worlds::of(&[Fantasy, Nature])),
+                k.fits(Fantasy),
+                "{k:?}"
+            );
+        }
+        assert!(!OnAPlane.fits(Worlds::of(&[Fantasy, Nature])));
+        // The replacement §4.1 names for `savanna` has its list.
+        let savanna = Worlds::of(&[Paleolithic, Nature, NoToilets]);
+        for k in WORLD_BOUND {
+            assert_eq!(k.fits(savanna), k.fits(DawnOfCreation), "{k:?}");
+        }
+        assert!(!savanna.has_toilets());
+    }
+
+    /// §5.3: `uncanny_powers` and `crime_city` give the fight over any place,
+    /// and nothing else; a world without weapons still takes it away.
+    #[test]
+    fn uncanny_powers_and_crime_city_give_the_fight() {
+        use Setting::*;
+        assert!(!FightingTogether.fits(Modern));
+        for p in [UncannyPowers, CrimeCity] {
+            assert!(FightingTogether.fits(p));
+            assert!(FightingTogether.fits(Worlds::of(&[Modern, p])));
+            assert!(FightingTogether.fits(Worlds::of(&[p, Artists])));
+            assert!(!FightingTogether.fits(Worlds::of(&[Atlantis, p])));
+            for k in WORLD_BOUND.into_iter().filter(|k| *k != FightingTogether) {
+                assert_eq!(
+                    k.fits(Worlds::of(&[Shang, p])),
+                    k.fits(Shang),
+                    "{k:?} {p:?}"
+                );
+            }
+        }
+    }
+
+    /// §5.2: the nature premise over any place carries the class's effects,
+    /// its steward line once.
+    #[test]
+    fn the_nature_premise_lives_off_the_land_over_any_place() {
+        use Setting::*;
+        assert!(Worlds::of(&[Medieval, Nature]).lives_off_the_land());
+        assert_eq!(Worlds::of(&[Medieval, Nature]).clothing_lines().len(), 1);
+        assert_eq!(
+            Worlds::of(&[Seaside, Nature, Steppe])
+                .clothing_lines()
+                .len(),
+            1
+        );
+        assert!(!Worlds::of(&[Medieval, Ancient]).lives_off_the_land());
     }
 
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
@@ -9349,7 +9549,9 @@ mod tests {
             ])),
             Some(two)
         );
-        // More than five: the first five that remain.
+        // More than five places: the first five places that remain, with
+        // the premises beside them (spec 2026-12-12-worlds-into-premises-
+        // eight-premises-card-v1-7-2-and-event-cue-absence-design.md §6).
         assert_eq!(
             read(json!([
                 "shang",
@@ -9361,8 +9563,17 @@ mod tests {
                 "modern",
                 "fantasy",
                 "space"
-            ])),
-            Some(five)
+            ]))
+            .unwrap()
+            .members(),
+            [
+                Setting::Shang,
+                Setting::Unclothed,
+                Setting::Dream,
+                Setting::Paleolithic,
+                Setting::Modern,
+                Setting::Fantasy
+            ]
         );
         // One left is that world, exactly as the string reads.
         for s in ["fantasy", "modern", "unclothed"] {
@@ -9431,12 +9642,26 @@ mod tests {
                 let clothed = a.has_clothes() && b.has_clothes();
                 assert_eq!(both.has_clothes(), clothed);
                 for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-                    let united = match (a.is_premise(), b.is_premise()) {
-                        (false, false) => k.fits(a) || k.fits(b),
-                        (false, true) => k.fits(a),
-                        (true, false) => k.fits(b),
-                        (true, true) => k.fits(Setting::Modern),
-                    };
+                    // With no place, `ancient`, then `nature`, then `modern`
+                    // gives the list; two premises give the fight over any
+                    // place (spec 2026-12-12-worlds-into-premises-eight-
+                    // premises-card-v1-7-2-and-event-cue-absence-design.md
+                    // §5.1, §5.3).
+                    let lister = [Setting::Ancient, Setting::Nature]
+                        .into_iter()
+                        .find(|s| *s == a || *s == b)
+                        .unwrap_or(Setting::Modern);
+                    let fights = k == FightingTogether
+                        && [a, b]
+                            .iter()
+                            .any(|s| matches!(s, Setting::UncannyPowers | Setting::CrimeCity));
+                    let united = fights
+                        || match (a.is_premise(), b.is_premise()) {
+                            (false, false) => k.fits(a) || k.fits(b),
+                            (false, true) => k.fits(a),
+                            (true, false) => k.fits(b),
+                            (true, true) => k.fits(lister),
+                        };
                     // A world without weapons takes the fight from the
                     // other too (spec 2026-12-10-one-pass-over-the-worlds-
                     // the-nature-class-world-rules-four-give-items-and-two-

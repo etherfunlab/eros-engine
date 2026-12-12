@@ -9087,7 +9087,8 @@ mod tests {
                 "dream",
                 "paleolithic",
                 "modern",
-                "fantasy"
+                "fantasy",
+                "space"
             ]))
             .members(),
             [
@@ -9095,7 +9096,8 @@ mod tests {
                 Setting::Unclothed,
                 Setting::Dream,
                 Setting::Paleolithic,
-                Setting::Modern
+                Setting::Modern,
+                Setting::Fantasy
             ]
         );
         assert_eq!(
