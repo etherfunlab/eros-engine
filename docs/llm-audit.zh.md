@@ -164,7 +164,7 @@ GROUP BY 1, 2
 ORDER BY 3 DESC;
 ```
 
-在流式的聊天回复上，两列不同的行给出的是 provider 对回答这个配置 id 的模型的叫法：可能是另一个模型，也可能是同一个模型带日期或更长的名字。`NULL` 只表示没有哪一帧点名模型。
+在流式的聊天回复上，两列不同的行给出的是 provider 对回答这个配置 id 的模型的叫法：可能是另一个模型，也可能是同一个模型带日期或更长的名字。在这个版本写的行上，`NULL` 只表示没有哪一帧点名模型。
 
 **完整的任务词表。** 每一个会发起 chat-completion 调用的 `[tasks.*]` key
 现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、

@@ -1289,7 +1289,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   | `carsick` | `true` / `false` / 不写 | 不改任何种类的权重：`true` 时 `on_a_bus`、`on_a_taxi` 和 `on_a_carriage` 的提示末尾加上 你晕车了，有点难受。（见[交通工具](life-events-needs.zh.md#交通工具)） |
   | `fear_cold`、`loves_money` | `true` / `false` / 不写 | 生活事件不读它们：`fear_cold` 让她三次里两次拒绝和用户一起滑雪，并在陆地上光着身子时留着一件外套；`loves_money` 让她三次里两次在判官之前就收下 `tip` 或贵重物品，并三次里两次拒绝 `ask_treat_meal` 或 `ask_treat_milk_tea`（见[上文](#post-compchatsession_idmessagestream)）。在 `"boom_years"` 里 `loves_money` 读作 `true`，卡上写了 `false` 的除外 |
   | `lucky` | `true` / `false` / 不写 | `true`：三种倒霉事 `got_bumped`、`got_lost` 和 `missed_ride` 在 `short` 内被抽到的概率是三分之一；`false`：是原来的三倍；不是布尔值的按不写读 |
-  | `loves_stealing` | `true` / `false` / 不写 | `true`：`police_encounter` 在 `short` 内被抽到的概率是原来的三倍，而且这样的事件每三次里有一次以她被捕收场，之后她会请用户保释她（见 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id)）；它还让她三次里两次在判官之前就答应 `commit_crime_together`，不管 `risky` 怎么写（见[上文](#post-compchatsession_idmessagestream)）。在 `"crime_city"` 里读作 `true`，除非卡上写了 `false` |
+  | `loves_stealing` | `true` / `false` / 不写 | `true`：`police_encounter` 在 `short` 内被抽到的概率是原来的三倍，而且这样的事件每三次里有一次是被捕，其余条件满足时她会请用户保释她（见 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id)）；它还让她三次里两次在判官之前就答应 `commit_crime_together`，不管 `risky` 怎么写（见[上文](#post-compchatsession_idmessagestream)）。在 `"crime_city"` 里读作 `true`，除非卡上写了 `false` |
   | `sea_activities` | `"love"` / `"neutral"`（默认）/ `"dislike"` | `love`：`want_to_see_sea`、`on_a_boat` 和 `on_a_cruise` 在各自类别内被抽到的概率是原来的三倍；`dislike` 是三分之一。它也是她怎么对待 `surf_together`、`windsurf_together` 或 `scuba_dive_together`，照上面那样掷；`neutral` 时交给 `risky` |
   | `water` | `"love"` / `"neutral"`（默认）/ `"dislike"` | `love`：`want_to_play_water` 和 `want_to_swim` 在 `short` 内被抽到的概率是原来的三倍；`dislike` 是三分之一。它也是她怎么对待 `swim_together`，照上面那样掷；`neutral` 时什么都不掷 |
   | `tv`、`radio` | 各为 `"love"` / `"neutral"`（默认）/ `"dislike"` | `love`：`watching_tv`（`tv`）或 `listening_to_radio`（`radio`）在 `short` 内被抽到的概率是原来的三倍；`dislike` 是三分之一 |
@@ -1409,7 +1409,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 | `bathe_together` | 问用户愿不愿意和她一起洗澡 | 这一对在浪漫上相容；chemistry 在第 2 档或以上（`hygienic` 为 `true` 的角色）或第 3 档或以上（不写 `hygienic` 的角色），`hygienic` 为 `false` 时从不提出；最新的 7 个被判官评过的回合里至少 3 个 warmth 达到 0.5，她不在经期里，且这五种都没有正在进行。不读 patience |
 | `formal_dinner` | 约用户一起吃正式大餐 | 这一对在浪漫上相容，chemistry 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，她那边的时间在 17:00 到 21:00 之间，没有一起做的事作为插曲正在进行，且除 `traveling_together` 外没有背景事件在进行（她的经期不算） |
 | `eat_together` | 约用户一起吃饭 | bond 在第 2 档或以上，最新的 7 个被判官评过的回合里至少 3 个 warmth 达到 0.45，她那边的时间在 11:00 到 14:00 或 17:00 到 21:00 之间，挡住她的事件同 `formal_dinner`。不读这一对的 scope |
-| `bail_out` | 问用户愿不愿意保释她 | 她的 `art_metadata.loves_stealing` 读作 `true`（在 `crime_city` 里是除 `false` 外的任何取值），角色最新的一次 `police_encounter` 开始于一小时以内，那次事件属于以被捕收场的三分之一（由事件的 id 定死），那次事件开始之后她在角色的任何一个 session 里都还没提过，没有一起做的事件作为正在进行的插曲，背景也不是 `traveling_together`，而且部署开着 ghosting（`[tasks.pde_decision].ghosting`）：拒绝意味着十二个小时的沉默。它不读档位、scope 和被判官评过的回合，冷战期间也会提 |
+| `bail_out` | 问用户愿不愿意保释她 | 她的 `art_metadata.loves_stealing` 读作 `true`（在 `crime_city` 里是除 `false` 外的任何取值），角色最新的一次 `police_encounter` 开始于一小时以内，那次事件属于以被捕收场的三分之一（由事件的 id 定死），那次事件开始之后她在角色的任何一个 session 里都还没提过，没有一起做的事件作为正在进行的插曲，背景也不是 `traveling_together`，而且部署开着 ghosting（`[tasks.pde_decision].ghosting`）：拒绝意味着十二个小时的沉默。它不要求档位、scope，也不要求被判官评过的回合数，冷战期间也会提 |
 
 `confess`、`partner_up`、`propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)，每个好感度快照都以 `relationship_status` 报告它。
 领先的线是档位较高的那条；档位相同时看分数。冷战期间她除了 `break_up` 和 `bail_out` 什么都不提。

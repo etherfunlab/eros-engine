@@ -337,7 +337,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `decorum` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 事件的抽取不读它。`love` 让她在 `doing_makeup` 进行期间照常穿着，其他取值时她的衣服解开一半（见[化妆与换衣服](#化妆与换衣服)）；`love` 和 `dislike` 各给她的回复 prompt 加一句，服装管家也读它们 |
 | `music_taste` | 自由文本；留空按不写读 | 事件的抽取不读它。它给她的回复 prompt 加一句；`singing_together` 或 `disco_together` 进行期间，`正在经历` 里的那一项带上它（见[持续期间](#持续期间)） |
 | `lucky` | `true`、`false`、不写（默认）；不是布尔值的按不写读 | `short` 内部：`true` 时三种倒霉事 `got_bumped`、`got_lost` 和 `missed_ride` 的权重是三分之一，`false` 时 3 倍；它们的门槛不变。`true` 和 `false` 各给她的回复 prompt 加一句。它不决定任何输赢：打赌、挑战、麻将和扑克都没有赢家 |
-| `loves_stealing` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `police_encounter` 3 倍，而且这样的事件每三次里有一次以她被捕收场（见[被捕](#被捕)）。`true` 时用户的 `commit_crime_together` 三次里有两次她在判官之前就答应，不管 `risky` 怎么写（见[她爱什么、不爱什么](#她爱什么不爱什么)），并给她的回复 prompt 加一句。在 `crime_city` 里读作 `true`，除非卡上写了 `false`（见[世界规则](#世界规则)） |
+| `loves_stealing` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `police_encounter` 3 倍，而且这样的事件每三次里有一次是被捕，条件满足时她会请用户保释（见[被捕](#被捕)）。`true` 时用户的 `commit_crime_together` 三次里有两次她在判官之前就答应，不管 `risky` 怎么写（见[她爱什么、不爱什么](#她爱什么不爱什么)），并给她的回复 prompt 加一句。在 `crime_city` 里读作 `true`，除非卡上写了 `false`（见[世界规则](#世界规则)） |
 | `sea_activities` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 各自类别内部：`love` 时 `want_to_see_sea`、`on_a_boat` 和 `on_a_cruise` 3 倍，`dislike` 时三分之一。为 `love` 或 `dislike` 时，`surf_together`、`windsurf_together` 和 `scuba_dive_together` 在判官之前掷的是它，代替 `risky`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `water` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | `short` 内部：`love` 时 `want_to_play_water` 和 `want_to_swim` 3 倍，`dislike` 时三分之一。为 `love` 或 `dislike` 时，`swim_together` 在判官之前掷的是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `tv`、`radio` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | `short` 内部：`love` 时 `watching_tv`（`tv`）或 `listening_to_radio`（`radio`）3 倍，`dislike` 时三分之一（见[电视、广播和报纸](#电视广播和报纸)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
@@ -1839,7 +1839,7 @@ chemistry 第 3 档的性向相容的一对来读：
 （见[户外还是室内](#户外还是室内)）；没有任何背景会排除这三种，也没有需求系数作用于它们。
 
 **绑定世界。** 每一种只在有它的世界里抽取，和 `gaming` 一样（见[她的世界](#她的世界)）：有电子游戏的地方就有电视，另加 `atompunk`；
-有电视的地方就有广播，另加广播年代的几个世界、废土和 `frozen`；报纸在 `modern` 和 `nature` 两个大类里，另加 `steampunk` 和 `atompunk`。
+有电视的地方就有广播，另加广播年代的几个世界、废土和 `frozen`；报纸在 `modern` 和 `nature` 两个大类里（`frozen` 和 `drowned_world` 除外），另加 `steampunk` 和 `atompunk`。逐个世界的表见[她的世界](#她的世界)。
 
 **住院的时候。** 在线的 `hospitalized` 或 `post_surgery` 让这三种的权重各变成 3 倍，和 `reading`、`gaming` 一样（见[关联系数](#关联系数)）。
 

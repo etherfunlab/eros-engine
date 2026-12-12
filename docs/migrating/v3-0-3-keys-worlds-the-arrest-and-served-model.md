@@ -20,7 +20,7 @@ The rules are in:
 
 ## What changes for a card nobody rewrites
 
-- **A persona who loves stealing meets the police three times as often**, and one such event in three ends in an arrest ([below](#the-arrest)). That is a card whose `loves_stealing` is `true`, and a card in `crime_city` that does not write `false`.
+- **`police_encounter` weighs three times for a persona who loves stealing**, and one such event in three is an arrest she can ask to be bailed out of ([below](#the-arrest)). That is a card whose `loves_stealing` is `true`, and a card in `crime_city` that does not write `false`.
 - **Three new life-event kinds are drawn in the worlds that have them**, and two wishes in every world ([below](#five-life-event-kinds)). A deployment whose client passes an allow-list of kinds to the events route draws none of them until it adds them.
 
 Nothing else moves for a stored card: every new key reads as `neutral` when absent.
@@ -94,7 +94,7 @@ The two wishes fit every world, `undersea` included.
 For a persona whose `loves_stealing` reads `true`:
 
 1. `police_encounter` weighs three times.
-2. One `police_encounter` in three ends in an arrest. Which one is fixed when the event is written.
+2. One `police_encounter` in three is an arrest. Which one is fixed when the event is written.
 3. When the user's next message is judged within an hour of that event's start, she writes one more message, asking to be bailed out, with a life choice of kind `bail_out`. It arrives as every ask of hers does: after the turn's reply, on the history routes, with its `life_choice` receipt.
 
 She does not ask while she is with the user (a together event under way, or a trip together), while another choice of hers is pending, or in a deployment that has switched ghosting off (`[tasks.pde_decision].ghosting = false`): a decline is twelve hours of silence, and such a deployment has none.
@@ -105,7 +105,7 @@ She does not ask while she is with the user (a together event under way, or a tr
 | `decline` | A `taken_away` event of twelve hours starts, and the response's `event` carries it. She is offline while it lasts, as during any offline event: a text message sent to her gets no reply until it ends, and an action is still answered. |
 | a text message, or nothing for 24 hours | The choice becomes `ignored`, or lapses. Nothing else happens. |
 
-Neither answer moves the relationship. It is asked once for an event, across her sessions, and in a cold war too. While she is taken away she puts no other choice to the user.
+Neither answer moves the relationship. She does not ask again about an event she has already asked about, in any of her sessions, and she asks in a cold war too. While she is taken away she puts no other choice to the user.
 
 `event` on the life-choice response was `null` after every decline; after a `bail_out` decline it is the `taken_away` event.
 
@@ -120,7 +120,8 @@ Neither answer moves the relationship. It is asked once for an event, across her
 
 - From a provider declared in the model config both carry the `@provider` suffix.
 - Where a declared provider names no model on a non-streamed call, both hold the configured id, as `model` did.
-- Rows written before `0098` have `NULL`. Nothing is backfilled.
+- The standalone compose stream falls back to the configured id in both columns when no frame named a model.
+- Rows written before `0098`, and rows an earlier image writes after it, have `NULL`. Nothing is backfilled.
 
 A query that asks which model answered reads `served_model`:
 
@@ -132,7 +133,7 @@ GROUP BY 1, 2
 ORDER BY 3 DESC;
 ```
 
-On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. A `NULL` says only that no frame named a model.
+On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. On a row this version wrote, a `NULL` says only that no frame named a model.
 
 ## Clients
 
