@@ -653,8 +653,8 @@ added around it. Three cue variants:
     `（你现在对上级憋着火，很想跟上级吵一架。对方当时不在场，还不知道这件事。）`.
 
   The sentences belong to the kind, whichever tone tells it. While `traveling_together` is under
-  way she is with the user and no cue carries them: `got_lost` and `missed_ride` keep the cue in
-  which the two are together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue
+  way she is with the user and no cue carries them: `got_lost` and `missed_ride` each keep
+  their own cue for the two together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue
   without them. No other kind's cue carries them, `want_quarrel` (a quarrel with the user) and
   `sudden_desire` included.
 

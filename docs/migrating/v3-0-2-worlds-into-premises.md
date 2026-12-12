@@ -56,7 +56,7 @@ The `modern` class now has twelve places, the `fantasy` class twenty-nine and th
 | `risky` | `neutral` or absent reads as `love`. A card that writes `dislike` keeps it. |
 | `loves_stealing` | Reads as `true` unless the card writes `false`. |
 
-Each reading holds wherever the key is read, with `crime_city` alone or anywhere among her worlds. A `crime_city` card that writes neither key therefore changes from v3.0.1, alone as in an array: her reply prompt gains `你爱偷东西。`, and the taste roll reads `risky` as `love` wherever it reads `risky` (on a `sex_together` asked without protection that `love` is folded with `is_virgin` as usual) and reads `love` on a `commit_crime_together`. In `crime_city` `risky` never reads as `neutral`: a card writes `dislike` for her to refuse a risk two times in three, and `loves_stealing: false` to leave a `commit_crime_together` to `risky`.
+Each reading holds wherever the key is read, with `crime_city` alone or anywhere among her worlds. A `crime_city` card that writes neither key therefore changes from v3.0.1, alone as in an array: her reply prompt gains `你爱偷东西。`, and the taste roll reads `risky` as `love` wherever it reads `risky` (on a `sex_together` asked without protection that `love` is folded with `is_virgin` as usual) and reads `love` on a `commit_crime_together`. In `crime_city` `risky` never reads as `neutral`: a card writes `dislike` for her to refuse two times in three wherever `risky` decides the roll, and `loves_stealing: false` to leave a `commit_crime_together` to `risky`.
 
 ## `no_toilets`
 
@@ -66,7 +66,7 @@ A new premise, 没有厕所的世界, with the prohibition `savanna` had: life e
 
 The engine reads an array in the card's order and drops an unknown word, a value that is not a string and a repeat, as before. It then keeps the first five places and the first eight premises that remain, counted apart; in v3.0.1 it kept the first five members of either sort. A sixth place or a ninth premise is dropped where it stands, and the members after it are still read, so the longest array read whole has thirteen members. The members kept stay in the card's order, places and premises interleaved as the card wrote them, which is the order of the scene line and the steward's `[世界规则]`. The engine rejects no card for an array of another length.
 
-A stored array of more than five members that mixes places and premises may keep more of them than it did.
+A stored array of more than five members that are not all places may keep more of them than it did: six premises, for one, are now all kept.
 
 ## The event cue
 
@@ -79,7 +79,7 @@ When an incident of hers starts, the message she sends is generated with a stage
 
 - The sentences belong to the kind, whether the message is told in the `emotional` tone or not.
 - A background's state and her period still open the cue: `（你正在外地出差。你刚没赶上车。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）`.
-- While `traveling_together` is under way she is with the user, and no cue carries them: `got_lost` and `missed_ride` each keep their cue in which the two are together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue without them.
+- While `traveling_together` is under way she is with the user, and no cue carries them: `got_lost` and `missed_ride` each keep their own cue for the two together (`got_lost`'s is `（你们一起出来玩，刚迷了路。）`), and every other kind has its cue without them.
 - Every other cue is unchanged, `want_quarrel` and `sudden_desire` included. No cue changes with her world.
 
 The sentences keep the message to what happened to her, told to a user who was not there. The cue is never stored, and no route, frame or row changes.
