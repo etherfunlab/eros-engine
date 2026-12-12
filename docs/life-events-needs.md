@@ -2322,7 +2322,8 @@ A client that scheduled anything on such an event's `ends_at` re-reads events af
 ### Small things in her day
 
 Eight told incidents fill in her day. All are `short`; none takes her offline or carries a
-picture, and all but `want_to_quit_job` and `streaking` fit every world ([below](#her-world)):
+picture, and all but `want_to_quit_job` and `streaking` fit every world ([below](#her-world));
+`want_to_see_sea` is not drawn with `undersea` among her worlds ([world rules](#world-rules)):
 
 | kind | label | category | weight | cooldown | lasts | gate | cue |
 |---|---|---|---|---|---|---|---|
@@ -3760,7 +3761,7 @@ all of these hold:
   instance, no separation, no date, a 1:1 text session of a genome persona.
 
 It is checked first among her asks, since it has an hour; an ask it writes is pending and closes
-the runway for the others. It does not read the relationship: no tier, no scope, no judged turns,
+the runway for the others. It does not read the relationship: no tier, no scope, no count of judged turns,
 and a cold war does not hold it back. The events route writes nothing of it: the police event and
 its message are as for any persona, and the hour is counted to the judged turn, so a user who
 answers the police message later than that is never asked.

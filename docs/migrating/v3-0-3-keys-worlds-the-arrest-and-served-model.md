@@ -46,7 +46,7 @@ Each is `love`, `neutral` or `dislike` under `art_metadata`; absent or any other
 
 | Key | `love` | `dislike` | Life events it weighs (3 times, a third) | Actions it reads before the judge |
 |---|---|---|---|---|
-| `sea_activities` | 你爱海上活动，比如冲浪、潜水、出海。 | 你不爱海上活动。 | `want_to_see_sea`, `on_a_boat`, `on_a_cruise` | `surf_together`, `windsurf_together`, `scuba_dive_together`, in place of `risky` |
+| `sea_activities` | 你爱海上活动，比如冲浪、潜水、出海。 | 你不爱海上活动。 | `want_to_see_sea`, `on_a_boat`, `on_a_cruise` | `surf_together`, `windsurf_together`, `scuba_dive_together`: `love` or `dislike` decides in place of `risky`, `neutral` leaves them to `risky` |
 | `water` | 你爱玩水。 | 你不爱下水。 | `want_to_play_water`, `want_to_swim` | `swim_together` |
 | `charity` | 你热心公益，愿意帮助有需要的人。 | 你对公益不感兴趣。 | none | none |
 | `tv` | 你爱看电视。 | 你不爱看电视。 | `watching_tv` | none |
@@ -95,7 +95,7 @@ For a persona whose `loves_stealing` reads `true`:
 
 1. `police_encounter` weighs three times.
 2. One `police_encounter` in three is an arrest. Which one is fixed when the event is written.
-3. When the user's next message is judged within an hour of that event's start, she writes one more message, asking to be bailed out, with a life choice of kind `bail_out`. It arrives as every ask of hers does: after the turn's reply, on the history routes, with its `life_choice` receipt.
+3. When the user's next message is judged within an hour of the start of her newest `police_encounter`, and that event is an arrest, she writes one more message, asking to be bailed out, with a life choice of kind `bail_out`. The full list of conditions is under [the arrest](../life-events-needs.md#the-arrest). It arrives as every ask of hers does: after the turn's reply, on the history routes, with its `life_choice` receipt.
 
 She does not ask while she is with the user (a together event under way, or a trip together), while another choice of hers is pending, or in a deployment that has switched ghosting off (`[tasks.pde_decision].ghosting = false`): a decline is twelve hours of silence, and such a deployment has none.
 
