@@ -72,7 +72,8 @@ fn shape(item: GivenItem) -> Option<Shape> {
         | GivenItem::Instrument
         | GivenItem::Cassette
         | GivenItem::Cd
-        | GivenItem::Vinyl => None,
+        | GivenItem::Vinyl
+        | GivenItem::Shoes => None,
     }
 }
 
@@ -371,7 +372,7 @@ mod tests {
     }
 
     /// Every valuable (spec 2026-10-13-give-categories-design.md §2).
-    const VALUABLES: [GivenItem; 28] = [
+    const VALUABLES: [GivenItem; 29] = [
         GivenItem::Watch,
         GivenItem::Gem,
         GivenItem::Gold,
@@ -400,6 +401,7 @@ mod tests {
         GivenItem::Cassette,
         GivenItem::Cd,
         GivenItem::Vinyl,
+        GivenItem::Shoes,
     ];
 
     /// Each new consumable takes the rows of the existing item that has its
@@ -456,6 +458,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             assert!(is_valuable(item), "{item:?}");
             for q in (0..=7u8).chain([99]) {

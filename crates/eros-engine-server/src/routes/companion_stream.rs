@@ -296,6 +296,7 @@ pub enum GivenItemDto {
     Cassette,
     Cd,
     Vinyl,
+    Shoes,
 }
 
 impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
@@ -343,6 +344,7 @@ impl From<GivenItemDto> for eros_engine_core::types::GivenItem {
             GivenItemDto::Cassette => GivenItem::Cassette,
             GivenItemDto::Cd => GivenItem::Cd,
             GivenItemDto::Vinyl => GivenItem::Vinyl,
+            GivenItemDto::Shoes => GivenItem::Shoes,
         }
     }
 }
@@ -392,6 +394,7 @@ impl From<eros_engine_core::types::GivenItem> for GivenItemDto {
             GivenItem::Cassette => GivenItemDto::Cassette,
             GivenItem::Cd => GivenItemDto::Cd,
             GivenItem::Vinyl => GivenItemDto::Vinyl,
+            GivenItem::Shoes => GivenItemDto::Shoes,
         }
     }
 }
@@ -691,6 +694,11 @@ pub enum AccessoryDto {
     Necklace,
     Earrings,
     Lipstick,
+    Shoes,
+    Socks,
+    Stockings,
+    Hat,
+    TattooSticker,
 }
 
 impl From<AccessoryDto> for eros_engine_core::types::Accessory {
@@ -701,6 +709,11 @@ impl From<AccessoryDto> for eros_engine_core::types::Accessory {
             AccessoryDto::Necklace => Accessory::Necklace,
             AccessoryDto::Earrings => Accessory::Earrings,
             AccessoryDto::Lipstick => Accessory::Lipstick,
+            AccessoryDto::Shoes => Accessory::Shoes,
+            AccessoryDto::Socks => Accessory::Socks,
+            AccessoryDto::Stockings => Accessory::Stockings,
+            AccessoryDto::Hat => Accessory::Hat,
+            AccessoryDto::TattooSticker => Accessory::TattooSticker,
         }
     }
 }
@@ -5808,6 +5821,7 @@ mod validate_payload_tests {
             ("cassette", GivenItem::Cassette),
             ("cd", GivenItem::Cd),
             ("vinyl", GivenItem::Vinyl),
+            ("shoes", GivenItem::Shoes),
         ] {
             let dto: UserActionDto =
                 serde_json::from_value(serde_json::json!({"type": "give", "item": wire}))
@@ -7103,7 +7117,7 @@ mod validate_payload_tests {
             );
         }
         let unknown: Result<UserActionDto, _> = serde_json::from_value(
-            serde_json::json!({"type": "ask_wear_accessory", "accessory": "hat"}),
+            serde_json::json!({"type": "ask_wear_accessory", "accessory": "scarf"}),
         );
         assert!(unknown.is_err(), "an unknown accessory does not parse");
     }

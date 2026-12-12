@@ -1225,6 +1225,7 @@ pub(crate) fn given_phrase(item: GivenItem, name: Option<&str>, quantity: u8) ->
         GivenItem::Cassette => ("盒", "录音带"),
         GivenItem::Cd => ("张", "CD"),
         GivenItem::Vinyl => ("张", "黑胶唱片"),
+        GivenItem::Shoes => ("双", "鞋"),
     };
     match name {
         Some(name) => format!("{quantity} {unit}「{name}」"),
@@ -1292,7 +1293,8 @@ fn effect_word(item: GivenItem, level: u8) -> &'static str {
         | GivenItem::Instrument
         | GivenItem::Cassette
         | GivenItem::Cd
-        | GivenItem::Vinyl => return "",
+        | GivenItem::Vinyl
+        | GivenItem::Shoes => return "",
     };
     words[usize::from(level.clamp(1, 4)) - 1]
 }
@@ -2157,7 +2159,8 @@ pub(crate) fn ask_strip_outcomes(chem_tier: u8, wearer: Wearer) -> (&'static str
 /// What `accept` and `refuse` mean on an `ask_wear` (spec
 /// 2026-12-01-ask-wear-design.md §7) or an `ask_wear_accessory` (spec
 /// 2026-12-11-ask-wear-accessory-four-worlds-removed-and-card-v1-7-1-
-/// design.md §4.2): 换上 and 不换, 戴上 and 不戴 (涂上 and 不涂 for lipstick), and for `topless` how far
+/// design.md §4.2): 换上 and 不换, the accessory's verb and its refusal (戴上 and 不戴, 涂上 and 不涂,
+/// 穿上 and 不穿, 贴上 and 不贴), and for `topless` how far
 /// a yes goes, for `leaf` what she has on (spec 2026-12-09-world-classes-six-
 /// together-actions-leaf-makeup-thunder-design.md §3). `None` for every other
 /// action.
@@ -2173,10 +2176,7 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             ..
         } => Some(("只用几片树叶遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
-        UserAction::AskWearAccessory {
-            accessory: eros_engine_core::types::Accessory::Lipstick,
-        } => Some(("涂上", "不涂")),
-        UserAction::AskWearAccessory { .. } => Some(("戴上", "不戴")),
+        UserAction::AskWearAccessory { accessory } => Some((accessory.verb(), accessory.refusal())),
         _ => None,
     }
 }
@@ -12791,6 +12791,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             for level in 1..=4 {
                 assert_eq!(effect_word(item, level), "", "{item:?} level {level}");
@@ -12837,6 +12838,7 @@ mod tests {
             (GivenItem::Cassette, "盒", "录音带"),
             (GivenItem::Cd, "张", "CD"),
             (GivenItem::Vinyl, "张", "黑胶唱片"),
+            (GivenItem::Shoes, "双", "鞋"),
         ] {
             assert_eq!(given_phrase(item, None, 2), format!("2 {unit}{word}"));
             assert_eq!(
@@ -14040,6 +14042,15 @@ mod tests {
             (Accessory::Necklace, "想让你戴上项链", ("戴上", "不戴")),
             (Accessory::Earrings, "想让你戴上耳环", ("戴上", "不戴")),
             (Accessory::Lipstick, "想让你涂上口红", ("涂上", "不涂")),
+            (Accessory::Shoes, "想让你穿上鞋子", ("穿上", "不穿")),
+            (Accessory::Socks, "想让你穿上袜子", ("穿上", "不穿")),
+            (Accessory::Stockings, "想让你穿上丝袜", ("穿上", "不穿")),
+            (Accessory::Hat, "想让你戴上帽子", ("戴上", "不戴")),
+            (
+                Accessory::TattooSticker,
+                "想让你贴上纹身贴纸",
+                ("贴上", "不贴"),
+            ),
         ] {
             let a = UserAction::AskWearAccessory { accessory };
             assert_eq!(action_phrase(&a), phrase);

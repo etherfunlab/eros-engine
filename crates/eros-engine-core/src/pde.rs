@@ -4158,6 +4158,7 @@ mod tests {
             GivenItem::Cassette,
             GivenItem::Cd,
             GivenItem::Vinyl,
+            GivenItem::Shoes,
         ] {
             let e = give_msg(item);
             for s in Setting::ALL {
