@@ -1650,6 +1650,7 @@ mod tests {
             (SwimmingTogether, true),
             (ScubaDivingTogether, true),
             (SurfingTogether, true),
+            (WindsurfingTogether, true),
             (HotSpringTogether, true),
             (SaunaTogether, true),
             (SkinnyDippingTogether, true),

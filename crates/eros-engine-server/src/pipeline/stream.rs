@@ -16720,6 +16720,7 @@ data: [DONE]\n\n";
                 ("swimming_together", in_swims),
                 ("scuba_diving_together", in_swims),
                 ("surfing_together", in_swims),
+                ("windsurfing_together", in_swims),
                 ("hot_spring_together", in_heat),
                 ("sauna_together", in_heat),
             ] {

@@ -194,6 +194,7 @@ pub enum UserActionKind {
     SwimTogether,
     ScubaDiveTogether,
     SurfTogether,
+    WindsurfTogether,
     CycleTogether,
     HikeTogether,
     SkiTogether,
@@ -495,7 +496,7 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// each line the action touches (`give`, `gift`, the thrill actions
 /// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
 /// `fight_together`, `toilet_together`, `smoke_weed_together`,
-/// `scuba_dive_together`, `surf_together` and `ski_together`, and
+/// `scuba_dive_together`, `surf_together`, `windsurf_together` and `ski_together`, and
 /// `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
 /// `ride_horse_together` → bond; `streak_together`, `hike_naked_together`,
 /// `ski_naked_together`, `ride_horse_naked_together` and a `sex_together`
@@ -941,6 +942,7 @@ impl UserActionDto {
             UserActionKind::SwimTogether => UserAction::SwimTogether,
             UserActionKind::ScubaDiveTogether => UserAction::ScubaDiveTogether,
             UserActionKind::SurfTogether => UserAction::SurfTogether,
+            UserActionKind::WindsurfTogether => UserAction::WindsurfTogether,
             UserActionKind::CycleTogether => UserAction::CycleTogether,
             UserActionKind::HikeTogether => UserAction::HikeTogether,
             UserActionKind::SkiTogether => UserAction::SkiTogether,
@@ -6958,6 +6960,7 @@ mod validate_payload_tests {
             ("ski_together", UserAction::SkiTogether),
             ("ski_naked_together", UserAction::SkiNakedTogether),
             ("surf_together", UserAction::SurfTogether),
+            ("windsurf_together", UserAction::WindsurfTogether),
             ("surf_naked_together", UserAction::SurfNakedTogether),
         ] {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))

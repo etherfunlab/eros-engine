@@ -278,6 +278,11 @@ pub enum EventKind {
     /// She and the user surf together: written when she accepts the user's
     /// `surf_together`.
     SurfingTogether,
+    /// She and the user windsurf together: written when she accepts the
+    /// user's `windsurf_together` (spec 2026-12-13-five-accessories-shoes-six-
+    /// card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-
+    /// v1-7-3-design.md §8). It has no naked counterpart.
+    WindsurfingTogether,
     /// She and the user cycle together: written when she accepts the user's
     /// `cycle_together`; only in a `modern` world.
     CyclingTogether,
@@ -504,7 +509,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 67] = [
+    pub const SPECIAL: [EventKind; 68] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TravelingTogether,
@@ -530,6 +535,7 @@ impl EventKind {
         EventKind::SwimmingTogether,
         EventKind::ScubaDivingTogether,
         EventKind::SurfingTogether,
+        EventKind::WindsurfingTogether,
         EventKind::CyclingTogether,
         EventKind::HikingTogether,
         EventKind::SkiingTogether,
@@ -602,7 +608,7 @@ impl EventKind {
     /// `sleep_together` asks (spec 2026-11-26 §7): the wet kinds and
     /// `having_sex_together` (spec 2026-11-27-together-action-groups-
     /// design.md §5.2). A test pins it to `is_wet`.
-    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 12] = [
+    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 13] = [
         EventKind::BathingTogether,
         EventKind::ShoweringTogether,
         EventKind::HotSpringTogether,
@@ -611,6 +617,7 @@ impl EventKind {
         EventKind::SwimmingTogether,
         EventKind::ScubaDivingTogether,
         EventKind::SurfingTogether,
+        EventKind::WindsurfingTogether,
         EventKind::SkinnyDippingTogether,
         EventKind::FreeDivingTogether,
         EventKind::NakedSurfingTogether,
@@ -748,6 +755,7 @@ impl EventKind {
             EventKind::SwimmingTogether => "swimming_together",
             EventKind::ScubaDivingTogether => "scuba_diving_together",
             EventKind::SurfingTogether => "surfing_together",
+            EventKind::WindsurfingTogether => "windsurfing_together",
             EventKind::CyclingTogether => "cycling_together",
             EventKind::HikingTogether => "hiking_together",
             EventKind::SkiingTogether => "skiing_together",
@@ -871,6 +879,7 @@ impl EventKind {
             | SwimmingTogether
             | ScubaDivingTogether
             | SurfingTogether
+            | WindsurfingTogether
             | CyclingTogether
             | DancingTogether
             | PlayingWithFireTogether
@@ -1066,6 +1075,7 @@ impl EventKind {
             | SmokingWeedTogether
             | ScubaDivingTogether
             | SurfingTogether
+            | WindsurfingTogether
             | SkiingTogether
             | DiscoTogether
             | RockClimbingTogether
@@ -1119,6 +1129,7 @@ impl EventKind {
             SwimmingTogether
                 | ScubaDivingTogether
                 | SurfingTogether
+                | WindsurfingTogether
                 | HotSpringTogether
                 | SaunaTogether
                 | ShoweringTogether
@@ -1419,6 +1430,7 @@ fn rule(kind: EventKind) -> Rule {
         SwimmingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         ScubaDivingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         SurfingTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        WindsurfingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         CyclingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         HikingTogether => (0.0, 0, Lasts::Hours(2, 3)),
         SkiingTogether => (0.0, 0, Lasts::Hours(2, 3)),
@@ -4788,7 +4800,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 87);
-        assert_eq!(EventKind::SPECIAL.len(), 67);
+        assert_eq!(EventKind::SPECIAL.len(), 68);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -7320,6 +7332,7 @@ mod tests {
                 SwimmingTogether,
                 ScubaDivingTogether,
                 SurfingTogether,
+                WindsurfingTogether,
                 SkinnyDippingTogether,
                 FreeDivingTogether,
                 NakedSurfingTogether,
@@ -7367,6 +7380,7 @@ mod tests {
                 SwimmingTogether,
                 ScubaDivingTogether,
                 SurfingTogether,
+                WindsurfingTogether,
                 SkinnyDippingTogether,
                 FreeDivingTogether,
                 NakedSurfingTogether,
@@ -7402,7 +7416,7 @@ mod tests {
             // moves-design.md §4); every other clothed counterpart is general.
             let group = if matches!(
                 clothed,
-                ScubaDivingTogether | SurfingTogether | SkiingTogether
+                ScubaDivingTogether | SurfingTogether | WindsurfingTogether | SkiingTogether
             ) {
                 ActionGroup::Thrill
             } else {
@@ -7425,6 +7439,7 @@ mod tests {
             SmokingWeedTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             SkiingTogether,
         ] {
             assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
@@ -9128,6 +9143,13 @@ mod tests {
                 SwimmingTogether,
             ),
             (SurfingTogether, "surfing_together", SwimmingTogether),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §8.
+            (
+                WindsurfingTogether,
+                "windsurfing_together",
+                SwimmingTogether,
+            ),
             (SkiingTogether, "skiing_together", HikingTogether),
             (
                 FreeDivingTogether,
@@ -9155,7 +9177,10 @@ mod tests {
             // The one property the three clothed kinds do not take from their
             // model: they are thrill (spec 2026-12-05-fkk-and-thrill-moves-
             // design.md §4).
-            let group = if matches!(kind, ScubaDivingTogether | SurfingTogether | SkiingTogether) {
+            let group = if matches!(
+                kind,
+                ScubaDivingTogether | SurfingTogether | WindsurfingTogether | SkiingTogether
+            ) {
                 Some(ActionGroup::Thrill)
             } else {
                 model.together_group()
@@ -9202,7 +9227,12 @@ mod tests {
             NakedSkiingTogether.clothed_counterpart(),
             Some(SkiingTogether)
         );
-        for clothed in [ScubaDivingTogether, SurfingTogether, SkiingTogether] {
+        for clothed in [
+            ScubaDivingTogether,
+            SurfingTogether,
+            WindsurfingTogether,
+            SkiingTogether,
+        ] {
             assert_eq!(clothed.clothed_counterpart(), None);
             assert_eq!(clothed.together_group(), Some(ActionGroup::Thrill));
         }
@@ -9217,6 +9247,13 @@ mod tests {
             (WalkingTogether, true, Some(Naked)),
             (WalkingTogether, false, Some(Naked)),
             (ScubaDivingTogether, true, Some(Half)),
+            (SurfingTogether, true, Some(Half)),
+            (SurfingTogether, false, None),
+            // Windsurfing has no naked counterpart (spec 2026-12-13-five-
+            // accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-
+            // events-served-model-and-card-v1-7-3-design.md §8).
+            (WindsurfingTogether, true, Some(Naked)),
+            (WindsurfingTogether, false, Some(Naked)),
             (CommittingCrimeTogether, false, Some(Naked)),
             (UsingToiletTogether, false, Some(Naked)),
             (CustomTogether, false, Some(Naked)),
@@ -9257,6 +9294,7 @@ mod tests {
         ] {
             assert!(k.has_naturism_counterpart(), "{k:?}");
         }
+        assert!(!WindsurfingTogether.has_naturism_counterpart());
     }
 
     /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md

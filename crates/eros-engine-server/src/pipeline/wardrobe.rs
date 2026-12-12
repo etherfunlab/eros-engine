@@ -1517,6 +1517,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
             SunbathingTogether,

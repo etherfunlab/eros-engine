@@ -546,6 +546,7 @@ fn plain_kind_cue(
         | SwimmingTogether
         | ScubaDivingTogether
         | SurfingTogether
+        | WindsurfingTogether
         | CyclingTogether
         | HikingTogether
         | SkiingTogether

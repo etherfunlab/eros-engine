@@ -276,6 +276,11 @@ pub enum UserAction {
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
     /// `swim_together` does.
     SurfTogether,
+    /// The user asks her to windsurf with them (spec 2026-12-13-five-
+    /// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
+    /// served-model-and-card-v1-7-3-design.md §8): behaves as `surf_together`
+    /// does, with no naked counterpart.
+    WindsurfTogether,
     CycleTogether,
     HikeTogether,
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
@@ -642,6 +647,7 @@ impl UserAction {
             UserAction::SwimTogether => Some(EventKind::SwimmingTogether),
             UserAction::ScubaDiveTogether => Some(EventKind::ScubaDivingTogether),
             UserAction::SurfTogether => Some(EventKind::SurfingTogether),
+            UserAction::WindsurfTogether => Some(EventKind::WindsurfingTogether),
             UserAction::CycleTogether => Some(EventKind::CyclingTogether),
             UserAction::HikeTogether => Some(EventKind::HikingTogether),
             UserAction::SkiTogether => Some(EventKind::SkiingTogether),
@@ -1304,7 +1310,7 @@ impl WearStyle {
     pub fn kept_in(self, kind: EventKind) -> bool {
         use EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
-            SurfingTogether, SwimmingTogether,
+            SurfingTogether, SwimmingTogether, WindsurfingTogether,
         };
         match self {
             WearStyle::Swimsuit | WearStyle::Towel => matches!(
@@ -1313,6 +1319,7 @@ impl WearStyle {
                     | SunbathingTogether
                     | ScubaDivingTogether
                     | SurfingTogether
+                    | WindsurfingTogether
                     | HotSpringTogether
                     | SaunaTogether
             ),
@@ -2188,6 +2195,7 @@ mod tests {
             UserAction::SmokeWeedTogether,
             UserAction::ScubaDiveTogether,
             UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
             UserAction::SkiTogether,
         ] {
             assert_eq!(a.refusal_lines(), &[AffinityLine::Bond], "{a:?}");
@@ -2457,6 +2465,7 @@ mod tests {
             SkiTogether,
             SkiNakedTogether,
             SurfTogether,
+            WindsurfTogether,
             SurfNakedTogether,
             HotSpringNakedTogether,
             UserAction::dance_naked_together(),
@@ -2527,7 +2536,7 @@ mod tests {
         UserAction::HotSpringNakedTogether,
     ];
 
-    const THRILL_ACTIONS: [UserAction; 9] = [
+    const THRILL_ACTIONS: [UserAction; 10] = [
         UserAction::AdventureTogether,
         UserAction::CommitCrimeTogether,
         UserAction::PlayWithFireTogether,
@@ -2536,6 +2545,7 @@ mod tests {
         UserAction::SmokeWeedTogether,
         UserAction::ScubaDiveTogether,
         UserAction::SurfTogether,
+        UserAction::WindsurfTogether,
         UserAction::SkiTogether,
     ];
 
@@ -3491,6 +3501,14 @@ mod tests {
                 SurfingTogether,
                 UserAction::SwimTogether,
             ),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §8.
+            (
+                UserAction::WindsurfTogether,
+                "windsurf_together",
+                WindsurfingTogether,
+                UserAction::SwimTogether,
+            ),
             (
                 UserAction::SkiTogether,
                 "ski_together",
@@ -3523,7 +3541,10 @@ mod tests {
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
             let thrill = matches!(
                 a,
-                UserAction::ScubaDiveTogether | UserAction::SurfTogether | UserAction::SkiTogether
+                UserAction::ScubaDiveTogether
+                    | UserAction::SurfTogether
+                    | UserAction::WindsurfTogether
+                    | UserAction::SkiTogether
             );
             let (group, lines): (_, &[AffinityLine]) = if thrill {
                 (Some(ActionGroup::Thrill), &[AffinityLine::Bond])
@@ -3808,6 +3829,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
         ];
@@ -3815,6 +3837,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
             SkinnyDippingTogether,

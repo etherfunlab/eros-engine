@@ -178,6 +178,7 @@ pub enum EventKindDto {
     SwimmingTogether,
     ScubaDivingTogether,
     SurfingTogether,
+    WindsurfingTogether,
     CyclingTogether,
     HikingTogether,
     SkiingTogether,
@@ -353,6 +354,7 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::SwimmingTogether => EventKind::SwimmingTogether,
             EventKindDto::ScubaDivingTogether => EventKind::ScubaDivingTogether,
             EventKindDto::SurfingTogether => EventKind::SurfingTogether,
+            EventKindDto::WindsurfingTogether => EventKind::WindsurfingTogether,
             EventKindDto::CyclingTogether => EventKind::CyclingTogether,
             EventKindDto::HikingTogether => EventKind::HikingTogether,
             EventKindDto::SkiingTogether => EventKind::SkiingTogether,
@@ -514,6 +516,7 @@ impl From<EventKind> for EventKindDto {
             EventKind::SwimmingTogether => EventKindDto::SwimmingTogether,
             EventKind::ScubaDivingTogether => EventKindDto::ScubaDivingTogether,
             EventKind::SurfingTogether => EventKindDto::SurfingTogether,
+            EventKind::WindsurfingTogether => EventKindDto::WindsurfingTogether,
             EventKind::CyclingTogether => EventKindDto::CyclingTogether,
             EventKind::HikingTogether => EventKindDto::HikingTogether,
             EventKind::SkiingTogether => EventKindDto::SkiingTogether,
@@ -4948,6 +4951,7 @@ mod tests {
             (EventKind::SkiingTogether, "skiing_together"),
             (EventKind::NakedSkiingTogether, "naked_skiing_together"),
             (EventKind::SurfingTogether, "surfing_together"),
+            (EventKind::WindsurfingTogether, "windsurfing_together"),
             (EventKind::NakedSurfingTogether, "naked_surfing_together"),
         ] {
             let dto = EventKindDto::from(kind);

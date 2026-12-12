@@ -2708,6 +2708,7 @@ mod tests {
             UserAction::SmokeWeedTogether,
             UserAction::ScubaDiveTogether,
             UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
             UserAction::SkiTogether,
         ] {
             let e = action_msg(a.clone());

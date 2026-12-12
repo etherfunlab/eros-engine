@@ -954,6 +954,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::SwimTogether => "想和你一起游泳".into(),
         UserAction::ScubaDiveTogether => "想和你一起水肺潜水".into(),
         UserAction::SurfTogether => "想和你一起冲浪".into(),
+        UserAction::WindsurfTogether => "想和你一起玩帆板".into(),
         UserAction::CycleTogether => "想和你一起骑单车".into(),
         UserAction::HikeTogether => "想和你一起爬山".into(),
         UserAction::SkiTogether => "想和你一起滑雪".into(),
@@ -1499,6 +1500,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         SwimmingTogether => "和对方一起游泳",
         ScubaDivingTogether => "和对方一起水肺潜水",
         SurfingTogether => "和对方一起冲浪",
+        WindsurfingTogether => "和对方一起玩帆板",
         CyclingTogether => "和对方一起骑单车",
         HikingTogether => "和对方一起爬山",
         SkiingTogether => "和对方一起滑雪",
@@ -2443,6 +2445,7 @@ impl WaterWear {
                     | eros_engine_core::events::EventKind::SunbathingTogether
                     | eros_engine_core::events::EventKind::ScubaDivingTogether
                     | eros_engine_core::events::EventKind::SurfingTogether
+                    | eros_engine_core::events::EventKind::WindsurfingTogether
                     | eros_engine_core::events::EventKind::HotSpringTogether
             )
         ) && self.could_be_virgin()
@@ -2475,7 +2478,7 @@ pub(crate) fn water_clothing(
         ActionGroup,
         EventKind::{
             HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
-            SurfingTogether, SwimmingTogether,
+            SurfingTogether, SwimmingTogether, WindsurfingTogether,
         },
     };
     let towel = || Some(towel_line(wear.romance_compatible));
@@ -2489,7 +2492,7 @@ pub(crate) fn water_clothing(
         // dances-items-habits-and-lucky-color-design.md §2.1).
         SunbathingTogether => swimsuit(wear, true),
         ScubaDivingTogether => swimsuit(wear, true),
-        SurfingTogether => swimsuit(wear, true),
+        SurfingTogether | WindsurfingTogether => swimsuit(wear, true),
         HotSpringTogether => swimsuit(wear, true).or_else(towel),
         SaunaTogether => Some(sauna_line(wear)),
         _ => None,
@@ -7696,6 +7699,7 @@ mod tests {
             SwimmingTogether,
             ScubaDivingTogether,
             SurfingTogether,
+            WindsurfingTogether,
             HotSpringTogether,
         ] {
             for chemistry in [tier_floor(5), 0.97, 1.0] {
@@ -8036,7 +8040,7 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 11);
+        assert_eq!(wet.len(), 12);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
@@ -13967,6 +13971,12 @@ mod tests {
                 "和对方一起冲浪",
             ),
             (
+                UserAction::WindsurfTogether,
+                "想和你一起玩帆板",
+                WindsurfingTogether,
+                "和对方一起玩帆板",
+            ),
+            (
                 UserAction::SkiTogether,
                 "想和你一起滑雪",
                 SkiingTogether,
@@ -14008,7 +14018,12 @@ mod tests {
                     cold: false,
                     decorum: Default::default(),
                 };
-                for k in [ScubaDivingTogether, SurfingTogether, SunbathingTogether] {
+                for k in [
+                    ScubaDivingTogether,
+                    SurfingTogether,
+                    WindsurfingTogether,
+                    SunbathingTogether,
+                ] {
                     assert_eq!(
                         water_clothing(Some(k), &wear),
                         water_clothing(Some(SwimmingTogether), &wear),
