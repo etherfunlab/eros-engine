@@ -2,7 +2,8 @@
 //! The life choices on the pipeline side: when a judged turn starts or ends a
 //! cold war, or makes her ask to break up, to confess, to become partners,
 //! to marry, to sleep together or fall asleep together, to bathe or to go
-//! away together; her generated words; and the growth scale of a cold war.
+//! away together, or to be bailed out after an arrest; her generated words;
+//! and the growth scale of a cold war.
 //! The answer, its costs and the ignore path live in the resolution route and
 //! the turn entry.
 //!
@@ -11,7 +12,9 @@
 //! ask), §7.4 (her cold-war message), §7.5 (`ask_for_space`, retired); the
 //! romantic kinds:
 //! docs/superpowers/specs/2026-10-30-give-needs-romantic-choices-and-answer-receipts-design.md
-//! §4.3 (triggers), §4.4 (the ask).
+//! §4.3 (triggers), §4.4 (the ask); the arrest:
+//! docs/superpowers/specs/2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
+//! §10.2.
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use sqlx::PgPool;

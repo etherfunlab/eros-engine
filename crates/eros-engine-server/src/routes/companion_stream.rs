@@ -682,7 +682,8 @@ pub struct UserActionDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fkk: Option<bool>,
     /// `ask_wear_accessory` only, and required there: what she puts on over
-    /// what she wears, one of `mask`, `necklace`, `earrings`, `lipstick`.
+    /// what she wears, one of `mask`, `necklace`, `earrings`, `lipstick`,
+    /// `shoes`, `socks`, `stockings`, `hat`, `tattoo_sticker`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessory: Option<AccessoryDto>,
 }

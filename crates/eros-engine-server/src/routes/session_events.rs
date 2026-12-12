@@ -49,7 +49,7 @@ use eros_engine_llm::model_config::StyleKey;
 const CONCURRENT_STREAMS_PER_USER: u32 = 3;
 const MAX_EVENT_KEY_CHARS: usize = 128;
 
-/// A kind of life event. `taking_space`, `fell_out`, `traveling_together`,
+/// A kind of life event. `taking_space`, `fell_out`, `taken_away`, `traveling_together`,
 /// `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`
 /// the twelve kinds from `using_toilet_together` to `drinking_together`,
 /// `hot_spring_together`, `fighting_together`, `working_out_together`,
