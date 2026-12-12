@@ -309,7 +309,8 @@ ALTER TABLE engine.llm_generations ADD COLUMN served_model text;
     no model the client reports the configured id, and so does `served_model`.
   - A streamed call keeps the last model a frame named, per hop: the turn's reply, live or
     filtered, the streamed output filter, the streamed proactive message, and the streams that
-    already keep it. `NULL` when no frame named one.
+    already keep it. `NULL` when no frame named one, but on the standalone compose stream,
+    which falls back to the configured id for `model` and does the same here.
   - A BYOK hop is written as the others are.
 - `model` is unchanged on every path: the configured chain entry on the streamed chat reply,
   the streamed proactive message and the streamed output filter; the response's model
@@ -361,6 +362,8 @@ In a pull request of their own, after the code:
 - The hour of §10.2 is counted to the judged turn, so a user who answers the police message
   later than that is never asked.
 - `windsurf_together` with `fkk` is bare for every pair (§8).
+- "Once per event" is counted in the session: a second 1:1 session of the same instance can
+  be asked for the same police event once the first ask is settled.
 - `listening_to_radio` in `wartime_spy`, with television removed, is the only place the two
   kinds part within the `modern` class beside the three era worlds.
 - `charity` moves nothing but the reply.

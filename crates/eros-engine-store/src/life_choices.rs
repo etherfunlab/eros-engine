@@ -43,6 +43,11 @@ pub enum LifeChoiceKind {
     EatTogether,
     /// She invites the user to a formal dinner (§4).
     FormalDinner,
+    /// She has been arrested and asks the user to bail her out (spec
+    /// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+    /// five-life-events-served-model-and-card-v1-7-3-design.md §10.2). A
+    /// decline places `taken_away`.
+    BailOut,
 }
 
 impl LifeChoiceKind {
@@ -60,6 +65,7 @@ impl LifeChoiceKind {
             Self::BatheTogether => "bathe_together",
             Self::EatTogether => "eat_together",
             Self::FormalDinner => "formal_dinner",
+            Self::BailOut => "bail_out",
         }
     }
 
@@ -76,6 +82,7 @@ impl LifeChoiceKind {
             "bathe_together" => Some(Self::BatheTogether),
             "eat_together" => Some(Self::EatTogether),
             "formal_dinner" => Some(Self::FormalDinner),
+            "bail_out" => Some(Self::BailOut),
             _ => None,
         }
     }
@@ -412,6 +419,25 @@ impl LifeChoiceRepo<'_> {
         .await
     }
 
+    /// Whether `kind` was asked in the session at or after `since`, whatever
+    /// became of the ask: pending, answered, converted or lapsed.
+    pub async fn asked_since(
+        &self,
+        session_id: Uuid,
+        kind: LifeChoiceKind,
+        since: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices \
+                             WHERE session_id = $1 AND kind = $2 AND asked_at >= $3)",
+        )
+        .bind(session_id)
+        .bind(kind.as_str())
+        .bind(since)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Whether `kind` was answered in the session after `since`, with any of
     /// `accepted`, `declined` or `ignored`. A pending ask is not an answer.
     pub async fn answered_since(
@@ -605,6 +631,7 @@ mod tests {
             LifeChoiceKind::BreakUp,
             LifeChoiceKind::EatTogether,
             LifeChoiceKind::FormalDinner,
+            LifeChoiceKind::BailOut,
         ] {
             assert_eq!(k.user_ask(), None, "{k:?}");
         }
@@ -626,6 +653,7 @@ mod tests {
             (LifeChoiceKind::BatheTogether, None),
             (LifeChoiceKind::EatTogether, None),
             (LifeChoiceKind::FormalDinner, None),
+            (LifeChoiceKind::BailOut, None),
         ] {
             assert_eq!(kind.status_ask(), ask, "{kind:?}");
         }
@@ -649,6 +677,7 @@ mod tests {
             ),
             (LifeChoiceKind::EatTogether, "eat_together", false),
             (LifeChoiceKind::FormalDinner, "formal_dinner", true),
+            (LifeChoiceKind::BailOut, "bail_out", false),
         ] {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(LifeChoiceKind::parse(wire), Some(kind));
@@ -737,6 +766,40 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(got, want, "{kind:?} {status} {days_ago}d ago");
+        }
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2:
+    /// an ask counts from the moment it was asked, whatever became of it.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn asked_since_counts_every_ask_of_the_kind_from_the_instant(pool: PgPool) {
+        let at: DateTime<Utc> = "2026-12-13T12:00:00Z".parse().unwrap();
+        let bail = LifeChoiceKind::BailOut;
+        for (kind, status, minutes_after, want) in [
+            (bail, "pending", 0, true),
+            (bail, "declined", 5, true),
+            (bail, "ignored", 5, true),
+            (bail, "accepted", -1, false),
+            (LifeChoiceKind::Propose, "accepted", 5, false),
+        ] {
+            let (_, _, session) = instance_and_session(&pool).await;
+            let (_, _, other) = instance_and_session(&pool).await;
+            seed_resolved(
+                &pool,
+                session,
+                kind,
+                status,
+                at + Duration::minutes(minutes_after),
+            )
+            .await;
+            let repo = LifeChoiceRepo { pool: &pool };
+            assert_eq!(
+                repo.asked_since(session, bail, at).await.unwrap(),
+                want,
+                "{kind:?} {status} {minutes_after}m"
+            );
+            assert!(!repo.asked_since(other, bail, at).await.unwrap());
         }
     }
 

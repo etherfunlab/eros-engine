@@ -13,6 +13,12 @@ pub struct LlmGenerationInsert<'a> {
     pub session_id: Option<Uuid>,
     pub task: &'a str,
     pub model: Option<&'a str>,
+    /// The model of the response as the provider named it (spec
+    /// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+    /// five-life-events-served-model-and-card-v1-7-3-design.md §11). `model`
+    /// is what each call site records there, which on a streamed chat reply
+    /// is the configured chain entry.
+    pub served_model: Option<&'a str>,
     pub usage: Option<&'a serde_json::Value>,
 }
 
@@ -29,14 +35,15 @@ impl LlmGenerationRepo<'_> {
     pub async fn record(&self, g: LlmGenerationInsert<'_>) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO engine.llm_generations \
-               (generation_id, session_id, task, model, usage) \
-             VALUES ($1,$2,$3,$4,$5) \
+               (generation_id, session_id, task, model, served_model, usage) \
+             VALUES ($1,$2,$3,$4,$5,$6) \
              ON CONFLICT (generation_id) DO NOTHING",
         )
         .bind(g.generation_id)
         .bind(g.session_id)
         .bind(g.task)
         .bind(g.model)
+        .bind(g.served_model)
         .bind(g.usage)
         .execute(self.pool)
         .await?;
@@ -65,18 +72,20 @@ mod tests {
             session_id: Some(session),
             task: "chat_companion",
             model: Some("vendor/model"),
+            served_model: Some("vendor/other-model"),
             usage: Some(&u),
         })
         .await
         .expect("insert");
 
-        let (sid, task, model, stored): (
+        let (sid, task, model, served, stored): (
             Option<Uuid>,
             String,
             Option<String>,
+            Option<String>,
             Option<serde_json::Value>,
         ) = sqlx::query_as(
-            "SELECT session_id, task, model, usage FROM engine.llm_generations \
+            "SELECT session_id, task, model, served_model, usage FROM engine.llm_generations \
                  WHERE generation_id = $1",
         )
         .bind("gen-abc")
@@ -86,7 +95,35 @@ mod tests {
         assert_eq!(sid, Some(session));
         assert_eq!(task, "chat_companion");
         assert_eq!(model.as_deref(), Some("vendor/model"));
+        assert_eq!(served.as_deref(), Some("vendor/other-model"));
         assert_eq!(stored.unwrap()["cost"], 0.0004);
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §11:
+    /// a response that named no model still writes its row.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_generation_with_no_served_model_is_recorded(pool: PgPool) {
+        let repo = LlmGenerationRepo { pool: &pool };
+        repo.record(LlmGenerationInsert {
+            generation_id: "gen-unnamed",
+            session_id: None,
+            task: "chat_companion",
+            model: Some("configured/model"),
+            served_model: None,
+            usage: None,
+        })
+        .await
+        .expect("insert");
+        let (model, served): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT model, served_model FROM engine.llm_generations WHERE generation_id = $1",
+        )
+        .bind("gen-unnamed")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(model.as_deref(), Some("configured/model"));
+        assert_eq!(served, None);
     }
 
     /// One streamed reply can persist as several `chat_messages` rows
@@ -101,6 +138,7 @@ mod tests {
             session_id: None,
             task: "chat_companion",
             model: Some("first"),
+            served_model: Some("first-served"),
             usage: None,
         })
         .await
@@ -110,6 +148,7 @@ mod tests {
             session_id: None,
             task: "chat_companion",
             model: Some("second"),
+            served_model: Some("second-served"),
             usage: None,
         })
         .await
@@ -142,6 +181,7 @@ mod tests {
             session_id: None,
             task: "world_director",
             model: None,
+            served_model: None,
             usage: None,
         })
         .await
@@ -168,6 +208,7 @@ mod tests {
             session_id: Some(session),
             task: "affinity_evaluation",
             model: None,
+            served_model: None,
             usage: None,
         })
         .await
@@ -199,6 +240,7 @@ mod tests {
             session_id: None,
             task: "some_deployer_task",
             model: None,
+            served_model: None,
             usage: None,
         })
         .await

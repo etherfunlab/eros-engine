@@ -922,6 +922,7 @@ pub fn run_voice_turn(
                         session_id: Some(turn.session_id),
                         generation_id: Some(&id),
                         model: served_model.as_deref(),
+                        served_model: served_model.as_deref(),
                         usage: abandoned_usage.as_ref(),
                     },
                 ).await;
@@ -1074,6 +1075,7 @@ pub fn run_voice_turn(
                     session_id: Some(turn.session_id),
                     generation_id: last_gen_id.as_deref(),
                     model: served_model.as_deref(),
+                    served_model: served_model.as_deref(),
                     usage: usage_full.as_ref(),
                 },
             )

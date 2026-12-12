@@ -145,6 +145,11 @@ pub enum EventKind {
     HometownVisit,
     TakingSpace,
     FellOut,
+    /// She was arrested and the user did not bail her out: written when the
+    /// user declines her `bail_out` ask (spec 2026-12-13-five-accessories-
+    /// shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-
+    /// and-card-v1-7-3-design.md §10.3). Twelve hours out of reach.
+    TakenAway,
     /// She and the user are away together: written when the user accepts her
     /// `travel_together` ask.
     TravelingTogether,
@@ -525,9 +530,10 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 68] = [
+    pub const SPECIAL: [EventKind; 69] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
+        EventKind::TakenAway,
         EventKind::TravelingTogether,
         EventKind::BathingTogether,
         EventKind::OnADate,
@@ -716,6 +722,7 @@ impl EventKind {
             EventKind::HometownVisit => "hometown_visit",
             EventKind::TakingSpace => "taking_space",
             EventKind::FellOut => "fell_out",
+            EventKind::TakenAway => "taken_away",
             EventKind::TravelingTogether => "traveling_together",
             EventKind::Strip => "strip",
             EventKind::BirdEncounter => "bird_encounter",
@@ -975,6 +982,7 @@ impl EventKind {
             | WantToGoHome
             | TakingSpace
             | FellOut
+            | TakenAway
             | OnABoat
             | OnACruise
             | OnABus
@@ -1263,6 +1271,7 @@ impl EventKind {
                 | SisGathering
                 | HavingSex
                 | TakingSpace
+                | TakenAway
         )
     }
 
@@ -1400,6 +1409,7 @@ fn rule(kind: EventKind) -> Rule {
         HometownVisit => (1.0, 0, Lasts::Hours(3 * DAY, 3 * DAY)),
         TakingSpace => (0.0, 0, Lasts::Hours(12, 24)),
         FellOut => (0.0, 0, Lasts::Hours(1, 1)),
+        TakenAway => (0.0, 0, Lasts::Hours(12, 12)),
         TravelingTogether => (0.0, 0, Lasts::Hours(2 * DAY, 3 * DAY)),
         Strip => (1.0, 48, Lasts::Minutes(30)),
         BirdEncounter => (2.0, 12, Lasts::Minutes(30)),
@@ -2990,6 +3000,22 @@ pub struct PersonaTraits {
     /// `crime_city`. A reply sentence, and the taste roll reads a
     /// `commit_crime_together` as `love`, in place of `risky` (§4).
     pub loves_stealing: bool,
+    /// `art_metadata.sea_activities`, `water`, `tv`, `radio` and `jewelry`
+    /// (spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6):
+    /// a reply sentence each. The draw weighs `want_to_see_sea`, `on_a_boat`
+    /// and `on_a_cruise` by `sea_activities`, `want_to_play_water` and
+    /// `want_to_swim` by `water`, `watching_tv` by `tv` and
+    /// `listening_to_radio` by `radio`: three times for `love`, a third for
+    /// `dislike`. The taste roll reads `sea_activities` on a surf, a windsurf
+    /// and a scuba dive ahead of `risky`, `water` on a swim, and `jewelry` on
+    /// a give of jewellery and on a necklace or earrings she is asked to
+    /// wear.
+    pub sea_activities: Taste,
+    pub water: Taste,
+    pub tv: Taste,
+    pub radio: Taste,
+    pub jewelry: Taste,
     /// `art_metadata.species` is `robot` or `android`: never draws
     /// `pregnancy_scare` or `using_toilet`, and never has a period (spec
     /// 2026-11-19-vehicles-actions-species-design.md §5; spec 2026-11-20-
@@ -3393,20 +3419,30 @@ fn outdoorsy_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
 /// `want_sauna`) a third. A `gaming` platform weighs the `gaming` event
 /// three times (spec 2026-12-09-card-v1-6-1-design.md §5.3), and an animal she loves
 /// weighs `animal_encounter` three times, `bird` the `bird_encounter` too
-/// (§5.4).
+/// (§5.4). `sea_activities`, `water`, `tv` and `radio` weigh their kinds as
+/// `reading` weighs its own, and a persona who `loves_stealing` meets the
+/// police three times as often (spec 2026-12-13-five-accessories-shoes-six-
+/// card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-
+/// v1-7-3-design.md §6, §10.1).
 fn trait_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
+    let taste = |t: Taste| match t {
+        Taste::Love => PREFERENCE_FACTOR,
+        Taste::Dislike => 1.0 / PREFERENCE_FACTOR,
+        Taste::Neutral => 1.0,
+    };
     match kind {
-        Reading => match persona.reading {
-            Taste::Love => PREFERENCE_FACTOR,
-            Taste::Dislike => 1.0 / PREFERENCE_FACTOR,
-            Taste::Neutral => 1.0,
-        },
+        Reading => taste(persona.reading),
         TakingSelfie if persona.narcissistic => PREFERENCE_FACTOR,
         Gaming if persona.gamer == Some(true) => PREFERENCE_FACTOR,
         AnimalEncounter if persona.animal_lover => PREFERENCE_FACTOR,
         BirdEncounter if persona.bird_lover => PREFERENCE_FACTOR,
         WantHotSpring | WantSauna if persona.fear_heat => 1.0 / PREFERENCE_FACTOR,
+        WantToSeeSea | OnABoat | OnACruise => taste(persona.sea_activities),
+        WantToPlayWater | WantToSwim => taste(persona.water),
+        WatchingTv => taste(persona.tv),
+        ListeningToRadio => taste(persona.radio),
+        PoliceEncounter if persona.loves_stealing => PREFERENCE_FACTOR,
         _ => 1.0,
     }
 }
@@ -4896,7 +4932,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 92);
-        assert_eq!(EventKind::SPECIAL.len(), 68);
+        assert_eq!(EventKind::SPECIAL.len(), 69);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -10697,6 +10733,121 @@ mod tests {
             let at = |ago: i64| pick_with(&p, None, 0, &[past(k, ago, 1)], &[k], rolls(0.0, 0.0));
             assert_eq!(at(23), None, "{k:?} cooling");
             assert_eq!(at(24), Some(k), "{k:?} cooled");
+        }
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6:
+    /// each of the four keys the draw reads weighs its kinds three times for
+    /// `love` and a third for `dislike`, and no other kind.
+    #[test]
+    fn the_v1_7_3_keys_weigh_their_kinds() {
+        type Set = fn(Taste) -> PersonaTraits;
+        let keys: [(Set, &[EventKind]); 4] = [
+            (
+                |t| PersonaTraits {
+                    sea_activities: t,
+                    ..Default::default()
+                },
+                &[WantToSeeSea, OnABoat, OnACruise],
+            ),
+            (
+                |t| PersonaTraits {
+                    water: t,
+                    ..Default::default()
+                },
+                &[WantToPlayWater, WantToSwim],
+            ),
+            (
+                |t| PersonaTraits {
+                    tv: t,
+                    ..Default::default()
+                },
+                &[WatchingTv],
+            ),
+            (
+                |t| PersonaTraits {
+                    radio: t,
+                    ..Default::default()
+                },
+                &[ListeningToRadio],
+            ),
+        ];
+        for (set, kinds) in keys {
+            for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                for (t, on) in [
+                    (Taste::Love, PREFERENCE_FACTOR),
+                    (Taste::Dislike, 1.0 / PREFERENCE_FACTOR),
+                    (Taste::Neutral, 1.0),
+                ] {
+                    let want = if kinds.contains(&k) { on } else { 1.0 };
+                    assert!((trait_factor(k, &set(t)) - want).abs() < E, "{k:?} {t:?}");
+                }
+            }
+        }
+        // `jewelry` is the taste roll's alone.
+        let jeweller = PersonaTraits {
+            jewelry: Taste::Love,
+            ..Default::default()
+        };
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert!((trait_factor(k, &jeweller) - 1.0).abs() < E, "{k:?}");
+        }
+    }
+
+    /// §10.1: the police come three times as often for a persona who loves
+    /// stealing, by her card or by `crime_city`, and as often as before for
+    /// anyone else.
+    #[test]
+    fn a_thief_meets_the_police_more_often() {
+        let thief = PersonaTraits {
+            loves_stealing: true,
+            ..Default::default()
+        };
+        assert!((trait_factor(PoliceEncounter, &thief) - PREFERENCE_FACTOR).abs() < E);
+        assert!((trait_factor(PoliceEncounter, &PersonaTraits::default()) - 1.0).abs() < E);
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            if k != PoliceEncounter {
+                assert!((trait_factor(k, &thief) - 1.0).abs() < E, "{k:?}");
+            }
+        }
+        // As her worlds read the key.
+        let city = Worlds::of(&[Setting::CrimeCity]);
+        assert!(city.loves_stealing(None) && !city.loves_stealing(Some(false)));
+        // Draw order is `ALL` order: PoliceEncounter 1 or 3, AnimalEncounter 3.
+        let both = [PoliceEncounter, AnimalEncounter];
+        let at = |p: &PersonaTraits, k| pick_ever(p, false, &both, rolls(0.0, k));
+        assert_eq!(at(&PersonaTraits::default(), 0.3), Some(AnimalEncounter));
+        assert_eq!(at(&thief, 0.3), Some(PoliceEncounter));
+    }
+
+    /// §10.3: `taken_away` is placed by a declined `bail_out`, never drawn
+    /// and never told; she is out of reach for its twelve hours, whoever she
+    /// is.
+    #[test]
+    fn taken_away_is_special_and_offline_for_twelve_hours() {
+        assert_eq!(TakenAway.as_str(), "taken_away");
+        assert_eq!(EventKind::parse("taken_away"), Some(TakenAway));
+        assert!(EventKind::SPECIAL.contains(&TakenAway) && !EventKind::ALL.contains(&TakenAway));
+        assert_eq!(EventKind::SPECIAL.len(), 69);
+        assert_eq!(TakenAway.category(), EventCategory::Mid);
+        assert_eq!(TakenAway.slot(), Slot::Foreground);
+        assert_eq!(TakenAway.place(), Place::Neutral);
+        assert!(TakenAway.may_be_offline());
+        for p in [&PersonaTraits::default(), &female()] {
+            assert!(TakenAway.is_offline(p));
+            for rung in 0..=4 {
+                assert!(!is_told(TakenAway, rung, p), "rung {rung}");
+            }
+        }
+        for roll in [0.0, 0.5, 0.999] {
+            assert_eq!(lasts(TakenAway, roll), Duration::hours(12));
+        }
+        assert!((rule(TakenAway).weight).abs() < E);
+        assert!(!TakenAway.is_shared() && !TakenAway.is_wet());
+        assert_eq!(TakenAway.together_group(), None);
+        for s in Setting::ALL {
+            assert!(TakenAway.fits(s), "{s:?}");
         }
     }
 

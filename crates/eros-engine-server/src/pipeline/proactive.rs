@@ -194,6 +194,13 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::FormalDinner,
                 ..
             } => "（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）".into(),
+            // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+            // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
+            // §10.2.
+            Self::Ask {
+                kind: LifeChoiceKind::BailOut,
+                ..
+            } => "（你刚才被警察拦下问话，结果被抓了。你联系对方，问对方愿不愿意来保释你，希望对方给你一个答复。）".into(),
             Self::TravelAgreed { hours } => format!(
                 "（对方答应了和你一起去旅行，你们接下来要一起玩 {}。）",
                 crate::prompt::span_text(chrono::Duration::hours(hours))
@@ -281,6 +288,14 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::FormalDinner,
                 accepted: false,
             } => "（对方没有答应和你一起吃正式大餐，你有点失落。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::BailOut,
+                accepted: true,
+            } => "（对方答应保释你，你被放出来了。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::BailOut,
+                accepted: false,
+            } => "（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::AskForSpace,
                 ..
@@ -528,6 +543,7 @@ fn plain_kind_cue(
         | HavingSex
         | TakingSpace
         | FellOut
+        | TakenAway
         | TravelingTogether
         | BathingTogether
         | OnADate
@@ -1266,6 +1282,7 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
             session_id: Some(g.session_id),
             generation_id: resp.generation_id.as_deref(),
             model: resp.model.as_deref(),
+            served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
         },
     )
@@ -2256,6 +2273,35 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2.
+    #[test]
+    fn the_bail_cues_are_exact() {
+        let cue = |c| Occasion::LifeChoice(c).cue(1, &PersonaTraits::default(), None);
+        let kind = LifeChoiceKind::BailOut;
+        assert_eq!(
+            cue(LifeChoiceCue::Ask {
+                kind,
+                anchor_seen: None,
+            }),
+            "（你刚才被警察拦下问话，结果被抓了。你联系对方，问对方愿不愿意来保释你，希望对方给你一个答复。）"
+        );
+        assert_eq!(
+            cue(LifeChoiceCue::Answered {
+                kind,
+                accepted: true,
+            }),
+            "（对方答应保释你，你被放出来了。）"
+        );
+        assert_eq!(
+            cue(LifeChoiceCue::Answered {
+                kind,
+                accepted: false,
+            }),
+            "（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）"
+        );
+    }
+
     /// Spec 2026-11-23-affinity-50 §7.2, §7.3: the four new asks and their
     /// answers state the fact only.
     #[test]
@@ -2476,6 +2522,9 @@ pub(crate) fn greet_stream(
             let mut meta_sent = false;
             let mut usage = None;
             let mut generation_id = None;
+            // The model this hop's frames named: `served_model` beside the
+            // configured entry.
+            let mut frame_model: Option<String> = None;
             let mut failed = false;
 
             match tokio::time::timeout(
@@ -2537,6 +2586,9 @@ pub(crate) fn greet_stream(
                         if chunk.generation_id.is_some() {
                             generation_id = chunk.generation_id;
                         }
+                        if chunk.model.is_some() {
+                            frame_model = chunk.model;
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -2589,11 +2641,19 @@ pub(crate) fn greet_stream(
                     content: held,
                 };
             }
-            served = Some((idx, bare, hop.audit.clone(), acc, usage, generation_id));
+            served = Some((
+                idx,
+                bare,
+                hop.audit.clone(),
+                frame_model,
+                acc,
+                usage,
+                generation_id,
+            ));
             break;
         }
 
-        let Some((idx, bare, model, acc, usage, generation_id)) = served else {
+        let Some((idx, bare, model, frame_model, acc, usage, generation_id)) = served else {
             tracing::warn!(
                 session_id = %g.session_id,
                 occasion = g.occasion.name(),
@@ -2611,6 +2671,7 @@ pub(crate) fn greet_stream(
                 session_id: Some(g.session_id),
                 generation_id: generation_id.as_deref(),
                 model: Some(model.as_str()),
+                served_model: frame_model.as_deref(),
                 usage: usage_full.as_ref(),
             },
         )

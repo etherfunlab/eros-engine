@@ -92,6 +92,12 @@ pub(crate) struct GenerationRecord<'a> {
     pub session_id: Option<Uuid>,
     pub generation_id: Option<&'a str>,
     pub model: Option<&'a str>,
+    /// The model of the response, as the engine's client reports it (spec
+    /// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+    /// five-life-events-served-model-and-card-v1-7-3-design.md §11): a
+    /// non-streamed call passes what it passes as `model`; a streamed call
+    /// the last model a frame of this hop named, `None` when none did.
+    pub served_model: Option<&'a str>,
     pub usage: Option<&'a serde_json::Value>,
 }
 
@@ -137,6 +143,7 @@ pub(crate) async fn record_generation(
         session = ?rec.session_id,
         generation_id = ?rec.generation_id,
         model = ?rec.model,
+        served_model = ?rec.served_model,
         prompt_tokens = ?prompt_tokens,
         completion_tokens = ?completion_tokens,
         total_tokens = ?total_tokens,
@@ -151,6 +158,7 @@ pub(crate) async fn record_generation(
         session_id: rec.session_id,
         task: rec.task,
         model: rec.model,
+        served_model: rec.served_model,
         usage: rec.usage,
     });
     match tokio::time::timeout(AUDIT_WRITE_TIMEOUT, write).await {
@@ -579,6 +587,7 @@ mod generation_record_tests {
                 session_id: None,
                 generation_id: Some("gen-1"),
                 model: Some("m"),
+                served_model: Some("s"),
                 usage: Some(&usage),
             },
         )
@@ -604,6 +613,7 @@ mod generation_record_tests {
                 session_id: None,
                 generation_id: None,
                 model: Some("m"),
+                served_model: Some("s"),
                 usage: None,
             },
         )
@@ -629,6 +639,7 @@ mod generation_record_tests {
                 session_id: Some(Uuid::new_v4()), // no such session
                 generation_id: Some("gen-doomed"),
                 model: None,
+                served_model: None,
                 usage: None,
             },
         )

@@ -217,6 +217,7 @@ pub(crate) async fn scan_segment(
             session_id: Some(last.session_id),
             generation_id: resp.generation_id.as_deref(),
             model: resp.model.as_deref(),
+            served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
         },
     )
@@ -459,6 +460,7 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
                     session_id: None,
                     generation_id: resp.generation_id.as_deref(),
                     model: resp.model.as_deref(),
+                    served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                 },
             )

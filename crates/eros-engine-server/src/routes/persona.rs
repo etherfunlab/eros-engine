@@ -601,6 +601,7 @@ async fn compose_stream(
                     session_id: None,
                     generation_id: Some(&id),
                     model: last_model.as_deref(),
+                    served_model: last_model.as_deref(),
                     usage: abandoned_usage.as_ref(),
                 },
             )
@@ -785,6 +786,7 @@ async fn compose_stream(
                 session_id: None,
                 generation_id: last_generation_id.as_deref(),
                 model: last_model.as_deref(),
+                served_model: last_model.as_deref(),
                 usage: usage_json.as_ref(),
             },
         )
@@ -892,6 +894,7 @@ async fn compose_stream(
                 session_id: None,
                 generation_id: generation_id.as_deref(),
                 model: served_model.as_deref(),
+                served_model: served_model.as_deref(),
                 usage: usage_json.as_ref(),
             },
         )

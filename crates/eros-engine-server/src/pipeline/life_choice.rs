@@ -88,6 +88,9 @@ const EAT_COOLDOWN_DAYS: i64 = 3;
 const FORMAL_DINNER_MIN_CHEM_TIER: u8 = 3;
 /// `formal_dinner`: days after any answer before she asks again (§4).
 const FORMAL_DINNER_COOLDOWN_DAYS: i64 = 14;
+/// `bail_out`: minutes after a `police_encounter` started in which she can
+/// still say she was arrested.
+const BAIL_WINDOW_MINUTES: i64 = 60;
 
 /// The scale on every positive line delta of a commit in `session_id`:
 /// [`SLOWED_GROWTH`] while the session's cold war is on, 1.0 otherwise. A
@@ -213,7 +216,10 @@ pub(crate) async fn maybe_ask(
     }
     let a = &affinity;
     // An ask written by one check is pending, which closes the runway for
-    // the next.
+    // the next. The arrest goes first: it has an hour.
+    if let Err(e) = try_bail(state, session_id, user_id, instance_id, persona).await {
+        tracing::warn!(%session_id, "bail ask failed: {e}");
+    }
     if let Err(e) = try_break_up(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "break-up ask failed: {e}");
     }
@@ -314,6 +320,71 @@ async fn session_eligible(
         crate::byoc::load_instance(state, instance_id).await?,
         Some(LoadedInstance::Genome(_))
     ))
+}
+
+/// Whether a police event ends in an arrest: one event in three, fixed by
+/// its id, so every turn reads the same answer for the same event (spec
+/// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-
+/// life-events-served-model-and-card-v1-7-3-design.md §10.2).
+fn arrested(police_event: Uuid) -> bool {
+    police_event.as_u128().is_multiple_of(3)
+}
+
+/// She was arrested and asks the user to bail her out (§10.2): a persona who
+/// loves stealing, whose newest `police_encounter` started within
+/// [`BAIL_WINDOW_MINUTES`] and ends in an arrest, once for that event. It
+/// reads nothing of the relationship, and a cold war does not hold it back.
+async fn try_bail(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+) -> Result<(), AppError> {
+    if !crate::prompt::persona_traits(persona).loves_stealing {
+        return Ok(());
+    }
+    let now = Utc::now();
+    let since = now - Duration::minutes(BAIL_WINDOW_MINUTES);
+    // Newest first.
+    let Some(police) = (EventRepo { pool: &state.pool })
+        .recent(instance_id, since)
+        .await?
+        .into_iter()
+        .find(|e| e.kind == EventKind::PoliceEncounter)
+    else {
+        return Ok(());
+    };
+    if !arrested(police.id) {
+        return Ok(());
+    }
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    if choices
+        .asked_since(session_id, LifeChoiceKind::BailOut, police.started_at)
+        .await?
+        || !runway_clear(state, session_id, instance_id, now).await?
+    {
+        return Ok(());
+    }
+
+    let cue = LifeChoiceCue::Ask {
+        kind: LifeChoiceKind::BailOut,
+        anchor_seen: choices.streak_anchor(session_id).await?,
+    };
+    if speak(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        now,
+        Occasion::LifeChoice(cue),
+    )
+    .await?
+    {
+        tracing::info!(%session_id, "she asked to be bailed out");
+    }
+    Ok(())
 }
 
 /// The cold war (spec 2026-11-23-affinity-50 §6.3, §7.4), read from the
@@ -3295,6 +3366,134 @@ mod tests {
                 pending("sleep_together"),
             ]
         );
+    }
+
+    // ---- The arrest ----
+
+    const BAIL_TEXT: &str = "我被抓了，你能来保释我吗？";
+    /// Event ids whose arrest roll hits and misses.
+    const ARREST: u128 = 3;
+    const NO_ARREST: u128 = 4;
+
+    impl Scene {
+        /// A `police_encounter` of the instance with `id`, started
+        /// `minutes_ago` and lasting half an hour.
+        async fn police_encounter(&self, id: u128, minutes_ago: i64) {
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                     (id, instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, 'police_encounter', \
+                         now() - make_interval(mins => $5), \
+                         now() - make_interval(mins => $5) + interval '30 minutes')",
+            )
+            .bind(Uuid::from_u128(id))
+            .bind(self.instance_id)
+            .bind(self.session_id)
+            .bind(format!("police-{id}"))
+            .bind(minutes_ago as i32)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn one_police_event_in_three_ends_in_an_arrest() {
+        assert!(arrested(Uuid::from_u128(ARREST)));
+        assert!(!arrested(Uuid::from_u128(NO_ARREST)));
+        let hits = (0..300u128)
+            .filter(|i| arrested(Uuid::from_u128(*i)))
+            .count();
+        assert_eq!(hits, 100);
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §10.2:
+    /// a thief whose police event of the last hour ends in an arrest asks for
+    /// bail on the user's next judged turn, once for that event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_arrested_thief_asks_for_bail_once(pool: PgPool) {
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(json!({"loves_stealing": true})).await;
+        s.police_encounter(ARREST, 40).await;
+        let mock = mock_llm(PATIENT, Some(BAIL_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bail_out")]);
+        let rows = s.ask_rows().await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].1, BAIL_TEXT);
+        assert_eq!(
+            only_cue(&mock).await,
+            json!("（你刚才被警察拦下问话，结果被抓了。你联系对方，问对方愿不愿意来保释你，希望对方给你一个答复。）")
+        );
+
+        // Answered in words, it is not asked again for the same event.
+        s.converting_turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        let kinds = s.kinds().await;
+        assert_eq!(kinds.len(), 1, "{kinds:?}");
+        assert_eq!(kinds[0].1, "ignored");
+        // And nothing took her away: the police event has run out.
+        let current = EventRepo { pool: &pool }
+            .current(s.instance_id, None, Utc::now(), None)
+            .await
+            .unwrap();
+        assert!(current.foreground.is_none(), "{:?}", current.foreground);
+    }
+
+    /// §10.2: not for a persona who does not love stealing, not for an event
+    /// whose roll misses, and not after the hour. In `crime_city` an unset
+    /// key reads as a thief's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bail_is_for_a_thief_an_arrest_and_the_hour(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(BAIL_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (n, (art, id, minutes_ago, asked)) in [
+            (json!({}), ARREST, 10, false),
+            (json!({"loves_stealing": false}), ARREST, 10, false),
+            (json!({"loves_stealing": true}), NO_ARREST, 10, false),
+            (json!({"loves_stealing": true}), ARREST, 61, false),
+            (json!({"loves_stealing": true}), ARREST, 59, true),
+            (json!({"setting": "crime_city"}), ARREST, 10, true),
+            (
+                json!({"setting": "crime_city", "loves_stealing": false}),
+                ARREST,
+                10,
+                false,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+            s.set_art(art.clone()).await;
+            // The id is the row's key: one per scene, the roll kept.
+            s.police_encounter(id + 3 * (n as u128 + 1), minutes_ago)
+                .await;
+            s.turn(&state, SEEN).await;
+            let want = if asked {
+                vec![pending("bail_out")]
+            } else {
+                vec![]
+            };
+            assert_eq!(s.kinds().await, want, "{art} {minutes_ago}m");
+        }
+    }
+
+    /// §10.2: a cold war does not hold the bail ask back, and it goes before
+    /// the break-up a cold war brings.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bail_is_asked_in_a_cold_war(pool: PgPool) {
+        let mut s = scene_with_lines(&pool, 0.0, 0.0).await;
+        s.set_art(json!({"loves_stealing": true})).await;
+        s.set_status("dating", true).await;
+        s.police_encounter(ARREST, 5).await;
+        let mock = mock_llm(LOW_PATIENCE, Some(BAIL_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bail_out")]);
     }
 
     // ---- Traveling together ----

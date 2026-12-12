@@ -463,6 +463,7 @@ async fn run_chain<T>(
                 session_id: Some(session_id),
                 generation_id: resp.generation_id.as_deref(),
                 model: resp.model.as_deref(),
+                served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
             },
         )

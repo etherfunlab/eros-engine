@@ -234,6 +234,7 @@ async fn rebuild(state: &AppState, user_id: Uuid, token: ClaimToken) -> Option<R
             session_id: None,
             generation_id: resp.generation_id.as_deref(),
             model: resp.model.as_deref(),
+            served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
         },
     )
