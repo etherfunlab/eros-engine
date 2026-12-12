@@ -204,9 +204,9 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.2: [eros-character-v1.7.2.md](eros-character-v1.7.2.md).
-The engine reads a card of every version with 1.7.2's world list: a `setting`
-value above that is not among its eighty reads as `modern`, `steppe` is the
+The current version is 1.7.3: [eros-character-v1.7.3.md](eros-character-v1.7.3.md).
+The engine reads a card of every version with 1.7.3's world list: a `setting`
+value above that is not among its eighty-two reads as `modern`, `steppe` is the
 grassland of today, and `ancient` is a premise (the migrating guides for
 [v3.0.0](../migrating/v3-0-0-the-world-list.md),
 [v3.0.1](../migrating/v3-0-1-accessory-and-four-worlds.md) and
