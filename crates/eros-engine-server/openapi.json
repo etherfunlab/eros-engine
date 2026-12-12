@@ -5719,7 +5719,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"` or `\"1.7.1\"`, `data`),\nat most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"` or `\"1.7.2\"`, `data`),\nat most 64 KiB once serialised."
           },
           "id": {
             "type": [
@@ -9127,7 +9127,7 @@
         "properties": {
           "card": {
             "type": "object",
-            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"` or `\"1.7.1\"`, `data`),\nat most 64 KiB once serialised."
+            "description": "An `eros-character` card (`spec`, `spec_version` `\"1\"`, `\"1.1\"`,\n`\"1.2\"`, `\"1.3\"`, `\"1.4\"`, `\"1.5\"`, `\"1.6\"`, `\"1.6.1\"`, `\"1.6.2\"`, `\"1.7\"`, `\"1.7.1\"` or `\"1.7.2\"`, `data`),\nat most 64 KiB once serialised."
           }
         },
         "additionalProperties": false
