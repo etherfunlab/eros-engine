@@ -1783,10 +1783,17 @@ pub enum Setting {
     /// A world without toilets (spec 2026-12-12-worlds-into-premises-eight-
     /// premises-card-v1-7-2-and-event-cue-absence-design.md §5.5).
     NoToilets,
+    /// A premise: the world is under the sea, and people live in the water
+    /// (spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §7).
+    /// It has no weather, and no sea to go and see.
+    Undersea,
+    /// The world inside a video game (§7): a place of the `cyber` class.
+    VideoGame,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 80] = [
+    pub const ALL: [Setting; 82] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1867,6 +1874,8 @@ impl Setting {
         Setting::NoFirearms,
         Setting::AlwaysRaining,
         Setting::NoToilets,
+        Setting::Undersea,
+        Setting::VideoGame,
     ];
 
     /// Whether clothes exist in this world: `false` for `unclothed` alone
@@ -1977,6 +1986,7 @@ impl Setting {
                 | Setting::UncannyPowers
                 | Setting::CrimeCity
                 | Setting::NoToilets
+                | Setting::Undersea
         )
     }
 
@@ -2040,9 +2050,8 @@ impl Setting {
             | UncannyPowers | Artists | Philosophers | Economists | EternalNight | EternalDay
             | Outbreak | SurvivalCrisis | BoomYears | GreatDepression | CrimeCity
             | BeastfolkTown | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst
-            | NoUnderwear | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining | NoToilets => {
-                WorldClass::Modern
-            }
+            | NoUnderwear | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining | NoToilets
+            | Undersea => WorldClass::Modern,
             Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
             | AncientGreece | AncientEgypt | Paleolithic | Shang | BattleMaidens | WizardSchool
             | DawnOfCreation | DarkAge | Rainforest | Harmony | BodyCult | ArabianNights
@@ -2051,7 +2060,7 @@ impl Setting {
             Wasteland | Steampunk | Space | LastTrain | Atompunk | DeepSpace | MechaWar => {
                 WorldClass::Scifi
             }
-            Cyberpunk | Digital => WorldClass::Cyber,
+            Cyberpunk | Digital | VideoGame => WorldClass::Cyber,
             Steppe | DrownedWorld | Frozen | Nature | Seaside | RemoteIsland | WildWest => {
                 WorldClass::Nature
             }
@@ -2549,6 +2558,8 @@ impl Setting {
             "no_firearms" => Some(Setting::NoFirearms),
             "always_raining" => Some(Setting::AlwaysRaining),
             "no_toilets" => Some(Setting::NoToilets),
+            "undersea" => Some(Setting::Undersea),
+            "video_game" => Some(Setting::VideoGame),
             _ => None,
         }
     }
@@ -3025,6 +3036,13 @@ fn passes_gate(
         EventKind::PeriodScare => persona.period && rung >= CONFIDE_MIN_RUNG,
         EventKind::PregnancyScare => persona.female && !persona.machine && rung >= DESIRE_MIN_RUNG,
         EventKind::UsingToilet => !persona.machine && persona.setting.has_toilets(),
+        // Under the sea there is no weather, and no sea to go and see (spec
+        // 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
+        // five-life-events-served-model-and-card-v1-7-3-design.md §7).
+        EventKind::Raining
+        | EventKind::Snowing
+        | EventKind::Thundering
+        | EventKind::WantToSeeSea => !persona.setting.contains(Setting::Undersea),
         EventKind::Gaming => persona.gamer != Some(false),
         _ => true,
     }
@@ -6084,7 +6102,7 @@ mod tests {
     /// no alias, `no_toilets` new, and twenty-four premises.
     #[test]
     fn six_worlds_are_gone_and_no_toilets_is_new() {
-        assert_eq!(Setting::ALL.len(), 80);
+        assert_eq!(Setting::ALL.len(), 82);
         for gone in [
             "doomsday_eve",
             "cataclysm",
@@ -6099,7 +6117,7 @@ mod tests {
         assert!(Setting::NoToilets.is_premise());
         assert!(!Setting::NoToilets.has_toilets());
         assert_eq!(Setting::ALL.iter().filter(|s| !s.has_toilets()).count(), 1);
-        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 24);
+        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 25);
         for p in [
             Setting::Ancient,
             Setting::Nature,
@@ -6202,11 +6220,13 @@ mod tests {
             ("no_firearms", Setting::NoFirearms),
             ("always_raining", Setting::AlwaysRaining),
             ("no_toilets", Setting::NoToilets),
+            ("undersea", Setting::Undersea),
+            ("video_game", Setting::VideoGame),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 80);
+        assert_eq!(Setting::ALL.len(), 82);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -6438,7 +6458,7 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
-        // With the twenty-four of `FIT_COLUMNS` and the thirty-four of
+        // With the twenty-four of `FIT_COLUMNS` and the thirty-six of
         // `MORE_WORLD_ROWS`, every world there is.
         for s in Setting::ALL {
             assert_eq!(
@@ -6585,7 +6605,7 @@ mod tests {
     /// class, and `harmony`; then the new places by class (modern, fantasy,
     /// scifi, nature) and the new premises, which read `modern`'s list.
     #[rustfmt::skip]
-    const MORE_WORLD_ROWS: [(Setting, &str); 34] = [
+    const MORE_WORLD_ROWS: [(Setting, &str); 36] = [
         (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
         (Setting::Harmony, "....x...................xxx."),
         (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
@@ -6620,6 +6640,11 @@ mod tests {
         (Setting::NoFirearms, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::AlwaysRaining, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::NoToilets, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+        // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §7:
+        // a premise, and a place with `cyberpunk`'s list.
+        (Setting::Undersea, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        (Setting::VideoGame, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
     ];
 
     #[test]
@@ -6635,7 +6660,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Setting::ALL.len(), 80);
+        assert_eq!(Setting::ALL.len(), 82);
         for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
             assert!(
                 !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
@@ -6823,7 +6848,7 @@ mod tests {
 
     /// The twenty-four premises (§3.2; spec 2026-12-12-worlds-into-premises-
     /// eight-premises-card-v1-7-2-and-event-cue-absence-design.md §5).
-    const PREMISES: [Setting; 24] = [
+    const PREMISES: [Setting; 25] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -6848,11 +6873,12 @@ mod tests {
         Setting::UncannyPowers,
         Setting::CrimeCity,
         Setting::NoToilets,
+        Setting::Undersea,
     ];
 
     /// The premises that bring no list of their own: every premise but the
     /// four that were places before v3.0.2 (§5.1, §5.3).
-    const LISTLESS: [Setting; 20] = [
+    const LISTLESS: [Setting; 21] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -6873,16 +6899,18 @@ mod tests {
         Setting::NoFirearms,
         Setting::AlwaysRaining,
         Setting::NoToilets,
+        Setting::Undersea,
     ];
 
     /// §3.2: a listless premise alone reads `modern`'s list, and laid over a
-    /// place it brings none of it; fifty-six of the eighty worlds are places.
+    /// place it brings none of it; fifty-seven of the eighty-two worlds are
+    /// places.
     #[test]
     fn a_premise_brings_no_list() {
         for s in Setting::ALL {
             assert_eq!(s.is_premise(), PREMISES.contains(&s), "{s:?}");
         }
-        assert_eq!(Setting::ALL.len() - PREMISES.len(), 56);
+        assert_eq!(Setting::ALL.len() - PREMISES.len(), 57);
         for premise in LISTLESS {
             assert_eq!(premise.class(), WorldClass::Modern, "{premise:?}");
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
@@ -6910,6 +6938,65 @@ mod tests {
             assert!(OnAPlane.fits(premise) && TakingSelfie.fits(premise));
             let court = Worlds::of(&[Setting::Shang, premise]);
             assert!(!OnAPlane.fits(court) && !TakingSelfie.fits(court));
+        }
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §7:
+    /// under the sea there is no weather and no sea to go and see, beside a
+    /// place too; every other world draws them as before. `video_game` has
+    /// the list `cyberpunk` has.
+    #[test]
+    fn undersea_has_no_weather_and_video_game_reads_as_cyberpunk() {
+        let draws = |worlds: Worlds, k: EventKind| {
+            let p = PersonaTraits {
+                setting: worlds,
+                ..Default::default()
+            };
+            // January, so that snow can fall.
+            draw_in_month(1, &p, &[], &[k], rolls(0.0, 0.0)) == Some(k)
+        };
+        let dry = [Raining, Snowing, WantToSeeSea];
+        for worlds in [
+            Worlds::of(&[Setting::Undersea]),
+            Worlds::of(&[Setting::Atlantis, Setting::Undersea]),
+            Worlds::of(&[Setting::Undersea, Setting::Fantasy, Setting::Drinkers]),
+        ] {
+            for k in dry {
+                assert!(!draws(worlds, k), "{k:?} in {worlds:?}");
+                for rung in 0..=4 {
+                    let p = PersonaTraits {
+                        setting: worlds,
+                        ..Default::default()
+                    };
+                    assert!(!passes_gate(k, rung, &p, true), "{k:?} in {worlds:?}");
+                    assert!(!passes_gate(Thundering, rung, &p, true), "{worlds:?}");
+                }
+            }
+            // Every other short kind is still drawn.
+            assert!(draws(worlds, Bathing), "{worlds:?}");
+            assert!(draws(worlds, WantToSwim), "{worlds:?}");
+        }
+        for s in Setting::ALL {
+            if s == Setting::Undersea {
+                continue;
+            }
+            for k in dry {
+                // It never snows where the rain never stops.
+                let snowless = s == Setting::AlwaysRaining && k == Snowing;
+                assert_eq!(draws(s.into(), k), !snowless, "{k:?} in {s:?}");
+            }
+        }
+        assert!(Setting::Undersea.is_premise());
+        assert_eq!(Setting::Undersea.class(), WorldClass::Modern);
+        assert!(!Setting::VideoGame.is_premise());
+        assert_eq!(Setting::VideoGame.class(), WorldClass::Cyber);
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(
+                k.fits(Setting::VideoGame),
+                k.fits(Setting::Cyberpunk),
+                "{k:?}"
+            );
         }
     }
 
@@ -6958,6 +7045,7 @@ mod tests {
                     S::NoFirearms,
                     S::AlwaysRaining,
                     S::NoToilets,
+                    S::Undersea,
                 ][..],
             ),
             (
@@ -7007,7 +7095,10 @@ mod tests {
                     S::MechaWar,
                 ][..],
             ),
-            (WorldClass::Cyber, &[S::Cyberpunk, S::Digital][..]),
+            (
+                WorldClass::Cyber,
+                &[S::Cyberpunk, S::Digital, S::VideoGame][..],
+            ),
             (
                 WorldClass::Nature,
                 &[
@@ -10477,7 +10568,10 @@ mod tests {
             }
         }
         for s in Setting::ALL {
-            if s == Setting::AlwaysRaining {
+            // Under the sea there is no weather at all (spec 2026-12-13-five-
+            // accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-
+            // events-served-model-and-card-v1-7-3-design.md §7).
+            if matches!(s, Setting::AlwaysRaining | Setting::Undersea) {
                 continue;
             }
             let p = in_worlds(&[s]);
