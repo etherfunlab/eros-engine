@@ -1479,6 +1479,11 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         ChangingClothes => "在换衣服",
         FlashOfInspiration => "灵光一闪",
         Creating => "在创作",
+        WatchingTv => "在看电视",
+        ListeningToRadio => "在听广播",
+        ReadingNewspaper => "在看报纸",
+        WantToPlayWater => "想去玩水",
+        WantToSwim => "想去游泳",
         Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
         SaunaTogether => "和对方一起蒸桑拿",
@@ -8468,6 +8473,11 @@ mod tests {
                 "外面在打雷",
                 "灵光一闪",
                 "在创作",
+                "在看电视",
+                "在听广播",
+                "在看报纸",
+                "想去玩水",
+                "想去游泳",
             ]
         );
     }
@@ -13703,6 +13713,11 @@ mod tests {
             // rules-four-give-items-and-two-life-events-design.md §7.
             (EventKind::FlashOfInspiration, "灵光一闪"),
             (EventKind::Creating, "在创作"),
+            (EventKind::WatchingTv, "在看电视"),
+            (EventKind::ListeningToRadio, "在听广播"),
+            (EventKind::ReadingNewspaper, "在看报纸"),
+            (EventKind::WantToPlayWater, "想去玩水"),
+            (EventKind::WantToSwim, "想去游泳"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }

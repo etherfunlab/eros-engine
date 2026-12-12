@@ -217,6 +217,17 @@ pub enum EventKind {
     /// creating likelier, and both weigh more in a world of artists.
     FlashOfInspiration,
     Creating,
+    /// She is watching television, listening to the radio or reading a
+    /// newspaper: each in the worlds that have it (spec 2026-12-13-five-
+    /// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
+    /// served-model-and-card-v1-7-3-design.md §9).
+    WatchingTv,
+    ListeningToRadio,
+    ReadingNewspaper,
+    /// She wants to go and play in the water, or to swim (§9.1): wishes, as
+    /// `want_to_see_sea` is.
+    WantToPlayWater,
+    WantToSwim,
     /// She and the user shower together: written when she accepts the user's
     /// `shower_together`.
     ShoweringTogether,
@@ -418,7 +429,7 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
 
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 87] = [
+    pub const ALL: [EventKind; 92] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -506,6 +517,11 @@ impl EventKind {
         EventKind::Thundering,
         EventKind::FlashOfInspiration,
         EventKind::Creating,
+        EventKind::WatchingTv,
+        EventKind::ListeningToRadio,
+        EventKind::ReadingNewspaper,
+        EventKind::WantToPlayWater,
+        EventKind::WantToSwim,
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
@@ -735,6 +751,11 @@ impl EventKind {
             EventKind::ChangingClothes => "changing_clothes",
             EventKind::FlashOfInspiration => "flash_of_inspiration",
             EventKind::Creating => "creating",
+            EventKind::WatchingTv => "watching_tv",
+            EventKind::ListeningToRadio => "listening_to_radio",
+            EventKind::ReadingNewspaper => "reading_newspaper",
+            EventKind::WantToPlayWater => "want_to_play_water",
+            EventKind::WantToSwim => "want_to_swim",
             EventKind::ShoweringTogether => "showering_together",
             EventKind::SaunaTogether => "sauna_together",
             EventKind::UsingToiletTogether => "using_toilet_together",
@@ -861,6 +882,11 @@ impl EventKind {
             | ChangingClothes
             | FlashOfInspiration
             | Creating
+            | WatchingTv
+            | ListeningToRadio
+            | ReadingNewspaper
+            | WantToPlayWater
+            | WantToSwim
             | ShoweringTogether
             | SaunaTogether
             | UsingToiletTogether
@@ -988,14 +1014,14 @@ impl EventKind {
         use EventKind::*;
         match self {
             PoliceEncounter | AnimalEncounter | OnTheWay | GotBumped | AdmiringScenery
-            | BirdEncounter | WantToSeeSea | WantHotSpring | GotLost | MissedRide | OnTheRoad
-            | WantToGoOut | OnABoat | OnACruise | OnABus | OnATrain | OnAPlane | Driving
-            | OnATaxi | OnACarriage | WantQuarrelStranger | ScoldedByStranger | HitStranger
-            | GotHitByStranger => Place::Outdoor,
+            | BirdEncounter | WantToSeeSea | WantHotSpring | WantToPlayWater | GotLost
+            | MissedRide | OnTheRoad | WantToGoOut | OnABoat | OnACruise | OnABus | OnATrain
+            | OnAPlane | Driving | OnATaxi | OnACarriage | WantQuarrelStranger
+            | ScoldedByStranger | HitStranger | GotHitByStranger => Place::Outdoor,
             Showering | Bathing | AdmiringArt | WantSauna | Reading | Gaming | WantToGoHome
             | UsingToilet | WantQuarrelSuperior | WantQuarrelClient | ScoldedBySuperior
             | ScoldedByClient | HitSuperior | HitClient | GotHitBySuperior | GotHitByClient
-            | DoingMakeup | ChangingClothes | Creating => Place::Indoor,
+            | DoingMakeup | ChangingClothes | Creating | WatchingTv => Place::Indoor,
             _ => Place::Neutral,
         }
     }
@@ -1410,6 +1436,11 @@ fn rule(kind: EventKind) -> Rule {
         ChangingClothes => (2.0, 12, Lasts::Minutes(30)),
         FlashOfInspiration => (2.0, 24, Lasts::Minutes(30)),
         Creating => (2.0, 24, Lasts::Hours(1, 1)),
+        WatchingTv => (2.0, 12, Lasts::Hours(1, 1)),
+        ListeningToRadio => (2.0, 24, Lasts::Minutes(30)),
+        ReadingNewspaper => (1.0, 24, Lasts::Minutes(30)),
+        WantToPlayWater => (1.0, 72, Lasts::Hours(1, 1)),
+        WantToSwim => (1.0, 72, Lasts::Hours(1, 1)),
         ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
         SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -1525,7 +1556,7 @@ impl Health {
 
 /// The kinds bound to a world: each fits only the worlds that have it
 /// (`Setting::has_bound`). Every other kind fits every world.
-const WORLD_BOUND: [EventKind; 28] = {
+const WORLD_BOUND: [EventKind; 31] = {
     use EventKind::*;
     [
         PoliceEncounter,
@@ -1556,6 +1587,11 @@ const WORLD_BOUND: [EventKind; 28] = {
         OnACarriage,
         FightingTogether,
         CarBuyingTogether,
+        // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+        // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §9.2.
+        WatchingTv,
+        ListeningToRadio,
+        ReadingNewspaper,
     ]
 };
 
@@ -2102,7 +2138,7 @@ impl Setting {
                 OutShopping,
                 Showering,
             ],
-            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether],
+            Setting::Wasteland => &[Driving, OnTheRoad, FightingTogether, ListeningToRadio],
             Setting::Space | Setting::DeepSpace | Setting::MechaWar => &[
                 TakingSelfie,
                 Gaming,
@@ -2113,7 +2149,11 @@ impl Setting {
                 DiscoTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
+                WatchingTv,
+                ListeningToRadio,
             ],
+            Setting::Steampunk => &[ReadingNewspaper],
+            Setting::Atompunk => &[WatchingTv, ListeningToRadio, ReadingNewspaper],
             _ => &[],
         }
     }
@@ -2131,13 +2171,19 @@ impl Setting {
                 Driving,
                 DiscoTogether,
                 OnHighSpeedRailTogether,
+                WatchingTv,
+                ListeningToRadio,
             ],
             Setting::WartimeSpy
             | Setting::Upheaval
             | Setting::Rebuilding
-            | Setting::GreatDepression => {
-                &[TakingSelfie, Gaming, DiscoTogether, OnHighSpeedRailTogether]
-            }
+            | Setting::GreatDepression => &[
+                TakingSelfie,
+                Gaming,
+                DiscoTogether,
+                OnHighSpeedRailTogether,
+                WatchingTv,
+            ],
             Setting::BoomYears => &[TakingSelfie],
             Setting::CommunistUtopia => &[
                 PoliceEncounter,
@@ -2159,7 +2205,16 @@ impl Setting {
             | Setting::MechaWar => &[OnACarriage],
             Setting::Atlantis => &[FightingTogether],
             Setting::RemoteIsland => &[OnAPlane, OnATrain, BusinessTrip, OnACarriage],
-            Setting::WildWest => &[TakingSelfie, Gaming, OnABus, OnATaxi, OnAPlane, Driving],
+            Setting::WildWest => &[
+                TakingSelfie,
+                Gaming,
+                OnABus,
+                OnATaxi,
+                OnAPlane,
+                Driving,
+                WatchingTv,
+                ListeningToRadio,
+            ],
             // Every kind of the steampunk base but cycling; a car is still
             // bought (§2.3).
             Setting::Wasteland => &[
@@ -2183,7 +2238,9 @@ impl Setting {
             // Every kind of the nature base but cycling, driving, the road on
             // foot and the car she buys (spec 2026-12-10-one-pass-over-the-
             // worlds-the-nature-class-world-rules-four-give-items-and-two-
-            // life-events-design.md §4.2).
+            // life-events-design.md §4.2), and the radio (spec 2026-12-13-
+            // five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-
+            // life-events-served-model-and-card-v1-7-3-design.md §9.2).
             Setting::Frozen => &[
                 PoliceEncounter,
                 Showering,
@@ -2204,6 +2261,8 @@ impl Setting {
                 SawClothes,
                 OutShopping,
                 OnACarriage,
+                WatchingTv,
+                ReadingNewspaper,
             ],
             // Every kind of the nature base but the cruise (§4.2).
             Setting::DrownedWorld => &[
@@ -2229,6 +2288,9 @@ impl Setting {
                 OnTheRoad,
                 OnACarriage,
                 CarBuyingTogether,
+                WatchingTv,
+                ListeningToRadio,
+                ReadingNewspaper,
             ],
             Setting::LastTrain => &[
                 BusinessTrip,
@@ -2317,6 +2379,9 @@ impl WorldClass {
                 HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 CarBuyingTogether,
+                WatchingTv,
+                ListeningToRadio,
+                ReadingNewspaper,
             ],
             WorldClass::Fantasy => &[OnTheRoad, OnACarriage, FightingTogether],
             WorldClass::Scifi => &[
@@ -2366,6 +2431,8 @@ impl WorldClass {
                 OnHighSpeedRailTogether,
                 FightingTogether,
                 CarBuyingTogether,
+                WatchingTv,
+                ListeningToRadio,
             ],
             WorldClass::Nature => &[
                 PoliceEncounter,
@@ -2391,6 +2458,9 @@ impl WorldClass {
                 OnTheRoad,
                 OnACarriage,
                 CarBuyingTogether,
+                WatchingTv,
+                ListeningToRadio,
+                ReadingNewspaper,
             ],
         }
     }
@@ -3039,7 +3109,10 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
                 OnTheRoad | AdmiringScenery | TakingSelfie
             )
             | (HometownVisit, BrosGathering | SisGathering)
-            | (Hospitalized | PostSurgery, Reading | Gaming)
+            | (
+                Hospitalized | PostSurgery,
+                Reading | Gaming | WatchingTv | ListeningToRadio | ReadingNewspaper
+            )
             | (Period, Irritable | Unwell)
             | (
                 Breakup
@@ -4259,7 +4332,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [48, 31, 4, 4],
+            [53, 31, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -4288,7 +4361,12 @@ mod tests {
 
     /// The kinds added after the v2 kinds; tests pinned to the weights of
     /// those draw from `earlier()`.
-    const ADDED: [EventKind; 57] = [
+    const ADDED: [EventKind; 62] = [
+        WatchingTv,
+        ListeningToRadio,
+        ReadingNewspaper,
+        WantToPlayWater,
+        WantToSwim,
         FlashOfInspiration,
         Creating,
         Thundering,
@@ -4790,7 +4868,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 87);
+        assert_eq!(EventKind::ALL.len(), 92);
     }
 
     #[test]
@@ -4799,7 +4877,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 87);
+        assert_eq!(EventKind::ALL.len(), 92);
         assert_eq!(EventKind::SPECIAL.len(), 68);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -7010,9 +7088,7 @@ mod tests {
     #[test]
     fn every_other_kind_fits_every_world() {
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
-            if FIT_TABLE.iter().any(|(bound, _)| *bound == k)
-                || matches!(k, Strip | Streaking | ChangingClothes)
-            {
+            if WORLD_BOUND.contains(&k) || matches!(k, Strip | Streaking | ChangingClothes) {
                 continue;
             }
             for setting in Setting::ALL {
@@ -7458,7 +7534,7 @@ mod tests {
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
     /// design.md §5.
-    const MODERN_ONLY: [EventKind; 25] = [
+    const MODERN_ONLY: [EventKind; 28] = [
         OnATaxi,
         OnACruise,
         OnABus,
@@ -7484,6 +7560,9 @@ mod tests {
         HouseViewingTogether,
         OnHighSpeedRailTogether,
         CarBuyingTogether,
+        WatchingTv,
+        ListeningToRadio,
+        ReadingNewspaper,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
@@ -7748,6 +7827,7 @@ mod tests {
             BirdEncounter,
             WantToSeeSea,
             WantHotSpring,
+            WantToPlayWater,
             GotLost,
             MissedRide,
             OnTheRoad,
@@ -7785,6 +7865,7 @@ mod tests {
             DoingMakeup,
             ChangingClothes,
             Creating,
+            WatchingTv,
         ];
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             let want = if outdoor.contains(&k) {
@@ -8171,7 +8252,7 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 87);
+        assert_eq!(EventKind::ALL.len(), 92);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -8273,7 +8354,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 87);
+        assert_eq!(EventKind::ALL.len(), 92);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -10522,6 +10603,177 @@ mod tests {
             let at = |ago: i64| pick_with(&p, None, 0, &[past(k, ago, 1)], &[k], rolls(0.0, 0.0));
             assert_eq!(at(23), None, "{k:?} cooling");
             assert_eq!(at(24), Some(k), "{k:?} cooled");
+        }
+    }
+
+    /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
+    /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §9.1:
+    /// short, told, never offline, no picture, no gate, no emotional tone.
+    #[test]
+    fn the_five_kinds_of_v3_0_3_are_short_and_told() {
+        let p = PersonaTraits::default();
+        for (k, name, weight, cooldown, minutes, place) in [
+            (WatchingTv, "watching_tv", 2.0, 12, 60, Place::Indoor),
+            (
+                ListeningToRadio,
+                "listening_to_radio",
+                2.0,
+                24,
+                30,
+                Place::Neutral,
+            ),
+            (
+                ReadingNewspaper,
+                "reading_newspaper",
+                1.0,
+                24,
+                30,
+                Place::Neutral,
+            ),
+            (
+                WantToPlayWater,
+                "want_to_play_water",
+                1.0,
+                72,
+                60,
+                Place::Outdoor,
+            ),
+            (WantToSwim, "want_to_swim", 1.0, 72, 60, Place::Neutral),
+        ] {
+            assert_eq!(k.as_str(), name);
+            assert_eq!(EventKind::parse(name), Some(k));
+            assert_eq!(serde_json::to_value(k).unwrap(), name);
+            assert!(EventKind::ALL.contains(&k) && !EventKind::SPECIAL.contains(&k));
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.slot(), Slot::Foreground, "{k:?}");
+            assert_eq!(k.place(), place, "{k:?}");
+            assert_eq!(needs_background(k), None, "{k:?}");
+            assert!((rule(k).weight - weight).abs() < E, "{k:?}");
+            assert_eq!(rule(k).cooldown_hours, cooldown, "{k:?}");
+            for roll in [0.0, 0.999] {
+                assert_eq!(lasts(k, roll), Duration::minutes(minutes), "{k:?}");
+            }
+            for rung in 0..=4 {
+                assert!(is_told(k, rung, &p), "{k:?} rung {rung}");
+                assert!(passes_gate(k, rung, &p, false), "{k:?} rung {rung}");
+            }
+            assert!(!k.is_offline(&p) && !k.is_offline(&female()), "{k:?}");
+            assert!(!k.may_be_offline(), "{k:?}");
+            assert!(!k.is_photo() && !k.speaks_emotionally(), "{k:?}");
+            assert!(!k.is_shared(), "{k:?}");
+            for other in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+                assert!(!rules_out(other, k), "{other:?} -> {k:?}");
+            }
+            // No need moves it.
+            for level in [NeedLevel::Low, NeedLevel::Mid, NeedLevel::High] {
+                let n = Needs {
+                    social: level,
+                    emotional: level,
+                    outing: level,
+                    indulgence: level,
+                };
+                assert!((needs_factor(k, Some(&n)) - 1.0).abs() < E, "{k:?}");
+                assert!((indulgence_factor(k, Some(&n)) - 1.0).abs() < E, "{k:?}");
+            }
+            assert_eq!(
+                pick_with(&p, None, 0, &[], &[k], rolls(0.0, 0.0)),
+                Some(k),
+                "{k:?}"
+            );
+            let at = |ago: i64| pick_with(&p, None, 0, &[past(k, ago, 1)], &[k], rolls(0.0, 0.0));
+            assert_eq!(at(cooldown - 1), None, "{k:?} cooling");
+            assert_eq!(at(cooldown), Some(k), "{k:?} cooled");
+        }
+        assert_eq!(EventKind::ALL.len(), 92);
+        // The two wishes fit every world.
+        for s in Setting::ALL {
+            assert!(WantToPlayWater.fits(s) && WantToSwim.fits(s), "{s:?}");
+        }
+        // In hospital or after surgery she turns to the three, as to a book
+        // or a game; nothing else leads to any of the five.
+        let five = [
+            WatchingTv,
+            ListeningToRadio,
+            ReadingNewspaper,
+            WantToPlayWater,
+            WantToSwim,
+        ];
+        for prior in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            for k in five {
+                let want = matches!(prior, Hospitalized | PostSurgery)
+                    && matches!(k, WatchingTv | ListeningToRadio | ReadingNewspaper);
+                assert_eq!(follows(prior, k), want, "{prior:?} -> {k:?}");
+                assert!(!follows(k, prior), "{k:?} -> {prior:?}");
+            }
+        }
+    }
+
+    /// §9.2: the worlds of the three, world by world. A world has a kind when
+    /// its class's base has it or the world adds it, unless the world removes
+    /// it; `dream` has all three.
+    #[test]
+    fn television_radio_and_newspapers_follow_the_world_table() {
+        use Setting as S;
+        use WorldClass as C;
+        type Row = (EventKind, &'static [C], &'static [S], &'static [S]);
+        let table: [Row; 3] = [
+            (
+                WatchingTv,
+                &[C::Modern, C::Cyber, C::Nature],
+                &[S::Space, S::DeepSpace, S::MechaWar, S::Atompunk],
+                &[
+                    S::IndustrialRevolution,
+                    S::WartimeSpy,
+                    S::Upheaval,
+                    S::Rebuilding,
+                    S::GreatDepression,
+                    S::WildWest,
+                    S::Frozen,
+                    S::DrownedWorld,
+                ],
+            ),
+            (
+                ListeningToRadio,
+                &[C::Modern, C::Cyber, C::Nature],
+                &[
+                    S::Space,
+                    S::DeepSpace,
+                    S::MechaWar,
+                    S::Atompunk,
+                    S::Wasteland,
+                ],
+                &[S::IndustrialRevolution, S::WildWest, S::DrownedWorld],
+            ),
+            (
+                ReadingNewspaper,
+                &[C::Modern, C::Nature],
+                &[S::Steampunk, S::Atompunk],
+                &[S::Frozen, S::DrownedWorld],
+            ),
+        ];
+        for (kind, bases, adds, removes) in table {
+            assert!(WORLD_BOUND.contains(&kind), "{kind:?}");
+            for s in S::ALL {
+                let want = s == S::Dream
+                    || ((bases.contains(&s.class()) || adds.contains(&s)) && !removes.contains(&s));
+                assert_eq!(kind.fits(s), want, "{kind:?} in {s:?}");
+                assert_eq!(kind.fits(Worlds::of(&[s])), want, "{kind:?} in [{s:?}]");
+            }
+        }
+        assert_eq!(WORLD_BOUND.len(), 31);
+        // Television is wherever video games are, and in `atompunk`.
+        for s in S::ALL {
+            assert_eq!(
+                WatchingTv.fits(s),
+                Gaming.fits(s) || s == S::Atompunk,
+                "{s:?}"
+            );
+        }
+        // A premise beside a place brings none of them.
+        for k in [WatchingTv, ListeningToRadio, ReadingNewspaper] {
+            assert!(k.fits(Worlds::of(&[S::Technocracy])), "{k:?}");
+            assert!(!k.fits(Worlds::of(&[S::Shang, S::Technocracy])), "{k:?}");
+            assert!(k.fits(Worlds::of(&[S::Shang, S::Modern])), "{k:?}");
         }
     }
 

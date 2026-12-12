@@ -236,11 +236,12 @@ it; `dream` has all three. Thirty-one kinds are now bound.
 | kind | In the base of | Added by | Removed by |
 |---|---|---|---|
 | `watching_tv` | `modern`, `cyber`, `nature` | `space`, `deep_space`, `mecha_war`, `atompunk` | `industrial_revolution`, `wartime_spy`, `upheaval`, `rebuilding`, `great_depression`, `wild_west`, `frozen`, `drowned_world` |
-| `listening_to_radio` | `modern`, `cyber`, `nature` | `space`, `deep_space`, `mecha_war`, `atompunk`, `wasteland` | `industrial_revolution`, `wild_west`, `frozen`, `drowned_world` |
+| `listening_to_radio` | `modern`, `cyber`, `nature` | `space`, `deep_space`, `mecha_war`, `atompunk`, `wasteland` | `industrial_revolution`, `wild_west`, `drowned_world` |
 | `reading_newspaper` | `modern`, `nature` | `steampunk`, `atompunk` | `frozen`, `drowned_world` |
 
-So television is in every world that has `gaming`, and in `atompunk`; a premise beside a place
-brings none of them, and alone reads its class's base, as with every bound kind.
+So television is in every world that has `gaming`, and in `atompunk`; `frozen` keeps the radio
+and so still has the list `wasteland` has; a premise beside a place brings none of them, and
+alone reads its class's base, as with every bound kind.
 
 ## 10. The arrest
 
