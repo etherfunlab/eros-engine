@@ -452,7 +452,7 @@ pub(crate) fn run_group_turn(
                 while let Some(step) = steps.next().await {
                     match step {
                         JudgeStep::Reasoning(content) => {
-                            yield ProtocolFrame::Reasoning { content };
+                            yield ProtocolFrame::Reasoning { message_id: None, content };
                         }
                         JudgeStep::Finished(r) => run = Some(r),
                     }

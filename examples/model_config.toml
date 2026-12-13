@@ -110,6 +110,15 @@ params = { reasoning = { effort = "low" } }
 #tasks  = ["chat_video_prompt_compose"]
 #params = { reasoning = { effort = "medium" } }
 #
+# Chat reply reasoning per tone (optional). A rule with `tones` applies only
+# to chat replies written in one of those tones (default, emotional, focused,
+# erotic, mean, drowsy); a reply with no tone drawn counts as `default`.
+# `tones` and `tasks` must both match. The reply's reasoning streams to the
+# client as `reasoning` frames carrying the reply's `message_id`.
+#[[providers.openrouter.body]]
+#tones  = ["default", "focused"]
+#params = { reasoning = { effort = "low" } }
+#
 # OpenRouter routing prefs (the former [defaults].ignore_providers /
 # provider_sort) are now body params on the reserved openrouter entry —
 # bare provider slugs, no @openrouter suffix:

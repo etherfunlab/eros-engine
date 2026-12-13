@@ -93,6 +93,11 @@ pub struct ChatRequest {
     /// `[[providers.<name>.body]]` rules apply. `None` (the `Default`) ⇒ no
     /// task-scoped rule matches; unscoped rules still apply.
     pub task: Option<String>,
+    /// The tone a `chat_companion` reply is written in (`Tone::as_str`) —
+    /// config routing ONLY, never serialized, like `task`. Selects the
+    /// `[[providers.<name>.body]]` rules that name tones. `None` on every
+    /// other call ⇒ no tone-scoped rule matches.
+    pub tone: Option<String>,
 }
 
 /// One-shot multimodal request: a system prompt, and a user message whose
@@ -458,15 +463,24 @@ fn strip_url(e: reqwest::Error, byok: bool) -> reqwest::Error {
     }
 }
 
-/// True when `rule` applies to a call serving `task` (spec
-/// 2026-08-02-provider-body-params): no `tasks` list ⇒ applies always;
-/// a task-scoped rule requires an exact, case-sensitive name match.
-fn rule_matches(rule: &crate::model_config::BodyRule, task: Option<&str>) -> bool {
-    match (&rule.tasks, task) {
-        (None, _) => true,
-        (Some(_), None) => false,
-        (Some(list), Some(t)) => list.iter().any(|x| x == t),
+/// True when `rule` applies to a call serving `task` in `tone` (spec
+/// 2026-08-02-provider-body-params; tones: spec
+/// 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3). Each of
+/// `tasks` and `tones` matches anything when absent and otherwise requires
+/// an exact, case-sensitive name match; the two are ANDed.
+fn rule_matches(
+    rule: &crate::model_config::BodyRule,
+    task: Option<&str>,
+    tone: Option<&str>,
+) -> bool {
+    fn listed(list: &Option<Vec<String>>, name: Option<&str>) -> bool {
+        match (list, name) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(list), Some(n)) => list.iter().any(|x| x == n),
+        }
     }
+    listed(&rule.tasks, task) && listed(&rule.tones, tone)
 }
 
 /// Merge every matching rule's params into the serialized wire body:
@@ -477,8 +491,9 @@ fn apply_body_rules(
     body: &mut serde_json::Map<String, serde_json::Value>,
     rules: &[crate::model_config::BodyRule],
     task: Option<&str>,
+    tone: Option<&str>,
 ) {
-    for rule in rules.iter().filter(|r| rule_matches(r, task)) {
+    for rule in rules.iter().filter(|r| rule_matches(r, task, tone)) {
         for (k, v) in &rule.params {
             body.insert(k.clone(), v.clone());
         }
@@ -867,6 +882,7 @@ impl OpenRouterClient {
                     req.metadata.as_ref(),
                     req.response_format.as_ref(),
                     req.task.as_deref(),
+                    req.tone.as_deref(),
                 )
                 .await
             {
@@ -994,7 +1010,7 @@ impl OpenRouterClient {
                     .unwrap_or(&[]),
             };
             if let Some(map) = body.as_object_mut() {
-                apply_body_rules(map, rules, Some(task));
+                apply_body_rules(map, rules, Some(task), None);
             }
             let mut builder = ep.http.post(ep.url).bearer_auth(ep.api_key);
             if let Some(h) = ep.headers {
@@ -1122,6 +1138,7 @@ impl OpenRouterClient {
         req_metadata: Option<&serde_json::Map<String, serde_json::Value>>,
         req_response_format: Option<&serde_json::Value>,
         req_task: Option<&str>,
+        req_tone: Option<&str>,
     ) -> Result<ChatResponse, LlmError> {
         let (bare_model, ep) = self.resolve_endpoint(model)?;
         let wire = WireRequest {
@@ -1153,13 +1170,13 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task)) {
+        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task);
+            apply_body_rules(map, rules, req_task, req_tone);
             builder.json(&v).send().await?
         } else {
             builder.json(&wire).send().await?
@@ -1309,6 +1326,7 @@ impl OpenRouterClient {
                 .unwrap_or(&[]),
         };
         let req_task = req.task.as_deref();
+        let req_tone = req.tone.as_deref();
         let started = std::time::Instant::now();
         let mut builder = ep
             .http
@@ -1318,13 +1336,13 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task)) {
+        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task);
+            apply_body_rules(map, rules, req_task, req_tone);
             builder
                 .json(&v)
                 .send()
@@ -1531,7 +1549,102 @@ mod tests {
     fn rule(tasks: Option<&[&str]>, params: serde_json::Value) -> crate::model_config::BodyRule {
         crate::model_config::BodyRule {
             tasks: tasks.map(|t| t.iter().map(|s| s.to_string()).collect()),
+            tones: None,
             params: params.as_object().unwrap().clone(),
+        }
+    }
+
+    fn toned_rule(
+        tasks: Option<&[&str]>,
+        tones: &[&str],
+        params: serde_json::Value,
+    ) -> crate::model_config::BodyRule {
+        crate::model_config::BodyRule {
+            tones: Some(tones.iter().map(|s| s.to_string()).collect()),
+            ..rule(tasks, params)
+        }
+    }
+
+    #[test]
+    fn toned_rule_matches_only_its_tones() {
+        let r = toned_rule(
+            Some(&["chat_companion"]),
+            &["emotional"],
+            serde_json::json!({"a": 1}),
+        );
+        assert!(rule_matches(&r, Some("chat_companion"), Some("emotional")));
+        assert!(!rule_matches(&r, Some("chat_companion"), Some("default")));
+        assert!(!rule_matches(&r, Some("pde_decision"), Some("emotional")));
+    }
+
+    #[test]
+    fn toned_rule_skips_a_call_without_tone() {
+        let r = toned_rule(None, &["default"], serde_json::json!({"a": 1}));
+        assert!(!rule_matches(&r, Some("pde_decision"), None));
+        assert!(rule_matches(&r, Some("chat_companion"), Some("default")));
+    }
+
+    #[test]
+    fn untoned_rule_applies_to_every_tone() {
+        let r = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
+        assert!(rule_matches(&r, Some("chat_companion"), Some("erotic")));
+        assert!(rule_matches(&r, Some("chat_companion"), None));
+    }
+
+    #[tokio::test]
+    async fn toned_body_rule_reaches_the_stream_wire() {
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![
+            rule(
+                Some(&["chat_companion"]),
+                serde_json::json!({"reasoning": {"effort": "medium"}}),
+            ),
+            toned_rule(
+                None,
+                &["emotional"],
+                serde_json::json!({"reasoning": {"enabled": false}}),
+            ),
+        ]);
+        for tone in ["emotional", "default"] {
+            let req = ChatRequest {
+                model: "m".into(),
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_tokens: 5,
+                task: Some("chat_companion".into()),
+                tone: Some(tone.into()),
+                ..Default::default()
+            };
+            let _stream = client.execute_stream_as(&req, "m").await.unwrap();
+        }
+        let received = mock.received_requests().await.unwrap();
+        let bodies: Vec<serde_json::Value> = received
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert_eq!(
+            bodies[0]["reasoning"],
+            serde_json::json!({"enabled": false})
+        );
+        assert_eq!(
+            bodies[1]["reasoning"],
+            serde_json::json!({"effort": "medium"})
+        );
+        for b in &bodies {
+            assert!(b.get("tone").is_none(), "tone is routing only: {b}");
         }
     }
 
@@ -1539,15 +1652,15 @@ mod tests {
     fn rule_matching_semantics() {
         let scoped = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
         let open = rule(None, serde_json::json!({"b": 2}));
-        assert!(rule_matches(&scoped, Some("chat_companion")));
-        assert!(!rule_matches(&scoped, Some("pde_decision")));
+        assert!(rule_matches(&scoped, Some("chat_companion"), None));
+        assert!(!rule_matches(&scoped, Some("pde_decision"), None));
         assert!(
-            !rule_matches(&scoped, None),
+            !rule_matches(&scoped, None, None),
             "task-scoped rule never matches a task-less request"
         );
-        assert!(rule_matches(&open, Some("anything")));
+        assert!(rule_matches(&open, Some("anything"), None));
         assert!(
-            rule_matches(&open, None),
+            rule_matches(&open, None, None),
             "unscoped rule applies even without a task"
         );
     }
@@ -1569,7 +1682,7 @@ mod tests {
             ),
             rule(Some(&["pde_decision"]), serde_json::json!({"never": true})),
         ];
-        apply_body_rules(&mut body, &rules, Some("chat_companion"));
+        apply_body_rules(&mut body, &rules, Some("chat_companion"), None);
         assert_eq!(
             body["venice_parameters"]["x"], 2,
             "later matching rule wins"
@@ -1615,7 +1728,7 @@ mod tests {
                 "repetition_penalty": 1.25
             }),
         )];
-        apply_body_rules(&mut body, &rules, Some("chat_image_prompt_compose"));
+        apply_body_rules(&mut body, &rules, Some("chat_image_prompt_compose"), None);
         // All six overridable keys the docs name, not a sample of them.
         assert_eq!(body["temperature"], 0.11);
         assert_eq!(body["max_tokens"], 900);
