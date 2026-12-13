@@ -3485,6 +3485,30 @@ fn goodwill_ghost(
         && eros_engine_core::goodwill::ghosts(goodwill, roll)
 }
 
+/// What a goodwill ghost writes. It is her choice, so it reads as a judge
+/// ghost does: the user row is marked ghosted and read, and the silence goes
+/// through the ghost accounting with cause `goodwill`. Each write is logged
+/// and swallowed; the turn ends as a ghost either way.
+async fn record_goodwill_ghost(
+    pool: &sqlx::PgPool,
+    affinity: &mut eros_engine_core::affinity::Affinity,
+    user_message_id: Uuid,
+) {
+    let chat_repo = ChatRepo { pool };
+    if let Err(e) = chat_repo.mark_user_message_ghosted(user_message_id).await {
+        tracing::warn!("stream: ghost mark failed: {e}");
+    }
+    if let Err(e) = chat_repo.mark_user_message_consumed(user_message_id).await {
+        tracing::warn!("stream: read receipt for {user_message_id} failed: {e}");
+    }
+    if let Err(e) = (AffinityRepo { pool })
+        .record_ghost(affinity, Some(user_message_id), Some("goodwill"))
+        .await
+    {
+        tracing::warn!("stream: record_ghost failed: {e}");
+    }
+}
+
 /// Serializable view of a verdict for the audit `payload` column.
 #[derive(serde::Serialize)]
 struct VerdictAudit<'a> {
@@ -6437,18 +6461,7 @@ pub(crate) fn run_stream_with(
             offline_reply,
             permitted,
         ) {
-            if let Err(e) = chat_repo
-                .mark_user_message_ghosted(user_msg.user_message_id)
-                .await
-            {
-                tracing::warn!("stream: ghost mark failed: {e}");
-            }
-            if let Err(e) = affinity_repo
-                .record_ghost(&mut affinity, Some(user_msg.user_message_id), Some("goodwill"))
-                .await
-            {
-                tracing::warn!("stream: record_ghost failed: {e}");
-            }
+            record_goodwill_ghost(&state.pool, &mut affinity, user_msg.user_message_id).await;
             let msg_id = Ulid::new();
             yield ProtocolFrame::Meta {
                 message_id: ulid_string(msg_id),
@@ -6755,9 +6768,10 @@ pub(crate) fn run_stream_with(
                     // instant the user's row was read. Spawned, never awaited —
                     // it runs while the turn is already blocked on the judge, so
                     // it costs nothing and a failure costs only the timestamp.
-                    // The only call site: a turn that skips the judge (no
-                    // [tasks.pde_decision] configured) leaves read_at NULL by design
-                    // (design §5.1).
+                    // A turn that skips the judge (no [tasks.pde_decision]
+                    // configured) leaves read_at NULL by design (design §5.1);
+                    // the one other read receipt is a goodwill ghost's
+                    // (`record_goodwill_ghost`), which is her choice too.
                     {
                         let pool = state.pool.clone();
                         let id = user_msg.user_message_id;
@@ -26412,6 +26426,50 @@ data: [DONE]\n\n";
         assert!(pde_inputs_snapshot(&a, None, None)
             .get("goodwill_roll")
             .is_none());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn goodwill_ghost_reads_the_message_and_counts_as_a_ghost(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let msg_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', 'hi') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut a = AffinityRepo { pool: &pool }
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+
+        record_goodwill_ghost(&pool, &mut a, msg_id).await;
+
+        let (ghosted, read): (bool, bool) = sqlx::query_as(
+            "SELECT ghost_decision, read_at IS NOT NULL FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(ghosted);
+        assert!(
+            read,
+            "a goodwill ghost reads the message, as a judge ghost does"
+        );
+        assert_eq!(a.ghost_streak, 1);
+        let cause: Option<String> = sqlx::query_scalar(
+            "SELECT context->>'cause' FROM engine.companion_affinity_events \
+             WHERE affinity_id = $1 AND event_type = 'ghost' AND user_message_id = $2",
+        )
+        .bind(a.id)
+        .bind(msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cause.as_deref(), Some("goodwill"));
     }
 
     /// The rendered buckets follow the affinity, rather than being pinned to one
