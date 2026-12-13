@@ -19,8 +19,8 @@ External LLM + embedding HTTP clients for the [`eros-engine`](https://github.com
 
 ```toml
 [dependencies]
-eros-engine-llm  = "3.0"
-eros-engine-core = "3.0"
+eros-engine-llm  = "3.1"
+eros-engine-core = "3.1"
 ```
 
 ## License
