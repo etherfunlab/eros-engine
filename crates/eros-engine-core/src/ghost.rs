@@ -97,6 +97,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             relationship: Default::default(),
+            goodwill: 0.0,
         }
     }
 

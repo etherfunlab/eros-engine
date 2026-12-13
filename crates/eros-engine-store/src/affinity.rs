@@ -87,6 +87,7 @@ impl AffinityRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             relationship: relationship_of(&self.relationship_status, self.cold_war_since),
+            goodwill: 0.0,
         }
     }
 }

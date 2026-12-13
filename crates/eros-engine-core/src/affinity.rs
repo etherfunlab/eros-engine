@@ -35,6 +35,10 @@ pub struct Affinity {
     /// of the four axes: they move it only through asks, never by threshold.
     #[serde(default)]
     pub relationship: Relationship,
+    /// What she makes of the user as a person, −1..=1 (spec 2026-12-13
+    /// §3). Moved only by the judge's levels.
+    #[serde(default)]
+    pub goodwill: f64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -123,6 +127,7 @@ impl Affinity {
             feeling_clause: None,
             feeling_clause_at: None,
             relationship: Relationship::default(),
+            goodwill: 0.0,
             created_at: now,
             updated_at: now,
         }
@@ -1162,6 +1167,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             relationship: Default::default(),
+            goodwill: 0.0,
         }
     }
 
@@ -2046,6 +2052,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             relationship: Default::default(),
+            goodwill: 0.0,
         }
     }
 
