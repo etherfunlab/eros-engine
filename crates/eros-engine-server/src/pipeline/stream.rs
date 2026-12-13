@@ -3411,16 +3411,21 @@ fn build_pde_ctx_decided(
 /// — the prompt itself no longer carries any number, so this snapshot is the
 /// only place the gate's inputs survive.
 /// Written to `companion_decision_events.inputs`; fail-open at the call site.
+/// `goodwill` is the value read at the start of the turn, and `goodwill_roll`
+/// what a goodwill roll decided this turn (`accept`, `refuse` or
+/// `offline_reply`), absent when none did (spec 2026-12-13-water-group-and-
+/// goodwill-design.md §5).
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
     needs: Option<&eros_engine_core::needs::Needs>,
+    goodwill_roll: Option<&str>,
 ) -> serde_json::Value {
     let band = match a.patience_band() {
         eros_engine_core::affinity::PatienceBand::High => "high",
         eros_engine_core::affinity::PatienceBand::Mid => "mid",
         eros_engine_core::affinity::PatienceBand::Low => "low",
     };
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "v": 1,
         "intimacy_rung": a.intimacy_rung(),
         "patience_band": band,
@@ -3437,7 +3442,71 @@ fn pde_inputs_snapshot(
             "tension": a.tension,
         },
         "needs": needs,
-    })
+        "goodwill": a.goodwill,
+    });
+    if let Some(roll) = goodwill_roll {
+        v["goodwill_roll"] = roll.into();
+    }
+    v
+}
+
+/// Whether this turn is one she owes a reply: it answers her pending ask, or
+/// it is meant to speak of an offline stretch, a separation's return, a false
+/// alarm or the date just ended. Such a turn is never goodwill-ghosted (spec
+/// 2026-12-13-water-group-and-goodwill-design.md §5.3).
+fn owes_reply(
+    converted_ask: bool,
+    offline: bool,
+    separation: bool,
+    scare: bool,
+    date_back: bool,
+) -> bool {
+    converted_ask || offline || separation || scare || date_back
+}
+
+/// Whether a turn ghosts on goodwill before the judge (spec 2026-12-13-water-
+/// group-and-goodwill-design.md §5.3): a text turn with ghosting on, one she
+/// owes no reply and that goodwill did not just carry past her offline ghost,
+/// the hard-safety protections passing, and the roll landing.
+fn goodwill_ghost(
+    goodwill: f64,
+    roll: f64,
+    text_turn: bool,
+    ghosting: bool,
+    owed: bool,
+    offline_reply: bool,
+    permitted: bool,
+) -> bool {
+    text_turn
+        && ghosting
+        && !owed
+        && !offline_reply
+        && permitted
+        && eros_engine_core::goodwill::ghosts(goodwill, roll)
+}
+
+/// What a goodwill ghost writes. It is her choice, so it reads as a judge
+/// ghost does: the user row is marked ghosted and read, and the silence goes
+/// through the ghost accounting with cause `goodwill`. Each write is logged
+/// and swallowed; the turn ends as a ghost either way.
+async fn record_goodwill_ghost(
+    pool: &sqlx::PgPool,
+    affinity: &mut eros_engine_core::affinity::Affinity,
+    user_message_id: Uuid,
+) {
+    let chat_repo = ChatRepo { pool };
+    if let Err(e) = chat_repo.mark_user_message_ghosted(user_message_id).await {
+        tracing::warn!("stream: ghost mark failed: {e}");
+    }
+    if let Err(e) = chat_repo.mark_user_message_consumed(user_message_id).await {
+        tracing::warn!("stream: read receipt for {user_message_id} failed: {e}");
+    }
+    if let Err(e) = (AffinityRepo { pool })
+        .record_ghost(affinity, Some(user_message_id), Some("goodwill"))
+        .await
+    {
+        tracing::warn!("stream: record_ghost failed: {e}");
+    }
 }
 
 /// Serializable view of a verdict for the audit `payload` column.
@@ -6231,18 +6300,21 @@ pub(crate) fn run_stream_with(
         // event, whatever its kind (spec 2026-11-23-affinity-50 §7.2, §7.5).
         // A give, a tip or a kiss does not answer her, and neither does a
         // date turn.
-        if user_msg.action.is_none() && !on_date {
-            if let Err(e) = crate::pipeline::life_choice::convert_ignored_ask(
+        let converted_ask = if user_msg.action.is_none() && !on_date {
+            crate::pipeline::life_choice::convert_ignored_ask(
                 &state,
                 user_msg.session_id,
                 user_msg.instance_id,
                 user_msg.user_message_id,
             )
             .await
-            {
+            .unwrap_or_else(|e| {
                 tracing::warn!("stream: ignore conversion failed: {e}");
-            }
-        }
+                false
+            })
+        } else {
+            false
+        };
         let traits = crate::prompt::persona_traits(&input.persona);
         // The events under way at this turn, anchored at its own row so a
         // re-driven turn sees the same ones (spec 2026-10-15-life-events-v2-
@@ -6271,10 +6343,27 @@ pub(crate) fn run_stream_with(
         // A deployment with the ghosting switch off never goes silent, and
         // neither does she on a date: she is with the user.
         let ghosting = state.model_config.pde_ghosting_enabled() && !on_date;
+        // What a goodwill roll decided this turn, for the decision audit
+        // (spec 2026-12-13-water-group-and-goodwill-design.md §5).
+        let mut goodwill_roll: Option<&'static str> = None;
+        // Goodwill may carry an offline text turn past the offline ghost: it
+        // then runs as a normal turn, her offline event still in her context
+        // (spec 2026-12-13-water-group-and-goodwill-design.md §5.2).
+        let offline_reply = offline_now
+            && !action_turn
+            && !force_image
+            && ghosting
+            && eros_engine_core::goodwill::replies_offline(
+                affinity.goodwill,
+                rand::thread_rng().gen(),
+            );
+        if offline_reply {
+            goodwill_roll = Some("offline_reply");
+        }
         // While she is offline (spec 2026-10-16-life-events-offline-and-scares-
         // design.md §4.2) a text turn ghosts without the judge. The silence is
         // circumstance, so the ghost accounting is left alone.
-        if !action_turn && !force_image && ghosting && offline_now {
+        if !action_turn && !force_image && ghosting && offline_now && !offline_reply {
             if let Err(e) = chat_repo
                 .mark_user_message_ghosted(user_msg.user_message_id)
                 .await
@@ -6345,6 +6434,53 @@ pub(crate) fn run_stream_with(
                 tracing::warn!("stream: date return read failed: {e}");
                 None
             });
+        // Low goodwill may let a text turn go unanswered before the judge (spec
+        // 2026-12-13-water-group-and-goodwill-design.md §5.3), never one she
+        // owes a reply. The silence is her choice, so it goes through the
+        // ghost accounting and its hard-safety protections.
+        let owed = owes_reply(
+            converted_ask,
+            offline.is_some(),
+            separation.is_some(),
+            scare.is_some(),
+            date_back.is_some(),
+        );
+        let permitted = eros_engine_core::ghost::ghost_permitted(
+            &affinity,
+            eros_engine_core::ghost::GhostSignals {
+                message_count: input.signals.message_count,
+                hours_since_last_ghost: input.signals.hours_since_last_ghost,
+            },
+        );
+        if goodwill_ghost(
+            affinity.goodwill,
+            rand::thread_rng().gen(),
+            !action_turn && !force_image,
+            ghosting,
+            owed,
+            offline_reply,
+            permitted,
+        ) {
+            record_goodwill_ghost(&state.pool, &mut affinity, user_msg.user_message_id).await;
+            let msg_id = Ulid::new();
+            yield ProtocolFrame::Meta {
+                message_id: ulid_string(msg_id),
+                action_type: FrameActionType::Ghost,
+                model: None,
+                continues_from: None,
+                speaker_session_id: None,
+            };
+            yield ProtocolFrame::Done {
+                message_id: ulid_string(msg_id),
+                truncated: false,
+                usage: None,
+                generation_id: None,
+                ghost_fallback: false,
+            };
+            let (attempts, gateways) = split_failures_typed(&[]);
+            yield build_final_frame(false, None, user_msg.tier.clone(), 0, 0, attempts, gateways);
+            return;
+        }
         let event_judge = crate::prompt::events_judge_text(
             &current,
             offline.as_ref(),
@@ -6541,14 +6677,30 @@ pub(crate) fn run_stream_with(
         let taste_roll = (!refused_by_rule)
             .then(|| pde::taste_roll(&input.event, &traits, rand::thread_rng().gen()))
             .flatten();
+        // The goodwill roll (spec 2026-12-13-water-group-and-goodwill-design.md
+        // §5.1): only on an action the rules and the taste roll left to the
+        // judge. Its outcome joins the taste roll's; the judge is told the
+        // outcome, never goodwill.
+        let goodwill_action = match (&user_msg.action, refused_by_rule || taste_roll.is_some()) {
+            (Some(action), false) => eros_engine_core::goodwill::action_roll(
+                action,
+                affinity.goodwill,
+                rand::thread_rng().gen(),
+            ),
+            _ => None,
+        };
+        if let Some(response) = goodwill_action {
+            goodwill_roll = Some(response.as_str());
+        }
+        let rolled = taste_roll.or(goodwill_action);
         let refused_before_judge = refused_by_rule
-            || taste_roll == Some(eros_engine_core::types::ActionResponse::Refuse);
+            || rolled == Some(eros_engine_core::types::ActionResponse::Refuse);
         let accepted_before_judge =
-            taste_roll == Some(eros_engine_core::types::ActionResponse::Accept);
+            rolled == Some(eros_engine_core::types::ActionResponse::Accept);
         let decided_before_judge = if refused_before_judge {
             Some(eros_engine_core::types::ActionResponse::Refuse)
         } else {
-            taste_roll
+            rolled
         };
         // What the scene state held before this turn, read once before the
         // director starts: its place is the director's `[上次所在]`, and the
@@ -6616,9 +6768,10 @@ pub(crate) fn run_stream_with(
                     // instant the user's row was read. Spawned, never awaited —
                     // it runs while the turn is already blocked on the judge, so
                     // it costs nothing and a failure costs only the timestamp.
-                    // The only call site: a turn that skips the judge (no
-                    // [tasks.pde_decision] configured) leaves read_at NULL by design
-                    // (design §5.1).
+                    // A turn that skips the judge (no [tasks.pde_decision]
+                    // configured) leaves read_at NULL by design (design §5.1);
+                    // the one other read receipt is a goodwill ghost's
+                    // (`record_goodwill_ghost`), which is her choice too.
                     {
                         let pool = state.pool.clone();
                         let id = user_msg.user_message_id;
@@ -6977,7 +7130,7 @@ pub(crate) fn run_stream_with(
             // Snapshot of the affinity state the judge's payload was built
             // from (issue #254). The prompt carries only the buckets; this row
             // keeps the numbers.
-            let inputs = Some(pde_inputs_snapshot(&input.affinity, prior_needs.as_ref()));
+            let inputs = Some(pde_inputs_snapshot(&input.affinity, prior_needs.as_ref(), goodwill_roll));
             tokio::spawn(async move {
                 let proposed = run.verdict.as_ref().map(|v| v.action.as_str());
                 let payload = pde_audit_payload(&run, audited_mode, audited_nudges);
@@ -7037,7 +7190,7 @@ pub(crate) fn run_stream_with(
                     tracing::warn!("stream: ghost mark failed: {e}");
                 }
                 if let Err(e) = affinity_repo
-                    .record_ghost(&mut affinity, Some(user_msg.user_message_id))
+                    .record_ghost(&mut affinity, Some(user_msg.user_message_id), None)
                     .await
                 {
                     tracing::warn!("stream: record_ghost failed: {e}");
@@ -10154,6 +10307,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             relationship: Default::default(),
+            goodwill: 0.0,
         }
     }
 
@@ -26225,12 +26379,97 @@ data: [DONE]\n\n";
         let mut a = pde_test_affinity();
         a.relationship.status = RelationshipStatus::Engaged;
         a.relationship.cold_war_since = Some(chrono::Utc::now());
-        let v = pde_inputs_snapshot(&a, None);
+        let v = pde_inputs_snapshot(&a, None, None);
         assert_eq!(v["relationship_status"], "engaged");
         assert_eq!(v["cold_war"], true);
-        let v = pde_inputs_snapshot(&pde_test_affinity(), None);
+        let v = pde_inputs_snapshot(&pde_test_affinity(), None, None);
         assert_eq!(v["relationship_status"], "none");
         assert_eq!(v["cold_war"], false);
+    }
+
+    #[test]
+    fn owed_turn_is_never_goodwill_ghosted() {
+        for owed in [
+            (true, false, false, false, false),
+            (false, true, false, false, false),
+            (false, false, true, false, false),
+            (false, false, false, true, false),
+            (false, false, false, false, true),
+        ] {
+            let o = owes_reply(owed.0, owed.1, owed.2, owed.3, owed.4);
+            assert!(o);
+            assert!(!goodwill_ghost(-1.0, 0.0, true, true, o, false, true));
+        }
+        assert!(goodwill_ghost(-1.0, 0.0, true, true, false, false, true));
+    }
+
+    #[test]
+    fn goodwill_ghost_skips_action_and_forced_image() {
+        // text_turn = !action_turn && !force_image
+        assert!(!goodwill_ghost(-1.0, 0.0, false, true, false, false, true));
+    }
+
+    #[test]
+    fn goodwill_ghost_obeys_the_switch_the_hard_safety_and_an_offline_reply() {
+        assert!(!goodwill_ghost(-1.0, 0.0, true, false, false, false, true));
+        assert!(!goodwill_ghost(-1.0, 0.0, true, true, false, false, false));
+        assert!(!goodwill_ghost(-1.0, 0.0, true, true, false, true, true));
+    }
+
+    #[test]
+    fn pde_inputs_snapshot_records_goodwill_and_its_roll() {
+        let mut a = pde_test_affinity();
+        a.goodwill = 0.4;
+        let v = pde_inputs_snapshot(&a, None, Some("accept"));
+        assert_eq!(v["goodwill"], 0.4);
+        assert_eq!(v["goodwill_roll"], "accept");
+        assert!(pde_inputs_snapshot(&a, None, None)
+            .get("goodwill_roll")
+            .is_none());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn goodwill_ghost_reads_the_message_and_counts_as_a_ghost(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let msg_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', 'hi') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut a = AffinityRepo { pool: &pool }
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+
+        record_goodwill_ghost(&pool, &mut a, msg_id).await;
+
+        let (ghosted, read): (bool, bool) = sqlx::query_as(
+            "SELECT ghost_decision, read_at IS NOT NULL FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(ghosted);
+        assert!(
+            read,
+            "a goodwill ghost reads the message, as a judge ghost does"
+        );
+        assert_eq!(a.ghost_streak, 1);
+        let cause: Option<String> = sqlx::query_scalar(
+            "SELECT context->>'cause' FROM engine.companion_affinity_events \
+             WHERE affinity_id = $1 AND event_type = 'ghost' AND user_message_id = $2",
+        )
+        .bind(a.id)
+        .bind(msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cause.as_deref(), Some("goodwill"));
     }
 
     /// The rendered buckets follow the affinity, rather than being pinned to one
@@ -27208,7 +27447,7 @@ data: [DONE]\n\n";
         assert!(audit.get("needs").is_none(), "{audit}");
 
         let a = eros_engine_core::affinity::Affinity::unrecorded();
-        assert!(pde_inputs_snapshot(&a, None)["needs"].is_null());
+        assert!(pde_inputs_snapshot(&a, None, None)["needs"].is_null());
         let shown = Needs {
             social: NeedLevel::Mid,
             emotional: NeedLevel::Low,
@@ -27216,7 +27455,7 @@ data: [DONE]\n\n";
             indulgence: NeedLevel::Mid,
         };
         assert_eq!(
-            pde_inputs_snapshot(&a, Some(&shown))["needs"]["emotional"],
+            pde_inputs_snapshot(&a, Some(&shown), None)["needs"]["emotional"],
             "low"
         );
     }

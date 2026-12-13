@@ -6,6 +6,7 @@ pub mod cycle;
 pub mod effects;
 pub mod events;
 pub mod ghost;
+pub mod goodwill;
 pub mod group;
 pub mod needs;
 pub mod pde;

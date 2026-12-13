@@ -67,6 +67,9 @@ pub struct AffinitySnapshot {
     /// `amicable_ex`, ...) and never `null`. The pair's compatibility is not
     /// applied here.
     pub composed_relation: Option<String>,
+    /// What she makes of the user as a person, −1..=1. Read-only; moves only on
+    /// judged turns.
+    pub goodwill: f64,
 }
 
 impl From<Affinity> for AffinitySnapshot {
@@ -95,6 +98,7 @@ impl From<Affinity> for AffinitySnapshot {
                 a.chem_tier_signed(),
             )
             .map(|c| c.key.to_string()),
+            goodwill: a.goodwill,
         }
     }
 }
@@ -226,6 +230,7 @@ mod tests {
             created_at: now,
             updated_at: now,
             relationship: Default::default(),
+            goodwill: 0.0,
         }
     }
 

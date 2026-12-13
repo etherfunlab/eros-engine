@@ -890,6 +890,27 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bff_affinity_value_returns_goodwill(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        seed_affinity(&pool, session_id, user_id, instance_id).await;
+        sqlx::query("UPDATE engine.companion_affinity SET goodwill = -0.3 WHERE session_id = $1")
+            .bind(session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let state = test_state(pool);
+        let mut app = build_router(state);
+        let token = mint_test_jwt(user_id);
+        let (status, body) = send_request(&mut app, value_req(&token, session_id)).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["affinity"]["goodwill"], -0.3);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn bff_affinity_value_refreshes_endpoints_at_read(pool: PgPool) {
         // The whole point of the endpoint over a direct SELECT: warmth is a
         // derived cache, and an absence must cool it at READ time.

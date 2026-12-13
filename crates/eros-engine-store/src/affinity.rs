@@ -51,6 +51,8 @@ pub struct AffinityRow {
     pub relationship_status: String,
     /// When the cold war began; NULL = none is on (migration 0088).
     pub cold_war_since: Option<DateTime<Utc>>,
+    /// What she makes of the user as a person, -1..=1 (migration 0099).
+    pub goodwill: f64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -87,6 +89,7 @@ impl AffinityRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             relationship: relationship_of(&self.relationship_status, self.cold_war_since),
+            goodwill: self.goodwill,
         }
     }
 }
@@ -139,6 +142,7 @@ fn state_snapshot(a: &Affinity) -> serde_json::Value {
         "chem_tier": a.chem_tier_signed(),
         "warmth_grade": a.warmth_grade,
         "patience_grade": a.patience_grade,
+        "goodwill": a.goodwill,
         "ghost_streak": a.ghost_streak,
         "total_ghosts": a.total_ghosts,
         "updated_at": a.updated_at,
@@ -447,6 +451,11 @@ async fn write_graded(
         }
     };
 
+    // Goodwill reads the judge's levels as they come in, before they replace
+    // the stored ones: a level the judge omitted moves nothing (spec
+    // 2026-12-13-water-group-and-goodwill-design.md §3).
+    current.goodwill = eros_engine_core::goodwill::stepped(current.goodwill, w.levels);
+
     // Judge-owned absolute levels: a `Some` overwrites the stored level, a
     // `None` (omitted / skipped eval) holds it. The endpoints themselves
     // are then recomputed from the post-turn lines; apply_deltas just
@@ -487,7 +496,7 @@ async fn write_graded(
              patience = $6, tension = $7, \
              warmth_grade = $8, patience_grade = $9, \
              bond_tier = $10, chem_tier = $11, \
-             pending_deltas = $12, updated_at = now() \
+             pending_deltas = $12, goodwill = $13, updated_at = now() \
          WHERE id = $1 \
          RETURNING updated_at",
     )
@@ -503,6 +512,7 @@ async fn write_graded(
     .bind(i16::from(current.bond_tier_signed()))
     .bind(i16::from(current.chem_tier_signed()))
     .bind(serde_json::to_value(pending_after).ok())
+    .bind(current.goodwill)
     .fetch_one(&mut *conn)
     .await?;
     // The row's own `now()`, not `apply_deltas`' Rust-side one: the
@@ -1124,10 +1134,15 @@ impl<'a> AffinityRepo<'a> {
     /// audit row that never existed in the table, and the next turn, reading
     /// the row under lock, would show the relationship jumping back up with no
     /// event to explain it. Both snapshots come off the row.
+    ///
+    /// `cause`, when given, is the event's `context.cause`: why she let the
+    /// turn go (`"goodwill"`, spec 2026-12-13-water-group-and-goodwill-design.md
+    /// §4); `None` leaves the context empty. Goodwill itself is never touched.
     pub async fn record_ghost(
         &self,
         affinity: &mut Affinity,
         user_message_id: Option<Uuid>,
+        cause: Option<&str>,
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
 
@@ -1161,11 +1176,15 @@ impl<'a> AffinityRepo<'a> {
             "INSERT INTO engine.companion_affinity_events \
                (affinity_id, event_type, deltas, effective_deltas, effective_line_deltas, context, \
                 state_before, state_after, user_message_id) \
-             VALUES ($1, 'ghost', '{}'::jsonb, $2, $3, '{}'::jsonb, $4, $5, $6)",
+             VALUES ($1, 'ghost', '{}'::jsonb, $2, $3, $4, $5, $6, $7)",
         )
         .bind(affinity.id)
         .bind(zero)
         .bind(zero_line)
+        .bind(match cause {
+            Some(cause) => serde_json::json!({ "cause": cause }),
+            None => serde_json::json!({}),
+        })
         .bind(state_snapshot(&before))
         .bind(state_snapshot(&after))
         .bind(user_message_id)
@@ -2250,8 +2269,8 @@ mod tests {
         assert_eq!(a.ghost_streak, 0);
         assert_eq!(a.total_ghosts, 0);
 
-        repo.record_ghost(&mut a, None).await.unwrap();
-        repo.record_ghost(&mut a, None).await.unwrap();
+        repo.record_ghost(&mut a, None, None).await.unwrap();
+        repo.record_ghost(&mut a, None, None).await.unwrap();
 
         let reloaded = repo.load(session_id).await.unwrap().unwrap();
         assert_eq!(reloaded.ghost_streak, 2);
@@ -2642,7 +2661,7 @@ mod tests {
             .load_or_create(session_id, user_id, instance_id)
             .await
             .unwrap();
-        repo.record_ghost(&mut a, None).await.unwrap();
+        repo.record_ghost(&mut a, None, None).await.unwrap();
 
         let eff: Option<serde_json::Value> = sqlx::query_scalar(
             "SELECT effective_deltas FROM engine.companion_affinity_events \
@@ -3186,7 +3205,7 @@ mod tests {
             "precondition: 30 days must cool the in-memory copy below the row"
         );
 
-        repo.record_ghost(&mut in_memory, None).await.unwrap();
+        repo.record_ghost(&mut in_memory, None, None).await.unwrap();
 
         let (before, after): (serde_json::Value, serde_json::Value) = sqlx::query_as(
             "SELECT state_before, state_after FROM engine.companion_affinity_events \
@@ -3876,7 +3895,7 @@ mod tests {
             .load_or_create(session_id, user_id, instance_id)
             .await
             .unwrap();
-        repo.record_ghost(&mut a, None).await.unwrap();
+        repo.record_ghost(&mut a, None, None).await.unwrap();
 
         let (before, after): (Option<serde_json::Value>, Option<serde_json::Value>) =
             sqlx::query_as(
@@ -3987,7 +4006,7 @@ mod tests {
             .await
             .unwrap();
 
-        repo.record_ghost(&mut a, Some(umid)).await.unwrap();
+        repo.record_ghost(&mut a, Some(umid), None).await.unwrap();
 
         assert_eq!(
             newest_event_user_message_id(&pool, session_id).await,
@@ -4009,7 +4028,7 @@ mod tests {
         // An id that is not a chat_messages row must be rejected by the DB,
         // not silently stored — proves the FK exists, not just the column.
         let err = repo
-            .record_ghost(&mut a, Some(Uuid::new_v4()))
+            .record_ghost(&mut a, Some(Uuid::new_v4()), None)
             .await
             .expect_err("unknown message id must violate the FK");
         let db_err = err.as_database_error().expect("a database error");
@@ -4030,7 +4049,7 @@ mod tests {
             .load_or_create(session_id, user_id, instance_id)
             .await
             .unwrap();
-        repo.record_ghost(&mut a, Some(umid)).await.unwrap();
+        repo.record_ghost(&mut a, Some(umid), None).await.unwrap();
 
         sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
             .bind(umid)
@@ -6712,5 +6731,211 @@ mod tests {
         let rows = tier_rows(&pool, a.instance_id).await;
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].0.as_str(), rows[0].2), ("bond:friend", Some(e.id)));
+    }
+
+    // --- goodwill (spec 2026-12-13-water-group-and-goodwill-design.md §3, §4, §6) ---
+
+    /// Persist one `message` turn on `a` that read `levels`, graded flat.
+    async fn judged_turn(pool: &PgPool, a: &mut Affinity, levels: EndpointLevelReads) {
+        AffinityRepo { pool }
+            .persist_with_event(
+                a,
+                &AxisGrades::default(),
+                &AffinityDeltas::default(),
+                1.0,
+                &AffinityTuning::default(),
+                "message",
+                serde_json::json!({}),
+                None,
+                levels,
+                None,
+                None,
+                None,
+                &[],
+                1.0,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A fresh session whose stored goodwill is `goodwill`.
+    async fn seed_goodwill(pool: &PgPool, goodwill: f64) -> (Uuid, Affinity) {
+        let (session, a) = fresh_affinity(pool).await;
+        sqlx::query("UPDATE engine.companion_affinity SET goodwill = $2 WHERE id = $1")
+            .bind(a.id)
+            .bind(goodwill)
+            .execute(pool)
+            .await
+            .unwrap();
+        let a = AffinityRepo { pool }.load(session).await.unwrap().unwrap();
+        (session, a)
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_warm_turn_raises_goodwill(pool: PgPool) {
+        let (session, mut a) = fresh_affinity(&pool).await;
+        assert_eq!(a.goodwill, 0.0);
+
+        judged_turn(
+            &pool,
+            &mut a,
+            EndpointLevelReads {
+                warmth: Some(3),
+                patience: Some(2),
+            },
+        )
+        .await;
+
+        assert!((a.goodwill - 0.01).abs() < 1e-12, "{}", a.goodwill);
+        let reloaded = AffinityRepo { pool: &pool }
+            .load(session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!((reloaded.goodwill - 0.01).abs() < 1e-12);
+
+        let e = AffinityRepo { pool: &pool }
+            .list_events(session, 10, 0, Some("message"))
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("the turn's event");
+        let before = e.state_before.expect("state_before");
+        let after = e.state_after.expect("state_after");
+        assert_eq!(before["goodwill"].as_f64(), Some(0.0));
+        assert!((after["goodwill"].as_f64().unwrap() - 0.01).abs() < 1e-12);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_impatient_turn_lowers_goodwill(pool: PgPool) {
+        let (session, mut a) = fresh_affinity(&pool).await;
+
+        judged_turn(
+            &pool,
+            &mut a,
+            EndpointLevelReads {
+                warmth: None,
+                patience: Some(1),
+            },
+        )
+        .await;
+
+        let reloaded = AffinityRepo { pool: &pool }
+            .load(session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            (reloaded.goodwill + 0.05).abs() < 1e-12,
+            "{}",
+            reloaded.goodwill
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_turn_without_levels_keeps_goodwill(pool: PgPool) {
+        let (session, mut a) = seed_goodwill(&pool, 0.4).await;
+
+        judged_turn(&pool, &mut a, EndpointLevelReads::default()).await;
+
+        let reloaded = AffinityRepo { pool: &pool }
+            .load(session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            (reloaded.goodwill - 0.4).abs() < 1e-12,
+            "{}",
+            reloaded.goodwill
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_date_settlement_moves_goodwill(pool: PgPool) {
+        let (session, _) = fresh_affinity(&pool).await;
+
+        let (after, _) = settle(
+            &pool,
+            session,
+            &ActivityVerdict {
+                levels: EndpointLevelReads {
+                    warmth: Some(3),
+                    patience: None,
+                },
+                ..verdict(AxisGrades::default(), 1.0)
+            },
+            &AffinityTuning::default(),
+        )
+        .await
+        .unwrap();
+
+        assert!((after.goodwill - 0.01).abs() < 1e-12, "{}", after.goodwill);
+        let stored: f64 = sqlx::query_scalar(
+            "SELECT goodwill FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!((stored - 0.01).abs() < 1e-12);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn drop_and_ghost_keep_goodwill(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session, mut a) = seed_goodwill(&pool, 0.4).await;
+
+        let (dropped, _) = repo
+            .persist_life_choice_drop(
+                session,
+                Uuid::new_v4(),
+                "decline",
+                &[AffinityLine::Chemistry],
+                &AffinityTuning::default(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            (dropped.goodwill - 0.4).abs() < 1e-12,
+            "{}",
+            dropped.goodwill
+        );
+
+        repo.record_ghost(&mut a, None, None).await.unwrap();
+        assert!((a.goodwill - 0.4).abs() < 1e-12, "{}", a.goodwill);
+
+        let stored: f64 = sqlx::query_scalar(
+            "SELECT goodwill FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!((stored - 0.4).abs() < 1e-12);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_goodwill_ghost_says_so(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session, mut a) = fresh_affinity(&pool).await;
+
+        repo.record_ghost(&mut a, None, None).await.unwrap();
+        repo.record_ghost(&mut a, None, Some("goodwill"))
+            .await
+            .unwrap();
+
+        let causes: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT e.context->>'cause' FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity c ON c.id = e.affinity_id \
+              WHERE c.session_id = $1 AND e.event_type = 'ghost' \
+              ORDER BY e.created_at DESC, e.id DESC",
+        )
+        .bind(session)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(causes, vec![Some("goodwill".to_string()), None]);
     }
 }
