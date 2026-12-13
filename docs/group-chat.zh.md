@@ -214,7 +214,7 @@ final
 
 | 帧 | 载荷 |
 |---|---|
-| `reasoning` | `{content}`：一段推理增量 |
+| `reasoning` | `{content}`：导演的一段推理增量。发言人自己的推理以 `{message_id, content}` 出现，和它的 `delta` 一样按 `message_id` 对应（见 [api-reference.zh.md](api-reference.zh.md)）|
 | `cast` | `{speakers: [{member_session_id, action_type}]}`；`action_type` 用 `meta` 的线上取值 `reply` / `reply_image` / `reply_text_image`。规则兜底之后同样会发，客户端始终能显示谁即将发言 |
 | `meta` | 群聊轮次多一个 `speaker_session_id`；1:1 轮次省略，帧不变 |
 | `delta` / `done` / `image_request` | 不变，以 `message_id` 为键；双人图的 `image_request` 多一个 `companion` |

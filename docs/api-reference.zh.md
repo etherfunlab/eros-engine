@@ -118,7 +118,8 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 - **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。这一帧不再带任何画像/lead 信号——`lead_score`、`should_show_cta`、`agent_training_level` 已随 companion_insights 拆除（spec 2026-08-11）移除；画像状态改从 `GET /comp/user/{user_id}/profile` 读取。
 - **`speaker_session_id`**（`meta` 上，仅群聊轮次）—— 说这条消息的成员 session；1:1 轮次省略，所以 1:1 的帧不变。
 - **`cast`**、**`speaker_error`** —— 仅群聊轮次，见 [group-chat.zh.md](group-chat.zh.md#一轮)。1:1 流不会发这两种帧。
-- **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只要判断器的模型返回了推理就会出现；body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。
+- **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只要判断器的模型返回了推理就会出现；body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判断器与导演的帧不带 `message_id`。
+- **带 `message_id` 的 `reasoning`** —— 回复自己的推理：`{"type":"reasoning","message_id":"01K…","content":"…"}`，`message_id` 就是这条回复的，与它的 `meta`、`delta` 相同。聊天模型返回推理就会出现（由 body 规则控制，可按语气分开设，见 [model-config.zh.md](model-config.zh.md)）。一条回复的推理通常排在它第一个 `delta` 之前：在它的 `meta` 之后；如果这一轮的 output filter 要等生成结束才放出正文，则排在 `meta` 之前。供应商在正文之后才发的推理也照样转发。某次尝试失败、链路回退时，下一次尝试的帧带下一次尝试的 `message_id`；在 `meta` 之前就失败的尝试，会留下没有其他帧提到的 id 下的推理，所以客户端在收到 `final` 时丢掉还挂着的推理。仅供展示，不落库，重放时不重发。
 - **`action_response`** —— 只在带 `action` 的回合出现：`user_message_id` 和 `response`（`"accept"` | `"refuse"`）。在第一个 `meta` 之前发一次，幂等重放时会重发（`reasoning` 帧不落库，重放时不重发）。客户端必须容忍不认识的帧类型。之后若该回合以 `error` 结束，这一轮就没有生效，历史里也不带它的 `response`。
 - **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，`{social, emotional, outing, indulgence}`，各为 `low` | `mid` | `high`，没有判定时为 `null`（只有配置了 LLM 判官才有需求，见 [model-config.zh.md](model-config.zh.md)）。有余效或已知需求时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。
 
@@ -969,7 +970,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 | `/events` | `event` → `meta` → `delta`… → `done` → `image_request`? → `final`。什么都没抽到，或抽到的是她不讲的事件：`event` → `final`。 |
 | `/life-choices/{choice_id}` | `resolved` → `meta` → `delta`… → `done` → `final`。她什么都没说时：`resolved` → `final`。 |
 
-任何一种都可能提前以终止帧 `error` 结束。
+任何一种都可能提前以终止帧 `error` 结束。她的模型返回推理时，这些帧之前或之间会出现带这条消息 `message_id` 的 `reasoning` 帧；它们可能排在 `meta` 之前，因为 `meta` 要等第一段可见文字。
 
 ```text
 data: {"type":"event","event":{"kind":"temp_work","category":"mid","offline":false,"started_at":"2026-11-10T08:00:00Z","ends_at":"2026-11-10T12:00:00Z","message_id":"019a6c1e-7f3a-7c0e-9d51-2b8f4f0f6a11","text":null}}
