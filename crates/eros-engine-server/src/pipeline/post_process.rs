@@ -684,7 +684,10 @@ async fn persist_affinity(
 
     match action {
         ActionType::Ghost => {
-            if let Err(e) = repo.record_ghost(&mut affinity, user_message_id).await {
+            if let Err(e) = repo
+                .record_ghost(&mut affinity, user_message_id, None)
+                .await
+            {
                 tracing::warn!("affinity record_ghost failed: {e}");
             }
             None

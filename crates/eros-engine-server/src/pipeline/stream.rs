@@ -7037,7 +7037,7 @@ pub(crate) fn run_stream_with(
                     tracing::warn!("stream: ghost mark failed: {e}");
                 }
                 if let Err(e) = affinity_repo
-                    .record_ghost(&mut affinity, Some(user_msg.user_message_id))
+                    .record_ghost(&mut affinity, Some(user_msg.user_message_id), None)
                     .await
                 {
                     tracing::warn!("stream: record_ghost failed: {e}");
