@@ -790,7 +790,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
   `reasoning = { enabled = false }` 或 `{ exclude = true }`（非 OpenRouter 端点用供应商对应的参数）可以关闭推理。帧在回复之前发出（见 [api-reference.zh.md](api-reference.zh.md)）。推理 token 计入该任务的 `max_tokens`，所以要和 `timeout_secs` 一起调高。回复要等判断器，首个 token 的延迟会增加判断器思考所花的时间。
 - **硬安全 guardrail**（在 LLM verdict 之后、规则引擎 fallback 之前强制执行）：前 10 条消息绝不 ghost，绝不连续 ghost 第三次（`ghost_streak ≥ 2` 否决；连两次是允许的），ghost cooldown 为一小时。
-- 每次判断器调用都会记录到 `companion_decision_events` 以供审计：`payload` 是模型返回的内容；`inputs`（JSONB，迁移 `0044`）冻结判断器当时看到的引擎计算状态——亲密度档位、耐心档位、`relationship_status` 与 `cold_war`、bond/chemistry 与六个原始轴，以及 `[需求]` 行里给判官看的需求（没有时为 `null`）。fire-and-forget 写入；历史行保持 `NULL`。
+- 每次判断器调用都会记录到 `companion_decision_events` 以供审计：`payload` 是模型返回的内容；`inputs`（JSONB，迁移 `0044`）冻结判断器当时看到的引擎计算状态——亲密度档位、耐心档位、`relationship_status` 与 `cold_war`、bond/chemistry 与六个原始轴，`[需求]` 行里给判官看的需求（没有时为 `null`），以及这段关系的 `goodwill`，goodwill 掷骰作用于这一轮时另有 `goodwill_roll`（见 [goodwill](affinity-model.zh.md#goodwill)）；后两者判官都看不到。fire-and-forget 写入；历史行保持 `NULL`。
 
 **图片能力上下文行。** 判断器上下文每轮必带一行——当本轮图片动作可用（请求带有 `image` 块，且 `[tasks.chat_image_prompt_compose]` 已配置——两者缺一不可）时为 `[图片能力] 本轮可发图=是`，否则为 `[图片能力] 本轮可发图=否`。prompt 作者应把 `本轮可发图=否` 当作硬约束（绝不要选 `reply_image` / `reply_text_image`——它们会被 `guard_action` 降级，白费 token 还会污染审计），把 `本轮可发图=是` 当作*允许*发图的开关，再按人格/语境决定要不要发（引擎不会因为"能发"就强制发图）。若下游 overlay 引用了这个 token，请逐字保留 `[图片能力] 本轮可发图=是/否`。
 
@@ -883,7 +883,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 `[tasks.world_stories_director]`、`[tasks.world_comment]` 也有这个字段，默认值
 相同。
 
-**`ghosting` 字段**（bool，默认 `true`）：面向下游产品的安全开关。设置 `ghosting = false` 可在*整个* PDE 路径上禁用 ghosting——包括 LLM verdict、规则 fallback 和纯规则引擎——从而确保 companion 永不沉默。适用于不希望出现静默轮次的产品。开关关闭时，离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`asleep`、两个聚会、`having_sex`，以及女性角色的 `out_shopping`）也永远不会被抽到，已经在进行的一段（包括存量的分开）也不再让轮次沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。
+**`ghosting` 字段**（bool，默认 `true`）：面向下游产品的安全开关。设置 `ghosting = false` 可在*整个* PDE 路径上禁用 ghosting——包括 LLM verdict、规则 fallback 和纯规则引擎——从而确保 companion 永不沉默。适用于不希望出现静默轮次的产品。开关关闭时，离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`asleep`、两个聚会、`having_sex`，以及女性角色的 `out_shopping`）也永远不会被抽到，已经在进行的一段（包括存量的分开）也不再让轮次沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)），也没有轮次会因 [goodwill](affinity-model.zh.md#goodwill) 被 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
 
 ### `[tasks.pde_wardrobe]` — 服装管家（opt-in）
 

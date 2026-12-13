@@ -17,7 +17,9 @@ break-up costs the chemistry line ([below](#what-a-break-up-costs)).
 
 On top of the six axes each session stores a [relationship status](#relationship-status):
 what the pair has agreed to be, moved only by life choices and two user actions,
-with a cold-war flag over it.
+with a cold-war flag over it. It also stores [goodwill](#goodwill): what she makes
+of the user as a person, which moves on judged turns and changes only the odds of
+a few outcomes.
 
 The judge (the LLM evaluator) only ever outputs ordinal buckets: a grade
 or a level, never a continuous number. The engine owns every score, every
@@ -254,7 +256,9 @@ A ghost the PDE decides never reaches `persist_with_event`: only
 `record_ghost` writes an all-zero `effective_deltas`; no axis moves at all, but
 the reset `updated_at` restarts the decay clock of [Time](#time). The ghost the engine imposes
 during an offline stretch moves none of them (see
-[ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)).
+[ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)). A
+[goodwill](#goodwill) ghost is her choice and goes through `record_ghost` like the
+PDE's.
 
 ### Refused actions
 
@@ -265,7 +269,8 @@ except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert, an ice t
 user's ask to smoke, smoke weed, drink, eat hot pot or cook with her, or to treat her to a meal
 or a milk tea or have her treat, when she does not (or, for her treat, when she loves money), which a
 roll can refuse whatever the judge says
-([persona settings](life-events-needs.md#persona-settings)).
+([persona settings](life-events-needs.md#persona-settings)). The taste keys and
+[goodwill](#goodwill) can decide an action before the judge too.
 
 - **Accepted:** nothing special. The affinity judge sees the action in the
   user text and grades the turn as usual.
@@ -273,9 +278,9 @@ roll can refuse whatever the judge says
   position inside the lower tier: a tier-1 line lands in tier −1 (`0.10` goes to `−0.05`), and a
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
-  `fight_together`, `toilet_together`, `smoke_weed_together`, `scuba_dive_together`,
-  `surf_together`, `windsurf_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`,
-  `spar_together`, `hunt_together`), an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
+  `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`,
+  `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`), the water group's
+  `scuba_dive_together`, `surf_together` and `windsurf_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
   `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
@@ -785,6 +790,87 @@ tier −1 speaking as tier 1. The three labels below zero read:
 | `hatred` | You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties. |
 | `resentment` | Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive. |
 
+## Goodwill
+
+Goodwill is what she makes of the user as a person: their character, read from
+how they treat her. The two lines say where the pair stands; goodwill stands
+apart from them, and from the status. It is one value per relationship (per
+session, as the axes are), so each persona has her own view of a user, in
+`−1..=1`, starting at `0`. It has no judge of its own: the affinity judge's
+endpoint levels move it. It changes probabilities only, and it reaches no prompt,
+no composer input and no reply text.
+
+### How goodwill moves
+
+Each committed affinity evaluation moves it by the endpoint levels the judge
+read that turn:
+
+```
+step = 0
+if warmth level == 3:   step += 0.01      (STEP_UP)
+if patience level == 1: step -= 0.05      (STEP_DOWN)
+goodwill = clamp(goodwill + step, −1, 1)
+```
+
+- One cold or offended turn weighs five warm ones. Level 2, the common verdict,
+  moves nothing, and neither does warmth 1 or patience 3.
+- It reads the judge's levels, not the derived `warmth` and `patience`: those
+  fold in the two lines it stands apart from, and derived patience at level 2,
+  the verdict of most turns, is at most `0.5`, so a cut on it would fall
+  through ordinary conversation.
+- A level the judge omitted moves nothing; a skipped or failed evaluation, the
+  turns inside a date among them, moves nothing.
+- A [date's settlement](#dates) is one step, from the activity judge's levels.
+- Nothing else moves it: no time decay, no reset on a status change, and no
+  move on a refused action's tier drop, a life-choice drop, a break-up's cost or
+  a ghost. A turn with a refused action still steps by its judged levels.
+
+The step runs in the same row-locked write as the turn's axes
+(`write_graded`, shared by `persist_with_event` and the date's settlement).
+
+### What goodwill changes
+
+Four rolls, each a uniform draw in `[0, 1)` made by the engine before the judge,
+independent of every other roll, on the goodwill read at the start of the turn
+(`g`). At `g = 0` none of them acts. They run on 1:1 chat turns only: not in a
+group, not on voice, not on a message she sends on her own, and not on her life
+choices.
+
+| | when | chance | then |
+|---|---|---|---|
+| accept an action | `g > 0`, on an action no rule refused and the [taste roll](life-events-needs.md#what-she-loves-and-dislikes) left to the judge | `0.3 × g` (`ACCEPT_SCALE`) | accepted before the judge |
+| refuse an action | `g < 0`, the same actions | `0.3 × (−g)` (`REFUSE_SCALE`) | refused before the judge |
+| answer while offline | `g > 0`, a text turn (no action, no forced image) while her foreground event is offline and ghosting is on | `0.5 × g` (`OFFLINE_REPLY_SCALE`) | the turn skips the offline ghost and runs as a normal turn |
+| ghost | `g < 0`, a text turn with ghosting on, outside a date, that she owes no reply and that the hard-safety protections allow | `0.3 × (−g)` (`GHOST_SCALE`) | the turn ghosts without the judge |
+
+- **Actions.** Every action that reaches the judge takes the roll, together
+  actions and gestures alike, `bluff`, `threaten` and `trick` (accepted, she
+  falls for it), the passion actions behind their compatibility gates, and a
+  `date` invitation. `break_up` and `propose` never do: the judge alone
+  decides them. A decided outcome joins the taste roll's: the judge's
+  `[用户动作]` line ends `，这次你会答应` or `，这次你不会答应` and the response in
+  effect holds whatever the judge answers, and a refusal costs what a refusal
+  of that action costs ([refused actions](#refused-actions)). The affinity judge
+  still grades the turn, so its levels move goodwill as on any turn.
+- **Offline.** The turn that skips the offline ghost goes to the judge and the
+  reply as any turn does, and the reply may itself be a ghost. Her offline event
+  stays in her context, so she answers as someone who is busy
+  ([offline kinds](life-events-needs.md#offline-kinds)).
+- **Ghosting.** A turn she owes a reply is never rolled: one that answers her
+  pending ask, one meant to speak of an offline stretch, a separation's end, a
+  false alarm, or a date that just ended, and a turn goodwill just carried past
+  the offline ghost. The ghost is her choice, so it reads as a PDE ghost does:
+  the user's row is marked ghosted and read, and `record_ghost` counts it
+  (`ghost_streak`, `total_ghosts`, `last_ghost_at`), so the hard-safety
+  protections bind it and the PDE's later ghosts alike
+  ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
+
+The judge never sees goodwill: it learns only an outcome a roll decided. The
+decision audit records it (`companion_decision_events.inputs.goodwill`, and
+`goodwill_roll` when a roll acted on the turn: `accept`, `refuse` or
+`offline_reply`). The six constants live in `eros-engine-core/src/goodwill.rs`
+and are not knobs.
+
 ## What reads affinity
 
 - `[relationship]` — the status line, the composed relation of the two tiers
@@ -839,6 +925,9 @@ tier −1 speaking as tier 1. The three labels below zero read:
   the six axes and the two labels, as an engine-recorded fact that its
   `user_relationship` must not contradict
   ([world-system.md](world-system.md#the-story-round)).
+- The goodwill rolls — goodwill as read at the start of a 1:1 turn decides
+  some actions before the judge, lets some offline text turns through and
+  ghosts some text turns ([goodwill](#goodwill)). No prompt reads it.
 
 ## `affinity.rs` vs `scope.rs`
 
@@ -929,6 +1018,12 @@ chat messages. Writing them leaves the row's `updated_at` alone, since that is
 the time-decay clock; an accepted break-up's write applies the decay and moves
 it ([what a break-up costs](#what-a-break-up-costs)).
 
+### Goodwill column
+
+`goodwill double precision NOT NULL DEFAULT 0` on `engine.companion_affinity`
+(migration `0099`), checked to `[-1, 1]`: the one carrier of
+[goodwill](#goodwill). A row written before the column reads `0`.
+
 ### Event rows
 
 Each delta turn appends one row to `engine.companion_affinity_events`:
@@ -945,7 +1040,9 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
   `decay_factor`, `units`. `cross_penalty_assessed` joins them whenever a
   turn was taxed; `tier_drop` (`bond` | `chemistry` | `both`) joins them on a turn
   whose refused action dropped that line, or both lines; `growth_scale` (`0.5`) joins them
-  on a turn whose positive growth was halved by the cold war. A life choice's
+  on a turn whose positive growth was halved by the cold war. A `ghost` row's
+  `context` is empty, but for `cause` (`goodwill`) on a [goodwill](#goodwill)
+  ghost. A life choice's
   own `life_choice` row has a `context` of `life_choice` and `choice_id`
   instead (see [above](#life-choice-drops-and-the-cold-war-halving)). A date's
   `activity` row adds `activity_id`, `turns`, `weight`, the judge's `reason`
@@ -974,7 +1071,8 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
 - `effective_line_deltas` — the exact per-turn bond/chemistry delta, served
   as `effective_deltas_computed`.
 - `state_after` — the whole post-turn vector, its `bond_tier` / `chem_tier`
-  signed.
+  signed, with `warmth_grade`, `patience_grade`, `goodwill`, `ghost_streak`,
+  `total_ghosts` and `updated_at`.
   `state_before` exists but is not served; replay is a direct query
   against `engine.companion_affinity_events`.
 
@@ -1015,6 +1113,7 @@ refreshed at read time (`apply_time_decay` + `refresh_endpoints`):
   "relationship_status": "none",
   "cold_war": false,
   "composed_relation": null,
+  "goodwill": 0.0,
   "ghost_streak": 0,
   "total_ghosts": 0,
   "updated_at": "2026-08-16T12:00:00.000000Z"
@@ -1034,8 +1133,10 @@ cold war is on. `composed_relation` is the key of the real tiers' cell, or
 `null` when both tiers are `1` or `−1`; while `relationship_status` is `ex` it
 is one of the twelve [ex relations](#the-ex-relations) instead and never
 `null`. The pair's compatibility is not applied
-([the composed relation](#the-composed-relation)). The life-choice answer and
-the date's end route return the same shape.
+([the composed relation](#the-composed-relation)). `goodwill` is the stored
+[goodwill](#goodwill), `−1..=1`, read-only. The life-choice answer (its JSON
+response and its stream's `resolved` frame) and the date's end route return the
+same shape.
 
 `GET /bff/v1/comp/affinity/{session_id}/event` returns the per-turn delta:
 
@@ -1061,7 +1162,7 @@ the date's end route return the same shape.
       "intimacy": 0.04, "patience": 0.44, "tension": 0.02,
       "bond": 0.15, "chemistry": 0.03,
       "bond_tier": 2, "chem_tier": 1,
-      "warmth_grade": 2, "patience_grade": 2,
+      "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.0,
       "ghost_streak": 0, "total_ghosts": 0,
       "updated_at": "…"
     },
@@ -1099,7 +1200,8 @@ Every scalar is domain-checked at boot: a non-finite or out-of-domain value
 keeps its default and logs a warning, so an env typo degrades to defaults
 instead of reaching the pipeline. The `0.35` pivot (= tier-2 upper bound)
 and `B_MAX = 1.5` are code constants, not knobs, structural commitments an
-env override could break.
+env override could break. So are goodwill's six constants
+([goodwill](#goodwill)).
 
 ## Source map
 
@@ -1107,6 +1209,8 @@ env override could break.
   pipeline, endpoint derivation, time decay, bond/chemistry scores, tiers,
   labels; a date's `grade_weighted`, `cap_line_shift` and
   `AffinityTuning::activity_weight`; `break_up_chemistry`
+- `crates/eros-engine-core/src/goodwill.rs` — goodwill's step (`stepped`) and
+  its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants
 - `crates/eros-engine-core/src/relationship.rs` — the statuses and their
   wording, `settle` (the transition table), `composed_relation`,
   `ex_relation`, `relation_name`,
@@ -1120,7 +1224,8 @@ env override could break.
   and the break-up write behind it, set_cold_war); its tables are in `migrations/0000_baseline.sql`, the
   `activity` event type in `migrations/0085_activities.sql`, the
   relationship columns and event type in `migrations/0088_relationship_status.sql`,
-  and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`
+  and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`;
+  `write_graded` steps goodwill, in `migrations/0099_affinity_goodwill.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — a date's settlement
   and the activity judge call
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`
@@ -1132,9 +1237,10 @@ env override could break.
 - `crates/eros-engine-server/src/prompt.rs` — affinity → attitude directive
   + eval prompt; `relationship_ground` (the `[relationship]` block)
 - `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx` (the
-  judge's `[关系]` line); the status gate on the user's `propose` and `break_up`
+  judge's `[关系]` line); the status gate on the user's `propose` and `break_up`;
+  the goodwill rolls and `record_goodwill_ghost`
 - `crates/eros-engine-server/src/routes/dto.rs` — `AffinitySnapshot`
-  (composite scores, labels, status, cold war, composed relation)
+  (composite scores, labels, status, cold war, composed relation, goodwill)
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF affinity
   surface (value + event)
 - Design spec: `docs/superpowers/specs/2026-08-16-affinity-40-design.md` —
@@ -1154,3 +1260,5 @@ env override could break.
   the tiers below zero, their names and composed relations
 - Design spec: `docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` —
   what a break-up costs, the ex relations
+- Design spec: `docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` —
+  goodwill, its step and its rolls

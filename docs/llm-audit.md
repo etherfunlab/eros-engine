@@ -987,7 +987,7 @@ as the tables of `0092` are.
 | No content (failures only), with reasoning | `{"reasoning": "…"}` |
 | No content, no reasoning | NULL |
 
-A parsed verdict includes `"needs"` when the judge rated them. `inputs` carries `"needs"`: the levels the `[需求]` line showed, or `null`.
+A parsed verdict includes `"needs"` when the judge rated them. `inputs` carries `"needs"`: the levels the `[需求]` line showed, or `null`. It also carries `"goodwill"`, the relationship's [goodwill](affinity-model.md#goodwill) read at the start of the turn, and `"goodwill_roll"` when a goodwill roll acted on the turn: `accept` or `refuse` when it decided the action before the judge, `offline_reply` when it let a text turn through while she is offline (absent otherwise). The judge's prompt carries neither.
 
 When the call falls back to another model, the reasoning of every attempt is kept, concatenated. A judge that streams reasoning but no content falls back to the rule engine; its row has status `empty` and `{"reasoning": "…"}`. The reasoning is the replay corpus for tuning the judge's `filter_prompt`.
 
