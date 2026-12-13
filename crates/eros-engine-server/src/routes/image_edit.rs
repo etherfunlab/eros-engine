@@ -424,7 +424,7 @@ async fn generate_reply_text(
     }
     // No carried outfit: the reply sent with an edited picture carries none
     // from an earlier picture (spec 2026-11-28-wardrobe-steward-design.md §6).
-    let (chat_req, injected_tags) = match build_reply_request_with(
+    let (mut chat_req, injected_tags) = match build_reply_request_with(
         state,
         &input,
         &plan,
@@ -447,6 +447,9 @@ async fn generate_reply_text(
             return TextOutcome::default();
         }
     };
+    // A chat reply written in the default tone, for the body rules that name
+    // tones.
+    chat_req.tone = Some(eros_engine_core::tone::Tone::Default.as_str().into());
     let model_for_audit = chat_req.model.clone();
     match state.openrouter.execute(chat_req).await {
         Ok(resp) => {
@@ -2284,6 +2287,47 @@ pattern = '\s*\[note:[^\]]*\]'
             .unwrap()
             .iter()
             .any(|r| String::from_utf8_lossy(&r.body).contains("you are a companion"))
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_text_half_reads_as_the_default_tone(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        let (_, mid) = seed_image_turn(&pool, session_id).await;
+
+        let mock = MockServer::start().await;
+        mount_editor_and_judge(&mock).await;
+        mount_companion(&mock).await;
+        let mut state = with_composer(test_state(pool.clone()), &mock.uri(), FULL_TURN_TOML);
+        state.openrouter = Arc::new((*state.openrouter).clone().with_openrouter_body_rules(vec![
+            eros_engine_llm::model_config::BodyRule {
+                tasks: None,
+                tones: Some(vec!["default".into()]),
+                params: json!({"marker": "d"}).as_object().unwrap().clone(),
+            },
+        ]));
+        let mut app = build_router(state);
+        let token = mint_test_jwt(user_id);
+        let (status, body) = send_request(
+            &mut app,
+            edit_req(
+                session_id,
+                mid,
+                &token,
+                json!({"instruction": "换套衣服", "persist_instruction": true, "reply_with_text": 1.0}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        let reqs = mock.received_requests().await.unwrap();
+        let companion: serde_json::Value = reqs
+            .iter()
+            .find(|r| String::from_utf8_lossy(&r.body).contains("you are a companion"))
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .expect("the text half ran");
+        assert_eq!(companion["marker"], "d", "{companion}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

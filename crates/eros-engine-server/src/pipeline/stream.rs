@@ -1477,8 +1477,8 @@ pub(crate) fn drive_chat_burst_for(
                     // empty text half is an accepted image-only reply, and the
                     // row/frames still flow so the trailing image_request fires.
                     let is_ghost = !plan_action.promises_image();
-                    let msg_ulid = Ulid::new();
-                    let msg_uuid: Uuid = msg_ulid.into();
+                    // The attempt's own id: its reasoning already went out
+                    // under it, and filtered mode persisted nothing there.
                     // Filtered mode never persists a superseded attempt, so both
                     // of its persist sites ARE concluding rows — no `truncated`
                     // gate needed here, unlike live mode.
@@ -33854,6 +33854,27 @@ data: [DONE]\n\n"
         assert_eq!(reasoning.len(), 1, "{frames:?}");
         assert!(reasoning[0].0 < meta[0].0, "{frames:?}");
         assert_eq!(reasoning[0].1, meta[0].1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_filtered_ghost_keeps_its_reasoning_id(pool: PgPool) {
+        let (_mock, _session_id, frames) = run_tone_turn_frames(
+            &pool,
+            "",
+            None,
+            None,
+            true,
+            ToneScene {
+                reply_sse: Some(reasoning_sse("deepseek/x", &["想了"], &[])),
+                ..Default::default()
+            },
+        )
+        .await;
+        let reasoning = frames_of(&frames, "reasoning");
+        let meta = frames_of(&frames, "meta");
+        assert_eq!(reasoning.len(), 1, "{frames:?}");
+        assert_eq!(meta.len(), 1, "{frames:?}");
+        assert_eq!(reasoning[0].1, meta[0].1, "{frames:?}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
