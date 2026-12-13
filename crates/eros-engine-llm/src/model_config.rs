@@ -536,7 +536,10 @@ pub struct DefaultConfig {
 
 /// One `[[providers.<name>.body]]` rule (spec 2026-08-02-provider-body-params):
 /// opaque params merged into the chat/completions wire body for the tasks it
-/// names. `tasks` omitted ⇒ every chat task this provider serves; `params` is
+/// names. `tasks` omitted ⇒ every chat task this provider serves; `tones`
+/// omitted ⇒ every call, else only a chat reply written in one of the named
+/// tones (spec 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3),
+/// ANDed with `tasks`; `params` is
 /// TOML→JSON passthrough the engine never interprets. Rules apply in
 /// declaration order; later rules win on key conflicts, and the merged params
 /// win over engine-built wire fields. Structural validation (non-empty params,
@@ -546,6 +549,8 @@ pub struct DefaultConfig {
 pub struct BodyRule {
     #[serde(default)]
     pub tasks: Option<Vec<String>>,
+    #[serde(default)]
+    pub tones: Option<Vec<String>>,
     pub params: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -3720,6 +3725,22 @@ impl ModelConfig {
                             return Err(format!(
                                 "[providers].{name}.body[{i}].params: `{key}` is engine-owned \
                                  wire structure and cannot be overridden"
+                            ));
+                        }
+                    }
+                    if let Some(tones) = &rule.tones {
+                        if tones.is_empty() {
+                            return Err(format!(
+                                "[providers].{name}.body[{i}].tones: empty array — omit the \
+                                 key to mean \"every tone\""
+                            ));
+                        }
+                        if let Some(t) = tones
+                            .iter()
+                            .find(|t| eros_engine_core::tone::Tone::from_name(t).is_none())
+                        {
+                            return Err(format!(
+                                "[providers].{name}.body[{i}].tones: unknown tone `{t}`"
                             ));
                         }
                     }
@@ -7161,6 +7182,27 @@ filter_prompt = "只根据产品资料作答。"
                 .unwrap_err();
             assert!(err.contains("engine-owned"), "{key}: {err}");
         }
+    }
+
+    #[test]
+    fn body_rule_tones_refuses_unknown_and_empty() {
+        for tones in ["[\"calm\"]", "[]"] {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[providers.venice]\nchat = \"https://v/chat\"\n\
+                 [[providers.venice.body]]\ntones = {tones}\nparams = {{ a = 1 }}\n"
+            ))
+            .unwrap();
+            let err = cfg
+                .validate_providers_with(|_| Some("k".into()))
+                .unwrap_err();
+            assert!(err.contains("body[0].tones"), "{tones}: {err}");
+        }
+        let cfg = ModelConfig::from_toml_str(
+            "[providers.venice]\nchat = \"https://v/chat\"\n\
+             [[providers.venice.body]]\ntones = [\"drowsy\"]\nparams = { a = 1 }\n",
+        )
+        .unwrap();
+        cfg.validate_providers_with(|_| Some("k".into())).unwrap();
     }
 
     #[test]

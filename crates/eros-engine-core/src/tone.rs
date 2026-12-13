@@ -48,6 +48,19 @@ impl Tone {
         }
     }
 
+    /// The tone named `name`, as [`Tone::as_str`] writes it.
+    pub fn from_name(name: &str) -> Option<Tone> {
+        match name {
+            "default" => Some(Tone::Default),
+            "emotional" => Some(Tone::Emotional),
+            "focused" => Some(Tone::Focused),
+            "erotic" => Some(Tone::Erotic),
+            "mean" => Some(Tone::Mean),
+            "drowsy" => Some(Tone::Drowsy),
+            _ => None,
+        }
+    }
+
     /// Whether the message is built on the `emotional` template: whatever
     /// holds for an `emotional` message holds for it (spec
     /// 2026-11-27-erotic-tone-design.md §7.3).
@@ -556,6 +569,21 @@ mod tests {
             EventKind::WAKES_FROM,
             [EventKind::AsleepTogether, EventKind::HavingSexTogether]
         );
+    }
+
+    #[test]
+    fn from_name_inverts_as_str() {
+        for t in [
+            Tone::Default,
+            Tone::Emotional,
+            Tone::Focused,
+            Tone::Erotic,
+            Tone::Mean,
+            Tone::Drowsy,
+        ] {
+            assert_eq!(Tone::from_name(t.as_str()), Some(t));
+        }
+        assert_eq!(Tone::from_name("calm"), None);
     }
 
     #[test]
