@@ -2715,7 +2715,8 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five actions
-    /// moved to the thrill group read the card's `risky` key.
+    /// moved to the thrill group, three of them now the water group, read the
+    /// card's `risky` key.
     #[test]
     fn the_taste_roll_reads_risky_for_the_moved_actions() {
         use crate::events::{PersonaTraits, Taste};
@@ -3078,7 +3079,13 @@ mod tests {
             (UserAction::HighSpeedRailTogether, UserAction::WalkTogether),
         ] {
             assert!(action.together_kind().is_some(), "{action:?}");
-            assert_eq!(action.group(), model.group(), "{action:?}");
+            // Sunbathing is a dry swim: general, outside the water group.
+            let group = if action == UserAction::SunbatheTogether {
+                Some(crate::events::ActionGroup::General)
+            } else {
+                model.group()
+            };
+            assert_eq!(action.group(), group, "{action:?}");
             assert_eq!(action.refusal_lines(), model.refusal_lines(), "{action:?}");
             assert_eq!(action.speaks_emotionally(), model.speaks_emotionally());
             assert!(!action.is_passion());
@@ -3236,6 +3243,36 @@ mod tests {
             let e = action_msg(a);
             assert_eq!(taste_roll(&e, &lover, 0.0), Some(ActionResponse::Accept));
             assert_eq!(taste_roll(&e, &hater, 0.99), Some(ActionResponse::Refuse));
+        }
+    }
+
+    /// Spec 2026-12-13-water-group-and-goodwill-design.md §2: the water group
+    /// is a label, so a persona whose `risky` is `love` with `sea_activities`
+    /// and `water` neutral still reads the sea actions on `risky` and a swim
+    /// on nothing.
+    #[test]
+    fn the_water_group_changes_no_taste_roll() {
+        use crate::events::{PersonaTraits, Taste};
+        let p = PersonaTraits {
+            risky: Taste::Love,
+            ..Default::default()
+        };
+        for a in [
+            UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
+            UserAction::ScubaDiveTogether,
+        ] {
+            let e = action_msg(a.clone());
+            assert_eq!(
+                taste_roll(&e, &p, 0.0),
+                Some(ActionResponse::Accept),
+                "{a:?}"
+            );
+            assert_eq!(taste_roll(&e, &p, 0.99), None, "{a:?}");
+        }
+        let swim = action_msg(UserAction::SwimTogether);
+        for roll in [0.0, 0.5, 0.99] {
+            assert_eq!(taste_roll(&swim, &p, roll), None, "{roll}");
         }
     }
 

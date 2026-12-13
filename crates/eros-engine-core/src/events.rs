@@ -70,6 +70,10 @@ pub enum ActionGroup {
     Thrill,
     /// Passion in the docs (spec 2026-11-27-passion-group-design.md §4).
     Sex,
+    /// Everyday water activities done together: swim, scuba dive, surf,
+    /// windsurf. A label: every reader treats it as it treated the kind's
+    /// former group (spec 2026-12-13-water-group-and-goodwill-design.md §2).
+    Water,
 }
 
 /// How far the `fkk` flag undresses a together kind (spec 2026-12-05-fkk-and-
@@ -1077,12 +1081,13 @@ impl EventKind {
     /// The group of a kind a together action places (spec 2026-11-27-
     /// together-action-groups-design.md §4.1; spec 2026-12-05-fkk-and-thrill-
     /// moves-design.md §4). The thrill group holds the adventure, crime, play
-    /// with fire, fight, toilet, weed, scuba, surf and ski kinds, and the
-    /// disco, rock-climbing and mushroom kinds (spec 2026-12-06-together-
-    /// actions-dances-items-habits-and-lucky-color-design.md §2); the naturism
-    /// counterparts of scuba, surf and ski (free diving, naked surf, naked
-    /// ski) stay in the naturism group. `None` for every kind no together action
-    /// places.
+    /// with fire, fight, toilet, weed and ski kinds, and the disco,
+    /// rock-climbing and mushroom kinds (spec 2026-12-06-together-actions-
+    /// dances-items-habits-and-lucky-color-design.md §2); the water group
+    /// holds swim, scuba dive, surf and windsurf (spec 2026-12-13-water-group-
+    /// and-goodwill-design.md §2). The naturism counterparts of swim, scuba,
+    /// surf and ski (skinny dip, free diving, naked surf, naked ski) stay in
+    /// the naturism group. `None` for every kind no together action places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {
@@ -1107,15 +1112,15 @@ impl EventKind {
             | FightingTogether
             | UsingToiletTogether
             | SmokingWeedTogether
-            | ScubaDivingTogether
-            | SurfingTogether
-            | WindsurfingTogether
             | SkiingTogether
             | DiscoTogether
             | RockClimbingTogether
             | EatingMushroomsTogether
             | SparringTogether
             | HuntingTogether => Some(ActionGroup::Thrill),
+            SwimmingTogether | ScubaDivingTogether | SurfingTogether | WindsurfingTogether => {
+                Some(ActionGroup::Water)
+            }
             WalkingTogether
             | JoggingTogether
             | YogaTogether
@@ -1125,7 +1130,6 @@ impl EventKind {
             | SmokingTogether
             | AsleepTogether
             | WorkingOutTogether
-            | SwimmingTogether
             | CyclingTogether
             | HikingTogether
             | FishingTogether
@@ -7625,15 +7629,14 @@ mod tests {
         );
         for (nude, clothed) in pairs {
             assert_eq!(nude.together_group(), Some(ActionGroup::Nude));
-            // Scuba, surf and ski are thrill (spec 2026-12-05-fkk-and-thrill-
-            // moves-design.md §4); every other clothed counterpart is general.
-            let group = if matches!(
-                clothed,
-                ScubaDivingTogether | SurfingTogether | WindsurfingTogether | SkiingTogether
-            ) {
-                ActionGroup::Thrill
-            } else {
-                ActionGroup::General
+            // Swim, scuba and surf are the water group (spec 2026-12-13-water-
+            // group-and-goodwill-design.md §2) and ski is thrill (spec
+            // 2026-12-05-fkk-and-thrill-moves-design.md §4); every other
+            // clothed counterpart is general.
+            let group = match clothed {
+                SwimmingTogether | ScubaDivingTogether | SurfingTogether => ActionGroup::Water,
+                SkiingTogether => ActionGroup::Thrill,
+                _ => ActionGroup::General,
             };
             assert_eq!(clothed.together_group(), Some(group), "{clothed:?}");
         }
@@ -7644,18 +7647,16 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: five kinds the
-    /// general group held read as thrill; their naturism counterparts stay.
+    /// general group held read as thrill, three of them now the water group
+    /// (spec 2026-12-13-water-group-and-goodwill-design.md §2); their naturism
+    /// counterparts stay.
     #[test]
-    fn five_general_kinds_moved_to_thrill() {
-        for k in [
-            UsingToiletTogether,
-            SmokingWeedTogether,
-            ScubaDivingTogether,
-            SurfingTogether,
-            WindsurfingTogether,
-            SkiingTogether,
-        ] {
+    fn five_general_kinds_moved_to_thrill_or_water() {
+        for k in [UsingToiletTogether, SmokingWeedTogether, SkiingTogether] {
             assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
+        }
+        for k in [ScubaDivingTogether, SurfingTogether, WindsurfingTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Water), "{k:?}");
         }
         for k in [
             FreeDivingTogether,
@@ -7664,6 +7665,47 @@ mod tests {
         ] {
             assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
         }
+    }
+
+    /// Spec 2026-12-13-water-group-and-goodwill-design.md §2: the four
+    /// everyday water kinds are the water group, a label every reader treats
+    /// as it treated the kind's former group.
+    #[test]
+    fn the_four_water_kinds_are_in_the_water_group() {
+        for k in [
+            SwimmingTogether,
+            ScubaDivingTogether,
+            SurfingTogether,
+            WindsurfingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Water), "{k:?}");
+            assert!(k.is_wet(), "{k:?}");
+            assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&k), "{k:?}");
+        }
+        for k in [
+            SkinnyDippingTogether,
+            FreeDivingTogether,
+            NakedSurfingTogether,
+        ] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
+        }
+        for k in [HotSpringTogether, SaunaTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
+        }
+        // The fkk undress reads the kind's naturism counterpart, not its group.
+        for k in [SwimmingTogether, ScubaDivingTogether, SurfingTogether] {
+            assert_eq!(k.undressed_by_fkk(true, true), Some(Undress::Half), "{k:?}");
+            assert_eq!(k.undressed_by_fkk(true, false), None, "{k:?}");
+            assert_eq!(k.undressed_by_fkk(false, true), None, "{k:?}");
+        }
+        assert_eq!(
+            WindsurfingTogether.undressed_by_fkk(true, true),
+            Some(Undress::Naked)
+        );
+        assert_eq!(
+            WindsurfingTogether.undressed_by_fkk(true, false),
+            Some(Undress::Naked)
+        );
     }
 
     /// Spec 2026-11-08-strip-and-world-setting-design.md §4; spec
@@ -9349,7 +9391,7 @@ mod tests {
     /// Six together kinds that mirror existing ones (spec
     /// 2026-11-28-dives-ski-and-surf-together-design.md): each has every
     /// property of its model but its name, for a nude kind its clothed
-    /// counterpart and, for a clothed kind, its group (thrill).
+    /// counterpart and, for the clothed ski, its group (thrill).
     #[test]
     fn the_dives_the_ski_and_the_surf_mirror_their_models() {
         use EventKind::*;
@@ -9392,13 +9434,9 @@ mod tests {
                 "{kind:?} is placed, never drawn"
             );
             assert!(!EventKind::ALL.contains(&kind), "{kind:?} is never drawn");
-            // The one property the three clothed kinds do not take from their
-            // model: they are thrill (spec 2026-12-05-fkk-and-thrill-moves-
-            // design.md §4).
-            let group = if matches!(
-                kind,
-                ScubaDivingTogether | SurfingTogether | WindsurfingTogether | SkiingTogether
-            ) {
+            // The one property the clothed ski does not take from its model:
+            // it is thrill (spec 2026-12-05-fkk-and-thrill-moves-design.md §4).
+            let group = if kind == SkiingTogether {
                 Some(ActionGroup::Thrill)
             } else {
                 model.together_group()
@@ -9451,8 +9489,13 @@ mod tests {
             WindsurfingTogether,
             SkiingTogether,
         ] {
+            let group = if clothed == SkiingTogether {
+                ActionGroup::Thrill
+            } else {
+                ActionGroup::Water
+            };
             assert_eq!(clothed.clothed_counterpart(), None);
-            assert_eq!(clothed.together_group(), Some(ActionGroup::Thrill));
+            assert_eq!(clothed.together_group(), Some(group), "{clothed:?}");
         }
     }
 
@@ -9619,7 +9662,9 @@ mod tests {
     /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
     /// design.md §2: each of the seven has every property of the kind it
     /// mirrors, but the ones the spec names. None has a naturism twin, so
-    /// `fkk` leaves both of them bare whatever the pair.
+    /// `fkk` leaves both of them bare whatever the pair. Sunbathing is a dry
+    /// swim and stays general, outside the water group (spec 2026-12-13-water-
+    /// group-and-goodwill-design.md §2).
     #[test]
     fn the_seven_together_kinds_of_v2_10_2_mirror_their_models() {
         for (kind, model, wire) in [
@@ -9654,7 +9699,12 @@ mod tests {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(EventKind::parse(wire), Some(kind));
             assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
-            assert_eq!(kind.together_group(), model.together_group(), "{kind:?}");
+            let group = if kind == SunbathingTogether {
+                Some(ActionGroup::General)
+            } else {
+                model.together_group()
+            };
+            assert_eq!(kind.together_group(), group, "{kind:?}");
             assert_eq!(kind.category(), model.category(), "{kind:?}");
             assert_eq!(kind.slot(), model.slot(), "{kind:?}");
             assert_eq!(kind.place(), model.place(), "{kind:?}");
