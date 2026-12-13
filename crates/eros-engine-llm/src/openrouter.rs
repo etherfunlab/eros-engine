@@ -1635,8 +1635,14 @@ mod tests {
             .iter()
             .map(|r| serde_json::from_slice(&r.body).unwrap())
             .collect();
-        assert_eq!(bodies[0]["reasoning"], serde_json::json!({"enabled": false}));
-        assert_eq!(bodies[1]["reasoning"], serde_json::json!({"effort": "medium"}));
+        assert_eq!(
+            bodies[0]["reasoning"],
+            serde_json::json!({"enabled": false})
+        );
+        assert_eq!(
+            bodies[1]["reasoning"],
+            serde_json::json!({"effort": "medium"})
+        );
         for b in &bodies {
             assert!(b.get("tone").is_none(), "tone is routing only: {b}");
         }

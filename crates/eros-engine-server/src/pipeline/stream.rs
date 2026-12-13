@@ -201,8 +201,13 @@ pub enum ProtocolFrame {
     Cast {
         speakers: Vec<CastEntry>,
     },
-    /// One reasoning delta from the judge (1:1) or the director (group). Display only.
+    /// One reasoning delta. Display only. With `message_id` it is the
+    /// reasoning of that reply (spec
+    /// 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §4); without
+    /// one it is the judge's (1:1) or the director's (group).
     Reasoning {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message_id: Option<String>,
         content: String,
     },
     /// Group turns: one speaker failed; the turn continues with the next.
@@ -652,6 +657,11 @@ pub(crate) fn drive_chat_burst_for(
     speaker_session_id: Option<Uuid>,
     tone: Option<eros_engine_core::tone::Tone>,
 ) -> impl futures_util::Stream<Item = ProtocolFrame> + Send + 'static {
+    // The reply's tone selects the body rules that name tones; a reply with
+    // no tone drawn reads as `default` (spec
+    // 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3).
+    let mut req = req;
+    req.tone = Some(tone.unwrap_or_default().as_str().into());
     async_stream::stream! {
         let chat_repo = ChatRepo { pool: &state.pool };
         if chain.is_empty() {
@@ -826,6 +836,14 @@ pub(crate) fn drive_chat_burst_for(
                             };
                             match item {
                                 Ok(c) => {
+                                    // The reply's reasoning goes out as it comes:
+                                    // display only, past the scrubber, not text.
+                                    if let Some(content) = c.reasoning {
+                                        yield ProtocolFrame::Reasoning {
+                                            message_id: Some(ulid_string(msg_ulid)),
+                                            content,
+                                        };
+                                    }
                                     // `execute_stream` filters empty deltas to None
                                     // (openrouter.rs `.filter(|s| !s.is_empty())`),
                                     // so a present `content` is always a real token.
@@ -1332,6 +1350,14 @@ pub(crate) fn drive_chat_burst_for(
                         };
                         match item {
                             Ok(c) => {
+                                // The reply's reasoning streams live even while
+                                // its text is held for the output filter.
+                                if let Some(content) = c.reasoning {
+                                    yield ProtocolFrame::Reasoning {
+                                        message_id: Some(ulid_string(msg_ulid)),
+                                        content,
+                                    };
+                                }
                                 // Empty deltas are already filtered to None by
                                 // execute_stream, so a present `content` is a real
                                 // upstream token — ttft is not tripped by role/
@@ -6790,7 +6816,7 @@ pub(crate) fn run_stream_with(
                         while let Some(step) = steps.next().await {
                             match step {
                                 crate::pipeline::reasoning_call::JudgeStep::Reasoning(content) => {
-                                    yield ProtocolFrame::Reasoning { content };
+                                    yield ProtocolFrame::Reasoning { message_id: None, content };
                                 }
                                 crate::pipeline::reasoning_call::JudgeStep::Finished(r) => finished = Some(r),
                             }
@@ -9266,10 +9292,20 @@ mod tests {
             serde_json::json!({"type":"cast","speakers":[{"member_session_id": s.to_string(),"action_type":"reply_text_image"}]})
         );
         let r = serde_json::to_value(&ProtocolFrame::Reasoning {
+            message_id: None,
             content: "想".into(),
         })
         .unwrap();
         assert_eq!(r, serde_json::json!({"type":"reasoning","content":"想"}));
+        let r = serde_json::to_value(&ProtocolFrame::Reasoning {
+            message_id: Some("01J".into()),
+            content: "想".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            r,
+            serde_json::json!({"type":"reasoning","message_id":"01J","content":"想"})
+        );
         let e = serde_json::to_value(&ProtocolFrame::SpeakerError {
             speaker_session_id: s,
             code: StreamErrorCode::UpstreamUnavailable,
@@ -33254,6 +33290,10 @@ data: [DONE]\n\n"
         /// this many seconds ago: after `EARLIER-REPLY` (a minute ago) at
         /// 5, before it at 90.
         woke: Option<(eros_engine_core::events::EventKind, f64)>,
+        /// `[[providers.openrouter.body]]` rules on the turn's client.
+        body_rules: Vec<eros_engine_llm::model_config::BodyRule>,
+        /// The reply's SSE body; `None` is the plain `REPLY`.
+        reply_sse: Option<String>,
     }
 
     /// One 1:1 turn after an earlier exchange (`EARLIER-USER` /
@@ -33279,6 +33319,20 @@ data: [DONE]\n\n"
         filtered: bool,
         scene: ToneScene,
     ) -> (wiremock::MockServer, Uuid) {
+        let (mock, session_id, _frames) =
+            run_tone_turn_frames(pool, tones, verdict, action, filtered, scene).await;
+        (mock, session_id)
+    }
+
+    /// [`run_tone_turn_at`], with the turn's frames.
+    async fn run_tone_turn_frames(
+        pool: &PgPool,
+        tones: &str,
+        verdict: Option<serde_json::Value>,
+        action: Option<eros_engine_core::types::UserAction>,
+        filtered: bool,
+        scene: ToneScene,
+    ) -> (wiremock::MockServer, Uuid, Vec<ProtocolFrame>) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::{body_string_contains, path as wm_path};
@@ -33319,7 +33373,7 @@ data: [DONE]\n\n"
                 .mount(&mock)
                 .await;
         }
-        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
+        let chat_body = scene.reply_sse.clone().unwrap_or_else(|| "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n".to_string());
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("deepseek/x"))
             .respond_with(
@@ -33420,7 +33474,8 @@ data: [DONE]\n\n"
             eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
                 "k".into(),
                 format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
+            )
+            .with_openrouter_body_rules(scene.body_rules.clone()),
         );
 
         for (role, content, mins) in [
@@ -33493,7 +33548,7 @@ data: [DONE]\n\n"
                 .any(|f| matches!(f, ProtocolFrame::Error { .. })),
             "the turn must not error: {frames:?}"
         );
-        (mock, session_id)
+        (mock, session_id, frames)
     }
 
     /// The chat call's `messages`, as sent.
@@ -33532,6 +33587,273 @@ data: [DONE]\n\n"
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("companion_decision_events row must land within timeout");
+    }
+
+    fn marker_rule(tones: &[&str], marker: &str) -> eros_engine_llm::model_config::BodyRule {
+        eros_engine_llm::model_config::BodyRule {
+            tasks: None,
+            tones: Some(tones.iter().map(|t| t.to_string()).collect()),
+            params: serde_json::json!({ "marker": marker })
+                .as_object()
+                .unwrap()
+                .clone(),
+        }
+    }
+
+    /// The chat call's body, as sent.
+    async fn tone_chat_body(mock: &wiremock::MockServer) -> serde_json::Value {
+        let reqs = mock.received_requests().await.unwrap();
+        serde_json::from_str(&chat_request_body(&reqs)).unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_toned_turn_sends_its_tone_rule(pool: PgPool) {
+        let rules = vec![
+            marker_rule(&["emotional"], "emo"),
+            marker_rule(&["default"], "d"),
+        ];
+        let (mock, session_id) = run_tone_turn_at(
+            &pool,
+            "tones = { emotional = 1.0 }",
+            None,
+            None,
+            false,
+            ToneScene {
+                body_rules: rules.clone(),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            tone_reply_metadata(&pool, session_id).await["tone"],
+            "emotional"
+        );
+        assert_eq!(tone_chat_body(&mock).await["marker"], "emo");
+
+        let (mock, session_id) = run_tone_turn_at(
+            &pool,
+            "tones = { emotional = 1e-12 }",
+            None,
+            None,
+            false,
+            ToneScene {
+                body_rules: rules,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            tone_reply_metadata(&pool, session_id).await["tone"],
+            "default"
+        );
+        assert_eq!(tone_chat_body(&mock).await["marker"], "d");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_untoned_turn_matches_default(pool: PgPool) {
+        let (mock, session_id) = run_tone_turn_at(
+            &pool,
+            "",
+            None,
+            None,
+            false,
+            ToneScene {
+                body_rules: vec![marker_rule(&["default"], "d")],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(tone_reply_metadata(&pool, session_id)
+            .await
+            .get("tone")
+            .is_none());
+        assert_eq!(tone_chat_body(&mock).await["marker"], "d");
+    }
+
+    /// One SSE body: `reasoning` deltas, then `content` deltas, then `[DONE]`.
+    fn reasoning_sse(model: &str, reasoning: &[&str], content: &[&str]) -> String {
+        let mut body = String::new();
+        for r in reasoning {
+            body.push_str(&format!(
+                "data: {}\n\n",
+                serde_json::json!({"choices":[{"delta":{"reasoning": r}}],"model": model})
+            ));
+        }
+        for c in content {
+            body.push_str(&format!(
+                "data: {}\n\n",
+                serde_json::json!({"choices":[{"delta":{"content": c}}],"model": model,"id":"g-r"})
+            ));
+        }
+        body.push_str("data: [DONE]\n\n");
+        body
+    }
+
+    /// A reply burst over `hops` (model, SSE body), first to last.
+    async fn reasoning_burst(pool: &PgPool, hops: &[(&str, String)]) -> Vec<ProtocolFrame> {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        use wiremock::matchers::{body_partial_json, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        for (model, body) in hops {
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_partial_json(serde_json::json!({"model": model})))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-type", "text/event-stream")
+                        .set_body_raw(body.clone(), "text/event-stream"),
+                )
+                .mount(&mock)
+                .await;
+        }
+        let user_id = Uuid::new_v4();
+        let (_g, _instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let user_message_id = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "hi",
+                "01JREASONINGBURST00000000A",
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let req = eros_engine_llm::openrouter::ChatRequest {
+            model: hops[0].0.into(),
+            fallback_model: hops[1..].iter().map(|(m, _)| m.to_string()).collect(),
+            messages: vec![eros_engine_llm::openrouter::ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            max_tokens: 64,
+            task: Some("chat_companion".into()),
+            ..Default::default()
+        };
+        let chain = crate::byok::reply_chain(&req, None);
+        let burst = drive_chat_burst(
+            std::sync::Arc::new(state),
+            session_id,
+            user_message_id,
+            FrameActionType::Reply,
+            "reply",
+            ActionType::ReplyText,
+            req,
+            None,
+            None,
+            vec![],
+            None,
+            Default::default(),
+            Default::default(),
+            None,
+            std::sync::Arc::new(std::sync::Mutex::new(BurstOutcome::default())),
+            chain,
+        );
+        Box::pin(burst).collect().await
+    }
+
+    /// `(index, message_id)` of every frame of `kind` (`meta` / `reasoning` /
+    /// `delta`) carrying a message id.
+    fn frames_of(frames: &[ProtocolFrame], kind: &str) -> Vec<(usize, String)> {
+        frames
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| match (kind, f) {
+                ("meta", ProtocolFrame::Meta { message_id, .. }) => Some((i, message_id.clone())),
+                ("delta", ProtocolFrame::Delta { message_id, .. }) => Some((i, message_id.clone())),
+                (
+                    "reasoning",
+                    ProtocolFrame::Reasoning {
+                        message_id: Some(id),
+                        ..
+                    },
+                ) => Some((i, id.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn reply_reasoning_streams_with_its_message_id(pool: PgPool) {
+        let frames = reasoning_burst(
+            &pool,
+            &[("r/x", reasoning_sse("r/x", &["先想", "再说"], &["你好"]))],
+        )
+        .await;
+        let meta = frames_of(&frames, "meta");
+        let reasoning = frames_of(&frames, "reasoning");
+        let delta = frames_of(&frames, "delta");
+        assert_eq!(reasoning.len(), 2, "{frames:?}");
+        assert!(meta[0].0 < reasoning[0].0, "after meta: {frames:?}");
+        assert!(
+            reasoning[1].0 < delta[0].0,
+            "before the first delta: {frames:?}"
+        );
+        for (_, id) in &reasoning {
+            assert_eq!(id, &meta[0].1);
+        }
+        let texts: Vec<&str> = frames
+            .iter()
+            .filter_map(|f| match f {
+                ProtocolFrame::Reasoning { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["先想", "再说"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn fallback_reasoning_carries_the_new_message_id(pool: PgPool) {
+        let broken = format!(
+            "data: {}\n\ndata: {{not-json\n\n",
+            serde_json::json!({"choices":[{"delta":{"reasoning":"甲"}}]})
+        );
+        let frames = reasoning_burst(
+            &pool,
+            &[
+                ("r/x", broken),
+                ("f/x", reasoning_sse("f/x", &["乙"], &["你好"])),
+            ],
+        )
+        .await;
+        let reasoning = frames_of(&frames, "reasoning");
+        let meta = frames_of(&frames, "meta");
+        assert_eq!(reasoning.len(), 2, "{frames:?}");
+        assert_ne!(reasoning[0].1, reasoning[1].1);
+        assert_eq!(reasoning[1].1, meta.last().unwrap().1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn filtered_turn_streams_reasoning_before_meta(pool: PgPool) {
+        let (_mock, _session_id, frames) = run_tone_turn_frames(
+            &pool,
+            "",
+            None,
+            None,
+            true,
+            ToneScene {
+                reply_sse: Some(reasoning_sse("deepseek/x", &["先想"], &["REPLY"])),
+                ..Default::default()
+            },
+        )
+        .await;
+        let reasoning = frames_of(&frames, "reasoning");
+        let meta = frames_of(&frames, "meta");
+        assert_eq!(reasoning.len(), 1, "{frames:?}");
+        assert!(reasoning[0].0 < meta[0].0, "{frames:?}");
+        assert_eq!(reasoning[0].1, meta[0].1);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

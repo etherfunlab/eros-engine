@@ -986,19 +986,23 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             .cue(rung, &traits, g.persona.genome.tip_personality.as_deref()),
     });
 
+    // The final tone of a message for which a roll was made; a lost
+    // `erotic` roll on a message with no tone of its own is `default`.
+    let tone = if erotic {
+        Some(eros_engine_core::tone::Tone::Erotic)
+    } else if emotional {
+        Some(eros_engine_core::tone::Tone::Emotional)
+    } else {
+        erotic_p.map(|_| eros_engine_core::tone::Tone::Default)
+    };
+    // The body rules that name tones read an untoned message as `default`.
+    chat_req.tone = Some(tone.unwrap_or_default().as_str().into());
+
     Ok(Prepared {
         chat_req,
         plan,
         injected_tags,
-        // The final tone of a message for which a roll was made; a lost
-        // `erotic` roll on a message with no tone of its own is `default`.
-        tone: if erotic {
-            Some(eros_engine_core::tone::Tone::Erotic)
-        } else if emotional {
-            Some(eros_engine_core::tone::Tone::Emotional)
-        } else {
-            erotic_p.map(|_| eros_engine_core::tone::Tone::Default)
-        },
+        tone,
         chemistry,
         before,
         last_scene: facts.last_scene,
@@ -2555,6 +2559,14 @@ pub(crate) fn greet_stream(
                                 break;
                             }
                         };
+                        // Her reasoning goes out as it comes, ahead of `meta`
+                        // when it precedes any visible text.
+                        if let Some(content) = chunk.reasoning {
+                            yield ProtocolFrame::Reasoning {
+                                message_id: Some(message_id.clone()),
+                                content,
+                            };
+                        }
                         if let Some(content) = chunk.content {
                             acc.push_str(&content);
                             held.push_str(&scrubber.push(&content));
@@ -2893,6 +2905,48 @@ mod stream_tests {
         assert_eq!(done["truncated"], false);
         assert!(done["sent_at"].is_string());
         assert_eq!(frames[5]["retries_chat"], 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn stream_sends_the_messages_tone_rule(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["你来啦"]))).await;
+        let mut state = state_for(pool.clone(), &mock.uri());
+        state.openrouter = Arc::new((*state.openrouter).clone().with_openrouter_body_rules(vec![
+            eros_engine_llm::model_config::BodyRule {
+                tasks: None,
+                tones: Some(vec!["default".into()]),
+                params: json!({"marker": "d"}).as_object().unwrap().clone(),
+            },
+        ]));
+        let g = greeting(&state).await;
+        run(&state, g, None).await;
+        let body: serde_json::Value =
+            serde_json::from_slice(&mock.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(
+            body["marker"], "d",
+            "an untoned message reads as default: {body}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn stream_forwards_reasoning_with_the_message_id(pool: PgPool) {
+        let mock = MockServer::start().await;
+        let body = format!(
+            "data: {}\n\n{}",
+            json!({"id": "gen-s", "model": "served", "choices": [{"delta": {"reasoning": "想想"}}]}),
+            sse(&["你来啦"])
+        );
+        mount(&mock, "primary", streamed(body)).await;
+        let state = state_for(pool.clone(), &mock.uri());
+        let g = greeting(&state).await;
+        let frames = run(&state, g, None).await;
+        assert_eq!(
+            types(&frames),
+            ["reasoning", "meta", "delta", "done", "final"]
+        );
+        assert_eq!(frames[0]["content"], "想想");
+        assert_eq!(frames[0]["message_id"], frames[1]["message_id"]);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

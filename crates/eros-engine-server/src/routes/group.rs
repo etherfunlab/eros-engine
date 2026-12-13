@@ -1681,6 +1681,42 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn group_speaker_request_carries_default_tone(pool: PgPool) {
+        let rule = eros_engine_llm::model_config::BodyRule {
+            tasks: None,
+            tones: Some(vec!["default".into()]),
+            params: json!({"marker": "d"}).as_object().unwrap().clone(),
+        };
+        let mut f = fixture_with(pool, None, 200, None, "", |state| {
+            state.openrouter = std::sync::Arc::new(
+                (*state.openrouter)
+                    .clone()
+                    .with_openrouter_body_rules(vec![rule]),
+            );
+        })
+        .await;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01JGROUPTONEDEFAULT0000000"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let speakers: Vec<Value> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|r| serde_json::from_slice::<Value>(&r.body).ok())
+            .filter(|b| b["model"] == "chat-model")
+            .collect();
+        assert!(!speakers.is_empty());
+        for b in &speakers {
+            assert_eq!(b["marker"], "d", "{b}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_unparseable_director_falls_back(pool: PgPool) {
         let mut f = fixture(
             pool,

@@ -3006,7 +3006,10 @@ data: [DONE]\n\n";
             .expect("a reasoning frame");
         let m = body_text.find(r#""type":"meta""#).expect("a meta frame");
         assert!(r < m, "reasoning comes before meta: {body_text}");
-        assert!(body_text.contains("她在试探我"));
+        assert!(
+            body_text.contains(r#"{"type":"reasoning","content":"她在试探我"}"#),
+            "the judge's frame carries no message_id: {body_text}"
+        );
 
         wait_for_decision_row(&pool, session_id).await;
         let reasoning: Option<String> = sqlx::query_scalar(
