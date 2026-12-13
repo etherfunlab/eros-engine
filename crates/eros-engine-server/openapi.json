@@ -4497,7 +4497,8 @@
           "bond_label",
           "chemistry_label",
           "relationship_status",
-          "cold_war"
+          "cold_war",
+          "goodwill"
         ],
         "properties": {
           "bond": {
@@ -4542,6 +4543,11 @@
           "ghost_streak": {
             "type": "integer",
             "format": "int32"
+          },
+          "goodwill": {
+            "type": "number",
+            "format": "double",
+            "description": "What she makes of the user as a person, −1..=1. Read-only; moves only on\njudged turns."
           },
           "intimacy": {
             "type": "number",
