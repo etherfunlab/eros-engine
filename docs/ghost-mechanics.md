@@ -126,11 +126,30 @@ If the persona never ghosts → check that LLM affinity-evaluation is actually m
 While an offline life event of the persona is under way (`away_from_phone`, `busy`, `in_battle`, `asleep`, the two gatherings, `having_sex`, `out_shopping` for a female persona, `taken_away` after a declined `bail_out`, or a stored separation, `taking_space`; see [the events route](api-reference.md#post-v2compsessionsession_idevents), [the arrest](life-events-needs.md#the-arrest) and [stored data of the ask for space](life-events-needs.md#where-the-choice-is-stored)), every 1:1 text turn of that persona, in any of her sessions, ghosts without the judge and without the score above. Nothing on this page applies to it: it does not count towards `ghost_streak`, does not set `last_ghost_at`, and does not raise the threshold for later turns. It ends with the same three frames as any ghost.
 
 - The user's row is marked ghosted like any other, but it carries no read receipt (`read_at` stays absent): no judge read it, and it still carries none after the persona explains.
+- A text turn may still be answered on [goodwill](affinity-model.md#goodwill): while it is above `0`, a roll lets the turn through with a chance of `0.5 × goodwill`. That turn takes the normal path, judge and reply, and the reply may itself be a ghost; her offline event stays in her context, so she answers as someone who is busy. The decision audit records `goodwill_roll: "offline_reply"`.
 - A turn that carries a user action is the exception. An action (a give, a tip, a kiss) is interaction in person, which needs no phone, so the turn takes the normal path and is answered. So is a turn with `image.force = true`: a forced image turn is always `reply_image`.
 - An offline kind is drawn only where a ghost is allowed. With the `ghosting` switch ([model-config.md](model-config.md)) off (`ghosting = false`) none is drawn, and one already under way no longer silences turns, so the companion never goes silent. In a session with fewer than 10 user messages, the floor `ghost_permitted` enforces (rule 1 above), none is drawn either. A caller that does not want them leaves them out of `kinds` on the events route.
 - `busy`, `in_battle` and a female persona's `out_shopping` are announced in a message at intimacy rung 2 and up; the announcement does not end the silence, and it does not count as the explanation.
 
 When the stretch is over, the persona explains it in her next message in a session where she ghosted: a reply, an `/open` greeting or an event message. The explanation names what kept her away: she was asleep, busy, in the thick of a hard fight, shopping, at a gathering of her brothers or sisters, having sex, or not looking at her phone, and only now sees what was sent. After a stored separation, she marks the return in the session of that choice even if the user wrote nothing during it; in her other sessions it is marked only where messages were ghosted, as for any offline stretch. After she has written a message with text there, that is done; an image-only reply does not count.
+
+## Ghosting on goodwill
+
+While a session's [goodwill](affinity-model.md#goodwill) is below `0`, a 1:1 text turn may ghost before the judge, without the score above: with a chance of `0.3 × (−goodwill)`, drawn by the engine. Only a turn that meets every condition is rolled:
+
+- it carries no user action and no `image.force = true`;
+- the `ghosting` switch is on and the turn is not part of a [date](activities.md);
+- she owes no reply: the turn does not answer her pending ask (a typed answer to a life choice), and is not one meant to speak of an offline stretch, the end of a separation, a false alarm, or a date that just ended;
+- goodwill did not just carry it past the ghost the engine imposes ([above](#ghosting-the-engine-imposes));
+- `ghost_permitted` passes: rules 1–3 of the [protection layers](#four-protection-layers) bind it.
+
+Unlike the ghost the engine imposes, this one is her choice, so it is accounted as a PDE ghost is:
+
+- The user's row is marked ghosted and carries a read receipt (`read_at` is stamped): she saw it and let it go.
+- `record_ghost` counts it: `ghost_streak` and `total_ghosts` go up and `last_ghost_at` is set, so the cooldown, the no-third-in-a-row rule and the raised threshold apply after it, to the PDE's own ghosts as to this one. Its `ghost` event row's `context` is `{"cause": "goodwill"}`; a PDE ghost's is `{}`.
+- No judge ran: the turn is the three ghost frames, with no `reasoning` and no `body_state` frame, and no decision row is written. Goodwill itself does not move.
+
+The PDE's own ghost proposals are unchanged.
 
 ## What ghosting is not
 
@@ -143,7 +162,9 @@ When the stretch is over, the persona explains it in her next message in a sessi
 
 - `crates/eros-engine-core/src/ghost.rs` — score + ghost_permitted + decide (12 unit tests)
 - `crates/eros-engine-server/src/pipeline/stream.rs::run_stream` — the `ActionType::Ghost` arm: stamps the row and records the ghost, building no chat request
-- `crates/eros-engine-store/src/affinity.rs::record_ghost` — persistence (increments streak, total_ghosts, last_ghost_at), plus a zero-delta `companion_affinity_events` row with `event_type='ghost'`
+- `crates/eros-engine-store/src/affinity.rs::record_ghost` — persistence (increments streak, total_ghosts, last_ghost_at), plus a zero-delta `companion_affinity_events` row with `event_type='ghost'` and, when given, `context.cause`
+- `crates/eros-engine-core/src/goodwill.rs` — `replies_offline` and `ghosts`, the two goodwill rolls on a text turn
+- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream` — the goodwill rolls ahead of the judge: the offline reply, and the goodwill ghost (`goodwill_ghost`, `owes_reply`, `record_goodwill_ghost`)
 - `crates/eros-engine-server/src/pipeline/stream.rs::run_stream` — the offline branch ahead of the judge: marks the row ghosted, yields the ghost frames, and calls neither the judge nor `record_ghost`
 - `crates/eros-engine-store/src/events.rs::EventRepo` — `current` (the event under way at a turn's own row), `unexplained_offline` (whether a ghosted stretch still awaits its explanation) and `unresolved_scare` (whether a false alarm told in the session still awaits its resolution)
 - `crates/eros-engine-store/src/chat.rs::mark_user_message_ghosted` — sets `chat_messages.ghost_decision = true` on the user row, so replay can tell a ghost outcome from a still-generating turn

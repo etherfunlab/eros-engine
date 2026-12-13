@@ -125,11 +125,30 @@ score = (1−0.05)×0.4 + (1−0.05)×0.4 + 0×0.2
 角色的离线类生活事件进行期间（`away_from_phone`、`busy`、`in_battle`、`asleep`、两个聚会、`having_sex`、女性角色的 `out_shopping`、`bail_out` 被拒绝之后的 `taken_away`，或存量的分开 `taking_space`；见 [events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)、[被捕](life-events-needs.zh.md#被捕)和[提出分开的存量数据](life-events-needs.zh.md#选择存在哪)），她任何一个 session 里的每一轮 1:1 文字消息都会被 ghost，不经过判官，也不经过上面的打分。本页的其他规则都不适用于它：它不计入 `ghost_streak`，不写 `last_ghost_at`，也不会抬高之后各轮的阈值。它和任何一次 ghost 一样，以同样的三帧收尾。
 
 - 用户那一行和其他被 ghost 的行一样标记为已 ghost，但没有回执（`read_at` 不出现）：没有判官读过它，角色解释之后它依然没有回执。
+- 文字轮次仍可能因 [goodwill](affinity-model.zh.md#goodwill) 得到回复：goodwill 高于 `0` 时，engine 掷一次，以 `0.5 × goodwill` 的概率放行这一轮。放行的轮次走正常路径，经过判官、生成回复，回复本身也可能是 ghost；她的离线事件仍在她的上下文里，所以她是以正在忙的口吻回复。决策审计记下 `goodwill_roll: "offline_reply"`。
 - 带用户动作的轮次是例外。动作（送礼、打赏、亲吻这类）在语义上是线下互动，用不着手机，所以这一轮走正常路径并得到回复。带 `image.force = true` 的轮次也一样：强制出图的轮次永远是 `reply_image`。
 - 离线类种类只在允许 ghost 的地方才会抽到。`ghosting` 开关（见 [model-config.zh.md](model-config.zh.md)）关闭（`ghosting = false`）时一个也抽不到，已经在进行的一段也不再让轮次沉默，companion 不会沉默。用户消息不足 10 条的会话（`ghost_permitted` 守的就是这个下限，见上面的规则 1）里也抽不到。调用方完全不想要它们，就在 events 路由的 `kinds` 里不写。
 - `busy`、`in_battle` 和女性角色的 `out_shopping` 在 intimacy 档 2 及以上会用一条消息讲出来；这条消息不会结束沉默，也不算解释。
 
 这段时间结束后，在被 ghost 过的会话里，角色会在她的下一条消息里解释这件事：回复、`/open` 开场白或事件消息都可以。解释会说出是什么让她联系不上：她刚才睡着了、在忙、在打一场硬仗、在逛街、在兄弟或姐妹的聚会上、在做爱，或没看手机，对方那时发来的消息她现在才看到。存量的分开结束后，在那次选择所在的会话里，哪怕用户在分开期间什么都没发，她也会把归来标出来；在她的其他会话里，只有被 ghost 过消息的才会标，和任何离线类一样。她在那里写过一条带文字的消息之后，这件事就了结了；只有图的回复不算。
+
+## 因 goodwill 而 ghost
+
+会话的 [goodwill](affinity-model.zh.md#goodwill) 低于 `0` 时，一轮 1:1 文字消息可能在判官之前就被 ghost，不经过上面的打分：概率为 `0.3 × (−goodwill)`，由 engine 掷。只有同时满足下面每一条的轮次才掷：
+
+- 不带用户动作，也不带 `image.force = true`；
+- `ghosting` 开关打开，且这一轮不在[约会](activities.zh.md)里；
+- 这一轮她不欠回复：它不是在回答她待答的请求（用文字回答生活选择），也不是要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的那一轮；
+- goodwill 没有刚刚让它越过 engine 强制的 ghost（见[上文](#engine-强制的-ghost)）；
+- `ghost_permitted` 通过：[四层保护](#四層保護)的规则 1–3 对它同样有效。
+
+和 engine 强制的 ghost 不同，这一次是她自己的选择，所以和 PDE 的 ghost 一样记账：
+
+- 用户那一行标记为已 ghost，并带回执（写入 `read_at`）：她看到了，选择不回。
+- `record_ghost` 计入它：`ghost_streak` 和 `total_ghosts` 加一，写入 `last_ghost_at`，所以之后冷静期、不连续第三次和升高的阈值都生效，对 PDE 自己的 ghost 和对它都一样。它那一行 `ghost` 事件的 `context` 是 `{"cause": "goodwill"}`；PDE 的 ghost 是 `{}`。
+- 没有判官运行：这一轮就是 ghost 的三帧，没有 `reasoning` 帧，也没有 `body_state` 帧，不写决策行。goodwill 本身不动。
+
+PDE 自己提出的 ghost 不受影响。
 
 ## Ghost 不是甚麼
 
@@ -142,7 +161,9 @@ score = (1−0.05)×0.4 + (1−0.05)×0.4 + 0×0.2
 
 - `crates/eros-engine-core/src/ghost.rs`——score + ghost_permitted + decide（12 個單元測試）
 - `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`——其中的 `ActionType::Ghost` 分支：标记该行并记录 ghost，不构建 chat 请求
-- `crates/eros-engine-store/src/affinity.rs::record_ghost`——持久化（增加 streak、total_ghosts、last_ghost_at），并插入一行 `event_type='ghost'`、增量全零的 `companion_affinity_events` 事件
+- `crates/eros-engine-store/src/affinity.rs::record_ghost`——持久化（增加 streak、total_ghosts、last_ghost_at），并插入一行 `event_type='ghost'`、增量全零的 `companion_affinity_events` 事件，给了原因时带 `context.cause`
+- `crates/eros-engine-core/src/goodwill.rs`——`replies_offline` 和 `ghosts`，文字轮次上的两种 goodwill 掷骰
+- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`——判官之前的 goodwill 掷骰：离线时的回复，以及因 goodwill 而 ghost（`goodwill_ghost`、`owes_reply`、`record_goodwill_ghost`）
 - `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`——判官之前的 offline 分支：把该行标记为已 ghost，发出 ghost 帧，既不调用判官也不调用 `record_ghost`
 - `crates/eros-engine-store/src/events.rs::EventRepo`——`current`（某一轮自己那一行当时在进行的事件）、`unexplained_offline`（被 ghost 的那段时间是否还没被解释）与 `unresolved_scare`（会话里讲过的一场虚惊是否还没交代结果）
 - `crates/eros-engine-store/src/chat.rs::mark_user_message_ghosted`——把用户行的 `chat_messages.ghost_decision` 置为 true，让重放能把 ghost 结局和还在生成中的回合区分开

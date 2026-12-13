@@ -10,7 +10,7 @@ clamp：`warmth` 与 `patience` 在 `[0, 1]`，四条线轴在 `[下限, 1]`，�
 被回答的生活选择带来的降档（见[生活选择的降档与冷战减半](#生活选择的降档与冷战减半)），一场约会结算时的那一次结论（见[约会](#约会)），以及被接受的分手让 chemistry 线付出的代价（见[分手的代价](#分手的代价)）。判官（LLM 评估器）在任何地方都只输出 ordinal 的档位或等级；
 引擎拥有每一个数字、每一个标签、每一次档位迁移，是唯一权威来源。
 
-六轴之上，每个 session 还存一个[关系状态](#关系状态)：这一对说定了是什么关系，只由生活选择和用户的两种动作挪动，上面还可以叠一层冷战。
+六轴之上，每个 session 还存一个[关系状态](#关系状态)：这一对说定了是什么关系，只由生活选择和用户的两种动作挪动，上面还可以叠一层冷战。它还存一个 [goodwill](#goodwill)：她怎么看用户这个人，在评过的回合上挪动，只改变少数几种结果的概率。
 
 六轴分三组，全文都围绕这三组组织：**基础对**（`warmth`、`patience`）、**Bond**
 友情线（`trust`、`intrigue`）、**Chemistry** 浪漫线（`intimacy`、`tension`）。
@@ -191,14 +191,14 @@ delta 回退已退役。[约会](#约会)的回合，以及开启约会的那一
 PDE 判定的 ghost 回合从不进入 `persist_with_event`：只有 `ghost_streak` / `total_ghosts` /
 `last_ghost_at` 和 `updated_at` 移动；`record_ghost` 写全零 `effective_deltas`，没有任何轴移动，
 但重置的 `updated_at` 会让衰减时钟从头算起。离线期间由 engine
-强制的 ghost 一个都不动（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。
+强制的 ghost 一个都不动（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。因 [goodwill](#goodwill) 而 ghost 是她自己的选择，和 PDE 的 ghost 一样走 `record_ghost`。
 
 ### 被拒绝的动作
 
-聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。
+聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。喜好键和 [goodwill](#goodwill) 也可能在判官之前定下一个动作。
 
 - **接受：** 没有额外机制。affinity 判官从用户文本里看到这个动作，照常给这一轮打分。
-- **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置：第 1 档的线落进第 −1 档（`0.10` 落到 `−0.05`），已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）落到下限。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together`）、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together` 和 `catch_fish_together` 动 Bond；天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together` 和 `catch_fish_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；`quarrel_together` 哪条线都不动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。落点在 `0` 及以上时，这条线的两个轴按同一比例缩放，比例保持不变；落点在 `0` 以下时，两个轴挪同样的量，某个轴会越过所属线的下限时就停在下限，余下的从另一个轴扣。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
+- **拒绝：** 动作对应的每条线降一档，落在下一档内的相同相对位置：第 1 档的线落进第 −1 档（`0.10` 落到 `−0.05`），已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）落到下限。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together`）、水上组的 `scuba_dive_together`、`surf_together` 和 `windsurf_together`、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together` 和 `catch_fish_together` 动 Bond；天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together` 和 `catch_fish_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；`quarrel_together` 哪条线都不动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。落点在 `0` 及以上时，这条线的两个轴按同一比例缩放，比例保持不变；落点在 `0` 以下时，两个轴挪同样的量，某个轴会越过所属线的下限时就停在下限，余下的从另一个轴扣。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照判官走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
 - **被拒的打赏：** `tip` 不降档。回复照判官的结论写，这一轮按常规打分。
 - **社交动作：** 被拒的 `bluff`、`threaten`、`trick` 表示她识破了，被拒的 `challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 表示她没接，同样不降档；这一轮按常规打分。
 - **脱衣服：** `affinity_scope` 性向不相容的一对发来的 `strip`，不管判官怎么说都判为拒绝，并像任何被拒的身体动作一样让 Chemistry 降一档。这样的一对发来的 `sex_together` 同样如此（除非带 `ignore_orientation`），降的是被拒的 `sex_together` 该降的线；这样的一对发来的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（见[激情属性](life-events-needs.zh.md#激情属性)）、`ask_strip`，以及 `lingerie` 或 `sexy_pajamas` 的 `ask_wear`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）也一样，降 Chemistry；机器角色收到的 `toilet_together` 也一样。这一对的 Chemistry 到第 5 档时，上面因 scope 而拒的几种都不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。世界（`setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），同样判为拒绝，但哪条线都不降；`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 也一样（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)），`no_toilets` 里的 `toilet_together`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)）。其余一起做的动作，包括天然组的，没有这条规则。掷骰拒掉的 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 或 `seafood_together` 同样降 Chemistry，不降 Bond；`smoke_weed_together` 是刺激组动作，降 Bond。
@@ -496,6 +496,46 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 | `hatred` | You two harbor deep hostility toward each other; speak with cold contempt, a cutting edge, and no patience for niceties. |
 | `resentment` | Whatever romantic feeling once existed between you has turned sour, leaving an unsettled knot. Speak with a cool, faintly bitter undertone — prickly around tenderness, yet restrained rather than explosive. |
 
+## Goodwill
+
+goodwill 是她怎么看用户这个人：从对方怎么待她，读出对方的为人。两条线说的是这一对走到了哪一步；goodwill 独立于它们，也独立于关系状态。它每段关系（即每个 session，和六轴一样）一份，所以每个角色对同一个用户各有各的看法；取值在 `−1..=1`，从 `0` 开始。它没有自己的判官，由 affinity 判官给的端点档位挪动。它只改变概率，不进任何提示词、任何合成器输入，也不进回复的文字。
+
+### goodwill 怎么动
+
+每一次提交的好感度评估，按判官这一轮读到的端点档位挪动它：
+
+```
+step = 0
+若 warmth 档 == 3：  step += 0.01      （STEP_UP）
+若 patience 档 == 1：step -= 0.05      （STEP_DOWN）
+goodwill = clamp(goodwill + step, −1, 1)
+```
+
+- 一次冷淡或被冒犯的回合，抵得上五次热络的回合。最常见的档 2 不动它，warmth 档 1 和 patience 档 3 也不动。
+- 它读的是判官的档位，不是派生出来的 `warmth`、`patience`：那两个值折进了它要独立于其外的两条线，而大多数回合判的档 2，派生出的 patience 最多 `0.5`，在它上面切一刀，普通的对话就会一路往下掉。
+- 判官没给的档位不动它；跳过或失败的评估不动它，约会里的回合也是。
+- 一场[约会的结算](#约会)算一步，用约会判官给的档位。
+- 别的都不动它：没有时间衰减，关系状态变了也不归零；被拒动作的降档、生活选择的降档、分手的代价和 ghost 都不动它。带了被拒动作的回合，照样按判官评出的档位走一步。
+
+这一步和本轮各轴在同一次行锁写入里完成（`write_graded`，`persist_with_event` 和约会结算共用）。
+
+### goodwill 改变什么
+
+四种掷骰，每种都是 engine 在判官之前掷的 `[0, 1)` 均匀数，彼此独立，读的是回合开始时的 goodwill（`g`）。`g = 0` 时一种都不起作用。它们只在 1:1 聊天回合上掷：群聊、语音、她自己发的消息和她的生活选择上都不掷。
+
+| | 何时 | 概率 | 结果 |
+|---|---|---|---|
+| 接受动作 | `g > 0`，规则没拒、[喜好掷骰](life-events-needs.zh.md#她爱什么不爱什么)也交给判官的动作 | `0.3 × g`（`ACCEPT_SCALE`） | 判官之前就接受 |
+| 拒绝动作 | `g < 0`，同样的动作 | `0.3 × (−g)`（`REFUSE_SCALE`） | 判官之前就拒绝 |
+| 离线时回复 | `g > 0`，她的前景事件离线、ghosting 打开时的文字轮次（不带动作、不强制出图） | `0.5 × g`（`OFFLINE_REPLY_SCALE`） | 这一轮跳过离线 ghost，按正常轮次走 |
+| ghost | `g < 0`，ghosting 打开、不在约会里、她不欠回复且硬安全保护允许的文字轮次 | `0.3 × (−g)`（`GHOST_SCALE`） | 这一轮不经判官就 ghost |
+
+- **动作。** 每个会走到判官的动作都掷：一起做的动作和各种手势都算，`bluff`、`threaten`、`trick`（接受即她上当）也算，激情类动作在相容门槛之后也算，`date` 邀约也算。`break_up` 和 `propose` 从不掷，只由判官决定。掷出的结果并入喜好掷骰的结果：判官的 `[用户动作]` 行以 `，这次你会答应` 或 `，这次你不会答应` 结尾，生效的回应不管判官怎么答都成立；拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。affinity 判官照样给这一轮打分，所以这一轮的档位照常挪动 goodwill。
+- **离线。** 跳过离线 ghost 的那一轮照常经过判官、生成回复，回复本身也可能是 ghost。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
+- **ghost。** 她欠回复的轮次从不掷：在回答她待答请求的一轮，要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的一轮，以及 goodwill 刚让它越过离线 ghost 的一轮。这次 ghost 是她自己的选择，所以和 PDE 的 ghost 一样处理：用户那一行标记为已 ghost 并带回执，`record_ghost` 计入它（`ghost_streak`、`total_ghosts`、`last_ghost_at`），硬安全保护对它和之后 PDE 自己的 ghost 都生效（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
+
+判官从来看不到 goodwill，只知道某次掷骰定下的结果。决策审计会记下它（`companion_decision_events.inputs.goodwill`；有掷骰作用于这一轮时另有 `goodwill_roll`：`accept`、`refuse` 或 `offline_reply`）。六个常量在 `eros-engine-core/src/goodwill.rs` 里，不是旋钮。
+
 ## 谁在读好感度
 
 - `[relationship]`：状态行、两个档位的组合关系（状态是 `ex` 时是前任关系）、前任的相处行和冷战行；都没话可说时是基础对四象限（见 [`[relationship]`](#relationship)）。
@@ -532,6 +572,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   ghost 过一次后升为 `0.85`。
 - 故事导演：六轴和两个档位标签之外，还读关系状态和冷战标记，作为引擎记录的事实，它写的 `user_relationship` 不得与之矛盾
   （见 [world-system.zh.md](world-system.zh.md#world-stories人生故事)）。
+- goodwill 掷骰：1:1 回合开始时读到的 goodwill，决定一些动作在判官之前的结果，放行一些离线时的文字轮次，也让一些文字轮次被 ghost（见 [goodwill](#goodwill)）。没有提示词读它。
 
 ## `affinity.rs` 与 `scope.rs`
 
@@ -599,6 +640,10 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 
 它们就是权威：状态从不从生活选择或聊天消息里重新推算。写这两列不动这一行的 `updated_at`，因为那是时间衰减的时钟；被接受的分手那一次写入先做了衰减，所以会动它（见[分手的代价](#分手的代价)）。
 
+### goodwill 列
+
+`engine.companion_affinity` 上的 `goodwill double precision NOT NULL DEFAULT 0`（迁移 `0099`），CHECK 限定在 `[-1, 1]`：[goodwill](#goodwill) 唯一的载体。这一列之前写下的行读作 `0`。
+
 ### 事件行
 
 每个增量回合向 `companion_affinity_events` 追加一行：
@@ -616,13 +661,13 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   生活选择自己的 `life_choice` 行，`context` 是 `life_choice` 与 `choice_id`（见[上文](#生活选择的降档与冷战减半)）。
   约会的 `activity` 行另有 `activity_id`、`turns`、`weight`、判官的 `reason`，上限限住某条线时还有 `capped`（见[上文](#约会)）。
   `relationship` 行的 `context` 是 `from` 与 `to`（状态键），冷战标记切换了时另有 `cold_war`（`entered` | `ended`），
-  她的请求被回答而挪动时另有 `choice_id`（见下）。
+  她的请求被回答而挪动时另有 `choice_id`（见下）。`ghost` 行的 `context` 是空的，因 [goodwill](#goodwill) 而 ghost 时另有 `cause`（`goodwill`）。
 - `user_message_id`：对 `chat_messages` 的真外键，
   `ON DELETE SET NULL`；`proactive`/`time_decay`/`life_choice`/`activity` 行与迁移前写入的行为
   `NULL`，不回填。用户自己的 `propose` 或 `break_up` 挪动了状态时，`relationship` 行带它；由她的请求或耐心连续挪动时为 `NULL`。
 - `label_changes`（见「档位与标签」）、`effective_line_deltas`（本轮精确的
   bond/chemistry delta，API 上服务为 `effective_deltas_computed`）、
-  `state_after`（本轮结束时的整个向量，其中 `bond_tier` / `chem_tier` 带符号）。`state_before`
+  `state_after`（本轮结束时的整个向量，其中 `bond_tier` / `chem_tier` 带符号，另有 `warmth_grade`、`patience_grade`、`goodwill`、`ghost_streak`、`total_ghosts` 和 `updated_at`）。`state_before`
   列存在但不对外服务，要重放请直接查表。
 
 `event_type` 取值为 `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity` 或 `relationship`。
@@ -654,6 +699,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   "relationship_status": "none",
   "cold_war": false,
   "composed_relation": null,
+  "goodwill": 0.0,
   "ghost_streak": 0,
   "total_ghosts": 0,
   "updated_at": "2026-08-16T12:00:00.000000Z"
@@ -663,7 +709,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 `bond` 在 `−0.62..=1`，`chemistry` 在 `−0.35..=1`，四条线轴最低到所属线的下限，`warmth` 与 `patience` 仍在 `0..=1`。
 `bond_tier` 是 `−3, −2, −1, 1..=5` 之一，`chem_tier` 是 `−2, −1, 1..=5` 之一，从不为 `0`；第 −1 档的标签报 `acquaintance` / `spark`。
 `relationship_status` 是八个状态键之一，`cold_war` 表示是否在冷战。`composed_relation` 是真实档位那一格的键，两个档位都是 `1` 或 `−1` 时为 `null`；`relationship_status` 是 `ex` 时，它是十二个[前任关系](#前任关系)之一，从不为 `null`。
-不套用这一对的相容与否（见[组合关系](#组合关系)）。生活选择的回答和约会的结束路由返回同样的形状。
+不套用这一对的相容与否（见[组合关系](#组合关系)）。`goodwill` 是存下的 [goodwill](#goodwill)，`−1..=1`，只读。生活选择的回答（它的 JSON 响应和流里的 `resolved` 帧）和约会的结束路由返回同样的形状。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` 返回逐回合事件：
 
@@ -689,7 +735,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
       "intimacy": 0.04, "patience": 0.44, "tension": 0.02,
       "bond": 0.15, "chemistry": 0.03,
       "bond_tier": 2, "chem_tier": 1,
-      "warmth_grade": 2, "patience_grade": 2,
+      "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.0,
       "ghost_streak": 0, "total_ghosts": 0,
       "updated_at": "…"
     },
@@ -723,13 +769,14 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 | `AFFINITY_ACTIVITY_TURN_CAP_MID` | `32` | `mid` 约会最多计入的回合数；取值范围同上 |
 
 启动时逐个标量做域检查，非有限或越域的值保持默认并打警告；环境变量打错字
-只会退回默认，不会进入管线。`0.35` 枢轴与 `B_MAX = 1.5` 是代码常量而非旋钮。
+只会退回默认，不会进入管线。`0.35` 枢轴与 `B_MAX = 1.5` 是代码常量而非旋钮，goodwill 的六个常量也是（见 [goodwill](#goodwill)）。
 
 ## 源码
 
 - `crates/eros-engine-core/src/affinity.rs`：类型、`grade_turn` 写入管线、
   端点派生、时间衰减、bond/chemistry 分数、档位、标签、`diff_labels`；约会用的
   `grade_weighted`、`cap_line_shift` 和 `AffinityTuning::activity_weight`；`break_up_chemistry`
+- `crates/eros-engine-core/src/goodwill.rs`：goodwill 的一步（`stepped`）和它的掷骰（`action_roll`、`replies_offline`、`ghosts`）以及各常量
 - `crates/eros-engine-core/src/relationship.rs`：状态和它们的说法、`settle`（迁移表）、`composed_relation`、`ex_relation`、`relation_name`、
   `leading_line`、冷战的连续规则、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs`：`AffinityScope` / `MemoryScope`、
@@ -738,7 +785,7 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
   （`persist_with_event`、`record_ghost`、`persist_life_choice_drop_in_tx`、`persist_activity_in_tx`、`last_judged_endpoints`、
   `write_relationship_in_tx` 和它背后分手的那一次写入、`set_cold_war`）；表在 `migrations/0000_baseline.sql`，
   `activity` 事件类型在 `migrations/0085_activities.sql`，关系状态的两列和 `relationship` 事件类型在 `migrations/0088_relationship_status.sql`，
-  两个生成列的下限在 `migrations/0097_affinity_negative_lines.sql`
+  两个生成列的下限在 `migrations/0097_affinity_negative_lines.sql`；`write_graded` 挪动 goodwill，它的列在 `migrations/0099_affinity_goodwill.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs`：约会的结算和约会判官调用
 - `crates/eros-engine-store/src/life_choices.rs`：`LifeChoiceRepo`
   （选择行、连续起算点）
@@ -746,9 +793,9 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 - `crates/eros-engine-server/src/pipeline/post_process.rs`：LLM 评估、
   档位解析
 - `crates/eros-engine-server/src/prompt.rs`：好感度 → 态度指令 + 评估提示词；`relationship_ground`（`[relationship]` 段落）
-- `crates/eros-engine-server/src/pipeline/stream.rs`：`build_pde_ctx`（判官的 `[关系]` 一行）；用户 `propose` 与 `break_up` 的状态门槛
+- `crates/eros-engine-server/src/pipeline/stream.rs`：`build_pde_ctx`（判官的 `[关系]` 一行）；用户 `propose` 与 `break_up` 的状态门槛；goodwill 掷骰与 `record_goodwill_ghost`
 - `crates/eros-engine-server/src/routes/dto.rs`：`AffinitySnapshot`
-  （合成分、标签、关系状态、冷战、组合关系）
+  （合成分、标签、关系状态、冷战、组合关系、goodwill）
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`：BFF 好感度表面
   （value + event）
 - 设计 spec：`docs/superpowers/specs/2026-08-16-affinity-40-design.md`，
@@ -761,3 +808,4 @@ session 的行上，记为跳过的评估（见[上文](#不移动的回合)）�
 - 设计 spec：`docs/superpowers/specs/2026-11-23-affinity-50-design.md` —— 关系状态、冷战与冷战减半、组合关系
 - 设计 spec：`docs/superpowers/specs/2026-12-08-affinity-51-design.md` —— `0` 以下的档位、它们的名字和组合关系
 - 设计 spec：`docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` —— 分手的代价、前任关系
+- 设计 spec：`docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` —— goodwill、它的一步和它的掷骰

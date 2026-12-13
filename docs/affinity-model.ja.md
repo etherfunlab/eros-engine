@@ -6,7 +6,7 @@
 
 Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 3 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)、そして受け入れられた別れ話が chemistry ラインに払わせる代償([別れ話の代償](#別れ話の代償)を参照)である。
 
-6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。
+6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。さらに [goodwill](#goodwill) を1つ保存する。彼女がユーザーという人をどう見ているかを表し、ジャッジが採点したターンで動き、いくつかの結果の確率だけを変える。
 
 ジャッジ(LLM 評価器)が返すのは、グレードやレベルといった離散的な区分による順序尺度のみである。実数値、ラベル、ティア遷移の判定は、すべてエンジンが担う。数値を決定する唯一の主体はエンジンである。
 
@@ -16,7 +16,7 @@ Affinity(親密度)は、セッション(会話単位の関係)ごとに保持�
 - Bond ライン(友情線): `trust` / `intrigue`
 - Chemistry ライン(恋愛線): `intimacy` / `tension`
 
-以下では、まずこの3グループをそれぞれ解説し(§2)、値が変化する仕組み(§3)、基礎ペアの導出に用いる定数(§4)、ティアとラベル(§5)、関係ステータス(§6)、親密度の利用先(§7)、`affinity.rs` と `scope.rs` の対比(§8)、永続化と API(§9)、調整パラメータ(§10)、ソースマップ(§11)の順に説明する。
+以下では、まずこの3グループをそれぞれ解説し(§2)、値が変化する仕組み(§3)、基礎ペアの導出に用いる定数(§4)、ティアとラベル(§5)、関係ステータス(§6)、goodwill、親密度の利用先(§7)、`affinity.rs` と `scope.rs` の対比(§8)、永続化と API(§9)、調整パラメータ(§10)、ソースマップ(§11)の順に説明する。
 
 ## 2. 6軸を3グループに分ける
 
@@ -158,11 +158,11 @@ penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
 
 eval がスキップされた場合(`eval_skip_reason`)や失敗した場合(`llm_attempts` / `gateway_errors` が空でない場合)は、保存済みレベルを保持し、現在のライン値と減衰からエンドポイントを再導出する。旧来のルールデルタへのフォールバックは廃止された。[デート](#デート)のターンと、デートを開いた誘いのターンは、`eval_skip_reason = "activity"` のスキップされた eval であり、ルールナッジもゼロになる。
 
-PDE が決めたゴーストターンは `persist_with_event` に到達しない。変化するのは `ghost_streak` / `total_ghosts` / `last_ghost_at` と `updated_at` のみであり、`record_ghost` はすべてゼロの `effective_deltas` を書き込む。軸は動かないが、リセットされた `updated_at` により減衰の時計がゼロから数え直される。オフライン期間中にエンジンが課すゴーストは、これらのいずれも動かさない([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes) を参照)。
+PDE が決めたゴーストターンは `persist_with_event` に到達しない。変化するのは `ghost_streak` / `total_ghosts` / `last_ghost_at` と `updated_at` のみであり、`record_ghost` はすべてゼロの `effective_deltas` を書き込む。軸は動かないが、リセットされた `updated_at` により減衰の時計がゼロから数え直される。オフライン期間中にエンジンが課すゴーストは、これらのいずれも動かさない([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes) を参照)。[goodwill](#goodwill) によるゴーストは彼女自身の選択であり、PDE のゴーストと同じく `record_ghost` を通る。
 
 ### 拒否されたアクション
 
-チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。
+チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。好みのキーと [goodwill](#goodwill) も、ジャッジの前にアクションの結果を決めることがある。
 
 - **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
 - **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
@@ -396,6 +396,46 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 
 どの行もないとき、ブロックは基礎ペアの象限の名詞になり([§2.1](#21-基礎ペア--warmth-と-patience)参照)、象限の scope ゲートに従う。これらの行はペアについての確定した結論であり、返信を左右する軸ではないため、`affinity_scope` の個々の軸ではゲートされない。親密度の行がないときか scope が空のときにだけ、ブロックは省略される。グループチャットの発言者のプロンプトにも同じブロックが入り、そのメンバーの 1:1 セッションから読み取る。このブロックを持つプロンプトはどれも、元恋人の行を一緒に持つ。1:1 の返信、グループチャットの発言者のターン、彼女が自分から送るメッセージ、そしてこのブロックを描画するトーン別のプロンプトである。音声のプロンプトとグループチャットのディレクターはステータスを読まず、ティアラベルの行を使い続ける。
 
+## Goodwill
+
+goodwill は、彼女がユーザーという人をどう見ているかである。相手が自分をどう扱うかから読み取った、その人柄の評価である。2本のラインはペアがどこまで来たかを表すが、goodwill はそれとも関係ステータスとも別に立つ。関係ごと(つまりセッションごと、6軸と同じ)に1つ持ち、ペルソナはそれぞれ同じユーザーについて自分の見方を持つ。値は `−1..=1` で、`0` から始まる。専用のジャッジはなく、affinity ジャッジのエンドポイントレベルが動かす。変えるのは確率だけであり、どのプロンプトにも、どのコンポーザー入力にも、返信の文面にも入らない。
+
+### goodwill の動き方
+
+確定した親密度評価のたびに、そのターンでジャッジが読んだエンドポイントレベルで動く。
+
+```
+step = 0
+warmth レベル == 3 なら:   step += 0.01      (STEP_UP)
+patience レベル == 1 なら: step -= 0.05      (STEP_DOWN)
+goodwill = clamp(goodwill + step, −1, 1)
+```
+
+- 冷たい、あるいは気分を害したターン 1 回は、温かいターン 5 回分に相当する。最も多い判定であるレベル 2 は何も動かさず、warmth 1 と patience 3 も動かさない。
+- 読むのはジャッジのレベルであり、導出された `warmth` / `patience` ではない。導出値は goodwill が切り離されるべき2本のラインを含み、ほとんどのターンの判定であるレベル 2 では導出 patience が最大でも `0.5` なので、そこで切ると普通の会話だけで下がり続けるからである。
+- ジャッジが省いたレベルは何も動かさない。スキップまたは失敗した評価も動かさず、デート中のターンもそうである。
+- [デートの精算](#デート)は1ステップで、アクティビティジャッジのレベルを使う。
+- それ以外は何も動かさない。時間減衰はなく、ステータスが変わってもリセットされない。拒否されたアクションの降格、生活選択の降格、別れ話の代償、ゴーストも動かさない。拒否されたアクションを含むターンも、ジャッジが採点したレベルで1ステップ動く。
+
+このステップはターンの各軸と同じ行ロック内の書き込みで行われる(`write_graded`。`persist_with_event` とデートの精算が共有する)。
+
+### goodwill が変えるもの
+
+4つのロールがある。いずれもエンジンがジャッジの前に引く `[0, 1)` の一様乱数で、互いに独立しており、ターン開始時の goodwill(`g`)を読む。`g = 0` ではどれも作用しない。1:1 のチャットターンでだけ引かれ、グループ、音声、彼女が自分から送るメッセージ、彼女の生活選択では引かれない。
+
+| | いつ | 確率 | 結果 |
+|---|---|---|---|
+| アクションを受け入れる | `g > 0`。規則が拒否せず、[好みのロール](life-events-needs.md#what-she-loves-and-dislikes)もジャッジに任せたアクション | `0.3 × g`(`ACCEPT_SCALE`) | ジャッジの前に受け入れ |
+| アクションを断る | `g < 0`。同じアクション | `0.3 × (−g)`(`REFUSE_SCALE`) | ジャッジの前に拒否 |
+| オフライン中に返信する | `g > 0`。彼女のフォアグラウンドのイベントがオフラインで、ゴーストのスイッチがオンのときのテキストターン(アクションなし、強制画像なし) | `0.5 × g`(`OFFLINE_REPLY_SCALE`) | オフラインのゴーストを飛ばし、通常のターンとして進む |
+| ゴースト | `g < 0`。ゴーストのスイッチがオンで、デート中ではなく、彼女が返信を負っておらず、ハードセーフティの保護が許すテキストターン | `0.3 × (−g)`(`GHOST_SCALE`) | ジャッジを通さずにゴースト |
+
+- **アクション。** ジャッジに届くアクションはすべてロールを引く。一緒にするアクションもジェスチャーも、`bluff`・`threaten`・`trick`(受け入れ＝彼女がだまされる)も、相性のゲートを通った後の passion 系アクションも、`date` の誘いも含む。`break_up` と `propose` は引かず、ジャッジだけが決める。決まった結果は好みのロールの結果に合流する。ジャッジの `[用户动作]` 行は `，这次你会答应` か `，这次你不会答应` で終わり、ジャッジがどう答えても実効の応答はそのまま保たれる。拒否の代償は、そのアクションが断られたときの代償である([拒否されたアクション](#拒否されたアクション)を参照)。affinity ジャッジはそのターンも採点するので、そのレベルはほかのターンと同じく goodwill を動かす。
+- **オフライン。** オフラインのゴーストを飛ばしたターンは、通常どおりジャッジと返信を通り、返信自体がゴーストになることもある。彼女のオフラインのイベントはコンテキストに残るので、忙しい人として返信する([offline kinds](life-events-needs.md#offline-kinds)を参照)。
+- **ゴースト。** 彼女が返信を負うターンではロールを引かない。保留中の申し出に答えるターン、オフラインの一時期・距離を置いた期間の終わり・誤報・終わったばかりのデートについて話すはずのターン、そして goodwill がオフラインのゴーストを飛ばしたばかりのターンである。このゴーストは彼女自身の選択なので、PDE のゴーストと同じく扱われる。ユーザーの行はゴースト済みかつ既読になり、`record_ghost` がそれを数える(`ghost_streak`、`total_ghosts`、`last_ghost_at`)。そのため、ハードセーフティの保護はこのゴーストにも、その後の PDE 自身のゴーストにも効く([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)を参照)。
+
+ジャッジが goodwill を見ることはなく、知るのはロールが決めた結果だけである。決定の監査には記録される(`companion_decision_events.inputs.goodwill`。ロールがそのターンに作用した場合は `goodwill_roll`: `accept`、`refuse`、`offline_reply`)。6つの定数は `eros-engine-core/src/goodwill.rs` にあり、調整パラメータではない。
+
 ## 7. 親密度の読み取り先(利用先マップ)
 
 親密度の値を実際に読み取る先は、次のとおりである。
@@ -424,6 +464,8 @@ Chemistry: `resentment`(ティア −2) / `spark`(ティア −1 と 1) / `flirt
 - ゴーストスコアリング — `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2` を使い(`intrigue` と `tension` は 0 未満を 0 として読む)、ハード veto(最初の10メッセージ、streak ≥ 2、1時間クールダウン)と閾値 0.65(セッションが一度ゴーストした後は 0.85)を適用する。
 
 - ストーリーディレクター — 6軸と2つのラベルに加えて、関係ステータスと冷戦のフラグを、エンジンが記録した事実として読む。ディレクターが書く `user_relationship` はこれと矛盾してはならない([world-system.md](world-system.md#the-story-round)を参照)。
+
+- goodwill のロール — 1:1 ターンの開始時に読んだ goodwill が、一部のアクションの結果をジャッジの前に決め、オフライン中の一部のテキストターンを通し、一部のテキストターンをゴーストにする([goodwill](#goodwill)を参照)。どのプロンプトも読まない。
 
 ## 8. affinity.rs と scope.rs
 
@@ -481,6 +523,10 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 これらが正である。ステータスが生活選択やチャットメッセージから再導出されることはない。書き込んでも行の `updated_at` は変わらない。それが時間減衰の時計だからである。受け入れられた別れ話の書き込みだけは、減衰を適用するので `updated_at` を動かす([別れ話の代償](#別れ話の代償)を参照)。
 
+### goodwill のカラム
+
+`engine.companion_affinity` の `goodwill double precision NOT NULL DEFAULT 0`(マイグレーション `0099`)。`[-1, 1]` の CHECK が付き、[goodwill](#goodwill) の唯一の保持先である。このカラムより前に書かれた行は `0` と読む。
+
 ### イベント行(`companion_affinity_events`)
 
 デルタが生じたターンごとに1行が追加される。
@@ -489,11 +535,11 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 - `effective_deltas` = after − before の適用済み変化(基礎ペアについては、そのターンの導出デルタ)。
 
-- `context` = `affinity_reason`、`eval_skip_reason`、判定どおりの符号付き `grades`、`pending_after`、エンドポイント監査情報(読み取られた場合の `warmth_grade` / `patience_grade`、`boost_warmth` / `boost_patience`、`decay_factor`、`units`)、ペナルティが課された場合の `cross_penalty_assessed`、拒否されたアクションでラインが下がった場合の `tier_drop`(`bond` | `chemistry` | 2 本とも下がった場合は `both`)、冷戦で正の成長が半分になった場合の `growth_scale`(`0.5`)。生活選択自身の `life_choice` 行の `context` は、代わりに `life_choice` と `choice_id` になる([上記](#生活選択による降格と冷戦中の半減)を参照)。デートの `activity` 行には `activity_id`、`turns`、`weight`、ジャッジの `reason`、ラインが上限で抑えられた場合の `capped` が加わる([上記](#デート)を参照)。`relationship` 行の `context` は `from` と `to`(ステータスのキー)、フラグが切り替わった場合の `cold_war`(`entered` | `ended`)、彼女の申し出への回答で動いた場合の `choice_id` である(下記を参照)。
+- `context` = `affinity_reason`、`eval_skip_reason`、判定どおりの符号付き `grades`、`pending_after`、エンドポイント監査情報(読み取られた場合の `warmth_grade` / `patience_grade`、`boost_warmth` / `boost_patience`、`decay_factor`、`units`)、ペナルティが課された場合の `cross_penalty_assessed`、拒否されたアクションでラインが下がった場合の `tier_drop`(`bond` | `chemistry` | 2 本とも下がった場合は `both`)、冷戦で正の成長が半分になった場合の `growth_scale`(`0.5`)。生活選択自身の `life_choice` 行の `context` は、代わりに `life_choice` と `choice_id` になる([上記](#生活選択による降格と冷戦中の半減)を参照)。デートの `activity` 行には `activity_id`、`turns`、`weight`、ジャッジの `reason`、ラインが上限で抑えられた場合の `capped` が加わる([上記](#デート)を参照)。`relationship` 行の `context` は `from` と `to`(ステータスのキー)、フラグが切り替わった場合の `cold_war`(`entered` | `ended`)、彼女の申し出への回答で動いた場合の `choice_id` である(下記を参照)。`ghost` 行の `context` は空だが、[goodwill](#goodwill) によるゴーストでは `cause`(`goodwill`)を持つ。
 
 - `user_message_id`: `chat_messages` への実際の FK、`ON DELETE SET NULL`。`proactive` / `time_decay` / `life_choice` / `activity` 行および移行前の行では NULL であり、バックフィルはされない。`relationship` 行は、ユーザー自身の `propose` や `break_up` がステータスを動かした場合に値を持ち、彼女の申し出や忍耐のストリークで動いた場合は NULL である。
 
-- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ、`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル。`bond_tier` / `chem_tier` は符号付き)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
+- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ、`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル。`bond_tier` / `chem_tier` は符号付きで、`warmth_grade`、`patience_grade`、`goodwill`、`ghost_streak`、`total_ghosts`、`updated_at` も含む)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
 
 `event_type` は `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity`、`relationship` のいずれかである。後ろの 4 つはターンではなく、ターンごとの delta ルートが読むのは `message`、`gift`、`proactive`、`ghost` だけである。
 
@@ -520,13 +566,14 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
   "relationship_status": "none",
   "cold_war": false,
   "composed_relation": null,
+  "goodwill": 0.0,
   "ghost_streak": 0,
   "total_ghosts": 0,
   "updated_at": "2026-08-16T12:00:00.000000Z"
 }
 ```
 
-`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。`relationship_status` が `ex` のあいだは、12 ある[元恋人の関係](#元恋人の関係)のいずれかになり、`null` にはならない。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。生活選択の回答とデートの終了ルートも同じ形を返す。
+`relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。`relationship_status` が `ex` のあいだは、12 ある[元恋人の関係](#元恋人の関係)のいずれかになり、`null` にはならない。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。`goodwill` は保存された [goodwill](#goodwill) で、`−1..=1`、読み取り専用である。生活選択の回答(JSON レスポンスとストリームの `resolved` フレーム)とデートの終了ルートも同じ形を返す。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
 
@@ -552,7 +599,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
       "intimacy": 0.04, "patience": 0.44, "tension": 0.02,
       "bond": 0.15, "chemistry": 0.03,
       "bond_tier": 2, "chem_tier": 1,
-      "warmth_grade": 2, "patience_grade": 2,
+      "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.0,
       "ghost_streak": 0, "total_ghosts": 0,
       "updated_at": "…"
     },
@@ -584,23 +631,24 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 | `AFFINITY_ACTIVITY_TURN_CAP_SHORT` | `12` | `short` のデートで数えるターン数の上限。非負の整数で、`0` ならデートは何も動かさない |
 | `AFFINITY_ACTIVITY_TURN_CAP_MID` | `32` | `mid` のデートで数えるターン数の上限。範囲は同上 |
 
-すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。
+すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。goodwill の6つの定数も同じである([goodwill](#goodwill)を参照)。
 
 ## 11. ソースマップ
 
 実装を直接確認する場合の参照先は、次のとおりである。
 
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
+- `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
-- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`
+- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`。`write_graded` が goodwill を動かし、そのカラムは `migrations/0099_affinity_goodwill.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — LLM 評価、grade/level のパース
 - `crates/eros-engine-server/src/prompt.rs` — affinity → attitude ディレクティブ + eval プロンプト、`relationship_ground`(`[relationship]` ブロック)
-- `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx`(ジャッジの `[关系]` 行)、ユーザーの `propose` と `break_up` のステータスゲート
-- `crates/eros-engine-server/src/routes/dto.rs` — `AffinitySnapshot`(複合スコア、ラベル、ステータス、冷戦、合成関係)
+- `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx`(ジャッジの `[关系]` 行)、ユーザーの `propose` と `break_up` のステータスゲート、goodwill のロールと `record_goodwill_ghost`
+- `crates/eros-engine-server/src/routes/dto.rs` — `AffinitySnapshot`(複合スコア、ラベル、ステータス、冷戦、合成関係、goodwill)
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF affinity インターフェース(value + event)
 - 設計仕様書: `docs/superpowers/specs/2026-08-16-affinity-40-design.md` — ライン数式、エンドポイント導出、ティア
 - 設計仕様書: `docs/superpowers/specs/2026-08-17-affinity-41-design.md` — 永続化されたティアカラム、イベントの状態スナップショット、value エンドポイント
@@ -610,3 +658,4 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-11-23-affinity-50-design.md` — 関係ステータス、冷戦とその半減、合成関係
 - 設計仕様書: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` — 0 未満のティア、その名前と合成関係
 - 設計仕様書: `docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` — 別れ話の代償、元恋人の関係
+- 設計仕様書: `docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` — goodwill、そのステップとロール
