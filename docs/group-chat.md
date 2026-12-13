@@ -275,7 +275,7 @@ after the first frame.
 
 | Frame | Payload |
 |---|---|
-| `reasoning` | `{content}`: a reasoning delta |
+| `reasoning` | `{content}`: a reasoning delta from the director. A speaker's own reasoning comes as `{message_id, content}`, keyed by `message_id` like its `delta` (see [api-reference.md](api-reference.md)) |
 | `cast` | `{speakers: [{member_session_id, action_type}]}`; `action_type` uses the `meta` wire values `reply` / `reply_image` / `reply_text_image`. Emitted after the rule fallback too, so a client can always show who is about to speak |
 | `meta` | gains `speaker_session_id` on group turns; omitted on 1:1 turns, whose frames are unchanged |
 | `delta` / `done` / `image_request` | unchanged, keyed by `message_id`; `image_request` gains `companion` on a picture of two |

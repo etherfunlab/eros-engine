@@ -313,6 +313,20 @@ params = { reasoning = { effort = "medium" } }
 
 推理 token 计入该任务的 `max_tokens`，所以要通过这条规则（`effort` 或 `reasoning.max_tokens`）限制推理。推理文本以 `reasoning` 帧流给客户端；`reasoning = { exclude = true }` 表示模型照常推理但不返回文本。见 [group-chat.zh.md](group-chat.zh.md)。
 
+**`tones` 把规则限定在某几种语气的聊天回复上。** 聊天回复（`chat_companion`）用 `default`、`emotional`、`focused`、`erotic`、`mean`、`drowsy` 之一写成（见 `[tasks.chat_companion]` 的 `tones`）。带 `tones` 的规则只作用于用其中一种语气写的回复；没有抽到语气的回复算 `default`，群聊里每个发言人的回复、随改好的照片一起发的那段文字也都算 `default`。`tones` 与 `tasks` 要同时对上。其他任务都不带语气，所以带 `tones` 的规则永远落不到它们身上。写了不认识的语气或空列表，启动时拒绝。
+
+```toml
+[[providers.openrouter.body]]
+tasks  = ["chat_companion"]
+params = { reasoning = { effort = "medium" } }
+
+[[providers.openrouter.body]]
+tones  = ["emotional", "erotic", "drowsy"]
+params = { reasoning = { enabled = false } }
+```
+
+回复带的语气（1:1 回合、`/open`、`/events`、`/life-choices`）就是引擎为它抽的那一种。回复自己的推理以带该回复 `message_id` 的 `reasoning` 帧流给客户端，见 [api-reference.zh.md](api-reference.zh.md)。
+
 ### `model_name_display_override`（仅限 chat 任务）
 
 控制 chat SSE `meta` frame 中发送给客户端的 `model` 值。它**只**影响客户端显示——绝不影响 OpenRouter 请求、持久化的 assistant 记录或用量日志。该字段位于 `[tasks.chat_companion]` 的任务级配置中；所有 tier 都会继承。为其他任务设置该字段可以通过解析，但不会产生效果。

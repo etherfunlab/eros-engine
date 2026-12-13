@@ -345,6 +345,31 @@ through the rule (`effort` or `reasoning.max_tokens`). Reasoning text streams
 to the client as `reasoning` frames; `reasoning = { exclude = true }`
 keeps the thinking but returns no text. See [group-chat.md](group-chat.md).
 
+**`tones` scopes a rule to chat replies of given tones.** A chat reply
+(`chat_companion`) is written in one of the tones `default`, `emotional`,
+`focused`, `erotic`, `mean` and `drowsy` (see `tones` under
+`[tasks.chat_companion]`). A rule with `tones` applies only to a reply
+written in one of them; a reply with no tone drawn counts as `default`, and
+so does every group speaker's reply and the text sent with an edited
+picture. `tones` and `tasks` must both match. Every other task carries no
+tone, so a rule with `tones` never reaches it. An unknown tone or an empty
+list refuses to boot.
+
+```toml
+[[providers.openrouter.body]]
+tasks  = ["chat_companion"]
+params = { reasoning = { effort = "medium" } }
+
+[[providers.openrouter.body]]
+tones  = ["emotional", "erotic", "drowsy"]
+params = { reasoning = { enabled = false } }
+```
+
+The tones that come with a reply (the 1:1 turn, `/open`, `/events`,
+`/life-choices`) are the ones the engine draws for it. The reply's own
+reasoning streams to the client as `reasoning` frames carrying the reply's
+`message_id`; see [api-reference.md](api-reference.md).
+
 ### `model_name_display_override` (chat task only)
 
 Controls the `model` value sent to clients in chat SSE `meta` frames. Affects
