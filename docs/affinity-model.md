@@ -279,7 +279,7 @@ roll can refuse whatever the judge says
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`,
-  `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`), the water group's
+  `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`), the outdoor group's
   `scuba_dive_together`, `surf_together` and `windsurf_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
