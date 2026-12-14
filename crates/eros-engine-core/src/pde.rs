@@ -150,13 +150,16 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// in place of `risky` (spec 2026-12-10-card-v1-7-composite-worlds-world-
 /// system-follows-the-card-and-four-keys-design.md §4). A `surf_together`, a
 /// `windsurf_together` or a `scuba_dive_together` reads `sea_activities` when
-/// it is `love` or `dislike`, `risky` otherwise; a `swim_together` reads
+/// it is `love` or `dislike`; a `swim_together` reads
 /// `water` when it is `love` or `dislike`; a `give` of `jewelry`, `necklace`
 /// or `gem`, ahead of `loves_money`, and an `ask_wear_accessory` of
 /// `necklace` or `earrings` read `jewelry` when it is `love` or `dislike`
 /// (spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-
-/// five-life-events-served-model-and-card-v1-7-3-design.md §6). An action
-/// her fear covers
+/// five-life-events-served-model-and-card-v1-7-3-design.md §6). Every
+/// together action of the outdoor group reads `outdoorsy` ([`outdoorsy_taste`])
+/// after its own key (`water`, `sea_activities`, `camping`) and, for the three
+/// sea actions, ahead of `risky` (spec 2026-12-14-outdoor-group-design.md §3).
+/// An action her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
 fn taste_of(
@@ -178,13 +181,18 @@ fn taste_of(
             Taste::Neutral => persona.risky,
             fighting => fighting,
         }),
-        UserAction::CampTogether => Some(persona.camping),
+        // Spec 2026-12-14-outdoor-group-design.md §3: an outdoor-group action
+        // reads its own key, then `outdoorsy`, then (the sea three) `risky`.
+        UserAction::CampTogether => Some(match persona.camping {
+            Taste::Neutral => outdoorsy_taste(persona).unwrap_or(Taste::Neutral),
+            camping => camping,
+        }),
         // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
         // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
         // §6.1–§6.3.
         UserAction::SurfTogether | UserAction::WindsurfTogether | UserAction::ScubaDiveTogether => {
             Some(match persona.sea_activities {
-                Taste::Neutral => persona.risky,
+                Taste::Neutral => outdoorsy_taste(persona).unwrap_or(persona.risky),
                 sea => sea,
             })
         }
@@ -218,6 +226,7 @@ fn taste_of(
         a => match a.group() {
             Some(ActionGroup::Nude) => naturism_taste(persona),
             Some(ActionGroup::Thrill) => Some(persona.risky),
+            Some(ActionGroup::Outdoor) => outdoorsy_taste(persona),
             _ => None,
         },
     };
@@ -225,6 +234,18 @@ fn taste_of(
         Some(today.map_or(Taste::Dislike, lowered))
     } else {
         today
+    }
+}
+
+/// `outdoorsy` as the taste roll reads it on an outdoor-group action (spec
+/// 2026-12-14-outdoor-group-design.md §3): a persona who leans outdoors loves
+/// it, one who stays in dislikes it. `None` for a neutral one.
+fn outdoorsy_taste(persona: &crate::events::PersonaTraits) -> Option<crate::events::Taste> {
+    use crate::events::{Outdoorsy, Taste};
+    match persona.outdoorsy {
+        Outdoorsy::Outdoor => Some(Taste::Love),
+        Outdoorsy::Indoor => Some(Taste::Dislike),
+        Outdoorsy::Neutral => None,
     }
 }
 
@@ -2716,8 +2737,8 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five actions
-    /// moved to the thrill group, three of them now the water group, read the
-    /// card's `risky` key.
+    /// moved to the thrill group, three of them now in the outdoor group, read
+    /// the card's `risky` key.
     #[test]
     fn the_taste_roll_reads_risky_for_the_moved_actions() {
         use crate::events::{PersonaTraits, Taste};
@@ -3080,8 +3101,13 @@ mod tests {
             (UserAction::HighSpeedRailTogether, UserAction::WalkTogether),
         ] {
             assert!(action.together_kind().is_some(), "{action:?}");
-            // Sunbathing is a dry swim: general, outside the water group.
-            let group = if action == UserAction::SunbatheTogether {
+            // House viewing and the train stay general; the walk they mirror
+            // is in the outdoor group (spec 2026-12-14-outdoor-group-design.md
+            // §2).
+            let group = if matches!(
+                action,
+                UserAction::ViewHouseTogether | UserAction::HighSpeedRailTogether
+            ) {
                 Some(crate::events::ActionGroup::General)
             } else {
                 model.group()
@@ -3247,12 +3273,11 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-13-water-group-and-goodwill-design.md §2: the water group
-    /// is a label, so a persona whose `risky` is `love` with `sea_activities`
-    /// and `water` neutral still reads the sea actions on `risky` and a swim
-    /// on nothing.
+    /// Spec 2026-12-14-outdoor-group-design.md §3: with `outdoorsy` neutral, a
+    /// persona whose `risky` is `love` with `sea_activities` and `water`
+    /// neutral reads the sea actions on `risky` and a swim on nothing.
     #[test]
-    fn the_water_group_changes_no_taste_roll() {
+    fn a_neutral_outdoorsy_leaves_the_sea_actions_to_risky() {
         use crate::events::{PersonaTraits, Taste};
         let p = PersonaTraits {
             risky: Taste::Love,
@@ -3274,6 +3299,147 @@ mod tests {
         let swim = action_msg(UserAction::SwimTogether);
         for roll in [0.0, 0.5, 0.99] {
             assert_eq!(taste_roll(&swim, &p, roll), None, "{roll}");
+        }
+    }
+
+    /// Spec 2026-12-14-outdoor-group-design.md §3: an outdoor-group action
+    /// reads its own key first, then `outdoorsy` (`outdoor` as `love`,
+    /// `indoor` as `dislike`), then `risky` for the three sea actions. The
+    /// thrill and naturism groups and the general group never read it.
+    #[test]
+    fn the_outdoor_group_reads_outdoorsy() {
+        use crate::events::{Outdoorsy, PersonaTraits, Taste};
+        use Taste::{Dislike, Love, Neutral};
+        let leans = |outdoorsy| PersonaTraits {
+            outdoorsy,
+            ..Default::default()
+        };
+        let (out, ind) = (leans(Outdoorsy::Outdoor), leans(Outdoorsy::Indoor));
+        let no_roll = |a: &UserAction, p: &PersonaTraits| {
+            let e = action_msg(a.clone());
+            [0.0, 0.99]
+                .into_iter()
+                .all(|roll| taste_roll(&e, p, roll).is_none())
+        };
+
+        // The actions with no key of their own.
+        for a in [
+            UserAction::WalkTogether,
+            UserAction::JogTogether,
+            UserAction::WorkoutTogether,
+            UserAction::YogaTogether,
+            UserAction::CycleTogether,
+            UserAction::HikeTogether,
+            UserAction::RideHorseTogether,
+            UserAction::FishTogether,
+            UserAction::CatchFishTogether,
+            UserAction::FarmTogether,
+            UserAction::StargazeTogether,
+            UserAction::BbqTogether,
+            UserAction::SunbatheTogether,
+            UserAction::SwimTogether,
+        ] {
+            assert_eq!(taste_of(&a, &out), Some(Love), "{a:?}");
+            assert_eq!(taste_of(&a, &ind), Some(Dislike), "{a:?}");
+            assert!(no_roll(&a, &PersonaTraits::default()), "{a:?}");
+            let e = action_msg(a.clone());
+            assert_eq!(taste_roll(&e, &out, 0.0), Some(ActionResponse::Accept));
+            assert_eq!(taste_roll(&e, &ind, 0.99), Some(ActionResponse::Refuse));
+        }
+
+        // A swim reads `water` ahead of it.
+        let p = PersonaTraits {
+            water: Dislike,
+            ..out.clone()
+        };
+        assert_eq!(taste_of(&UserAction::SwimTogether, &p), Some(Dislike));
+
+        // The sea three: `sea_activities`, then `outdoorsy`, then `risky`.
+        for a in [
+            UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
+            UserAction::ScubaDiveTogether,
+        ] {
+            let p = PersonaTraits {
+                sea_activities: Love,
+                ..ind.clone()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+            let p = PersonaTraits {
+                risky: Love,
+                ..ind.clone()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Dislike), "{a:?}");
+            let p = PersonaTraits {
+                risky: Dislike,
+                ..out.clone()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+            let p = PersonaTraits {
+                risky: Love,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+        }
+
+        // Camping: `camping`, then `outdoorsy`.
+        let p = PersonaTraits {
+            camping: Love,
+            ..ind.clone()
+        };
+        assert_eq!(taste_of(&UserAction::CampTogether, &p), Some(Love));
+        assert_eq!(taste_of(&UserAction::CampTogether, &ind), Some(Dislike));
+        assert_eq!(taste_of(&UserAction::CampTogether, &out), Some(Love));
+
+        // Her fear of heat lowers sunbathing one step.
+        for (outdoorsy, want) in [
+            (Outdoorsy::Outdoor, Neutral),
+            (Outdoorsy::Neutral, Dislike),
+            (Outdoorsy::Indoor, Dislike),
+        ] {
+            let p = PersonaTraits {
+                fear_heat: true,
+                ..leans(outdoorsy)
+            };
+            assert_eq!(
+                taste_of(&UserAction::SunbatheTogether, &p),
+                Some(want),
+                "{outdoorsy:?}"
+            );
+        }
+        let p = PersonaTraits {
+            fear_heat: true,
+            ..out.clone()
+        };
+        assert!(no_roll(&UserAction::SunbatheTogether, &p));
+
+        // Thrill and naturism actions done outdoors read their own group's key.
+        for a in [UserAction::SkiTogether, UserAction::RockClimbTogether] {
+            let p = PersonaTraits {
+                risky: Love,
+                ..ind.clone()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+            assert_eq!(taste_of(&a, &out), Some(Neutral), "{a:?}");
+        }
+        for a in [UserAction::StreakTogether, UserAction::YogaNakedTogether] {
+            let p = PersonaTraits {
+                naturism: Love,
+                ..ind.clone()
+            };
+            assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
+            assert_eq!(taste_of(&a, &out), Some(Neutral), "{a:?}");
+        }
+
+        // The general group reads none.
+        for a in [
+            UserAction::HotSpringTogether,
+            UserAction::MassageTogether,
+            UserAction::SingTogether,
+            UserAction::DrinkTogether,
+        ] {
+            assert_eq!(taste_of(&a, &out), None, "{a:?}");
+            assert_eq!(taste_of(&a, &ind), None, "{a:?}");
         }
     }
 

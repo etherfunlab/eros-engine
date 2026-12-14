@@ -521,8 +521,9 @@ impl DateDuration {
 
 /// The together actions she may turn down only for not caring for the
 /// outdoors: a refusal drops bond (spec 2026-11-27-swim-outfit-ladder-and-
-/// fish-together-design.md §7).
-const OUTDOOR_ACTIONS: [UserAction; 9] = [
+/// fish-together-design.md §7). Not the outdoor group's membership: the
+/// group changes no refusal line (spec 2026-12-14-outdoor-group-design.md §4).
+const BOND_ON_REFUSAL: [UserAction; 9] = [
     UserAction::JogTogether,
     UserAction::HikeTogether,
     UserAction::SkiTogether,
@@ -858,18 +859,18 @@ impl UserAction {
             UserAction::Give { .. } | UserAction::Gift { .. } => &[Bond],
             // A named passion act (spec 2026-11-27-passion-group-design.md §6).
             UserAction::SexTogether { name: Some(_), .. } => &[Bond, Chemistry],
-            // The three water actions that were thrill keep bond; a swim,
-            // general before the water group, falls through to chemistry
-            // (spec 2026-12-13-water-group-and-goodwill-design.md §2).
+            // The three sea actions drop bond, as the thrill group they came
+            // from does; a swim falls through to chemistry (spec
+            // 2026-12-13-water-group-and-goodwill-design.md §2).
             UserAction::ScubaDiveTogether
             | UserAction::SurfTogether
             | UserAction::WindsurfTogether => &[Bond],
             a if a.group() == Some(ActionGroup::Thrill) => &[Bond],
-            a if OUTDOOR_ACTIONS.contains(a) => &[Bond],
+            a if BOND_ON_REFUSAL.contains(a) => &[Bond],
             a => match a.together_kind() {
                 Some(k)
                     if k.clothed_counterpart().is_some_and(|c| {
-                        OUTDOOR_ACTIONS.iter().any(|o| o.together_kind() == Some(c))
+                        BOND_ON_REFUSAL.iter().any(|o| o.together_kind() == Some(c))
                     }) =>
                 {
                     &[Bond, Chemistry]
@@ -2177,7 +2178,12 @@ mod tests {
                 &[Bond, Chemistry]
             } else if OUTDOOR.contains(&a)
                 || THRILL_ACTIONS.contains(&a)
-                || (WATER_ACTIONS.contains(&a) && a != UserAction::SwimTogether)
+                || matches!(
+                    a,
+                    UserAction::ScubaDiveTogether
+                        | UserAction::SurfTogether
+                        | UserAction::WindsurfTogether
+                )
             {
                 &[Bond]
             } else {
@@ -2198,7 +2204,7 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five moved
-    /// actions (three of them now the water group) drop bond on a refusal;
+    /// actions (three of them now in the outdoor group) drop bond on a refusal;
     /// the naked ski keeps both.
     #[test]
     fn the_moved_actions_drop_bond_on_refusal() {
@@ -2230,7 +2236,7 @@ mod tests {
         assert_eq!(a.status_ask(), None);
         assert_eq!(a.together_text(), None);
         assert!(!a.speaks_emotionally());
-        assert_eq!(a.together_group(), Some(ActionGroup::General));
+        assert_eq!(a.together_group(), Some(ActionGroup::Outdoor));
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6.2.
@@ -2558,13 +2564,66 @@ mod tests {
         UserAction::SkiTogether,
     ];
 
-    /// Spec 2026-12-13-water-group-and-goodwill-design.md §2.
-    const WATER_ACTIONS: [UserAction; 4] = [
+    /// Spec 2026-12-14-outdoor-group-design.md §2.
+    const OUTDOOR_ACTIONS: [UserAction; 18] = [
         UserAction::SwimTogether,
         UserAction::ScubaDiveTogether,
         UserAction::SurfTogether,
         UserAction::WindsurfTogether,
+        UserAction::WalkTogether,
+        UserAction::JogTogether,
+        UserAction::WorkoutTogether,
+        UserAction::YogaTogether,
+        UserAction::CycleTogether,
+        UserAction::HikeTogether,
+        UserAction::RideHorseTogether,
+        UserAction::FishTogether,
+        UserAction::CatchFishTogether,
+        UserAction::CampTogether,
+        UserAction::FarmTogether,
+        UserAction::StargazeTogether,
+        UserAction::SunbatheTogether,
+        UserAction::BbqTogether,
     ];
+
+    /// Spec 2026-12-14-outdoor-group-design.md §4: the outdoor group changes
+    /// no refusal line.
+    #[test]
+    fn the_outdoor_group_keeps_each_refusal_line() {
+        use AffinityLine::{Bond, Chemistry};
+        const BOND: [UserAction; 11] = [
+            UserAction::JogTogether,
+            UserAction::HikeTogether,
+            UserAction::FishTogether,
+            UserAction::CycleTogether,
+            UserAction::RideHorseTogether,
+            UserAction::CampTogether,
+            UserAction::FarmTogether,
+            UserAction::CatchFishTogether,
+            UserAction::ScubaDiveTogether,
+            UserAction::SurfTogether,
+            UserAction::WindsurfTogether,
+        ];
+        for a in OUTDOOR_ACTIONS {
+            let want: &[AffinityLine] = if BOND.contains(&a) {
+                &[Bond]
+            } else {
+                &[Chemistry]
+            };
+            assert_eq!(a.refusal_lines(), want, "{a:?}");
+        }
+        for a in [
+            UserAction::SwimTogether,
+            UserAction::WalkTogether,
+            UserAction::StargazeTogether,
+            UserAction::SunbatheTogether,
+            UserAction::BbqTogether,
+            UserAction::WorkoutTogether,
+            UserAction::YogaTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), &[Chemistry], "{a:?}");
+        }
+    }
 
     /// Spec 2026-11-27-together-action-groups-design.md §4.1.
     #[test]
@@ -2577,8 +2636,8 @@ mod tests {
                 Some(ActionGroup::Sex)
             } else if THRILL_ACTIONS.contains(&a) {
                 Some(ActionGroup::Thrill)
-            } else if WATER_ACTIONS.contains(&a) {
-                Some(ActionGroup::Water)
+            } else if OUTDOOR_ACTIONS.contains(&a) {
+                Some(ActionGroup::Outdoor)
             } else if a.together_kind().is_some() {
                 Some(ActionGroup::General)
             } else {
@@ -2588,7 +2647,7 @@ mod tests {
         }
         assert_eq!(
             UserAction::SwimTogether.together_group(),
-            Some(ActionGroup::Water)
+            Some(ActionGroup::Outdoor)
         );
         for a in [
             UserAction::FallAsleepTogether,
@@ -2723,7 +2782,14 @@ mod tests {
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
             assert_eq!(a.refusal_lines(), lines, "{a:?}");
             assert_eq!(a.refusal_lines(), mirror.refusal_lines(), "{a:?}");
-            assert_eq!(a.group(), mirror.group(), "{a:?}");
+            // Seafood stays general; the barbecue it mirrors is in the outdoor
+            // group (spec 2026-12-14-outdoor-group-design.md §2).
+            let group = if a == UserAction::SeafoodTogether {
+                Some(ActionGroup::General)
+            } else {
+                mirror.group()
+            };
+            assert_eq!(a.group(), group, "{a:?}");
             assert_eq!(a.consumed(), mirror.consumed(), "{a:?}");
             assert_eq!(a.speaks_emotionally(), mirror.speaks_emotionally(), "{a:?}");
             for compatible in [true, false] {
@@ -3521,8 +3587,8 @@ mod tests {
 
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: six together
     /// actions, each with the properties of the one it mirrors, but for the
-    /// group and refusal line of the three clothed ones (water, spec
-    /// 2026-12-13-water-group-and-goodwill-design.md §2; the ski stays thrill,
+    /// group and refusal line of the three clothed ones (outdoor, spec
+    /// 2026-12-14-outdoor-group-design.md §2; the ski stays thrill,
     /// spec 2026-12-05-fkk-and-thrill-moves-design.md §4).
     #[test]
     fn the_dives_the_ski_and_the_surf_are_together_actions() {
@@ -3584,7 +3650,7 @@ mod tests {
                     | UserAction::SurfTogether
                     | UserAction::WindsurfTogether
             ) {
-                (Some(ActionGroup::Water), &[AffinityLine::Bond])
+                (Some(ActionGroup::Outdoor), &[AffinityLine::Bond])
             } else if a == UserAction::SkiTogether {
                 (Some(ActionGroup::Thrill), &[AffinityLine::Bond])
             } else {
