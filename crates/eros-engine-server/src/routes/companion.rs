@@ -1532,6 +1532,7 @@ pub(crate) mod testutil {
                     duration: eros_engine_core::types::DateDuration::Short,
                     place: "海边",
                     content: "散步",
+                    fame_accept: None,
                 },
                 at,
             )
@@ -1609,6 +1610,7 @@ pub(crate) mod testutil {
                     duration: eros_engine_core::types::DateDuration::Short,
                     place: "海边",
                     content: "散步",
+                    fame_accept: None,
                 },
                 chrono::Utc::now(),
             )

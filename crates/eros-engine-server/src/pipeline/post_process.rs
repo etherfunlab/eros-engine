@@ -7215,6 +7215,7 @@ mod tests {
                     duration: eros_engine_core::types::DateDuration::Short,
                     place: "海边",
                     content: "看海",
+                    fame_accept: None,
                 },
                 chrono::Utc::now(),
             )

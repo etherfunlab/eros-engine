@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use eros_engine_core::events::EventKind;
-use eros_engine_core::types::DateDuration;
+use eros_engine_core::types::{ActionResponse, DateDuration};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -15,6 +15,7 @@ use crate::affinity::EventDeltas;
 use crate::chat::ChatMessage;
 use crate::events::{lock_instance, EventRepo, NewEvent};
 use crate::session_archive::lock_live_session;
+use crate::user_metadata::move_fame_in_tx;
 
 /// An activity's columns, in `ActivityRecord` order; `started_at` and
 /// `ends_at` come from the event.
@@ -109,6 +110,9 @@ pub struct NewActivity<'a> {
     pub duration: DateDuration,
     pub place: &'a str,
     pub content: &'a str,
+    /// What the accept this stores adds to the user's fame (spec
+    /// 2026-12-19-fame-design.md §4); `None` moves none.
+    pub fame_accept: Option<f64>,
 }
 
 /// What a settlement claim found.
@@ -168,6 +172,10 @@ impl ActivityRepo<'_> {
     /// of the writers that hold the instance lock and then update the session;
     /// settlement locks the row before it writes. So an archive waits for the
     /// date to open (and then ends it) or is seen here.
+    ///
+    /// The accept it stores moves the user's fame by `a.fame_accept` in the
+    /// same transaction, whether or not a date opens, and once per answer:
+    /// storing it again moves nothing (spec 2026-12-19-fame-design.md §4).
     pub async fn accept(
         &self,
         a: &NewActivity<'_>,
@@ -176,6 +184,11 @@ impl ActivityRepo<'_> {
         let mut tx = self.pool.begin().await?;
         lock_instance(&mut tx, a.instance_id).await?;
         let live = lock_live_session(&mut tx, a.session_id).await?;
+        // Before the write below: it locks the message row and reads the
+        // answer the row holds.
+        if let Some(accept_value) = a.fame_accept {
+            move_fame_in_tx(&mut tx, a.message_id, ActionResponse::Accept, accept_value).await?;
+        }
         sqlx::query(
             "UPDATE engine.chat_messages \
                 SET metadata = jsonb_set(metadata, '{action,response}', to_jsonb('accept'::text)) \
@@ -600,6 +613,7 @@ mod tests {
             duration,
             place: "海边",
             content: "散步",
+            fame_accept: None,
         }
     }
 
@@ -864,6 +878,118 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(response, "accept", "her reply stands");
+    }
+
+    async fn fame_of(pool: &PgPool, user: Uuid) -> f64 {
+        crate::user_metadata::UserMetadataRepo { pool }
+            .fame(user)
+            .await
+            .unwrap()
+    }
+
+    async fn fame_rows(pool: &PgPool, user: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+            .bind(user)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Spec 2026-12-19-fame-design.md §4: the accept the date's transaction
+    /// stores moves the user's fame once.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_date_raises_fame_once(pool: PgPool) {
+        let s = scene(&pool).await;
+        let n = NewActivity {
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+        let repo = ActivityRepo { pool: &pool };
+
+        repo.accept(&n, t(NOW)).await.unwrap().expect("opened");
+        assert!((fame_of(&pool, s.owner).await - 0.01).abs() < 1e-12);
+
+        repo.accept(&n, t(NOW))
+            .await
+            .unwrap()
+            .expect("the same date");
+        assert!((fame_of(&pool, s.owner).await - 0.01).abs() < 1e-12);
+    }
+
+    /// `accept` stores the answer whether or not a date opens (§4).
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_date_that_cannot_open_still_counts(pool: PgPool) {
+        let s = scene(&pool).await;
+        let repo = ActivityRepo { pool: &pool };
+        let first = NewActivity {
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+        repo.accept(&first, t(NOW)).await.unwrap().expect("opened");
+
+        let second_invite = put(
+            &pool,
+            s.session,
+            "user",
+            "晚上也去吧",
+            "2026-11-12T10:00:02Z",
+            None,
+            Some(serde_json::json!({
+                "action": {"type": "date", "place": "公园", "content": "散步", "duration": "mid"}
+            })),
+        )
+        .await;
+        let second = NewActivity {
+            message_id: second_invite,
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+
+        let refused = repo.accept(&second, t(NOW)).await.unwrap();
+
+        assert!(refused.is_none(), "one date at a time");
+        assert!((fame_of(&pool, s.owner).await - 0.02).abs() < 1e-12);
+    }
+
+    /// An invitation accepted after its relationship was archived opens no
+    /// date, and its answer still counts (§4).
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_date_on_an_archived_parent_still_counts(pool: PgPool) {
+        let s = scene(&pool).await;
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(s.session)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let n = NewActivity {
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+
+        let opened = ActivityRepo { pool: &pool }
+            .accept(&n, t(NOW))
+            .await
+            .unwrap();
+
+        assert_eq!(opened, None);
+        assert!((fame_of(&pool, s.owner).await - 0.01).abs() < 1e-12);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_erased_users_date_moves_nothing(pool: PgPool) {
+        let s = scene(&pool).await;
+        crate::testutil::seed_erasure(&pool, s.owner).await;
+        let n = NewActivity {
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+
+        ActivityRepo { pool: &pool }
+            .accept(&n, t(NOW))
+            .await
+            .unwrap();
+
+        assert_eq!(fame_rows(&pool, s.owner).await, 0);
     }
 
     /// A date's start is her reply's stored `sent_at`, which can be later than

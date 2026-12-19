@@ -19,8 +19,13 @@
 //!
 //! The same two readings soften what a refusal costs ([`drop_relief`]; spec
 //! 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md).
+//!
+//! On an action turn that is neither lifted nor a `sex_together`, the roll
+//! before the judge reads the user's fame beside goodwill ([`action_roll`];
+//! spec 2026-12-19-fame-design.md §5).
 
 use crate::affinity::{AffinityLine, EndpointLevelReads};
+use crate::fame;
 use crate::types::{ActionResponse, UserAction};
 
 /// One step up, on a turn the judge read warmth level 3.
@@ -143,20 +148,47 @@ pub fn drop_relief(goodwill: f64, bond_tier: u8, line: AffinityLine) -> f64 {
     REFUSAL_DROP_RELIEF * goodwill.max(0.0) + bond
 }
 
-/// The goodwill roll on an action turn no rule refused and the taste roll
-/// left to the judge: accepted when `roll` is below [`accept_chance`], else
-/// refused when `goodwill < 0` and `roll` is within `REFUSE_SCALE * |goodwill|`
-/// above it, so each zone keeps its own share (§3.2). `None` leaves the turn
-/// to the judge, always for `break_up` and `propose`, which only the judge
-/// decides.
+/// The roll before the judge on an action turn no rule refused and the taste
+/// roll left to the judge. `None` leaves the turn to the judge, always for
+/// `break_up` and `propose`, which only the judge decides.
+///
+/// On a turn that is not lifted and whose action is not a `sex_together`
+/// ([`fame::in_roll`]), one roll reads the sum of goodwill's part
+/// (`ACCEPT_SCALE` of positive goodwill, `REFUSE_SCALE` of negative) and
+/// fame's (`fame::SCALE * fame`), so one can cancel the other: accepted when
+/// `roll` is below a positive sum, refused when `roll` is below a negative
+/// sum's magnitude (spec 2026-12-19-fame-design.md §5). At fame 0 that is
+/// the goodwill roll alone.
+///
+/// Every other turn reads goodwill alone: accepted when `roll` is below
+/// [`accept_chance`], else refused when `goodwill < 0` and `roll` is within
+/// `REFUSE_SCALE * |goodwill|` above it, so each zone keeps its own share
+/// (spec 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-
+/// design.md §3.2).
 pub fn action_roll(
     action: &UserAction,
     lift: Lift,
     goodwill: f64,
+    fame: f64,
     roll: f64,
 ) -> Option<ActionResponse> {
     if matches!(action, UserAction::BreakUp | UserAction::Propose) {
         return None;
+    }
+    if fame::in_roll(action, lift) {
+        let scale = if goodwill > 0.0 {
+            ACCEPT_SCALE
+        } else {
+            REFUSE_SCALE
+        };
+        let net = scale * goodwill + fame::SCALE * fame;
+        return if net > 0.0 && roll < net {
+            Some(ActionResponse::Accept)
+        } else if net < 0.0 && roll < -net {
+            Some(ActionResponse::Refuse)
+        } else {
+            None
+        };
     }
     let accept = accept_chance(lift, goodwill);
     if roll < accept {
@@ -217,7 +249,7 @@ mod tests {
     #[test]
     fn zero_goodwill_never_acts() {
         for r in [0.0, 0.1, 0.5, 0.999] {
-            assert_eq!(action_roll(&UserAction::Hug, Lift::None, 0.0, r), None);
+            assert_eq!(action_roll(&UserAction::Hug, Lift::None, 0.0, 0.0, r), None);
             assert!(!replies_offline(0.0, r));
             assert!(!ghosts(0.0, r));
         }
@@ -227,27 +259,92 @@ mod tests {
     fn action_roll_scales_with_goodwill() {
         use ActionResponse::{Accept, Refuse};
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 1.0, 0.29),
+            action_roll(&UserAction::Hug, Lift::None, 1.0, 0.0, 0.29),
             Some(Accept)
         );
-        assert_eq!(action_roll(&UserAction::Hug, Lift::None, 1.0, 0.30), None);
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 0.5, 0.14),
+            action_roll(&UserAction::Hug, Lift::None, 1.0, 0.0, 0.30),
+            None
+        );
+        assert_eq!(
+            action_roll(&UserAction::Hug, Lift::None, 0.5, 0.0, 0.14),
             Some(Accept)
         );
-        assert_eq!(action_roll(&UserAction::Hug, Lift::None, 0.5, 0.15), None);
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, -1.0, 0.29),
+            action_roll(&UserAction::Hug, Lift::None, 0.5, 0.0, 0.15),
+            None
+        );
+        assert_eq!(
+            action_roll(&UserAction::Hug, Lift::None, -1.0, 0.0, 0.29),
             Some(Refuse)
         );
-        assert_eq!(action_roll(&UserAction::Hug, Lift::None, -1.0, 0.30), None);
+        assert_eq!(
+            action_roll(&UserAction::Hug, Lift::None, -1.0, 0.0, 0.30),
+            None
+        );
     }
 
     #[test]
     fn break_up_and_propose_are_left_to_the_judge() {
         for g in [-1.0, 1.0] {
-            assert_eq!(action_roll(&UserAction::BreakUp, Lift::None, g, 0.0), None);
-            assert_eq!(action_roll(&UserAction::Propose, Lift::None, g, 0.0), None);
+            assert_eq!(
+                action_roll(&UserAction::BreakUp, Lift::None, g, 0.0, 0.0),
+                None
+            );
+            assert_eq!(
+                action_roll(&UserAction::Propose, Lift::None, g, 0.0, 0.0),
+                None
+            );
+        }
+    }
+
+    /// Spec 2026-12-19-fame-design.md §5: one roll on the sum of goodwill's
+    /// part and fame's, so one cancels the other.
+    #[test]
+    fn fame_joins_the_roll_and_cancels_goodwill() {
+        use ActionResponse::{Accept, Refuse};
+        let hug = |g, f, roll| action_roll(&UserAction::Hug, Lift::None, g, f, roll);
+        assert_eq!(hug(1.0, 1.0, 0.59), Some(Accept));
+        assert_eq!(hug(1.0, 1.0, 0.60), None);
+        // The two cancel: the judge decides every turn.
+        assert_eq!(hug(1.0, -1.0, 0.0), None);
+        assert_eq!(hug(0.0, -1.0, 0.29), Some(Refuse));
+        assert_eq!(hug(0.0, -1.0, 0.30), None);
+        assert_eq!(hug(-1.0, -1.0, 0.59), Some(Refuse));
+        assert_eq!(hug(-1.0, -1.0, 0.60), None);
+        // Goodwill -0.5 and fame 1: net 0.15, an accept zone.
+        assert_eq!(hug(-0.5, 1.0, 0.14), Some(Accept));
+        assert_eq!(hug(-0.5, 1.0, 0.15), None);
+        // Fame 0 is goodwill's roll alone.
+        assert_eq!(hug(1.0, 0.0, 0.29), Some(Accept));
+        assert_eq!(hug(1.0, 0.0, 0.30), None);
+    }
+
+    /// §5: a lifted turn and a `sex_together` roll as before, whatever fame is;
+    /// `break_up` and `propose` stay with the judge.
+    #[test]
+    fn fame_is_not_read_on_sex_or_a_lifted_turn() {
+        use ActionResponse::{Accept, Refuse};
+        for f in [1.0, -1.0] {
+            assert_eq!(
+                action_roll(&UserAction::JogTogether, Lift::Fkk, 0.0, f, 0.0),
+                None
+            );
+            assert_eq!(
+                action_roll(&UserAction::sex_together(), Lift::None, 0.0, f, 0.0),
+                None
+            );
+        }
+        assert_eq!(
+            action_roll(&UserAction::sex_together(), Lift::None, 1.0, -1.0, 0.29),
+            Some(Accept)
+        );
+        let sex = unprotected();
+        let u5 = Lift::Unprotected { bond_tier: 5 };
+        assert_eq!(action_roll(&sex, u5, -1.0, 1.0, 0.29), Some(Accept));
+        assert_eq!(action_roll(&sex, u5, -1.0, 1.0, 0.30), Some(Refuse));
+        for action in [UserAction::BreakUp, UserAction::Propose] {
+            assert_eq!(action_roll(&action, Lift::None, 1.0, 1.0, 0.0), None);
         }
     }
 
@@ -386,18 +483,18 @@ mod tests {
     fn lifted_action_roll_and_its_two_zones() {
         use ActionResponse::{Accept, Refuse};
         let jog = UserAction::JogTogether;
-        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.59), Some(Accept));
-        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.60), None);
-        assert_eq!(action_roll(&jog, Lift::Fkk, -1.0, 0.29), Some(Refuse));
+        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.0, 0.59), Some(Accept));
+        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.0, 0.60), None);
+        assert_eq!(action_roll(&jog, Lift::Fkk, -1.0, 0.0, 0.29), Some(Refuse));
         let sex = unprotected();
         let u = |bond_tier| Lift::Unprotected { bond_tier };
-        assert_eq!(action_roll(&sex, u(3), 0.0, 0.09), Some(Accept));
-        assert_eq!(action_roll(&sex, u(3), 0.0, 0.10), None);
+        assert_eq!(action_roll(&sex, u(3), 0.0, 0.0, 0.09), Some(Accept));
+        assert_eq!(action_roll(&sex, u(3), 0.0, 0.0, 0.10), None);
         // Bond 5 at goodwill -1: accepted below 0.3, refused from there to 0.6.
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.29), Some(Accept));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.30), Some(Refuse));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.59), Some(Refuse));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.60), None);
+        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.29), Some(Accept));
+        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.30), Some(Refuse));
+        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.59), Some(Refuse));
+        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.60), None);
     }
 
     /// Spec 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3.

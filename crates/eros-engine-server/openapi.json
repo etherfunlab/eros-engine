@@ -4754,9 +4754,15 @@
         "type": "object",
         "required": [
           "user_id",
-          "items"
+          "items",
+          "fame"
         ],
         "properties": {
+          "fame": {
+            "type": "number",
+            "format": "double",
+            "description": "The user's fame, −1..=1, shared by every relationship of theirs; 0\nuntil an action of theirs has been answered. Read-only."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -4779,7 +4785,8 @@
       "BffAffinityValueResponse": {
         "type": "object",
         "required": [
-          "session_id"
+          "session_id",
+          "fame"
         ],
         "properties": {
           "affinity": {
@@ -4792,6 +4799,11 @@
                 "description": "None when the session has no affinity row yet. The row is created on\nthe first turn, so a just-started session legitimately has none —\nrender an empty relationship, not an error."
               }
             ]
+          },
+          "fame": {
+            "type": "number",
+            "format": "double",
+            "description": "The user's fame, −1..=1, shared by every relationship of theirs; 0\nuntil an action of theirs has been answered. Read-only."
           },
           "session_id": {
             "type": "string",
