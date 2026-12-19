@@ -4,7 +4,9 @@
 - **Status:** Draft
 - **Type:** Engine change. No migration, no wire change, no card version, no
   prompt change. Behaviour change: the goodwill roll before the judge accepts
-  more often on two kinds of action turn (§3).
+  more often on two kinds of action turn (§3), and the taste roll refuses
+  unprotected sex less often for a pair she thinks well of or is close to
+  (§4).
 - **Owner:** enriquephl (sole dev)
 - **Builds on:** `2026-12-13-water-group-and-goodwill-design.md` §5.1 (the
   goodwill roll on an action), `2026-12-05-fkk-and-thrill-moves-design.md`
@@ -16,19 +18,25 @@ Two asks lean on how she sees the user more than an ordinary together action
 does: doing something with `fkk`, and sex without protection. Today the
 goodwill roll treats every action alike (`0.3 · g` accepted before the
 judge). This change makes positive goodwill count for more on those two, and
-lets the friendship line count on the second. *(Owner's rulings: both lifts,
-positive side only, bond from tier 3, the incompatible pair left out.)*
+lets the friendship line count on the second. The same two soften the
+refusal a virgin or a persona who dislikes risk gives to unprotected sex.
+*(Owner's rulings: both lifts, positive side only, the bond lift from tier 3,
+the softening and its bond part from tier 4, the incompatible pair left
+out.)*
 
 **Goals.** A user she thinks well of gets a yes to `fkk` and to unprotected
 sex more readily; a close pair (bond tier 3 and up) gets a yes to unprotected
-sex more readily, whatever the goodwill.
+sex more readily, whatever the goodwill; a persona whose card makes her
+refuse it refuses less often for such a user.
 
 **Non-goals.** No new roll, no new penalty at zero or negative goodwill, no
-change to the taste roll, to any rule-out, to what a refusal costs, or to
-what the judge is told. Goodwill and bond stay out of every prompt.
+change to any rule-out, to what a refusal costs, to the taste roll on any
+other action, or to what the judge is told. Goodwill and bond stay out of
+every prompt.
 
-**Anti-goal.** A lift that overrides the card: `is_virgin` and
-`risky: dislike` keep their say first (§3.1).
+**Anti-goal.** A card key that stops mattering: at every goodwill and bond a
+virgin, or a persona who dislikes risk, is harder to ask than one who is
+neither (§4).
 
 ## 2. Today
 
@@ -83,10 +91,9 @@ affinity the turn reads.
 
 ### 3.1 Where it sits
 
-Unchanged: after the rule-outs and the taste roll. So for unprotected sex
-`is_virgin` / `risky: dislike` still refuse two times in three before any
-lift, `risky: love` still accepts two in three, and the lift works on what is
-left for the judge *(engine's call)*.
+Unchanged: after the rule-outs and the taste roll, on what the taste roll
+left for the judge. `risky: love` still accepts two in three before it. What
+the taste roll's refusal does on these turns is §4.
 
 ### 3.2 Zero and negative goodwill
 
@@ -112,21 +119,62 @@ each keeps its stated probability.
 | …bond 5 | 30 % | 60 % | 90 % |
 | unprotected sex, incompatible (`ignore_orientation`) | 0 | 15 % | 30 % |
 
-The rest of each row goes to the judge.
+The rest of each row goes to the judge. The rows read a turn the taste roll
+left to the judge: a neutral persona's, or the share §4 lets through.
 
-## 4. Readout
+## 4. Softening the card's refusal
+
+Today a persona whose unprotected taste folds to `dislike` (`is_virgin`, or
+`risky: dislike`; `pde::unprotected_taste`) refuses unprotected sex two times
+in three in the taste roll. For a compatible pair (read as in §3) that chance
+becomes
+
+```
+soften        = LIFTED_ACCEPT_SCALE · max(g, 0) + bond_soften
+refuse_chance = 2/3 − soften / 2
+```
+
+- `bond_soften` by bond tier: tier 4 → **0.2**, tier 5 → **0.3**; tiers 1 to
+  3 add nothing *(owner's ruling: from tier 4; the lift of §3 still starts at
+  tier 3)*.
+- Half of `soften` comes off the refusal *(owner's choice)*, so the chance
+  never falls below 2/3 − 0.45 ≈ 22 % and the key keeps its say.
+- At `g ≤ 0` and bond tier 3 or lower it is today's 2/3.
+
+A turn the softened roll lets through goes on to the goodwill roll of §3 with
+its lift, as a neutral persona's turn does, on its own draw.
+
+Only this one refusal is softened: not a `dislike` read on any other action
+(an `indoor` persona asked out with `fkk`, a `risky: dislike` one asked to a
+thrill action), not the period roll, not a rule-out, and not an incompatible
+pair's turn *(engine's calls)*.
+
+What a virgin or a `risky: dislike` persona does with unprotected sex from a
+compatible pair, before the judge (refused / accepted; the rest is judged):
+
+| | g ≤ 0 | g = 0.5 | g = 1 |
+|---|---|---|---|
+| bond ≤ 2 | 67 % / 0 | 52 % / 15 % | 37 % / 38 % |
+| bond 3 | 67 % / 3 % | 52 % / 19 % | 37 % / 44 % |
+| bond 4 | 57 % / 9 % | 42 % / 29 % | 27 % / 59 % |
+| bond 5 | 52 % / 15 % | 37 % / 38 % | 22 % / 71 % |
+
+At `g < 0` the share let through also meets the refusal of §3.2.
+
+## 5. Readout
 
 `companion_decision_events.inputs` keeps `goodwill_roll` (`accept` /
 `refuse`). It gains `accept_chance`, the threshold the roll was held to, on
 every turn the goodwill roll ran with a lift, so a replay can tell a lifted
-accept from an ordinary one. The bond that produced it is already in the
-snapshot (`bond`).
+accept from an ordinary one, and `refuse_chance` on every turn the taste roll
+ran softened (§4). The bond that produced them is already in the snapshot
+(`bond`).
 
-## 5. Approaches
+## 6. Approaches
 
-1. **Widen the existing roll's accept threshold** (chosen). One pure function
-   in `eros-engine-core`, one draw, the outcome joins `decided_before_judge`
-   as today.
+1. **Move the thresholds of the two existing rolls** (chosen). Pure
+   functions in `eros-engine-core`, the same two draws as today, the outcome
+   joins `decided_before_judge` as today.
 2. A second independent roll after the goodwill roll. Same effect with one
    more draw and one more outcome path to audit; the combined chance is no
    longer a number one can read off.
@@ -134,12 +182,14 @@ snapshot (`bond`).
    (`2026-12-13-water-group-and-goodwill-design.md` §7), and a judge asked to
    weigh a number returns noise.
 
-## 6. Left to the builder
+## 7. Left to the builder
 
-The shape of `action_roll`'s inputs (the flags it needs are the action, the
-turn's `fkk`, the pair read and the bond tier); the constant names; the
-tests (the table of §3.3 at its boundaries, the incompatible pair, a lifted
-turn the taste roll already decided, the two zones of §3.2). Docs
+The shape of `action_roll`'s and `taste_roll`'s inputs (the flags they need
+are the action, the turn's `fkk`, the pair read, the bond tier and goodwill);
+the constant names; the tests (the tables of §3.3 and §4 at their
+boundaries, the incompatible pair, a lifted turn the taste roll already
+decided, the two zones of §3.2, an unsoftened `dislike` on another action).
+Docs
 (`affinity-model.md`, `life-events-needs.md` and their translations) go in a
 separate docs PR; nothing downstream has to change, so no migration guide.
 The unprotected-sex half stays out of the GitHub release notes, as the
