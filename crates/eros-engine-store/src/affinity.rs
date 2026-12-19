@@ -340,8 +340,8 @@ async fn load_or_create_on(
 /// How a graded write turns its verdict into line movement.
 enum Grading<'a> {
     /// One chat turn: the grades plus the rule nudges at full weight. A
-    /// refused action's lines (`tier_drop`) each land one tier below the
-    /// pre-turn position.
+    /// refused action's lines (`tier_drop`) each land up to one tier below
+    /// the pre-turn position, less what goodwill and the bond take off.
     Turn {
         rule_deltas: &'a AffinityDeltas,
         tier_drop: &'a [AffinityLine],
@@ -429,10 +429,18 @@ async fn write_graded(
     let tier_drop = match w.grading {
         // A refused action: its line lands one tier below the pre-turn
         // position, replacing whatever the judge's grades did to it, and
-        // keeps nothing buffered on its axes to land later.
+        // keeps nothing buffered on its axes to land later. Pre-turn
+        // goodwill, and on the chemistry line the pre-turn bond tier, take a
+        // share of that drop off (spec 2026-12-19-goodwill-and-bond-soften-
+        // a-refusals-drop-design.md §3).
         Grading::Turn { tier_drop, .. } => {
             for &line in tier_drop {
-                current.drop_line_tier(&before_affinity, line);
+                let relief = eros_engine_core::goodwill::drop_relief(
+                    before_affinity.goodwill,
+                    before_affinity.bond_tier(),
+                    line,
+                );
+                current.drop_line_tier(&before_affinity, line, relief);
                 pending_after.clear_line(line);
             }
             tier_drop
@@ -1261,7 +1269,9 @@ impl<'a> AffinityRepo<'a> {
         let before = current.clone();
 
         for line in lines {
-            current.drop_line_tier(&before, *line);
+            // A declined life choice is not softened (spec 2026-12-19-goodwill-
+            // and-bond-soften-a-refusals-drop-design.md §3.1).
+            current.drop_line_tier(&before, *line, 0.0);
             pending_after.clear_line(*line);
         }
         // The endpoints follow the dropped lines at decay ≈ 1: the absence gap
@@ -4323,8 +4333,11 @@ mod tests {
         .unwrap();
         // tension decays lazily by the minutes since seeding — negligible here.
         let line = (intimacy + tension) / 2.0;
+        // Bond tier 3 takes a tenth off the chemistry drop (spec 2026-12-19-
+        // goodwill-and-bond-soften-a-refusals-drop-design.md §3).
+        let full = tier_drop_target(AffinityLine::Chemistry, 0.80);
         assert!(
-            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
+            (line - (full + 0.1 * (0.80 - full))).abs() < 1e-3,
             "line {line} must land at the drop target, the judge's +3 discarded"
         );
         assert_eq!(chem_tier, 3);
@@ -4545,8 +4558,11 @@ mod tests {
         .unwrap();
 
         let line = (intimacy + tension) / 2.0;
+        // Bond tier 3 takes a tenth off the chemistry drop (spec 2026-12-19-
+        // goodwill-and-bond-soften-a-refusals-drop-design.md §3).
+        let full = tier_drop_target(AffinityLine::Chemistry, 0.80);
         assert!(
-            (line - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs() < 1e-3,
+            (line - (full + 0.1 * (0.80 - full))).abs() < 1e-3,
             "line {line}"
         );
         assert_eq!(chem_tier, 3);
@@ -5781,6 +5797,90 @@ mod tests {
                 "from {chem}"
             );
         }
+    }
+
+    const DROP_RELIEF_SPEC: &str =
+        "spec 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3";
+
+    async fn set_goodwill(pool: &PgPool, affinity_id: Uuid, goodwill: f64) {
+        sqlx::query("UPDATE engine.companion_affinity SET goodwill = $2 WHERE id = $1")
+            .bind(affinity_id)
+            .bind(goodwill)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Goodwill takes half off both lines' drops at 1, and the bond tier takes
+    /// its part off the chemistry line alone. A drop that stays in its tier
+    /// is no chemistry fall.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refusal_drops_less_at_high_goodwill_and_bond(pool: PgPool) {
+        use eros_engine_core::affinity::tier_drop_target;
+        // Bond 0.95 (tier 5), chemistry 0.80 (tier 4), goodwill 1.
+        let mut a = relationship_at(&pool, (0.95, 0.95, 0.80, 0.80), 0).await;
+        set_goodwill(&pool, a.id, 1.0).await;
+        let both = [AffinityLine::Bond, AffinityLine::Chemistry];
+        let chem_fell = neutral_turn(&pool, &mut a, &both).await;
+        let chem_full = tier_drop_target(AffinityLine::Chemistry, 0.80);
+        let bond_full = tier_drop_target(AffinityLine::Bond, 0.95);
+        // Chemistry: relief 0.5 + 0.3. Bond: relief 0.5 alone.
+        let chem_want = chem_full + 0.8 * (0.80 - chem_full);
+        let bond_want = bond_full + 0.5 * (0.95 - bond_full);
+        assert!(
+            (a.chemistry_score() - chem_want).abs() < 1e-6,
+            "{DROP_RELIEF_SPEC}: {} vs {chem_want}",
+            a.chemistry_score()
+        );
+        assert!(
+            (a.bond_score() - bond_want).abs() < 1e-6,
+            "{DROP_RELIEF_SPEC}: {} vs {bond_want}",
+            a.bond_score()
+        );
+        assert_eq!(a.chem_tier(), 4, "{DROP_RELIEF_SPEC}");
+        assert!(!chem_fell, "{DROP_RELIEF_SPEC}");
+    }
+
+    /// At goodwill 0 and bond tier 2 the drop is the full tier, and negative
+    /// goodwill takes nothing off.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refusal_drops_a_full_tier_without_goodwill_or_bond(pool: PgPool) {
+        use eros_engine_core::affinity::tier_drop_target;
+        let full = tier_drop_target(AffinityLine::Chemistry, 0.80);
+        for goodwill in [0.0, -1.0] {
+            let mut a = relationship_at(&pool, (0.20, 0.20, 0.80, 0.80), 0).await;
+            set_goodwill(&pool, a.id, goodwill).await;
+            assert!(neutral_turn(&pool, &mut a, &[AffinityLine::Chemistry]).await);
+            assert!(
+                (a.chemistry_score() - full).abs() < 1e-6,
+                "{DROP_RELIEF_SPEC}: goodwill {goodwill}"
+            );
+        }
+    }
+
+    /// A declined life choice is the user turning her down: its drop stays a
+    /// full tier whatever the goodwill and the bond.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_life_choice_drop_is_not_softened(pool: PgPool) {
+        use eros_engine_core::affinity::tier_drop_target;
+        let a = relationship_at(&pool, (0.95, 0.95, 0.80, 0.80), 0).await;
+        set_goodwill(&pool, a.id, 1.0).await;
+        let (after, chem_fell) = AffinityRepo { pool: &pool }
+            .persist_life_choice_drop(
+                a.session_id,
+                Uuid::new_v4(),
+                "decline",
+                &[AffinityLine::Chemistry],
+                &AffinityTuning::default(),
+            )
+            .await
+            .unwrap();
+        let full = tier_drop_target(AffinityLine::Chemistry, 0.80);
+        assert!(
+            (after.chemistry_score() - full).abs() < 1e-6,
+            "{DROP_RELIEF_SPEC} §3.1"
+        );
+        assert!(chem_fell);
     }
 
     /// Seed a relationship whose chemistry sits at 0.80 (tier 4) and whose bond
