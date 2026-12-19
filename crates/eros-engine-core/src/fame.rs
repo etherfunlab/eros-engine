@@ -208,12 +208,19 @@ mod tests {
         for (old, new, want) in [
             (None, Accept, 0.02),
             (None, Refuse, -0.01),
-            (Some(Accept), Accept, 0.0),
-            (Some(Refuse), Refuse, 0.0),
             (Some(Accept), Refuse, -0.03),
             (Some(Refuse), Accept, 0.03),
         ] {
             assert!(near(moved(old, new, 0.02), want), "{old:?} {new:?}");
+        }
+        // An unchanged answer is exactly zero: the store skips its write on it.
+        for (answer, accept_value) in [
+            (Accept, 0.01),
+            (Accept, 0.02),
+            (Accept, 0.03),
+            (Refuse, 0.02),
+        ] {
+            assert_eq!(moved(Some(answer), answer, accept_value), 0.0);
         }
     }
 

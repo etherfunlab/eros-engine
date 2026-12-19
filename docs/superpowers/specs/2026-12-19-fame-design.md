@@ -153,7 +153,11 @@ turn that ghosts or answers a product question, a turn with no action.
 value of the answer the row held before (0 when it held none), clamped to
 `[-1, 1]` after adding. A re-run turn that stores the same answer again
 moves nothing, and one that flips the answer moves fame by the difference
-*(engine's call)*.
+*(engine's call)*. Both answers are valued at the accept value of the
+storing turn: the row does not keep what an earlier accept was worth, so a
+re-driven turn whose lift changed in between (the pair's compatibility
+moved) and whose answer flipped is off by the difference of the two accept
+values, 0.02 at most *(engine's call: accepted, not stored per message)*.
 
 **Where:** in the transaction that stores the answer, at both sites of §2,
 through one shared in-transaction helper *(engine's call)*: inside
