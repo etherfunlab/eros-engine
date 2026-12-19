@@ -462,7 +462,7 @@ chars. Violations return `400 BadRequest` as a pre-stream error.
 
 **Optional: action.** The body may include `action` — something the user does to
 the persona besides talking. The persona accepts it or not; a refusal costs the
-relationship one tier on each line the action touches (`give`, `gift`, the thrill together actions, `scuba_dive_together`, `surf_together`, `windsurf_together`, an `ask_wear` of `topless`
+relationship up to one tier on each line the action touches, less at high goodwill and, on chemistry, at a high bond tier (`give`, `gift`, the thrill together actions, `scuba_dive_together`, `surf_together`, `windsurf_together`, an `ask_wear` of `topless`
 and the outdoor `jog_together`, `hike_together`, `fish_together`, `cycle_together`,
 `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` → bond; `streak_together`, `hike_naked_together`, `ski_naked_together`,
 `ride_horse_naked_together`, `catch_fish_naked_together` and a `sex_together` with a `name` → bond and chemistry; every other

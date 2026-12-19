@@ -384,7 +384,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 - 判官的 `[用户动作]` 一行末尾加上 `，这次你不会收下`，判官的 `inner_state` 就按拒收来写；这一行只陈述结果，不给理由；
 - 不管判官怎么答，生效的回应都是 `refuse`；没有 LLM 判官时，规则引擎的接受同样变成 `refuse`。
 
-此后它就是一次普通的拒绝：`action_response` 帧和存下的 `response` 都是 `refuse`，这次 give 不留余效，bond 线降一档
+此后它就是一次普通的拒绝：`action_response` 帧和存下的 `response` 都是 `refuse`，这次 give 不留余效，bond 线最多降一档
 （见[被拒绝的动作](affinity-model.zh.md#被拒绝的动作)），回复也按拒收来写。判官自己的回答留在它的审计 payload 里。
 习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷，其他物品也不掷。被重新驱动的回合会重新掷一次，就像判官也会重新判一次。
 
@@ -938,7 +938,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
 
-没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)，即她怎么看用户这个人：高于 0 时，她以 `0.3 × goodwill` 的概率答应；低于 0 时，她以 `0.3 × (−goodwill)` 的概率拒绝；其余由判官决定。定下来的结果像喜好掷骰一样进判官的 `[用户动作]` 行，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
+没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)，即她怎么看用户这个人：高于 0 时，她以 `0.3 × goodwill` 的概率答应；低于 0 时，她以 `0.3 × (−goodwill)` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合，高于 0 时答应的概率是 `0.6 × goodwill`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。定下来的结果像喜好掷骰一样进判官的 `[用户动作]` 行，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
 
 **怕冷和怕热。** 怕不是一种单独的取值：它挪动读这个动作的那个取值，一个动作只掷一次，不会掷两次。
 
@@ -1039,7 +1039,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 （见[她爱什么、不爱什么](#她爱什么不爱什么)）：`underwear` 用它代替 `naturism`，所以这个款式只掷一次，不会掷两次；`lingerie` 先过激情组的门槛，门槛先拒。
 `underwear` 为 `neutral` 或不写时，`underwear` 款式掷 `naturism`，`lingerie` 由判官决定。别的款式都不读这个键。在 `no_underwear` 里这两种请求都轮不到掷骰：世界先把它们拒掉（见[世界规则](#世界规则)）。
 
-被拒时（包括门槛上的拒绝）降一条线的一档：`topless` 降 bond，和被拒的刺激组动作一样；其余款式降 chemistry，和被拒的
+被拒时（包括门槛上的拒绝）降一条线，最多一档：`topless` 降 bond，和被拒的刺激组动作一样；其余款式降 chemistry，和被拒的
 `ask_dancing` 一样。`topless` 没有性向门槛，也不用 `emotional` 语气。被接受的 `ask_wear`（包括 `lingerie` 和 `sexy_pajamas`）不是 `erotic` 语气的固定时刻，
 `dance` 键也不读它。她的经期不对它掷骰；读事件种类的规则（chemistry 下降时结束、她压住自己的请求、故事导演）与它无关：它不写任何种类。
 
@@ -1375,7 +1375,7 @@ composer 自己定。她穿什么：
 
 #### 被拒的代价
 
-被拒的一起做的动作或 `ask_wear` 降一条或两条线，每条都按任何被拒动作的降一档来降（见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），只是吵架哪条线都不降：
+被拒的一起做的动作或 `ask_wear` 降一条或两条线，每条都按任何被拒动作的降法来降，即一档减去 goodwill 和 bond 减掉的部分（见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），只是吵架哪条线都不降：
 
 | 被拒的 | 降的线 |
 |---|---|
@@ -1424,6 +1424,12 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   被这一掷接受，就是一次完整的被接受的 `sex_together`。每一掷剩下的那部分，以及 neutral 的几行，交给判官，判官读到的是不戴套的请求，
   并据此决定：两个键都没有的角色，不戴套和戴套得到的回答也可能不同。这里的 `is_virgin` 只读卡上的值，和 [`erotic` 语气](#她想要你的时候)
   的读法一样：第一次之后它也不失效。戴套时不读任何键；这两个键也不进任何 prompt。
+
+  性向相容的一对，[goodwill](affinity-model.zh.md#goodwill) 和 bond 会把这两头都放宽。读作 dislike 的三行，拒绝的概率从三分之二变成
+  `2/3 − (0.6 × max(goodwill, 0) + bond 部分) / 2`，bond 部分在 bond 第 4 档是 `0.2`、第 5 档是 `0.3`，所以最低约 22%。
+  这一掷放过去的请求，和读作 neutral 的角色的请求一样，接着掷 goodwill 那一掷，接受的概率是 `0.6 × max(goodwill, 0)` 加上
+  bond 第 3、4、5 档的 `0.1`、`0.2`、`0.3`。读作 love 的角色仍是三次里两次答应。不相容的一对带 `ignore_orientation` 发来的请求两样都没有：
+  掷的是表里的那一掷和普通的 goodwill 掷骰。
 - **谁主动。** 给了 `active` 就按它。否则看这一回合的 `user_gender` 和角色的 `art_metadata.gender`：男性用户、女性角色，用户主动；女性用户、男性角色，角色主动；其余情形用户主动。用到时才推算，从不存下。
 - **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 或
   想和你上床，不戴套：「{name}」，掷出的结果在判官那一行上接在它后面（`[用户动作] 对方想和你上床，不戴套，这次你会答应`）。戴套时不写任何字。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
@@ -2771,7 +2777,7 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 
 - `crates/eros-engine-core/src/needs.rs`：水平、漂移常量、`Habits`、`carried`、`after_give`（give 的挪动）。
 - `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`world_ruled_out`，即她的世界拒绝的动作，`naturism_taste`，即她的世界怎么读 `naturism`；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
-- `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上的 goodwill 掷骰；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
+- `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上的 goodwill 掷骰；`lift_of` 和 `accept_chance`，`fkk` 与不戴套在这一掷上的加成；`refusal_relief`，从角色卡对不戴套的拒绝里减掉的部分；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`EventKind::fits`、`Setting::class`、`WorldClass`（各大类的基础清单）与 `Setting::has_bound`（一个世界的清单：基础清单、它添的、它去掉的）、`Setting::has_toilets`、`has_firearms` 与 `has_weapons`（几条禁令）、`Setting::hygienic`、`loves_money`、`alcoholic` 与 `sex_addict`（对键的读法）、`Setting::clothing_line` 与 `wears`（给服装管家的那一行和它留下的款式）、`world_factor`（权重）、`Worlds::lives_off_the_land`（nature 大类的效果）、`Worlds`（一张卡的一到五个世界：`from_card`，以及多个世界怎么合并）与 `Setting::is_premise`、`lucky_factor`、`just_rained`（打雷的门槛）、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`、`undressed_by_fkk`，`dressing_undress`（`doing_makeup` 与 `changing_clothes` 的解开一半），以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP` 和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`stored_action`，用户行存下的带 `fkk` 的动作；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited` 与 `keeps_into_the_water`，她把什么穿进在水里的一起做的事件。

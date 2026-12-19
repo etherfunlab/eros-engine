@@ -166,6 +166,8 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 
 - **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
 - **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
+
+  [goodwill](#goodwill) と bond は、この下げ幅の一部を差し引く。ラインは `full + relief × (score − full)` に着地する。`full` は上で述べた 1 段階下の着地点、`relief` は `0.5 × max(goodwill, 0)` で、chemistry ラインに限り bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` を加える。どちらも同じターン前のスナップショットから読むので、bond と chemistry の両方を下げる拒否では、下がる前の bond の段階を読む。goodwill が `0` 以下で bond が段階 2 以下なら、ラインはまる 1 段階下がる。差し引かれるのは最大 `0.8` なので、差し引きが下げ幅を打ち消すことはない。差し引かれた下げ幅は段階をまたがないことがある。その場合ラベルは変わらず、chemistry の降格で終わるはずの親密なイベントも続く([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)を参照)。`context.tier_drop` はどちらの場合もライン名を記録する。
 - **拒否されたチップ：** `tip` はラインを下げない。返信はジャッジの判定に従い、ターンは通常どおり採点される。
 - **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet`・`play_mahjong`・`play_poker`・`challenge_cooking` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは通常どおり採点される。
 - **脱衣：** `affinity_scope` が恋愛的に相容れないペアからの `strip` は、ジャッジの判定にかかわらず拒否となり、拒否された身体的アクションと同じく Chemistry を一段下げる。そのようなペアからの `sex_together` も、`ignore_orientation` を指定しない限り同様に拒否となり、拒否された `sex_together` と同じラインを下げる。そのようなペアからの `french_kiss`・`tease`・`lick`・`touch`・`ask_massage`([the passion attribute](life-events-needs.md#the-passion-attribute) を参照)、`ask_strip`、`lingerie` と `sexy_pajamas` の `ask_wear`([asking her to change](life-events-needs.md#asking-her-to-change) を参照)も同様に拒否となり、Chemistry を一段下げる。機械のペルソナへの `toilet_together` も拒否となる。ペアの Chemistry がティア 5 にあるとき、スコープを理由とする上記の拒否は行われない([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5) を参照)。世界(`setting`)に対応するイベントがないペルソナへの `fight_together`・`cycle_together`・`disco_together`・`view_house_together`・`high_speed_rail_together`・`buy_car_together`([her world](life-events-needs.md#her-world) を参照)も同じく拒否となるが、ラインは下げない。`unclothed` の世界での `ask_wear`・`strip`・`ask_strip`・衣服の `gift` も同じである([a world without clothes](life-events-needs.md#a-world-without-clothes) を参照)。`no_toilets` の世界での `toilet_together`、`no_firearms` の世界での `gun` の `give`、`atlantis` の世界での `knife` または `gun` の `give`、`no_underwear`・`no_outerwear`・`leaf_clothes` の世界でその世界が認めないスタイルの `ask_wear` も同じである([world rules](life-events-needs.md#world-rules) を参照)。ほかの一緒にするアクションには(`shower_together`・`bath_together`・`streak_together`・`skinny_dip_together` なども含め)この規則がない。習慣のロールで断られた `smoke_together`・`drink_together`・`hotpot_together`・`treat_meal`・`treat_milk_tea`・`ask_treat_meal`・`ask_treat_milk_tea`・`cook_together`・`bbq_together`・`seafood_together` も Chemistry を一段下げ、Bond は下げない。`smoke_weed_together` は上のとおり Bond を下げる。
@@ -197,7 +199,7 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
   | `eat_together` | 降格なし | 降格なし |
   | `bail_out` | 降格なし | 降格なし |
 
-  名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、段階 1 のラインは段階 −1 に、最下段のラインは下限に着地する。2 軸の動き方は拒否されたアクションと同じである。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
+  名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、段階 1 のラインは段階 −1 に、最下段のラインは下限に着地する。2 軸の動き方は拒否されたアクションと同じである。goodwill と bond はこの下げ幅から何も差し引かない。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
 - **そのイベント行。** 降格ごとに、ターンではない専用の `event_type`、`life_choice` の 1 行が書かれる。降格が生の変化のすべてなので、`deltas` と `effective_deltas` は同じ値を持つ。`label_changes`、`effective_line_deltas`、前後 2 つの状態スナップショットがティアの移動を記録する。`context` には `life_choice`(`accept` | `decline`)と `choice_id` が入る。accept でラインが下がることはないため、行が持つのは `decline` であり、`accept` が現れるのは廃止された `ask_for_space` の保存済みの行だけである。この行に `user_message_id` はない。ターンごとの delta ルート `GET /bff/v1/comp/affinity/{session_id}/event` は `time_decay` と同様にこの行を返さず、ジャッジが採点したターンとしても数えられない。回答がステータスを動かした場合は、別に `relationship` の行が書かれる([イベント行](#イベント行companion_affinity_events)を参照)。
 - **冷戦中の半減。** セッションの[冷戦](#63-冷戦)が続いている間、4 つのライン軸で確定した正のデルタはすべて、適用前に半分になる。ジャッジが採点したターンにも、デートの精算にも適用される。負のデルタは全額適用され、`warmth` と `patience` は従来どおりターン後のライン値から再導出される。削られた分は失われ、ゲートの残高には積まれない。冷戦が始まった時点では何も下がらない。フラグはセッションの親密度の行に保存された値を読み、読み取りに失敗した場合は通常の速度で確定する。半減したターンのイベント行は `context.growth_scale`(`0.5`)を持ち、通常の速度ではこのキーは付かず、`effective_deltas` には半分になった値が出る。
 
@@ -431,10 +433,13 @@ goodwill = clamp(goodwill + step, −1, 1)
 | ゴースト | `g < 0`。ゴーストのスイッチがオンで、デート中ではなく、彼女が返信を負っておらず、ハードセーフティの保護が許すテキストターン | `0.3 × (−g)`(`GHOST_SCALE`) | ジャッジを通さずにゴースト |
 
 - **アクション。** ジャッジに届くアクションはすべてロールを引く。一緒にするアクションもジェスチャーも、`bluff`・`threaten`・`trick`(受け入れ＝彼女がだまされる)も、相性のゲートを通った後の passion 系アクションも、`date` の誘いも含む。`break_up` と `propose` は引かず、ジャッジだけが決める。決まった結果は好みのロールの結果に合流する。ジャッジの `[用户动作]` 行は `，这次你会答应` か `，这次你不会答应` で終わり、ジャッジがどう答えても実効の応答はそのまま保たれる。拒否の代償は、そのアクションが断られたときの代償である([拒否されたアクション](#拒否されたアクション)を参照)。affinity ジャッジはそのターンも採点するので、そのレベルはほかのターンと同じく goodwill を動かす。
+- **上乗せのあるターン。** 2 種類のアクションターンでは、正の goodwill が受け入れに 2 倍、つまり `0.6 × g`(`LIFTED_ACCEPT_SCALE`)で効く。ひとつは `fkk` が実際にそのペアの服を脱がせるターン([together-action groups](life-events-needs.md#together-action-groups)を参照)、もうひとつは恋愛的に相容れるペアからの `protection: false` の `sex_together` である([the passion group](life-events-needs.md#the-passion-group)を参照)。後者では goodwill の正負にかかわらず bond の分が加わる。bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` であり、goodwill が `1` で bond が段階 5 なら、このロールまで届いた依頼は 10 回に 9 回受け入れられる。goodwill が `0` 未満で bond の分があるときは、1 回のロールで両方が決まる。bond の分より下なら受け入れ、その上の `0.3 × (−g)` の幅なら拒否である。そのペアに何も変えない `fkk`(naturism のアクション、相容れないペアが頼んだ半脱ぎの種類、あらゆる `sex_together`)は上乗せにならず、相容れないペアが `ignore_orientation` を付けて送った `sex_together` も上乗せにならない。1 ターンの上乗せは 1 回だけである。
+- **`protection: false` に対するカードの拒否。** 同じ依頼では、正の goodwill と段階 4・5 の bond が、処女またはリスクを嫌うペルソナに対して好みのロールが拒否を出す確率を下げる([the passion group](life-events-needs.md#the-passion-group)を参照)。
+- **拒否の代償。** 正の goodwill は、拒否されたアクションの下げ幅を最大で半分まで差し引く([拒否されたアクション](#拒否されたアクション)を参照)。
 - **オフライン。** オフラインのゴーストを飛ばしたターンは、通常どおりジャッジと返信を通り、返信自体がゴーストになることもある。彼女のオフラインのイベントはコンテキストに残るので、忙しい人として返信する([offline kinds](life-events-needs.md#offline-kinds)を参照)。
 - **ゴースト。** 彼女が返信を負うターンではロールを引かない。保留中の申し出に答えるターン、オフラインの一時期・距離を置いた期間の終わり・誤報・終わったばかりのデートについて話すはずのターン、そして goodwill がオフラインのゴーストを飛ばしたばかりのターンである。このゴーストは彼女自身の選択なので、PDE のゴーストと同じく扱われる。ユーザーの行はゴースト済みかつ既読になり、`record_ghost` がそれを数える(`ghost_streak`、`total_ghosts`、`last_ghost_at`)。そのため、ハードセーフティの保護はこのゴーストにも、その後の PDE 自身のゴーストにも効く([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)を参照)。
 
-ジャッジが goodwill を見ることはなく、知るのはロールが決めた結果だけである。決定の監査には記録される(`companion_decision_events.inputs.goodwill`。ロールがそのターンに作用した場合は `goodwill_roll`: `accept`、`refuse`、`offline_reply`)。6つの定数は `eros-engine-core/src/goodwill.rs` にあり、調整パラメータではない。
+ジャッジが goodwill を見ることはなく、知るのはロールが決めた結果だけである。決定の監査には記録される(`companion_decision_events.inputs.goodwill`。ロールがそのターンに作用した場合は `goodwill_roll`: `accept`、`refuse`、`offline_reply`。アクションのロールが上乗せ付きで引かれたターンには `accept_chance`(そのロールが受け入れる確率)、好みのロールが和らげられて引かれたターンには `refuse_chance`(そのロールが拒否する確率)がある)。8つの定数は `eros-engine-core/src/goodwill.rs` にあり、調整パラメータではない。
 
 ## 7. 親密度の読み取り先(利用先マップ)
 
@@ -465,7 +470,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 
 - ストーリーディレクター — 6軸と2つのラベルに加えて、関係ステータスと冷戦のフラグを、エンジンが記録した事実として読む。ディレクターが書く `user_relationship` はこれと矛盾してはならない([world-system.md](world-system.md#the-story-round)を参照)。
 
-- goodwill のロール — 1:1 ターンの開始時に読んだ goodwill が、一部のアクションの結果をジャッジの前に決め、オフライン中の一部のテキストターンを通し、一部のテキストターンをゴーストにする([goodwill](#goodwill)を参照)。どのプロンプトも読まない。
+- goodwill のロール — 1:1 ターンの開始時に読んだ goodwill が、一部のアクションの結果をジャッジの前に決め、オフライン中の一部のテキストターンを通し、一部のテキストターンをゴーストにし、拒否されたアクションの下げ幅の一部を差し引く([goodwill](#goodwill)を参照)。どのプロンプトも読まない。
 
 ## 8. affinity.rs と scope.rs
 
@@ -631,14 +636,14 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 | `AFFINITY_ACTIVITY_TURN_CAP_SHORT` | `12` | `short` のデートで数えるターン数の上限。非負の整数で、`0` ならデートは何も動かさない |
 | `AFFINITY_ACTIVITY_TURN_CAP_MID` | `32` | `mid` のデートで数えるターン数の上限。範囲は同上 |
 
-すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。goodwill の6つの定数も同じである([goodwill](#goodwill)を参照)。
+すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。goodwill の8つの定数も同じである([goodwill](#goodwill)を参照)。
 
 ## 11. ソースマップ
 
 実装を直接確認する場合の参照先は、次のとおりである。
 
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
-- `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数
+- `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数。ターンの上乗せ(`Lift`、`lift_of`、`accept_chance`、`refusal_relief`)と、拒否の下げ幅から差し引く分(`drop_relief`)
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
 - `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`。`write_graded` が goodwill を動かし、そのカラムは `migrations/0099_affinity_goodwill.sql`
@@ -659,3 +664,5 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-12-08-affinity-51-design.md` — 0 未満のティア、その名前と合成関係
 - 設計仕様書: `docs/superpowers/specs/2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md` — 別れ話の代償、元恋人の関係
 - 設計仕様書: `docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` — goodwill、そのステップとロール
+- 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md` — 上乗せのあるターンと、`protection: false` に対する拒否の和らげ
+- 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md` — goodwill と bond が拒否の下げ幅から差し引く分

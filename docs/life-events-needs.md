@@ -529,7 +529,7 @@ Otherwise she refuses this give:
   rule engine's accept becomes `refuse` too.
 
 It is an ordinary refusal from there: the `action_response` frame and the stored `response`
-say `refuse`, the give leaves no lingering effect, the bond line drops one tier
+say `refuse`, the give leaves no lingering effect, the bond line drops up to one tier
 ([refused actions](affinity-model.md#refused-actions)), and the reply is written for a
 refusal. The judge's own answer stays in its audit payload. A habit key that is `true` or absent
 never rolls, nor does a `diet` that is `false` or absent, nor any other item. A re-driven turn rolls again, as the judge decides again.
@@ -542,7 +542,7 @@ which a diet lets pass; a `hotpot_together` on the `hotpot` key, `diet` and `fea
 `cook_together` on the `cooking` key and `diet` (`gluttony` reads neither); and an
 `ask_treat_meal` or `ask_treat_milk_tea` on `loves_money` too, still once whichever reasons apply
 ([what she loves and dislikes](#what-she-loves-and-dislikes)). Refused,
-the `[用户动作]` line ends with `，这次你不会答应` instead, and the chemistry line drops a tier,
+the `[用户动作]` line ends with `，这次你不会答应` instead, and the chemistry line drops,
 not bond; but a `smoke_weed_together` is a thrill action, so its refusal drops bond. No other
 action rolls.
 
@@ -1267,7 +1267,10 @@ the card's `is_virgin` ([the passion group](#the-passion-group)).
 An action that no rule refused and no taste roll decided takes one more roll before the judge, on
 the relationship's [goodwill](affinity-model.md#goodwill), what she makes of the user: above 0 she
 takes it with a chance of `0.3 × goodwill`, below 0 she turns it down with a chance of
-`0.3 × |goodwill|`, and otherwise the judge decides. A decided outcome reaches the judge's
+`0.3 × |goodwill|`, and otherwise the judge decides. On a turn whose `fkk` undresses
+the pair the chance above 0 is `0.6 × goodwill`. On a `sex_together` asked without protection by
+a compatible pair she takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds
+from tier 3, whatever the goodwill ([goodwill](affinity-model.md#goodwill)). A decided outcome reaches the judge's
 `[用户动作]` line as the taste roll's does, and a refusal costs what a refusal of that action
 costs. `break_up` and `propose` are the judge's alone.
 
@@ -1398,7 +1401,7 @@ gate, which refuses first. With `underwear` `neutral` or absent, `underwear` is 
 `naturism` and `lingerie` is the judge's. No other style reads the key. In `no_underwear` neither
 ask reaches the roll: the world refuses both first ([world rules](#world-rules)).
 
-A refusal, the gate's included, drops one tier of one line: bond for `topless`, as a refused
+A refusal, the gate's included, drops one line, by up to one tier: bond for `topless`, as a refused
 thrill action does, and chemistry for every other style, as a refused `ask_dancing` does.
 `topless` has no romance gate and no `emotional` tone. An accepted `ask_wear`, `lingerie`
 and `sexy_pajamas` included, is no fixed moment of the `erotic` tone, and the `dance` key does not read it. Her
@@ -1917,8 +1920,9 @@ Water decides the rest. Her period rolls `sex_together` and every together actio
 
 #### What a refusal costs
 
-A refused together action or `ask_wear` drops one or two lines, each by the one-tier drop of any
-refused action ([affinity-model.md](affinity-model.md#refused-actions)), but for a quarrel, which
+A refused together action or `ask_wear` drops one or two lines, each by the drop of any
+refused action, one tier less what goodwill and the bond take off
+([affinity-model.md](affinity-model.md#refused-actions)), but for a quarrel, which
 drops none:
 
 | refused | lines |
@@ -1981,6 +1985,15 @@ carries it into the prompts and the picture and nowhere else. In an example such
   accept by the roll is an accepted `sex_together` in every respect. The rest of each roll, and
   the neutral rows, go to the judge, which reads that the ask is without and decides on it: a
   persona with neither key may be answered differently without protection than with.
+
+  For a pair that reads as compatible, [goodwill](affinity-model.md#goodwill) and the bond
+  soften both halves of this. The refusal of the three `dislike` rows goes from two in three to
+  `2/3 − (0.6 × max(goodwill, 0) + bond) / 2`, the bond's part `0.2` at bond tier 4 and `0.3`
+  at tier 5, so it never falls below about 22 %. An ask the roll lets through, like one from a
+  persona read as neutral, then takes the goodwill roll, which accepts with a chance of
+  `0.6 × max(goodwill, 0)` plus `0.1`, `0.2` or `0.3` at bond tier 3, 4 or 5. A persona read as
+  love keeps her two in three. An incompatible pair that asks with `ignore_orientation` gets
+  neither: its rolls are the table's and the plain goodwill roll.
   `is_virgin` here is the card's value alone, as [the `erotic` tone](#when-she-wants-you) reads it:
   her first time does not end it. With protection no key is read, and the keys reach no prompt.
 - **Who leads.** `active` when given. Otherwise the turn's `user_gender` and the persona's
@@ -3876,8 +3889,10 @@ choice's session with the two wordings in
   the passion gate and a machine's toilet; `world_ruled_out`, what her world refuses, and
   `naturism_taste`, `naturism` as her world reads it; `romance_ruled_out`, the gate of `strip`, of the
   passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
-- `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the goodwill roll on an action, and
-  `replies_offline`, the roll that answers a text turn while she is offline.
+- `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the goodwill roll on an action,
+  `lift_of` and `accept_chance`, what `fkk` and unprotected sex lift in it, `refusal_relief`, what
+  comes off the card's refusal of unprotected sex, and `replies_offline`, the roll that answers a
+  text turn while she is offline.
 - `crates/eros-engine-core/src/scope.rs::pair_read`: the pair as what the user starts reads it,
   an incompatible pair at chemistry tier 5 as a compatible one at tier 3.
 - `crates/eros-engine-core/src/events.rs`: categories and kinds, per-kind rules, gates, the
