@@ -6700,6 +6700,21 @@ pub(crate) fn run_stream_with(
         // one who loves it accepts. A `sex_together` without protection is
         // rolled on `risky` and `is_virgin` together (spec 2026-12-07-sex-
         // together-protection-design.md §6).
+        // What the action lifts in the two rolls below (spec 2026-12-19-
+        // goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md §3):
+        // an `fkk` that undresses this pair, or unprotected sex from a pair
+        // that reads as compatible.
+        let lift = user_msg.action.as_ref().map_or(
+            eros_engine_core::goodwill::Lift::None,
+            |a| {
+                eros_engine_core::goodwill::lift_of(
+                    a,
+                    user_msg.fkk,
+                    pair.compatible,
+                    input.affinity.bond_tier(),
+                )
+            },
+        );
         let taste_roll = (!refused_by_rule)
             .then(|| pde::taste_roll(&input.event, &traits, rand::thread_rng().gen()))
             .flatten();
@@ -6710,6 +6725,7 @@ pub(crate) fn run_stream_with(
         let goodwill_action = match (&user_msg.action, refused_by_rule || taste_roll.is_some()) {
             (Some(action), false) => eros_engine_core::goodwill::action_roll(
                 action,
+                lift,
                 affinity.goodwill,
                 rand::thread_rng().gen(),
             ),
