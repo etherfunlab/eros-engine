@@ -1267,9 +1267,10 @@ the card's `is_virgin` ([the passion group](#the-passion-group)).
 An action that no rule refused and no taste roll decided takes one more roll before the judge, on
 the relationship's [goodwill](affinity-model.md#goodwill), what she makes of the user: above 0 she
 takes it with a chance of `0.3 × goodwill`, below 0 she turns it down with a chance of
-`0.3 × |goodwill|`, and otherwise the judge decides. Above 0 the chance is `0.6 × goodwill` on
-a turn whose `fkk` undresses the pair and on a `sex_together` asked without protection by a
-compatible pair ([goodwill](affinity-model.md#goodwill)). A decided outcome reaches the judge's
+`0.3 × |goodwill|`, and otherwise the judge decides. On a turn whose `fkk` undresses
+the pair the chance above 0 is `0.6 × goodwill`. On a `sex_together` asked without protection by
+a compatible pair she takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds
+from tier 3, whatever the goodwill ([goodwill](affinity-model.md#goodwill)). A decided outcome reaches the judge's
 `[用户动作]` line as the taste roll's does, and a refusal costs what a refusal of that action
 costs. `break_up` and `propose` are the judge's alone.
 

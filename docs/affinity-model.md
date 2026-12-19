@@ -299,8 +299,8 @@ roll can refuse whatever the judge says
   `0.5 × max(goodwill, 0)` plus, on the chemistry line alone, `0.1`, `0.2` or `0.3` at bond
   tier 3, 4 or 5. Both are read from the same pre-turn snapshot, so a refusal that drops bond
   and chemistry reads the bond tier from before the drop. With goodwill at `0` or below and
-  bond at tier 2 or lower the line drops the full tier. At most `0.8` comes off, so a refusal
-  always costs something. A softened drop may stay inside its tier: the label does not change
+  bond at tier 2 or lower the line drops the full tier. At most `0.8` comes off, so the relief
+  never cancels a drop. A softened drop may stay inside its tier: the label does not change
   then, and an intimate event that a chemistry fall would end goes on
   ([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
   `context.tier_drop` names the line either way.
@@ -870,17 +870,17 @@ choices.
   and a `sex_together` asked without protection by a pair that reads as
   compatible ([the passion group](life-events-needs.md#the-passion-group)). On
   the second the bond adds to the accept whatever the goodwill: `0.1`, `0.2` or
-  `0.3` at bond tier 3, 4 or 5, so at goodwill `1` and bond tier 5 nine such
-  asks in ten are accepted before the judge. When goodwill is below `0` and the
+  `0.3` at bond tier 3, 4 or 5, so at goodwill `1` and bond tier 5 the roll
+  accepts nine in ten of the asks that reach it. When goodwill is below `0` and the
   bond adds its part, one draw settles both: accepted below the bond's part,
   refused in the `0.3 × (−g)` above it. An `fkk` that changes nothing for the
   pair lifts nothing (a naturism action, a half-undress kind asked by an
   incompatible pair, any `sex_together`), and an incompatible pair's
   `sex_together` sent with `ignore_orientation` is not lifted either. A turn is
   lifted once.
-- **Her card's refusal of unprotected sex.** On that same ask, goodwill and the
-  bond take half their weight off the refusal the taste roll gives for a virgin
-  or a persona who dislikes risk
+- **Her card's refusal of unprotected sex.** On that same ask, positive
+  goodwill and a bond at tier 4 or 5 lower the chance that the taste roll
+  refuses for a virgin or a persona who dislikes risk
   ([the passion group](life-events-needs.md#the-passion-group)).
 - **What a refusal costs.** Positive goodwill takes up to half off the drop a
   refused action makes ([refused actions](#refused-actions)).
@@ -900,9 +900,9 @@ choices.
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
 `goodwill_roll` when a roll acted on the turn: `accept`, `refuse` or
-`offline_reply`; `accept_chance` on a turn the action roll ran lifted, and
-`refuse_chance` on a turn the taste roll ran softened, each the threshold that
-roll was held to). The eight constants live in
+`offline_reply`; `accept_chance` on a turn the action roll ran lifted, the
+chance it accepted with, and `refuse_chance` on a turn the taste roll ran
+softened, the chance it refused with). The eight constants live in
 `eros-engine-core/src/goodwill.rs` and are not knobs.
 
 ## What reads affinity

@@ -938,7 +938,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
 
-没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)，即她怎么看用户这个人：高于 0 时，她以 `0.3 × goodwill` 的概率答应；低于 0 时，她以 `0.3 × (−goodwill)` 的概率拒绝；其余由判官决定。高于 0 时，`fkk` 确实让这一对脱了衣服的回合，以及性向相容的一对发来的不戴套的 `sex_together`，概率是 `0.6 × goodwill`（见 [goodwill](affinity-model.zh.md#goodwill)）。定下来的结果像喜好掷骰一样进判官的 `[用户动作]` 行，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
+没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)，即她怎么看用户这个人：高于 0 时，她以 `0.3 × goodwill` 的概率答应；低于 0 时，她以 `0.3 × (−goodwill)` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合，高于 0 时答应的概率是 `0.6 × goodwill`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。定下来的结果像喜好掷骰一样进判官的 `[用户动作]` 行，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
 
 **怕冷和怕热。** 怕不是一种单独的取值：它挪动读这个动作的那个取值，一个动作只掷一次，不会掷两次。
 
