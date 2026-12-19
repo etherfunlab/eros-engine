@@ -3440,11 +3440,16 @@ fn build_pde_ctx_decided(
 /// `goodwill` is the value read at the start of the turn, and `goodwill_roll`
 /// what a goodwill roll decided this turn (`accept`, `refuse` or
 /// `offline_reply`), absent when none did (spec 2026-12-13-water-group-and-
-/// goodwill-design.md §5).
+/// goodwill-design.md §5). `accept_chance` is the threshold the goodwill roll
+/// was held to on a lifted turn, and `refuse_chance` the taste roll's once
+/// softened, each absent otherwise (spec 2026-12-19-goodwill-and-bond-lifts-
+/// on-fkk-and-unprotected-sex-design.md §5).
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
     needs: Option<&eros_engine_core::needs::Needs>,
     goodwill_roll: Option<&str>,
+    accept_chance: Option<f64>,
+    refuse_chance: Option<f64>,
 ) -> serde_json::Value {
     let band = match a.patience_band() {
         eros_engine_core::affinity::PatienceBand::High => "high",
@@ -3472,6 +3477,12 @@ fn pde_inputs_snapshot(
     });
     if let Some(roll) = goodwill_roll {
         v["goodwill_roll"] = roll.into();
+    }
+    if let Some(chance) = accept_chance {
+        v["accept_chance"] = chance.into();
+    }
+    if let Some(chance) = refuse_chance {
+        v["refuse_chance"] = chance.into();
     }
     v
 }
@@ -6721,6 +6732,11 @@ pub(crate) fn run_stream_with(
         let taste_roll = (!refused_by_rule)
             .then(|| pde::taste_roll(&input.event, &traits, relief, rand::thread_rng().gen()))
             .flatten();
+        // The refusal chance that roll was held to, when softened, for the
+        // decision audit (§5).
+        let refuse_chance = (!refused_by_rule)
+            .then(|| pde::softened_refuse_chance(&input.event, &traits, relief))
+            .flatten();
         // The goodwill roll (spec 2026-12-13-water-group-and-goodwill-design.md
         // §5.1): only on an action the rules and the taste roll left to the
         // judge. Its outcome joins the taste roll's; the judge is told the
@@ -6737,6 +6753,12 @@ pub(crate) fn run_stream_with(
         if let Some(response) = goodwill_action {
             goodwill_roll = Some(response.as_str());
         }
+        // The accept chance the goodwill roll was held to, when it ran on a
+        // lifted turn, for the decision audit (§5).
+        let accept_chance = (!refused_by_rule
+            && taste_roll.is_none()
+            && lift != eros_engine_core::goodwill::Lift::None)
+            .then(|| eros_engine_core::goodwill::accept_chance(lift, affinity.goodwill));
         let rolled = taste_roll.or(goodwill_action);
         let refused_before_judge = refused_by_rule
             || rolled == Some(eros_engine_core::types::ActionResponse::Refuse);
@@ -7175,7 +7197,13 @@ pub(crate) fn run_stream_with(
             // Snapshot of the affinity state the judge's payload was built
             // from (issue #254). The prompt carries only the buckets; this row
             // keeps the numbers.
-            let inputs = Some(pde_inputs_snapshot(&input.affinity, prior_needs.as_ref(), goodwill_roll));
+            let inputs = Some(pde_inputs_snapshot(
+                &input.affinity,
+                prior_needs.as_ref(),
+                goodwill_roll,
+                accept_chance,
+                refuse_chance,
+            ));
             tokio::spawn(async move {
                 let proposed = run.verdict.as_ref().map(|v| v.action.as_str());
                 let payload = pde_audit_payload(&run, audited_mode, audited_nudges);
@@ -26434,10 +26462,10 @@ data: [DONE]\n\n";
         let mut a = pde_test_affinity();
         a.relationship.status = RelationshipStatus::Engaged;
         a.relationship.cold_war_since = Some(chrono::Utc::now());
-        let v = pde_inputs_snapshot(&a, None, None);
+        let v = pde_inputs_snapshot(&a, None, None, None, None);
         assert_eq!(v["relationship_status"], "engaged");
         assert_eq!(v["cold_war"], true);
-        let v = pde_inputs_snapshot(&pde_test_affinity(), None, None);
+        let v = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None);
         assert_eq!(v["relationship_status"], "none");
         assert_eq!(v["cold_war"], false);
     }
@@ -26475,12 +26503,25 @@ data: [DONE]\n\n";
     fn pde_inputs_snapshot_records_goodwill_and_its_roll() {
         let mut a = pde_test_affinity();
         a.goodwill = 0.4;
-        let v = pde_inputs_snapshot(&a, None, Some("accept"));
+        let v = pde_inputs_snapshot(&a, None, Some("accept"), None, None);
         assert_eq!(v["goodwill"], 0.4);
         assert_eq!(v["goodwill_roll"], "accept");
-        assert!(pde_inputs_snapshot(&a, None, None)
+        assert!(pde_inputs_snapshot(&a, None, None, None, None)
             .get("goodwill_roll")
             .is_none());
+    }
+
+    /// Spec 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-
+    /// design.md §5: the thresholds a lifted turn's rolls were held to.
+    #[test]
+    fn pde_inputs_snapshot_records_the_lifted_chances() {
+        let a = pde_test_affinity();
+        let v = pde_inputs_snapshot(&a, None, Some("accept"), Some(0.9), Some(0.25));
+        assert_eq!(v["accept_chance"], 0.9);
+        assert_eq!(v["refuse_chance"], 0.25);
+        let v = pde_inputs_snapshot(&a, None, None, None, None);
+        assert!(v.get("accept_chance").is_none());
+        assert!(v.get("refuse_chance").is_none());
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -27502,7 +27543,7 @@ data: [DONE]\n\n";
         assert!(audit.get("needs").is_none(), "{audit}");
 
         let a = eros_engine_core::affinity::Affinity::unrecorded();
-        assert!(pde_inputs_snapshot(&a, None, None)["needs"].is_null());
+        assert!(pde_inputs_snapshot(&a, None, None, None, None)["needs"].is_null());
         let shown = Needs {
             social: NeedLevel::Mid,
             emotional: NeedLevel::Low,
@@ -27510,7 +27551,7 @@ data: [DONE]\n\n";
             indulgence: NeedLevel::Mid,
         };
         assert_eq!(
-            pde_inputs_snapshot(&a, Some(&shown), None)["needs"]["emotional"],
+            pde_inputs_snapshot(&a, Some(&shown), None, None, None)["needs"]["emotional"],
             "low"
         );
     }
