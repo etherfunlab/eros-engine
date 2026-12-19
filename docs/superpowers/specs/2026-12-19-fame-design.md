@@ -161,10 +161,12 @@ through one shared in-transaction helper *(engine's call)*: inside
 `date`. In each, the user's `user_metadata` row is locked last (after the
 instance, the affinity or session row, and the message row), and the old
 answer is read under the message row's lock, before the write that replaces
-it. The caller hands in the two values this action would take (its accept
-value and −0.01), or nothing for `tip` and `break_up`; the helper works out
-the move from the old and new answers and upserts the row with
-`fame = GREATEST(-1, LEAST(1, fame + move))`.
+it; that lock is the one the answer's own write takes (`FOR NO KEY UPDATE`),
+so an insert that references the message does not wait on it. The caller
+hands in the action's accept value, or nothing for `tip` and `break_up`;
+the helper works out the move from the old and new answers and upserts the
+row with `fame = GREATEST(-1, LEAST(1, fame + move))`. A row that carries no
+action moves nothing, as no answer is written to one.
 
 `ActivityRepo::accept` stores `accept` whether or not a date opens (another
 date still on, the parent archived): fame moves by the stored answer there
