@@ -29,10 +29,9 @@ impl UserMetadataRepo<'_> {
 /// row, reads the answer the row holds, and upserts the user's row last.
 /// `accept_value` is what an accept of this action adds.
 ///
-/// Returns the move applied, before the clamp to `[-1, 1]`; 0.0 when nothing
-/// moved: the message is unknown or carries no action, or it already holds
-/// this answer. An erased user (`engine.user_erasures`) gets no row and no
-/// move on an existing one.
+/// Returns the move the answer asks for, before the clamp to `[-1, 1]`; 0.0
+/// when the answer is unchanged or the row has no action. An erased user
+/// (`engine.user_erasures`) gets no row and no move on an existing one.
 pub(crate) async fn move_fame_in_tx(
     conn: &mut sqlx::PgConnection,
     user_message_id: Uuid,

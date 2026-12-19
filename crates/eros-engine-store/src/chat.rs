@@ -1235,10 +1235,18 @@ impl<'a> ChatRepo<'a> {
     /// records this message. An ask the status is no longer put from, or a
     /// session without an affinity row, writes nothing.
     ///
+    /// `fame_accept` is what an accept of this action adds to the user's fame
+    /// (spec 2026-12-19-fame-design.md §4); `None` for an action that moves
+    /// none. The move is the stored answer's value less the value of the
+    /// answer the row held, so the same answer stored again moves nothing, and
+    /// it lands in this transaction, after the relationship block and before
+    /// the write that replaces the answer.
+    ///
     /// Returns whether an accepted `break_up` carried the felt chemistry tier
     /// down (spec
     /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
     /// §2); `false` on every other answer.
+    #[allow(clippy::too_many_arguments)]
     pub async fn set_action_response(
         &self,
         user_message_id: Uuid,
@@ -1251,6 +1259,7 @@ impl<'a> ChatRepo<'a> {
             eros_engine_core::relationship::StatusAsk,
             &eros_engine_core::affinity::AffinityTuning,
         )>,
+        fame_accept: Option<f64>,
     ) -> Result<bool, sqlx::Error> {
         use crate::affinity::{AffinityRepo, RelationshipCause};
         use eros_engine_core::types::ActionResponse;
@@ -1281,6 +1290,12 @@ impl<'a> ChatRepo<'a> {
                     .chem_fell;
                 }
             }
+        }
+        // After the affinity row's lock, before the write that replaces the
+        // answer: it locks the message row and reads the answer held.
+        if let Some(accept_value) = fame_accept {
+            crate::user_metadata::move_fame_in_tx(&mut tx, user_message_id, response, accept_value)
+                .await?;
         }
         sqlx::query(
             "WITH upd AS ( \
@@ -4212,6 +4227,7 @@ mod tests {
                     None,
                     None,
                     asks.then_some((s.id, StatusAsk::BreakUp, &tuning)),
+                    None,
                 )
                 .await
                 .unwrap();
@@ -4255,6 +4271,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -4262,6 +4279,7 @@ mod tests {
             id,
             ActionResponse::Accept,
             s.instance_id.unwrap(),
+            None,
             None,
             None,
             None,
@@ -4294,6 +4312,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -4316,10 +4335,181 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
         assert!(items_of(&pool).await.is_empty());
+    }
+
+    async fn fame_rows(pool: &PgPool, user_id: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-12
+    }
+
+    /// Spec 2026-12-19-fame-design.md §4: the answer stored on the user's row
+    /// moves the user's fame in the same transaction.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_action_raises_the_users_fame(pool: PgPool) {
+        use crate::user_metadata::UserMetadataRepo;
+        use eros_engine_core::types::ActionResponse;
+        let s = throwaway_session(&pool).await;
+        let id = gift_row(&pool, s.id, serde_json::json!({"type": "hug"})).await;
+
+        ChatRepo { pool: &pool }
+            .set_action_response(
+                id,
+                ActionResponse::Accept,
+                s.instance_id.unwrap(),
+                None,
+                None,
+                None,
+                Some(0.02),
+            )
+            .await
+            .unwrap();
+
+        let fame = UserMetadataRepo { pool: &pool }
+            .fame(s.user_id)
+            .await
+            .unwrap();
+        assert!(near(fame, 0.02), "{fame}");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refused_action_lowers_it(pool: PgPool) {
+        use crate::user_metadata::UserMetadataRepo;
+        use eros_engine_core::types::ActionResponse;
+        let s = throwaway_session(&pool).await;
+        let id = gift_row(&pool, s.id, serde_json::json!({"type": "hug"})).await;
+
+        ChatRepo { pool: &pool }
+            .set_action_response(
+                id,
+                ActionResponse::Refuse,
+                s.instance_id.unwrap(),
+                None,
+                None,
+                None,
+                Some(0.02),
+            )
+            .await
+            .unwrap();
+
+        let fame = UserMetadataRepo { pool: &pool }
+            .fame(s.user_id)
+            .await
+            .unwrap();
+        assert!(near(fame, -0.01), "{fame}");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_action_without_a_value_moves_nothing(pool: PgPool) {
+        use crate::user_metadata::UserMetadataRepo;
+        use eros_engine_core::types::ActionResponse;
+        let s = throwaway_session(&pool).await;
+        let id = gift_row(
+            &pool,
+            s.id,
+            serde_json::json!({"type": "tip", "amount_usd": 5.0}),
+        )
+        .await;
+
+        for response in [ActionResponse::Accept, ActionResponse::Refuse] {
+            ChatRepo { pool: &pool }
+                .set_action_response(id, response, s.instance_id.unwrap(), None, None, None, None)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            UserMetadataRepo { pool: &pool }
+                .fame(s.user_id)
+                .await
+                .unwrap(),
+            0.0
+        );
+        assert_eq!(fame_rows(&pool, s.user_id).await, 0);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn storing_the_answer_twice_counts_once(pool: PgPool) {
+        use crate::user_metadata::UserMetadataRepo;
+        use eros_engine_core::types::ActionResponse;
+        let s = throwaway_session(&pool).await;
+        let id = gift_row(&pool, s.id, serde_json::json!({"type": "hug"})).await;
+        let repo = ChatRepo { pool: &pool };
+
+        for _ in 0..2 {
+            repo.set_action_response(
+                id,
+                ActionResponse::Accept,
+                s.instance_id.unwrap(),
+                None,
+                None,
+                None,
+                Some(0.02),
+            )
+            .await
+            .unwrap();
+        }
+
+        let fame = UserMetadataRepo { pool: &pool }
+            .fame(s.user_id)
+            .await
+            .unwrap();
+        assert!(near(fame, 0.02), "{fame}");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn fame_is_shared_across_a_users_sessions(pool: PgPool) {
+        use crate::user_metadata::UserMetadataRepo;
+        use eros_engine_core::types::ActionResponse;
+        let owner = Uuid::new_v4();
+        let repo = ChatRepo { pool: &pool };
+        let mut sessions = Vec::new();
+        for _ in 0..2 {
+            let instance = seed_persona_instance(&pool, owner).await;
+            sessions.push(repo.create_session(owner, instance).await.unwrap());
+        }
+        let (a, b) = (&sessions[0], &sessions[1]);
+        assert_ne!(a.instance_id, b.instance_id);
+        let accepted = gift_row(&pool, a.id, serde_json::json!({"type": "hug"})).await;
+        let refused = gift_row(&pool, b.id, serde_json::json!({"type": "hug"})).await;
+
+        repo.set_action_response(
+            accepted,
+            ActionResponse::Accept,
+            a.instance_id.unwrap(),
+            None,
+            None,
+            None,
+            Some(0.02),
+        )
+        .await
+        .unwrap();
+        repo.set_action_response(
+            refused,
+            ActionResponse::Refuse,
+            b.instance_id.unwrap(),
+            None,
+            None,
+            None,
+            Some(0.02),
+        )
+        .await
+        .unwrap();
+
+        let fame = UserMetadataRepo { pool: &pool }.fame(owner).await.unwrap();
+        assert!(near(fame, 0.01), "{fame}");
+        assert_eq!(fame_rows(&pool, owner).await, 1);
     }
 
     /// A together action's turn at a fixed, microsecond-aligned instant.
@@ -4405,6 +4595,7 @@ mod tests {
                 None,
                 Some(&place),
                 None,
+                None,
             )
             .await
             .unwrap_or_else(|e| panic!("retry={retry}: {e}"));
@@ -4456,6 +4647,7 @@ mod tests {
             None,
             Some(&place("refused")),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -4469,6 +4661,7 @@ mod tests {
             instance,
             None,
             Some(&place("dated")),
+            None,
             None,
         )
         .await
@@ -4530,7 +4723,7 @@ mod tests {
         };
         // A second write of the same turn changes nothing.
         for _ in 0..2 {
-            repo.set_action_response(custom, Accept, instance, None, Some(&place), None)
+            repo.set_action_response(custom, Accept, instance, None, Some(&place), None, None)
                 .await
                 .unwrap();
         }
@@ -4556,6 +4749,7 @@ mod tests {
                 started_at: t + m(5),
                 ends_at: t + m(65),
             }),
+            None,
             None,
         )
         .await
@@ -4645,7 +4839,7 @@ mod tests {
             (malformed, Accept),
             (no_action, Accept),
         ] {
-            repo.set_action_response(id, response, instance, None, None, None)
+            repo.set_action_response(id, response, instance, None, None, None, None)
                 .await
                 .unwrap();
         }
@@ -4653,26 +4847,26 @@ mod tests {
 
         // A re-driven turn accepts the same give twice: one row.
         for _ in 0..2 {
-            repo.set_action_response(named_give, Accept, instance, None, None, None)
+            repo.set_action_response(named_give, Accept, instance, None, None, None, None)
                 .await
                 .unwrap();
         }
-        repo.set_action_response(plain_give, Accept, instance, None, None, None)
+        repo.set_action_response(plain_give, Accept, instance, None, None, None, None)
             .await
             .unwrap();
-        repo.set_action_response(dress, Accept, instance, None, None, None)
+        repo.set_action_response(dress, Accept, instance, None, None, None, None)
             .await
             .unwrap();
-        repo.set_action_response(tip, Accept, instance, None, None, None)
+        repo.set_action_response(tip, Accept, instance, None, None, None, None)
             .await
             .unwrap();
         let day_before = crate::journal::local_date(Utc::now(), Some(Tokyo));
-        repo.set_action_response(kiss, Accept, instance, Some(Tokyo), None, None)
+        repo.set_action_response(kiss, Accept, instance, Some(Tokyo), None, None, None)
             .await
             .unwrap();
         let day_after = crate::journal::local_date(Utc::now(), Some(Tokyo));
         // Only the first accepted kiss counts.
-        repo.set_action_response(later_kiss, Accept, instance, None, None, None)
+        repo.set_action_response(later_kiss, Accept, instance, None, None, None, None)
             .await
             .unwrap();
 
@@ -4736,6 +4930,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .await
             .expect("a malformed gift must not fail the write");
@@ -4766,6 +4961,7 @@ mod tests {
                 id,
                 ActionResponse::Accept,
                 s.instance_id.unwrap(),
+                None,
                 None,
                 None,
                 None,
@@ -6869,6 +7065,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -6901,6 +7098,7 @@ mod tests {
                 id,
                 ActionResponse::Accept,
                 s.instance_id.unwrap(),
+                None,
                 None,
                 None,
                 None,
