@@ -5,6 +5,7 @@ pub mod affinity;
 pub mod cycle;
 pub mod effects;
 pub mod events;
+pub mod fame;
 pub mod ghost;
 pub mod goodwill;
 pub mod group;
