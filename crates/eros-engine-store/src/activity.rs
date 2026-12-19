@@ -951,6 +951,30 @@ mod tests {
         assert!((fame_of(&pool, s.owner).await - 0.02).abs() < 1e-12);
     }
 
+    /// An invitation accepted after its relationship was archived opens no
+    /// date, and its answer still counts (§4).
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_date_on_an_archived_parent_still_counts(pool: PgPool) {
+        let s = scene(&pool).await;
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(s.session)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let n = NewActivity {
+            fame_accept: Some(0.01),
+            ..invitation(&s, DateDuration::Mid)
+        };
+
+        let opened = ActivityRepo { pool: &pool }
+            .accept(&n, t(NOW))
+            .await
+            .unwrap();
+
+        assert_eq!(opened, None);
+        assert!((fame_of(&pool, s.owner).await - 0.01).abs() < 1e-12);
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn an_erased_users_date_moves_nothing(pool: PgPool) {
         let s = scene(&pool).await;

@@ -3450,9 +3450,10 @@ fn build_pde_ctx_decided(
 /// was held to on a lifted turn, and `refuse_chance` the taste roll's once
 /// softened, each absent otherwise (spec 2026-12-19-goodwill-and-bond-lifts-
 /// on-fkk-and-unprotected-sex-design.md §5). `fame` is the user's fame as
-/// read on a turn that carries an action, absent on any other turn; on a
-/// turn that read it, `goodwill_roll` reports the roll goodwill and fame
-/// share (spec 2026-12-19-fame-design.md §5, §7).
+/// read on a turn that carries an action, absent on any other turn; the roll
+/// reads it only on a turn that is neither lifted nor a `sex_together`, and
+/// `goodwill_roll` then reports the roll goodwill and fame share (spec
+/// 2026-12-19-fame-design.md §5, §7).
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
     needs: Option<&eros_engine_core::needs::Needs>,
@@ -6780,9 +6781,10 @@ pub(crate) fn run_stream_with(
         // The goodwill roll (spec 2026-12-13-water-group-and-goodwill-design.md
         // §5.1): only on an action the rules and the taste roll left to the
         // judge. Its outcome joins the taste roll's; the judge is told the
-        // outcome, never goodwill. Off a lifted turn and a `sex_together` it
-        // reads fame beside goodwill, and the judge is never told fame either
-        // (spec 2026-12-19-fame-design.md §5).
+        // outcome, never goodwill. On a turn that is neither lifted nor a
+        // `sex_together` the roll reads fame beside goodwill (spec
+        // 2026-12-19-fame-design.md §5), and the judge is never told fame
+        // either.
         let goodwill_action = match (&user_msg.action, refused_by_rule || taste_roll.is_some()) {
             (Some(action), false) => eros_engine_core::goodwill::action_roll(
                 action,
@@ -14824,6 +14826,26 @@ data: [DONE]\n\n";
             .await
             .unwrap();
         assert!((fame - 0.02).abs() < 1e-12, "{fame}");
+        // The turn's decision row carries the fame it read, before the answer
+        // moved it (§7). The audit write is spawned, so wait for the row.
+        let mut read: Vec<Option<serde_json::Value>> = Vec::new();
+        for _ in 0..40 {
+            read =
+                sqlx::query_scalar("SELECT inputs -> 'fame' FROM engine.companion_decision_events")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            if !read.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(
+            read[0].as_ref().and_then(|v| v.as_f64()),
+            Some(0.0),
+            "{read:?}"
+        );
     }
 
     /// §4: a refused action costs the user's fame 0.01.

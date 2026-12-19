@@ -16,8 +16,9 @@ use crate::types::{ActionResponse, UserAction};
 
 /// What any stored refusal adds to fame (§4).
 pub const REFUSE_VALUE: f64 = -0.01;
-/// At fame 1, the share of judge-bound action turns accepted outright; at
-/// fame -1, the share refused (§5).
+/// Fame's part of the sum the roll is held to (§5): at fame 1 and goodwill 0,
+/// the share of judge-bound action turns accepted outright; at fame -1 and
+/// goodwill 0, the share refused.
 pub const SCALE: f64 = 0.3;
 /// What an accept adds on a `sex_together`, on a lifted turn, and on every
 /// action no higher tier names.
@@ -40,6 +41,8 @@ pub fn accept_value(action: &UserAction, lift: Lift) -> Option<f64> {
         return Some(ACCEPT_TIER_1);
     }
     let group = action.group();
+    // Any action whose group is the passion group takes tier 3: today an
+    // `ask_wear` of a passion style, since `sex_together` is settled above.
     Some(if action.is_passion() || group == Some(ActionGroup::Sex) {
         ACCEPT_TIER_3
     } else if matches!(

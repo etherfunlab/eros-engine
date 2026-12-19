@@ -25,31 +25,33 @@ impl UserMetadataRepo<'_> {
 
 /// Move the user's fame by the answer about to be stored on `user_message_id`
 /// (§4). Call it in the transaction that stores the answer, BEFORE the
-/// statement that writes `metadata.action.response`: it locks the message
-/// row, reads the answer the row holds, and upserts the user's row last.
-/// `accept_value` is what an accept of this action adds.
+/// statement that writes `metadata.action.response`: it locks the message row
+/// `FOR NO KEY UPDATE`, the lock that write takes itself, so two movers of one
+/// message queue up while the `FOR KEY SHARE` a foreign-key insert on the row
+/// takes does not wait on it; reads the answer the row holds; and upserts the
+/// user's row last. `accept_value` is what an accept of this action adds.
 ///
-/// Returns the move the answer asks for, before the clamp to `[-1, 1]`; 0.0
-/// when the answer is unchanged or the row has no action. An erased user
-/// (`engine.user_erasures`) gets no row and no move on an existing one.
+/// The stored fame stays inside `[-1, 1]`. An answer that is unchanged, or a
+/// row with no action, moves nothing; an erased user (`engine.user_erasures`)
+/// gets no row and no move on an existing one.
 pub(crate) async fn move_fame_in_tx(
     conn: &mut sqlx::PgConnection,
     user_message_id: Uuid,
     response: ActionResponse,
     accept_value: f64,
-) -> Result<f64, sqlx::Error> {
+) -> Result<(), sqlx::Error> {
     let held: Option<(Option<String>, Uuid)> = sqlx::query_as(
         "SELECT m.metadata -> 'action' ->> 'response', s.user_id \
            FROM engine.chat_messages m \
            JOIN engine.chat_sessions s ON s.id = m.session_id \
           WHERE m.id = $1 AND m.metadata ? 'action' \
-            FOR UPDATE OF m",
+            FOR NO KEY UPDATE OF m",
     )
     .bind(user_message_id)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((old, user_id)) = held else {
-        return Ok(0.0);
+        return Ok(());
     };
     let old = match old.as_deref() {
         Some("accept") => Some(ActionResponse::Accept),
@@ -58,7 +60,7 @@ pub(crate) async fn move_fame_in_tx(
     };
     let by = fame::moved(old, response, accept_value);
     if by == 0.0 {
-        return Ok(0.0);
+        return Ok(());
     }
     sqlx::query(
         "INSERT INTO engine.user_metadata (user_id, fame) \
@@ -71,7 +73,7 @@ pub(crate) async fn move_fame_in_tx(
     .bind(by)
     .execute(&mut *conn)
     .await?;
-    Ok(by)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,13 +131,12 @@ mod tests {
         message: Uuid,
         response: eros_engine_core::types::ActionResponse,
         accept_value: f64,
-    ) -> f64 {
+    ) {
         let mut tx = pool.begin().await.unwrap();
-        let by = move_fame_in_tx(&mut tx, message, response, accept_value)
+        move_fame_in_tx(&mut tx, message, response, accept_value)
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        by
     }
 
     async fn rows(pool: &PgPool, user: Uuid) -> i64 {
@@ -159,9 +160,8 @@ mod tests {
         let message = action_message(&pool, session).await;
         assert_eq!(rows(&pool, user).await, 0);
 
-        let by = moved_by(&pool, message, Accept, 0.02).await;
+        moved_by(&pool, message, Accept, 0.02).await;
 
-        assert!(near(by, 0.02), "{by}");
         assert_eq!(rows(&pool, user).await, 1);
         let fame = UserMetadataRepo { pool: &pool }.fame(user).await.unwrap();
         assert!(near(fame, 0.02), "{fame}");
@@ -173,9 +173,8 @@ mod tests {
         let session = seed_chat_session(&pool, user).await;
         let message = action_message(&pool, session).await;
 
-        let by = moved_by(&pool, message, Refuse, 0.03).await;
+        moved_by(&pool, message, Refuse, 0.03).await;
 
-        assert!(near(by, -0.01), "{by}");
         let fame = UserMetadataRepo { pool: &pool }.fame(user).await.unwrap();
         assert!(near(fame, -0.01), "{fame}");
     }
@@ -187,9 +186,8 @@ mod tests {
         let message = action_message(&pool, session).await;
         store_answer(&pool, message, "accept").await;
 
-        let by = moved_by(&pool, message, Accept, 0.02).await;
+        moved_by(&pool, message, Accept, 0.02).await;
 
-        assert_eq!(by, 0.0);
         assert_eq!(rows(&pool, user).await, 0);
     }
 
@@ -201,9 +199,8 @@ mod tests {
         store_answer(&pool, message, "accept").await;
         set_fame(&pool, user, 0.5).await;
 
-        let by = moved_by(&pool, message, Refuse, 0.02).await;
+        moved_by(&pool, message, Refuse, 0.02).await;
 
-        assert!(near(by, -0.03), "{by}");
         let fame = UserMetadataRepo { pool: &pool }.fame(user).await.unwrap();
         assert!(near(fame, 0.47), "{fame}");
     }
@@ -248,9 +245,8 @@ mod tests {
         let session = seed_chat_session(&pool, user).await;
         let message = seed_chat_message(&pool, session).await;
 
-        let by = moved_by(&pool, message, Accept, 0.02).await;
+        moved_by(&pool, message, Accept, 0.02).await;
 
-        assert_eq!(by, 0.0);
         assert_eq!(rows(&pool, user).await, 0);
     }
 
