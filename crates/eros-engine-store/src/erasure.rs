@@ -6,9 +6,10 @@
 //! The tombstone also means the user is gone: every write that derives
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `HumanFactRepo::upsert_run`,
-//! `ProfileStateRepo::bump`, `ScanStateRepo::bump` and the backfill's row
-//! selection). Chat history the caller keeps is therefore never derived from
-//! again. Readmitting a user is an operator deleting the tombstone row.
+//! `ProfileStateRepo::bump`, `ScanStateRepo::bump`,
+//! `user_metadata::move_fame_in_tx` and the backfill's row selection). Chat
+//! history the caller keeps is therefore never derived from again.
+//! Readmitting a user is an operator deleting the tombstone row.
 
 use std::collections::BTreeMap;
 
@@ -61,6 +62,8 @@ const DERIVED: &[(&str, &str)] = &[
     // waits for a write that holds the lock, and the `human_insights` delete
     // below then removes the row that write committed.
     ("human_profile_state", BY_USER),
+    // Fame and every other per-user fact (spec 2026-12-19-fame-design.md §3).
+    ("user_metadata", BY_USER),
     ("human_facts", BY_USER),
     ("human_insights", BY_USER),
     ("human_insights_snapshot", BY_USER),
@@ -300,6 +303,7 @@ mod tests {
         ("human_insights_snapshot", "user_id = $1"),
         ("companion_insights_snapshot", "user_id = $1"),
         ("human_profile_state", "user_id = $1"),
+        ("user_metadata", "user_id = $1"),
         ("companion_memories", "user_id = $1"),
         ("world_enrollments", "owner_uid = $1"),
         ("world_states", "owner_uid = $1"),
@@ -412,6 +416,7 @@ mod tests {
          SELECT p.u, '{\"interests\":[\"jazz\"]}', now()",
         "INSERT INTO engine.companion_insights_snapshot (user_id, insights, training_level, captured_at) \
          SELECT p.u, '{\"interests\":[\"jazz\"]}', 0.5, now()",
+        "INSERT INTO engine.user_metadata (user_id, fame) SELECT p.u, 0.5",
         "INSERT INTO engine.world_enrollments (owner_uid) SELECT p.u",
         "INSERT INTO engine.world_states (owner_uid, seed, digests) \
          SELECT p.u, '{\"a\":1}', '{\"b\":2}'",
