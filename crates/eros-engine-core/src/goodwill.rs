@@ -16,8 +16,11 @@
 //! counts double on them, and on unprotected sex the bond tier adds to the
 //! accept ([`accept_chance`]) and, with goodwill, comes off the card's
 //! refusal in the taste roll ([`refusal_relief`]).
+//!
+//! The same two readings soften what a refusal costs ([`drop_relief`]; spec
+//! 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md).
 
-use crate::affinity::EndpointLevelReads;
+use crate::affinity::{AffinityLine, EndpointLevelReads};
 use crate::types::{ActionResponse, UserAction};
 
 /// One step up, on a turn the judge read warmth level 3.
@@ -31,6 +34,9 @@ pub const ACCEPT_SCALE: f64 = 0.3;
 pub const REFUSE_SCALE: f64 = 0.3;
 /// `ACCEPT_SCALE` on a lifted turn ([`Lift`]).
 pub const LIFTED_ACCEPT_SCALE: f64 = 0.6;
+/// At goodwill 1, the share taken off a refused action's drop
+/// ([`drop_relief`]).
+pub const REFUSAL_DROP_RELIEF: f64 = 0.5;
 /// At goodwill 1, the share of offline text turns she answers anyway.
 pub const OFFLINE_REPLY_SCALE: f64 = 0.5;
 /// At goodwill -1, the share of text turns she lets go unanswered.
@@ -79,7 +85,8 @@ pub fn lift_of(action: &UserAction, fkk: bool, compatible: bool, bond_tier: u8) 
     }
 }
 
-/// What the bond tier adds to the accept of unprotected sex: from tier 3.
+/// What the bond tier adds to the accept of unprotected sex, and takes off a
+/// refusal's chemistry drop ([`drop_relief`]): from tier 3.
 fn bond_lift(bond_tier: u8) -> f64 {
     match bond_tier {
         0..=2 => 0.0,
@@ -121,6 +128,19 @@ pub fn refusal_relief(lift: Lift, goodwill: f64) -> f64 {
         }
         Lift::None | Lift::Fkk => 0.0,
     }
+}
+
+/// The share taken off the drop a refused action makes on `line` (spec
+/// 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3):
+/// positive goodwill at `REFUSAL_DROP_RELIEF` on either line, plus the bond
+/// tier's part on the chemistry line alone. At most 0.8, so a refusal always
+/// costs something.
+pub fn drop_relief(goodwill: f64, bond_tier: u8, line: AffinityLine) -> f64 {
+    let bond = match line {
+        AffinityLine::Chemistry => bond_lift(bond_tier),
+        AffinityLine::Bond => 0.0,
+    };
+    REFUSAL_DROP_RELIEF * goodwill.max(0.0) + bond
 }
 
 /// The goodwill roll on an action turn no rule refused and the taste roll
@@ -378,5 +398,31 @@ mod tests {
         assert_eq!(action_roll(&sex, u(5), -1.0, 0.30), Some(Refuse));
         assert_eq!(action_roll(&sex, u(5), -1.0, 0.59), Some(Refuse));
         assert_eq!(action_roll(&sex, u(5), -1.0, 0.60), None);
+    }
+
+    /// Spec 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3.
+    #[test]
+    fn drop_relief_reads_goodwill_and_the_bond_on_chemistry_alone() {
+        use crate::affinity::AffinityLine::{Bond, Chemistry};
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        for (g, tier, line, want) in [
+            (0.0, 2, Chemistry, 0.0),
+            (-1.0, 2, Chemistry, 0.0),
+            (0.5, 1, Chemistry, 0.25),
+            (1.0, 2, Chemistry, 0.5),
+            (0.0, 3, Chemistry, 0.1),
+            (0.0, 4, Chemistry, 0.2),
+            (0.0, 5, Chemistry, 0.3),
+            (-1.0, 5, Chemistry, 0.3),
+            (1.0, 5, Chemistry, 0.8),
+            (0.0, 5, Bond, 0.0),
+            (0.5, 5, Bond, 0.25),
+            (1.0, 5, Bond, 0.5),
+        ] {
+            assert!(
+                near(drop_relief(g, tier, line), want),
+                "{g} {tier} {line:?}"
+            );
+        }
     }
 }

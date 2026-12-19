@@ -645,12 +645,17 @@ impl Affinity {
     /// both by one amount, and an axis that would pass the line's floor stops
     /// there with the rest taken off the other. Reads only `before`: whatever
     /// this turn already did to the line is replaced, not stacked.
-    pub fn drop_line_tier(&mut self, before: &Affinity, line: AffinityLine) {
+    ///
+    /// `relief` is the share of that drop taken off (spec
+    /// 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3):
+    /// at `0.0` the line lands one tier down, at `0.5` half way there.
+    pub fn drop_line_tier(&mut self, before: &Affinity, line: AffinityLine, relief: f64) {
         let (score, a, b) = match line {
             AffinityLine::Bond => (before.bond_score(), before.trust, before.intrigue),
             AffinityLine::Chemistry => (before.chemistry_score(), before.intimacy, before.tension),
         };
-        let target = tier_drop_target(line, score);
+        let full = tier_drop_target(line, score);
+        let target = full + relief * (score - full);
         let floor = line.floor();
         let (a, b) = if score > 0.0 && target >= 0.0 {
             let factor = target / score;
@@ -2081,7 +2086,7 @@ mod tests {
     fn drop_line_tier_scales_both_axes_of_the_line_and_keeps_their_ratio() {
         let before = line_affinity(0.5, 0.4, 0.9, 0.7); // chemistry 0.80, tier 4
         let mut after = before.clone();
-        after.drop_line_tier(&before, AffinityLine::Chemistry);
+        after.drop_line_tier(&before, AffinityLine::Chemistry, 0.0);
         assert!(
             (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
                 < 1e-9
@@ -2091,6 +2096,44 @@ mod tests {
         assert_eq!((after.trust, after.intrigue), (0.5, 0.4), "bond untouched");
     }
 
+    /// Spec 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3.3.
+    #[test]
+    fn drop_line_tier_takes_the_relief_off_the_drop() {
+        let before = line_affinity(0.5, 0.4, 0.9, 0.7); // chemistry 0.80, tier 4
+        let full = tier_drop_target(AffinityLine::Chemistry, 0.80);
+        for (relief, tier) in [(0.0, 3), (0.25, 3), (0.5, 4), (0.3, 3), (0.8, 4)] {
+            let mut after = before.clone();
+            after.drop_line_tier(&before, AffinityLine::Chemistry, relief);
+            let want = full + relief * (0.80 - full);
+            assert!((after.chemistry_score() - want).abs() < 1e-9, "{relief}");
+            assert_eq!(after.chem_tier(), tier, "{relief}");
+            // The ratio of the axes is kept, and the other line is untouched.
+            assert!((after.intimacy / after.tension - 0.9 / 0.7).abs() < 1e-9);
+            assert_eq!((after.trust, after.intrigue), (0.5, 0.4));
+        }
+    }
+
+    /// §3: a softened drop that would have crossed zero, and one from the
+    /// line's bottom tier.
+    #[test]
+    fn a_softened_drop_across_zero_and_from_the_bottom_tier() {
+        // Tier 1 at 0.10 lands at -0.05 in full; at relief 0.5 it stays above
+        // zero, at 0.025, the axes scaled.
+        let before = line_affinity(0.5, 0.4, 0.15, 0.05);
+        let mut after = before.clone();
+        after.drop_line_tier(&before, AffinityLine::Chemistry, 0.5);
+        assert!((after.chemistry_score() - 0.025).abs() < 1e-9);
+        assert!((after.intimacy / after.tension - 3.0).abs() < 1e-9);
+        // The bottom tier goes to the floor in full; softened, half way there.
+        let floor = AffinityLine::Chemistry.floor();
+        let score = floor + 0.04;
+        let before = line_affinity(0.5, 0.4, score, score);
+        let mut after = before.clone();
+        after.drop_line_tier(&before, AffinityLine::Chemistry, 0.5);
+        assert!((after.chemistry_score() - (floor + 0.02)).abs() < 1e-9);
+        assert!(after.intimacy >= floor && after.tension >= floor);
+    }
+
     #[test]
     fn drop_line_tier_reads_the_before_snapshot_not_self() {
         let before = line_affinity(0.5, 0.4, 0.9, 0.7);
@@ -2098,7 +2141,7 @@ mod tests {
         // This turn's grades already pushed the line up; the drop replaces it.
         after.intimacy = 1.0;
         after.tension = 1.0;
-        after.drop_line_tier(&before, AffinityLine::Chemistry);
+        after.drop_line_tier(&before, AffinityLine::Chemistry, 0.0);
         assert!(
             (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
                 < 1e-9
@@ -2114,7 +2157,7 @@ mod tests {
             let b: f64 = (2.0 * s - a).max(0.0);
             let before = line_affinity(0.0, 0.0, a, b);
             let mut after = before.clone();
-            after.drop_line_tier(&before, AffinityLine::Chemistry);
+            after.drop_line_tier(&before, AffinityLine::Chemistry, 0.0);
             assert_eq!(
                 after.chem_tier(),
                 before.chem_tier() - 1,
@@ -2511,8 +2554,8 @@ mod tests {
         let mut chems = vec![];
         for _ in 0..3 {
             let before = a.clone();
-            a.drop_line_tier(&before, AffinityLine::Bond);
-            a.drop_line_tier(&before, AffinityLine::Chemistry);
+            a.drop_line_tier(&before, AffinityLine::Bond, 0.0);
+            a.drop_line_tier(&before, AffinityLine::Chemistry, 0.0);
             bonds.push(a.bond_tier_signed());
             chems.push(a.chem_tier_signed());
         }
@@ -2536,7 +2579,7 @@ mod tests {
                         AffinityLine::Chemistry => line_affinity(0.0, 0.0, a, b),
                     };
                     let mut after = before.clone();
-                    after.drop_line_tier(&before, line);
+                    after.drop_line_tier(&before, line, 0.0);
                     let (t0, t1, axes) = match line {
                         AffinityLine::Bond => (
                             before.bond_tier_signed(),
@@ -2571,7 +2614,7 @@ mod tests {
         // today's result, unchanged: chemistry 0.80 → tier 3, axis ratio kept
         let before = line_affinity(0.5, 0.4, 0.9, 0.7);
         let mut after = before.clone();
-        after.drop_line_tier(&before, AffinityLine::Chemistry);
+        after.drop_line_tier(&before, AffinityLine::Chemistry, 0.0);
         assert!(
             (after.chemistry_score() - tier_drop_target(AffinityLine::Chemistry, 0.80)).abs()
                 < 1e-9

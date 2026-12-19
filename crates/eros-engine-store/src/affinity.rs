@@ -432,7 +432,7 @@ async fn write_graded(
         // keeps nothing buffered on its axes to land later.
         Grading::Turn { tier_drop, .. } => {
             for &line in tier_drop {
-                current.drop_line_tier(&before_affinity, line);
+                current.drop_line_tier(&before_affinity, line, 0.0);
                 pending_after.clear_line(line);
             }
             tier_drop
@@ -1261,7 +1261,7 @@ impl<'a> AffinityRepo<'a> {
         let before = current.clone();
 
         for line in lines {
-            current.drop_line_tier(&before, *line);
+            current.drop_line_tier(&before, *line, 0.0);
             pending_after.clear_line(*line);
         }
         // The endpoints follow the dropped lines at decay ≈ 1: the absence gap
