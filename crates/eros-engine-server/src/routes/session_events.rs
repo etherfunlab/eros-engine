@@ -4809,6 +4809,7 @@ mod tests {
                     ends_at: from + chrono::Duration::hours(1),
                 }),
                 None,
+                None,
             )
             .await
             .unwrap();

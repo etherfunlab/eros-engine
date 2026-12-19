@@ -3099,6 +3099,10 @@ fn accepted_together(
 /// commit (spec
 /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
 /// §2).
+///
+/// The same transaction moves the user's fame by the stored answer;
+/// `fame_accept` is what an accept of this action adds, `None` for an action
+/// that moves none (spec 2026-12-19-fame-design.md §4).
 async fn store_action_response(
     chat_repo: &ChatRepo<'_>,
     user_msg: &PersistedUserMessage,
@@ -3106,6 +3110,7 @@ async fn store_action_response(
     on_date: bool,
     relationship: Option<Uuid>,
     tuning: &eros_engine_core::affinity::AffinityTuning,
+    fame_accept: Option<f64>,
 ) {
     let kind = accepted_together(user_msg.action.as_ref(), Some(response)).filter(|_| !on_date);
     let event_key = kind.map(|k| format!("action:{}:{}", user_msg.user_message_id, k.as_str()));
@@ -3132,6 +3137,7 @@ async fn store_action_response(
             user_msg.user_locale.timezone,
             place.as_ref(),
             status_ask,
+            fame_accept,
         )
         .await
     {
@@ -3443,10 +3449,14 @@ fn build_pde_ctx_decided(
 /// goodwill-design.md §5). `accept_chance` is the threshold the goodwill roll
 /// was held to on a lifted turn, and `refuse_chance` the taste roll's once
 /// softened, each absent otherwise (spec 2026-12-19-goodwill-and-bond-lifts-
-/// on-fkk-and-unprotected-sex-design.md §5).
+/// on-fkk-and-unprotected-sex-design.md §5). `fame` is the user's fame as
+/// read on a turn that carries an action, absent on any other turn; on a
+/// turn that read it, `goodwill_roll` reports the roll goodwill and fame
+/// share (spec 2026-12-19-fame-design.md §5, §7).
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
     needs: Option<&eros_engine_core::needs::Needs>,
+    fame: Option<f64>,
     goodwill_roll: Option<&str>,
     accept_chance: Option<f64>,
     refuse_chance: Option<f64>,
@@ -3475,6 +3485,9 @@ fn pde_inputs_snapshot(
         "needs": needs,
         "goodwill": a.goodwill,
     });
+    if let Some(fame) = fame {
+        v["fame"] = fame.into();
+    }
     if let Some(roll) = goodwill_roll {
         v["goodwill_roll"] = roll.into();
     }
@@ -3485,6 +3498,15 @@ fn pde_inputs_snapshot(
         v["refuse_chance"] = chance.into();
     }
     v
+}
+
+/// The user's fame from its read, or 0 when the read failed, logged (spec
+/// 2026-12-19-fame-design.md §6).
+fn fame_or_zero(r: Result<f64, sqlx::Error>) -> f64 {
+    r.unwrap_or_else(|e| {
+        tracing::warn!("stream: fame read failed: {e}");
+        0.0
+    })
 }
 
 /// Whether this turn is one she owes a reply: it answers her pending ask, or
@@ -6737,15 +6759,36 @@ pub(crate) fn run_stream_with(
         let refuse_chance = (!refused_by_rule)
             .then(|| pde::softened_refuse_chance(&input.event, &traits, relief))
             .flatten();
+        // What an accept of the action adds to the user's fame when its answer
+        // is stored (spec 2026-12-19-fame-design.md §4); `None` for `tip`,
+        // `break_up` and a turn without an action.
+        let fame_accept = user_msg
+            .action
+            .as_ref()
+            .and_then(|a| eros_engine_core::fame::accept_value(a, lift));
+        // The user's fame, read once on a turn that carries an action and
+        // never on any other (§6). It reaches the roll below and the decision
+        // audit only.
+        let fame = match &user_msg.action {
+            Some(_) => Some(fame_or_zero(
+                eros_engine_store::user_metadata::UserMetadataRepo { pool: &state.pool }
+                    .fame(user_msg.user_id)
+                    .await,
+            )),
+            None => None,
+        };
         // The goodwill roll (spec 2026-12-13-water-group-and-goodwill-design.md
         // §5.1): only on an action the rules and the taste roll left to the
         // judge. Its outcome joins the taste roll's; the judge is told the
-        // outcome, never goodwill.
+        // outcome, never goodwill. Off a lifted turn and a `sex_together` it
+        // reads fame beside goodwill, and the judge is never told fame either
+        // (spec 2026-12-19-fame-design.md §5).
         let goodwill_action = match (&user_msg.action, refused_by_rule || taste_roll.is_some()) {
             (Some(action), false) => eros_engine_core::goodwill::action_roll(
                 action,
                 lift,
                 affinity.goodwill,
+                fame.unwrap_or(0.0),
                 rand::thread_rng().gen(),
             ),
             _ => None,
@@ -7196,10 +7239,12 @@ pub(crate) fn run_stream_with(
             let audited_mode = plan.reply_mode;
             // Snapshot of the affinity state the judge's payload was built
             // from (issue #254). The prompt carries only the buckets; this row
-            // keeps the numbers.
+            // keeps the numbers, and the fame an action turn read (spec
+            // 2026-12-19-fame-design.md §7).
             let inputs = Some(pde_inputs_snapshot(
                 &input.affinity,
                 prior_needs.as_ref(),
+                fame,
                 goodwill_roll,
                 accept_chance,
                 refuse_chance,
@@ -8202,6 +8247,8 @@ pub(crate) fn run_stream_with(
                             on_date,
                             status_session,
                             &state.config.affinity_tuning,
+                            // The answer moves fame (spec 2026-12-19-fame-design.md §4).
+                            fame_accept,
                         )
                         .await;
                     }
@@ -8779,6 +8826,9 @@ pub(crate) fn run_stream_with(
                                 duration: *duration,
                                 place,
                                 content,
+                                // The stored accept moves fame (spec
+                                // 2026-12-19-fame-design.md §4).
+                                fame_accept,
                             },
                             now,
                         )
@@ -8822,6 +8872,8 @@ pub(crate) fn run_stream_with(
                         on_date,
                         status_session,
                         &state.config.affinity_tuning,
+                        // The answer moves fame (spec 2026-12-19-fame-design.md §4).
+                        fame_accept,
                     )
                     .await;
                 }
@@ -14752,6 +14804,46 @@ data: [DONE]\n\n";
         assert_eq!(action_response_of(&frames), "accept");
         assert!(payload.contains("[此刻穿着]\n什么都没穿\n"), "{payload}");
         assert_eq!(clothing, "什么都没穿");
+    }
+
+    /// Spec 2026-12-19-fame-design.md §4: an accepted shower, a naturism
+    /// action, adds 0.02 to the user's fame when its answer is stored.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_shower_raises_the_users_fame(pool: PgPool) {
+        let (frames, ..) = water_picture_turn(
+            &pool,
+            eros_engine_core::types::UserAction::ShowerTogether,
+            "accept",
+            false,
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let fame: f64 = sqlx::query_scalar("SELECT fame FROM engine.user_metadata")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!((fame - 0.02).abs() < 1e-12, "{fame}");
+    }
+
+    /// §4: a refused action costs the user's fame 0.01.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_action_lowers_the_users_fame(pool: PgPool) {
+        let (frames, ..) = run_together_turn(
+            &pool,
+            eros_engine_core::types::UserAction::ShowerTogether,
+            Some("refuse"),
+            false,
+            &[],
+            false,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        let fame: f64 = sqlx::query_scalar("SELECT fame FROM engine.user_metadata")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!((fame + 0.01).abs() < 1e-12, "{fame}");
     }
 
     /// §5: a sauna she accepted draws a pair that is not romance-compatible
@@ -26462,10 +26554,10 @@ data: [DONE]\n\n";
         let mut a = pde_test_affinity();
         a.relationship.status = RelationshipStatus::Engaged;
         a.relationship.cold_war_since = Some(chrono::Utc::now());
-        let v = pde_inputs_snapshot(&a, None, None, None, None);
+        let v = pde_inputs_snapshot(&a, None, None, None, None, None);
         assert_eq!(v["relationship_status"], "engaged");
         assert_eq!(v["cold_war"], true);
-        let v = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None);
+        let v = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None, None);
         assert_eq!(v["relationship_status"], "none");
         assert_eq!(v["cold_war"], false);
     }
@@ -26503,10 +26595,10 @@ data: [DONE]\n\n";
     fn pde_inputs_snapshot_records_goodwill_and_its_roll() {
         let mut a = pde_test_affinity();
         a.goodwill = 0.4;
-        let v = pde_inputs_snapshot(&a, None, Some("accept"), None, None);
+        let v = pde_inputs_snapshot(&a, None, None, Some("accept"), None, None);
         assert_eq!(v["goodwill"], 0.4);
         assert_eq!(v["goodwill_roll"], "accept");
-        assert!(pde_inputs_snapshot(&a, None, None, None, None)
+        assert!(pde_inputs_snapshot(&a, None, None, None, None, None)
             .get("goodwill_roll")
             .is_none());
     }
@@ -26516,12 +26608,31 @@ data: [DONE]\n\n";
     #[test]
     fn pde_inputs_snapshot_records_the_lifted_chances() {
         let a = pde_test_affinity();
-        let v = pde_inputs_snapshot(&a, None, Some("accept"), Some(0.9), Some(0.25));
+        let v = pde_inputs_snapshot(&a, None, None, Some("accept"), Some(0.9), Some(0.25));
         assert_eq!(v["accept_chance"], 0.9);
         assert_eq!(v["refuse_chance"], 0.25);
-        let v = pde_inputs_snapshot(&a, None, None, None, None);
+        let v = pde_inputs_snapshot(&a, None, None, None, None, None);
         assert!(v.get("accept_chance").is_none());
         assert!(v.get("refuse_chance").is_none());
+    }
+
+    /// Spec 2026-12-19-fame-design.md §7: a turn that read fame records it
+    /// beside goodwill; one that did not has no `fame`.
+    #[test]
+    fn pde_inputs_snapshot_records_fame_when_read() {
+        let a = pde_test_affinity();
+        let v = pde_inputs_snapshot(&a, None, Some(-0.2), Some("refuse"), None, None);
+        assert_eq!(v["fame"], -0.2);
+        assert_eq!(v["goodwill_roll"], "refuse");
+        let v = pde_inputs_snapshot(&a, None, None, None, None, None);
+        assert!(v.get("fame").is_none());
+    }
+
+    /// §6: a failed fame read counts as fame 0.
+    #[test]
+    fn fame_read_fails_open() {
+        assert_eq!(fame_or_zero(Ok(0.4)), 0.4);
+        assert_eq!(fame_or_zero(Err(sqlx::Error::RowNotFound)), 0.0);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -27543,7 +27654,7 @@ data: [DONE]\n\n";
         assert!(audit.get("needs").is_none(), "{audit}");
 
         let a = eros_engine_core::affinity::Affinity::unrecorded();
-        assert!(pde_inputs_snapshot(&a, None, None, None, None)["needs"].is_null());
+        assert!(pde_inputs_snapshot(&a, None, None, None, None, None)["needs"].is_null());
         let shown = Needs {
             social: NeedLevel::Mid,
             emotional: NeedLevel::Low,
@@ -27551,7 +27662,7 @@ data: [DONE]\n\n";
             indulgence: NeedLevel::Mid,
         };
         assert_eq!(
-            pde_inputs_snapshot(&a, Some(&shown), None, None, None)["needs"]["emotional"],
+            pde_inputs_snapshot(&a, Some(&shown), None, None, None, None)["needs"]["emotional"],
             "low"
         );
     }
@@ -34958,6 +35069,7 @@ data: [DONE]\n\n"
                     duration: eros_engine_core::types::DateDuration::Short,
                     place: "海边",
                     content: "看海",
+                    fame_accept: None,
                 },
                 chrono::Utc::now(),
             )

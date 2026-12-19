@@ -1024,6 +1024,7 @@ pub(crate) mod tests {
                     duration: DateDuration::Short,
                     place: "海边",
                     content: "散步",
+                    fame_accept: None,
                 },
                 t(REPLY_AT),
             )
