@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::life_choices::{LifeChoiceRecord, LifeChoiceRepo};
+use eros_engine_store::user_metadata::UserMetadataRepo;
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
@@ -232,6 +233,11 @@ pub struct BffAffinityValueResponse {
     /// the first turn, so a just-started session legitimately has none —
     /// render an empty relationship, not an error.
     pub affinity: Option<AffinitySnapshot>,
+    // Present even when `affinity` is null: fame belongs to the user, not the
+    // relationship (spec 2026-12-19-fame-design.md §7).
+    /// The user's fame, −1..=1, shared by every relationship of theirs; 0
+    /// until an action of theirs has been answered. Read-only.
+    pub fame: f64,
 }
 
 /// Absolute affinity for a session, refreshed at read time — the supported way
@@ -279,9 +285,14 @@ async fn bff_get_affinity_value(
             AffinitySnapshot::from(a)
         });
 
+    let fame = (UserMetadataRepo { pool: &state.pool })
+        .fame(user_id)
+        .await?;
+
     Ok(Json(BffAffinityValueResponse {
         session_id,
         affinity,
+        fame,
     }))
 }
 
@@ -328,6 +339,10 @@ pub struct BffAffinityListResponse {
     pub items: Vec<BffAffinityListItem>,
     /// Pass as `cursor` to fetch the next page. Null on the last page.
     pub next_cursor: Option<String>,
+    // The same value on every page (spec 2026-12-19-fame-design.md §7).
+    /// The user's fame, −1..=1, shared by every relationship of theirs; 0
+    /// until an action of theirs has been answered. Read-only.
+    pub fame: f64,
 }
 
 /// Requested page size → the size actually served. Clamped, never rejected: a
@@ -440,10 +455,15 @@ async fn bff_list_affinities(
         })
         .collect();
 
+    let fame = (UserMetadataRepo { pool: &state.pool })
+        .fame(user_id)
+        .await?;
+
     Ok(Json(BffAffinityListResponse {
         user_id,
         items,
         next_cursor,
+        fame,
     }))
 }
 
@@ -911,6 +931,45 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bff_affinity_value_returns_fame(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        seed_affinity(&pool, session_id, user_id, instance_id).await;
+        sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, 0.37)")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let state = test_state(pool);
+        let mut app = build_router(state);
+        let token = mint_test_jwt(user_id);
+        let (status, body) = send_request(&mut app, value_req(&token, session_id)).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["fame"], 0.37);
+        // Fame is the user's, not the relationship's.
+        assert!(body["affinity"].get("fame").is_none());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bff_affinity_value_returns_zero_fame_without_a_row(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        // Neither a user_metadata row nor an affinity row.
+        let state = test_state(pool);
+        let mut app = build_router(state);
+        let token = mint_test_jwt(user_id);
+        let (status, body) = send_request(&mut app, value_req(&token, session_id)).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["fame"], 0.0);
+        assert!(body["affinity"].is_null());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn bff_affinity_value_refreshes_endpoints_at_read(pool: PgPool) {
         // The whole point of the endpoint over a direct SELECT: warmth is a
         // derived cache, and an absence must cool it at READ time.
@@ -1158,6 +1217,35 @@ mod tests {
         assert_eq!(items[0]["affinity"]["bond_tier"], 1);
         assert_eq!(items[0]["affinity"]["bond_label"], "acquaintance");
         assert!(body["next_cursor"].is_null(), "single page → no cursor");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bff_affinity_list_returns_fame(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        seed_companion(&pool, user_id, "Aria", 10).await;
+        // A stranger's fame must not leak into the caller's list.
+        let stranger = Uuid::new_v4();
+        sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, -0.5)")
+            .bind(stranger)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut app = build_router(test_state(pool.clone()));
+        let token = mint_test_jwt(user_id);
+        let (status, body) = send_request(&mut app, list_req(&token, user_id, "")).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["fame"], 0.0, "no row reads as 0; body={body}");
+
+        sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, 0.37)")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = send_request(&mut app, list_req(&token, user_id, "")).await;
+        assert_eq!(status, StatusCode::OK, "body={body}");
+        assert_eq!(body["fame"], 0.37);
+        assert!(body["items"][0]["affinity"].get("fame").is_none());
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
