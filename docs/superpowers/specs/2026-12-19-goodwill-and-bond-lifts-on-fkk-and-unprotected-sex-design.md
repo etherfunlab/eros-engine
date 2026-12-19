@@ -1,7 +1,7 @@
 # Goodwill and bond lifts on fkk and unprotected sex — Design
 
 - **Date:** 2026-12-19
-- **Status:** Draft
+- **Status:** Approved
 - **Type:** Engine change. No migration, no wire change, no card version, no
   prompt change. Behaviour change: the goodwill roll before the judge accepts
   more often on two kinds of action turn (§3), and the taste roll refuses
@@ -104,8 +104,8 @@ today's. The refusal side is today's for every turn: refused with probability
 The bond lift does not read goodwill, so an unprotected-sex turn can hold an
 accept zone and a refuse zone at once. One draw `r` settles both: accepted
 when `r < accept_chance`, else refused when `g < 0` and
-`r ≥ 1 − REFUSE_SCALE · |g|`. The zones cannot meet (at most 0.3 + 0.3), and
-each keeps its stated probability.
+`r < accept_chance + REFUSE_SCALE · |g|`. The zones sit side by side (at most
+0.3 + 0.3), and each keeps its stated probability.
 
 ### 3.3 Resulting chances, before the judge
 
