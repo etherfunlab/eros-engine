@@ -258,9 +258,14 @@ fn outdoorsy_taste(persona: &crate::events::PersonaTraits) -> Option<crate::even
 /// A `sex_together` without protection is rolled on `risky` and `is_virgin`
 /// folded into one taste (spec 2026-12-07-sex-together-protection-design.md
 /// §6).
+/// `relief` comes off the refusal of one who dislikes it: what goodwill and
+/// the bond take off the card's refusal of unprotected sex
+/// (`goodwill::refusal_relief`; spec 2026-12-19-goodwill-and-bond-lifts-on-
+/// fkk-and-unprotected-sex-design.md §4), zero on every other turn.
 pub fn taste_roll(
     event: &Event,
     persona: &crate::events::PersonaTraits,
+    relief: f64,
     roll: f64,
 ) -> Option<ActionResponse> {
     use crate::events::Taste;
@@ -273,9 +278,29 @@ pub fn taste_roll(
     };
     match taste_of(action, persona)? {
         Taste::Love if roll < LOVER_ACCEPT => Some(ActionResponse::Accept),
-        Taste::Dislike if roll >= UNUSED_SUBSTANCE_ACCEPT => Some(ActionResponse::Refuse),
+        Taste::Dislike if roll >= UNUSED_SUBSTANCE_ACCEPT + relief => Some(ActionResponse::Refuse),
         _ => None,
     }
+}
+
+/// The chance the taste roll refuses this turn once `relief` is off it (spec
+/// 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md
+/// §5): `Some` only on an action the persona dislikes with a relief to take
+/// off, for the decision audit.
+pub fn softened_refuse_chance(
+    event: &Event,
+    persona: &crate::events::PersonaTraits,
+    relief: f64,
+) -> Option<f64> {
+    let Event::UserMessage {
+        action: Some(action),
+        ..
+    } = event
+    else {
+        return None;
+    };
+    (relief > 0.0 && taste_of(action, persona) == Some(crate::events::Taste::Dislike))
+        .then_some(1.0 - UNUSED_SUBSTANCE_ACCEPT - relief)
 }
 
 /// Whether this turn's gesture is ruled out before the judge for romance:
@@ -1749,7 +1774,7 @@ mod tests {
                 risky: Taste::Dislike,
                 ..Default::default()
             };
-            assert_eq!(taste_roll(&a, &p, 0.0), None, "{accessory:?}");
+            assert_eq!(taste_roll(&a, &p, 0.0, 0.0), None, "{accessory:?}");
         }
     }
 
@@ -1765,7 +1790,7 @@ mod tests {
                 ..Default::default()
             };
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(&dip, &p, roll), None, "{naturism:?} {roll}");
+                assert_eq!(taste_roll(&dip, &p, 0.0, roll), None, "{naturism:?} {roll}");
             }
         }
     }
@@ -1783,8 +1808,8 @@ mod tests {
             ..Default::default()
         };
         let dip = action_msg(UserAction::SkinnyDipTogether);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0), yes);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.99), None);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0, 0.99), None);
         assert_eq!(
             taste_roll(
                 &dip,
@@ -1792,24 +1817,31 @@ mod tests {
                     setting: Setting::BattleMaidens.into(),
                     ..Default::default()
                 },
+                0.0,
                 0.0
             ),
             yes
         );
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Dislike), 0.99), no);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Love), 0.0), yes);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Dislike), 0.0, 0.99), no);
+        assert_eq!(taste_roll(&dip, &maiden(Taste::Love), 0.0, 0.0), yes);
         let underwear = action_msg(UserAction::AskWear {
             style: Some(WearStyle::Underwear),
             name: None,
         });
-        assert_eq!(taste_roll(&underwear, &maiden(Taste::Neutral), 0.0), yes);
+        assert_eq!(
+            taste_roll(&underwear, &maiden(Taste::Neutral), 0.0, 0.0),
+            yes
+        );
         let leaf = action_msg(UserAction::AskWear {
             style: Some(WearStyle::Leaf),
             name: None,
         });
-        assert_eq!(taste_roll(&leaf, &maiden(Taste::Neutral), 0.0), yes);
+        assert_eq!(taste_roll(&leaf, &maiden(Taste::Neutral), 0.0, 0.0), yes);
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&leaf, &PersonaTraits::default(), roll), None);
+            assert_eq!(
+                taste_roll(&leaf, &PersonaTraits::default(), 0.0, roll),
+                None
+            );
         }
         // `fear_heat` lowers love to neutral: no roll.
         let spring = action_msg(UserAction::HotSpringNakedTogether);
@@ -1818,13 +1850,13 @@ mod tests {
             ..maiden(Taste::Neutral)
         };
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&spring, &hot, roll), None, "{roll}");
+            assert_eq!(taste_roll(&spring, &hot, 0.0, roll), None, "{roll}");
         }
         // In `modern` a neutral key makes no roll, as before.
         let modern = PersonaTraits::default();
         for e in [&dip, &underwear] {
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(e, &modern, roll), None);
+                assert_eq!(taste_roll(e, &modern, 0.0, roll), None);
             }
         }
     }
@@ -1850,23 +1882,29 @@ mod tests {
         let lingerie = ask(WearStyle::Lingerie);
         // `love` and `dislike` decide both styles, ahead of `naturism`.
         for e in [&underwear, &lingerie] {
-            assert_eq!(taste_roll(e, &with(Taste::Love, Taste::Dislike), 0.0), yes);
-            assert_eq!(taste_roll(e, &with(Taste::Dislike, Taste::Love), 0.99), no);
+            assert_eq!(
+                taste_roll(e, &with(Taste::Love, Taste::Dislike), 0.0, 0.0),
+                yes
+            );
+            assert_eq!(
+                taste_roll(e, &with(Taste::Dislike, Taste::Love), 0.0, 0.99),
+                no
+            );
         }
         // `neutral`: underwear is `naturism`'s, as before; lingerie is the
         // judge's.
         assert_eq!(
-            taste_roll(&underwear, &with(Taste::Neutral, Taste::Love), 0.0),
+            taste_roll(&underwear, &with(Taste::Neutral, Taste::Love), 0.0, 0.0),
             yes
         );
         assert_eq!(
-            taste_roll(&underwear, &with(Taste::Neutral, Taste::Dislike), 0.99),
+            taste_roll(&underwear, &with(Taste::Neutral, Taste::Dislike), 0.0, 0.99),
             no
         );
         for naturism in [Taste::Love, Taste::Neutral, Taste::Dislike] {
             for roll in [0.0, 0.99] {
                 assert_eq!(
-                    taste_roll(&lingerie, &with(Taste::Neutral, naturism), roll),
+                    taste_roll(&lingerie, &with(Taste::Neutral, naturism), 0.0, roll),
                     None
                 );
             }
@@ -1875,8 +1913,13 @@ mod tests {
         for style in [WearStyle::Swimsuit, WearStyle::Pajamas, WearStyle::Maid] {
             for roll in [0.0, 0.99] {
                 assert_eq!(
-                    taste_roll(&ask(style), &with(Taste::Love, Taste::Neutral), roll),
-                    taste_roll(&ask(style), &with(Taste::Neutral, Taste::Neutral), roll),
+                    taste_roll(&ask(style), &with(Taste::Love, Taste::Neutral), 0.0, roll),
+                    taste_roll(
+                        &ask(style),
+                        &with(Taste::Neutral, Taste::Neutral),
+                        0.0,
+                        roll
+                    ),
                     "{style:?}"
                 );
             }
@@ -2068,8 +2111,8 @@ mod tests {
             naturism,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0), yes);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.99), None);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0, 0.99), None);
         assert_eq!(
             taste_roll(
                 &dip,
@@ -2077,13 +2120,14 @@ mod tests {
                     setting: Setting::BodyCult.into(),
                     ..Default::default()
                 },
+                0.0,
                 0.0
             ),
             yes
         );
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.99), no);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0), None);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Love), 0.0), yes);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0, 0.99), no);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0, 0.0), None);
+        assert_eq!(taste_roll(&dip, &devotee(Taste::Love), 0.0, 0.0), yes);
         for setting in Setting::ALL {
             if matches!(
                 setting,
@@ -2096,7 +2140,11 @@ mod tests {
                 ..Default::default()
             };
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(&dip, &neutral, roll), None, "{setting:?} {roll}");
+                assert_eq!(
+                    taste_roll(&dip, &neutral, 0.0, roll),
+                    None,
+                    "{setting:?} {roll}"
+                );
             }
         }
     }
@@ -2599,25 +2647,33 @@ mod tests {
         ];
         for (a, persona) in cases {
             let e = action_msg(a.clone());
-            assert_eq!(taste_roll(&e, &persona(Love), 0.0), Some(Accept), "{a:?}");
             assert_eq!(
-                taste_roll(&e, &persona(Love), LOVER_ACCEPT - 1e-9),
+                taste_roll(&e, &persona(Love), 0.0, 0.0),
                 Some(Accept),
                 "{a:?}"
             );
-            assert_eq!(taste_roll(&e, &persona(Love), LOVER_ACCEPT), None, "{a:?}");
             assert_eq!(
-                taste_roll(&e, &persona(Dislike), UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                taste_roll(&e, &persona(Love), 0.0, LOVER_ACCEPT - 1e-9),
+                Some(Accept),
+                "{a:?}"
+            );
+            assert_eq!(
+                taste_roll(&e, &persona(Love), 0.0, LOVER_ACCEPT),
                 None,
                 "{a:?}"
             );
             assert_eq!(
-                taste_roll(&e, &persona(Dislike), UNUSED_SUBSTANCE_ACCEPT),
+                taste_roll(&e, &persona(Dislike), 0.0, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                None,
+                "{a:?}"
+            );
+            assert_eq!(
+                taste_roll(&e, &persona(Dislike), 0.0, UNUSED_SUBSTANCE_ACCEPT),
                 Some(Refuse),
                 "{a:?}"
             );
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(&e, &persona(Neutral), roll), None, "{a:?}");
+                assert_eq!(taste_roll(&e, &persona(Neutral), 0.0, roll), None, "{a:?}");
             }
             // The other two keys at their strongest change nothing.
             let others = match persona(Love) {
@@ -2627,7 +2683,7 @@ mod tests {
             };
             for roll in [0.0, 0.99] {
                 assert_eq!(
-                    taste_roll(&e, &others, roll),
+                    taste_roll(&e, &others, 0.0, roll),
                     None,
                     "{a:?} reads only its key"
                 );
@@ -2650,7 +2706,7 @@ mod tests {
             let e = action_msg(a.clone());
             for p in [&all_love, &all_dislike] {
                 for roll in [0.0, 0.99] {
-                    assert_eq!(taste_roll(&e, p, roll), None, "{a:?}");
+                    assert_eq!(taste_roll(&e, p, 0.0, roll), None, "{a:?}");
                 }
             }
         }
@@ -2687,7 +2743,7 @@ mod tests {
             let p = persona(risky, is_virgin);
             for ignore in [false, true] {
                 let e = action_msg(unprotected(ignore));
-                let at = |roll: f64| taste_roll(&e, &p, roll);
+                let at = |roll: f64| taste_roll(&e, &p, 0.0, roll);
                 let why = format!("{risky:?} virgin={is_virgin} ignore={ignore}");
                 match read {
                     Love => {
@@ -2720,7 +2776,7 @@ mod tests {
             for a in [UserAction::sex_together(), named] {
                 let e = action_msg(a);
                 for roll in [0.0, 0.99] {
-                    assert_eq!(taste_roll(&e, &p, roll), None, "protected, {risky:?}");
+                    assert_eq!(taste_roll(&e, &p, 0.0, roll), None, "protected, {risky:?}");
                 }
             }
         }
@@ -2732,8 +2788,60 @@ mod tests {
         };
         let e = action_msg(unprotected(false));
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&e, &others, roll), None);
+            assert_eq!(taste_roll(&e, &others, 0.0, roll), None);
         }
+    }
+
+    /// Spec 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-
+    /// design.md §4: a relief comes off the dislike refusal, nothing else.
+    #[test]
+    fn the_taste_roll_softens_the_refusal_by_the_relief() {
+        use crate::events::{PersonaTraits, Taste::*};
+        use crate::types::ActionResponse::*;
+        let e = action_msg(UserAction::SexTogether {
+            name: None,
+            active: None,
+            remain_clothing: Default::default(),
+            ignore_orientation: false,
+            protection: false,
+        });
+        let virgin = PersonaTraits {
+            is_virgin: true,
+            ..PersonaTraits::default()
+        };
+        let wary = PersonaTraits {
+            risky: Dislike,
+            ..PersonaTraits::default()
+        };
+        for p in [&virgin, &wary] {
+            // Relief 0.15: refused from 1/3 + 0.15.
+            assert_eq!(taste_roll(&e, p, 0.15, 0.48), None);
+            assert_eq!(taste_roll(&e, p, 0.15, 0.49), Some(Refuse));
+            // Relief 0.45, the most: refused from about 0.783.
+            assert_eq!(taste_roll(&e, p, 0.45, 0.78), None);
+            assert_eq!(taste_roll(&e, p, 0.45, 0.79), Some(Refuse));
+            let chance = softened_refuse_chance(&e, p, 0.45).unwrap();
+            assert!((chance - (2.0 / 3.0 - 0.45)).abs() < 1e-12);
+            assert_eq!(softened_refuse_chance(&e, p, 0.0), None);
+        }
+        // A lover's accept and a neutral read do not move.
+        let lover = PersonaTraits {
+            risky: Love,
+            ..PersonaTraits::default()
+        };
+        assert_eq!(
+            taste_roll(&e, &lover, 0.45, LOVER_ACCEPT - 1e-9),
+            Some(Accept)
+        );
+        assert_eq!(taste_roll(&e, &lover, 0.45, LOVER_ACCEPT), None);
+        assert_eq!(softened_refuse_chance(&e, &lover, 0.45), None);
+        for roll in [0.0, 0.5, 0.99] {
+            assert_eq!(taste_roll(&e, &PersonaTraits::default(), 0.45, roll), None);
+        }
+        assert_eq!(
+            softened_refuse_chance(&e, &PersonaTraits::default(), 0.45),
+            None
+        );
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five actions
@@ -2760,12 +2868,12 @@ mod tests {
         ] {
             let e = action_msg(a.clone());
             assert_eq!(
-                taste_roll(&e, &dislikes, 0.9),
+                taste_roll(&e, &dislikes, 0.0, 0.9),
                 Some(ActionResponse::Refuse),
                 "{a:?}"
             );
             assert_eq!(
-                taste_roll(&e, &loves, 0.1),
+                taste_roll(&e, &loves, 0.0, 0.1),
                 Some(ActionResponse::Accept),
                 "{a:?}"
             );
@@ -2807,7 +2915,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&action_msg(UserAction::AskStrip), &lover, 0.0),
+            taste_roll(&action_msg(UserAction::AskStrip), &lover, 0.0, 0.0),
             None
         );
     }
@@ -2841,19 +2949,19 @@ mod tests {
         };
         for s in keyed {
             assert_eq!(
-                taste_roll(&action_msg(ask(Some(s))), &lover, 0.0),
+                taste_roll(&action_msg(ask(Some(s))), &lover, 0.0, 0.0),
                 Some(ActionResponse::Accept),
                 "{s:?}"
             );
             assert_eq!(
-                taste_roll(&action_msg(ask(Some(s))), &hater, 0.9),
+                taste_roll(&action_msg(ask(Some(s))), &hater, 0.0, 0.9),
                 Some(ActionResponse::Refuse),
                 "{s:?}"
             );
         }
         for style in unkeyed {
-            assert_eq!(taste_roll(&action_msg(ask(style)), &lover, 0.0), None);
-            assert_eq!(taste_roll(&action_msg(ask(style)), &hater, 0.9), None);
+            assert_eq!(taste_roll(&action_msg(ask(style)), &lover, 0.0, 0.0), None);
+            assert_eq!(taste_roll(&action_msg(ask(style)), &hater, 0.0, 0.9), None);
         }
     }
 
@@ -2955,8 +3063,8 @@ mod tests {
             for taste in [Taste::Love, Taste::Dislike] {
                 for roll in [0.0, 0.9] {
                     assert_eq!(
-                        taste_roll(&action_msg(action.clone()), &risky(taste), roll),
-                        taste_roll(&action_msg(model.clone()), &risky(taste), roll),
+                        taste_roll(&action_msg(action.clone()), &risky(taste), 0.0, roll),
+                        taste_roll(&action_msg(model.clone()), &risky(taste), 0.0, roll),
                         "{action:?}"
                     );
                 }
@@ -3026,13 +3134,13 @@ mod tests {
             assert!(refuses_give(&m, &greedy, 0.5), "{a:?}");
             assert!(!refuses_give(&m, &greedy, 0.0), "{a:?}");
             assert!(!refuses_give(&m, &PersonaTraits::default(), 0.99));
-            assert_eq!(taste_roll(&m, &greedy, 0.0), None, "{a:?}");
-            assert_eq!(taste_roll(&m, &greedy, 0.9), None, "{a:?}");
+            assert_eq!(taste_roll(&m, &greedy, 0.0, 0.0), None, "{a:?}");
+            assert_eq!(taste_roll(&m, &greedy, 0.0, 0.9), None, "{a:?}");
         }
         for a in [UserAction::TreatMeal, UserAction::TreatMilkTea] {
             let m = action_msg(a.clone());
             assert!(!refuses_give(&m, &greedy, 0.99), "{a:?}");
-            assert_eq!(taste_roll(&m, &greedy, 0.0), None, "{a:?}");
+            assert_eq!(taste_roll(&m, &greedy, 0.0, 0.0), None, "{a:?}");
         }
         let greedy_and_full = PersonaTraits {
             loves_money: true,
@@ -3122,13 +3230,13 @@ mod tests {
             );
             for taste in [Taste::Love, Taste::Dislike] {
                 assert_eq!(
-                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.0),
-                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.0),
+                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.0, 0.0),
+                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.0, 0.0),
                     "{action:?}"
                 );
                 assert_eq!(
-                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.9),
-                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.9),
+                    taste_roll(&action_msg(action.clone()), &risky(taste), 0.0, 0.9),
+                    taste_roll(&action_msg(model.clone()), &risky(taste), 0.0, 0.9),
                     "{action:?}"
                 );
             }
@@ -3192,8 +3300,11 @@ mod tests {
             ..Default::default()
         };
         let spar = action_msg(UserAction::SparTogether);
-        assert_eq!(taste_roll(&spar, &lover, 0.0), Some(ActionResponse::Accept));
-        assert_eq!(taste_roll(&spar, &lover, 0.99), None);
+        assert_eq!(
+            taste_roll(&spar, &lover, 0.0, 0.0),
+            Some(ActionResponse::Accept)
+        );
+        assert_eq!(taste_roll(&spar, &lover, 0.0, 0.99), None);
     }
 
     /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
@@ -3268,8 +3379,14 @@ mod tests {
         };
         for a in sea.into_iter().chain([UserAction::SwimTogether]) {
             let e = action_msg(a);
-            assert_eq!(taste_roll(&e, &lover, 0.0), Some(ActionResponse::Accept));
-            assert_eq!(taste_roll(&e, &hater, 0.99), Some(ActionResponse::Refuse));
+            assert_eq!(
+                taste_roll(&e, &lover, 0.0, 0.0),
+                Some(ActionResponse::Accept)
+            );
+            assert_eq!(
+                taste_roll(&e, &hater, 0.0, 0.99),
+                Some(ActionResponse::Refuse)
+            );
         }
     }
 
@@ -3290,15 +3407,15 @@ mod tests {
         ] {
             let e = action_msg(a.clone());
             assert_eq!(
-                taste_roll(&e, &p, 0.0),
+                taste_roll(&e, &p, 0.0, 0.0),
                 Some(ActionResponse::Accept),
                 "{a:?}"
             );
-            assert_eq!(taste_roll(&e, &p, 0.99), None, "{a:?}");
+            assert_eq!(taste_roll(&e, &p, 0.0, 0.99), None, "{a:?}");
         }
         let swim = action_msg(UserAction::SwimTogether);
         for roll in [0.0, 0.5, 0.99] {
-            assert_eq!(taste_roll(&swim, &p, roll), None, "{roll}");
+            assert_eq!(taste_roll(&swim, &p, 0.0, roll), None, "{roll}");
         }
     }
 
@@ -3319,7 +3436,7 @@ mod tests {
             let e = action_msg(a.clone());
             [0.0, 0.99]
                 .into_iter()
-                .all(|roll| taste_roll(&e, p, roll).is_none())
+                .all(|roll| taste_roll(&e, p, 0.0, roll).is_none())
         };
 
         // The actions with no key of their own.
@@ -3343,8 +3460,11 @@ mod tests {
             assert_eq!(taste_of(&a, &ind), Some(Dislike), "{a:?}");
             assert!(no_roll(&a, &PersonaTraits::default()), "{a:?}");
             let e = action_msg(a.clone());
-            assert_eq!(taste_roll(&e, &out, 0.0), Some(ActionResponse::Accept));
-            assert_eq!(taste_roll(&e, &ind, 0.99), Some(ActionResponse::Refuse));
+            assert_eq!(taste_roll(&e, &out, 0.0, 0.0), Some(ActionResponse::Accept));
+            assert_eq!(
+                taste_roll(&e, &ind, 0.0, 0.99),
+                Some(ActionResponse::Refuse)
+            );
         }
 
         // A swim reads `water` ahead of it.
@@ -3502,14 +3622,17 @@ mod tests {
         }
         let camp = action_msg(UserAction::CampTogether);
         for roll in [0.0, 0.5, 0.99] {
-            assert_eq!(taste_roll(&camp, &PersonaTraits::default(), roll), None);
+            assert_eq!(
+                taste_roll(&camp, &PersonaTraits::default(), 0.0, roll),
+                None
+            );
         }
         let hater = PersonaTraits {
             camping: Taste::Dislike,
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&camp, &hater, 0.99),
+            taste_roll(&camp, &hater, 0.0, 0.99),
             Some(ActionResponse::Refuse)
         );
     }
@@ -3711,25 +3834,28 @@ mod tests {
                 risky: Dislike,
                 ..Default::default()
             };
-            assert_eq!(taste_roll(&e, &lover, 0.0), Some(ActionResponse::Accept));
             assert_eq!(
-                taste_roll(&e, &lover, LOVER_ACCEPT - 1e-9),
+                taste_roll(&e, &lover, 0.0, 0.0),
+                Some(ActionResponse::Accept)
+            );
+            assert_eq!(
+                taste_roll(&e, &lover, 0.0, LOVER_ACCEPT - 1e-9),
                 Some(ActionResponse::Accept),
                 "{a:?}"
             );
-            assert_eq!(taste_roll(&e, &lover, LOVER_ACCEPT), None, "{a:?}");
+            assert_eq!(taste_roll(&e, &lover, 0.0, LOVER_ACCEPT), None, "{a:?}");
             let hater = PersonaTraits {
                 bet: Dislike,
                 risky: Love,
                 ..Default::default()
             };
             assert_eq!(
-                taste_roll(&e, &hater, UNUSED_SUBSTANCE_ACCEPT),
+                taste_roll(&e, &hater, 0.0, UNUSED_SUBSTANCE_ACCEPT),
                 Some(ActionResponse::Refuse),
                 "{a:?}"
             );
             assert_eq!(
-                taste_roll(&e, &hater, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                taste_roll(&e, &hater, 0.0, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
                 None,
                 "{a:?}"
             );
@@ -3741,7 +3867,7 @@ mod tests {
                 };
                 assert_eq!(taste_of(&a, &p), None, "{a:?} {risky:?}");
                 for roll in [0.0, 0.99] {
-                    assert_eq!(taste_roll(&e, &p, roll), None, "{a:?} {risky:?}");
+                    assert_eq!(taste_roll(&e, &p, 0.0, roll), None, "{a:?} {risky:?}");
                 }
             }
         }
@@ -3758,7 +3884,7 @@ mod tests {
             };
             assert_eq!(taste_of(&UserAction::ChallengeCooking, &p), None);
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(&cook_off, &p, roll), None);
+                assert_eq!(taste_roll(&cook_off, &p, 0.0, roll), None);
             }
         }
         // Not a meal: the habit roll does not read it, nor the two games.
@@ -3855,21 +3981,21 @@ mod tests {
             risky: Dislike,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&e, &p, 0.1), Some(ActionResponse::Accept));
-        assert_eq!(taste_roll(&e, &p, 0.9), None);
+        assert_eq!(taste_roll(&e, &p, 0.0, 0.1), Some(ActionResponse::Accept));
+        assert_eq!(taste_roll(&e, &p, 0.0, 0.9), None);
         let p = PersonaTraits {
             bet: Neutral,
             risky: Dislike,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&e, &p, 0.9), Some(ActionResponse::Refuse));
+        assert_eq!(taste_roll(&e, &p, 0.0, 0.9), Some(ActionResponse::Refuse));
         let p = PersonaTraits {
             bet: Dislike,
             risky: Love,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&e, &p, 0.9), Some(ActionResponse::Refuse));
-        assert_eq!(taste_roll(&e, &p, 0.1), None);
+        assert_eq!(taste_roll(&e, &p, 0.0, 0.9), Some(ActionResponse::Refuse));
+        assert_eq!(taste_roll(&e, &p, 0.0, 0.1), None);
     }
 
     /// Spec 2026-12-08 §2.3: `loves_money` takes a tip and a valuable, not a
@@ -3912,23 +4038,23 @@ mod tests {
             &vinyl,
         ] {
             assert_eq!(
-                taste_roll(e, &greedy, 0.0),
+                taste_roll(e, &greedy, 0.0, 0.0),
                 Some(ActionResponse::Accept),
                 "{e:?}"
             );
             assert_eq!(
-                taste_roll(e, &greedy, LOVER_ACCEPT - 1e-9),
+                taste_roll(e, &greedy, 0.0, LOVER_ACCEPT - 1e-9),
                 Some(ActionResponse::Accept),
                 "{e:?}"
             );
-            assert_eq!(taste_roll(e, &greedy, LOVER_ACCEPT), None, "{e:?}");
-            assert_eq!(taste_roll(e, &greedy, 0.99), None, "{e:?}");
+            assert_eq!(taste_roll(e, &greedy, 0.0, LOVER_ACCEPT), None, "{e:?}");
+            assert_eq!(taste_roll(e, &greedy, 0.0, 0.99), None, "{e:?}");
         }
         for roll in [0.0, 0.5, 0.99] {
-            assert_eq!(taste_roll(&milk_tea, &greedy, roll), None);
+            assert_eq!(taste_roll(&milk_tea, &greedy, 0.0, roll), None);
             for e in [&tip, &car, &milk_tea, &instrument, &cassette, &cd, &vinyl] {
                 assert_eq!(
-                    taste_roll(e, &PersonaTraits::default(), roll),
+                    taste_roll(e, &PersonaTraits::default(), 0.0, roll),
                     None,
                     "{e:?}"
                 );
@@ -3963,20 +4089,20 @@ mod tests {
             for a in actions {
                 let e = action_msg(a.clone());
                 assert_eq!(
-                    taste_roll(&e, afraid, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
+                    taste_roll(&e, afraid, 0.0, UNUSED_SUBSTANCE_ACCEPT - 1e-9),
                     None,
                     "{a:?}"
                 );
                 assert_eq!(
-                    taste_roll(&e, afraid, UNUSED_SUBSTANCE_ACCEPT),
+                    taste_roll(&e, afraid, 0.0, UNUSED_SUBSTANCE_ACCEPT),
                     Some(ActionResponse::Refuse),
                     "{a:?}"
                 );
-                assert_eq!(taste_roll(&e, afraid, 0.0), None, "{a:?}");
+                assert_eq!(taste_roll(&e, afraid, 0.0, 0.0), None, "{a:?}");
                 // The other fear reads as today: nothing for these, but the
                 // taste key a ski or a naturism twin already has.
-                let today = taste_roll(&e, &PersonaTraits::default(), 0.99);
-                assert_eq!(taste_roll(&e, other, 0.99), today, "{a:?}");
+                let today = taste_roll(&e, &PersonaTraits::default(), 0.0, 0.99);
+                assert_eq!(taste_roll(&e, other, 0.0, 0.99), today, "{a:?}");
                 assert_eq!(today, None, "{a:?}");
             }
         }
@@ -3987,8 +4113,8 @@ mod tests {
             risky: Love,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.1), None);
-        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.9), None);
+        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.0, 0.1), None);
+        assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.0, 0.9), None);
         let naked_ski = action_msg(UserAction::SkiNakedTogether);
         let fears_and_dislikes_naturism = PersonaTraits {
             fear_cold: true,
@@ -3996,7 +4122,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&naked_ski, &fears_and_dislikes_naturism, 0.9),
+            taste_roll(&naked_ski, &fears_and_dislikes_naturism, 0.0, 0.9),
             Some(ActionResponse::Refuse)
         );
         // Without the fear a loved ski still accepts, and a lowered one does
@@ -4006,7 +4132,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&ski, &loves_risk, 0.1),
+            taste_roll(&ski, &loves_risk, 0.0, 0.1),
             Some(ActionResponse::Accept)
         );
     }
@@ -4033,8 +4159,8 @@ mod tests {
         for p in [&afraid, &afraid_and_dieting] {
             assert!(refuses_give(&hotpot, p, 0.5));
             assert!(!refuses_give(&hotpot, p, 0.0));
-            assert_eq!(taste_roll(&hotpot, p, 0.9), None);
-            assert_eq!(taste_roll(&hotpot, p, 0.0), None);
+            assert_eq!(taste_roll(&hotpot, p, 0.0, 0.9), None);
+            assert_eq!(taste_roll(&hotpot, p, 0.0, 0.0), None);
         }
         // The cold fear and a persona with neither reason do not roll it.
         for p in [
@@ -4146,12 +4272,12 @@ mod tests {
         for bare in [Setting::BattleMaidens, Setting::BodyCult] {
             for settings in [[Setting::Modern, bare], [bare, Setting::Modern]] {
                 let p = in_worlds(&settings, Taste::Neutral);
-                assert_eq!(taste_roll(&dip, &p, 0.0), yes, "{settings:?}");
-                assert_eq!(taste_roll(&dip, &p, 0.99), None, "{settings:?}");
+                assert_eq!(taste_roll(&dip, &p, 0.0, 0.0), yes, "{settings:?}");
+                assert_eq!(taste_roll(&dip, &p, 0.0, 0.99), None, "{settings:?}");
                 // The card's own word stays.
                 let p = in_worlds(&settings, Taste::Dislike);
                 assert_eq!(
-                    taste_roll(&dip, &p, 0.99),
+                    taste_roll(&dip, &p, 0.0, 0.99),
                     Some(ActionResponse::Refuse),
                     "{settings:?}"
                 );
@@ -4160,14 +4286,14 @@ mod tests {
                 for naturism in [Taste::Neutral, Taste::Love, Taste::Dislike] {
                     let p = in_worlds(&settings, naturism);
                     for roll in [0.0, 0.99] {
-                        assert_eq!(taste_roll(&dip, &p, roll), None, "{settings:?}");
+                        assert_eq!(taste_roll(&dip, &p, 0.0, roll), None, "{settings:?}");
                     }
                 }
             }
         }
         let plain = in_worlds(&[Setting::Modern, Setting::Fantasy], Taste::Neutral);
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&dip, &plain, roll), None);
+            assert_eq!(taste_roll(&dip, &plain, 0.0, roll), None);
         }
     }
 
@@ -4187,7 +4313,7 @@ mod tests {
         for a in [UserAction::CommitCrimeTogether, UserAction::Bet] {
             let msg = action_msg(a.clone());
             assert_eq!(
-                taste_roll(&msg, &p, LOVER_ACCEPT - 1e-9),
+                taste_roll(&msg, &p, 0.0, LOVER_ACCEPT - 1e-9),
                 Some(ActionResponse::Accept),
                 "{a:?}"
             );
@@ -4210,17 +4336,17 @@ mod tests {
         for risky in [Taste::Love, Taste::Neutral, Taste::Dislike] {
             let p = thief(risky);
             assert_eq!(
-                taste_roll(&crime, &p, 0.0),
+                taste_roll(&crime, &p, 0.0, 0.0),
                 Some(ActionResponse::Accept),
                 "{risky:?}"
             );
             assert_eq!(
-                taste_roll(&crime, &p, LOVER_ACCEPT - 1e-9),
+                taste_roll(&crime, &p, 0.0, LOVER_ACCEPT - 1e-9),
                 Some(ActionResponse::Accept),
                 "{risky:?}"
             );
             for roll in [LOVER_ACCEPT, 0.99] {
-                assert_eq!(taste_roll(&crime, &p, roll), None, "{risky:?} {roll}");
+                assert_eq!(taste_roll(&crime, &p, 0.0, roll), None, "{risky:?} {roll}");
             }
         }
         // Without the key the crime reads `risky`, as the thrill group does.
@@ -4229,20 +4355,28 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&crime, &wary, 0.99),
+            taste_roll(&crime, &wary, 0.0, 0.99),
             Some(ActionResponse::Refuse)
         );
         // The key reaches no other action: the rest of the thrill group
         // still reads `risky`, and an action no key reads is left alone.
         let adventure = action_msg(UserAction::AdventureTogether);
         assert_eq!(
-            taste_roll(&adventure, &thief(Taste::Dislike), 0.99),
+            taste_roll(&adventure, &thief(Taste::Dislike), 0.0, 0.99),
             Some(ActionResponse::Refuse)
         );
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&adventure, &thief(Taste::Neutral), roll), None);
             assert_eq!(
-                taste_roll(&action_msg(UserAction::Kiss), &thief(Taste::Neutral), roll),
+                taste_roll(&adventure, &thief(Taste::Neutral), 0.0, roll),
+                None
+            );
+            assert_eq!(
+                taste_roll(
+                    &action_msg(UserAction::Kiss),
+                    &thief(Taste::Neutral),
+                    0.0,
+                    roll
+                ),
                 None
             );
         }
@@ -4489,7 +4623,7 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                taste_roll(&ask, &loves, 0.0),
+                taste_roll(&ask, &loves, 0.0, 0.0),
                 Some(ActionResponse::Accept),
                 "{style:?}"
             );

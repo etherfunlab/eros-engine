@@ -6715,8 +6715,11 @@ pub(crate) fn run_stream_with(
                 )
             },
         );
+        // What goodwill and the bond take off the card's refusal of
+        // unprotected sex in the taste roll (§4); zero on any other turn.
+        let relief = eros_engine_core::goodwill::refusal_relief(lift, affinity.goodwill);
         let taste_roll = (!refused_by_rule)
-            .then(|| pde::taste_roll(&input.event, &traits, rand::thread_rng().gen()))
+            .then(|| pde::taste_roll(&input.event, &traits, relief, rand::thread_rng().gen()))
             .flatten();
         // The goodwill roll (spec 2026-12-13-water-group-and-goodwill-design.md
         // §5.1): only on an action the rules and the taste roll left to the
