@@ -293,6 +293,17 @@ roll can refuse whatever the judge says
   the judge. Each dropped line's `pending_deltas` are cleared, and the event row's
   `context.tier_drop` names the line, or reads `both` for a two-line drop. The drop applies
   even when the affinity eval is skipped or fails.
+
+  [Goodwill](#goodwill) and the bond take a share of that drop off. The line lands at
+  `full + relief × (score − full)`, where `full` is the one-tier landing above and `relief` is
+  `0.5 × max(goodwill, 0)` plus, on the chemistry line alone, `0.1`, `0.2` or `0.3` at bond
+  tier 3, 4 or 5. Both are read from the same pre-turn snapshot, so a refusal that drops bond
+  and chemistry reads the bond tier from before the drop. With goodwill at `0` or below and
+  bond at tier 2 or lower the line drops the full tier. At most `0.8` comes off, so a refusal
+  always costs something. A softened drop may stay inside its tier: the label does not change
+  then, and an intimate event that a chemistry fall would end goes on
+  ([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
+  `context.tier_drop` names the line either way.
 - **Refused tip:** a `tip` drops no line. The persona's reply follows the
   verdict; the turn is graded like any other.
 - **Social actions:** a refused `bluff`, `threaten` or `trick` means she saw
@@ -374,6 +385,7 @@ a chat turn: no judge runs.
   Each line named falls one tier by the landing rule of a refused action: the
   same relative position one tier down, a tier-1 line into tier −1 and a line
   in its bottom tier to its floor, the two axes moved as for a refused action.
+  Goodwill and the bond take nothing off this drop.
   Its `pending_deltas` are cleared; a line
   not named keeps its axes and its balance. It is computed from the snapshot
   after time decay and the endpoint refresh (with the deployment's affinity
@@ -852,6 +864,26 @@ choices.
   effect holds whatever the judge answers, and a refusal costs what a refusal
   of that action costs ([refused actions](#refused-actions)). The affinity judge
   still grades the turn, so its levels move goodwill as on any turn.
+- **Lifted turns.** On two kinds of action turn positive goodwill counts double
+  in the accept, `0.6 × g` (`LIFTED_ACCEPT_SCALE`): one whose `fkk` undresses
+  this pair ([what the groups decide](life-events-needs.md#together-action-groups)),
+  and a `sex_together` asked without protection by a pair that reads as
+  compatible ([the passion group](life-events-needs.md#the-passion-group)). On
+  the second the bond adds to the accept whatever the goodwill: `0.1`, `0.2` or
+  `0.3` at bond tier 3, 4 or 5, so at goodwill `1` and bond tier 5 nine such
+  asks in ten are accepted before the judge. When goodwill is below `0` and the
+  bond adds its part, one draw settles both: accepted below the bond's part,
+  refused in the `0.3 × (−g)` above it. An `fkk` that changes nothing for the
+  pair lifts nothing (a naturism action, a half-undress kind asked by an
+  incompatible pair, any `sex_together`), and an incompatible pair's
+  `sex_together` sent with `ignore_orientation` is not lifted either. A turn is
+  lifted once.
+- **Her card's refusal of unprotected sex.** On that same ask, goodwill and the
+  bond take half their weight off the refusal the taste roll gives for a virgin
+  or a persona who dislikes risk
+  ([the passion group](life-events-needs.md#the-passion-group)).
+- **What a refusal costs.** Positive goodwill takes up to half off the drop a
+  refused action makes ([refused actions](#refused-actions)).
 - **Offline.** The turn that skips the offline ghost goes to the judge and the
   reply as any turn does, and the reply may itself be a ghost. Her offline event
   stays in her context, so she answers as someone who is busy
@@ -868,8 +900,10 @@ choices.
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
 `goodwill_roll` when a roll acted on the turn: `accept`, `refuse` or
-`offline_reply`). The six constants live in `eros-engine-core/src/goodwill.rs`
-and are not knobs.
+`offline_reply`; `accept_chance` on a turn the action roll ran lifted, and
+`refuse_chance` on a turn the taste roll ran softened, each the threshold that
+roll was held to). The eight constants live in
+`eros-engine-core/src/goodwill.rs` and are not knobs.
 
 ## What reads affinity
 
@@ -927,7 +961,8 @@ and are not knobs.
   ([world-system.md](world-system.md#the-story-round)).
 - The goodwill rolls — goodwill as read at the start of a 1:1 turn decides
   some actions before the judge, lets some offline text turns through and
-  ghosts some text turns ([goodwill](#goodwill)). No prompt reads it.
+  ghosts some text turns, and takes part of a refused action's drop off
+  ([goodwill](#goodwill)). No prompt reads it.
 
 ## `affinity.rs` vs `scope.rs`
 
@@ -1200,7 +1235,7 @@ Every scalar is domain-checked at boot: a non-finite or out-of-domain value
 keeps its default and logs a warning, so an env typo degrades to defaults
 instead of reaching the pipeline. The `0.35` pivot (= tier-2 upper bound)
 and `B_MAX = 1.5` are code constants, not knobs, structural commitments an
-env override could break. So are goodwill's six constants
+env override could break. So are goodwill's eight constants
 ([goodwill](#goodwill)).
 
 ## Source map
@@ -1210,7 +1245,9 @@ env override could break. So are goodwill's six constants
   labels; a date's `grade_weighted`, `cap_line_shift` and
   `AffinityTuning::activity_weight`; `break_up_chemistry`
 - `crates/eros-engine-core/src/goodwill.rs` — goodwill's step (`stepped`) and
-  its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants
+  its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants;
+  what lifts a turn (`Lift`, `lift_of`, `accept_chance`, `refusal_relief`) and
+  what comes off a refusal's drop (`drop_relief`)
 - `crates/eros-engine-core/src/relationship.rs` — the statuses and their
   wording, `settle` (the transition table), `composed_relation`,
   `ex_relation`, `relation_name`,
@@ -1262,3 +1299,7 @@ env override could break. So are goodwill's six constants
   what a break-up costs, the ex relations
 - Design spec: `docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` —
   goodwill, its step and its rolls
+- Design spec: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md` —
+  the lifted turns and the softened refusal of unprotected sex
+- Design spec: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md` —
+  what goodwill and the bond take off a refusal's drop
