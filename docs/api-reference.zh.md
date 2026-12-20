@@ -389,7 +389,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 ≤ 16 个 key，key 满足 `[A-Za-z0-9_.-]{1,64}`，value 必须是 string
 且 ≤ 512 字符。违反作为 pre-stream 错误返回 `400 BadRequest`。
 
-**可选：动作。** 请求体可以带 `action`，表示用户在说话之外对角色做的事。角色可能接受，也可能不接受；不接受时，这段关系在动作对应的每条线上最多降一档，goodwill 高时降得少，bond 档位高时 chemistry 也降得少（`give`、`gift`、刺激组的一起做的动作、`scuba_dive_together`、`surf_together`、`windsurf_together`、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together` 和 `catch_fish_together` 动 bond；`streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together`、`catch_fish_naked_together` 和带 `name` 的 `sex_together` 动 bond 和 chemistry；其余身体动作和自定义动作动 chemistry），被拒的 `tip`、`bluff`、`threaten`、`trick`、`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking`、`propose`、`break_up`、`quarrel_together` 不降档，她的世界不允许的、或因她的经期被拒的一起做的动作也不降档，`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 同样不降档（见 [affinity-model.zh.md](affinity-model.zh.md)）。
+**可选：动作。** 请求体可以带 `action`，表示用户在说话之外对角色做的事。角色可能接受，也可能不接受；不接受时，这段关系在动作对应的每条线上最多降一档，goodwill 高时降得少，bond 档位高时 chemistry 也降得少（`give`、`gift`、刺激组的一起做的动作、`scuba_dive_together`、`surf_together`、`windsurf_together`、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together` 和 `catch_fish_together` 动 bond；`streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together`、`catch_fish_naked_together` 和带 `name` 的 `sex_together` 动 bond 和 chemistry；其余身体动作和自定义动作动 chemistry），被拒的 `tip`、`bluff`、`threaten`、`trick`、`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking`、`propose`、`break_up`、`quarrel_together` 不降档，她的世界不允许的、或因她的经期被拒的一起做的动作也不降档，`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 同样不降档（见 [affinity-model.zh.md](affinity-model.zh.md)）。存下的回答还会挪动用户的 [fame](affinity-model.zh.md#fame)，即他所有关系共用的一个值：每次拒绝都扣 `0.01`，不管线上降没降；接受按动作加 `0.01` 到 `0.03`；`tip` 和 `break_up` 两头都不动它。
 
 | `type` | 字段 |
 |---|---|
@@ -442,7 +442,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **舞风。** `ask_dancing`、`dance_together`、`dance_naked_together` 可以用 `style` 说明跳哪种舞（`custom` 时再带 `name`）。舞风只进文案：它会告诉判官和她（想和你一起跳探戈、想看你跳「竹竿舞」），写在舞蹈事件持续期间的那一行和图的状态里，不改任何规则。历史接口按发来的样子返回 `style` 和 `name`。各舞风的措辞见 [life-events-needs.zh.md](life-events-needs.zh.md#舞风)。
 
-**她爱什么、不爱什么。** 十个角色卡键 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`（各为 `"love"`、`"neutral"` 或 `"dislike"`）会在判官之前对它们管的动作掷一次：`dance` 管 `ask_dancing` 和 `dance_together`，`naturism` 管天然组的每个一起做的动作和 `underwear`（`underwear` 键为 `love` 或 `dislike` 时除外）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`（`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的 `naturism` 读作 `love`；`unclothed` 里它一个都不管，见[她的世界](life-events-needs.zh.md#她的世界)），`risky` 管刺激组的每个一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together`）和 `topless` 的 `ask_wear`（在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`）；`bet` 在为 `love` 或 `dislike` 时管打赌，否则打赌归 `risky`；`bet` 在为 `love` 或 `dislike` 时也管 `play_mahjong` 和 `play_poker`，否则它们什么都不掷；`fighting` 同样在为 `love` 或 `dislike` 时管 `fight_together` 和 `spar_together`，否则它们归 `risky`；`camping` 管 `camp_together`；`underwear` 在为 `love` 或 `dislike` 时管 `underwear` 和 `lingerie` 的 `ask_wear`；`sea_activities` 在为 `love` 或 `dislike` 时管 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，否则它们归 `risky`；`water` 在为 `love` 或 `dislike` 时管 `swim_together`，否则游泳什么都不掷；`jewelry` 在为 `love` 或 `dislike` 时管递来的 `jewelry`、`necklace` 或 `gem`（排在 `loves_money` 前面），以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`。`art_metadata.loves_stealing: true`（在 `crime_city` 里是除 `false` 外的任何取值）把 `commit_crime_together` 读作 `love`，代替 `risky`。`art_metadata.loves_money: true`（在 `boom_years` 里是除 `false` 外的任何取值）把 `tip` 和递来的贵重物品（见上）读作 `love`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `neutral` 时；它也是 `ask_treat_meal` 和 `ask_treat_milk_tea` 习惯掷骰的又一条理由（见上），用户自己请客的 `treat_meal` 和 `treat_milk_tea` 不算。`fear_cold: true` 让 `ski_together` 和 `ski_naked_together` 的取值降一级，`fear_heat: true` 让 `hot_spring_naked_together` 的取值降一级，并把 `sauna_together`、`hot_spring_together` 和 `sunbathe_together` 读作 `dislike`；`hotpot_together` 把 `fear_heat` 当作它习惯掷骰的又一条理由（见上）。不管谁管，一个动作只掷一次。`love` 时三次里有两次她直接答应，不管判官怎么答；`dislike` 时三次里有两次她直接拒绝，和递来她不用的东西被拒一样，代价照该动作被拒的代价算。其余情况，以及 `neutral` 或没有这个键时，由判官决定。判官之前就拒绝的规则（性向不相容、她的世界、她的经期、她的关系状态）排在前面，`smoke_weed_together` 的习惯掷骰也一样：它没有拒绝时才掷 `risky`。不戴套的 `sex_together` 也照这样掷一次，掷的是 `risky` 和 `is_virgin` 合起来的结果（见下文的激情组）。没有被规则拒掉、喜好掷骰也没有定下来的动作，再按这段关系的 [goodwill](affinity-model.zh.md#goodwill) 掷一次：高于 0 时，她以 `0.3 × goodwill` 的概率答应；低于 0 时，她以 `0.3 × (−goodwill)` 的概率拒绝，代价照该动作被拒的代价算；`break_up` 和 `propose` 交给判官。见 [life-events-needs.zh.md](life-events-needs.zh.md#她爱什么不爱什么)。
+**她爱什么、不爱什么。** 十个角色卡键 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`（各为 `"love"`、`"neutral"` 或 `"dislike"`）会在判官之前对它们管的动作掷一次：`dance` 管 `ask_dancing` 和 `dance_together`，`naturism` 管天然组的每个一起做的动作和 `underwear`（`underwear` 键为 `love` 或 `dislike` 时除外）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`（`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的 `naturism` 读作 `love`；`unclothed` 里它一个都不管，见[她的世界](life-events-needs.zh.md#她的世界)），`risky` 管刺激组的每个一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together`）和 `topless` 的 `ask_wear`（在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`）；`bet` 在为 `love` 或 `dislike` 时管打赌，否则打赌归 `risky`；`bet` 在为 `love` 或 `dislike` 时也管 `play_mahjong` 和 `play_poker`，否则它们什么都不掷；`fighting` 同样在为 `love` 或 `dislike` 时管 `fight_together` 和 `spar_together`，否则它们归 `risky`；`camping` 管 `camp_together`；`underwear` 在为 `love` 或 `dislike` 时管 `underwear` 和 `lingerie` 的 `ask_wear`；`sea_activities` 在为 `love` 或 `dislike` 时管 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，否则它们归 `risky`；`water` 在为 `love` 或 `dislike` 时管 `swim_together`，否则游泳什么都不掷；`jewelry` 在为 `love` 或 `dislike` 时管递来的 `jewelry`、`necklace` 或 `gem`（排在 `loves_money` 前面），以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`。`art_metadata.loves_stealing: true`（在 `crime_city` 里是除 `false` 外的任何取值）把 `commit_crime_together` 读作 `love`，代替 `risky`。`art_metadata.loves_money: true`（在 `boom_years` 里是除 `false` 外的任何取值）把 `tip` 和递来的贵重物品（见上）读作 `love`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `neutral` 时；它也是 `ask_treat_meal` 和 `ask_treat_milk_tea` 习惯掷骰的又一条理由（见上），用户自己请客的 `treat_meal` 和 `treat_milk_tea` 不算。`fear_cold: true` 让 `ski_together` 和 `ski_naked_together` 的取值降一级，`fear_heat: true` 让 `hot_spring_naked_together` 的取值降一级，并把 `sauna_together`、`hot_spring_together` 和 `sunbathe_together` 读作 `dislike`；`hotpot_together` 把 `fear_heat` 当作它习惯掷骰的又一条理由（见上）。不管谁管，一个动作只掷一次。`love` 时三次里有两次她直接答应，不管判官怎么答；`dislike` 时三次里有两次她直接拒绝，和递来她不用的东西被拒一样，代价照该动作被拒的代价算。其余情况，以及 `neutral` 或没有这个键时，由判官决定。判官之前就拒绝的规则（性向不相容、她的世界、她的经期、她的关系状态）排在前面，`smoke_weed_together` 的习惯掷骰也一样：它没有拒绝时才掷 `risky`。不戴套的 `sex_together` 也照这样掷一次，掷的是 `risky` 和 `is_virgin` 合起来的结果（见下文的激情组）。没有被规则拒掉、喜好掷骰也没有定下来的动作，再按这段关系的 [goodwill](affinity-model.zh.md#goodwill) 和用户的 [fame](affinity-model.zh.md#fame) 合起来掷一次：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝，代价照该动作被拒的代价算。`fkk` 确实让这一对脱了衣服的回合和任何 `sex_together` 只按 goodwill 掷（见 [goodwill 改变什么](affinity-model.zh.md#goodwill-改变什么)）；`break_up` 和 `propose` 交给判官。见 [life-events-needs.zh.md](life-events-needs.zh.md#她爱什么不爱什么)。
 
 **激情动作。** `french_kiss`、`tease`、`lick`、`touch` 和 `ask_massage`（用户请她给用户按摩）带激情属性。性向不相容的一对发来的这类动作，按和 `strip` 相同的标准判定，在判官运行之前就判为拒绝，不管判官怎么答，也不管有没有 LLM 判官，并像任何被拒的身体动作一样让 chemistry 线降一档；没有任何字段能让它越过这道门槛，只有 chemistry 到第 5 档才不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。被接受时，她的回复可能用 `erotic` 语气（见下）。这几种都不写事件，也都不是出图回合。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情属性)。
 
@@ -2697,7 +2697,8 @@ session 403）。
     "goodwill": 0.12,
     "ghost_streak": 0, "total_ghosts": 2,
     "updated_at": "2026-08-17T14:02:11Z"
-  }
+  },
+  "fame": 0.04
 }
 ```
 
@@ -2721,6 +2722,7 @@ session 403）。
   两条线都在第 1 档或第 −1 档时为 `null`。`relationship_status` 是 `ex` 时，它改为十二个前任关系之一，从不为 `null`：`severed_ex`、`estranged_ex`、`ill_fated_ex`、`love_hate_ex`、`bitter_ex`、`parted_ex`、`lingering_ex`、`rekindled_ex`、`entangled_ex`、`amicable_ex`、`tender_ex` 或 `mending_ex`，按 bond 档分三段、chemistry 档分四段来取（见[前任关系](affinity-model.zh.md#前任关系)）。它是真实档位那一格：不套用这一对的相容与否，虽然她的提示词对不相容的一对读 chemistry 第 1 列的名字
   （见[组合关系](affinity-model.zh.md#组合关系)）。
 - `goodwill` —— 她怎么看用户这个人，−1 到 1，从 0 开始。只读：它只在评过的回合和结算的约会上挪动，在判官之前改变少数几种结果的概率；没有提示词读它（见 [goodwill](affinity-model.zh.md#goodwill)）。要不要展示由客户端决定。
+- `fame` —— 在顶层，与 `session_id` 并列，不在 `affinity` 里：用户的动作被接受得怎样，每个用户一份、他所有关系共用，−1 到 1，存下第一个会挪动它的回答之前为 `0`。只读：只在动作的回答存下时挪动，改变判官之前对动作那一掷的概率；没有提示词读它（见 [fame](affinity-model.zh.md#fame)）。`affinity` 为 `null` 时它也在。
 
 响应序列化前会跑 `apply_time_decay()` + `refresh_endpoints()`，这正是要调这条
 路由而不是直读 `engine.companion_affinity` 的理由：`warmth` 与 `patience` 由判官
@@ -2748,7 +2750,8 @@ session 403）。
       "affinity": { "…": "与上面单 session 的形状完全一致" }
     }
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "fame": 0.04
 }
 ```
 
@@ -2766,6 +2769,7 @@ session 403）。
   session 路由报成 `affinity: null` 的那个状态。
 - 单个 session 不会有 403/404：响应里只可能出现调用者自己的行，别人的或不存在
   的 session 就是不出现。
+- `fame` 是用户的 [fame](affinity-model.zh.md#fame)，和单 session 路由一样：在顶层，每一页都是同一个值，没有时为 `0`。
 
 ## 服務端點
 
@@ -2949,7 +2953,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 {
   "user_id": "8d1f…",
   "erased_at": "2026-10-13T12:00:00.123456Z",
-  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
+  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "user_metadata": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
   "blanked": { "human_insights_events": 87, "companion_affinity": 2, "…": 0 }
 }
 ```
@@ -2958,7 +2962,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 `0`，并把 `erased_at` 往前移。
 - **请在删除该用户的 session 或角色实例之前调用。** 按关系分开的 insight 表和关系扫描的表只以实例为键，只有实例行还在时才够得着它们。
-- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写事实、画像、记忆、insight、关系扫描，也不存地方和穿着，dreaming 回填也跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
+- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写事实、画像、记忆、insight、关系扫描和 fame，也不存地方和穿着，dreaming 回填也跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
 
 ### `POST /svc/v1/genomes`
 

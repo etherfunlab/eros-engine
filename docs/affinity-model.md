@@ -19,7 +19,10 @@ On top of the six axes each session stores a [relationship status](#relationship
 what the pair has agreed to be, moved only by life choices and two user actions,
 with a cold-war flag over it. It also stores [goodwill](#goodwill): what she makes
 of the user as a person, which moves on judged turns and changes only the odds of
-a few outcomes.
+a few outcomes. Beside it, one per user rather than per relationship, the engine
+keeps the user's [fame](#fame): how their actions are received, which moves with
+the answers they get and changes only the odds of the roll before the judge on an
+action.
 
 The judge (the LLM evaluator) only ever outputs ordinal buckets: a grade
 or a level, never a continuous number. The engine owns every score, every
@@ -269,8 +272,8 @@ except for a give of tobacco, alcohol, weed, coffee, a dish, a dessert, an ice t
 user's ask to smoke, smoke weed, drink, eat hot pot or cook with her, or to treat her to a meal
 or a milk tea or have her treat, when she does not (or, for her treat, when she loves money), which a
 roll can refuse whatever the judge says
-([persona settings](life-events-needs.md#persona-settings)). The taste keys and
-[goodwill](#goodwill) can decide an action before the judge too.
+([persona settings](life-events-needs.md#persona-settings)). The taste keys, and
+[goodwill](#goodwill) with [fame](#fame), can decide an action before the judge too.
 
 - **Accepted:** nothing special. The affinity judge sees the action in the
   user text and grades the turn as usual.
@@ -844,7 +847,8 @@ The step runs in the same row-locked write as the turn's axes
 
 Four rolls, each a uniform draw in `[0, 1)` made by the engine before the judge,
 independent of every other roll, on the goodwill read at the start of the turn
-(`g`). At `g = 0` none of them acts. They run on 1:1 chat turns only: not in a
+(`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) moves the
+action roll. They run on 1:1 chat turns only: not in a
 group, not on voice, not on a message she sends on her own, and not on her life
 choices.
 
@@ -859,7 +863,10 @@ choices.
   actions and gestures alike, `bluff`, `threaten` and `trick` (accepted, she
   falls for it), the passion actions behind their compatibility gates, and a
   `date` invitation. `break_up` and `propose` never do: the judge alone
-  decides them. A decided outcome joins the taste roll's: the judge's
+  decides them. On an action that is neither lifted (below) nor a
+  `sex_together`, the two action rows are one roll on goodwill and the user's
+  fame together, `0.3 × g + 0.3 × fame`; the table gives it at fame `0`
+  ([fame](#fame)). A decided outcome joins the taste roll's: the judge's
   `[用户动作]` line ends `，这次你会答应` or `，这次你不会答应` and the response in
   effect holds whatever the judge answers, and a refusal costs what a refusal
   of that action costs ([refused actions](#refused-actions)). The affinity judge
@@ -877,7 +884,8 @@ choices.
   pair lifts nothing (a naturism action, a half-undress kind asked by an
   incompatible pair, any `sex_together`), and an incompatible pair's
   `sex_together` sent with `ignore_orientation` is not lifted either. A turn is
-  lifted once.
+  lifted once. A lifted turn's roll reads goodwill alone, never fame, and so
+  does that of every other `sex_together`.
 - **Her card's refusal of unprotected sex.** On that same ask, positive
   goodwill and a bond at tier 4 or 5 lower the chance that the taste roll
   refuses for a virgin or a persona who dislikes risk
@@ -904,6 +912,125 @@ decision audit records it (`companion_decision_events.inputs.goodwill`, and
 chance it accepted with, and `refuse_chance` on a turn the taste roll ran
 softened, the chance it refused with). The eight constants live in
 `eros-engine-core/src/goodwill.rs` and are not knobs.
+
+## Fame
+
+Fame is how the user's actions are received: whether what they ask of a persona
+is taken or turned down. It is one value per user, shared by every persona they
+talk to, in `−1..=1`, starting at `0`. Goodwill is one per relationship and moved
+by the affinity judge's levels; fame belongs to the user and is moved by the
+answers their actions get. It has no judge of its own and no decay, and deleting
+a session or a persona leaves it where it is. It changes the odds of one roll
+only, and it reaches no prompt, no composer input and no reply text.
+
+### How fame moves
+
+Fame moves when the answer to a user's action is stored on their message row
+(`metadata.action.response`), and only then, by the value of that answer:
+
+| answer | value |
+|---|---|
+| `refuse` | `−0.01` (`REFUSE_VALUE`) |
+| `accept`, tier 1 | `+0.01` (`ACCEPT_TIER_1`) |
+| `accept`, tier 2 | `+0.02` (`ACCEPT_TIER_2`) |
+| `accept`, tier 3 | `+0.03` (`ACCEPT_TIER_3`) |
+
+```
+fame = clamp(fame + value, −1, 1)
+```
+
+The tier of an accept is the action's:
+
+- **Tier 3:** the gestures with the
+  [passion attribute](life-events-needs.md#the-passion-attribute) (`french_kiss`,
+  `tease`, `lick`, `touch`, `ask_massage`), and an `ask_wear` of the passion
+  group (`lingerie`, `sexy_pajamas`).
+- **Tier 2:** `kiss`, `hug`, `hug_from_behind`, `strip`, `ask_strip`,
+  `fall_asleep_together`, and every action of the naturism group: its together
+  actions, `shower_together` and `bath_together` among them, and an `ask_wear`
+  of a naturism style (`underwear`, `towel`, `leaves`, `leaf`, `naked_apron`).
+- **Tier 1:** everything else: `give`, `gift`, `date`, `custom`, `photo`, `pat`,
+  `wink`, `blink`, `ask_dancing`, `ask_wear_accessory`, `propose`, `bluff`,
+  `threaten`, `trick`, `challenge`, `bet`, `play_mahjong`, `play_poker`,
+  `challenge_cooking`, every together action of the general, thrill and outdoor
+  groups but `fall_asleep_together`, and an `ask_wear` of any other style, or of
+  none.
+- **Whatever the action:** an accepted `sex_together`, with protection or
+  without, and an accepted [lifted turn](#what-goodwill-changes) add the tier-1
+  value.
+
+`tip` and `break_up` move nothing, accepted or refused. For every other action:
+
+- **Every stored refusal counts**, whoever refused: a rule before the judge (her
+  world, her period, her status, a pair's compatibility gate, the habit roll of a
+  give), the [taste roll](life-events-needs.md#what-she-loves-and-dislikes), the
+  roll below, or the judge. A refusal that drops no line (a refused `propose` or
+  `bluff`, one her world ruled) still costs `0.01`, and nothing softens it: what
+  goodwill and the bond take off a refusal is off its line drop only.
+- **The stored answer is what counts.** An action nobody refused is stored as
+  accepted, and adds as an accept: one the judge gave no answer to, one whose
+  judge call failed, one on a deployment that runs no judge. An accepted `date`
+  is stored as accepted, and moves fame, whether or not the date opens.
+- **Stored once.** The move is the value of the answer now stored less the value
+  of the answer the row held before (`0` when it held none). A re-driven turn
+  that stores the same answer moves nothing; one that flips it moves fame by the
+  difference. A turn that stores no answer, one that ends in an error for
+  instance, moves nothing.
+
+The move is written in the transaction that stores the answer, and creates the
+user's row on the first move ([the `user_metadata` table](#the-user_metadata-table)).
+An erased user gets no row and no move.
+
+### What fame changes
+
+One roll: the one goodwill's action rows describe
+([what goodwill changes](#what-goodwill-changes)), made by the engine before
+the judge on an action no rule refused and the taste roll left to the judge. On
+an action that is neither lifted nor a `sex_together`, it reads goodwill and
+fame together, so that one can cancel the other:
+
+```
+net = 0.3 × g + 0.3 × f     (ACCEPT_SCALE or REFUSE_SCALE, fame::SCALE)
+net > 0:  accepted before the judge with a chance of net
+net < 0:  refused before the judge with a chance of |net|
+net = 0:  the judge decides
+```
+
+`g` is the session's goodwill and `f` the user's fame, both as read at the
+start of the turn; one uniform draw in `[0, 1)` settles it. At `f = 0` it is
+goodwill's roll exactly.
+
+| goodwill | fame | before the judge |
+|---|---|---|
+| `0.5` | `0` | accepted 15 % |
+| `0` | `0.5` | accepted 15 % |
+| `0.5` | `0.5` | accepted 30 % |
+| `1` | `1` | accepted 60 % |
+| `1` | `−1` | none: the judge decides |
+| `−0.5` | `0.2` | refused 9 % |
+| `−1` | `−1` | refused 60 % |
+
+- **Lifted turns and `sex_together`.** A lifted turn and any `sex_together`
+  do not read fame: their roll is goodwill's alone, as
+  [what goodwill changes](#what-goodwill-changes) gives it, the lifted accept
+  included. They still move fame by their answer.
+- **`break_up` and `propose`** are never rolled: the judge alone decides them.
+  A `propose` still moves fame by its answer.
+- **The outcome.** A decided outcome joins the taste roll's as goodwill's does:
+  the judge's `[用户动作]` line ends `，这次你会答应` or `，这次你不会答应`, and
+  a refusal costs what a refusal of that action costs
+  ([refused actions](#refused-actions)).
+
+Fame is read once, on a 1:1 turn that carries an action, before the roll; a
+turn without an action does not read it, and a failed read counts as `0`. It
+changes nothing else: not the offline reply, not the ghost roll, not the taste
+roll, not what a refusal costs on the bond and chemistry lines.
+
+The judge never sees fame: it learns only an outcome the roll decided. The
+decision audit records it (`companion_decision_events.inputs.fame`, on a turn
+that carries an action, the value read at the start of the turn;
+`goodwill_roll` reports the roll goodwill and fame share). The five constants
+live in `eros-engine-core/src/fame.rs` and are not knobs.
 
 ## What reads affinity
 
@@ -963,6 +1090,9 @@ softened, the chance it refused with). The eight constants live in
   some actions before the judge, lets some offline text turns through and
   ghosts some text turns, and takes part of a refused action's drop off
   ([goodwill](#goodwill)). No prompt reads it.
+- The fame roll — the user's fame, read at the start of a 1:1 turn that carries
+  an action, joins goodwill in the roll before the judge on an action that is
+  neither lifted nor a `sex_together` ([fame](#fame)). No prompt reads it.
 
 ## `affinity.rs` vs `scope.rs`
 
@@ -1058,6 +1188,20 @@ it ([what a break-up costs](#what-a-break-up-costs)).
 `goodwill double precision NOT NULL DEFAULT 0` on `engine.companion_affinity`
 (migration `0099`), checked to `[-1, 1]`: the one carrier of
 [goodwill](#goodwill). A row written before the column reads `0`.
+
+### The user_metadata table
+
+`engine.user_metadata` (migration `0100`) holds what the engine keeps per user,
+one row per user and one column per fact:
+
+- `user_id uuid PRIMARY KEY`, with no foreign key, as no `engine.*` column that
+  references a user has one;
+- `fame double precision NOT NULL DEFAULT 0`, checked to `[-1, 1]`: the one
+  carrier of [fame](#fame);
+- `updated_at timestamptz NOT NULL DEFAULT now()`, moved with each move of fame.
+
+A user with no row reads fame `0`; the first answer that moves fame creates the
+row. [Erasing the user](insights.md#erasure) deletes it.
 
 ### Event rows
 
@@ -1173,6 +1317,22 @@ is one of the twelve [ex relations](#the-ex-relations) instead and never
 response and its stream's `resolved` frame) and the date's end route return the
 same shape.
 
+The two reads carry the snapshot inside a body that also returns the user's
+fame, at the top level beside `session_id` (or, on the list, `user_id`):
+
+```json
+{
+  "session_id": "…",
+  "affinity": { "…": "the snapshot above" },
+  "fame": 0.04
+}
+```
+
+`fame` is the stored [fame](#fame), `−1..=1`, `0` for a user with no row,
+read-only; it is present when `affinity` is `null`, and the list carries the
+same value on every page. It is not a field of the snapshot, which is the
+relationship's, and no other response carries it.
+
 `GET /bff/v1/comp/affinity/{session_id}/event` returns the per-turn delta:
 
 ```json
@@ -1236,7 +1396,7 @@ keeps its default and logs a warning, so an env typo degrades to defaults
 instead of reaching the pipeline. The `0.35` pivot (= tier-2 upper bound)
 and `B_MAX = 1.5` are code constants, not knobs, structural commitments an
 env override could break. So are goodwill's eight constants
-([goodwill](#goodwill)).
+([goodwill](#goodwill)) and fame's five ([fame](#fame)).
 
 ## Source map
 
@@ -1248,6 +1408,10 @@ env override could break. So are goodwill's eight constants
   its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants;
   what lifts a turn (`Lift`, `lift_of`, `accept_chance`, `refusal_relief`) and
   what comes off a refusal's drop (`drop_relief`)
+- `crates/eros-engine-core/src/fame.rs` — fame's constants, what an accept of
+  an action adds (`accept_value`), the move from one stored answer to another
+  (`moved`), and the turns whose roll reads fame (`in_roll`); the roll itself
+  is `goodwill::action_roll`
 - `crates/eros-engine-core/src/relationship.rs` — the statuses and their
   wording, `settle` (the transition table), `composed_relation`,
   `ex_relation`, `relation_name`,
@@ -1263,6 +1427,10 @@ env override could break. So are goodwill's eight constants
   relationship columns and event type in `migrations/0088_relationship_status.sql`,
   and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`;
   `write_graded` steps goodwill, in `migrations/0099_affinity_goodwill.sql`
+- `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`
+  (the read) and `move_fame_in_tx`, the move in the transaction that stores an
+  action's answer (`ChatRepo::set_action_response`, and `ActivityRepo::accept`
+  for an accepted `date`); the table in `migrations/0100_user_metadata.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — a date's settlement
   and the activity judge call
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`
@@ -1275,11 +1443,13 @@ env override could break. So are goodwill's eight constants
   + eval prompt; `relationship_ground` (the `[relationship]` block)
 - `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx` (the
   judge's `[关系]` line); the status gate on the user's `propose` and `break_up`;
-  the goodwill rolls and `record_goodwill_ghost`
+  the goodwill rolls and `record_goodwill_ghost`; the fame read on an action
+  turn (`fame_or_zero`, failing open to `0`), the accept value handed to the
+  answer's write, and `fame` in the audit's `inputs` (`pde_inputs_snapshot`)
 - `crates/eros-engine-server/src/routes/dto.rs` — `AffinitySnapshot`
   (composite scores, labels, status, cold war, composed relation, goodwill)
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF affinity
-  surface (value + event)
+  surface (value + event); the top-level `fame` of the two reads
 - Design spec: `docs/superpowers/specs/2026-08-16-affinity-40-design.md` —
   the line math, endpoint derivation, tiers
 - Design spec: `docs/superpowers/specs/2026-08-17-affinity-41-design.md` —
@@ -1303,3 +1473,5 @@ env override could break. So are goodwill's eight constants
   the lifted turns and the softened refusal of unprotected sex
 - Design spec: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md` —
   what goodwill and the bond take off a refusal's drop
+- Design spec: `docs/superpowers/specs/2026-12-19-fame-design.md` —
+  fame, how it moves and the roll it joins

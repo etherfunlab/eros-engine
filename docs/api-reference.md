@@ -470,7 +470,11 @@ physical or custom action → chemistry), and a refused `tip`, `bluff`, `threate
 `unclothed`, an `ask_wear`, `strip`, `ask_strip` or `gift` of clothing, in `no_firearms` a `give`
 of `gun`, in `atlantis` a `give` of `knife` or `gun`, and in `no_underwear`, `no_outerwear` or
 `leaf_clothes` an `ask_wear` of a style the world rules out (see
-[affinity-model.md](affinity-model.md#refused-actions)).
+[affinity-model.md](affinity-model.md#refused-actions)). The stored answer also
+moves the user's [fame](affinity-model.md#fame), one value shared by all their
+relationships: every refusal costs `0.01`, whatever it costs the lines, and an
+accept adds `0.01` to `0.03` by the action; `tip` and `break_up` move it neither
+way.
 
 | `type` | fields |
 |---|---|
@@ -523,7 +527,7 @@ A turn is a user message of the text session or of one of its dates' sub-session
 
 **Dance styles.** `ask_dancing`, `dance_together` and `dance_naked_together` may say which dance, with `style` (and `name` for `custom`). The style is wording only: it is named to the judge and to her (想和你一起跳探戈, 想看你跳「竹竿舞」), on the dance's event while it lasts and in the picture's state, and it changes no rule. The history routes return `style` and `name` as sent. The style's words are in [life-events-needs.md](life-events-needs.md#dance-styles).
 
-**What she loves and dislikes.** Ten card keys, `art_metadata.dance`, `naturism`, `risky`, `bet`, `underwear`, `fighting`, `camping`, `sea_activities`, `water` and `jewelry` (each `"love"`, `"neutral"` or `"dislike"`), are rolled once before the judge on the actions they read: `dance` on `ask_dancing` and `dance_together`, `naturism` on every naturism together action and an `ask_wear` of `underwear` (unless `underwear` is `love` or `dislike`), `towel`, `leaves`, `leaf` or `naked_apron` (in `battle_maidens` and `body_cult` a `neutral` or absent `naturism` reads as `love`; in `unclothed` it reads none of them, [her world](life-events-needs.md#her-world)), `risky` on every thrill together action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`, `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`) and an `ask_wear` of `topless` (in `crime_city` a `neutral` or absent `risky` reads as `love`), and a `bet` on `bet` when it is `love` or `dislike`, on `risky` otherwise; a `play_mahjong` or `play_poker` on `bet` when it is `love` or `dislike`, and on nothing otherwise; a `fight_together` or `spar_together` likewise on `fighting` when it is `love` or `dislike`, on `risky` otherwise; a `camp_together` on `camping`; an `ask_wear` of `underwear` or `lingerie` on `underwear` when it is `love` or `dislike`; a `surf_together`, `windsurf_together` or `scuba_dive_together` on `sea_activities` when it is `love` or `dislike`, on `risky` otherwise; a `swim_together` on `water` when it is `love` or `dislike`, and on nothing otherwise; a `give` of `jewelry`, `necklace` or `gem`, and an `ask_wear_accessory` of `necklace` or `earrings`, on `jewelry` when it is `love` or `dislike`, ahead of `loves_money` for the give. `art_metadata.loves_stealing: true` (in `crime_city`, any value but `false`) reads a `commit_crime_together` as `love`, in place of `risky`. `art_metadata.loves_money: true` (in `boom_years`, any value but `false`) reads a `tip`, and a `give` of a valuable (above), as `love`, a `jewelry`, `necklace` or `gem` only while `jewelry` is `neutral`; it is also one more reason for the habit roll of an `ask_treat_meal` or `ask_treat_milk_tea` (above), never of the user's own `treat_meal` or `treat_milk_tea`. `fear_cold: true` lowers the taste of `ski_together` and `ski_naked_together` one step, and `fear_heat: true` that of `hot_spring_naked_together`, and reads `sauna_together`, `hot_spring_together` and `sunbathe_together` as `dislike`; a `hotpot_together` takes `fear_heat` as one more reason for its habit roll (above). An action is rolled once, whatever reads it. With `love` she accepts two times in three, whatever the judge answers; with `dislike` she refuses two times in three, as a give of something she does not use is refused, and the refusal costs what any refusal of that action costs. The rest of the time, and with `neutral` or no key, the judge decides. A rule that refuses before the judge (a pair that is not romance-compatible, her world, her period, her status) comes first, and so does the habit roll of a `smoke_weed_together`: the `risky` roll runs only when that did not refuse. A `sex_together` asked without protection is rolled the same way, on `risky` and `is_virgin` together (the passion group, below). An action no rule refused and no taste roll decided is rolled once more, on the relationship's [goodwill](affinity-model.md#goodwill): above 0 she accepts with a chance of `0.3 × goodwill`, below 0 she refuses with a chance of `0.3 × |goodwill|`, and the refusal costs what any refusal of that action costs; `break_up` and `propose` are left to the judge. See [life-events-needs.md](life-events-needs.md#what-she-loves-and-dislikes).
+**What she loves and dislikes.** Ten card keys, `art_metadata.dance`, `naturism`, `risky`, `bet`, `underwear`, `fighting`, `camping`, `sea_activities`, `water` and `jewelry` (each `"love"`, `"neutral"` or `"dislike"`), are rolled once before the judge on the actions they read: `dance` on `ask_dancing` and `dance_together`, `naturism` on every naturism together action and an `ask_wear` of `underwear` (unless `underwear` is `love` or `dislike`), `towel`, `leaves`, `leaf` or `naked_apron` (in `battle_maidens` and `body_cult` a `neutral` or absent `naturism` reads as `love`; in `unclothed` it reads none of them, [her world](life-events-needs.md#her-world)), `risky` on every thrill together action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`, `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`) and an `ask_wear` of `topless` (in `crime_city` a `neutral` or absent `risky` reads as `love`), and a `bet` on `bet` when it is `love` or `dislike`, on `risky` otherwise; a `play_mahjong` or `play_poker` on `bet` when it is `love` or `dislike`, and on nothing otherwise; a `fight_together` or `spar_together` likewise on `fighting` when it is `love` or `dislike`, on `risky` otherwise; a `camp_together` on `camping`; an `ask_wear` of `underwear` or `lingerie` on `underwear` when it is `love` or `dislike`; a `surf_together`, `windsurf_together` or `scuba_dive_together` on `sea_activities` when it is `love` or `dislike`, on `risky` otherwise; a `swim_together` on `water` when it is `love` or `dislike`, and on nothing otherwise; a `give` of `jewelry`, `necklace` or `gem`, and an `ask_wear_accessory` of `necklace` or `earrings`, on `jewelry` when it is `love` or `dislike`, ahead of `loves_money` for the give. `art_metadata.loves_stealing: true` (in `crime_city`, any value but `false`) reads a `commit_crime_together` as `love`, in place of `risky`. `art_metadata.loves_money: true` (in `boom_years`, any value but `false`) reads a `tip`, and a `give` of a valuable (above), as `love`, a `jewelry`, `necklace` or `gem` only while `jewelry` is `neutral`; it is also one more reason for the habit roll of an `ask_treat_meal` or `ask_treat_milk_tea` (above), never of the user's own `treat_meal` or `treat_milk_tea`. `fear_cold: true` lowers the taste of `ski_together` and `ski_naked_together` one step, and `fear_heat: true` that of `hot_spring_naked_together`, and reads `sauna_together`, `hot_spring_together` and `sunbathe_together` as `dislike`; a `hotpot_together` takes `fear_heat` as one more reason for its habit roll (above). An action is rolled once, whatever reads it. With `love` she accepts two times in three, whatever the judge answers; with `dislike` she refuses two times in three, as a give of something she does not use is refused, and the refusal costs what any refusal of that action costs. The rest of the time, and with `neutral` or no key, the judge decides. A rule that refuses before the judge (a pair that is not romance-compatible, her world, her period, her status) comes first, and so does the habit roll of a `smoke_weed_together`: the `risky` roll runs only when that did not refuse. A `sex_together` asked without protection is rolled the same way, on `risky` and `is_virgin` together (the passion group, below). An action no rule refused and no taste roll decided is rolled once more, on the relationship's [goodwill](affinity-model.md#goodwill) and the user's [fame](affinity-model.md#fame) together: with `net = 0.3 × goodwill + 0.3 × fame`, above 0 she accepts with a chance of `net`, below 0 she refuses with a chance of `|net|`, and the refusal costs what any refusal of that action costs. A turn whose `fkk` undresses the pair, and any `sex_together`, are rolled on goodwill alone ([what goodwill changes](affinity-model.md#what-goodwill-changes)); `break_up` and `propose` are left to the judge. See [life-events-needs.md](life-events-needs.md#what-she-loves-and-dislikes).
 
 **Passion gestures.** `french_kiss`, `tease`, `lick`, `touch` and `ask_massage` (the user asks her to give them a massage) carry the passion attribute. One from a pair that is not romance-compatible, by the same test as `strip`'s, is refused before the judge runs, whatever it answers and with or without the LLM judge, and drops the chemistry line a tier like any refused physical action; nothing takes it past that gate but chemistry tier 5 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). Accepted, her reply may be `erotic` (below). None of them places an event or is a picture turn. The rules are in [life-events-needs.md](life-events-needs.md#the-passion-attribute).
 
@@ -3459,7 +3463,8 @@ else's).
     "goodwill": 0.12,
     "ghost_streak": 0, "total_ghosts": 2,
     "updated_at": "2026-08-17T14:02:11Z"
-  }
+  },
+  "fame": 0.04
 }
 ```
 
@@ -3505,6 +3510,12 @@ date's sub-session never has one: its relationship is read at the parent's id.
   Read-only: it moves only on judged turns and settled dates, and changes the
   odds of a few outcomes before the judge; no prompt reads it
   ([goodwill](affinity-model.md#goodwill)). A client decides whether to show it.
+- `fame` — top level, beside `session_id`, not inside `affinity`: how the user's
+  actions are received, one value per user shared by every relationship of
+  theirs, −1 to 1, `0` until an answer that moves it has been stored. Read-only:
+  it moves only when an action's answer is stored, and changes the odds of the
+  roll before the judge on an action; no prompt reads it
+  ([fame](affinity-model.md#fame)). Present when `affinity` is `null`.
 
 `apply_time_decay()` + `refresh_endpoints()` run before the response is
 serialised, and that is the reason to call this rather than read
@@ -3535,7 +3546,8 @@ form of the route above, for a client rendering one row per companion. The
       "affinity": { "…": "identical to the single-session shape above" }
     }
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "fame": 0.04
 }
 ```
 
@@ -3557,6 +3569,8 @@ form of the route above, for a client rendering one row per companion. The
   single-session route reports as `affinity: null`.
 - No per-session 403/404: the response only ever contains rows the caller owns,
   so a foreign or unknown session is simply absent.
+- `fame` is the user's [fame](affinity-model.md#fame), as on the single-session
+  route: top level, the same value on every page, `0` for a user with none.
 
 ## Service endpoints
 
@@ -3764,7 +3778,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 {
   "user_id": "8d1f…",
   "erased_at": "2026-10-13T12:00:00.123456Z",
-  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
+  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "user_metadata": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
   "blanked": { "human_insights_events": 87, "companion_affinity": 2, "…": 0 }
 }
 ```
@@ -3773,7 +3787,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 - **Idempotent.** A repeat reports what it still found, `0` everywhere when nothing is left, and moves `erased_at` forward.
 - **Call it before deleting the user's sessions or persona instances.** The per-relationship insight tables and the relationship scan's tables key on the instance alone and are reachable only while the instance row exists.
-- **Permanent, and it holds.** From the first call on, the engine derives nothing more about the user: no fact, profile, memory, insight, relationship scan, stored place or stored outfit is written, and the dreaming backfill skips the chat history the caller kept. A turn the user still sends is answered; its audit rows carry content until a repeat call blanks them. A write already in flight at the instant of the erase can still land, and a repeat call removes it. No route undoes an erasure ([Insights → Erasure](insights.md#erasure)).
+- **Permanent, and it holds.** From the first call on, the engine derives nothing more about the user: no fact, profile, memory, insight, relationship scan, fame, stored place or stored outfit is written, and the dreaming backfill skips the chat history the caller kept. A turn the user still sends is answered; its audit rows carry content until a repeat call blanks them. A write already in flight at the instant of the erase can still land, and a repeat call removes it. No route undoes an erasure ([Insights → Erasure](insights.md#erasure)).
 
 ### `POST /svc/v1/genomes`
 

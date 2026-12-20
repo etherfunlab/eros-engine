@@ -6,7 +6,7 @@
 
 Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 3 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)、そして受け入れられた別れ話が chemistry ラインに払わせる代償([別れ話の代償](#別れ話の代償)を参照)である。
 
-6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。さらに [goodwill](#goodwill) を1つ保存する。彼女がユーザーという人をどう見ているかを表し、ジャッジが採点したターンで動き、いくつかの結果の確率だけを変える。
+6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。さらに [goodwill](#goodwill) を1つ保存する。彼女がユーザーという人をどう見ているかを表し、ジャッジが採点したターンで動き、いくつかの結果の確率だけを変える。その隣に、関係ごとではなくユーザーごとに1つ、ユーザーの [fame](#fame) を持つ。ユーザーのアクションがどう受け止められているかを表し、アクションが得た答えで動き、アクションに対するジャッジ前のロールの確率だけを変える。
 
 ジャッジ(LLM 評価器)が返すのは、グレードやレベルといった離散的な区分による順序尺度のみである。実数値、ラベル、ティア遷移の判定は、すべてエンジンが担う。数値を決定する唯一の主体はエンジンである。
 
@@ -16,7 +16,7 @@ Affinity(親密度)は、セッション(会話単位の関係)ごとに保持�
 - Bond ライン(友情線): `trust` / `intrigue`
 - Chemistry ライン(恋愛線): `intimacy` / `tension`
 
-以下では、まずこの3グループをそれぞれ解説し(§2)、値が変化する仕組み(§3)、基礎ペアの導出に用いる定数(§4)、ティアとラベル(§5)、関係ステータス(§6)、goodwill、親密度の利用先(§7)、`affinity.rs` と `scope.rs` の対比(§8)、永続化と API(§9)、調整パラメータ(§10)、ソースマップ(§11)の順に説明する。
+以下では、まずこの3グループをそれぞれ解説し(§2)、値が変化する仕組み(§3)、基礎ペアの導出に用いる定数(§4)、ティアとラベル(§5)、関係ステータス(§6)、goodwill、fame、親密度の利用先(§7)、`affinity.rs` と `scope.rs` の対比(§8)、永続化と API(§9)、調整パラメータ(§10)、ソースマップ(§11)の順に説明する。
 
 ## 2. 6軸を3グループに分ける
 
@@ -162,7 +162,7 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 
 ### 拒否されたアクション
 
-チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。好みのキーと [goodwill](#goodwill) も、ジャッジの前にアクションの結果を決めることがある。
+チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。好みのキーと、[fame](#fame) と合わせた [goodwill](#goodwill) も、ジャッジの前にアクションの結果を決めることがある。
 
 - **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
 - **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
@@ -423,7 +423,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 
 ### goodwill が変えるもの
 
-4つのロールがある。いずれもエンジンがジャッジの前に引く `[0, 1)` の一様乱数で、互いに独立しており、ターン開始時の goodwill(`g`)を読む。`g = 0` ではどれも作用しない。1:1 のチャットターンでだけ引かれ、グループ、音声、彼女が自分から送るメッセージ、彼女の生活選択では引かれない。
+4つのロールがある。いずれもエンジンがジャッジの前に引く `[0, 1)` の一様乱数で、互いに独立しており、ターン開始時の goodwill(`g`)を読む。`g = 0` ではどれも作用しない。ただし、ユーザーの [fame](#fame) がアクションのロールを動かすことはある。1:1 のチャットターンでだけ引かれ、グループ、音声、彼女が自分から送るメッセージ、彼女の生活選択では引かれない。
 
 | | いつ | 確率 | 結果 |
 |---|---|---|---|
@@ -432,14 +432,79 @@ goodwill = clamp(goodwill + step, −1, 1)
 | オフライン中に返信する | `g > 0`。彼女のフォアグラウンドのイベントがオフラインで、ゴーストのスイッチがオンのときのテキストターン(アクションなし、強制画像なし) | `0.5 × g`(`OFFLINE_REPLY_SCALE`) | オフラインのゴーストを飛ばし、通常のターンとして進む |
 | ゴースト | `g < 0`。ゴーストのスイッチがオンで、デート中ではなく、彼女が返信を負っておらず、ハードセーフティの保護が許すテキストターン | `0.3 × (−g)`(`GHOST_SCALE`) | ジャッジを通さずにゴースト |
 
-- **アクション。** ジャッジに届くアクションはすべてロールを引く。一緒にするアクションもジェスチャーも、`bluff`・`threaten`・`trick`(受け入れ＝彼女がだまされる)も、相性のゲートを通った後の passion 系アクションも、`date` の誘いも含む。`break_up` と `propose` は引かず、ジャッジだけが決める。決まった結果は好みのロールの結果に合流する。ジャッジの `[用户动作]` 行は `，这次你会答应` か `，这次你不会答应` で終わり、ジャッジがどう答えても実効の応答はそのまま保たれる。拒否の代償は、そのアクションが断られたときの代償である([拒否されたアクション](#拒否されたアクション)を参照)。affinity ジャッジはそのターンも採点するので、そのレベルはほかのターンと同じく goodwill を動かす。
-- **上乗せのあるターン。** 2 種類のアクションターンでは、正の goodwill が受け入れに 2 倍、つまり `0.6 × g`(`LIFTED_ACCEPT_SCALE`)で効く。ひとつは `fkk` が実際にそのペアの服を脱がせるターン([together-action groups](life-events-needs.md#together-action-groups)を参照)、もうひとつは恋愛的に相容れるペアからの `protection: false` の `sex_together` である([the passion group](life-events-needs.md#the-passion-group)を参照)。後者では goodwill の正負にかかわらず bond の分が加わる。bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` であり、goodwill が `1` で bond が段階 5 なら、このロールまで届いた依頼は 10 回に 9 回受け入れられる。goodwill が `0` 未満で bond の分があるときは、1 回のロールで両方が決まる。bond の分より下なら受け入れ、その上の `0.3 × (−g)` の幅なら拒否である。そのペアに何も変えない `fkk`(naturism のアクション、相容れないペアが頼んだ半脱ぎの種類、あらゆる `sex_together`)は上乗せにならず、相容れないペアが `ignore_orientation` を付けて送った `sex_together` も上乗せにならない。1 ターンの上乗せは 1 回だけである。
+- **アクション。** ジャッジに届くアクションはすべてロールを引く。一緒にするアクションもジェスチャーも、`bluff`・`threaten`・`trick`(受け入れ＝彼女がだまされる)も、相性のゲートを通った後の passion 系アクションも、`date` の誘いも含む。`break_up` と `propose` は引かず、ジャッジだけが決める。上乗せのあるターン(下記)でも `sex_together` でもないアクションでは、表のアクションの2行は goodwill とユーザーの fame を合わせた1回のロール、`0.3 × g + 0.3 × fame` になる。表は fame が `0` のときの値である([fame](#fame)を参照)。決まった結果は好みのロールの結果に合流する。ジャッジの `[用户动作]` 行は `，这次你会答应` か `，这次你不会答应` で終わり、ジャッジがどう答えても実効の応答はそのまま保たれる。拒否の代償は、そのアクションが断られたときの代償である([拒否されたアクション](#拒否されたアクション)を参照)。affinity ジャッジはそのターンも採点するので、そのレベルはほかのターンと同じく goodwill を動かす。
+- **上乗せのあるターン。** 2 種類のアクションターンでは、正の goodwill が受け入れに 2 倍、つまり `0.6 × g`(`LIFTED_ACCEPT_SCALE`)で効く。ひとつは `fkk` が実際にそのペアの服を脱がせるターン([together-action groups](life-events-needs.md#together-action-groups)を参照)、もうひとつは恋愛的に相容れるペアからの `protection: false` の `sex_together` である([the passion group](life-events-needs.md#the-passion-group)を参照)。後者では goodwill の正負にかかわらず bond の分が加わる。bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` であり、goodwill が `1` で bond が段階 5 なら、このロールまで届いた依頼は 10 回に 9 回受け入れられる。goodwill が `0` 未満で bond の分があるときは、1 回のロールで両方が決まる。bond の分より下なら受け入れ、その上の `0.3 × (−g)` の幅なら拒否である。そのペアに何も変えない `fkk`(naturism のアクション、相容れないペアが頼んだ半脱ぎの種類、あらゆる `sex_together`)は上乗せにならず、相容れないペアが `ignore_orientation` を付けて送った `sex_together` も上乗せにならない。1 ターンの上乗せは 1 回だけである。上乗せのあるターンのロールは goodwill だけを読み、fame は読まない。ほかの `sex_together` も同じである。
 - **`protection: false` に対するカードの拒否。** 同じ依頼では、正の goodwill と段階 4・5 の bond が、処女またはリスクを嫌うペルソナに対して好みのロールが拒否を出す確率を下げる([the passion group](life-events-needs.md#the-passion-group)を参照)。
 - **拒否の代償。** 正の goodwill は、拒否されたアクションの下げ幅を最大で半分まで差し引く([拒否されたアクション](#拒否されたアクション)を参照)。
 - **オフライン。** オフラインのゴーストを飛ばしたターンは、通常どおりジャッジと返信を通り、返信自体がゴーストになることもある。彼女のオフラインのイベントはコンテキストに残るので、忙しい人として返信する([offline kinds](life-events-needs.md#offline-kinds)を参照)。
 - **ゴースト。** 彼女が返信を負うターンではロールを引かない。保留中の申し出に答えるターン、オフラインの一時期・距離を置いた期間の終わり・誤報・終わったばかりのデートについて話すはずのターン、そして goodwill がオフラインのゴーストを飛ばしたばかりのターンである。このゴーストは彼女自身の選択なので、PDE のゴーストと同じく扱われる。ユーザーの行はゴースト済みかつ既読になり、`record_ghost` がそれを数える(`ghost_streak`、`total_ghosts`、`last_ghost_at`)。そのため、ハードセーフティの保護はこのゴーストにも、その後の PDE 自身のゴーストにも効く([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)を参照)。
 
 ジャッジが goodwill を見ることはなく、知るのはロールが決めた結果だけである。決定の監査には記録される(`companion_decision_events.inputs.goodwill`。ロールがそのターンに作用した場合は `goodwill_roll`: `accept`、`refuse`、`offline_reply`。アクションのロールが上乗せ付きで引かれたターンには `accept_chance`(そのロールが受け入れる確率)、好みのロールが和らげられて引かれたターンには `refuse_chance`(そのロールが拒否する確率)がある)。8つの定数は `eros-engine-core/src/goodwill.rs` にあり、調整パラメータではない。
+
+## Fame
+
+fame は、ユーザーのアクションがどう受け止められているかである。ユーザーがペルソナに頼んだことが受け入れられるか、断られるか。ユーザーごとに1つ持ち、そのユーザーが話すすべてのペルソナで共有する。値は `−1..=1` で、`0` から始まる。goodwill は関係ごとに1つで、affinity ジャッジのレベルが動かす。fame はユーザー本人のもので、そのアクションが得た答えが動かす。専用のジャッジはなく、時間による減衰もない。セッションやペルソナを削除しても、そのまま残る。変えるのは1つのロールの確率だけであり、どのプロンプトにも、どのコンポーザー入力にも、返信の文面にも入らない。
+
+### fame の動き方
+
+fame が動くのは、ユーザーのアクションへの答えがそのメッセージの行(`metadata.action.response`)に保存されるときだけである。動く量はその答えの値である。
+
+| 答え | 値 |
+|---|---|
+| `refuse` | `−0.01`(`REFUSE_VALUE`) |
+| `accept`、段階 1 | `+0.01`(`ACCEPT_TIER_1`) |
+| `accept`、段階 2 | `+0.02`(`ACCEPT_TIER_2`) |
+| `accept`、段階 3 | `+0.03`(`ACCEPT_TIER_3`) |
+
+```
+fame = clamp(fame + 値, −1, 1)
+```
+
+受け入れの段階はアクションで決まる。
+
+- **段階 3：** [passion 属性](life-events-needs.md#the-passion-attribute)を持つジェスチャー(`french_kiss`、`tease`、`lick`、`touch`、`ask_massage`)と、passion グループのスタイルの `ask_wear`(`lingerie`、`sexy_pajamas`)。
+- **段階 2：** `kiss`、`hug`、`hug_from_behind`、`strip`、`ask_strip`、`fall_asleep_together`、および naturism グループのすべてのアクション。naturism の一緒にするアクション(`shower_together` と `bath_together` を含む)と、naturism のスタイルの `ask_wear`(`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`)である。
+- **段階 1：** それ以外のすべて。`give`、`gift`、`date`、`custom`、`photo`、`pat`、`wink`、`blink`、`ask_dancing`、`ask_wear_accessory`、`propose`、`bluff`、`threaten`、`trick`、`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking`、general・thrill・outdoor グループの一緒にするアクション(`fall_asleep_together` を除く)、およびそれ以外のスタイルの、またはスタイルなしの `ask_wear`。
+- **アクションによらない場合：** 受け入れられた `sex_together`(`protection` の有無を問わない)と、受け入れられた[上乗せのあるターン](#goodwill-が変えるもの)は、段階 1 の値を加える。
+
+`tip` と `break_up` は、受け入れでも拒否でも fame を動かさない。それ以外のアクションでは次のとおりである。
+
+- **保存された拒否はすべて数える。** 誰が断ったかは問わない。ジャッジ前の規則(彼女の世界、生理、関係ステータス、ペアの相性のゲート、give の習慣のロール)、[好みのロール](life-events-needs.md#what-she-loves-and-dislikes)、下記のロール、ジャッジのいずれでもよい。どのラインも下げない拒否(断られた `propose` や `bluff`、彼女の世界による拒否)でも `0.01` 下がり、これを和らげるものはない。goodwill と bond が差し引くのは、ラインの下げ幅だけである。
+- **保存された答えがすべて。** 誰も断らなかったアクションは受け入れとして保存され、受け入れとして加算される。ジャッジが答えを返さなかった場合、ジャッジの呼び出しが失敗した場合、ジャッジを動かさないデプロイの場合がそうである。受け入れられた `date` は、デートが始まったかどうかにかかわらず受け入れとして保存され、fame を動かす。
+- **一度だけ。** 動く量は、今回保存される答えの値から、その行が前に持っていた答えの値(なければ `0`)を引いたものである。再実行されたターンが同じ答えを保存しても fame は動かず、答えが反転すればその差だけ動く。答えを保存しないターン(エラーで終わったターンなど)は fame を動かさない。
+
+この移動は答えを保存するトランザクションの中で書かれ、最初の移動でユーザーの行が作られる([user_metadata テーブル](#user_metadata-テーブル)を参照)。消去済みのユーザーには行が作られず、値も動かない。
+
+### fame が変えるもの
+
+ロールは1つだけである。goodwill の表でアクションの2行が表すロール([goodwill が変えるもの](#goodwill-が変えるもの)を参照)で、規則が拒否せず好みのロールもジャッジに任せたアクションに対して、エンジンがジャッジの前に引く。上乗せのあるターンでも `sex_together` でもないアクションでは、goodwill と fame の和を読むので、一方が他方を打ち消せる。
+
+```
+net = 0.3 × g + 0.3 × f     (ACCEPT_SCALE または REFUSE_SCALE、fame::SCALE)
+net > 0: net の確率でジャッジの前に受け入れ
+net < 0: |net| の確率でジャッジの前に拒否
+net = 0: ジャッジが決める
+```
+
+`g` はセッションの goodwill、`f` はユーザーの fame で、どちらもターン開始時に読んだ値である。`[0, 1)` の一様乱数1回で決まる。`f = 0` なら goodwill のロールそのものである。
+
+| goodwill | fame | ジャッジの前 |
+|---|---|---|
+| `0.5` | `0` | 15 % 受け入れ |
+| `0` | `0.5` | 15 % 受け入れ |
+| `0.5` | `0.5` | 30 % 受け入れ |
+| `1` | `1` | 60 % 受け入れ |
+| `1` | `−1` | 何も決まらず、ジャッジが決める |
+| `−0.5` | `0.2` | 9 % 拒否 |
+| `−1` | `−1` | 60 % 拒否 |
+
+- **上乗せのあるターンと `sex_together`。** 上乗せのあるターンとすべての `sex_together` は fame を読まない。ロールは goodwill だけを読み、[goodwill が変えるもの](#goodwill-が変えるもの)のとおり、上乗せされた受け入れも含めて引かれる。答えは通常どおり fame を動かす。
+- **`break_up` と `propose`** はロールを引かず、ジャッジだけが決める。`propose` の答えも fame を動かす。
+- **結果。** 決まった結果は goodwill のものと同じく好みのロールの結果に合流する。ジャッジの `[用户动作]` 行は `，这次你会答应` か `，这次你不会答应` で終わり、拒否の代償はそのアクションが断られたときの代償である([拒否されたアクション](#拒否されたアクション)を参照)。
+
+fame は、アクション付きの 1:1 ターンで、ロールの前に一度だけ読まれる。アクションのないターンは読まず、読み取りに失敗したら `0` として扱う。ほかには何も変えない。オフライン中の返信、ゴーストのロール、好みのロール、拒否による bond と chemistry の代償はそのままである。
+
+ジャッジが fame を見ることはなく、知るのはロールが決めた結果だけである。決定の監査には記録される(`companion_decision_events.inputs.fame`。アクション付きのターンで、ターン開始時に読んだ値。`goodwill_roll` は goodwill と fame が共有するロールを報告する)。5つの定数は `eros-engine-core/src/fame.rs` にあり、調整パラメータではない。
 
 ## 7. 親密度の読み取り先(利用先マップ)
 
@@ -471,6 +536,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - ストーリーディレクター — 6軸と2つのラベルに加えて、関係ステータスと冷戦のフラグを、エンジンが記録した事実として読む。ディレクターが書く `user_relationship` はこれと矛盾してはならない([world-system.md](world-system.md#the-story-round)を参照)。
 
 - goodwill のロール — 1:1 ターンの開始時に読んだ goodwill が、一部のアクションの結果をジャッジの前に決め、オフライン中の一部のテキストターンを通し、一部のテキストターンをゴーストにし、拒否されたアクションの下げ幅の一部を差し引く([goodwill](#goodwill)を参照)。どのプロンプトも読まない。
+- fame のロール — アクション付きの 1:1 ターンの開始時に読んだユーザーの fame が、上乗せのあるターンでも `sex_together` でもないアクションで、goodwill と一緒にジャッジ前のロールに加わる([fame](#fame)を参照)。どのプロンプトも読まない。
 
 ## 8. affinity.rs と scope.rs
 
@@ -532,6 +598,16 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 `engine.companion_affinity` の `goodwill double precision NOT NULL DEFAULT 0`(マイグレーション `0099`)。`[-1, 1]` の CHECK が付き、[goodwill](#goodwill) の唯一の保持先である。このカラムより前に書かれた行は `0` と読む。
 
+### user_metadata テーブル
+
+`engine.user_metadata`(マイグレーション `0100`)は、エンジンがユーザーごとに持つものを保存する。ユーザーごとに1行、事実ごとに1カラムである。
+
+- `user_id uuid PRIMARY KEY`。外部キーはない。ユーザーを参照する `engine.*` のカラムはどれも外部キーを持たない。
+- `fame double precision NOT NULL DEFAULT 0`。`[-1, 1]` の CHECK が付き、[fame](#fame) の唯一の保持先である。
+- `updated_at timestamptz NOT NULL DEFAULT now()`。fame が動くたびに更新される。
+
+行のないユーザーは fame `0` と読む。fame を動かす最初の答えが行を作る。[ユーザーの消去](insights.md#erasure)で削除される。
+
 ### イベント行(`companion_affinity_events`)
 
 デルタが生じたターンごとに1行が追加される。
@@ -579,6 +655,18 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 ```
 
 `relationship_status` は8つのステータスキーのいずれか、`cold_war` は冷戦中かどうかである。`composed_relation` は実際のティアのセルのキーで、両ティアが `1` か `−1` のときは `null` になる。`relationship_status` が `ex` のあいだは、12 ある[元恋人の関係](#元恋人の関係)のいずれかになり、`null` にはならない。ペアの相性は適用しない([合成関係](#65-合成関係)を参照)。`goodwill` は保存された [goodwill](#goodwill) で、`−1..=1`、読み取り専用である。生活選択の回答(JSON レスポンスとストリームの `resolved` フレーム)とデートの終了ルートも同じ形を返す。
+
+2つの読み取りは、スナップショットを包むレスポンスのトップレベルに、ユーザーの fame も返す。`session_id`(一覧では `user_id`)と並ぶ位置である。
+
+```json
+{
+  "session_id": "…",
+  "affinity": { "…": "上記のスナップショット" },
+  "fame": 0.04
+}
+```
+
+`fame` は保存された [fame](#fame) で、`−1..=1`、行のないユーザーは `0`、読み取り専用である。`affinity` が `null` でも含まれ、一覧ではどのページも同じ値を持つ。スナップショットは関係のものなので、そのフィールドではない。ほかのレスポンスには含まれない。
 
 `GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
 
@@ -636,7 +724,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 | `AFFINITY_ACTIVITY_TURN_CAP_SHORT` | `12` | `short` のデートで数えるターン数の上限。非負の整数で、`0` ならデートは何も動かさない |
 | `AFFINITY_ACTIVITY_TURN_CAP_MID` | `32` | `mid` のデートで数えるターン数の上限。範囲は同上 |
 
-すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。goodwill の8つの定数も同じである([goodwill](#goodwill)を参照)。
+すべてのスカラー値は、起動時に許容範囲がチェックされる。不正な値はログに記録され、デフォルト値が維持される。エンジンの起動は妨げない。0.35 のピボットと `B_MAX` 1.5 はコード定数であり、調整パラメータではない。goodwill の8つの定数([goodwill](#goodwill)を参照)と fame の5つの定数([fame](#fame)を参照)も同じである。
 
 ## 11. ソースマップ
 
@@ -644,17 +732,19 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
 - `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数。ターンの上乗せ(`Lift`、`lift_of`、`accept_chance`、`refusal_relief`)と、拒否の下げ幅から差し引く分(`drop_relief`)
+- `crates/eros-engine-core/src/fame.rs` — fame の定数、アクションの受け入れが加える値(`accept_value`)、保存された答えが別の答えに変わるときの移動(`moved`)、ロールが fame を読むターン(`in_roll`)。ロールそのものは `goodwill::action_roll`
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
 - `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`。`write_graded` が goodwill を動かし、そのカラムは `migrations/0099_affinity_goodwill.sql`
+- `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`(読み取り)と `move_fame_in_tx`(アクションの答えを保存するトランザクション内での移動。`ChatRepo::set_action_response`、受け入れられた `date` では `ActivityRepo::accept`)。テーブルは `migrations/0100_user_metadata.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — LLM 評価、grade/level のパース
 - `crates/eros-engine-server/src/prompt.rs` — affinity → attitude ディレクティブ + eval プロンプト、`relationship_ground`(`[relationship]` ブロック)
-- `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx`(ジャッジの `[关系]` 行)、ユーザーの `propose` と `break_up` のステータスゲート、goodwill のロールと `record_goodwill_ghost`
+- `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx`(ジャッジの `[关系]` 行)、ユーザーの `propose` と `break_up` のステータスゲート、goodwill のロールと `record_goodwill_ghost`。アクション付きのターンでの fame の読み取り(`fame_or_zero`。失敗したら `0`)、答えの書き込みに渡す受け入れの値、監査の `inputs` の `fame`(`pde_inputs_snapshot`)
 - `crates/eros-engine-server/src/routes/dto.rs` — `AffinitySnapshot`(複合スコア、ラベル、ステータス、冷戦、合成関係、goodwill)
-- `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF affinity インターフェース(value + event)
+- `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF affinity インターフェース(value + event)。2つの読み取りのトップレベルの `fame`
 - 設計仕様書: `docs/superpowers/specs/2026-08-16-affinity-40-design.md` — ライン数式、エンドポイント導出、ティア
 - 設計仕様書: `docs/superpowers/specs/2026-08-17-affinity-41-design.md` — 永続化されたティアカラム、イベントの状態スナップショット、value エンドポイント
 - 設計仕様書: `docs/superpowers/specs/2026-10-05-chat-user-actions-design.md` — ユーザーアクション、ジャッジの応答、ティア降格
@@ -666,3 +756,4 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-12-13-water-group-and-goodwill-design.md` — goodwill、そのステップとロール
 - 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md` — 上乗せのあるターンと、`protection: false` に対する拒否の和らげ
 - 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md` — goodwill と bond が拒否の下げ幅から差し引く分
+- 設計仕様書: `docs/superpowers/specs/2026-12-19-fame-design.md` — fame、その動き方と、加わるロール
