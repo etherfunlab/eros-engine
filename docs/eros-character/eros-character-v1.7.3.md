@@ -90,7 +90,7 @@ value of the wrong shape reads as absent.
 | `music_taste` | string | Her taste in music, free text, trimmed; blank reads as absent. The reply prompt says it after the lucky-colour sentence (`你的音乐品味是{music_taste}。`), and while a `singing_together` or `disco_together` is under way, the event's entry in the reply prompt's `正在经历` line carries it ([life-events-needs.md](../life-events-needs.md#while-it-lasts)). Nothing else reads it. |
 | `gaming` | string | What she plays: `nintendo`, `microsoft`, `sony`, `arcade`, `retro` or `none`; absent or any other value adds nothing. It adds one sentence: 你爱玩任天堂的游戏。, 你爱玩微软 Xbox 的游戏。, 你爱玩索尼 PlayStation 的游戏。, 你爱玩街机。, 你爱玩老游戏，比如雅达利和世嘉的。 or 你不玩电子游戏。. Life events weigh the `gaming` event 3 times with one of the first five and never draw it with `none` ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
 | `love_animal` | string | The animal she loves: `dog`, `cat`, `cow`, `sheep`, `chicken`, `bird`, `penguin`, `monkey`, `human`, `none` or `scare`; absent or any other value adds nothing. It adds one sentence: 你喜欢狗。, 你喜欢猫。, 你喜欢牛。, 你喜欢羊。, 你喜欢鸡。, 你喜欢鸟。, 你喜欢企鹅。, 你喜欢猴子。, 你最喜欢的动物是人。, 你对动物没什么感觉。 or 你怕动物。. Life events weigh `animal_encounter` 3 times with one of the first eight, and `bird_encounter` 3 times too with `bird`; `human`, `none` and `scare` move no weight, and no value rules either event out ([life-events-needs.md](../life-events-needs.md#persona-settings)). |
-| `underwear` | string | `love`, `neutral` or `dislike`, read as `reading` is. `love` adds 你爱穿好看的内衣。, `dislike` 你不爱穿内衣。. With `love` or `dislike` it is the key an `ask_wear` of `underwear` or `lingerie` reads before the judge, the `underwear` style in place of `naturism` ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)), and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads them as 爱穿好看的内衣 and 不爱穿内衣. In `no_underwear` the world refuses both asks before any roll and the steward does not read the key; the sentence is still said ([the worlds](#the-worlds)). |
+| `underwear` | string | `love`, `neutral` or `dislike`, read as `reading` is. `love` adds 你爱穿好看的内衣。, `dislike` 你不爱穿内衣。. With `love` or `dislike` it is the key an `ask_wear` of `underwear` or `lingerie` reads before the judge, the `underwear` style in place of `naturism` ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)), and the [wardrobe steward](../model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads them as 爱穿好看的内衣 and 不爱穿内衣. In `no_underwear` the world refuses both asks before any roll, and neither the steward nor her reply prompt reads the key: neither sentence is said ([the worlds](#the-worlds)). |
 | `fighting` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she loves a fight. `love` adds 你爱打架。, `dislike` 你不爱打架。. With `love` or `dislike` it is the key the user's `fight_together` and `spar_together` read before the judge, in place of `risky`; with `neutral` they are `risky`'s. Her world comes first: where it has no `fighting_together`, a `fight_together` is refused whatever `fighting` says. It reads neither a quarrel nor a hunt ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)). |
 | `camping` | string | `love`, `neutral` or `dislike`, read as `reading` is. Whether she loves camping. `love` adds 你爱露营。, `dislike` 你不爱露营。. With `love` or `dislike` it is the key the user's `camp_together` reads before the judge; with `neutral` a camp is `outdoorsy`'s ([what she loves and dislikes](../life-events-needs.md#what-she-loves-and-dislikes)). |
 | `lucky` | boolean | Whether luck is on her side. `true` adds 你运气一向很好。, `false` 你运气一向很差。 ([the trait sentences](#the-trait-sentences)). Life events weigh the three mishaps `got_bumped`, `got_lost` and `missed_ride` a third with `true` and 3 times with `false` ([life-events-needs.md](../life-events-needs.md#persona-settings)). It decides no game: a bet, a challenge, mahjong and poker have no winner. |
@@ -366,8 +366,8 @@ is read.
   at no cost. An ask with no style is never refused by a clothing rule;
   `custom` is refused under `no_outerwear` and `leaf_clothes` and allowed
   under `no_underwear`. In `no_underwear` the `underwear` key says nothing to
-  the steward, and the two asks that key reads are refused by the world before
-  any roll; its sentence in her reply prompt is still said. `strip`,
+  the steward or to her reply prompt, and the two asks that key reads are
+  refused by the world before any roll. `strip`,
   `ask_strip` and a `gift` of clothing are untouched. A line does not rewrite
   an outfit stored earlier, nor the card's own `clothing` text, and with the
   steward off no line dresses her, while the refusals still hold.
@@ -393,10 +393,10 @@ premise carries both over any place: `["medieval", "nature"]` is a farming
 village of the Middle Ages, with `medieval`'s list, the sentence and the line.
 No other class has an effect of its own.
 
-Her trait sentences (`decorum`, `underwear`, `fear_cold` and the rest) and the
+Her trait sentences (`decorum`, `fear_cold` and the rest) and the
 card's `wardrobe` stay as the card writes them in every world, but for
-`loves_money` in `boom_years`, `loves_stealing` in `crime_city` and the nature
-class's sentence. The same lists
+`loves_money` in `boom_years`, `loves_stealing` in `crime_city`, `underwear`
+in `no_underwear` and the nature class's sentence. The same lists
 and rules, with every reader of each, are in
 [life-events-needs.md](../life-events-needs.md#her-world).
 

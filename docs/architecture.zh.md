@@ -61,7 +61,9 @@ action 分派             run_stream 里的 inline `match plan.action_type`：
        │
        ▼
 chat 執行               若有 ChatRequest：state.openrouter.execute(req).await?
-                        （reply_text_image：图片合成器在 chat 调用前就已
+                        （reply_text_image：这张图需要服装管家时，先问它，
+                         最多等 2 秒，让回复读到这张图用的穿着；
+                         图片合成器在 chat 调用前就已
                          tokio::spawn，文本回复流完后才 join——合成这一跳
                          藏在 chat 调用下面；一张图把她的穿着存进
                          chat_scene_state）
