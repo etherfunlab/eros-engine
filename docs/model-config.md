@@ -113,6 +113,7 @@ Field details:
 | `tasks.<name>.allow_traits` | `Array<String>` | no | Prompt-trait allow-list for this task (three-state: absent = no gating; `[]` = drop all traits; `["a","b"]` = whitelist). Used when no matching tier block is found. |
 | `tasks.<name>.tiers.<tier>` | sub-table | no | Per-tier overrides. May set `model`, `fallback` (or `model_preset` in place of the two), `allow_traits`, and/or `retry_depth`. Does not override `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty`, or `repetition_penalty` — all six are task-level only. **`<name>` may only be `chat_companion` or `chat_output_filter`** — every other task resolves without a tier, and a tier block under one refuses to boot (see above). |
 | `tasks.chat_companion.input_filter` | `bool` \| `f64` | no | Global trigger for the user-input rewrite filter. Task-level only on `chat_companion` (no per-tier override). `false`/absent = off, `true` = every turn, `0.8` = ~80% of turns (a number outside `[0.0, 1.0]` is rejected). See "`input_filter`". |
+| `tasks.chat_companion.vision_models` | `Array<String>` | no | Reply models that read a picture the user sends themselves, by bare model id. Task-level only on `chat_companion` (no per-tier override). Absent or empty = none. See "[A reply model that reads the picture itself](#a-reply-model-that-reads-the-picture-itself)". |
 | `tasks.chat_companion.tones` | table | no | Chat tones: `{ emotional = <f64>, focused = <f64>, erotic = <f64>, mean = <f64>, drowsy = <f64> }`, each a probability in `[0.0, 1.0]`. Task-level only on `chat_companion` (no per-tier override). Each key absent or `0` = that tone off; a value out of range or a tone name other than those five refuses to boot. See "`tones`". |
 | `tasks.<name>.description` | `String` | no | Documentation field, ignored by code. |
 
@@ -400,8 +401,10 @@ filter is **off by default** and has no effect unless explicitly enabled.
 
 #### Turning the filter on
 
-`output_filter` is a boolean flag on `[tasks.chat_companion]`. It acts as a
-task-level default, which any tier sub-table may override:
+`output_filter` on `[tasks.chat_companion]` takes `false`, `true` or `"inline"`. `true` runs
+the second model this section describes; `"inline"` has the reply model soften its own reply
+instead ([below](#inline--softening-by-the-reply-model)). Any other value refuses to boot. It
+acts as a task-level default, which any tier sub-table may override:
 
 ```toml
 [tasks.chat_companion]
@@ -409,6 +412,9 @@ output_filter = true              # task-level default; applies when no matching
 
 [tasks.chat_companion.tiers.gold]
 output_filter = true              # per-tier override; takes precedence over the task default
+
+[tasks.chat_companion.tiers.free]
+output_filter = "inline"          # this tier's reply model softens its own reply
 ```
 
 Resolution follows the same precedence as every other `chat_companion` field:
@@ -470,11 +476,12 @@ filter_prompt = "..."            # any field is optional; falls back to the defa
 | `presence_penalty` | `f32` | absent | OpenAI-style presence penalty, `[-2.0, 2.0]`. Omitted when unset. |
 | `repetition_penalty` | `f32` | absent | Repetition penalty, `(0.0, 2.0]` (`1.0` = no-op). Omitted when unset. |
 | `filter_prompt` | `String` | — | **Required for the filter to be active.** System/instruction prompt sent to the filter model. Blank or absent → filter is inert. |
+| `inline_prompt` | `String` | — | Read only with `output_filter = "inline"`: the instruction appended to the reply model's system prompt. Blank or absent → inline softening is inert. See [below](#inline--softening-by-the-reply-model). |
 | `trigger` | inline table | absent (every turn) | AND-gate on when to apply the filter. Omit the whole key to filter every qualifying turn. |
 | `timing` | `"after_extract"` \| `"before_extract"` | `"after_extract"` | Controls whether extract (memory/insight/affinity) reads the original or the filtered text (see below). |
 
 Per-tier sub-tables (`[tasks.chat_output_filter.tiers.<tier>]`) may override
-`model`, `fallback`, `retry_depth`, `filter_prompt`, `trigger`, and `timing`; a
+`model`, `fallback`, `retry_depth`, `filter_prompt`, `inline_prompt`, `trigger`, and `timing`; a
 tier that omits one falls back to the default `[tasks.chat_output_filter]` block.
 **`temperature`, `max_tokens`, and the four sampling knobs are task-level only**
 (per-tier sub-tables do not override them — the same rule as every other task).
@@ -517,6 +524,39 @@ reply.
 
 Only the **filtered** text is written to `chat_messages` and shown to the client. The original text is used internally for extract when `timing = "after_extract"` (default) and is then discarded. History replay therefore shows the filtered version.
 
+#### `"inline"` — softening by the reply model
+
+With `output_filter = "inline"` no second model runs. The reply model softens its own reply: on
+a turn the trigger passes, `inline_prompt` is appended to its system prompt as the last
+paragraph, verbatim, and the reply streams as any reply does.
+
+```toml
+[tasks.chat_companion.tiers.free]
+output_filter = "inline"
+
+[tasks.chat_output_filter]
+inline_prompt = "Keep this reply suggestive rather than explicit."
+trigger = { traits = { any = ["nsfw_boost"], when = "absent" } }
+```
+
+- It is live when `[tasks.chat_output_filter]` exists and the resolved `inline_prompt` (the tier
+  block, then the task block) is non-blank. Otherwise it is inert.
+- `trigger` is the key the rewriting filter reads. `random` is drawn once per turn and `traits`
+  reads the tags actually injected. `models` is read against each model the reply chain tries,
+  so a fallback the list does not name sends the prompt without the instruction.
+- `model`, `fallback`, `retry_depth`, `timing`, `filter_prompt` and the sampling keys are not
+  read. A block that holds only `inline_prompt` and `trigger` is valid. `filter_prompt` and
+  `inline_prompt` may sit in one block: the switch picks which is read, so moving a tier from
+  one way to the other is one value.
+- A tier runs one of the two, never both. `output_regex` applies as on any reply.
+- The reply's row records it. `metadata.inline_filter` holds the trigger's predicates that
+  fired, as `filter_triggers` does for the rewriting filter, and `{}` for a trigger with no
+  predicate. `filter_model`, `pre_filter_content` and `filter_triggers` are not written, and
+  `final.filtered` stays `false`: the client received the model's own output. A hop that failed
+  after its bubble opened leaves an empty row of its own, with the key when the instruction was
+  in that hop's prompt.
+- A group turn softens the same way, speaker by speaker.
+
 #### SSE `final`-frame fields
 
 The `final` event emitted at the end of a chat SSE stream includes several new
@@ -525,7 +565,7 @@ when the frame is emitted.
 
 | Field | Type | Notes |
 |---|---|---|
-| `filtered` | `bool` | `true` if the client received non-raw output this turn — set by the regex strip (`output_regex`), the LLM `output_filter`, or both; `false` otherwise. |
+| `filtered` | `bool` | `true` if the client received non-raw output this turn — set by the regex strip (`output_regex`), the rewriting `output_filter`, or both; `false` otherwise. Inline softening does not set it. |
 | `retries_chat` | `u32` | Number of fallback retries consumed by the chat model call (0 = primary succeeded). |
 | `retries_filter` | `u32` | Number of fallback retries consumed by the filter model call (0 = primary succeeded or filter did not run). |
 | `prompt_injected` | `Array<String>` \| `null` | Trait tags that were injected into the prompt this turn, or `null` if none. Independent of the filter. |
@@ -855,7 +895,7 @@ the judge's decision row and not in any frame.
 | `chat_image_prompt_compose` | `pipeline::stream`, and `pipeline::proactive` for a life event's picture (image-prompt composer; **required for image turns** — the PDE judge writes no seed, so without this task the engine reports 可发图=否 and downgrades image actions. Generates the prompt from turn context and returns JSON `{prompt, caption}`; `caption` is persisted to `metadata.image.caption` and is what history-facing renders read) | live (required for images) |
 | `chat_image_edit_compose` | `routes::image_edit` via `resolve_image_edit_compose()` (image-EDIT composer for `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`; revises a picture the character already sent from an instruction. **Optional even for the endpoint** — with this block absent the endpoint runs on `[tasks.chat_image_prompt_compose]`'s chain and parameters with the engine's built-in edit prompt; with both blocks absent the endpoint answers 501) | live (optional) |
 | `chat_video_prompt_compose` | `pipeline::video::run`, started from `routes::video_compose` via `resolve_video_prompt_compose()` (the video prompt composer for `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`: one short image-to-video instruction for a picture she sent, written from what the picture cannot show; needs a model that takes an image. `filter_prompt` is optional, a built-in prompt stands in; with the block absent both routes answer 501. See [below](#taskschat_video_prompt_compose--video-prompt-composer-opt-in)) | live (opt-in) |
-| `chat_vision` | `pipeline::stream` via `resolve_vision()` (vision pre-stage: describes an `image_url` attachment into JSON before the reply prompt; off when task block absent or `filter_prompt` blank) | live (opt-in) |
+| `chat_vision` | `pipeline::stream` via `resolve_vision()` (vision pre-stage: describes an `image_url` attachment into JSON before the reply prompt, or after the reply when the reply model is in `vision_models`; off when task block absent or `filter_prompt` blank) | live (opt-in) |
 | `group_director` | `pipeline::group` via `resolve_group_director()` (the group chat director: one streamed call casts the speakers of a group turn; absent ⇒ every member speaks in join order; a present section with a blank `filter_prompt` refuses to boot) | live (opt-in) |
 | `chat_product_qa` | `pipeline::stream` via `resolve_product_qa()` (out-of-character product-QA executor for the PDE `product_qa` action; off when task block absent or `filter_prompt` blank; also requires the LLM PDE) | live (opt-in) |
 | `affinity_evaluation` | `pipeline::post_process` (per-turn affinity verdict — four graded line axes plus two absolute 1..3 endpoint levels, converted engine-side; runs after each Reply turn, fire-and-forget; **takes no `filter_prompt`** — the prompt is engine-owned and setting the key refuses to boot — **in any form, an explicit blank included**. Unlike every other task here, blank does not mean "off", so omit the key entirely. See issue #210) | live |
@@ -1589,7 +1629,8 @@ When a chat turn carries an `image_url`, the engine runs `resolve_vision()` to
 obtain a vision-capable model and `filter_prompt`, calls that model to describe
 the image into a fixed JSON schema (`description`, `ocr_text`, `people`, `scene`),
 and folds the result into the user-facing prompt before the main chat call. The
-main `chat_companion` model stays text-only.
+main `chat_companion` model stays text-only, unless it is listed in
+`vision_models` ([below](#a-reply-model-that-reads-the-picture-itself)).
 
 The feature is **off by default** and activates only when this task block exists
 with a non-blank `filter_prompt`. `retry_depth` defaults to `1` (primary +
@@ -1601,8 +1642,41 @@ Wire parameters beyond this block's own keys reach the describe call through
 reasoning control (`reasoning`, `reasoning_effort`) included. See
 "`[[providers.<name>.body]]` — custom body parameters" above.
 
-Call site: `crates/eros-engine-server/src/pipeline/stream.rs` via
-`resolve_vision()` in `model_config.rs`.
+Call site: `crates/eros-engine-server/src/pipeline/stream.rs`
+(`describe_user_image`) via `resolve_vision()` in `model_config.rs`.
+
+#### A reply model that reads the picture itself
+
+`vision_models` on `[tasks.chat_companion]` lists the reply models that can see, by bare model
+id (no `@provider` suffix, matched as the `models` of `output_regex` are):
+
+```toml
+[tasks.chat_companion]
+vision_models = ["x-ai/grok-4.20"]
+```
+
+The model picked to answer first decides, once per turn. On a [BYOK](byok.md) turn that is the
+end user's model.
+
+- **Listed.** The describe does not run before the reply. The reply request carries the picture
+  on the user's message (a text block, then an `image_url` block), the user row gets
+  `metadata.image_seen: true`, and the describe runs once after the reply, in post-process, to
+  leave `metadata.vision` for later turns. A fallback that is not listed sends the same text and
+  no picture.
+- **Not listed.** The turn runs as above: the describe first, its text in the prompt, no
+  picture on any hop.
+
+What the user's message reads as, on the turn and on later ones: with `metadata.vision`, the
+description; without it but with `image_seen`, the line `[用户发送了一张图片]`; with neither, the
+line that says the picture could not be recognised. So `vision_models` works without
+`[tasks.chat_vision]` as well, and later turns then read the placeholder.
+
+On a turn where the reply model reads the picture, the picture composer and the wardrobe
+steward read the placeholder, and memory recall for a picture sent with no text has no
+description to search with. A picture a provider cannot fetch fails each listed hop like any
+provider error, and a chain whose every model is listed has no hop left to answer without it.
+
+The key is read only on `chat_companion`, at task level. Absent or empty: no model sees.
 
 ### `[tasks.chat_product_qa]` — out-of-character product answers (opt-in)
 
@@ -2149,6 +2223,10 @@ What may still change without notice:
 - `[tasks.chat_reaction]` (new task, with the key `probability`) and
   `[tasks.chat_video_prompt_compose]` (new task): added in v2.10.1. Both are
   absent by default, and a config with neither loads as before.
+- `vision_models` (optional, `[tasks.chat_companion]`), the `"inline"` value of
+  `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
+  and per-tier): added in v3.1.5. A config that uses none of them loads and
+  behaves as before.
 
 ## What this config does NOT control
 

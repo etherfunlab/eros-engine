@@ -125,7 +125,8 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 
 **失败轮次在历史里的样子。** 以 `error` 结束的轮次没有生效：亲密度没有变化，动作轮次的用户行不带 `response`。通常还会留下一条 `system_error` 通知，它的 `user_message_id` 指向那条用户行。如果轮次失败之前已经有失败的回复尝试落库，就不留通知：回复链用尽时没有兜底话术可发（没有配置，或者整条链都是 BYOK，见 [byok.zh.md](byok.zh.md)），或者某一跳失败之后整轮超时。这时队列行按 `done` 结算，历史里保留每次失败尝试的 assistant 行，内容为空，或是它流出过的半截文本。async 端点的轮次走同一条管线，但最多可以尝试 `CHAT_QUEUE_MAX_ATTEMPTS` 次：还没有任何回复尝试落库就失败的会重试，只有最后一次尝试按上面的方式结算；已经有回复尝试落库之后才失败的不再重试。
 
-**过滤轮次也是流式的。** 当本轮的 LLM `output_filter` 生效时（见
+**过滤轮次也是流式的。** 设为 `output_filter = "inline"` 的档就是普通的流式
+轮次：回话模型软化自己的回复，没有东西被改写。当本轮的改写式 `output_filter` 生效时（见
 [model-config.zh.md](model-config.zh.md)），改写结果会以普通的 `delta` 帧
 陆续送到客户端，不是最后一次性给一整块——引擎会把过滤模型输出的前 120 个
 字符先攒住做校验，通过之后再把后续内容边生成边推给客户端。如果某次尝试
@@ -622,6 +623,13 @@ URL，需带 host、不含空白、≤ 2048 字符。带图时引擎先跑一段
 `422 Unprocessable Entity`（`code: "unprocessable"`）。仅当
 `[tasks.chat_vision]` 配了非空 `filter_prompt` 时 vision 才生效（见
 [model-config.zh.md](model-config.zh.md)）。
+
+被选中回答的模型列在 `[tasks.chat_companion].vision_models` 里时，图片直接发给
+回话模型，describe 改在回复之后跑，留给后面的轮次用
+（[model-config.zh.md](model-config.zh.md#由回话模型自己看图)）。这时用户行带
+`metadata.image_seen: true`，describe 落库后再带 `metadata.vision`。引擎自己不
+取图、也不存图：这个 URL 要一直能被模型供应商读到，直到回复和 describe 都跑完，
+也就是这一轮之后的几秒。
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \

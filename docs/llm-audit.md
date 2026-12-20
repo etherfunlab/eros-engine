@@ -600,6 +600,17 @@ that was then superseded by the next attempt (or by the fail-open original).
 Its absence means the attempt failed before emitting anything client-visible.
 Two attempts sharing the same `reason` differ materially on this key.
 
+### `metadata.inline_filter`
+
+Written on an assistant row a hop served, or left empty after failing, with the
+inline softening instruction in its system prompt
+([`output_filter = "inline"`](model-config.md#inline--softening-by-the-reply-model)):
+the predicates of the trigger that fired for that hop, in the shape of
+`filter_triggers`, and `{}` for a trigger with no predicate. No model call
+stands behind it, so there is no generation id, and the row's `filter_model`,
+`pre_filter_content` and `filter_triggers` stay as the rewriting filter and the
+regex strip left them.
+
 ### The `task` discriminator
 
 `engine.chat_messages` hosts three call sites in one pair of columns; each
@@ -905,6 +916,14 @@ Computing a describe success rate off this table means treating
 "image-carrying turns that reached the text-reply path" as the denominator,
 not every image-carrying turn — a query that doesn't exclude ghosted /
 product_qa / image-only turns will overstate coverage.
+
+The row is written where the describe runs: before the reply, or in post-process
+after the reply when the reply model was handed the picture itself
+([`vision_models`](model-config.md#a-reply-model-that-reads-the-picture-itself)).
+Such a turn's user row carries `metadata.image_seen: true`. A turn of that kind
+that ended in `error` before post-process started (the reply chain ran out with
+no fallback phrase to serve, or the request could not be built) has the key and
+no row here.
 
 | Column | Type | Meaning |
 |---|---|---|

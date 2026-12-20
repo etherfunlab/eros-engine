@@ -1837,7 +1837,10 @@ the user: an accepted one settles that ask for the session, and her accepted
 An accepted together action is a picture turn when the request carries `image` and the
 deployment has the composer, like an accepted `photo`, `strip` or `ask_dancing`: her words, then
 one `image_request`. The composer is told the event as her state, so the picture shows it; inside
-a date, where nothing is placed, the action's kind is her state for that turn only. A refused one
+a date, where nothing is placed, the action's kind is her state for that turn only. On the turn
+that starts the event (another kind than the one under way, or the same kind with other words)
+the composer and the steward read no conversation from before it: `[最近场景]` is `（无）`, as on
+an accepted `ask_wear`. An action that continues the event under way keeps it. A refused one
 is text. While the deployment has [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only)
 above 0, the reply to every naturism and passion action (`shower_together`, `bath_together`,
 `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `ride_horse_naked_together`, `yoga_naked_together`,
