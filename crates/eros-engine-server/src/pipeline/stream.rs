@@ -638,6 +638,30 @@ fn first_hop_sees(
     })
 }
 
+/// `metadata` of a reply row with `inline_filter`: the predicates of the
+/// inline softening trigger that fired for the hop that served it, as the
+/// rewriting filter stores its own in `filter_triggers` (an empty object for
+/// a trigger with no predicate). Unchanged when none fired (spec 2026-12-20-
+/// no-earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+/// softening-design.md §7.3).
+fn inline_filter_metadata(
+    metadata: Option<serde_json::Value>,
+    fired: Option<&eros_engine_llm::model_config::FiredPredicates>,
+) -> Option<serde_json::Value> {
+    let Some(fired) = fired else {
+        return metadata;
+    };
+    let mut bag = match metadata {
+        Some(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    bag.insert(
+        "inline_filter".into(),
+        serde_json::to_value(fired).expect("FiredPredicates serializes"),
+    );
+    Some(serde_json::Value::Object(bag))
+}
+
 /// The reply request as one hop sends it (spec 2026-12-20-no-earlier-scene-
 /// on-a-together-start-reply-model-vision-and-inline-softening-design.md
 /// §6.2, §7.2): without its picture when the hop's model cannot see
@@ -845,6 +869,18 @@ pub(crate) fn drive_chat_burst_for(
         // through the rules incrementally with a bounded holdback
         // (`StreamScrubber`), so a regex-only chain (the common production case)
         // now gets true streaming TTFT instead of full-generation buffering.
+        //
+        // The inline kind never buffers: the reply model softens its own
+        // reply by an instruction in the system prompt of each hop the
+        // trigger fires for, and streams live (spec 2026-12-20-no-earlier-
+        // scene-on-a-together-start-reply-model-vision-and-inline-softening-
+        // design.md §7.2). From here on `filter` is the rewriting filter.
+        let (filter, inline) = match filter {
+            Some(f) if f.kind == eros_engine_llm::model_config::OutputFilterKind::Inline => {
+                (None, Some(f))
+            }
+            rewrite => (rewrite, None),
+        };
         let llm_filter_arms = filter
             .as_ref()
             .map(|f| f.trigger.turn_level_pass(random_draw, &tag_refs))
@@ -951,10 +987,19 @@ pub(crate) fn drive_chat_burst_for(
                 // The shared request as this hop sends it: borrowed unless
                 // the hop changes it, so no per-fallback clone of the (large)
                 // prompt.
+                // Which of the inline trigger's predicates fired for this
+                // hop; `Some` puts the instruction in its prompt and on the
+                // rows it persists.
+                let inline_fired = inline
+                    .as_ref()
+                    .and_then(|f| f.trigger.should_filter(&bare_model_id, &tag_refs, random_draw));
                 let hop_req = shape_for_hop(
                     &req,
                     state.model_config.reply_model_sees(&bare_model_id),
-                    None,
+                    inline
+                        .as_ref()
+                        .filter(|_| inline_fired.is_some())
+                        .map(|f| f.filter_prompt.as_str()),
                 );
                 match tokio::time::timeout(
                     STREAM_OPEN_TIMEOUT,
@@ -1244,13 +1289,16 @@ pub(crate) fn drive_chat_burst_for(
                     truncated,
                     generation_id: last_gen_id.clone(),
                     filter_audit,
-                    metadata: if is_ghost_fallback {
-                        ghost_fallback_metadata(build_metadata(None, &[]), "empty_completion")
-                    } else if regex_ghost {
-                        ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
-                    } else {
-                        build_metadata(None, &[])
-                    },
+                    metadata: inline_filter_metadata(
+                        if is_ghost_fallback {
+                            ghost_fallback_metadata(build_metadata(None, &[]), "empty_completion")
+                        } else if regex_ghost {
+                            ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
+                        } else {
+                            build_metadata(None, &[])
+                        },
+                        inline_fired.as_ref(),
+                    ),
                     speaker_session_id,
                 };
                 if let Err(e) = chat_repo
@@ -22343,6 +22391,224 @@ data: [DONE]\n\n";
         // An end user's own model first: it decides, whatever follows it.
         assert!(!first_hop_sees(&[hop("gpt-x@mine"), hop("chat/m")], &cfg));
         assert!(!first_hop_sees(&[], &cfg));
+    }
+
+    // ─── Softening by the reply model (spec 2026-12-20-no-earlier-scene-on-a-
+    // together-start-reply-model-vision-and-inline-softening-design.md §7) ───
+
+    /// One 1:1 text turn under `config` carrying `traits`: the frames and the
+    /// user row. The caller mounts the chat models.
+    async fn softened_turn(
+        pool: &PgPool,
+        mock: &wiremock::MockServer,
+        config: &str,
+        traits: &[&str],
+    ) -> (Vec<ProtocolFrame>, Uuid) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(config).unwrap();
+        state.output_regex = std::sync::Arc::new(cfg.compile_output_regex().unwrap());
+        state.model_config = std::sync::Arc::new(cfg);
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "hello there friend",
+                &Ulid::new().to_string(),
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id: umid,
+                session_id,
+                user_id,
+                instance_id,
+                content: "hello there friend".into(),
+                prompt_traits: traits
+                    .iter()
+                    .map(|tag| eros_engine_core::types::PromptTrait {
+                        tag: tag.to_string(),
+                        text: format!("TRAIT {tag}"),
+                    })
+                    .collect(),
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: None,
+                image: None,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            None,
+        )
+        .collect()
+        .await;
+        (frames, umid)
+    }
+
+    /// The system prompt of the request `model` was sent.
+    fn system_of(sent: &[(String, serde_json::Value)], model: &str) -> String {
+        let (_, body) = sent
+            .iter()
+            .find(|(m, _)| m == model)
+            .unwrap_or_else(|| panic!("no request to {model}"));
+        body["messages"][0]["content"].as_str().unwrap().to_string()
+    }
+
+    /// `(metadata, filter_model, pre_filter_content)` of the row that carries
+    /// the turn's reply. A hop that failed leaves an empty row of its own.
+    async fn reply_row_of(
+        pool: &PgPool,
+        umid: Uuid,
+    ) -> (serde_json::Value, Option<String>, Option<String>) {
+        sqlx::query_as(
+            "SELECT metadata, filter_model, pre_filter_content FROM engine.chat_messages \
+              WHERE user_message_id = $1 AND role = 'assistant' AND content <> ''",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    fn inline_config(chat: &str, trigger: &str) -> String {
+        format!(
+            "[tasks.chat_companion]\n{chat}\noutput_filter = \"inline\"\n\
+             [tasks.chat_output_filter]\ninline_prompt = \"SOFTEN\"\n{trigger}\n"
+        )
+    }
+
+    /// Spec §7.2, §7.3: the instruction is the last paragraph of the system
+    /// prompt of a hop the trigger names; the reply streams live, with no
+    /// second call, and its row records what fired.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_reaches_a_named_model(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config(
+            "model = \"deepseek/x\"",
+            "trigger = { models = [\"deepseek/x\"] }",
+        );
+        let (frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let sent = bodies_sent(&mock).await;
+        assert!(
+            system_of(&sent, "deepseek/x").ends_with("\n\nSOFTEN"),
+            "{}",
+            system_of(&sent, "deepseek/x")
+        );
+        assert_eq!(sent.len(), 1, "the reply is the only call: {sent:?}");
+        assert!(
+            frames.iter().any(
+                |f| matches!(f, ProtocolFrame::Delta { content, .. } if content.contains("REPLY"))
+            ),
+            "{frames:?}"
+        );
+        assert!(
+            frames.iter().any(|f| matches!(
+                f,
+                ProtocolFrame::Final {
+                    filtered: false,
+                    ..
+                }
+            )),
+            "{frames:?}"
+        );
+        let (meta, filter_model, pre_filter) = reply_row_of(&pool, umid).await;
+        assert_eq!(
+            meta["inline_filter"],
+            serde_json::json!({ "models": ["deepseek/x"] }),
+            "{meta}"
+        );
+        assert_eq!((filter_model, pre_filter), (None, None));
+    }
+
+    /// Spec §7.2: `models` is read per hop, so a fallback it does not name
+    /// sends the prompt without the instruction.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_skips_a_hop_models_does_not_name(pool: PgPool) {
+        let mock = picture_sent_mock(&[("named/m", false), ("plain/m", true)]).await;
+        let config = inline_config(
+            "model = \"named/m\"\nfallback = [\"plain/m\"]",
+            "trigger = { models = [\"named/m\"] }",
+        );
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let sent = bodies_sent(&mock).await;
+        assert!(system_of(&sent, "named/m").ends_with("\n\nSOFTEN"));
+        assert!(!system_of(&sent, "plain/m").contains("SOFTEN"));
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_none(), "{meta}");
+    }
+
+    /// Spec §7.2: the turn-level predicates gate the instruction as they
+    /// gate the rewriting filter.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_is_absent_when_traits_fail(pool: PgPool) {
+        let config = inline_config(
+            "model = \"deepseek/x\"",
+            "trigger = { traits = { any = [\"nsfw_boost\"], when = \"absent\" } }",
+        );
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &["nsfw_boost"]).await;
+        let system = system_of(&bodies_sent(&mock).await, "deepseek/x");
+        assert!(system.contains("TRAIT nsfw_boost"), "{system}");
+        assert!(!system.contains("SOFTEN"), "{system}");
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_none(), "{meta}");
+
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let system = system_of(&bodies_sent(&mock).await, "deepseek/x");
+        assert!(system.ends_with("\n\nSOFTEN"), "{system}");
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_some(), "{meta}");
+    }
+
+    /// Spec §7.3: a trigger with no predicate softens every reply and is
+    /// recorded as an empty object.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_trigger_softens_every_reply(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config("model = \"deepseek/x\"", "");
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        assert!(system_of(&bodies_sent(&mock).await, "deepseek/x").ends_with("\n\nSOFTEN"));
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["inline_filter"], serde_json::json!({}), "{meta}");
+    }
+
+    /// Spec §7.3: a regex strip on the same reply keeps its own audit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_keeps_the_regex_audit(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config(
+            "model = \"deepseek/x\"\n\
+             output_regex = [{ models = [\"deepseek/x\"], pattern = 'PLY', replacement = \"\" }]",
+            "",
+        );
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let (meta, filter_model, pre_filter) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["inline_filter"], serde_json::json!({}), "{meta}");
+        assert_eq!(filter_model.as_deref(), Some("<regex>"));
+        assert_eq!(pre_filter.as_deref(), Some("REPLY"));
     }
 
     /// The `exhausted` arm: `[tasks.chat_vision]` IS configured, the PRIMARY
