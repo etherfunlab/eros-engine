@@ -6266,6 +6266,40 @@ mod tests {
     }
 
     /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.2: an `emotional` request
+    /// ends on the driving row, read with its picture's placeholder, so the
+    /// picture the turn attaches lands on it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_ends_on_the_row_that_carries_the_picture(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(
+            &pool,
+            session_id,
+            "user",
+            "今天好累",
+            0.0,
+            Some(serde_json::json!({ "image_url": "https://x/y.png", "image_seen": true })),
+        )
+        .await;
+        let state = crate::routes::companion::test_state(pool.clone());
+        let req = emotional_request(
+            &state,
+            session_id,
+            owner,
+            instance_id,
+            driving,
+            "今天好累",
+            MemoryScope::default(),
+        )
+        .await;
+        let last = req.messages.last().expect("the driving line");
+        assert_eq!(last.role, "user");
+        assert_eq!(last.content, "[用户发送了一张图片]\n\n今天好累");
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
     /// vision-and-inline-softening-design.md §6.2: a builder sends the model
     /// the turn drew, and draws none of its own.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
