@@ -54,7 +54,7 @@ reply reads the place from before the action as `刚才所在`.
 
 **Anti-goals**
 
-- A second steward call in a turn, on any path.
+- A second steward call in a turn, on any path but the rebuild after a task that panicked.
 - A reply that waits on the steward without a limit.
 
 ## 3. Owner's rulings
@@ -106,6 +106,10 @@ is set:
    composer task, which awaits it and sets `facts.steward` on its own copy before the picture
    entrance runs.
 
+A steward task or a composer task that panics leaves `facts.steward` unset, and the picture
+entrance asks as it does today: for the composer task, in the inline rebuild that already
+follows a failed join.
+
 The picture entrance (`build_delegated_image_prompt_for`) uses `facts.steward` when it is set
 and asks the steward itself only when it is not and `needs_steward` holds, which is every other
 entrance and a `reply_image` turn. The audit row's `inputs.wardrobe`, the steward's failed
@@ -129,8 +133,10 @@ reply is:
 A steward that gave no answer, or a blank one, leaves the reply as in v3.1.3. The emotional and
 the focused builders read the same function.
 
-The audit row records whether the reply read the answer: `inputs.wardrobe.reply` is `true` when
-it did and absent otherwise. It is the one reading of how often the wait runs out.
+The audit row records whether the steward's conclusion was on the facts the reply was built
+from: `inputs.wardrobe.reply` is `true` when it was (beside `status: exhausted`, a chain that
+gave no answer in time) and absent otherwise. It is the one reading of how often the wait runs
+out.
 
 ### 5.2 `underwear` under a world
 
