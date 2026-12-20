@@ -5624,8 +5624,11 @@ pub(crate) fn compose_source(a: ActionType) -> &'static str {
 /// words, the engine's (spec 2026-12-01-ask-wear-design.md §8). Her
 /// `[此刻穿着]` is that winner through `facts.shown_clothing`, half undressed
 /// during an fkk event that leaves her so (spec 2026-12-05-fkk-and-thrill-
-/// moves-design.md §6). The steward is asked only when
-/// `facts.needs_steward`; a set value that is blank wins and reads `（无）`
+/// moves-design.md §6). The steward's conclusion is `facts.steward` when the
+/// turn asked it ahead of the reply (spec 2026-12-19-steward-answer-in-the-
+/// reply-underwear-under-a-world-and-after-on-together-actions-design.md
+/// §5.1); otherwise the steward is asked here, only when
+/// `facts.needs_steward`. A set value that is blank wins and reads `（无）`
 /// unless shown half undressed. The audit `inputs` record which one dressed
 /// her as `clothing_source`, absent when the slot is `（无）`, the steward's
 /// call as `wardrobe` (spec 2026-11-28-wardrobe-steward-design.md §9), and
@@ -5653,19 +5656,35 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
     let recent_scene = facts.picture_scene(scene);
     let doing = facts.picture_state();
-    let steward = facts
-        .needs_steward(plan)
-        .then(|| state.model_config.resolve_wardrobe())
-        .flatten();
-    let dressed = match steward {
-        Some(c) => Some(
-            crate::pipeline::wardrobe::dress(state, &c, persona, session_id, facts, recent_scene)
-                .await,
-        ),
-        None => None,
+    // The steward's conclusion: the turn's own when its facts carry one,
+    // else asked here (spec 2026-12-19-steward-answer-in-the-reply-underwear-
+    // under-a-world-and-after-on-together-actions-design.md §5.1).
+    let asked_here = match facts.steward {
+        Some(_) => None,
+        None => {
+            let steward = facts
+                .needs_steward(plan)
+                .then(|| state.model_config.resolve_wardrobe())
+                .flatten();
+            match steward {
+                Some(c) => Some(
+                    crate::pipeline::wardrobe::dress(
+                        state,
+                        &c,
+                        persona,
+                        session_id,
+                        facts,
+                        recent_scene,
+                    )
+                    .await,
+                ),
+                None => None,
+            }
+        }
     };
+    let dressed = facts.steward.as_ref().or(asked_here.as_ref());
     let (clothing, dressed_by) = facts
-        .dressed(plan, dressed.as_ref().and_then(|d| d.clothing.as_deref()))
+        .dressed(plan, dressed.and_then(|d| d.clothing.as_deref()))
         .unzip();
     let clothing = clothing.as_deref();
     // A blank winner is the slot's `（无）`, which names no source (spec
@@ -5823,8 +5842,8 @@ pub(crate) async fn build_delegated_image_prompt_for(
     .then(|| clothing.map(str::trim).unwrap_or("").to_owned());
     let mut failures = Vec::new();
     if let Some(d) = dressed {
-        compose_inputs["wardrobe"] = d.audit;
-        failures = d.failures;
+        compose_inputs["wardrobe"] = d.audit.clone();
+        failures = d.failures.clone();
     }
     failures.extend(run.failures);
     let (compose_attempts, compose_gateways) = split_failures(&failures);
@@ -8504,13 +8523,63 @@ pub(crate) fn run_stream_with(
                         }
                     }
                 }
+                // ── The steward ahead of the reply (reply_text_image only) ────
+                // Asked here, after the input filter (so it reads the same text
+                // as the chat model), and awaited up to `STEWARD_WAIT` (spec
+                // 2026-12-19-steward-answer-in-the-reply-underwear-under-a-
+                // world-and-after-on-together-actions-design.md §5.1). In
+                // time, its conclusion is on the facts the reply and the
+                // composer read, a chain without an answer included. Otherwise
+                // the reply is built without it and the pending call moves
+                // into the composer task below, which awaits it: the steward
+                // is asked once either way. The call sits in a guard from its
+                // spawn on, so a turn that ends early aborts it.
+                let mut steward_call: AbortOnDrop<crate::pipeline::wardrobe::Dressed> =
+                    AbortOnDrop(None);
+                if matches!(plan.action_type, ActionType::ReplyTextImage)
+                    && facts.needs_steward(&plan)
+                {
+                    if let Some(wardrobe) = state.model_config.resolve_wardrobe() {
+                        let state_w = (*state).clone();
+                        let persona_w = input.persona.clone();
+                        let scene_w = pde_transcript.scene.clone();
+                        let session_id_w = user_msg.session_id;
+                        let facts_w = facts.clone();
+                        steward_call = AbortOnDrop(Some(tokio::spawn(async move {
+                            crate::pipeline::wardrobe::dress(
+                                &state_w,
+                                &wardrobe,
+                                &persona_w,
+                                session_id_w,
+                                &facts_w,
+                                facts_w.picture_scene(&scene_w),
+                            )
+                            .await
+                        })));
+                        if let Ok(joined) = tokio::time::timeout(
+                            crate::pipeline::wardrobe::STEWARD_WAIT,
+                            steward_call.join(),
+                        )
+                        .await
+                        {
+                            // A task that panicked leaves the picture entrance
+                            // to ask.
+                            if let Some(Ok(mut dressed)) = joined {
+                                dressed.audit["reply"] = true.into();
+                                facts.steward = Some(dressed);
+                            }
+                            steward_call = AbortOnDrop(None);
+                        }
+                    }
+                }
                 // ── Concurrent image composition (reply_text_image only) ──────
                 // Fired here, after the input filter (so the composer sees the
                 // same text as the chat model) and before build_reply_request —
                 // which alone does a 20-row history fetch, an embedding call and
                 // memory/world recall before the chat stream even starts. One
-                // short composer call hides completely underneath, taking the
-                // turn's serial LLM hops from 3 to 2.
+                // short composer call hides completely underneath; the turn's
+                // serial LLM hops are the judge, the steward when it is asked,
+                // and the reply.
                 //
                 // `reply_image` is deliberately excluded: it has no text task to
                 // overlap with and returns early via `image_only_done`.
@@ -8523,8 +8592,13 @@ pub(crate) fn run_stream_with(
                         let scene_c = pde_transcript.scene.clone();
                         let user_id_c = user_msg.user_id;
                         let session_id_c = user_msg.session_id;
-                        let facts_c = facts.clone();
+                        let mut facts_c = facts.clone();
                         AbortOnDrop(Some(tokio::spawn(async move {
+                            // A steward still answering when the reply was
+                            // built: awaited here, inside this task's guard.
+                            if let Some(Ok(dressed)) = steward_call.join().await {
+                                facts_c.steward = Some(dressed);
+                            }
                             build_delegated_image_prompt(
                                 &state_c,
                                 &persona_c,
@@ -39160,6 +39234,8 @@ data: [DONE]\n\n"
         assert_eq!(inputs["clothing"], "米色开衫", "{inputs}");
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
         assert_eq!(inputs["wardrobe"]["status"], "ok", "{inputs}");
+        // A picture without a text reply: the entrance asked the steward.
+        assert!(inputs["wardrobe"].get("reply").is_none(), "{inputs}");
         // Not the picture of an accepted `ask_wear` (spec 2026-12-01-ask-
         // wear-design.md §8): no `wear`, no `[对方想让她换上]`.
         assert!(inputs.get("wear").is_none(), "{inputs}");
@@ -39848,6 +39924,7 @@ data: [DONE]\n\n"
         assert_eq!(meta_action_type(&frames), FrameActionType::ReplyTextImage);
         let system = primary_system_prompt(&mock).await;
         assert!(!system.contains("运动背心"), "{system}");
+        assert!(system.contains("- 此刻的穿着：米色开衫\n"), "{system}");
         assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
         let composer = payloads_to(&mock, "composer").await;
         assert!(
@@ -39861,8 +39938,10 @@ data: [DONE]\n\n"
     }
 
     /// A judge-chosen picture 10 minutes after one the steward dressed: the
-    /// reply carries the earlier outfit, and the new picture is still the
-    /// steward's to dress.
+    /// new picture is still the steward's to dress, and the reply reads the
+    /// new answer, the earlier outfit no longer carried (spec 2026-12-19-
+    /// steward-answer-in-the-reply-underwear-under-a-world-and-after-on-
+    /// together-actions-design.md §5.1).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_second_picture_in_the_window_still_calls_the_steward(pool: PgPool) {
         let (frames, mock, session) = steward_turn(
@@ -39881,14 +39960,24 @@ data: [DONE]\n\n"
         assert_eq!(meta_action_type(&frames), FrameActionType::ReplyTextImage);
         assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
         let system = primary_system_prompt(&mock).await;
-        assert!(system.contains("- 此刻的穿着：毛衣"), "{system}");
+        assert!(system.contains("- 此刻的穿着：米色开衫\n"), "{system}");
+        assert!(!system.contains("毛衣"), "{system}");
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["clothing"], "米色开衫", "{inputs}");
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
     }
 
+    /// The judge choosing a picture, with a text reply.
+    fn picture_chosen() -> serde_json::Value {
+        serde_json::json!({ "action": "reply_text_image", "inner_state": "" })
+    }
+
+    /// Spec 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
+    /// after-on-together-actions-design.md §5.1: the steward is asked ahead
+    /// of the reply, once, and the reply's outfit line is the line the
+    /// picture is composed from.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_turn_does_not_read_its_own_picture(pool: PgPool) {
+    async fn the_reply_reads_the_stewards_answer_of_its_turn(pool: PgPool) {
         let (frames, mock, session) = steward_turn(
             &pool,
             STEWARD_ON,
@@ -39896,17 +39985,178 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({ "action": "reply_text_image", "inner_state": "" })),
+            Some(picture_chosen()),
             None,
             None,
             |m| m.image = Some(Default::default()),
         )
         .await;
         assert_eq!(image_requests(&frames), 1);
-        let inputs = newest_inputs(&pool, session).await;
-        assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+        assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
         let system = primary_system_prompt(&mock).await;
-        assert!(!system.contains("此刻的穿着"), "{system}");
+        assert!(system.contains("- 此刻的穿着：米色开衫\n"), "{system}");
+        assert_eq!(composer_slot(&mock).await, "米色开衫");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "米色开衫", "{inputs}");
+        assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+        assert_eq!(inputs["wardrobe"]["status"], "ok", "{inputs}");
+        assert_eq!(inputs["wardrobe"]["reply"], true, "{inputs}");
+    }
+
+    /// §5.1: a steward slower than `STEWARD_WAIT` leaves the reply as it is
+    /// without its answer, here the carried outfit; the same call dresses the
+    /// picture, and the row has no `reply`. A wall-clock test of about three
+    /// seconds.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_slow_steward_leaves_the_reply_as_it_was(pool: PgPool) {
+        let slow = crate::pipeline::wardrobe::STEWARD_WAIT + std::time::Duration::from_secs(1);
+        let (frames, mock, session) = steward_turn(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "米色开衫").set_delay(slow)),
+                ("primary", primary_replies()),
+            ],
+            Some(picture_chosen()),
+            None,
+            Some(("毛衣", Some("steward"))),
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
+        let system = primary_system_prompt(&mock).await;
+        assert!(system.contains("- 此刻的穿着：毛衣\n"), "{system}");
+        assert!(!system.contains("米色开衫"), "{system}");
+        assert_eq!(composer_slot(&mock).await, "米色开衫");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["clothing"], "米色开衫", "{inputs}");
+        assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
+        assert_eq!(inputs["wardrobe"]["status"], "ok", "{inputs}");
+        assert!(inputs["wardrobe"].get("reply").is_none(), "{inputs}");
+    }
+
+    /// §5.1: a chain that gives no answer inside the wait leaves the reply as
+    /// it is without one, here the carried outfit, and is not asked again
+    /// for the picture.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_steward_without_an_answer_leaves_the_reply_as_it_was(pool: PgPool) {
+        let (frames, mock, session) = steward_turn(
+            &pool,
+            STEWARD_WITH_FALLBACK,
+            vec![
+                ("steward", wiremock::ResponseTemplate::new(500)),
+                ("steward2", wiremock::ResponseTemplate::new(500)),
+                ("primary", primary_replies()),
+            ],
+            Some(picture_chosen()),
+            None,
+            Some(("毛衣", Some("steward"))),
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        assert_eq!(image_requests(&frames), 1);
+        assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
+        assert_eq!(payloads_to(&mock, "steward2").await.len(), 1);
+        let system = primary_system_prompt(&mock).await;
+        assert!(system.contains("- 此刻的穿着：毛衣\n"), "{system}");
+        let inputs = newest_inputs(&pool, session).await;
+        assert_eq!(inputs["wardrobe"]["status"], "exhausted", "{inputs}");
+        assert_eq!(inputs["wardrobe"]["reply"], true, "{inputs}");
+    }
+
+    /// §5.1: a client that leaves aborts the steward's call, during the wait
+    /// (the call is the turn's own) and after it ran out (the call is inside
+    /// the composer task): past the steward's answer, the call asked once has
+    /// recorded no generation.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_client_that_leaves_aborts_the_steward(pool: PgPool) {
+        use futures_util::StreamExt;
+        let wait = crate::pipeline::wardrobe::STEWARD_WAIT;
+        let second = std::time::Duration::from_secs(1);
+        for (delay, past_the_wait) in [(wait - second / 2, false), (wait + 2 * second, true)] {
+            let composer = "[tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
+                 filter_prompt = \"COMPOSE\"\n";
+            let (state, msg, mock, _, _) = prepare_scene_turn(
+                &pool,
+                0,
+                "hi",
+                None,
+                Some(picture_chosen()),
+                false,
+                &format!("{STEWARD_ON}{composer}"),
+                vec![
+                    ("steward", answers("gen_w", "米色开衫").set_delay(delay)),
+                    (
+                        "composer",
+                        answers("gen_c", r#"{"prompt":"she twirls","caption":"转圈"}"#),
+                    ),
+                ],
+                &[],
+                |m| m.image = Some(Default::default()),
+            )
+            .await;
+            let session = msg.session_id;
+            let mut stream = Box::pin(run_stream(std::sync::Arc::new(state), msg, None));
+            // The turn is driven until the steward has been asked and, for the
+            // second case, the reply has started; then the client leaves.
+            let mut replying = false;
+            loop {
+                tokio::select! {
+                    frame = stream.next() => match frame {
+                        Some(ProtocolFrame::Delta { .. }) => replying = true,
+                        Some(_) => {}
+                        None => panic!("the turn ended with the client still there"),
+                    },
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                }
+                let asked = !payloads_to(&mock, "steward").await.is_empty();
+                if asked && replying == past_the_wait {
+                    break;
+                }
+            }
+            drop(stream);
+            tokio::time::sleep(delay + second).await;
+            assert_eq!(payloads_to(&mock, "steward").await.len(), 1, "{delay:?}");
+            let generations: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM engine.llm_generations \
+                 WHERE session_id = $1 AND task = 'pde_wardrobe'",
+            )
+            .bind(session)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(generations, 0, "{delay:?}: the steward's call ran on");
+        }
+    }
+
+    /// §5.1: a torn turn tears the steward's line in the reply and in the
+    /// picture alike.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_fight_tears_the_stewards_line_in_the_reply_and_the_picture(pool: PgPool) {
+        let (_, mock, session) = steward_turn_placed(
+            &pool,
+            STEWARD_ON,
+            vec![
+                ("steward", answers("gen_w", "皮甲")),
+                ("primary", primary_replies()),
+            ],
+            Some(picture_chosen()),
+            Some(serde_json::json!({ "setting": "battle_maidens" })),
+            &[],
+            &[("fighting_together", 10)],
+            |m| m.image = Some(Default::default()),
+        )
+        .await;
+        let torn = "皮甲，在战斗中被撕破了大半";
+        let system = primary_system_prompt(&mock).await;
+        assert!(
+            system.contains(&format!("- 此刻的穿着：{torn}\n")),
+            "{system}"
+        );
+        assert_eq!(composer_slot(&mock).await, torn);
+        assert_eq!(payloads_to(&mock, "steward").await.len(), 1);
+        assert_eq!(newest_inputs(&pool, session).await["clothing"], "皮甲");
     }
 
     /// The positive control of the action-turn steward tests: an accepted
@@ -40068,6 +40318,8 @@ data: [DONE]\n\n"
             steward[0]
         );
         assert_eq!(composer_slot(&mock).await, "白T恤，涂着口红");
+        let reply = primary_system_prompt(&mock).await;
+        assert!(reply.contains("- 此刻的穿着：白T恤，涂着口红\n"), "{reply}");
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["clothing_source"], "steward", "{inputs}");
         assert_eq!(inputs["accessory"], "lipstick", "{inputs}");
@@ -40095,9 +40347,10 @@ data: [DONE]\n\n"
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.3, §7.4: an
     /// accepted `ask_wear` with `fkk` from a compatible pair is asked of the
     /// judge as such and shown half undressed in the picture and the reply,
-    /// over the steward's answer and the style's words; the picture row and
-    /// the scene state keep the outfit alone. From a pair that is not
-    /// compatible the turn is a plain `ask_wear`.
+    /// both over the steward's answer (spec 2026-12-19-steward-answer-in-the-
+    /// reply-underwear-under-a-world-and-after-on-together-actions-design.md
+    /// §5.1); the picture row and the scene state keep the outfit alone. From
+    /// a pair that is not compatible the turn is a plain `ask_wear`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_ask_wear_with_fkk_is_shown_half_undressed_and_stored_whole(pool: PgPool) {
         use crate::prompt::{half_undressed, FKK_HALF, FKK_HALF_ASKED};
@@ -40145,7 +40398,7 @@ data: [DONE]\n\n"
                 );
                 assert_eq!(slot, half_undressed("黑白女仆装"));
                 assert!(
-                    reply.contains(&format!("- 此刻的穿着：{}", half_undressed("女仆装"))),
+                    reply.contains(&format!("- 此刻的穿着：{}\n", half_undressed("黑白女仆装"))),
                     "{reply}"
                 );
                 // The reply's action line says fkk alone; the steward and
@@ -40161,7 +40414,7 @@ data: [DONE]\n\n"
             } else {
                 assert!(!judge.contains("天体"), "{judge}");
                 assert_eq!(slot, "黑白女仆装");
-                assert!(reply.contains("- 此刻的穿着：女仆装\n"), "{reply}");
+                assert!(reply.contains("- 此刻的穿着：黑白女仆装\n"), "{reply}");
                 assert!(!reply.contains("解开了一半"), "{reply}");
                 assert!(!reply.contains("天体"), "{reply}");
             }
@@ -40359,17 +40612,15 @@ data: [DONE]\n\n"
         }
     }
 
-    /// With the steward on, an accepted `ask_wear` dresses the reply by its
-    /// style: a named style in the style's words while the picture wears the
-    /// steward's answer; a towel in the engine's line, the picture's too
+    /// With the steward on, an accepted `ask_wear` dresses the reply as it
+    /// dresses the picture: a named style in the steward's answer (spec
+    /// 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
+    /// after-on-together-actions-design.md §5.1), a towel in the engine's line
     /// (spec 2026-12-04-turn-facts-and-scene-state-design.md §4.5).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn steward_on_an_accepted_ask_wear_dresses_the_reply_by_style(pool: PgPool) {
+    async fn steward_on_an_accepted_ask_wear_dresses_the_reply_as_the_picture(pool: PgPool) {
         use eros_engine_core::types::WearStyle::{Maid, Towel};
-        for (style, line, slot) in [
-            (Maid, "女仆装", "黑白女仆装"),
-            (Towel, "身上只裹着一条浴巾", "身上只裹着一条浴巾"),
-        ] {
+        for (style, line) in [(Maid, "黑白女仆装"), (Towel, "身上只裹着一条浴巾")] {
             let (frames, mock, _) = steward_turn(
                 &pool,
                 STEWARD_ON,
@@ -40387,23 +40638,24 @@ data: [DONE]\n\n"
             assert_eq!(image_requests(&frames), 1, "{style:?}");
             let reply = primary_system_prompt(&mock).await;
             assert!(
-                reply.contains(&format!("- 此刻的穿着：{line}"))
-                    && !reply.contains("黑白")
-                    && !reply.contains("毛衣"),
+                reply.contains(&format!("- 此刻的穿着：{line}\n")) && !reply.contains("毛衣"),
                 "{style:?}: {reply}"
             );
-            assert_eq!(composer_slot(&mock).await, slot, "{style:?}");
+            assert_eq!(composer_slot(&mock).await, line, "{style:?}");
         }
     }
 
-    /// An accepted `ask_wear` whose outfit the reply cannot name (`favorite`,
-    /// the steward on) writes no outfit line, and the outfit of an earlier
-    /// picture is not carried (spec 2026-12-04-turn-facts-and-scene-state-
-    /// design.md §4.5).
+    /// An accepted `ask_wear` whose style has no words (`favorite`, the
+    /// steward on) never carries the outfit of an earlier picture (spec
+    /// 2026-12-04-turn-facts-and-scene-state-design.md §4.5): without a
+    /// picture the reply has no outfit line, and with one it reads the
+    /// steward's answer (spec 2026-12-19-steward-answer-in-the-reply-
+    /// underwear-under-a-world-and-after-on-together-actions-design.md §5.1).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_ask_without_words_carries_no_old_outfit(pool: PgPool) {
         use eros_engine_core::types::WearStyle::Favorite;
         for image in [None, Some(Default::default())] {
+            let drawn = image.is_some();
             let (frames, mock, _) = steward_turn(
                 &pool,
                 STEWARD_ON,
@@ -40422,10 +40674,13 @@ data: [DONE]\n\n"
             .await;
             assert_eq!(action_response_of(&frames), "accept");
             let reply = primary_system_prompt(&mock).await;
-            assert!(
-                !reply.contains("毛衣") && !reply.contains("此刻的穿着"),
-                "{reply}"
+            assert!(!reply.contains("毛衣"), "{reply}");
+            assert_eq!(
+                reply.contains("- 此刻的穿着：米色开衫\n"),
+                drawn,
+                "{drawn}: {reply}"
             );
+            assert_eq!(reply.contains("此刻的穿着"), drawn, "{drawn}: {reply}");
         }
     }
 
@@ -40832,11 +41087,14 @@ data: [DONE]\n\n"
         );
     }
 
-    /// The turn's picture writes the steward's answer, and the turn's reply,
-    /// which reads the row once at the turn's start, carries no outfit (spec
-    /// 2026-12-04-turn-facts-and-scene-state-design.md §6.3).
+    /// The turn's picture writes the steward's answer to the scene state, and
+    /// the turn's reply reads that answer from the turn's facts (spec
+    /// 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
+    /// after-on-together-actions-design.md §5.1); the row is read once, at the
+    /// turn's start (spec 2026-12-04-turn-facts-and-scene-state-design.md
+    /// §6.3).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_turn_does_not_read_the_outfit_its_own_picture_wrote(pool: PgPool) {
+    async fn a_turn_stores_the_stewards_answer_its_reply_read(pool: PgPool) {
         let (frames, mock, session) = steward_turn(
             &pool,
             STEWARD_ON,
@@ -40857,7 +41115,7 @@ data: [DONE]\n\n"
             Some(("米色开衫".into(), Some("steward".into()), None))
         );
         let reply = primary_system_prompt(&mock).await;
-        assert!(!reply.contains("此刻的穿着"), "{reply}");
+        assert!(reply.contains("- 此刻的穿着：米色开衫\n"), "{reply}");
     }
 
     // ─── The scene director in the 1:1 turn (spec 2026-12-03-scene-
