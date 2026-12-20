@@ -1539,6 +1539,21 @@ impl<'a> ChatRepo<'a> {
         Ok(())
     }
 
+    /// Mark a `role='user'` row's picture as handed to the reply model
+    /// itself: `metadata.image_seen = true`. Top-level JSONB merge, as
+    /// [`Self::set_user_image_vision`].
+    pub async fn set_user_image_seen(&self, user_message_id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE engine.chat_messages \
+             SET metadata = COALESCE(metadata, '{}'::jsonb) || '{\"image_seen\": true}'::jsonb \
+             WHERE id = $1 AND role = 'user'",
+        )
+        .bind(user_message_id)
+        .execute(self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Merge the generated-image metadata onto an assistant row at gen time.
     /// Top-level JSONB merge; leaves content + existing keys intact. Scoped by
     /// `session_id` as well as `id` for defense-in-depth — callers always pass a

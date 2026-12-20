@@ -64,6 +64,11 @@ pub(crate) fn stored_outfit(
 /// The preamble of a picture the user sent that the vision run could not read.
 const UNDESCRIBED: &str = "[用户发送了一张图片，但内容无法识别]";
 
+/// The preamble of a picture the reply model reads itself (spec 2026-12-20-
+/// no-earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+/// softening-design.md §6.3).
+const SEEN: &str = "[用户发送了一张图片]";
+
 /// The body a picture-only line carries in place of the user's text.
 const NO_TEXT: &str = "[用户未附文字]";
 
@@ -79,18 +84,22 @@ pub(crate) enum UserImage {
     Described(serde_json::Value),
     /// A picture the vision run could not describe.
     Undescribed,
+    /// A picture handed to the reply model itself, not described yet.
+    Seen,
 }
 
 impl UserImage {
     /// The preamble the reply model reads for this picture: the description
     /// when it was described, the "could not be recognised" placeholder when
-    /// it was not, or its description is blank.
+    /// it was not, or its description is blank, and the neutral placeholder
+    /// for a picture the reply model reads itself.
     pub(crate) fn preamble(&self) -> String {
         match self {
             UserImage::Described(vision) => {
                 build_image_preamble(vision).unwrap_or_else(|| UNDESCRIBED.to_string())
             }
             UserImage::Undescribed => UNDESCRIBED.to_string(),
+            UserImage::Seen => SEEN.to_string(),
         }
     }
 }
@@ -121,6 +130,11 @@ pub(crate) fn with_image(image: Option<&UserImage>, text: &str) -> String {
 pub(crate) struct TurnFacts {
     /// The turn's `[now]` context.
     pub now: NowContext,
+    /// The chat model the turn drew before its reply request is built, so
+    /// the turn can read the first hop of its chain first (spec 2026-12-20-
+    /// no-earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+    /// softening-design.md §6.2). `None`: the reply builder draws its own.
+    pub reply_model: Option<eros_engine_llm::model_config::ResolvedModel>,
     /// The user message the turn answers; `None` for a turn that answers none.
     pub driving_message: Option<Uuid>,
     /// The instance's own 1:1 session when the picture is recorded under
@@ -1336,6 +1350,20 @@ mod tests {
         assert_eq!(f.picture_state().as_deref(), Some("在坐火车"));
         assert_eq!(f.picture_scene("上一轮的事"), "上一轮的事");
         assert_eq!(TurnFacts::default().picture_state(), None);
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.3.
+    #[test]
+    fn a_seen_picture_reads_as_the_neutral_placeholder() {
+        assert_eq!(
+            with_image(Some(&UserImage::Seen), "你看"),
+            "[用户发送了一张图片]\n\n你看"
+        );
+        assert_eq!(
+            with_image(Some(&UserImage::Seen), ""),
+            "[用户发送了一张图片]\n\n[用户未附文字]"
+        );
     }
 
     /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-

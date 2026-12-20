@@ -212,8 +212,8 @@ pub(crate) fn build_image_preamble(vision: &serde_json::Value) -> Option<String>
 }
 
 /// What the MAIN chat model should see for a user row: an optional image
-/// preamble (from `metadata.vision`, or a neutral placeholder when an image was
-/// sent but not described) folded onto `effective_user_text(msg)`. A plain text
+/// preamble (from `metadata.vision`, or a placeholder when an image was sent
+/// but not described) folded onto `effective_user_text(msg)`. A plain text
 /// turn (no `vision`, no `image_url`) returns the effective text unchanged.
 /// An action turn's marker (spec 2026-10-05 §5.3) sits in front of the text,
 /// after any image preamble, worded with the `fkk` stored on the row's action
@@ -230,10 +230,20 @@ pub(crate) fn model_facing_user_text(
         .and_then(|m| m.get("vision"))
         .filter(|v| build_image_preamble(v).is_some())
         .map(|v| UserImage::Described(v.clone()))
-        // Image sent but not described (vision failed) → neutral placeholder.
+        // Not described: a picture handed to the reply model itself reads
+        // as sent (spec 2026-12-20-no-earlier-scene-on-a-together-start-
+        // reply-model-vision-and-inline-softening-design.md §6.5); any other
+        // one as a picture that could not be recognised.
         .or_else(|| {
-            meta.and_then(|m| m.get("image_url"))
-                .map(|_| UserImage::Undescribed)
+            let seen =
+                meta.and_then(|m| m.get("image_seen")) == Some(&serde_json::Value::Bool(true));
+            meta.and_then(|m| m.get("image_url")).map(|_| {
+                if seen {
+                    UserImage::Seen
+                } else {
+                    UserImage::Undescribed
+                }
+            })
         });
     with_image(image.as_ref(), &base)
 }
@@ -1235,7 +1245,13 @@ pub(crate) async fn build_reply_request_with(
         Event::UserMessage { tier, .. } => tier.as_deref(),
         _ => None,
     };
-    let resolved = state.model_config.resolve(CHAT_TASK, tier);
+    // The model the turn drew, when it drew one (spec 2026-12-20-no-earlier-
+    // scene-on-a-together-start-reply-model-vision-and-inline-softening-
+    // design.md §6.2).
+    let resolved = facts
+        .reply_model
+        .clone()
+        .unwrap_or_else(|| state.model_config.resolve(CHAT_TASK, tier));
 
     let requested_traits: &[PromptTrait] = match &input.event {
         Event::UserMessage { prompt_traits, .. } => prompt_traits.as_slice(),
@@ -1607,7 +1623,13 @@ pub(crate) async fn build_emotional_system_request(
         ),
     };
 
-    let resolved = state.model_config.resolve(CHAT_TASK, tier);
+    // The model the turn drew, when it drew one (spec 2026-12-20-no-earlier-
+    // scene-on-a-together-start-reply-model-vision-and-inline-softening-
+    // design.md §6.2).
+    let resolved = facts
+        .reply_model
+        .clone()
+        .unwrap_or_else(|| state.model_config.resolve(CHAT_TASK, tier));
     let (kept_traits, dropped_tags) =
         filter_traits(requested_traits, resolved.allow_traits.as_deref());
     if !dropped_tags.is_empty() {
@@ -3094,6 +3116,42 @@ mod tests {
         let t = model_facing_user_text(&row, false);
         assert!(t.contains("无法识别"));
         assert!(t.ends_with("hi"));
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.5: a row the reply model
+    /// was handed reads as the neutral placeholder until it is described.
+    #[test]
+    fn model_facing_text_reads_a_seen_picture_as_the_neutral_placeholder() {
+        let seen = user_row_meta(
+            "你看",
+            serde_json::json!({ "image_url": "https://x/y.png", "image_seen": true }),
+        );
+        assert_eq!(
+            model_facing_user_text(&seen, false),
+            "[用户发送了一张图片]\n\n你看"
+        );
+        let alone = user_row_meta(
+            "",
+            serde_json::json!({ "image_url": "https://x/y.png", "image_seen": true }),
+        );
+        assert_eq!(
+            model_facing_user_text(&alone, false),
+            "[用户发送了一张图片]\n\n[用户未附文字]"
+        );
+        let described = user_row_meta(
+            "你看",
+            serde_json::json!({
+                "image_url": "https://x/y.png",
+                "image_seen": true,
+                "vision": { "description": "日落" },
+            }),
+        );
+        // Once described, the description follows the same first line.
+        assert_eq!(
+            model_facing_user_text(&described, false),
+            "[用户发送了一张图片]\n画面：日落\n\n你看"
+        );
     }
 
     #[test]
@@ -6118,6 +6176,31 @@ mod tests {
         content: &str,
         memory_scope: MemoryScope,
     ) -> ChatRequest {
+        emotional_request_drawn(
+            state,
+            session_id,
+            owner,
+            instance_id,
+            user_message_id,
+            content,
+            memory_scope,
+            None,
+        )
+        .await
+    }
+
+    /// [`emotional_request`] with `reply_model` as the turn's drawn model.
+    #[allow(clippy::too_many_arguments)]
+    async fn emotional_request_drawn(
+        state: &AppState,
+        session_id: Uuid,
+        owner: Uuid,
+        instance_id: Uuid,
+        user_message_id: Uuid,
+        content: &str,
+        memory_scope: MemoryScope,
+        reply_model: Option<ResolvedModel>,
+    ) -> ChatRequest {
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
             reply_style: eros_engine_core::types::ReplyStyle::Neutral,
@@ -6172,6 +6255,7 @@ mod tests {
                     .before(instance_id, Some(user_message_id), chrono::Utc::now())
                     .await
                     .unwrap(),
+                reply_model,
                 ..Default::default()
             },
             eros_engine_core::tone::Tone::Emotional,
@@ -6179,6 +6263,36 @@ mod tests {
         .await
         .expect("build_emotional_reply_request succeeds");
         req
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.2: a builder sends the model
+    /// the turn drew, and draws none of its own.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_builder_uses_the_turns_drawn_model(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "今天好累", 0.0, None).await;
+        let state = crate::routes::companion::test_state(pool.clone());
+        let drawn = ResolvedModel {
+            model: "x/y".into(),
+            fallback_model: vec!["x/z".into()],
+            ..state.model_config.resolve(CHAT_TASK, None)
+        };
+        let req = emotional_request_drawn(
+            &state,
+            session_id,
+            owner,
+            instance_id,
+            driving,
+            "今天好累",
+            MemoryScope::default(),
+            Some(drawn),
+        )
+        .await;
+        assert_eq!(req.model, "x/y");
+        assert_eq!(req.fallback_model, vec!["x/z".to_string()]);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
