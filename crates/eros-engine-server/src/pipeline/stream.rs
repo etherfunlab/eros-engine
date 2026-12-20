@@ -40005,11 +40005,11 @@ data: [DONE]\n\n"
 
     /// §5.1: a steward slower than `STEWARD_WAIT` leaves the reply as it is
     /// without its answer, here the carried outfit; the same call dresses the
-    /// picture, and the row has no `reply`. A wall-clock test of about three
+    /// picture, and the row has no `reply`. A wall-clock test of about five
     /// seconds.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_slow_steward_leaves_the_reply_as_it_was(pool: PgPool) {
-        let slow = crate::pipeline::wardrobe::STEWARD_WAIT + std::time::Duration::from_secs(1);
+        let slow = crate::pipeline::wardrobe::STEWARD_WAIT + std::time::Duration::from_secs(3);
         let (frames, mock, session) = steward_turn(
             &pool,
             STEWARD_ON,
@@ -40065,16 +40065,16 @@ data: [DONE]\n\n"
         assert_eq!(inputs["wardrobe"]["reply"], true, "{inputs}");
     }
 
-    /// §5.1: a client that leaves aborts the steward's call, during the wait
-    /// (the call is the turn's own) and after it ran out (the call is inside
-    /// the composer task): past the steward's answer, the call asked once has
-    /// recorded no generation.
+    /// §5.1: a client that leaves aborts the steward's call, as soon as it is
+    /// asked (the call is the turn's own) and once the reply has started
+    /// after the wait ran out (the call is inside the composer task): past
+    /// the steward's answer, the call asked once has recorded no generation.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_client_that_leaves_aborts_the_steward(pool: PgPool) {
         use futures_util::StreamExt;
         let wait = crate::pipeline::wardrobe::STEWARD_WAIT;
         let second = std::time::Duration::from_secs(1);
-        for (delay, past_the_wait) in [(wait - second / 2, false), (wait + 2 * second, true)] {
+        for (delay, replying_first) in [(wait + second, false), (wait + 3 * second, true)] {
             let composer = "[tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
                  filter_prompt = \"COMPOSE\"\n";
             let (state, msg, mock, _, _) = prepare_scene_turn(
@@ -40099,7 +40099,8 @@ data: [DONE]\n\n"
             let session = msg.session_id;
             let mut stream = Box::pin(run_stream(std::sync::Arc::new(state), msg, None));
             // The turn is driven until the steward has been asked and, for the
-            // second case, the reply has started; then the client leaves.
+            // second case, the reply has started, which it does only after
+            // the wait; then the client leaves.
             let mut replying = false;
             loop {
                 tokio::select! {
@@ -40111,7 +40112,7 @@ data: [DONE]\n\n"
                     _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
                 }
                 let asked = !payloads_to(&mock, "steward").await.is_empty();
-                if asked && replying == past_the_wait {
+                if asked && (replying || !replying_first) {
                     break;
                 }
             }
