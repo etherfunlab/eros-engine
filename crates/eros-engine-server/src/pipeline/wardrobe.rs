@@ -111,9 +111,16 @@ fn topless_line(last: Option<&LastWorn>) -> String {
     }
 }
 
+/// How long a 1:1 `reply_text_image` turn waits for the steward before it
+/// builds the reply without its answer (spec 2026-12-19-steward-answer-in-
+/// the-reply-underwear-under-a-world-and-after-on-together-actions-design.md
+/// §5.1).
+pub(crate) const STEWARD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What [`dress`] concluded: the line for `[此刻穿着]` (`None` when the chain
 /// gave no answer), the `inputs.wardrobe` audit object, and the failed
 /// attempts under the task name `pde_wardrobe`.
+#[derive(Debug, Clone)]
 pub(crate) struct Dressed {
     pub clothing: Option<String>,
     pub audit: serde_json::Value,

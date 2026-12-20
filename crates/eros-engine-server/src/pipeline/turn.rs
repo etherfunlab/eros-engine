@@ -14,7 +14,7 @@ use eros_engine_store::image_events::LastWorn;
 use eros_engine_store::scene_state::{SceneBefore, StoredPlace};
 
 use super::handlers::build_image_preamble;
-use super::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
+use super::wardrobe::{AskedWear, Dressed, BY_ENGINE, BY_PLAN, BY_STEWARD};
 use crate::prompt::{composer_user_text, half_over, EventLines, NowContext};
 
 /// How long after a write a stored place or outfit counts for the prompts
@@ -193,6 +193,12 @@ pub(crate) struct TurnFacts {
     /// the untorn line (spec 2026-12-09-unclothed-world-battle-maidens-and-
     /// four-wear-styles-design.md §3.3). Set by [`torn_in_fight`].
     pub torn: bool,
+    /// What the wardrobe steward concluded for this turn, when the turn asked
+    /// it ahead of the reply: a 1:1 `reply_text_image` turn whose steward
+    /// answered inside its wait (spec 2026-12-19-steward-answer-in-the-reply-
+    /// underwear-under-a-world-and-after-on-together-actions-design.md §5.1).
+    /// `None` leaves the picture entrance to ask.
+    pub steward: Option<Dressed>,
 }
 
 /// What a fight adds after her line.
@@ -321,17 +327,22 @@ impl TurnFacts {
             && plan.clothing.is_none()
     }
 
-    /// The reply's outfit line: [`Self::worn`] without a steward. A blank
-    /// winner writes no line and carries nothing; with no winner the carried
-    /// outfit stands, except on a turn with an accepted `ask_wear`, whose old
-    /// outfit is not carried (spec 2026-12-04-turn-facts-and-scene-state-
-    /// design.md §4.5). Shown through [`Self::shown_clothing`].
+    /// The reply's outfit line: [`Self::dressed`] with the steward's answer
+    /// when the turn has it ([`Self::steward`]; spec 2026-12-19-steward-
+    /// answer-in-the-reply-underwear-under-a-world-and-after-on-together-
+    /// actions-design.md §5.1), so that it is the line the turn's picture is
+    /// composed from. A blank winner writes no line and carries nothing; with
+    /// no winner the carried outfit stands, except on a turn with an accepted
+    /// `ask_wear`, whose old outfit is not carried (spec 2026-12-04-turn-
+    /// facts-and-scene-state-design.md §4.5). Shown through
+    /// [`Self::shown_clothing`].
     pub(crate) fn reply_outfit(
         &self,
         plan: &ActionPlan,
         carried: Option<String>,
     ) -> Option<String> {
-        let line = match self.dressed(plan, None) {
+        let steward = self.steward.as_ref().and_then(|d| d.clothing.as_deref());
+        let line = match self.dressed(plan, steward) {
             Some((line, _)) => (!line.trim().is_empty()).then_some(line),
             None if self.asked.is_some() => None,
             None => carried,
@@ -472,7 +483,7 @@ impl TurnFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::wardrobe::{AskedWear, BY_ENGINE, BY_PLAN, BY_STEWARD};
+    use crate::pipeline::wardrobe::{AskedWear, Dressed, BY_ENGINE, BY_PLAN, BY_STEWARD};
     use crate::prompt::{half_undressed, EventLines};
     use eros_engine_core::types::{Accessory, ActionPlan, ActionType, ImageRef, ReplyStyle};
     use eros_engine_store::scene_state::StoredOutfit;
@@ -563,6 +574,96 @@ mod tests {
                 .as_deref(),
             Some("衬衫")
         );
+    }
+
+    /// What the steward concluded for the turn, with `line` its answer.
+    fn steward(line: Option<&str>) -> Option<Dressed> {
+        Some(Dressed {
+            clothing: line.map(str::to_string),
+            audit: serde_json::json!({}),
+            failures: Vec::new(),
+        })
+    }
+
+    /// Spec 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
+    /// after-on-together-actions-design.md §5.1: the reply's line is the
+    /// picture's, the steward's answer in its place in the order.
+    #[test]
+    fn the_reply_reads_the_stewards_answer() {
+        let dressed = || TurnFacts {
+            steward: steward(Some("米色开衫")),
+            ..Default::default()
+        };
+        let line = |f: &TurnFacts, plan: &ActionPlan, carried: Option<&str>| {
+            f.reply_outfit(plan, carried.map(String::from))
+        };
+        let f = dressed();
+        assert_eq!(line(&f, &plan(None), None).as_deref(), Some("米色开衫"));
+        assert_eq!(
+            line(&f, &plan(None), Some("毛衣")).as_deref(),
+            Some("米色开衫")
+        );
+        for ask in [asked(None, Some("女仆装")), asked(None, None)] {
+            let f = TurnFacts {
+                asked: Some(ask),
+                ..dressed()
+            };
+            assert_eq!(line(&f, &plan(None), None).as_deref(), Some("米色开衫"));
+        }
+        let f = TurnFacts {
+            accessory: Some(Accessory::Necklace),
+            ..dressed()
+        };
+        assert_eq!(
+            line(&f, &plan(None), None),
+            Some(format!("米色开衫，{}", Accessory::Necklace.worn()))
+        );
+        let f = TurnFacts {
+            torn: true,
+            ..dressed()
+        };
+        assert_eq!(
+            line(&f, &plan(None), None).as_deref(),
+            Some("米色开衫，在战斗中被撕破了大半")
+        );
+        let f = TurnFacts {
+            undress: Some(Undress::Half),
+            ..dressed()
+        };
+        assert_eq!(
+            line(&f, &plan(None), None),
+            Some(half_undressed("米色开衫"))
+        );
+        // The engine's clothing and the plan's come first.
+        let f = TurnFacts {
+            engine_clothing: Some("泳衣".into()),
+            ..dressed()
+        };
+        assert_eq!(line(&f, &plan(None), None).as_deref(), Some("泳衣"));
+        assert_eq!(
+            line(&dressed(), &plan(Some("运动背心")), None).as_deref(),
+            Some("运动背心")
+        );
+    }
+
+    /// A chain that gave no answer leaves the reply's line as it is without a
+    /// steward.
+    #[test]
+    fn a_steward_without_an_answer_leaves_the_reply_outfit() {
+        let f = TurnFacts {
+            steward: steward(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.reply_outfit(&plan(None), Some("毛衣".into())).as_deref(),
+            Some("毛衣")
+        );
+        assert_eq!(f.reply_outfit(&plan(None), None), None);
+        let f = TurnFacts {
+            asked: Some(asked(None, Some("女仆装"))),
+            ..f
+        };
+        assert_eq!(f.reply_outfit(&plan(None), None).as_deref(), Some("女仆装"));
     }
 
     #[test]
