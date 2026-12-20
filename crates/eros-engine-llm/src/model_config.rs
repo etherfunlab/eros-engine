@@ -938,6 +938,13 @@ pub struct TaskConfig {
     /// absent. Compiled at boot via `compile_output_regex` (fail-fast).
     #[serde(default)]
     pub output_regex: Vec<OutputRegexRule>,
+    /// The reply models that read a picture the user sends themselves (spec
+    /// 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-vision-
+    /// and-inline-softening-design.md §6.1), by bare model id. Read ONLY on
+    /// `[tasks.chat_companion]`; task-level, no per-tier override. Empty
+    /// when absent: no model sees, and `chat_vision` describes every picture.
+    #[serde(default)]
+    pub vision_models: Vec<String>,
     /// System instruction sent to the filter LLM; the assistant reply to
     /// rewrite is passed as a SEPARATE user message — this is NOT a template
     /// with placeholder substitution.
@@ -1984,6 +1991,15 @@ impl ModelConfig {
         self.tasks
             .get(task)
             .and_then(|t| t.model_name_display_override.clone())
+    }
+
+    /// Whether the reply model `bare_model_id` (no provider suffix) reads a
+    /// picture the user sends itself: it is in `[tasks.chat_companion]`'s
+    /// `vision_models`.
+    pub fn reply_model_sees(&self, bare_model_id: &str) -> bool {
+        self.tasks
+            .get("chat_companion")
+            .is_some_and(|t| t.vision_models.iter().any(|m| m == bare_model_id))
     }
 
     /// Resolve `output_filter` for `task`: tier override → task default → false.
@@ -5518,6 +5534,31 @@ retry_depth = 1
         let r = cfg.resolve("chat_companion", Some("gold"));
         assert_eq!(r.retry_depth, 1);
         assert_eq!(r.fallback_model, vec!["a/b".to_string()]);
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.1.
+    #[test]
+    fn reply_model_sees_reads_the_chat_companion_list() {
+        let listed = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"a/m\"\nvision_models = [\"a/m\", \"g\"]\n",
+        )
+        .unwrap();
+        assert!(listed.reply_model_sees("a/m"));
+        assert!(listed.reply_model_sees("g"));
+        assert!(!listed.reply_model_sees("b/m"));
+
+        let absent =
+            ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"a/m\"\n").unwrap();
+        assert!(!absent.reply_model_sees("a/m"));
+
+        // On another task the key is not read.
+        let elsewhere = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"a/m\"\n\
+             [tasks.chat_voice]\nmodel = \"a/m\"\nvision_models = [\"a/m\"]\n",
+        )
+        .unwrap();
+        assert!(!elsewhere.reply_model_sees("a/m"));
     }
 
     #[test]
