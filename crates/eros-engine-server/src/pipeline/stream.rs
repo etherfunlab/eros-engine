@@ -591,8 +591,8 @@ pub(crate) async fn describe_user_image(
         repo.record(eros_engine_store::image_events::ChatVisionEventInsert {
             llm_attempts: vision_attempts,
             gateway_errors: vision_gateways,
-            user_id: user_id,
-            session_id: session_id,
+            user_id,
+            session_id,
             message_id: user_message_id,
             status,
             image_url,

@@ -280,6 +280,15 @@ model_name_display_override = true
 #   # { models = ["x/y"], pattern = '...', replacement = "…" },  # replacement default "" = delete
 # ]
 
+# (belongs to the [tasks.chat_companion] table above)
+# Reply models that read a picture the user sends themselves, by bare model id
+# (no @provider suffix). Task-level only. When the model picked to answer first
+# is listed, the request carries the picture and [tasks.chat_vision] describes
+# it after the reply, for later turns; a fallback that is not listed gets the
+# same text without the picture. Any other turn is described first. Absent ⇒
+# no model sees.
+# vision_models = ["x-ai/grok-4.20"]
+
 # ── Optional output filter (OFF by default) ──────────────────────────────
 # Rewrites the chat reply through a second LLM before the client sees it.
 # Enable per-tier (or globally) with `output_filter` on [tasks.chat_companion]:
@@ -287,6 +296,13 @@ model_name_display_override = true
 #   output_filter = true                 # global default (default: false)
 #   [tasks.chat_companion.tiers.gold]
 #   output_filter = true                 # per-tier; overrides the global default
+#   [tasks.chat_companion.tiers.free]
+#   output_filter = "inline"             # the reply model softens its own reply
+#
+# With "inline" no second model runs: `inline_prompt` below is appended to the
+# reply model's system prompt on the turns `trigger` passes (`models` is read
+# against each served model), and the reply streams as usual. It is inert
+# without a non-blank inline_prompt; model / fallback / timing are not read.
 #
 # The filter only runs if BOTH output_filter is true AND this table exists with
 # a non-blank filter_prompt; otherwise it is inert. Only the FILTERED text is
@@ -325,8 +341,10 @@ model_name_display_override = true
 # i.e. the same set reported in the final frame's prompt_injected.
 #trigger      = { random = 0.3, models = ["x/y"], traits = { any = ["nsfw_boost"], when = "present" } }
 #timing       = "after_extract"   # or "before_extract"
+# Read only with output_filter = "inline": the instruction the reply model gets.
+#inline_prompt = "Keep this reply suggestive rather than explicit."
 #[tasks.chat_output_filter.tiers.gold]
-# per-tier may override model/fallback/retry_depth/filter_prompt/trigger/timing
+# per-tier may override model/fallback/retry_depth/filter_prompt/inline_prompt/trigger/timing
 # (NOT temperature/max_tokens/top_p/frequency_penalty/presence_penalty/
 #  repetition_penalty — those are task-level only, like every other task)
 #filter_prompt = "..."
