@@ -515,6 +515,35 @@ pub struct BurstOutcome {
     pub failures: Vec<eros_engine_llm::failure::AttemptFailure>,
 }
 
+/// The reply request as one hop sends it (spec 2026-12-20-no-earlier-scene-
+/// on-a-together-start-reply-model-vision-and-inline-softening-design.md
+/// §6.2, §7.2): without its picture when the hop's model cannot see
+/// (`sees`), and with `soften`, the deployment's softening instruction, as
+/// the last paragraph of its system prompt when the trigger fired for the
+/// hop. Borrowed when neither changes it, so a hop that takes the request as
+/// built copies nothing.
+fn shape_for_hop<'a>(
+    req: &'a eros_engine_llm::openrouter::ChatRequest,
+    sees: bool,
+    soften: Option<&str>,
+) -> std::borrow::Cow<'a, eros_engine_llm::openrouter::ChatRequest> {
+    let drops_picture = req.image_url.is_some() && !sees;
+    if !drops_picture && soften.is_none() {
+        return std::borrow::Cow::Borrowed(req);
+    }
+    let mut shaped = req.clone();
+    if drops_picture {
+        shaped.image_url = None;
+    }
+    if let Some(instruction) = soften {
+        if let Some(system) = shaped.messages.iter_mut().find(|m| m.role == "system") {
+            system.content.push_str("\n\n");
+            system.content.push_str(instruction);
+        }
+    }
+    std::borrow::Cow::Owned(shaped)
+}
+
 /// Per-burst driver: walks the model fallback chain, emits Meta/Delta/Done
 /// per attempt, persists each logical message before its Done, and yields
 /// a final Error{UpstreamUnavailable} if the chain exhausts. On a clean
@@ -796,11 +825,17 @@ pub(crate) fn drive_chat_burst_for(
                 let mut ttft_ms: Option<u64> = None;
                 let mut attempt_outcome: &'static str = "served";
 
-                // Borrow the shared request; only the served model differs per
-                // attempt, so no per-fallback clone of the (large) prompt.
+                // The shared request as this hop sends it: borrowed unless
+                // the hop changes it, so no per-fallback clone of the (large)
+                // prompt.
+                let hop_req = shape_for_hop(
+                    &req,
+                    state.model_config.reply_model_sees(&bare_model_id),
+                    None,
+                );
                 match tokio::time::timeout(
                     STREAM_OPEN_TIMEOUT,
-                    hop.client(&state.openrouter).execute_stream_as(&req, &hop.slug),
+                    hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
                 )
                 .await
                 {
@@ -1313,10 +1348,15 @@ pub(crate) fn drive_chat_burst_for(
             let attempt_started = std::time::Instant::now();
             let mut ttft_ms: Option<u64> = None;
             let mut attempt_outcome: &'static str = "served";
-            // Borrow the shared request; no per-fallback prompt clone.
+            // The shared request as this hop sends it, as in the live loop.
+            let hop_req = shape_for_hop(
+                &req,
+                state.model_config.reply_model_sees(&bare_model_id),
+                None,
+            );
             match tokio::time::timeout(
                 STREAM_OPEN_TIMEOUT,
-                hop.client(&state.openrouter).execute_stream_as(&req, &hop.slug),
+                hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
             )
             .await
             {
@@ -42282,6 +42322,66 @@ data: [DONE]\n\n"
 
     // ─── A turn that starts a together event (spec 2026-12-07-together-
     // turn-without-after-design.md) ───
+
+    // ─── The request as each hop sends it (spec 2026-12-20-no-earlier-scene-
+    // on-a-together-start-reply-model-vision-and-inline-softening-design.md
+    // §6.2, §7.2) ───
+
+    fn shaped_request(image_url: Option<&str>) -> eros_engine_llm::openrouter::ChatRequest {
+        let msg = |role: &str, content: &str| eros_engine_llm::openrouter::ChatMessage {
+            role: role.into(),
+            content: content.into(),
+        };
+        eros_engine_llm::openrouter::ChatRequest {
+            model: "a/m".into(),
+            messages: vec![msg("system", "SYSTEM"), msg("user", "你看")],
+            image_url: image_url.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    fn texts(req: &eros_engine_llm::openrouter::ChatRequest) -> Vec<&str> {
+        req.messages.iter().map(|m| m.content.as_str()).collect()
+    }
+
+    #[test]
+    fn shape_for_hop_borrows_a_request_it_leaves_alone() {
+        use std::borrow::Cow;
+        let plain = shaped_request(None);
+        assert!(matches!(
+            shape_for_hop(&plain, false, None),
+            Cow::Borrowed(_)
+        ));
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        assert!(matches!(
+            shape_for_hop(&pictured, true, None),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn shape_for_hop_drops_the_picture_for_a_hop_that_cannot_see() {
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        let blind = shape_for_hop(&pictured, false, None);
+        assert_eq!(blind.image_url, None);
+        assert_eq!(texts(&blind), vec!["SYSTEM", "你看"]);
+        let seeing = shape_for_hop(&pictured, true, None);
+        assert_eq!(seeing.image_url.as_deref(), Some("https://x/p.jpg"));
+    }
+
+    #[test]
+    fn shape_for_hop_appends_the_instruction_to_the_system_prompt() {
+        let plain = shaped_request(None);
+        let softened = shape_for_hop(&plain, false, Some("SOFTEN"));
+        assert_eq!(texts(&softened), vec!["SYSTEM\n\nSOFTEN", "你看"]);
+        // Both at once: no picture, and the instruction.
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        let both = shape_for_hop(&pictured, false, Some("SOFTEN"));
+        assert_eq!(both.image_url, None);
+        assert_eq!(texts(&both), vec!["SYSTEM\n\nSOFTEN", "你看"]);
+        // The original is untouched.
+        assert_eq!(texts(&pictured), vec!["SYSTEM", "你看"]);
+    }
 
     #[test]
     fn starts_event_compares_the_kind_and_the_words() {
