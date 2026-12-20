@@ -332,7 +332,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `love_animal` | `"dog"`、`"cat"`、`"cow"`、`"sheep"`、`"chicken"`、`"bird"`、`"penguin"`、`"monkey"`、`"human"`、`"none"`、`"scare"`、不写（默认）；其他值按不写读 | `short` 内部：前八个之一时 `animal_encounter` 3 倍，`bird` 时 `bird_encounter` 也 3 倍；`human`、`none`、`scare` 不改权重。哪个取值都不给这两个事件设门槛：怕动物的角色照样会遇到动物。每个取值各给她的回复 prompt 加一句；两个事件的提示都不点名动物 |
 | `carsick` | `true`、`false`、不写（默认） | 不改任何事件的权重。`true` 时 `on_a_bus`、`on_a_taxi` 和 `on_a_carriage` 的提示末尾多一句（见[交通工具](#交通工具)），并给她的回复 prompt 加一句 |
 | `avoidant` | `true`、`false`、不写（默认）；不是布尔值的按不写读 | 她的依恋类型：`true` 回避型，`false` 焦虑型，不写为安全型。没有事件读它。它决定她的 `confess`、`partner_up` 和 `propose` 数几个被判官评过的回合，以及几个回合结束冷战（见[她的依恋类型](#她的依恋类型)）；`true` 和 `false` 各给她的回复 prompt 加一句 |
-| `underwear` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 没有事件读它。为 `love` 或 `dislike` 时，`underwear` 或 `lingerie` 的 `ask_wear` 在判官之前掷的就是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）；两者各给她的回复 prompt 加一句，[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)也读它。在 `no_underwear` 里，这两种请求在掷骰之前就被世界拒掉，服装管家也不读这个键（见[世界规则](#世界规则)） |
+| `underwear` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 没有事件读它。为 `love` 或 `dislike` 时，`underwear` 或 `lingerie` 的 `ask_wear` 在判官之前掷的就是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）；两者各给她的回复 prompt 加一句，[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)也读它。在 `no_underwear` 里，这两种请求在掷骰之前就被世界拒掉，服装管家和她的回复 prompt 都不读这个键（见[世界规则](#世界规则)） |
 | `fighting`、`camping` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 没有事件读它们。为 `love` 或 `dislike` 时，`fight_together` 和 `spar_together` 在判官之前掷的是 `fighting`，代替 `risky`；`camp_together` 掷的是 `camping`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `decorum` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 事件的抽取不读它。`love` 让她在 `doing_makeup` 进行期间照常穿着，其他取值时她的衣服解开一半（见[化妆与换衣服](#化妆与换衣服)）；`love` 和 `dislike` 各给她的回复 prompt 加一句，服装管家也读它们 |
 | `music_taste` | 自由文本；留空按不写读 | 事件的抽取不读它。它给她的回复 prompt 加一句；`singing_together` 或 `disco_together` 进行期间，`正在经历` 里的那一项带上它（见[持续期间](#持续期间)） |
@@ -2182,7 +2182,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | nature 大类的地点，以及 `nature` | 她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走 | 每个款式 |
 
 - **拒绝。** 请她换一个没留下的款式的 `ask_wear`，在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官，而且不付任何代价：判官的 `[用户动作]` 行以 `，这次你不会答应` 结尾，款式所在分组的门槛和掷骰都轮不到。不带款式的请求从不被穿衣规矩拒绝。`custom` 在 `no_outerwear` 和 `leaf_clothes` 里被拒，在 `no_underwear` 里可以。
-- **`no_underwear` 里的 `underwear` 键。** 这个键读的两种请求，`underwear` 和 `lingerie`，都先被世界拒掉，轮不到掷骰；服装管家的 `[穿衣倾向]` 也不写这个键的那一行。她回复 prompt 里这个键的那句话照说。只有 `no_underwear` 去掉这一行：在 `no_outerwear` 和 `leaf_clothes` 里，服装管家照常读这个键。
+- **`no_underwear` 里的 `underwear` 键。** 这个键读的两种请求，`underwear` 和 `lingerie`，都先被世界拒掉，轮不到掷骰；服装管家的 `[穿衣倾向]` 不写这个键的那一行，她的回复 prompt 也不说这个键的那句话。只有 `no_underwear` 去掉它们：在 `no_outerwear` 和 `leaf_clothes` 里，两处都照常读这个键。
 - **这一行不碰的东西。** `strip`、`ask_strip` 和送衣服的 `gift` 和别的世界一样。这一行不改写之前存下的穿着，也不改卡上自己的 `clothing` 文字。不开服装管家时，没有哪一行给她定穿着，拒绝照样成立。
 - **`unclothed`。** 她的世界里有它时，根本不问服装管家，每个 `ask_wear` 都被拒（见[没有衣服的世界](#没有衣服的世界)）。
 

@@ -8,6 +8,8 @@
 
 Every wire change is added: no field, route, frame or value is removed or renamed. Migration `0100` adds one table. **Fame** is new: how the user's actions are received, one value per user shared by every persona they talk to, moved by the answers their actions get, and read beside goodwill by the roll before the judge on an action.
 
+The other notes for this release are [the steward's answer in the reply](v3-1-4-the-stewards-answer-in-the-reply.md).
+
 **Design:** [`2026-12-19-fame-design.md`](../superpowers/specs/2026-12-19-fame-design.md)
 
 The rules are in:

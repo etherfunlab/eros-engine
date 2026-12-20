@@ -65,7 +65,10 @@ action dispatch        inline `match plan.action_type` in run_stream:
        │
        ▼
 chat exec              if Some(req): state.openrouter.execute(req).await?
-                       (reply_text_image: the image composer is tokio::spawn'ed
+                       (reply_text_image: the wardrobe steward, when the
+                        picture needs it, is asked first and awaited up to
+                        2 s, so the reply reads the outfit the picture is
+                        composed from; the image composer is tokio::spawn'ed
                         before the chat call and joined after the text reply
                         streams — the compose hop hides under the chat call;
                         a picture stores her outfit to chat_scene_state)
