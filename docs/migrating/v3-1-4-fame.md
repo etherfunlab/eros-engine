@@ -50,7 +50,11 @@ Fame reaches no prompt, composer input or reply text. A custom judge prompt need
 ## Deployments
 
 1. **Run `migrate`, then start the new image.** Migration `0100` creates one table; an older image never names it, so the previous image keeps working against the migrated database.
-   - The new image against the unmigrated database fails both affinity reads; fails the whole answer transaction of every action but `tip` and `break_up`, so the stored answer, the event an accepted together action places, the status change of an accepted `propose`, a gift's item and the journal moment are all lost, and an accepted `date` does not open (the turn is still answered and the failure is logged); and fails the erase route after it has committed its tombstone (a repeat call once the table exists completes the erasure). Its fame read fails open to `0`.
+   The new image against the unmigrated database:
+   - fails both affinity reads;
+   - fails the whole answer transaction of every action but `tip` and `break_up`: the stored answer, the event an accepted together action places, the status change of an accepted `propose`, a gift's item and the journal moment are all lost, and an accepted `date` does not open. The turn is still answered and the failure is logged;
+   - fails the erase route after it has committed its tombstone. A repeat call once the table exists completes the erasure;
+   - reads fame as `0` on every action turn, as its read fails open.
 2. **A second deployment on the same database** starts its new image only after that `migrate`, for the same reason.
 3. Nothing else to run: no config key.
 
