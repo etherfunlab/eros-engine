@@ -111,6 +111,7 @@ allow_traits = ["tag_a"]                    # optional, overrides task-level all
 | `tasks.<name>.allow_traits` | `Array<String>` | 否 | 此任务的 prompt-trait allow-list（三态：缺失 = 不设门控；`[]` = 丢弃所有 trait；`["a","b"]` = 白名单）。找不到匹配的 tier 块时使用。 |
 | `tasks.<name>.tiers.<tier>` | 子表 | 否 | Per-tier 覆盖。可设置 `model`、`fallback`（或用 `model_preset` 代替这两个）、`allow_traits` 和/或 `retry_depth`。不覆盖 `temperature`、`max_tokens`、`top_p`、`frequency_penalty`、`presence_penalty` 或 `repetition_penalty`——这六个都只在任务级生效。**`<name>` 只能是 `chat_companion` 或 `chat_output_filter`**——其余任务都按无 tier 解析，在它们下面写 tier 块会拒绝启动（见上）。 |
 | `tasks.chat_companion.input_filter` | `bool` \| `f64` | 否 | 用户输入改写 filter 的全局 trigger。仅可在 `chat_companion` 的任务级配置中设置（无 per-tier 覆盖）。`false`/缺失 = 关闭，`true` = 每轮执行，`0.8` = 约 80% 的轮次执行（超出 `[0.0, 1.0]` 的数字会被拒绝）。参见“`input_filter`”。 |
+| `tasks.chat_companion.vision_models` | `Array<String>` | 否 | 自己读用户所发图片的回话模型，写裸 model id。仅可在 `chat_companion` 的任务级配置中设置（无 per-tier 覆盖）。缺失或为空 = 没有。参见“[由回话模型自己看图](#由回话模型自己看图)”。 |
 | `tasks.chat_companion.tones` | table | 否 | 聊天语气：`{ emotional = <f64>, focused = <f64>, erotic = <f64>, mean = <f64>, drowsy = <f64> }`，各为 `[0.0, 1.0]` 内的概率。仅可在 `chat_companion` 的任务级配置中设置（无 per-tier 覆盖）。哪个键缺失或为 `0`，哪种语气就关闭；超出范围的值、或这五个以外的语气名会拒绝启动。参见“`tones`”。 |
 | `tasks.<name>.description` | `String` | 否 | 文档字段，代码忽略。 |
 
@@ -349,7 +350,7 @@ params = { reasoning = { enabled = false } }
 
 #### 启用 filter
 
-`output_filter` 是 `[tasks.chat_companion]` 上的 bool 标志。它充当任务级默认值，任何 tier 子表都可以覆盖：
+`[tasks.chat_companion]` 上的 `output_filter` 取 `false`、`true` 或 `"inline"`。`true` 跑本节描述的第二个模型；`"inline"` 改由回话模型软化自己的回复（[见下文](#inline--由回话模型自己软化)）。其他取值会拒绝启动。它充当任务级默认值，任何 tier 子表都可以覆盖：
 
 ```toml
 [tasks.chat_companion]
@@ -357,6 +358,9 @@ output_filter = true              # task-level default; applies when no matching
 
 [tasks.chat_companion.tiers.gold]
 output_filter = true              # per-tier override; takes precedence over the task default
+
+[tasks.chat_companion.tiers.free]
+output_filter = "inline"          # this tier's reply model softens its own reply
 ```
 
 解析遵循与其他所有 `chat_companion` 字段相同的优先级：
@@ -418,10 +422,11 @@ filter_prompt = "..."            # any field is optional; falls back to the defa
 | `presence_penalty` | `f32` | 缺失 | OpenAI 风格的 presence penalty，`[-2.0, 2.0]`。未设置时省略。 |
 | `repetition_penalty` | `f32` | 缺失 | 重复惩罚，`(0.0, 2.0]`（`1.0` 为恒等值）。未设置时省略。 |
 | `filter_prompt` | `String` | — | **filter 生效的必要条件。** 发送给 filter 模型的 system/instruction prompt。空白或缺失 → filter 不生效。 |
+| `inline_prompt` | `String` | — | 仅在 `output_filter = "inline"` 时读取：追加到回话模型 system prompt 的那段指令。空白或缺失 → 不生效。[见下文](#inline--由回话模型自己软化)。 |
 | `trigger` | inline table | 缺失（每轮） | 决定何时应用 filter 的 AND 门控。省略整个 key 即过滤每个符合条件的轮次。 |
 | `timing` | `"after_extract"` \| `"before_extract"` | `"after_extract"` | 控制 extract（memory/insight/affinity）读取原始文本还是过滤后文本（见下文）。 |
 
-Per-tier 子表（`[tasks.chat_output_filter.tiers.<tier>]`）可以覆盖 `model`、`fallback`、`retry_depth`、`filter_prompt`、`trigger` 和 `timing`；tier 中省略的字段会回退到默认的 `[tasks.chat_output_filter]` 块。**`temperature`、`max_tokens` 以及四个采样旋钮仅限任务级**（per-tier 子表不覆盖它们——与其他所有任务相同）。
+Per-tier 子表（`[tasks.chat_output_filter.tiers.<tier>]`）可以覆盖 `model`、`fallback`、`retry_depth`、`filter_prompt`、`inline_prompt`、`trigger` 和 `timing`；tier 中省略的字段会回退到默认的 `[tasks.chat_output_filter]` 块。**`temperature`、`max_tokens` 以及四个采样旋钮仅限任务级**（per-tier 子表不覆盖它们——与其他所有任务相同）。
 
 #### `trigger` 谓词
 
@@ -456,13 +461,33 @@ Per-tier 子表（`[tasks.chat_output_filter.tiers.<tier>]`）可以覆盖 `mode
 
 只有**过滤后**文本会写入 `chat_messages` 并显示给客户端。当 `timing = "after_extract"`（默认）时，原始文本在内部供 extract 使用，随后被丢弃。因此历史重放显示的是过滤后的版本。
 
+#### `"inline"` — 由回话模型自己软化
+
+`output_filter = "inline"` 时不跑第二个模型，由回话模型软化自己的回复：trigger 通过的轮次，`inline_prompt` 原样追加为它 system prompt 的最后一段，回复照常流式送出。
+
+```toml
+[tasks.chat_companion.tiers.free]
+output_filter = "inline"
+
+[tasks.chat_output_filter]
+inline_prompt = "Keep this reply suggestive rather than explicit."
+trigger = { traits = { any = ["nsfw_boost"], when = "absent" } }
+```
+
+- `[tasks.chat_output_filter]` 存在、且解析出的 `inline_prompt`（先 tier 块，再任务块）非空白时才生效，否则不起作用。
+- `trigger` 就是改写式 filter 读的那个 key。`random` 每轮抽一次，`traits` 读实际注入的 tag；`models` 按回复链试到的每个模型分别判断，所以列表没点名的 fallback 发出的 prompt 不带这段指令。
+- `model`、`fallback`、`retry_depth`、`timing`、`filter_prompt` 和采样旋钮都不读，只写 `inline_prompt` 和 `trigger` 的块是合法的。`filter_prompt` 与 `inline_prompt` 可以放在同一个块里：开关决定读哪一个，所以把某一档从一种做法换成另一种只改一个值。
+- 一档只跑其中一种，不会两种同时跑。`output_regex` 和平常一样生效。
+- 回复所在的行会记下来：`metadata.inline_filter` 存 trigger 里实际触发的谓词，写法与改写式 filter 的 `filter_triggers` 相同，trigger 没有谓词时是 `{}`。`filter_model`、`pre_filter_content` 和 `filter_triggers` 不写，`final.filtered` 仍为 `false`，因为客户端收到的就是模型自己的输出。某一跳在气泡打开之后失败会留下它自己的一条空行，那一跳的 prompt 带了指令时这条行上也有这个 key。
+- 群聊轮次同样生效，按发言者逐个判断。
+
 #### SSE `final` frame 字段
 
 chat SSE stream 结束时发出的 `final` event 包含几个新字段。无论 filter 是否运行，这些字段始终会在 frame 发出时存在。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `filtered` | `bool` | 当前轮次客户端收到的是非原始输出时为 `true`——由 regex 过滤（`output_regex`）、LLM `output_filter` 或两者同时触发时置为 `true`；否则为 `false`。 |
+| `filtered` | `bool` | 当前轮次客户端收到的是非原始输出时为 `true`——由 regex 过滤（`output_regex`）、改写式 `output_filter` 或两者同时触发时置为 `true`；否则为 `false`。由回话模型软化的轮次不置位。 |
 | `retries_chat` | `u32` | chat 模型调用消耗的 fallback 重试次数（0 = primary 成功）。 |
 | `retries_filter` | `u32` | filter 模型调用消耗的 fallback 重试次数（0 = primary 成功或 filter 未运行）。 |
 | `prompt_injected` | `Array<String>` \| `null` | 当前轮次注入 prompt 的 trait tag；若无则为 `null`。与 filter 无关。 |
@@ -694,7 +719,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | `chat_image_prompt_compose` | `pipeline::stream`，以及生活事件的图走 `pipeline::proactive`（出图 prompt 合成器；**图片轮次必需** —— PDE judge 不再写种子，未配置该任务时引擎报 可发图=否 并把图片动作降级为纯文本。它从当轮上下文生成 prompt，返回 JSON `{prompt, caption}`；`caption` 落到 `metadata.image.caption`，是聊天历史与 judge transcript 实际读取的字段） | live（图片必需） |
 | `chat_image_edit_compose` | `routes::image_edit`，通过 `resolve_image_edit_compose()`（`POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` 的图片-EDIT 合成器；根据一条指令改写角色已发过的图。**即便对该端点本身也是可选的**——块缺失时端点走 `[tasks.chat_image_prompt_compose]` 的模型链与参数，配上引擎内置的编辑 prompt；两块都缺失时端点回 501） | live（可选） |
 | `chat_video_prompt_compose` | `pipeline::video::run`，由 `routes::video_compose` 通过 `resolve_video_prompt_compose()` 启动（`POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 的视频提示词合成器：为她发过的一张图写一行简短的图生视频指示，只写图给不了的东西；需要能看图的模型。`filter_prompt` 可选，不写用内置提示词；任务块缺失时两条路由都返回 501。见[下文](#taskschat_video_prompt_compose--视频提示词合成器opt-in)） | live（opt-in） |
-| `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
+| `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON，回话模型列在 `vision_models` 里时改在回复之后；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
 | `group_director` | `pipeline::group`，通过 `resolve_group_director()`（群聊导演：一次流式调用为群聊轮次选出发言者；缺失 ⇒ 所有成员按加入顺序依次发言；任务块存在但 `filter_prompt` 为空白则拒绝启动） | live（opt-in） |
 | `chat_product_qa` | `pipeline::stream`，通过 `resolve_product_qa()`（PDE `product_qa` 动作的出戏产品问答执行器；任务块缺失或 `filter_prompt` 为空白时关闭；还需要 LLM PDE 已启用） | live（opt-in） |
 | `affinity_evaluation` | `pipeline::post_process`（每轮好感度裁决——四个档位线轴加 warmth/patience 两个 1..3 绝对档，由引擎侧换算；每个 Reply 轮次后以 fire-and-forget 方式运行；**不接受 `filter_prompt`** —— 该 prompt 由引擎持有，设置该键会拒绝启动——**任何写法都算，包括显式留空**。与这里其它任务不同，空白在这里不等于"关闭"，请直接不写这个键。见 issue #210） | live |
@@ -1308,13 +1333,33 @@ Deliver the full intent and tone of what was asked for. Do not soften, sanitize,
 
 ### `[tasks.chat_vision]` — 图片输入（视觉预处理阶段，opt-in）
 
-当 chat 轮次携带 `image_url` 时，引擎运行 `resolve_vision()` 获取支持视觉的模型和 `filter_prompt`，调用该模型将图片描述为固定 JSON schema（`description`、`ocr_text`、`people`、`scene`），并在主 chat 调用前将结果融入面向用户的 prompt。主 `chat_companion` 模型仍然只处理文本。
+当 chat 轮次携带 `image_url` 时，引擎运行 `resolve_vision()` 获取支持视觉的模型和 `filter_prompt`，调用该模型将图片描述为固定 JSON schema（`description`、`ocr_text`、`people`、`scene`），并在主 chat 调用前将结果融入面向用户的 prompt。主 `chat_companion` 模型仍然只处理文本，除非它列在 `vision_models` 里（[见下文](#由回话模型自己看图)）。
 
 此功能**默认关闭**，仅当此任务块存在且 `filter_prompt` 非空白时激活。`retry_depth` 默认为 `1`（primary + 第一个 fallback）。请选择支持视觉的模型；示例使用 `google/gemini-3.1-flash-lite`。
 
 除本块自身的 key 外，其他 wire 参数通过限定 `tasks = ["chat_vision"]` 的 `[[providers.<name>.body]]` 规则送达 describe 调用——reasoning 控制（`reasoning`、`reasoning_effort`）也走这条路。参见上文“`[[providers.<name>.body]]` — 自定义 body 参数”。
 
-调用点：`crates/eros-engine-server/src/pipeline/stream.rs`，通过 `model_config.rs` 中的 `resolve_vision()`。
+调用点：`crates/eros-engine-server/src/pipeline/stream.rs`（`describe_user_image`），通过 `model_config.rs` 中的 `resolve_vision()`。
+
+#### 由回话模型自己看图
+
+`[tasks.chat_companion]` 上的 `vision_models` 列出能看图的回话模型，写裸 model id（不带 `@provider` 后缀，匹配方式与 `output_regex` 的 `models` 相同）：
+
+```toml
+[tasks.chat_companion]
+vision_models = ["x-ai/grok-4.20"]
+```
+
+每轮由被选中先回答的那个模型决定一次。[BYOK](byok.zh.md) 轮次里它是终端用户自己的模型。
+
+- **在名单里。** 回复之前不跑 describe。回复请求在用户消息上带图片（一个 text 块，再一个 `image_url` 块），用户行写入 `metadata.image_seen: true`，describe 在回复之后的 post-process 里跑一次，给后面的轮次留下 `metadata.vision`。不在名单里的 fallback 发同样的文字，不带图片。
+- **不在名单里。** 这一轮与上文所述相同：先 describe，描述进 prompt，任何一跳都不带图片。
+
+用户消息在当轮和之后的轮次里读作：有 `metadata.vision` 时是描述；没有但有 `image_seen` 时是 `[用户发送了一张图片]` 这一行；两者都没有时是「图片内容无法识别」那一行。所以不配 `[tasks.chat_vision]` 也能用 `vision_models`，之后的轮次读到的就是这行占位。
+
+回话模型自己看图的那一轮，画图 composer 和服装管家读到的是占位；用户只发图不带文字时，记忆召回没有描述可以拿去检索。供应商取不到的图片会让名单里的每一跳像普通供应商错误一样失败，整条链都在名单里时就没有不带图也能回答的那一跳。
+
+这个 key 只在 `chat_companion` 上读，任务级。缺失或为空：没有模型看图。
 
 ### `[tasks.chat_product_qa]` — 出戏产品问答（opt-in）
 
@@ -1744,6 +1789,9 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `[tasks.chat_reaction]`（新任务，带 `probability` 键）与
   `[tasks.chat_video_prompt_compose]`（新任务）：v2.10.1 新增。默认都不存在，
   两者都没配的配置载入结果不变。
+- `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
+  `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
+  和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
 
 ## 此配置不控制的内容
 

@@ -134,7 +134,9 @@ Frame fields worth noting:
 
 **A failed turn in history.** A turn that ends in `error` did not take effect: affinity did not move, and an action turn's user row carries no `response`. It usually also leaves a `system_error` notice whose `user_message_id` names that user row. It leaves none when a failed reply attempt was already saved before the turn failed: the reply chain ran out with no fallback phrase to serve (none is configured, or the chain is BYOK-only, see [byok.md](byok.md)), or the turn timed out after a hop had already failed. The queue row then settles `done`, and history keeps each failed attempt's assistant row: empty, or the partial text it streamed. An async turn runs the same pipeline but gets up to `CHAT_QUEUE_MAX_ATTEMPTS` attempts: one that fails before any reply attempt was saved is retried, and only its last attempt is settled as above. One that fails after a reply attempt was saved is not retried.
 
-**Filtered turns stream too.** When the resolved LLM `output_filter` arms for
+**Filtered turns stream too.** A tier set to `output_filter = "inline"` is an
+ordinary streamed turn: the reply model softens its own reply and nothing is
+rewritten. When the rewriting `output_filter` arms for
 a turn (see [model-config.md](model-config.md)), the rewrite reaches the
 client as ordinary `delta` frames, not as one block at the end — the engine
 holds back the first 120 characters of the filter model's output long enough
@@ -757,6 +759,14 @@ and feeds the description into the reply. A malformed URL returns `422 Unprocess
 Entity` (`code: "unprocessable"`) as a pre-stream error. Vision is active only
 if `[tasks.chat_vision]` is configured with a non-blank `filter_prompt` (see
 [model-config.md](model-config.md)).
+
+When the model picked to answer is listed in `[tasks.chat_companion].vision_models`,
+the reply model is sent the picture itself and the describe runs after the reply,
+for later turns ([model-config.md](model-config.md#a-reply-model-that-reads-the-picture-itself)).
+The user row then carries `metadata.image_seen: true`, and `metadata.vision` once
+the describe has landed. The engine fetches nothing and stores no picture: the URL
+has to stay readable by the model provider until the reply and the describe are
+done, which is seconds after the turn.
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \

@@ -1311,6 +1311,7 @@ composer 自己定。她穿什么：
 
 被接受的一起做的动作，在请求带 `image`、部署配了 composer 时是一个出图回合，和被接受的 `photo`、`strip`、`ask_dancing` 一样：先是她的话，
 再是一条 `image_request`。合成器会被告知这个事件是她此刻的状态，所以图里画的就是它；在约会里什么都不写时，这个动作的种类只作为这一回合她的状态。
+起头这件事的那一回合（种类与正在进行的不同，或种类相同而词不同），合成器和服装管家不读在它之前的对话：`[最近场景]` 是 `（无）`，和被接受的 `ask_wear` 一样。接着做正在进行的那件事的动作则保留。
 被拒的只回文字。部署的 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，对每个天然组和激情组动作（`shower_together`、`bath_together`、
 `streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）的回复用 `emotional` 语气，接受、拒绝都一样，对 `quarrel_together` 的回复也是；
 其余一起做的动作不用。

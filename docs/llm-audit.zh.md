@@ -506,6 +506,16 @@ Venice 用 `429 MODEL_OVERLOADED` 和 `503 MODEL_AT_CAPACITY`，下一家又会�
 顶替掉了。没有这个键则说明该次尝试在展示任何文本之前就失败了。两次 `reason`
 相同的尝试，有没有这个键是实质性的区别。
 
+### `metadata.inline_filter`
+
+某一跳的 system prompt 里带了内联软化指令
+（[`output_filter = "inline"`](model-config.zh.md#inline--由回话模型自己软化)）时，
+它送出的 assistant 行、或它失败后留下的空行上会写这个 key：对这一跳触发的
+trigger 谓词，写法与 `filter_triggers` 相同，trigger 没有谓词时是 `{}`。它背后
+没有模型调用，所以没有 generation id；这一行的 `filter_model`、
+`pre_filter_content` 和 `filter_triggers` 保持改写式 filter 与 regex 过滤留下的
+样子。
+
 ### `task` 判别符
 
 `engine.chat_messages` 用同一对列承载三个调用点，靠每个元素的 `task` 区分。
@@ -757,6 +767,12 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 算 describe 成功率时，分母要按「走到了文字回复路径的带图轮次」算，不是
 所有带图轮次——不排除掉 ghost / product_qa / 纯图片回复轮次的查询会高估
 覆盖率。
+
+这一行在 describe 运行的地方写：回复之前；或者当图片直接交给了回话模型
+（[`vision_models`](model-config.zh.md#由回话模型自己看图)）时，在回复之后的
+post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。这种轮次
+如果在 post-process 开始之前就以 `error` 结束（回复链用尽且没有兜底话术可发，
+或请求没能构造出来），用户行上有这个 key，这张表里没有行。
 
 | 列 | 类型 | 含义 |
 |---|---|---|
