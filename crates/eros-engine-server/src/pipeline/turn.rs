@@ -441,9 +441,12 @@ impl TurnFacts {
     /// 2026-12-07-composer-scene-without-captions-design.md §4.1), and
     /// nothing on a turn that accepts an `ask_wear`, where every row of it
     /// predates the change (spec 2026-12-05-ask-wear-turn-picture-inputs-
-    /// design.md §4.1).
+    /// design.md §4.1), or on a turn that starts a together event, where
+    /// every row of it predates the event (spec 2026-12-20-no-earlier-scene-
+    /// on-a-together-start-reply-model-vision-and-inline-softening-design.md
+    /// §5).
     pub(crate) fn picture_scene<'a>(&self, scene: &'a str) -> &'a str {
-        if self.asked.is_some() {
+        if self.asked.is_some() || self.starts_event {
             ""
         } else {
             scene
@@ -1333,6 +1336,19 @@ mod tests {
         assert_eq!(f.picture_state().as_deref(), Some("在坐火车"));
         assert_eq!(f.picture_scene("上一轮的事"), "上一轮的事");
         assert_eq!(TurnFacts::default().picture_state(), None);
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §5.
+    #[test]
+    fn picture_scene_is_empty_on_a_turn_that_starts_an_event() {
+        let starting = TurnFacts {
+            starts_event: true,
+            ..Default::default()
+        };
+        assert_eq!(starting.picture_scene("用户: 上床"), "");
+        let continuing = TurnFacts::default();
+        assert_eq!(continuing.picture_scene("用户: 上床"), "用户: 上床");
     }
 
     /// Spec 2026-12-07-together-turn-without-after-design.md §4.2: on a turn

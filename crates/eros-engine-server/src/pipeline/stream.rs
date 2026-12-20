@@ -7791,12 +7791,15 @@ pub(crate) fn run_stream_with(
                 // stored place inside the window (spec 2026-12-04-turn-facts-
                 // and-scene-state-design.md §4.3, §6.4).
                 //
-                // Whether the turn starts a together event is read first, and
-                // only while the director is on: the one thing it decides is
-                // the place (spec 2026-12-07-together-turn-without-after-
-                // design.md §4.1).
+                // Whether the turn starts a together event is read first, with
+                // or without a director: it decides the place the director's
+                // answer gives (spec 2026-12-07-together-turn-without-after-
+                // design.md §4.1) and whether the picture reads the
+                // conversation from before (spec 2026-12-20-no-earlier-scene-
+                // on-a-together-start-reply-model-vision-and-inline-softening-
+                // design.md §5).
                 let starts = match doing {
-                    Some((kind, words, _)) if scene_director.is_some() => {
+                    Some((kind, words, _)) => {
                         let held = under_way(&state.pool, &current, kind).await;
                         starts_event(
                             Some((kind, words)),
@@ -42339,6 +42342,20 @@ data: [DONE]\n\n"
         notes: &[(i64, &str)],
         held: Option<Held>,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+        starting_turn_ending(pool, action, config, director, notes, held, 60).await
+    }
+
+    /// [`starting_turn`] with `held` ending `ends_in` minutes after the
+    /// message; a negative `ends_in` is an event that has already ended.
+    async fn starting_turn_ending(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        config: &str,
+        director: wiremock::ResponseTemplate,
+        notes: &[(i64, &str)],
+        held: Option<Held>,
+        ends_in: i64,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
         use futures_util::StreamExt;
         let (state, msg, mock, umid, instance) = prepare_scene_turn(
             pool,
@@ -42403,7 +42420,7 @@ data: [DONE]\n\n"
             .bind(msg.session_id)
             .bind(kind)
             .bind(since)
-            .bind(scene_moment() + chrono::Duration::minutes(60))
+            .bind(scene_moment() + chrono::Duration::minutes(ends_in))
             .bind(asked)
             .execute(pool)
             .await
@@ -42540,6 +42557,97 @@ data: [DONE]\n\n"
             state_place(&pool, instance).await.as_deref(),
             Some("和对方在山上")
         );
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §5: the picture of a turn that
+    /// starts a together event reads no `[最近场景]`. Every row of it is from
+    /// before the event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_picture_reads_nothing_from_before_it(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            &scene_tasks(),
+            answers("gen_d", r#"{"now":"在桑拿房里","after":"在山路上"}"#),
+            &[],
+            Some(("sauna_together", Some(UserAction::SaunaTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert!(
+                sent[0].contains("[最近场景]\n（无）\n\n"),
+                "{model}: {}",
+                sent[0]
+            );
+        }
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: whether the turn starts an event is read with the scene
+    /// director off as well.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_reads_nothing_from_before_it_without_a_director(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("sauna_together", Some(UserAction::SaunaTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: a foreground that has already ended counts as nothing under
+    /// way, so the action that follows it starts an event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_after_an_ended_event_reads_nothing_from_before_it(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn_ending(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("hiking_together", Some(UserAction::HikeTogether))),
+            -1,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: the action already under way sent again continues it, and
+    /// its picture keeps the conversation so far.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_continuation_keeps_the_scene(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("hiking_together", Some(UserAction::HikeTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_ne!(inputs["recent_scene"], "", "{inputs}");
     }
 
     /// Spec §4.1: within one kind the words decide. A `custom_together`'s
