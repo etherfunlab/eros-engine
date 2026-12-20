@@ -8,7 +8,6 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use eros_engine_core::events::Setting;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{wear_words, ItemKind, WearStyle};
 use eros_engine_llm::failure::AttemptFailure;
@@ -19,7 +18,7 @@ use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT
 use super::turn::{TurnFacts, WINDOW_MINUTES};
 use crate::prompt::{
     item_list, lucky_color, meta_str, persona_local_time, persona_traits, swimsuit, towel_line,
-    NowContext, WaterWear,
+    underwear_leaning, NowContext, WaterWear,
 };
 use crate::state::AppState;
 
@@ -112,9 +111,16 @@ fn topless_line(last: Option<&LastWorn>) -> String {
     }
 }
 
+/// How long a 1:1 `reply_text_image` turn waits for the steward before it
+/// builds the reply without its answer (spec 2026-12-19-steward-answer-in-
+/// the-reply-underwear-under-a-world-and-after-on-together-actions-design.md
+/// §5.1).
+pub(crate) const STEWARD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What [`dress`] concluded: the line for `[此刻穿着]` (`None` when the chain
 /// gave no answer), the `inputs.wardrobe` audit object, and the failed
 /// attempts under the task name `pde_wardrobe`.
+#[derive(Debug, Clone)]
 pub(crate) struct Dressed {
     pub clothing: Option<String>,
     pub audit: serde_json::Value,
@@ -295,7 +301,7 @@ fn steward_audit(
     if let Some(d) = decorum(persona) {
         v["decorum"] = d.into();
     }
-    if let Some(u) = underwear(persona) {
+    if let Some(u) = underwear_leaning(persona) {
         v["underwear"] = u.into();
     }
     if let Some(r) = world_rules(persona) {
@@ -326,24 +332,6 @@ fn decorum(persona: &CompanionPersona) -> Option<&'static str> {
     }
 }
 
-/// `underwear` as `love` or `dislike`; any other value reads as absent, and
-/// so does the key with `no_underwear` among her worlds (spec 2026-12-10-one-
-/// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-two-
-/// life-events-design.md §5.3).
-fn underwear(persona: &CompanionPersona) -> Option<&'static str> {
-    if persona_traits(persona)
-        .setting
-        .contains(Setting::NoUnderwear)
-    {
-        return None;
-    }
-    match meta_str(persona, "underwear") {
-        Some("love") => Some("love"),
-        Some("dislike") => Some("dislike"),
-        _ => None,
-    }
-}
-
 /// `[世界规则]` (spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-
 /// world-rules-four-give-items-and-two-life-events-design.md §5.3, §4.3): the
 /// clothing lines of her worlds, `；`-joined in the card's order. `None` when
@@ -359,7 +347,7 @@ fn world_rules(persona: &CompanionPersona) -> Option<String> {
 /// (`fear_cold: true`), `怕热` (`fear_heat: true`), `爱体面`
 /// (`decorum: love`) or `不在乎体面` (`decorum: dislike`), `爱穿好看的内衣`
 /// (`underwear: love`) or `不爱穿内衣` (`underwear: dislike`), neither with
-/// `no_underwear` among her worlds ([`underwear`]). `None` when no key does.
+/// `no_underwear` among her worlds ([`underwear_leaning`]). `None` when no key does.
 fn leanings(persona: &CompanionPersona) -> Option<String> {
     let lines: Vec<&str> = [
         leaning_flag(persona, "fear_cold").then_some("怕冷"),
@@ -371,7 +359,7 @@ fn leanings(persona: &CompanionPersona) -> Option<String> {
                 "不在乎体面"
             }
         }),
-        underwear(persona).map(|u| {
+        underwear_leaning(persona).map(|u| {
             if u == "love" {
                 "爱穿好看的内衣"
             } else {

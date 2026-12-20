@@ -2864,6 +2864,27 @@ pub(crate) fn lucky_color(persona: &CompanionPersona) -> Option<&str> {
         .filter(|c| !c.is_empty())
 }
 
+/// `underwear` as `love` or `dislike`, as the reply's trait sentence and the
+/// wardrobe steward read it; any other value reads as absent, and so does the
+/// key with `no_underwear` among her worlds (spec 2026-12-10-one-pass-over-
+/// the-worlds-the-nature-class-world-rules-four-give-items-and-two-life-
+/// events-design.md §5.3; spec 2026-12-19-steward-answer-in-the-reply-
+/// underwear-under-a-world-and-after-on-together-actions-design.md §5.2). The
+/// action roll reads the card's key, `PersonaTraits.underwear`.
+pub(crate) fn underwear_leaning(persona: &CompanionPersona) -> Option<&'static str> {
+    if persona_traits(persona)
+        .setting
+        .contains(eros_engine_core::events::Setting::NoUnderwear)
+    {
+        return None;
+    }
+    match meta_str(persona, "underwear") {
+        Some("love") => Some("love"),
+        Some("dislike") => Some("dislike"),
+        _ => None,
+    }
+}
+
 /// Her gaming taste (spec 2026-12-09-card-v1-6-1-design.md §3, §5.3):
 /// `art_metadata.gaming` when it is one of its six words (`nintendo`,
 /// `microsoft`, `sony`, `arcade`, `retro`, `none`); anything else reads as
@@ -3022,7 +3043,11 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         flag("likes_legs", "你喜欢对方的腿。"),
         gaming,
         animal,
-        taste("underwear", "你爱穿好看的内衣。", "你不爱穿内衣。"),
+        match underwear_leaning(persona) {
+            Some("love") => "你爱穿好看的内衣。",
+            Some(_) => "你不爱穿内衣。",
+            None => "",
+        },
         taste("fighting", "你爱打架。", "你不爱打架。"),
         taste("camping", "你爱露营。", "你不爱露营。"),
         either("lucky", "你运气一向很好。", "你运气一向很差。"),
@@ -11999,6 +12024,33 @@ mod tests {
         set_meta(&mut p, "love_animal", serde_json::json!("cat"));
         set_meta(&mut p, "underwear", serde_json::json!("love"));
         assert_eq!(trait_sentences(&p), "你喜欢猫。你爱穿好看的内衣。");
+    }
+
+    /// Spec 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
+    /// after-on-together-actions-design.md §5.2: with `no_underwear` among her
+    /// worlds the reply has neither underwear sentence; the action roll still
+    /// reads the card's key.
+    #[test]
+    fn the_underwear_key_is_silent_in_no_underwear_for_the_reply() {
+        use eros_engine_core::events::Taste;
+        use serde_json::json;
+        for setting in [json!("no_underwear"), json!(["modern", "no_underwear"])] {
+            for (word, taste) in [("love", Taste::Love), ("dislike", Taste::Dislike)] {
+                let mut p = fixture_persona();
+                set_meta(&mut p, "setting", setting.clone());
+                let without = trait_sentences(&p);
+                set_meta(&mut p, "underwear", json!(word));
+                assert_eq!(underwear_leaning(&p), None, "{setting} {word}");
+                assert_eq!(trait_sentences(&p), without, "{setting} {word}");
+                assert!(!trait_sentences(&p).contains("内衣"), "{setting} {word}");
+                assert_eq!(persona_traits(&p).underwear, taste, "{setting} {word}");
+            }
+        }
+        let mut p = fixture_persona();
+        set_meta(&mut p, "setting", json!("modern"));
+        set_meta(&mut p, "underwear", json!("dislike"));
+        assert_eq!(underwear_leaning(&p), Some("dislike"));
+        assert_eq!(trait_sentences(&p), "你不爱穿内衣。");
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
