@@ -824,7 +824,7 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 | 没有内容（只有失败），有推理 | `{"reasoning": "…"}` |
 | 没有内容，没有推理 | NULL |
 
-解析出的裁决在判官给出需求时带 `"needs"`。`inputs` 里有 `"needs"`：`[需求]` 行展示给判官的档位，没有时为 `null`。它还有 `"goodwill"`，即回合开始时读到的这段关系的 [goodwill](affinity-model.zh.md#goodwill)；goodwill 掷骰作用于这一轮时另有 `"goodwill_roll"`：在判官之前定下动作时是 `accept` 或 `refuse`，在她离线时放行文字轮次时是 `offline_reply`（否则不出现）。goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套）另有 `"accept_chance"`，即那一掷接受的概率；喜好掷骰被软化的回合另有 `"refuse_chance"`，即那一掷拒绝的概率。判官的提示词里这些都没有。
+解析出的裁决在判官给出需求时带 `"needs"`。`inputs` 里有 `"needs"`：`[需求]` 行展示给判官的档位，没有时为 `null`。它还有 `"goodwill"`，即回合开始时读到的这段关系的 [goodwill](affinity-model.zh.md#goodwill)；goodwill 掷骰作用于这一轮时另有 `"goodwill_roll"`：在判官之前定下动作时是 `accept` 或 `refuse`，在她离线时放行文字轮次时是 `offline_reply`（否则不出现）。带动作的回合另有 `"fame"`，即回合开始时读到的用户 [fame](affinity-model.zh.md#fame)，其他回合没有。在既不是加成的回合、也不是 `sex_together` 的动作上，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套）另有 `"accept_chance"`，即那一掷接受的概率；喜好掷骰被软化的回合另有 `"refuse_chance"`，即那一掷拒绝的概率。判官的提示词里这些都没有。
 
 调用回退到别的模型时，每次尝试的推理都会保留，按顺序拼接。判官只流出推理、没有内容时，本轮回退到规则引擎；该行状态为 `empty`，payload 为 `{"reasoning": "…"}`。推理是调判官 `filter_prompt` 时的回放语料。
 

@@ -1265,14 +1265,18 @@ A `sex_together` asked without protection takes the same roll, on one taste fold
 the card's `is_virgin` ([the passion group](#the-passion-group)).
 
 An action that no rule refused and no taste roll decided takes one more roll before the judge, on
-the relationship's [goodwill](affinity-model.md#goodwill), what she makes of the user: above 0 she
-takes it with a chance of `0.3 × goodwill`, below 0 she turns it down with a chance of
-`0.3 × |goodwill|`, and otherwise the judge decides. On a turn whose `fkk` undresses
-the pair the chance above 0 is `0.6 × goodwill`. On a `sex_together` asked without protection by
-a compatible pair she takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds
-from tier 3, whatever the goodwill ([goodwill](affinity-model.md#goodwill)). A decided outcome reaches the judge's
-`[用户动作]` line as the taste roll's does, and a refusal costs what a refusal of that action
-costs. `break_up` and `propose` are the judge's alone.
+the relationship's [goodwill](affinity-model.md#goodwill), what she makes of the user, and the
+user's [fame](affinity-model.md#fame), how their actions are received across every persona:
+with `net = 0.3 × goodwill + 0.3 × fame`, above 0 she takes it with a chance of `net`, below 0
+she turns it down with a chance of `|net|`, and otherwise the judge decides. A turn whose `fkk`
+undresses the pair and every `sex_together` read goodwill alone, never fame. On the first she
+takes it with a chance of `0.6 × goodwill` above 0 and turns it down with a chance of
+`0.3 × |goodwill|` below 0. On a `sex_together` asked without protection by a compatible pair she
+takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds from tier 3, whatever
+the goodwill ([goodwill](affinity-model.md#goodwill)). Any other `sex_together`, the protected
+one among them, takes `0.3 × goodwill` above 0 and `0.3 × |goodwill|` below. A decided outcome
+reaches the judge's `[用户动作]` line as the taste roll's does, and a refusal costs what a refusal
+of that action costs. `break_up` and `propose` are the judge's alone.
 
 **The fears.** A fear is not a taste of its own: it moves the taste an action is read by, and an
 action is rolled once, never twice.
@@ -1938,6 +1942,10 @@ A line in tier 1 drops into tier −1, and one in its bottom tier (bond −3, ch
 floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
 period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
 `chemistry`, or `both` for a two-line drop.
+
+Every refusal of an action other than `tip` and `break_up`, whoever made it and whether or not it
+drops a line, also costs the user `0.01` [fame](affinity-model.md#fame), and nothing softens that:
+what goodwill and the bond take off is off the line drop only.
 
 ### The passion group
 
@@ -3876,6 +3884,7 @@ choice's session with the two wordings in
 | The life choices and the cold war | unchanged: the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
 | Together actions | the rules before the judge still refuse (the passion gate, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's naturism action included |
 | Goodwill | its rolls run before the judge, so they act as with it: an action, an offline text turn and a text turn that may go unanswered are rolled as usual ([goodwill](affinity-model.md#goodwill)) |
+| Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
 | A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll still rolls; past them the rule engine accepts |
 | `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the rule engine accepts |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
@@ -3889,10 +3898,12 @@ choice's session with the two wordings in
   the passion gate and a machine's toilet; `world_ruled_out`, what her world refuses, and
   `naturism_taste`, `naturism` as her world reads it; `romance_ruled_out`, the gate of `strip`, of the
   passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
-- `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the goodwill roll on an action,
+- `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the roll on an action, on goodwill and fame,
   `lift_of` and `accept_chance`, what `fkk` and unprotected sex lift in it, `refusal_relief`, what
   comes off the card's refusal of unprotected sex, and `replies_offline`, the roll that answers a
   text turn while she is offline.
+- `crates/eros-engine-core/src/fame.rs`: `accept_value`, what an accepted action adds to fame,
+  `REFUSE_VALUE`, what a refusal costs it, and `in_roll`, the actions whose roll reads fame.
 - `crates/eros-engine-core/src/scope.rs::pair_read`: the pair as what the user starts reads it,
   an incompatible pair at chemistry tier 5 as a compatible one at tier 3.
 - `crates/eros-engine-core/src/events.rs`: categories and kinds, per-kind rules, gates, the
