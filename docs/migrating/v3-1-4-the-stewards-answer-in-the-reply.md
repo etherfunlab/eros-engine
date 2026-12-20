@@ -6,7 +6,9 @@
 - anyone who queries `engine.chat_images_events`;
 - cards with `no_underwear` among their worlds and the `underwear` key set.
 
-No migration, no wire change, and nothing a client has to do. Three places where two readers of one fact disagreed in a 1:1 turn now agree. [The other change of v3.1.4](v3-1-4-fame.md) is fame.
+No migration, no wire change, and nothing a client has to do. Three places where two readers of one fact disagreed in a 1:1 turn now agree.
+
+The other notes for this release are [fame](v3-1-4-fame.md).
 
 **Design:** [`2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-after-on-together-actions-design.md`](../superpowers/specs/2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-after-on-together-actions-design.md)
 
