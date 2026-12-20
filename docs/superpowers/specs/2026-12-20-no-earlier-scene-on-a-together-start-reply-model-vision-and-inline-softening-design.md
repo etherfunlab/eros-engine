@@ -153,21 +153,22 @@ after the describe it now gates and after the steward and the composer are spawn
 and the resolved model is handed to the three builders and to the group caller that shares
 them, so the draw still happens once per reply.
 
-- **Listed.** `chat_vision` is not called before the reply. The reply request's last user
-  message carries the picture. Each hop sends it by its own model: a listed hop sends the text
-  and the picture; a hop that is not listed sends the text with the neutral placeholder
-  `[用户发送了一张图片]` in front and no picture.
+- **Listed.** `chat_vision` is not called before the reply. The user row gets
+  `metadata.image_seen: true` (§6.5), so the request reads the row as it will on later turns:
+  the neutral placeholder `[用户发送了一张图片]` in front of the user's text. The request
+  carries the picture for its last user message. Each hop sends it by its own model: a listed
+  hop sends the text and the picture; a hop that is not listed sends the same text and no
+  picture.
 - **Not listed.** As today: `chat_vision` first, the description in front of the user's text,
   no picture on any hop.
 
-The user's text in a message that carries the picture is what the reply reads today without the
-description preamble: the text, or the "no text" marker for a picture alone.
+`ChatRequest` gains `image_url`, the picture of its last user message, sent as the block array
+`build_vision_body` already sends (`text`, then `image_url`). A request without one serialises
+byte-identically to today. The hop loops of the burst (live and buffered) send the request
+through one function that shapes it for the hop; §7 uses the same function.
 
-`ChatRequest` learns to carry one picture on a message; the wire shape is the block array
-`build_vision_body` already sends (`text`, then `image_url`). How `ChatMessage` holds it is the
-builder's call, as long as a request without a picture serialises byte-identically to today.
-The hop loops of the burst (live and buffered) send the request through one function that
-shapes it for the hop; §7 uses the same function.
+The drawn model travels on the turn's facts (`TurnFacts::reply_model`), which every reply
+builder already takes; a builder handed none resolves as today.
 
 ### 6.3 What the rest of the turn reads
 
@@ -188,13 +189,14 @@ ghosted turn writes neither today.
 
 ### 6.5 Later turns
 
-The user row of a picture the reply model read gets `metadata.image_seen: true`, written when a
-listed hop served the reply with the picture attached. `model_facing_user_text` reads a row with
+The user row of a picture handed to the reply model gets `metadata.image_seen: true`, written
+when the turn decides, before the request is built. `model_facing_user_text` reads a row with
 `image_url` as: the description when `vision` is there; else the neutral placeholder when
 `image_seen` is set; else today's "could not be recognised" line. So a deployment with
-`vision_models` and no `[tasks.chat_vision]` gets the neutral placeholder on later turns. *(My
-call: one key on the row. Without it a later turn would tell the model it never saw a picture
-it answered.)*
+`vision_models` and no `[tasks.chat_vision]` gets the neutral placeholder on later turns, and
+the turn itself reads its own row the same way. *(My call: one key on the row. Without it a
+later turn would tell the model it never saw a picture it answered. A turn whose listed hops
+all failed keeps the key; the placeholder is still the truer line.)*
 
 ### 6.6 Accepted losses
 
@@ -251,9 +253,7 @@ record moved to `metadata`.)*
 
 ## 8. Left to the builder
 
-- How `ChatMessage` carries a picture, and the name and place of the per-hop shaping function.
-- Whether the three reply builders or the turn attach the picture to the request, and how the
-  resolved model reaches the builders.
+- The name and place of the per-hop shaping function.
 - The type of `output_filter` after it takes a string, and the shape of the resolver's result.
 - How the describe runs beside the post-process tasks that do not read it.
 
@@ -264,7 +264,7 @@ record moved to `metadata`.)*
   the turn after.
 - §6: the wire body with and without a picture (the one without is byte-identical to today); a
   listed first hop sends the picture and calls no describe before the reply; a later hop that is
-  not listed sends the placeholder and no picture; a first hop that is not listed runs as today;
+  not listed sends the same text and no picture; a first hop that is not listed runs as today;
   post-process writes `metadata.vision` and one `chat_vision_events` row; the three readings of
   a stored row with `image_url`.
 - §7: the three values and a bad string; inert without the block or with a blank
