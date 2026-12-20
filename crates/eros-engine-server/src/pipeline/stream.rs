@@ -515,6 +515,182 @@ pub struct BurstOutcome {
     pub failures: Vec<eros_engine_llm::failure::AttemptFailure>,
 }
 
+/// Describe the picture a user message carries (`chat_vision`) and record
+/// it: the describe result merged into the row's `metadata.vision`, and
+/// exactly one `chat_vision_events` row, the not-configured case included —
+/// the only way to tell "no `[tasks.chat_vision]`" apart from "the describe
+/// ran and failed" in the audit trail. Returns the description once it is on
+/// the row. Fail-open: any failure returns `None`, and the picture reads as
+/// its placeholder.
+///
+/// Called before the reply for a reply model that cannot see, and from
+/// post-process for one handed the picture itself (spec 2026-12-20-no-
+/// earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+/// softening-design.md §6.4). A turn that reaches neither (ghosted, routed
+/// to product_qa, an image-only reply) writes no row: the table's
+/// denominator is "image-carrying turns that reach the text-reply path".
+pub(crate) async fn describe_user_image(
+    state: &AppState,
+    user_id: Uuid,
+    session_id: Uuid,
+    user_message_id: Uuid,
+    image_url: &str,
+    caption: &str,
+) -> Option<serde_json::Value> {
+    let (run, status) = match state.model_config.resolve_vision() {
+        Some(v) => {
+            let run = run_vision(state, session_id, &v, image_url, caption).await;
+            let status = if run.outcome.is_some() {
+                "ok"
+            } else {
+                "exhausted"
+            };
+            (run, status)
+        }
+        // No [tasks.chat_vision]: nothing was called, but the
+        // turn DID carry an image — recording that is the only
+        // way to tell this apart from a failed describe.
+        None => (
+            VisionRun {
+                outcome: None,
+                attempts: 0,
+                last_failure: None,
+                last_generation_id: None,
+                failures: Vec::new(),
+            },
+            "not_configured",
+        ),
+    };
+    let (vision_attempts, vision_gateways) = split_failures(&run.failures);
+    // Every reader re-reads the persisted row or is handed this value, so
+    // the picture follows the persisted outcome: described only when the
+    // write succeeded.
+    let mut described = None;
+    if let Some(out) = run.outcome.as_ref() {
+        match (ChatRepo { pool: &state.pool })
+            .set_user_image_vision(
+                user_message_id,
+                &out.vision,
+                &out.vision_model,
+                out.v_generation_id.as_deref(),
+            )
+            .await
+        {
+            Ok(()) => described = Some(out.vision.clone()),
+            Err(e) => {
+                tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+            }
+        }
+    }
+    let repo = eros_engine_store::image_events::ChatVisionEventRepo { pool: &state.pool };
+    // Fail-open AND bounded (Fix 3): a stalled pool or connection must not
+    // delay the caller behind an audit write that never returns. Still
+    // awaited, not detached, so write ordering holds — only bounded.
+    match tokio::time::timeout(
+        super::AUDIT_WRITE_TIMEOUT,
+        repo.record(eros_engine_store::image_events::ChatVisionEventInsert {
+            llm_attempts: vision_attempts,
+            gateway_errors: vision_gateways,
+            user_id,
+            session_id,
+            message_id: user_message_id,
+            status,
+            image_url,
+            vision: run.outcome.as_ref().map(|o| o.vision.clone()),
+            // A content-level failure (empty / unparseable /
+            // any invalidity reason) still means the last
+            // attempted model answered and was billed —
+            // `run.last_*` carries that identity so an
+            // `exhausted` row isn't wrongly blank. Transport
+            // failures never populate `run.last_*`.
+            generation_id: run
+                .outcome
+                .as_ref()
+                .and_then(|o| o.v_generation_id.as_deref())
+                .or(run.last_generation_id.as_deref()),
+            attempts: run.attempts,
+            last_failure: run.last_failure,
+        }),
+    )
+    .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "chat_vision_events: audit write failed");
+        }
+        Err(_) => {
+            tracing::warn!("chat_vision_events: audit write timed out");
+        }
+    }
+    described
+}
+
+/// Whether the model that answers first reads a picture itself: the first
+/// hop of the turn's chain, a BYOK model when the turn has one, is in
+/// `vision_models` (spec 2026-12-20-no-earlier-scene-on-a-together-start-
+/// reply-model-vision-and-inline-softening-design.md §6.2).
+fn first_hop_sees(
+    chain: &[crate::byok::ChatHop],
+    cfg: &eros_engine_llm::model_config::ModelConfig,
+) -> bool {
+    chain.first().is_some_and(|hop| {
+        cfg.reply_model_sees(&eros_engine_llm::provider::bare_model_id(&hop.slug))
+    })
+}
+
+/// `metadata` of a reply row with `inline_filter`: the predicates of the
+/// inline softening trigger that fired for the hop that served it, as the
+/// rewriting filter stores its own in `filter_triggers` (an empty object for
+/// a trigger with no predicate). Unchanged when none fired (spec 2026-12-20-
+/// no-earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+/// softening-design.md §7.3).
+fn inline_filter_metadata(
+    metadata: Option<serde_json::Value>,
+    fired: Option<&eros_engine_llm::model_config::FiredPredicates>,
+) -> Option<serde_json::Value> {
+    let Some(fired) = fired else {
+        return metadata;
+    };
+    let mut bag = match metadata {
+        Some(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    bag.insert(
+        "inline_filter".into(),
+        serde_json::to_value(fired).expect("FiredPredicates serializes"),
+    );
+    Some(serde_json::Value::Object(bag))
+}
+
+/// The reply request as one hop sends it (spec 2026-12-20-no-earlier-scene-
+/// on-a-together-start-reply-model-vision-and-inline-softening-design.md
+/// §6.2, §7.2): without its picture when the hop's model cannot see
+/// (`sees`), and with `soften`, the deployment's softening instruction, as
+/// the last paragraph of its system prompt when the trigger fired for the
+/// hop. Borrowed when neither changes it, so a hop that takes the request as
+/// built copies nothing.
+fn shape_for_hop<'a>(
+    req: &'a eros_engine_llm::openrouter::ChatRequest,
+    sees: bool,
+    soften: Option<&str>,
+) -> std::borrow::Cow<'a, eros_engine_llm::openrouter::ChatRequest> {
+    let drops_picture = req.image_url.is_some() && !sees;
+    if !drops_picture && soften.is_none() {
+        return std::borrow::Cow::Borrowed(req);
+    }
+    let mut shaped = req.clone();
+    if drops_picture {
+        shaped.image_url = None;
+    }
+    if let Some(instruction) = soften {
+        if let Some(system) = shaped.messages.iter_mut().find(|m| m.role == "system") {
+            system.content.push_str("\n\n");
+            system.content.push_str(instruction);
+        }
+    }
+    std::borrow::Cow::Owned(shaped)
+}
+
 /// Per-burst driver: walks the model fallback chain, emits Meta/Delta/Done
 /// per attempt, persists each logical message before its Done, and yields
 /// a final Error{UpstreamUnavailable} if the chain exhausts. On a clean
@@ -693,6 +869,18 @@ pub(crate) fn drive_chat_burst_for(
         // through the rules incrementally with a bounded holdback
         // (`StreamScrubber`), so a regex-only chain (the common production case)
         // now gets true streaming TTFT instead of full-generation buffering.
+        //
+        // The inline kind never buffers: the reply model softens its own
+        // reply by an instruction in the system prompt of each hop the
+        // trigger fires for, and streams live (spec 2026-12-20-no-earlier-
+        // scene-on-a-together-start-reply-model-vision-and-inline-softening-
+        // design.md §7.2). From here on `filter` is the rewriting filter.
+        let (filter, inline) = match filter {
+            Some(f) if f.kind == eros_engine_llm::model_config::OutputFilterKind::Inline => {
+                (None, Some(f))
+            }
+            rewrite => (rewrite, None),
+        };
         let llm_filter_arms = filter
             .as_ref()
             .map(|f| f.trigger.turn_level_pass(random_draw, &tag_refs))
@@ -796,11 +984,26 @@ pub(crate) fn drive_chat_burst_for(
                 let mut ttft_ms: Option<u64> = None;
                 let mut attempt_outcome: &'static str = "served";
 
-                // Borrow the shared request; only the served model differs per
-                // attempt, so no per-fallback clone of the (large) prompt.
+                // The shared request as this hop sends it: borrowed unless
+                // the hop changes it, so no per-fallback clone of the (large)
+                // prompt.
+                // Which of the inline trigger's predicates fired for this
+                // hop; `Some` puts the instruction in its prompt and on the
+                // rows it persists.
+                let inline_fired = inline
+                    .as_ref()
+                    .and_then(|f| f.trigger.should_filter(&bare_model_id, &tag_refs, random_draw));
+                let hop_req = shape_for_hop(
+                    &req,
+                    state.model_config.reply_model_sees(&bare_model_id),
+                    inline
+                        .as_ref()
+                        .filter(|_| inline_fired.is_some())
+                        .map(|f| f.filter_prompt.as_str()),
+                );
                 match tokio::time::timeout(
                     STREAM_OPEN_TIMEOUT,
-                    hop.client(&state.openrouter).execute_stream_as(&req, &hop.slug),
+                    hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
                 )
                 .await
                 {
@@ -1086,13 +1289,16 @@ pub(crate) fn drive_chat_burst_for(
                     truncated,
                     generation_id: last_gen_id.clone(),
                     filter_audit,
-                    metadata: if is_ghost_fallback {
-                        ghost_fallback_metadata(build_metadata(None, &[]), "empty_completion")
-                    } else if regex_ghost {
-                        ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
-                    } else {
-                        build_metadata(None, &[])
-                    },
+                    metadata: inline_filter_metadata(
+                        if is_ghost_fallback {
+                            ghost_fallback_metadata(build_metadata(None, &[]), "empty_completion")
+                        } else if regex_ghost {
+                            ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
+                        } else {
+                            build_metadata(None, &[])
+                        },
+                        inline_fired.as_ref(),
+                    ),
                     speaker_session_id,
                 };
                 if let Err(e) = chat_repo
@@ -1313,10 +1519,15 @@ pub(crate) fn drive_chat_burst_for(
             let attempt_started = std::time::Instant::now();
             let mut ttft_ms: Option<u64> = None;
             let mut attempt_outcome: &'static str = "served";
-            // Borrow the shared request; no per-fallback prompt clone.
+            // The shared request as this hop sends it, as in the live loop.
+            let hop_req = shape_for_hop(
+                &req,
+                state.model_config.reply_model_sees(&bare_model_id),
+                None,
+            );
             match tokio::time::timeout(
                 STREAM_OPEN_TIMEOUT,
-                hop.client(&state.openrouter).execute_stream_as(&req, &hop.slug),
+                hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
             )
             .await
             {
@@ -7791,12 +8002,15 @@ pub(crate) fn run_stream_with(
                 // stored place inside the window (spec 2026-12-04-turn-facts-
                 // and-scene-state-design.md §4.3, §6.4).
                 //
-                // Whether the turn starts a together event is read first, and
-                // only while the director is on: the one thing it decides is
-                // the place (spec 2026-12-07-together-turn-without-after-
-                // design.md §4.1).
+                // Whether the turn starts a together event is read first, with
+                // or without a director: it decides the place the director's
+                // answer gives (spec 2026-12-07-together-turn-without-after-
+                // design.md §4.1) and whether the picture reads the
+                // conversation from before (spec 2026-12-20-no-earlier-scene-
+                // on-a-together-start-reply-model-vision-and-inline-softening-
+                // design.md §5).
                 let starts = match doing {
-                    Some((kind, words, _)) if scene_director.is_some() => {
+                    Some((kind, words, _)) => {
                         let held = under_way(&state.pool, &current, kind).await;
                         starts_event(
                             Some((kind, words)),
@@ -8292,6 +8506,7 @@ pub(crate) fn run_stream_with(
                         });
                     let reaction_bg = crate::pipeline::post_process::ReactionTurn {
                         user_image: facts.user_image.clone(),
+                        pending_image: None,
                     };
                     tokio::spawn(async move {
                         crate::pipeline::post_process::run_with(
@@ -8312,123 +8527,64 @@ pub(crate) fn run_stream_with(
                     return;
                 }
 
-                // ── Image describe (chat_vision) — Reply turns with an image ──
-                // Runs before the input filter; both may fire (orthogonal). The
-                // describe result is merged into metadata.vision; the prompt
-                // builder folds it via model_facing_user_text. Fail-open: any
-                // failure keeps the turn text-only (placeholder covers an
-                // undescribed image). Run-once is guaranteed by the upsert
-                // idempotency gate — run_stream only runs on a fresh Insert.
-                // Every image-carrying turn that reaches THIS arm
-                // writes exactly one chat_vision_events row, including the
-                // not-configured case — that's the only way to tell "no
-                // [tasks.chat_vision]" apart from "the describe ran and
-                // failed" in the audit trail. A turn that never reaches this
-                // arm at all — ghosted, routed to product_qa, or an
-                // image-only reply (the early `return` above) — writes NO
-                // row: the describe never runs on those paths either
-                // (running one on a ghost turn would waste a paid call), so
-                // there is nothing to audit. The table's denominator is
-                // "image-carrying turns that reach the text-reply path", not
-                // every image-carrying turn.
+                // ── The picture the user sent — Reply turns with an image ──
+                // The chat model is drawn here, ahead of the request, so the
+                // first hop of the chain decides who reads the picture (spec
+                // 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+                // vision-and-inline-softening-design.md §6.2). The reply chain,
+                // BYOK hops first when the turn carries one (spec 2026-10-08
+                // §6.2), selects the BYOK primary: once per reply.
+                let reply_model = state
+                    .model_config
+                    .resolve("chat_companion", user_msg.tier.as_deref());
+                let chain = crate::byok::reply_chain(
+                    &eros_engine_llm::openrouter::ChatRequest {
+                        model: reply_model.model.clone(),
+                        fallback_model: reply_model.fallback_model.clone(),
+                        ..Default::default()
+                    },
+                    byok.as_ref(),
+                );
+                facts.reply_model = Some(reply_model);
+                // A first hop that sees is handed the picture itself: the row
+                // is marked, the request carries the picture, and the
+                // describe waits for post-process. Any other turn is
+                // described first, before the input filter; both may fire
+                // (orthogonal), and the prompt builder folds the result via
+                // model_facing_user_text. Run-once is guaranteed by the
+                // upsert idempotency gate — run_stream only runs on a fresh
+                // Insert. The composer, the steward and the secretary read
+                // the sent picture as the reply does (spec 2026-12-04-turn-
+                // facts-and-scene-state-design.md §4.4).
+                let mut pending_image: Option<String> = None;
                 if let Some(image_url) = user_msg.image_url.as_deref() {
-                    let (run, status) = match state.model_config.resolve_vision() {
-                        Some(v) => {
-                            let run = run_vision(
-                                &state,
-                                user_msg.session_id,
-                                &v,
-                                image_url,
-                                &user_msg.content,
-                            )
-                            .await;
-                            let status = if run.outcome.is_some() { "ok" } else { "exhausted" };
-                            (run, status)
-                        }
-                        // No [tasks.chat_vision]: nothing was called, but the
-                        // turn DID carry an image — recording that is the only
-                        // way to tell this apart from a failed describe.
-                        None => (
-                            VisionRun {
-                                outcome: None,
-                                attempts: 0,
-                                last_failure: None,
-                                last_generation_id: None,
-                                failures: Vec::new(),
-                            },
-                            "not_configured",
-                        ),
-                    };
-                    let (vision_attempts, vision_gateways) = split_failures(&run.failures);
-                    // The composer, the steward and the secretary read the
-                    // sent picture as the reply does: described, or the
-                    // placeholder (spec 2026-12-04-turn-facts-and-scene-
-                    // state-design.md §4.4). The reply re-reads the
-                    // persisted row, so the picture follows the persisted
-                    // outcome: described only when the write succeeded.
                     use crate::pipeline::turn::UserImage;
-                    let mut user_image = UserImage::Undescribed;
-                    if let Some(out) = run.outcome.as_ref() {
-                        match chat_repo
-                            .set_user_image_vision(
-                                user_msg.user_message_id,
-                                &out.vision,
-                                &out.vision_model,
-                                out.v_generation_id.as_deref(),
-                            )
-                            .await
-                        {
-                            Ok(()) => user_image = UserImage::Described(out.vision.clone()),
+                    let handed = first_hop_sees(&chain, &state.model_config)
+                        && match chat_repo.set_user_image_seen(user_msg.user_message_id).await {
+                            Ok(()) => true,
                             Err(e) => {
-                                tracing::warn!("stream: chat_vision metadata persist failed: {e}");
+                                tracing::warn!("stream: image_seen persist failed: {e}");
+                                false
                             }
-                        }
-                    }
-                    facts.user_image = Some(user_image);
-                    let repo = eros_engine_store::image_events::ChatVisionEventRepo {
-                        pool: &state.pool,
-                    };
-                    // Fail-open AND bounded (Fix 3): a stalled pool or
-                    // connection must not delay this reply turn behind
-                    // an audit write that never returns. Still awaited,
-                    // not detached, so write ordering holds — only
-                    // bounded.
-                    match tokio::time::timeout(
-                        super::AUDIT_WRITE_TIMEOUT,
-                        repo.record(eros_engine_store::image_events::ChatVisionEventInsert {
-                            llm_attempts: vision_attempts,
-                            gateway_errors: vision_gateways,
-                            user_id: user_msg.user_id,
-                            session_id: user_msg.session_id,
-                            message_id: user_msg.user_message_id,
-                            status,
+                        };
+                    facts.user_image = Some(if handed {
+                        pending_image = Some(image_url.to_string());
+                        UserImage::Seen
+                    } else {
+                        match describe_user_image(
+                            &state,
+                            user_msg.user_id,
+                            user_msg.session_id,
+                            user_msg.user_message_id,
                             image_url,
-                            vision: run.outcome.as_ref().map(|o| o.vision.clone()),
-                            // A content-level failure (empty / unparseable /
-                            // any invalidity reason) still means the last
-                            // attempted model answered and was billed —
-                            // `run.last_*` carries that identity so an
-                            // `exhausted` row isn't wrongly blank. Transport
-                            // failures never populate `run.last_*`.
-                            generation_id: run
-                                .outcome
-                                .as_ref()
-                                .and_then(|o| o.v_generation_id.as_deref())
-                                .or(run.last_generation_id.as_deref()),
-                            attempts: run.attempts,
-                            last_failure: run.last_failure,
-                        }),
-                    )
-                    .await
-                    {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(e)) => {
-                            tracing::warn!(error = %e, "chat_vision_events: audit write failed");
+                            &user_msg.content,
+                        )
+                        .await
+                        {
+                            Some(vision) => UserImage::Described(vision),
+                            None => UserImage::Undescribed,
                         }
-                        Err(_) => {
-                            tracing::warn!("chat_vision_events: audit write timed out");
-                        }
-                    }
+                    });
                 }
                 // ── User-input rewrite filter (Reply turns only) ──────────────
                 // Runs after the idempotency gate, before prompt assembly. The
@@ -8642,7 +8798,7 @@ pub(crate) fn run_stream_with(
                         &facts,
                     ).await
                 };
-                let (req, injected_tags) = match req_res {
+                let (mut req, injected_tags) = match req_res {
                     Ok(r) => r,
                     Err(e) => {
                         // Dropping `compose_handle` here (via the enclosing
@@ -8663,12 +8819,13 @@ pub(crate) fn run_stream_with(
                         return;
                     }
                 };
+                // The picture a first hop that sees was handed rides on the
+                // request; each hop sends it or not by its own model
+                // (`shape_for_hop`).
+                req.image_url = pending_image.clone();
                 // Optional fire-and-forget raw-prompt disk log (PROMPT_LOG_DIR).
                 // Logged once here — before the fallback-model send loop — so a
                 // turn that retries across models still produces exactly one file.
-                // The reply chain, BYOK hops first when the turn carries one
-                // (spec 2026-10-08 §6.2). Selects the BYOK primary: once per reply.
-                let chain = crate::byok::reply_chain(&req, byok.as_ref());
                 if let Some(dir) = state.config.prompt_log_dir.as_ref() {
                     let labels: Vec<String> = chain.iter().map(|h| h.audit.clone()).collect();
                     crate::prompt_log::spawn_write(
@@ -8978,6 +9135,7 @@ pub(crate) fn run_stream_with(
                 });
                 let reaction_bg = crate::pipeline::post_process::ReactionTurn {
                     user_image: facts.user_image.clone(),
+                    pending_image,
                 };
                 tokio::spawn(async move {
                     crate::pipeline::post_process::run_with(
@@ -21956,6 +22114,503 @@ data: [DONE]\n\n";
         );
     }
 
+    // ─── A reply model that reads the picture itself (spec 2026-12-20-no-
+    // earlier-scene-on-a-together-start-reply-model-vision-and-inline-
+    // softening-design.md §6) ───
+
+    /// The describe the `vis/m` mock of the sent-picture tests answers.
+    const CAT_ON_THE_BEACH: &str = "一只猫在沙滩";
+
+    /// A mock where `vis/m` describes [`CAT_ON_THE_BEACH`] and each model of
+    /// `chat` streams `REPLY`, or answers 500 when `false`.
+    async fn picture_sent_mock(chat: &[(&str, bool)]) -> wiremock::MockServer {
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        let describe = format!(
+            "{{\"description\":\"{CAT_ON_THE_BEACH}\",\"ocr_text\":\"\",\"people\":\"\",\"scene\":\"海边\"}}"
+        );
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("\"model\":\"vis/m\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "gv", "model": "vis/m",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "choices": [{"message": {"content": describe}}],
+            })))
+            .mount(&mock)
+            .await;
+        for (model, answers) in chat {
+            let body = format!(
+                "data: {{\"choices\":[{{\"delta\":{{\"content\":\"REPLY\"}}}}],\"usage\":{{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}},\"id\":\"g\",\"model\":\"{model}\"}}\n\ndata: [DONE]\n\n"
+            );
+            let response = if *answers {
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(body, "text/event-stream")
+            } else {
+                ResponseTemplate::new(500)
+            };
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains(format!("\"model\":\"{model}\"")))
+                .respond_with(response)
+                .mount(&mock)
+                .await;
+        }
+        mock
+    }
+
+    /// One 1:1 turn that sends the picture `https://x/y.png` with the text
+    /// `你看`, the judge off, under `config`: the frames and the user row.
+    async fn picture_sent_turn(
+        pool: &PgPool,
+        mock: &wiremock::MockServer,
+        config: &str,
+    ) -> (Vec<ProtocolFrame>, Uuid) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(config).unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let seed_meta = serde_json::json!({ "image_url": "https://x/y.png" });
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "你看",
+                "01J9999999999999999999999S",
+                "user",
+                Some(&seed_meta),
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id: umid,
+                session_id,
+                user_id,
+                instance_id,
+                content: "你看".into(),
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: Some("https://x/y.png".into()),
+                image: None,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            None,
+        )
+        .collect()
+        .await;
+        (frames, umid)
+    }
+
+    /// The bodies the mock received, in order, as `(model, body)`.
+    async fn bodies_sent(mock: &wiremock::MockServer) -> Vec<(String, serde_json::Value)> {
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                (body["model"].as_str().unwrap_or_default().to_string(), body)
+            })
+            .collect()
+    }
+
+    /// The content of the last `user` message of `body`.
+    fn last_user_content(body: &serde_json::Value) -> &serde_json::Value {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|m| m["role"] == "user")
+            .map(|m| &m["content"])
+            .expect("a user message")
+    }
+
+    async fn user_row_meta_of(pool: &PgPool, umid: Uuid) -> serde_json::Value {
+        sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+            .bind(umid)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    const SEEING: &str =
+        "[tasks.chat_companion]\nmodel = \"chat/m\"\nvision_models = [\"chat/m\"]\n\
+         [tasks.chat_vision]\nmodel = \"vis/m\"\nfilter_prompt = \"DESCRIBE\"\n";
+
+    /// Spec §6.2, §6.4: a listed first model gets the picture itself and is
+    /// not kept waiting for the describe, which runs once the reply is out.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_listed_first_model_reads_the_picture_itself(pool: PgPool) {
+        let mock = picture_sent_mock(&[("chat/m", true)]).await;
+        let (frames, umid) = picture_sent_turn(&pool, &mock, SEEING).await;
+        assert!(
+            frames.iter().any(
+                |f| matches!(f, ProtocolFrame::Delta { content, .. } if content.contains("REPLY"))
+            ),
+            "{frames:?}"
+        );
+        post_process_settles().await;
+
+        let sent = bodies_sent(&mock).await;
+        let chat = sent
+            .iter()
+            .position(|(m, _)| m == "chat/m")
+            .expect("a reply call");
+        let describe = sent
+            .iter()
+            .position(|(m, _)| m == "vis/m")
+            .expect("a describe call");
+        assert!(chat < describe, "the reply goes out before the describe");
+        assert_eq!(sent.iter().filter(|(m, _)| m == "vis/m").count(), 1);
+        let content = last_user_content(&sent[chat].1);
+        assert_eq!(content[0]["type"], "text", "{content}");
+        assert_eq!(
+            content[0]["text"], "[用户发送了一张图片]\n\n你看",
+            "{content}"
+        );
+        assert_eq!(content[1]["type"], "image_url", "{content}");
+        assert_eq!(
+            content[1]["image_url"]["url"], "https://x/y.png",
+            "{content}"
+        );
+
+        let meta = user_row_meta_of(&pool, umid).await;
+        assert_eq!(meta["image_seen"], true, "{meta}");
+        assert_eq!(meta["vision"]["description"], CAT_ON_THE_BEACH, "{meta}");
+        let statuses: Vec<String> = sqlx::query_scalar(
+            "SELECT status FROM engine.chat_vision_events WHERE message_id = $1",
+        )
+        .bind(umid)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(statuses, vec!["ok".to_string()]);
+    }
+
+    /// Spec §6.2: with a first model that is not listed the turn runs as
+    /// before: the describe first, its text in the request, no picture.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unlisted_first_model_is_described_first(pool: PgPool) {
+        let mock = picture_sent_mock(&[("chat/m", true)]).await;
+        let config = "[tasks.chat_companion]\nmodel = \"chat/m\"\n\
+             [tasks.chat_vision]\nmodel = \"vis/m\"\nfilter_prompt = \"DESCRIBE\"\n";
+        let (_frames, umid) = picture_sent_turn(&pool, &mock, config).await;
+        post_process_settles().await;
+
+        let sent = bodies_sent(&mock).await;
+        let chat = sent
+            .iter()
+            .position(|(m, _)| m == "chat/m")
+            .expect("a reply call");
+        let describe = sent
+            .iter()
+            .position(|(m, _)| m == "vis/m")
+            .expect("a describe call");
+        assert!(describe < chat, "the describe comes first");
+        assert_eq!(sent.iter().filter(|(m, _)| m == "vis/m").count(), 1);
+        let content = last_user_content(&sent[chat].1);
+        let text = content.as_str().expect("plain text content");
+        assert!(
+            text.contains(&format!("画面：{CAT_ON_THE_BEACH}")),
+            "{text}"
+        );
+        let meta = user_row_meta_of(&pool, umid).await;
+        assert!(meta.get("image_seen").is_none(), "{meta}");
+    }
+
+    /// Spec §6.2: a hop that is not listed, reached after a listed first hop,
+    /// sends the same text and no picture.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_unlisted_hop_gets_no_picture(pool: PgPool) {
+        let mock = picture_sent_mock(&[("chat/m", false), ("blind/m", true)]).await;
+        let config = "[tasks.chat_companion]\nmodel = \"chat/m\"\nfallback = [\"blind/m\"]\n\
+             vision_models = [\"chat/m\"]\n\
+             [tasks.chat_vision]\nmodel = \"vis/m\"\nfilter_prompt = \"DESCRIBE\"\n";
+        let (frames, _umid) = picture_sent_turn(&pool, &mock, config).await;
+        assert!(
+            frames.iter().any(
+                |f| matches!(f, ProtocolFrame::Delta { content, .. } if content.contains("REPLY"))
+            ),
+            "{frames:?}"
+        );
+        let sent = bodies_sent(&mock).await;
+        let seeing = sent
+            .iter()
+            .find(|(m, _)| m == "chat/m")
+            .expect("the listed hop");
+        assert!(last_user_content(&seeing.1).is_array());
+        let blind = sent
+            .iter()
+            .find(|(m, _)| m == "blind/m")
+            .expect("the fallback hop");
+        assert_eq!(
+            last_user_content(&blind.1),
+            "[用户发送了一张图片]\n\n你看",
+            "{}",
+            blind.1
+        );
+    }
+
+    #[test]
+    fn first_hop_sees_reads_the_first_hop_only() {
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"chat/m\"\nvision_models = [\"chat/m\"]\n",
+        )
+        .unwrap();
+        let hop = |slug: &str| crate::byok::ChatHop {
+            slug: slug.into(),
+            audit: slug.into(),
+            byok: None,
+        };
+        assert!(first_hop_sees(&[hop("chat/m"), hop("blind/m")], &cfg));
+        // A provider suffix is not part of the id the list names.
+        assert!(first_hop_sees(&[hop("chat/m@venice")], &cfg));
+        // An end user's own model first: it decides, whatever follows it.
+        assert!(!first_hop_sees(&[hop("gpt-x@mine"), hop("chat/m")], &cfg));
+        assert!(!first_hop_sees(&[], &cfg));
+    }
+
+    // ─── Softening by the reply model (spec 2026-12-20-no-earlier-scene-on-a-
+    // together-start-reply-model-vision-and-inline-softening-design.md §7) ───
+
+    /// One 1:1 text turn under `config` carrying `traits`: the frames and the
+    /// user row. The caller mounts the chat models.
+    async fn softened_turn(
+        pool: &PgPool,
+        mock: &wiremock::MockServer,
+        config: &str,
+        traits: &[&str],
+    ) -> (Vec<ProtocolFrame>, Uuid) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(config).unwrap();
+        state.output_regex = std::sync::Arc::new(cfg.compile_output_regex().unwrap());
+        state.model_config = std::sync::Arc::new(cfg);
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "hello there friend",
+                &Ulid::new().to_string(),
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id: umid,
+                session_id,
+                user_id,
+                instance_id,
+                content: "hello there friend".into(),
+                prompt_traits: traits
+                    .iter()
+                    .map(|tag| eros_engine_core::types::PromptTrait {
+                        tag: tag.to_string(),
+                        text: format!("TRAIT {tag}"),
+                    })
+                    .collect(),
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: None,
+                image: None,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            None,
+        )
+        .collect()
+        .await;
+        (frames, umid)
+    }
+
+    /// The system prompt of the request `model` was sent.
+    fn system_of(sent: &[(String, serde_json::Value)], model: &str) -> String {
+        let (_, body) = sent
+            .iter()
+            .find(|(m, _)| m == model)
+            .unwrap_or_else(|| panic!("no request to {model}"));
+        body["messages"][0]["content"].as_str().unwrap().to_string()
+    }
+
+    /// `(metadata, filter_model, pre_filter_content)` of the row that carries
+    /// the turn's reply. A hop that failed leaves an empty row of its own.
+    async fn reply_row_of(
+        pool: &PgPool,
+        umid: Uuid,
+    ) -> (serde_json::Value, Option<String>, Option<String>) {
+        sqlx::query_as(
+            "SELECT metadata, filter_model, pre_filter_content FROM engine.chat_messages \
+              WHERE user_message_id = $1 AND role = 'assistant' AND content <> ''",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    fn inline_config(chat: &str, trigger: &str) -> String {
+        format!(
+            "[tasks.chat_companion]\n{chat}\noutput_filter = \"inline\"\n\
+             [tasks.chat_output_filter]\ninline_prompt = \"SOFTEN\"\n{trigger}\n"
+        )
+    }
+
+    /// Spec §7.2, §7.3: the instruction is the last paragraph of the system
+    /// prompt of a hop the trigger names; the reply streams live, with no
+    /// second call, and its row records what fired.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_reaches_a_named_model(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config(
+            "model = \"deepseek/x\"",
+            "trigger = { models = [\"deepseek/x\"] }",
+        );
+        let (frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let sent = bodies_sent(&mock).await;
+        assert!(
+            system_of(&sent, "deepseek/x").ends_with("\n\nSOFTEN"),
+            "{}",
+            system_of(&sent, "deepseek/x")
+        );
+        assert_eq!(sent.len(), 1, "the reply is the only call: {sent:?}");
+        assert!(
+            frames.iter().any(
+                |f| matches!(f, ProtocolFrame::Delta { content, .. } if content.contains("REPLY"))
+            ),
+            "{frames:?}"
+        );
+        assert!(
+            frames.iter().any(|f| matches!(
+                f,
+                ProtocolFrame::Final {
+                    filtered: false,
+                    ..
+                }
+            )),
+            "{frames:?}"
+        );
+        let (meta, filter_model, pre_filter) = reply_row_of(&pool, umid).await;
+        assert_eq!(
+            meta["inline_filter"],
+            serde_json::json!({ "models": ["deepseek/x"] }),
+            "{meta}"
+        );
+        assert_eq!((filter_model, pre_filter), (None, None));
+    }
+
+    /// Spec §7.2: `models` is read per hop, so a fallback it does not name
+    /// sends the prompt without the instruction.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_skips_a_hop_models_does_not_name(pool: PgPool) {
+        let mock = picture_sent_mock(&[("named/m", false), ("plain/m", true)]).await;
+        let config = inline_config(
+            "model = \"named/m\"\nfallback = [\"plain/m\"]",
+            "trigger = { models = [\"named/m\"] }",
+        );
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let sent = bodies_sent(&mock).await;
+        assert!(system_of(&sent, "named/m").ends_with("\n\nSOFTEN"));
+        assert!(!system_of(&sent, "plain/m").contains("SOFTEN"));
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_none(), "{meta}");
+    }
+
+    /// Spec §7.2: the turn-level predicates gate the instruction as they
+    /// gate the rewriting filter.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_is_absent_when_traits_fail(pool: PgPool) {
+        let config = inline_config(
+            "model = \"deepseek/x\"",
+            "trigger = { traits = { any = [\"nsfw_boost\"], when = \"absent\" } }",
+        );
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &["nsfw_boost"]).await;
+        let system = system_of(&bodies_sent(&mock).await, "deepseek/x");
+        assert!(system.contains("TRAIT nsfw_boost"), "{system}");
+        assert!(!system.contains("SOFTEN"), "{system}");
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_none(), "{meta}");
+
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let system = system_of(&bodies_sent(&mock).await, "deepseek/x");
+        assert!(system.ends_with("\n\nSOFTEN"), "{system}");
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("inline_filter").is_some(), "{meta}");
+    }
+
+    /// Spec §7.3: a trigger with no predicate softens every reply and is
+    /// recorded as an empty object.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_trigger_softens_every_reply(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config("model = \"deepseek/x\"", "");
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        assert!(system_of(&bodies_sent(&mock).await, "deepseek/x").ends_with("\n\nSOFTEN"));
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["inline_filter"], serde_json::json!({}), "{meta}");
+    }
+
+    /// Spec §7.3: a regex strip on the same reply keeps its own audit.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn inline_softening_keeps_the_regex_audit(pool: PgPool) {
+        let mock = picture_sent_mock(&[("deepseek/x", true)]).await;
+        let config = inline_config(
+            "model = \"deepseek/x\"\n\
+             output_regex = [{ models = [\"deepseek/x\"], pattern = 'PLY', replacement = \"\" }]",
+            "",
+        );
+        let (_frames, umid) = softened_turn(&pool, &mock, &config, &[]).await;
+        let (meta, filter_model, pre_filter) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["inline_filter"], serde_json::json!({}), "{meta}");
+        assert_eq!(filter_model.as_deref(), Some("<regex>"));
+        assert_eq!(pre_filter.as_deref(), Some("REPLY"));
+    }
+
     /// The `exhausted` arm: `[tasks.chat_vision]` IS configured, the PRIMARY
     /// model's reply never parses as `ImageVision` (a CONTENT-level failure —
     /// the mock carries `model` / `id` / `usage`, just like a real billed
@@ -29174,6 +29829,7 @@ data: [DONE]\n\n"
         // ── 5. Build a ResolvedOutputFilter whose trigger fires (models=...). ───
         //      Hand-built (not via PDE) so the burst deterministically filters.
         let filter = eros_engine_llm::model_config::ResolvedOutputFilter {
+            kind: eros_engine_llm::model_config::OutputFilterKind::Rewrite,
             model: "fast/m".into(),
             fallback_model: vec![],
             temperature: 0.0,
@@ -29422,6 +30078,7 @@ data: [DONE]\n\n"
 
         // ── 5. LLM output filter that fires on mock/euryale. ───────────────────
         let filter = eros_engine_llm::model_config::ResolvedOutputFilter {
+            kind: eros_engine_llm::model_config::OutputFilterKind::Rewrite,
             model: "fast/m".into(),
             fallback_model: vec![],
             temperature: 0.0,
@@ -42280,6 +42937,66 @@ data: [DONE]\n\n"
     // ─── A turn that starts a together event (spec 2026-12-07-together-
     // turn-without-after-design.md) ───
 
+    // ─── The request as each hop sends it (spec 2026-12-20-no-earlier-scene-
+    // on-a-together-start-reply-model-vision-and-inline-softening-design.md
+    // §6.2, §7.2) ───
+
+    fn shaped_request(image_url: Option<&str>) -> eros_engine_llm::openrouter::ChatRequest {
+        let msg = |role: &str, content: &str| eros_engine_llm::openrouter::ChatMessage {
+            role: role.into(),
+            content: content.into(),
+        };
+        eros_engine_llm::openrouter::ChatRequest {
+            model: "a/m".into(),
+            messages: vec![msg("system", "SYSTEM"), msg("user", "你看")],
+            image_url: image_url.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    fn texts(req: &eros_engine_llm::openrouter::ChatRequest) -> Vec<&str> {
+        req.messages.iter().map(|m| m.content.as_str()).collect()
+    }
+
+    #[test]
+    fn shape_for_hop_borrows_a_request_it_leaves_alone() {
+        use std::borrow::Cow;
+        let plain = shaped_request(None);
+        assert!(matches!(
+            shape_for_hop(&plain, false, None),
+            Cow::Borrowed(_)
+        ));
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        assert!(matches!(
+            shape_for_hop(&pictured, true, None),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn shape_for_hop_drops_the_picture_for_a_hop_that_cannot_see() {
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        let blind = shape_for_hop(&pictured, false, None);
+        assert_eq!(blind.image_url, None);
+        assert_eq!(texts(&blind), vec!["SYSTEM", "你看"]);
+        let seeing = shape_for_hop(&pictured, true, None);
+        assert_eq!(seeing.image_url.as_deref(), Some("https://x/p.jpg"));
+    }
+
+    #[test]
+    fn shape_for_hop_appends_the_instruction_to_the_system_prompt() {
+        let plain = shaped_request(None);
+        let softened = shape_for_hop(&plain, false, Some("SOFTEN"));
+        assert_eq!(texts(&softened), vec!["SYSTEM\n\nSOFTEN", "你看"]);
+        // Both at once: no picture, and the instruction.
+        let pictured = shaped_request(Some("https://x/p.jpg"));
+        let both = shape_for_hop(&pictured, false, Some("SOFTEN"));
+        assert_eq!(both.image_url, None);
+        assert_eq!(texts(&both), vec!["SYSTEM\n\nSOFTEN", "你看"]);
+        // The original is untouched.
+        assert_eq!(texts(&pictured), vec!["SYSTEM", "你看"]);
+    }
+
     #[test]
     fn starts_event_compares_the_kind_and_the_words() {
         use eros_engine_core::events::EventKind::{
@@ -42338,6 +43055,20 @@ data: [DONE]\n\n"
         director: wiremock::ResponseTemplate,
         notes: &[(i64, &str)],
         held: Option<Held>,
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
+        starting_turn_ending(pool, action, config, director, notes, held, 60).await
+    }
+
+    /// [`starting_turn`] with `held` ending `ends_in` minutes after the
+    /// message; a negative `ends_in` is an event that has already ended.
+    async fn starting_turn_ending(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        config: &str,
+        director: wiremock::ResponseTemplate,
+        notes: &[(i64, &str)],
+        held: Option<Held>,
+        ends_in: i64,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
         use futures_util::StreamExt;
         let (state, msg, mock, umid, instance) = prepare_scene_turn(
@@ -42403,7 +43134,7 @@ data: [DONE]\n\n"
             .bind(msg.session_id)
             .bind(kind)
             .bind(since)
-            .bind(scene_moment() + chrono::Duration::minutes(60))
+            .bind(scene_moment() + chrono::Duration::minutes(ends_in))
             .bind(asked)
             .execute(pool)
             .await
@@ -42540,6 +43271,97 @@ data: [DONE]\n\n"
             state_place(&pool, instance).await.as_deref(),
             Some("和对方在山上")
         );
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §5: the picture of a turn that
+    /// starts a together event reads no `[最近场景]`. Every row of it is from
+    /// before the event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_picture_reads_nothing_from_before_it(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            &scene_tasks(),
+            answers("gen_d", r#"{"now":"在桑拿房里","after":"在山路上"}"#),
+            &[],
+            Some(("sauna_together", Some(UserAction::SaunaTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        for model in ["composer", "steward"] {
+            let sent = payloads_to(&mock, model).await;
+            assert!(
+                sent[0].contains("[最近场景]\n（无）\n\n"),
+                "{model}: {}",
+                sent[0]
+            );
+        }
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: whether the turn starts an event is read with the scene
+    /// director off as well.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_reads_nothing_from_before_it_without_a_director(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("sauna_together", Some(UserAction::SaunaTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: a foreground that has already ended counts as nothing under
+    /// way, so the action that follows it starts an event.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_start_after_an_ended_event_reads_nothing_from_before_it(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn_ending(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("hiking_together", Some(UserAction::HikeTogether))),
+            -1,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_eq!(inputs["recent_scene"], "", "{inputs}");
+    }
+
+    /// Spec §5: the action already under way sent again continues it, and
+    /// its picture keeps the conversation so far.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_continuation_keeps_the_scene(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let (frames, _mock, umid, _) = starting_turn(
+            &pool,
+            UserAction::HikeTogether,
+            "",
+            answers("gen_d", "{}"),
+            &[],
+            Some(("hiking_together", Some(UserAction::HikeTogether))),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(image_requests(&frames), 1);
+        let inputs = image_inputs(&pool, umid).await;
+        assert_ne!(inputs["recent_scene"], "", "{inputs}");
     }
 
     /// Spec §4.1: within one kind the words decide. A `custom_together`'s

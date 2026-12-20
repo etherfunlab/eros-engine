@@ -125,6 +125,10 @@ pub async fn run(
 /// user's line.
 pub(crate) struct ReactionTurn {
     pub user_image: Option<crate::pipeline::turn::UserImage>,
+    /// The picture's URL when the reply model was handed it and it is still
+    /// to be described (spec 2026-12-20-no-earlier-scene-on-a-together-
+    /// start-reply-model-vision-and-inline-softening-design.md §6.4).
+    pub pending_image: Option<String>,
 }
 
 /// The reaction dice: a uniform `draw` in `[0, 1)` strictly below
@@ -348,6 +352,43 @@ pub async fn run_with(
         }
     };
 
+    // A picture the reply model was handed is described here, once, now that
+    // the reply is out (spec 2026-12-20-no-earlier-scene-on-a-together-start-
+    // reply-model-vision-and-inline-softening-design.md §6.4). The secretary
+    // and the reaction wait for it and read its result in place of the
+    // turn's; nothing else reads a picture, and nothing else waits.
+    let described = {
+        use futures_util::FutureExt as _;
+        let pending = reaction.as_ref().and_then(|r| r.pending_image.clone());
+        let caption = match &event {
+            Event::UserMessage { content, .. } => content.clone(),
+            _ => String::new(),
+        };
+        let state = &state;
+        async move {
+            let (image_url, user_message_id) = pending.zip(user_message_id)?;
+            Some(
+                match crate::pipeline::stream::describe_user_image(
+                    state,
+                    user_id,
+                    session_id,
+                    user_message_id,
+                    &image_url,
+                    &caption,
+                )
+                .await
+                {
+                    Some(vision) => crate::pipeline::turn::UserImage::Described(vision),
+                    None => crate::pipeline::turn::UserImage::Seen,
+                },
+            )
+        }
+        .shared()
+    };
+    let fut_describe = async {
+        described.clone().await;
+    };
+
     // The secretary's place, when it answers one, replaces the turn's own on
     // the scene state and is the next turn's `[上次所在]` (spec 2026-12-04-
     // turn-facts-and-scene-state-design.md §6.2). It joins the other futures
@@ -367,7 +408,8 @@ pub async fn run_with(
         // The user's message as the reply reads it: the sent picture's
         // preamble in front (spec 2026-12-04-turn-facts-and-scene-state-
         // design.md §4.4).
-        let user = crate::pipeline::turn::with_image(s.user_image.as_ref(), &user_msg);
+        let user_image = described.clone().await.or_else(|| s.user_image.clone());
+        let user = crate::pipeline::turn::with_image(user_image.as_ref(), &user_msg);
         scene::note(
             &state,
             &c,
@@ -393,7 +435,8 @@ pub async fn run_with(
             return;
         };
         let reply = secretary_reply(&produced, plan.image_caption.as_deref());
-        let user_line = crate::pipeline::turn::with_image(r.user_image.as_ref(), &user_msg);
+        let user_image = described.clone().await.or_else(|| r.user_image.clone());
+        let user_line = crate::pipeline::turn::with_image(user_image.as_ref(), &user_msg);
         if reply.trim().is_empty() || user_line.trim().is_empty() {
             return;
         }
@@ -424,7 +467,8 @@ pub async fn run_with(
         fut_character_insight,
         fut_user_insight,
         fut_scene,
-        fut_reaction
+        fut_reaction,
+        fut_describe
     );
 
     // The relationship's scan may run here once enough turns wait; this task
@@ -7326,7 +7370,10 @@ mod tests {
             produced,
             Default::default(),
             None,
-            Some(ReactionTurn { user_image: None }),
+            Some(ReactionTurn {
+                user_image: None,
+                pending_image: None,
+            }),
         )
         .await;
     }

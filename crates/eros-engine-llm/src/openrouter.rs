@@ -98,6 +98,11 @@ pub struct ChatRequest {
     /// `[[providers.<name>.body]]` rules that name tones. `None` on every
     /// other call ⇒ no tone-scoped rule matches.
     pub tone: Option<String>,
+    /// The picture of the last `user` message (spec 2026-12-20-no-earlier-
+    /// scene-on-a-together-start-reply-model-vision-and-inline-softening-
+    /// design.md §6.2). Sent by the streaming path only; `None` leaves the
+    /// wire as it is without it.
+    pub image_url: Option<String>,
 }
 
 /// One-shot multimodal request: a system prompt, and a user message whose
@@ -403,10 +408,65 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// One message as it goes on the wire: plain text, or, for the message that
+/// carries the request's picture, a text block and an `image_url` block (the
+/// shape `build_vision_body` sends).
+#[derive(Debug, Serialize)]
+struct WireChatMessage<'a> {
+    role: &'a str,
+    content: WireContent<'a>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum WireContent<'a> {
+    Text(&'a str),
+    Blocks([WireBlock<'a>; 2]),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireBlock<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: WireImageUrl<'a> },
+}
+
+#[derive(Debug, Serialize)]
+struct WireImageUrl<'a> {
+    url: &'a str,
+}
+
+/// `messages` for the wire, with `image_url` on the last `user` message (spec
+/// 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-vision-and-
+/// inline-softening-design.md §6.2). Without a picture, or without a user
+/// message to carry it, every message is plain text.
+fn wire_messages<'a>(
+    messages: &'a [ChatMessage],
+    image_url: Option<&'a str>,
+) -> Vec<WireChatMessage<'a>> {
+    let carrier = image_url.and_then(|_| messages.iter().rposition(|m| m.role == "user"));
+    messages
+        .iter()
+        .enumerate()
+        .map(|(i, m)| WireChatMessage {
+            role: &m.role,
+            content: match image_url.filter(|_| Some(i) == carrier) {
+                Some(url) => WireContent::Blocks([
+                    WireBlock::Text { text: &m.content },
+                    WireBlock::ImageUrl {
+                        image_url: WireImageUrl { url },
+                    },
+                ]),
+                None => WireContent::Text(&m.content),
+            },
+        })
+        .collect()
+}
+
 #[derive(Debug, Serialize)]
 struct WireRequest<'a> {
     model: &'a str,
-    messages: &'a [ChatMessage],
+    messages: Vec<WireChatMessage<'a>>,
     temperature: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f32>,
@@ -1143,7 +1203,7 @@ impl OpenRouterClient {
         let (bare_model, ep) = self.resolve_endpoint(model)?;
         let wire = WireRequest {
             model: &bare_model,
-            messages,
+            messages: wire_messages(messages, None),
             temperature,
             top_p: sampling.top_p,
             frequency_penalty: sampling.frequency_penalty,
@@ -1302,7 +1362,7 @@ impl OpenRouterClient {
             byok.then(|| Arc::new(crate::byok::Redactor::new(ep.api_key, ep.headers, ep.url)));
         let wire = WireRequest {
             model: &bare_model,
-            messages: &req.messages,
+            messages: wire_messages(&req.messages, req.image_url.as_deref()),
             temperature: req.temperature,
             top_p: req.sampling.top_p,
             frequency_penalty: req.sampling.frequency_penalty,
@@ -1907,7 +1967,7 @@ mod tests {
         };
         let wire = WireRequest {
             model: &req.model,
-            messages: &req.messages,
+            messages: wire_messages(&req.messages, None),
             temperature: req.temperature,
             top_p: None,
             frequency_penalty: None,
@@ -1951,7 +2011,7 @@ mod tests {
         };
         let wire = WireRequest {
             model: &req.model,
-            messages: &req.messages,
+            messages: wire_messages(&req.messages, None),
             temperature: req.temperature,
             top_p: None,
             frequency_penalty: None,
@@ -3531,7 +3591,7 @@ data: [DONE]\n\n";
         let rf = serde_json::json!({"type": "json_schema"});
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.0,
             top_p: None,
             frequency_penalty: None,
@@ -3552,7 +3612,7 @@ data: [DONE]\n\n";
 
         let wire_none = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.0,
             top_p: None,
             frequency_penalty: None,
@@ -4340,7 +4400,7 @@ data: [DONE]\n\n";
         }];
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.8,
             top_p: Some(0.9),
             frequency_penalty: Some(0.4),
@@ -4372,7 +4432,7 @@ data: [DONE]\n\n";
         }];
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.8,
             top_p: None,
             frequency_penalty: None,
@@ -4391,6 +4451,54 @@ data: [DONE]\n\n";
         );
     }
 
+    fn msg(role: &str, content: &str) -> ChatMessage {
+        ChatMessage {
+            role: role.into(),
+            content: content.into(),
+        }
+    }
+
+    /// Spec 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-
+    /// vision-and-inline-softening-design.md §6.2: the picture rides on the
+    /// last user message, as a text block and an `image_url` block.
+    #[test]
+    fn wire_messages_puts_the_picture_on_the_last_user_message() {
+        let messages = [
+            msg("system", "s"),
+            msg("user", "a"),
+            msg("assistant", "b"),
+            msg("user", "c"),
+        ];
+        let wire = wire_messages(&messages, Some("https://x/p.jpg"));
+        assert_eq!(
+            serde_json::to_string(&wire).unwrap(),
+            concat!(
+                r#"[{"role":"system","content":"s"},{"role":"user","content":"a"},"#,
+                r#"{"role":"assistant","content":"b"},{"role":"user","content":["#,
+                r#"{"type":"text","text":"c"},"#,
+                r#"{"type":"image_url","image_url":{"url":"https://x/p.jpg"}}]}]"#
+            )
+        );
+    }
+
+    #[test]
+    fn wire_messages_without_a_picture_is_the_plain_shape() {
+        let messages = [msg("system", "s"), msg("user", "a")];
+        assert_eq!(
+            serde_json::to_string(&wire_messages(&messages, None)).unwrap(),
+            serde_json::to_string(&messages).unwrap()
+        );
+    }
+
+    #[test]
+    fn wire_messages_without_a_user_message_sends_no_picture() {
+        let messages = [msg("system", "s")];
+        assert_eq!(
+            serde_json::to_string(&wire_messages(&messages, Some("https://x/p.jpg"))).unwrap(),
+            r#"[{"role":"system","content":"s"}]"#
+        );
+    }
+
     #[test]
     fn wire_request_omits_sampling_params_when_none() {
         let messages = vec![ChatMessage {
@@ -4399,7 +4507,7 @@ data: [DONE]\n\n";
         }];
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.8,
             top_p: None,
             frequency_penalty: None,
@@ -4540,7 +4648,7 @@ data: [DONE]\n\n";
         };
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.5,
             top_p: Some(0.9),
             frequency_penalty: Some(0.1),
@@ -4640,7 +4748,7 @@ data: [DONE]\n\n";
         };
         let wire = WireRequest {
             model: "m",
-            messages: &messages,
+            messages: wire_messages(&messages, None),
             temperature: 0.5,
             top_p: None,
             frequency_penalty: None,
