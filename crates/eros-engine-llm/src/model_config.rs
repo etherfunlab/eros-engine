@@ -477,9 +477,12 @@ pub struct TierConfig {
     #[serde(default)]
     pub allow_traits: Option<Vec<String>>,
     #[serde(default)]
-    pub output_filter: Option<bool>,
+    pub output_filter: Option<OutputFilterSwitch>,
     #[serde(default)]
     pub filter_prompt: Option<PromptSpec>,
+    /// This tier's softening instruction. See `TaskConfig::inline_prompt`.
+    #[serde(default)]
+    pub inline_prompt: Option<String>,
     #[serde(default)]
     pub trigger: Option<OutputFilterTrigger>,
     #[serde(default)]
@@ -926,7 +929,7 @@ pub struct TaskConfig {
     #[serde(default)]
     pub model_name_display_override: Option<DisplayOverride>,
     #[serde(default)]
-    pub output_filter: Option<bool>,
+    pub output_filter: Option<OutputFilterSwitch>,
     /// Global trigger for the user-input rewrite filter (chat_input_filter).
     /// Read ONLY on [tasks.chat_companion]; task-level, no per-tier override
     /// (unlike `output_filter`). `false`/absent ⇒ off, `true` ⇒ every turn,
@@ -950,6 +953,14 @@ pub struct TaskConfig {
     /// with placeholder substitution.
     #[serde(default)]
     pub filter_prompt: Option<PromptSpec>,
+    /// The softening instruction the reply model reads when
+    /// `output_filter = "inline"`: appended to its system prompt on the
+    /// turns `trigger` passes (spec 2026-12-20-no-earlier-scene-on-a-
+    /// together-start-reply-model-vision-and-inline-softening-design.md
+    /// §7.1). Read ONLY on `[tasks.chat_output_filter]`, with a per-tier
+    /// override. Blank or absent ⇒ inline softening is inert.
+    #[serde(default)]
+    pub inline_prompt: Option<String>,
     #[serde(default)]
     pub trigger: Option<OutputFilterTrigger>,
     #[serde(default)]
@@ -1141,6 +1152,74 @@ pub struct ResolvedModel {
     pub retry_depth: u32,
 }
 
+/// `output_filter` on `[tasks.chat_companion]` and its tier blocks: no filter,
+/// the second model that rewrites the finished reply, or the reply model
+/// softening its own reply by an instruction in its system prompt (spec
+/// 2026-12-20-no-earlier-scene-on-a-together-start-reply-model-vision-and-
+/// inline-softening-design.md §7.1). TOML forms: `false`, `true`, `"inline"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFilterSwitch {
+    #[default]
+    Off,
+    Rewrite,
+    Inline,
+}
+
+impl OutputFilterSwitch {
+    /// Whether the tier filters its replies at all, either way.
+    pub fn is_on(self) -> bool {
+        self != OutputFilterSwitch::Off
+    }
+}
+
+impl<'de> Deserialize<'de> for OutputFilterSwitch {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct SwitchVisitor;
+        impl serde::de::Visitor<'_> for SwitchVisitor {
+            type Value = OutputFilterSwitch;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("true, false or \"inline\"")
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(if b {
+                    OutputFilterSwitch::Rewrite
+                } else {
+                    OutputFilterSwitch::Off
+                })
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match s {
+                    "inline" => Ok(OutputFilterSwitch::Inline),
+                    other => Err(E::custom(format!(
+                        "output_filter must be true, false or \"inline\", got \"{other}\""
+                    ))),
+                }
+            }
+        }
+        deserializer.deserialize_any(SwitchVisitor)
+    }
+}
+
+/// Which of the two filters a [`ResolvedOutputFilter`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFilterKind {
+    /// A second model rewrites the finished reply.
+    Rewrite,
+    /// The reply model softens its own reply: `filter_prompt` holds the
+    /// instruction (`inline_prompt`), and `model`, `fallback_model`,
+    /// `timing`, `retry_depth` and the sampling knobs are not read.
+    Inline,
+}
+
 /// Resolved output-filter parameters for a chat request.
 ///
 /// `fallback_model` is already truncated to `retry_depth` entries —
@@ -1148,6 +1227,7 @@ pub struct ResolvedModel {
 /// `retry_depth` total attempts beyond the primary.
 #[derive(Debug, Clone)]
 pub struct ResolvedOutputFilter {
+    pub kind: OutputFilterKind,
     pub model: String,
     pub fallback_model: Vec<String>, // already truncated to retry_depth
     pub temperature: f64,
@@ -2002,8 +2082,8 @@ impl ModelConfig {
             .is_some_and(|t| t.vision_models.iter().any(|m| m == bare_model_id))
     }
 
-    /// Resolve `output_filter` for `task`: tier override → task default → false.
-    pub fn output_filter_enabled(&self, task: &str, tier: Option<&str>) -> bool {
+    /// Resolve `output_filter` for `task`: tier override → task default → off.
+    pub fn output_filter_switch(&self, task: &str, tier: Option<&str>) -> OutputFilterSwitch {
         let task_cfg = self.tasks.get(task);
         let tier_cfg = match (task_cfg, tier) {
             (Some(t), Some(name)) => t.tiers.get(name),
@@ -2012,32 +2092,45 @@ impl ModelConfig {
         tier_cfg
             .and_then(|t| t.output_filter)
             .or_else(|| task_cfg.and_then(|t| t.output_filter))
-            .unwrap_or(false)
+            .unwrap_or_default()
+    }
+
+    /// Whether `task` filters its replies at `tier`, by either filter.
+    pub fn output_filter_enabled(&self, task: &str, tier: Option<&str>) -> bool {
+        self.output_filter_switch(task, tier).is_on()
     }
 
     /// Resolve the output filter for a chat request. `None` (filter disabled) when:
     /// chat_companion `output_filter` is false (tier→task→false), OR the
-    /// `chat_output_filter` task is absent, OR its resolved `filter_prompt` is blank.
+    /// `chat_output_filter` task is absent, OR the prompt its kind reads is
+    /// blank: `filter_prompt` for `true`, `inline_prompt` for `"inline"`.
     pub fn resolve_output_filter(&self, tier: Option<&str>) -> Option<ResolvedOutputFilter> {
         const FILTER_TASK: &str = "chat_output_filter";
-        if !self.output_filter_enabled("chat_companion", tier) {
-            return None;
-        }
+        let kind = match self.output_filter_switch("chat_companion", tier) {
+            OutputFilterSwitch::Off => return None,
+            OutputFilterSwitch::Rewrite => OutputFilterKind::Rewrite,
+            OutputFilterSwitch::Inline => OutputFilterKind::Inline,
+        };
         let task_cfg = self.tasks.get(FILTER_TASK)?; // #6: table absent ⇒ None
         let tier_cfg = tier.and_then(|name| task_cfg.tiers.get(name));
 
-        // filter_prompt / trigger / timing: tier → default block.
-        let filter_prompt = tier_cfg
-            .and_then(|t| t.filter_prompt.as_ref())
-            .and_then(PromptSpec::as_plain)
-            .or_else(|| {
-                task_cfg
-                    .filter_prompt
-                    .as_ref()
-                    .and_then(PromptSpec::as_plain)
-            })
-            .unwrap_or_default()
-            .to_string();
+        // The kind's prompt / trigger / timing: tier → default block.
+        let filter_prompt = match kind {
+            OutputFilterKind::Rewrite => tier_cfg
+                .and_then(|t| t.filter_prompt.as_ref())
+                .and_then(PromptSpec::as_plain)
+                .or_else(|| {
+                    task_cfg
+                        .filter_prompt
+                        .as_ref()
+                        .and_then(PromptSpec::as_plain)
+                }),
+            OutputFilterKind::Inline => tier_cfg
+                .and_then(|t| t.inline_prompt.as_deref())
+                .or(task_cfg.inline_prompt.as_deref()),
+        }
+        .unwrap_or_default()
+        .to_string();
         if filter_prompt.trim().is_empty() {
             return None; // no usable instruction ⇒ inert
         }
@@ -2066,6 +2159,7 @@ impl ModelConfig {
         let mut fallback_model = m.fallback_model;
         fallback_model.truncate(retry_depth as usize); // cap to filter's retry_depth entries
         Some(ResolvedOutputFilter {
+            kind,
             model: m.model,
             fallback_model,
             temperature: m.temperature,
@@ -5252,8 +5346,13 @@ trigger = { random = 1.0 }
 "#;
         let cfg = ModelConfig::from_toml_str(toml).unwrap();
         let cc = &cfg.tasks["chat_companion"];
-        assert_eq!(cc.output_filter, Some(false));
-        assert_eq!(cc.tiers["gold"].output_filter, Some(true));
+        assert_eq!(cc.output_filter.map(OutputFilterSwitch::is_on), Some(false));
+        assert_eq!(
+            cc.tiers["gold"]
+                .output_filter
+                .map(OutputFilterSwitch::is_on),
+            Some(true)
+        );
 
         let f = &cfg.tasks["chat_output_filter"];
         assert_eq!(
@@ -5559,6 +5658,123 @@ retry_depth = 1
         )
         .unwrap();
         assert!(!elsewhere.reply_model_sees("a/m"));
+    }
+
+    // ─── `output_filter = "inline"` (spec 2026-12-20-no-earlier-scene-on-a-
+    // together-start-reply-model-vision-and-inline-softening-design.md §7.1) ───
+
+    const INLINE_BLOCK: &str = "[tasks.chat_output_filter]\ninline_prompt = \"SOFTEN\"\n\
+         trigger = { traits = { any = [\"nsfw_boost\"], when = \"absent\" } }\n";
+
+    fn inline_cfg(switch: &str, rest: &str) -> ModelConfig {
+        ModelConfig::from_toml_str(&format!(
+            "[tasks.chat_companion]\nmodel = \"m\"\noutput_filter = {switch}\n{rest}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn output_filter_takes_false_true_and_inline() {
+        use OutputFilterSwitch::{Inline, Off, Rewrite};
+        assert_eq!(
+            inline_cfg("false", "").output_filter_switch("chat_companion", None),
+            Off
+        );
+        assert_eq!(
+            inline_cfg("true", "").output_filter_switch("chat_companion", None),
+            Rewrite
+        );
+        assert_eq!(
+            inline_cfg("\"inline\"", "").output_filter_switch("chat_companion", None),
+            Inline
+        );
+        let unset = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\n").unwrap();
+        assert_eq!(unset.output_filter_switch("chat_companion", None), Off);
+        assert!(inline_cfg("\"inline\"", "").output_filter_enabled("chat_companion", None));
+    }
+
+    #[test]
+    fn output_filter_refuses_another_string() {
+        let e = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\noutput_filter = \"soft\"\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("inline"), "{e}");
+    }
+
+    #[test]
+    fn resolve_output_filter_inline() {
+        let r = inline_cfg("\"inline\"", INLINE_BLOCK)
+            .resolve_output_filter(None)
+            .expect("the inline filter resolves");
+        assert_eq!(r.kind, OutputFilterKind::Inline);
+        assert_eq!(r.filter_prompt, "SOFTEN");
+        assert_eq!(
+            r.trigger.traits,
+            Some(TraitPredicate {
+                any: vec!["nsfw_boost".into()],
+                when: TraitWhen::Absent,
+            })
+        );
+        // `true` on the same block reads `filter_prompt`, which it lacks.
+        assert!(inline_cfg("true", INLINE_BLOCK)
+            .resolve_output_filter(None)
+            .is_none());
+    }
+
+    #[test]
+    fn a_rewriting_filter_resolves_as_rewrite() {
+        let r = inline_cfg(
+            "true",
+            "[tasks.chat_output_filter]\nmodel = \"f\"\nfilter_prompt = \"REWRITE\"\n\
+             inline_prompt = \"SOFTEN\"\n",
+        )
+        .resolve_output_filter(None)
+        .expect("the rewriting filter resolves");
+        assert_eq!(r.kind, OutputFilterKind::Rewrite);
+        assert_eq!(r.filter_prompt, "REWRITE");
+    }
+
+    #[test]
+    fn inline_is_inert_without_a_block_or_a_prompt() {
+        assert!(inline_cfg("\"inline\"", "")
+            .resolve_output_filter(None)
+            .is_none());
+        assert!(inline_cfg(
+            "\"inline\"",
+            "[tasks.chat_output_filter]\ninline_prompt = \"  \"\n"
+        )
+        .resolve_output_filter(None)
+        .is_none());
+        // A rewriting prompt alone is not an inline instruction.
+        assert!(inline_cfg(
+            "\"inline\"",
+            "[tasks.chat_output_filter]\nmodel = \"f\"\nfilter_prompt = \"REWRITE\"\n"
+        )
+        .resolve_output_filter(None)
+        .is_none());
+    }
+
+    #[test]
+    fn a_tier_switches_between_rewrite_and_inline() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\noutput_filter = true\n\
+             [tasks.chat_companion.tiers.free]\noutput_filter = \"inline\"\n\
+             [tasks.chat_companion.tiers.gold]\noutput_filter = false\n\
+             [tasks.chat_output_filter]\nmodel = \"f\"\nfilter_prompt = \"REWRITE\"\n\
+             inline_prompt = \"SOFTEN\"\n\
+             [tasks.chat_output_filter.tiers.free]\ninline_prompt = \"SOFTEN FREE\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.resolve_output_filter(None).unwrap().kind,
+            OutputFilterKind::Rewrite
+        );
+        let free = cfg.resolve_output_filter(Some("free")).unwrap();
+        assert_eq!(free.kind, OutputFilterKind::Inline);
+        assert_eq!(free.filter_prompt, "SOFTEN FREE");
+        assert!(cfg.resolve_output_filter(Some("gold")).is_none());
     }
 
     #[test]

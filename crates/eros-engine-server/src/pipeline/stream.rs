@@ -29563,6 +29563,7 @@ data: [DONE]\n\n"
         // ── 5. Build a ResolvedOutputFilter whose trigger fires (models=...). ───
         //      Hand-built (not via PDE) so the burst deterministically filters.
         let filter = eros_engine_llm::model_config::ResolvedOutputFilter {
+            kind: eros_engine_llm::model_config::OutputFilterKind::Rewrite,
             model: "fast/m".into(),
             fallback_model: vec![],
             temperature: 0.0,
@@ -29811,6 +29812,7 @@ data: [DONE]\n\n"
 
         // ── 5. LLM output filter that fires on mock/euryale. ───────────────────
         let filter = eros_engine_llm::model_config::ResolvedOutputFilter {
+            kind: eros_engine_llm::model_config::OutputFilterKind::Rewrite,
             model: "fast/m".into(),
             fallback_model: vec![],
             temperature: 0.0,
