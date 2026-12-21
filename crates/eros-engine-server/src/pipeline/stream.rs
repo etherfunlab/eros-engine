@@ -37351,6 +37351,14 @@ data: [DONE]\n\n"
             })))
             .mount(&s.mock)
             .await;
+        // Her state wants bed throughout, so that only the date holds the
+        // ask back: at rest an hour before the run, playful from now on.
+        use eros_engine_core::drives::{Dim, State};
+        s.seed_state(chrono::Duration::hours(1), &State::at_rest(0))
+            .await;
+        let mut playful = State::at_rest(0);
+        playful.base.set(Dim::Play, 0.70);
+        s.seed_state(chrono::Duration::zero(), &playful).await;
         s.judged_main_chat_turn().await;
         s.judged_main_chat_turn().await;
         assert!(
@@ -37370,12 +37378,7 @@ data: [DONE]\n\n"
         assert!(s.life_choices().await.is_empty());
 
         s.end().await;
-        // Her state wants bed: at rest an hour before the run, playful now.
-        use eros_engine_core::drives::{Dim, State};
-        s.seed_state(chrono::Duration::hours(1), &State::at_rest(0))
-            .await;
-        let mut playful = State::at_rest(0);
-        playful.base.set(Dim::Play, 0.70);
+        // Still playful after the date, whatever state its turn stored.
         s.seed_state(chrono::Duration::zero(), &playful).await;
         s.judged_main_chat_turn().await;
         assert_eq!(
@@ -37418,7 +37421,8 @@ data: [DONE]\n\n"
             })))
             .mount(&s.mock)
             .await;
-        // Her state wants out: at rest an hour before the run, then high.
+        // Her state wants out throughout, so that only the date holds the
+        // ask back: at rest an hour before the run, then high.
         use eros_engine_core::drives::{Dim, State};
         s.seed_state(chrono::Duration::hours(1), &State::at_rest(0))
             .await;

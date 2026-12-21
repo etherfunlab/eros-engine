@@ -9,9 +9,10 @@
 //!
 //! Her asks to eat, to a formal dinner, to travel, to bed and to fall asleep
 //! together wait until her state says she wants the thing: the state the
-//! judged turn left, `social` as the user's return found it, read once per
-//! pass. A deployment with no PDE judge has no state, and every such
-//! condition is met; with the judge, a read that finds no state meets none.
+//! judged turn left, `social` as the user's return found it, read at most
+//! once per pass, when a trigger first asks for a want. A deployment with no
+//! PDE judge has no state, and every such condition is met; with the judge,
+//! a read that finds no state meets none.
 //! Her two meal asks read the clock on her card alone, and her ask to fall
 //! asleep together comes only within an hour of her bedtime.
 //!
@@ -49,7 +50,7 @@ use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo};
 use crate::byoc::LoadedInstance;
 use crate::error::AppError;
 use crate::holiday::UserLocale;
-use crate::pipeline::handlers::{load_state, recall_query_text};
+use crate::pipeline::handlers::{load_state, load_state_through, recall_query_text};
 use crate::pipeline::proactive::{greet, Greeting, LifeChoiceCue, Occasion};
 use crate::prompt::NowContext;
 use crate::state::AppState;
@@ -107,6 +108,8 @@ const FORMAL_DINNER_COOLDOWN_DAYS: i64 = 14;
 /// still say she was arrested.
 const BAIL_WINDOW_MINUTES: i64 = 60;
 /// How far before the turn's message the run it belongs to is looked for.
+/// A run longer than that is read from its oldest message inside the
+/// lookback.
 const RUN_LOOKBACK_HOURS: i64 = 12;
 
 /// Her state as her asks read it (spec 2026-12-22-life-choices-2-0-design.md
@@ -135,13 +138,65 @@ impl HerState {
     }
 }
 
-/// Her state for the pass (spec 2026-12-22-life-choices-2-0-design.md §6.1).
-/// With no PDE judge, [`HerState::NoJudge`] and no read. Otherwise `left` is
-/// the newest snapshot folded to `now`; `returned` is the newest snapshot
-/// strictly before the first user row of the run `user_message_id` belongs
-/// to (need 2.0 §11.3, looked for over [`RUN_LOOKBACK_HOURS`]), folded to
-/// that row's `sent_at`. With no user row, `returned` is `left`. Either read
-/// finding nothing, or failing, is [`HerState::Unread`].
+/// Her state for one pass of [`maybe_ask`], read ([`her_state`]) when the
+/// first trigger asks for a want and kept for the later triggers of the
+/// pass. A pass in which no trigger gets that far reads nothing; with no
+/// PDE judge nothing is read at all.
+struct Her<'a> {
+    state: &'a AppState,
+    instance_id: Uuid,
+    user_message_id: Option<Uuid>,
+    persona: &'a CompanionPersona,
+    now: DateTime<Utc>,
+    read: tokio::sync::OnceCell<HerState>,
+}
+
+impl<'a> Her<'a> {
+    fn new(
+        state: &'a AppState,
+        instance_id: Uuid,
+        user_message_id: Option<Uuid>,
+        persona: &'a CompanionPersona,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Her {
+            state,
+            instance_id,
+            user_message_id,
+            persona,
+            now,
+            read: tokio::sync::OnceCell::new(),
+        }
+    }
+
+    /// Whether she wants `want` ([`HerState::wants`]), her state read on
+    /// the first call.
+    async fn wants(&self, want: Want) -> bool {
+        self.read
+            .get_or_init(|| {
+                her_state(
+                    self.state,
+                    self.instance_id,
+                    self.user_message_id,
+                    self.persona,
+                    self.now,
+                )
+            })
+            .await
+            .wants(want, crate::prompt::persona_habits(self.persona))
+    }
+}
+
+/// Her state (spec 2026-12-22-life-choices-2-0-design.md §6.1). With no PDE
+/// judge, [`HerState::NoJudge`] and no read. Otherwise `left` is the newest
+/// snapshot at or before `user_message_id` (the turn's own, unless the turn
+/// stored none), folded to `now`, so that a later turn's snapshot is not
+/// read; `returned` is the newest snapshot strictly before the first user
+/// row of the run `user_message_id` belongs to (need 2.0 §11.3, looked for
+/// over [`RUN_LOOKBACK_HOURS`]), folded to that row's `sent_at`. With no
+/// user row, `left` is the newest snapshot folded to `now`, and `returned`
+/// is `left`. Either read finding nothing, or failing, is
+/// [`HerState::Unread`].
 async fn her_state(
     state: &AppState,
     instance_id: Uuid,
@@ -156,11 +211,13 @@ async fn her_state(
     let habits = crate::prompt::persona_habits(persona);
     let sleeper = crate::prompt::persona_sleeper(persona);
     let read = async {
-        let Some(left) = load_state(pool, instance_id, None, now, habits, sleeper).await? else {
-            return Ok(None);
-        };
         let Some(umid) = user_message_id else {
-            return Ok(Some((left.state.clone(), left.state)));
+            let left = load_state(pool, instance_id, None, now, habits, sleeper).await?;
+            return Ok(left.map(|l| (l.state.clone(), l.state)));
+        };
+        let Some(left) = load_state_through(pool, instance_id, umid, now, habits, sleeper).await?
+        else {
+            return Ok(None);
         };
         let chat = ChatRepo { pool };
         let Some(sent_at) = chat.turn_timing(umid).await?.map(|t| t.sent_at) else {
@@ -291,11 +348,11 @@ async fn separated(
 /// runs inside [`try_romance`], after `confess` and `partner_up`: its
 /// `asked_from` set is disjoint from theirs, so no status lets it and either
 /// of them be asked. The affinity is loaded once for every check, and again
-/// only when the cold war moved; her state ([`her_state`], read at
-/// `user_message_id`, the turn's user row, or at the newest snapshot without
-/// one) once, after the cold war, for the asks that read it. Every failure
-/// is logged and swallowed; the turn is already answered and its affinity
-/// written.
+/// only when the cold war moved. Her state ([`Her`], at `user_message_id`,
+/// the turn's user row, or at the newest snapshot without one) is read at
+/// most once, when the first trigger that reads it has passed its own
+/// conditions. Every failure is logged and swallowed; the turn is already
+/// answered and its affinity written.
 pub(crate) async fn maybe_ask(
     state: &AppState,
     session_id: Uuid,
@@ -330,7 +387,7 @@ pub(crate) async fn maybe_ask(
     if woken {
         return;
     }
-    let her = &her_state(state, instance_id, user_message_id, persona, Utc::now()).await;
+    let her = &Her::new(state, instance_id, user_message_id, persona, Utc::now());
     let a = &affinity;
     // An ask written by one check is pending, which closes the runway for
     // the next. The arrest goes first: it has an hour.
@@ -852,7 +909,7 @@ async fn try_romance(
     instance_id: Uuid,
     persona: &CompanionPersona,
     affinity: &Affinity,
-    her: &HerState,
+    her: &Her<'_>,
 ) -> Result<(), AppError> {
     let now = Utc::now();
     // No warm ask while a cold war is on (spec 2026-11-23-affinity-50 §7.3).
@@ -907,13 +964,12 @@ async fn try_romance(
     {
         return Ok(());
     }
-    let habits = crate::prompt::persona_habits(persona);
     let wanted = match kind {
-        LifeChoiceKind::SleepTogether => her.wants(Want::Bed, habits),
+        LifeChoiceKind::SleepTogether => her.wants(Want::Bed).await,
         LifeChoiceKind::FallAsleepTogether => {
-            her.wants(Want::Bed, habits)
-                && crate::prompt::persona_sleeper(persona)
-                    .is_some_and(|s| sleep::near_bedtime(&s.tz, s.chronotype, now))
+            crate::prompt::persona_sleeper(persona)
+                .is_some_and(|s| sleep::near_bedtime(&s.tz, s.chronotype, now))
+                && her.wants(Want::Bed).await
         }
         _ => true,
     };
@@ -1107,7 +1163,7 @@ async fn try_travel(
     instance_id: Uuid,
     persona: &CompanionPersona,
     affinity: &Affinity,
-    her: &HerState,
+    her: &Her<'_>,
 ) -> Result<(), AppError> {
     let now = Utc::now();
     if affinity.relationship.cold_war() {
@@ -1136,7 +1192,7 @@ async fn try_travel(
         .await?
         .background;
     if background.is_some()
-        || !her.wants(Want::Trip, crate::prompt::persona_habits(persona))
+        || !her.wants(Want::Trip).await
         || !runway_clear(state, session_id, instance_id, now).await?
     {
         return Ok(());
@@ -1232,7 +1288,7 @@ async fn try_meal(
     instance_id: Uuid,
     persona: &CompanionPersona,
     affinity: &Affinity,
-    her: &HerState,
+    her: &Her<'_>,
     kind: LifeChoiceKind,
 ) -> Result<(), AppError> {
     let now = Utc::now();
@@ -1279,7 +1335,7 @@ async fn try_meal(
             .await?
         || !card_hour(persona, now).is_some_and(|hour| meal_hours_open(kind, hour))
         || meal_held_back(state, instance_id, now).await?
-        || !her.wants(want, crate::prompt::persona_habits(persona))
+        || !her.wants(want).await
         || !runway_clear(state, session_id, instance_id, now).await?
     {
         return Ok(());
@@ -1964,7 +2020,7 @@ mod tests {
                 async move {
                     let a = &load_decayed(state, session_id).await.unwrap().expect("row");
                     // No judge in these models: no condition on her state.
-                    let her = &HerState::NoJudge;
+                    let her = &Her::new(state, instance_id, None, &persona, Utc::now());
                     match kind {
                         LifeChoiceKind::SleepTogether => {
                             try_romance(state, session_id, user_id, instance_id, &persona, a, her)
@@ -5400,6 +5456,8 @@ mod tests {
 
     /// Spec §7.5: from an hour before the start of her sleep window to an
     /// hour after it, on her card's clock; never with no zone on the card.
+    /// Each hour keeps its answer if the clock crosses into the next one
+    /// during the test; the window's exact edges are pinned in core.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn she_asks_to_fall_asleep_only_near_her_bedtime(pool: PgPool) {
         let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
@@ -5408,7 +5466,6 @@ mod tests {
             (None, Some(22), false),
             (None, None, false),
             (None, Some(0), true),
-            (None, Some(1), true),
             (Some("nightowl"), Some(1), false),
             (Some("nightowl"), Some(3), true),
         ] {
@@ -5432,6 +5489,48 @@ mod tests {
                 asks,
                 "{chronotype:?} at {hour:?}"
             );
+        }
+    }
+
+    /// `left` is the state her own turn left: a later user row of the
+    /// session that already carries a snapshot when the pass runs is not
+    /// read.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_asks_read_the_state_their_own_turn_left(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(TRAVEL_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        let chat = ChatRepo { pool: &pool };
+        for (own, later, asked) in [
+            (
+                her(&[(Dim::Outing, 0.70)]),
+                her(&[]),
+                vec![pending("travel_together")],
+            ),
+            (her(&[]), her(&[(Dim::Outing, 0.70)]), vec![]),
+        ] {
+            let s = trip_scene(&pool).await;
+            s.seed_state(an_hour(), &her(&[])).await;
+            s.turn_leaving(&state, SEEN, &her(&[])).await;
+            s.turn_leaving(&state, SEEN, &her(&[])).await;
+            let umid = s.user_row(s.session_id, SEEN).await;
+            chat.set_needs(umid, &snapshot(&own)).await.unwrap();
+            // The next turn's row, sent after this one and already stored
+            // with its snapshot when this turn's pass runs.
+            let next = s.user_row(s.session_id, SEEN).await;
+            sqlx::query(
+                "UPDATE engine.chat_messages \
+                    SET sent_at = (SELECT sent_at FROM engine.chat_messages WHERE id = $2) \
+                                  + interval '1 second' \
+                  WHERE id = $1",
+            )
+            .bind(next)
+            .bind(umid)
+            .execute(&pool)
+            .await
+            .unwrap();
+            chat.set_needs(next, &snapshot(&later)).await.unwrap();
+            s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+            assert_eq!(s.kinds().await, asked);
         }
     }
 
@@ -5467,8 +5566,8 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("confess")]);
     }
 
-    /// A row from before there was a state carries the four levels a judge
-    /// rated; they seed her state.
+    /// A stored rating of four levels with no `v` (what a row held before
+    /// there was a state) seeds her state: here `outing` at `high`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_older_rating_seeds_her_state(pool: PgPool) {
         let mock = mock_llm(WARM, Some(TRAVEL_TEXT)).await;

@@ -714,29 +714,59 @@ impl<'a> ChatRepo<'a> {
         instance_id: Uuid,
         before: Option<Uuid>,
     ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        self.latest_needs_bounded(instance_id, before, "<").await
+    }
+
+    /// [`Self::latest_needs`] at or before `through`'s `(sent_at, id)`: the
+    /// row's own snapshot when it carries one. `through` bounds the read and
+    /// is no moment to fold to, so `anchor_at` is `None`. `None` for an
+    /// unknown row.
+    pub async fn latest_needs_through(
+        &self,
+        instance_id: Uuid,
+        through: Uuid,
+    ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        Ok(self
+            .latest_needs_bounded(instance_id, Some(through), "<=")
+            .await?
+            .map(|r| NeedsRating {
+                anchor_at: None,
+                ..r
+            }))
+    }
+
+    /// The query of [`Self::latest_needs`], `bound` comparing each row's
+    /// `(sent_at, id)` with `bounding`'s.
+    async fn latest_needs_bounded(
+        &self,
+        instance_id: Uuid,
+        bounding: Option<Uuid>,
+        bound: &'static str,
+    ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        let sql = format!(
+            "SELECT m.needs, m.sent_at, \
+                    (SELECT a.sent_at FROM engine.chat_messages a WHERE a.id = $2) \
+               FROM engine.chat_sessions s \
+               CROSS JOIN LATERAL ( \
+                   SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
+                     FROM engine.chat_messages c \
+                    WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
+                      AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
+                      AND ($2::uuid IS NULL OR (c.sent_at, c.id) {bound} \
+                           (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
+                    ORDER BY c.sent_at DESC, c.id DESC \
+                    LIMIT 1 \
+               ) m \
+              WHERE s.instance_id = $1 \
+              ORDER BY m.sent_at DESC, m.id DESC \
+              LIMIT 1"
+        );
         let row: Option<(serde_json::Value, DateTime<Utc>, Option<DateTime<Utc>>)> =
-            sqlx::query_as(
-                "SELECT m.needs, m.sent_at, \
-                        (SELECT a.sent_at FROM engine.chat_messages a WHERE a.id = $2) \
-                   FROM engine.chat_sessions s \
-                   CROSS JOIN LATERAL ( \
-                       SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
-                         FROM engine.chat_messages c \
-                        WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
-                          AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
-                          AND ($2::uuid IS NULL OR (c.sent_at, c.id) < \
-                               (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
-                        ORDER BY c.sent_at DESC, c.id DESC \
-                        LIMIT 1 \
-                   ) m \
-                  WHERE s.instance_id = $1 \
-                  ORDER BY m.sent_at DESC, m.id DESC \
-                  LIMIT 1",
-            )
-            .bind(instance_id)
-            .bind(before)
-            .fetch_optional(self.pool)
-            .await?;
+            sqlx::query_as(&sql)
+                .bind(instance_id)
+                .bind(bounding)
+                .fetch_optional(self.pool)
+                .await?;
         Ok(row.and_then(|(v, rated_at, anchor_at)| {
             eros_engine_core::needs::stored(&v).map(|stored| NeedsRating {
                 stored,
@@ -8018,6 +8048,39 @@ mod tests {
         assert_eq!(got.anchor_at, Some(at("2026-10-01T10:00:00Z")));
         assert!(repo
             .latest_needs(instance, Some(Uuid::new_v4()))
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn latest_needs_through_a_row_reads_at_or_before_it(pool: PgPool) {
+        use serde_json::json;
+        let owner = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, owner).await;
+        let repo = ChatRepo { pool: &pool };
+        let s = repo.create_session(owner, instance).await.unwrap();
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        let own = insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", snapshot(0.8), None).await;
+        let bare = insert_user_row(&pool, s.id, "2026-10-01T10:30:00Z", json!({}), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", snapshot(0.5), None).await;
+
+        let got = repo
+            .latest_needs_through(instance, own)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.8, "the row's own snapshot is included");
+        assert_eq!(got.rated_at, at("2026-10-01T10:00:00Z"));
+        assert_eq!(got.anchor_at, None);
+        let got = repo
+            .latest_needs_through(instance, bare)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.8, "a later snapshot is not");
+        assert!(repo
+            .latest_needs_through(instance, Uuid::new_v4())
             .await
             .unwrap()
             .is_none());
