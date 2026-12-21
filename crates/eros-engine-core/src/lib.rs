@@ -15,5 +15,6 @@ pub mod pde;
 pub mod persona;
 pub mod relationship;
 pub mod scope;
+pub mod sleep;
 pub mod tone;
 pub mod types;
