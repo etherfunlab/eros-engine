@@ -584,7 +584,9 @@ today). On a turn, for each need that is up:
   by one when it is.
 
 A need that is not up drops its count. The line carries the voiced needs
-joined with `；`; with none, the line is absent. A re-driven turn rolls
+joined with `；`; with none, the line is absent. A turn on which she does
+not speak (a ghost, a picture alone) says nothing and counts nothing as
+said: a need that arrived on it is said by her next reply. A re-driven turn rolls
 again, as the tone draws do. The words for the four needs stay as they are.
 
 A voice call keeps what it does today: the levels of the call's first turn,
@@ -639,9 +641,9 @@ she may write stays affinity's to set, and a joke does not lift that bar.
 
   At `tones.mean = 0` the tone stays off. Outside a cold war the message
   carries a line of its own in place of the cold-war line, one for case 2
-  and one for case 3 (§9.6). On a `mean` turn drawn by case 2 or 3 the
-  `irritability` line of `[mood]` is left out: that line says the fire is
-  not aimed at him, and this turn's says it is.
+  and one for case 3 (§9.6); when both hold, case 2's. On a `mean` turn,
+  whatever drew it, the `irritability` line of `[mood]` is left out: that
+  line says the fire is not aimed at him, and this turn's says it is.
 
 The order among the tone draws is unchanged.
 

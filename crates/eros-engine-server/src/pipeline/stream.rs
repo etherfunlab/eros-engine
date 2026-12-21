@@ -7317,24 +7317,48 @@ pub(crate) fn run_stream_with(
                     replied: plan.action_type != ActionType::Ghost,
                 },
             );
+            // Which of her needs the reply says this turn (spec §9.2): one
+            // that has just arrived at a level, or one the roll lets through.
+            // A turn with no words of hers says none, and counts none as
+            // said.
+            let previous = prior
+                .as_ref()
+                .map(|f| eros_engine_core::needs::levels(&f.stored).needs);
+            let now = eros_engine_core::needs::levels(&after).needs;
+            let counts = prior.as_ref().map(|f| f.voiced).unwrap_or_default();
+            let (shown, said) = if plan.action_type.bears_text() {
+                eros_engine_core::needs::voice(
+                    previous.as_ref(),
+                    &now,
+                    counts,
+                    rand::thread_rng().gen(),
+                )
+            } else {
+                (
+                    now,
+                    eros_engine_core::needs::unvoiced(previous.as_ref(), &now, counts),
+                )
+            };
             if let Err(e) = chat_repo
                 .set_needs(
                     user_msg.user_message_id,
-                    &eros_engine_core::needs::snapshot_json(&after),
+                    &eros_engine_core::needs::snapshot_json(&after, said),
                 )
                 .await
             {
                 tracing::warn!("stream: needs write failed: {e}");
             }
-            Some(after)
+            Some((after, shown))
         } else {
             None
         };
         // The levels this turn's reply is written with.
-        let turn_needs = turn_state.as_ref().map(eros_engine_core::needs::levels);
-        let needs_text = turn_needs.as_ref().and_then(|l| {
+        let turn_needs = turn_state
+            .as_ref()
+            .map(|(state, _)| eros_engine_core::needs::levels(state));
+        let needs_text = turn_state.as_ref().and_then(|(_, shown)| {
             crate::prompt::needs_line(
-                &l.needs,
+                shown,
                 crate::prompt::persona_habits(&input.persona),
                 rand::thread_rng().gen(),
             )
@@ -7367,7 +7391,7 @@ pub(crate) fn run_stream_with(
             eros_engine_core::tone::emotional_probability(
                 tone_base,
                 crate::prompt::persona_moody(&input.persona),
-                turn_needs.as_ref().map(|l| &l.needs),
+                turn_needs.as_ref(),
                 eros_engine_core::scope::romance_compatible(affinity_scope),
             )
         });
@@ -7424,11 +7448,22 @@ pub(crate) fn run_stream_with(
         // just woke beside the user and no incident is under way. The
         // just-woke read is made only on a turn that could roll `drowsy`.
         let draws_first = plan.action_type.bears_text() && !action_turn;
+        // `mean` is aimed at the user: a cold war draws it, and so does her
+        // being on edge when her patience with him is already low or she is
+        // a moody persona (spec 2026-12-20-need-system-2-0-design.md §9.5).
+        let mean_cause = eros_engine_core::tone::mean_cause(
+            input.affinity.relationship.cold_war(),
+            turn_needs.is_some_and(|l| {
+                l.feelings.irritability == eros_engine_core::needs::NeedLevel::High
+            }),
+            crate::prompt::impatient(&input.affinity, affinity_scope),
+            crate::prompt::persona_moody(&input.persona),
+        );
         let mean_p = draws_first
             .then(|| {
                 eros_engine_core::tone::mean_probability(
                     state.model_config.tone_mean_probability(),
-                    input.affinity.relationship.cold_war(),
+                    mean_cause,
                 )
             })
             .flatten();
@@ -8344,6 +8379,11 @@ pub(crate) fn run_stream_with(
                     date: event_lines.date,
                     body_state: body_state.clone(),
                     needs: needs_text.clone(),
+                    own: crate::prompt::OwnState {
+                        feelings: turn_needs.map(|l| l.feelings),
+                        mean: mean_cause
+                            .filter(|_| tone == Some(eros_engine_core::tone::Tone::Mean)),
+                    },
                     partner_gender,
                     intimacy: intimacy_section.map(str::to_string),
                     engine_clothing: clothing_override,
@@ -31911,7 +31951,7 @@ data: [DONE]\n\n"
             .await
             .expect("a snapshot on the row");
         match eros_engine_core::needs::stored(&json) {
-            Some(eros_engine_core::needs::Stored::State(state)) => state,
+            Some(eros_engine_core::needs::Stored::State(state, _)) => state,
             other => panic!("not a stored state: {other:?} from {json}"),
         }
     }
@@ -32663,6 +32703,56 @@ data: [DONE]\n\n"
         assert!(!chat_request_body(&reqs).contains("此刻的需要"));
     }
 
+    /// Spec §9.2: the snapshot keeps how often each need has been said.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_snapshot_counts_what_the_reply_said(pool: PgPool) {
+        let t = run_needs_turn(
+            &pool,
+            &[(old_rating("low", "high", "mid"), 10)],
+            Some(replying()),
+        )
+        .await;
+        let stored = stored_needs(&pool, t.umid).await.expect("a snapshot");
+        assert_eq!(
+            stored["voiced"],
+            serde_json::json!({"social": 1, "emotional": 1, "outing": 0, "indulgence": 0}),
+            "{stored}"
+        );
+    }
+
+    /// Spec §9.3: a feeling the message raised is in this turn's `[mood]`,
+    /// and nowhere she would say it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_feeling_reaches_the_reply_as_a_mood_line(pool: PgPool) {
+        let t = run_needs_turn(
+            &pool,
+            &[],
+            Some(
+                serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "hostile"}),
+            ),
+        )
+        .await;
+        let chat = chat_request_body(&t.mock.received_requests().await.unwrap());
+        assert!(chat.contains("[mood]"), "{chat}");
+        assert!(
+            chat.contains("- 你心里有点不踏实，话里会多一点确认"),
+            "{chat}"
+        );
+        assert!(chat.contains("- 你有点提不起劲，语气淡淡的"), "{chat}");
+        // Each is said once, in `[mood]`: the line of what she wants names
+        // no feeling.
+        assert_eq!(chat.matches("不踏实").count(), 1, "{chat}");
+        assert_eq!(chat.matches("提不起劲").count(), 1, "{chat}");
+        // Inside the `[mood]` block: after its header and before the next
+        // section.
+        let block = chat.split("[mood]").nth(1).expect("a mood block");
+        let block = block.split("\\n\\n[").next().unwrap();
+        assert!(
+            block.contains("不踏实") && block.contains("提不起劲"),
+            "{block}"
+        );
+    }
+
     /// The judge's label moves her state before the reply is written.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_signal_moves_her_state_on_the_turn(pool: PgPool) {
@@ -32787,6 +32877,33 @@ data: [DONE]\n\n"
         assert!(!stored_state(&pool, t.umid).await.replied);
     }
 
+    /// A turn she is silent on says none of her needs, so the next reply
+    /// still does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_ghost_turn_counts_no_need_as_said(pool: PgPool) {
+        let mut prior: Vec<(serde_json::Value, i32)> =
+            (0..12).map(|i| (serde_json::json!({}), 60 - i)).collect();
+        prior[0].0 = old_rating("low", "high", "mid");
+        let t = run_needs_turn(
+            &pool,
+            &prior,
+            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
+        )
+        .await;
+        let l = eros_engine_core::needs::levels(&stored_state(&pool, t.umid).await);
+        assert_eq!(
+            l.needs.emotional,
+            eros_engine_core::needs::NeedLevel::High,
+            "she does want something"
+        );
+        let stored = stored_needs(&pool, t.umid).await.expect("a snapshot");
+        assert_eq!(
+            stored["voiced"],
+            serde_json::json!({"social": 0, "emotional": 0, "outing": 0, "indulgence": 0}),
+            "{stored}"
+        );
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn without_the_judge_needs_stay_out_of_the_turn(pool: PgPool) {
         let t = run_needs_turn(&pool, &[(old_rating("high", "high", "mid"), 10)], None).await;
@@ -32831,7 +32948,7 @@ data: [DONE]\n\n"
                 label: Label::Affectionate,
                 at: chrono::Utc::now() - chrono::Duration::minutes(mins_ago),
             }];
-            serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state) })
+            serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, Default::default()) })
         };
         let user = |metadata: serde_json::Value, mins_ago: i32| SeedRow {
             role: "user",
@@ -34416,6 +34533,10 @@ data: [DONE]\n\n"
         body_rules: Vec<eros_engine_llm::model_config::BodyRule>,
         /// The reply's SSE body; `None` is the plain `REPLY`.
         reply_sse: Option<String>,
+        /// The card's `moody` key.
+        moody: Option<bool>,
+        /// Her state as stored on the earlier user row, two minutes back.
+        own_state: Option<eros_engine_core::drives::State>,
     }
 
     /// One 1:1 turn after an earlier exchange (`EARLIER-USER` /
@@ -34521,6 +34642,9 @@ data: [DONE]\n\n"
         if scene.is_virgin {
             art.insert("is_virgin".into(), true.into());
         }
+        if let Some(moody) = scene.moody {
+            art.insert("moody".into(), moody.into());
+        }
         if !art.is_empty() {
             sqlx::query("UPDATE engine.persona_genomes SET art_metadata = $2 WHERE id = $1")
                 .bind(genome_id)
@@ -34604,14 +34728,23 @@ data: [DONE]\n\n"
             ("user", "EARLIER-USER", 2),
             ("assistant", "EARLIER-REPLY。还有一句。", 1),
         ] {
+            let stored = scene
+                .own_state
+                .as_ref()
+                .filter(|_| role == "user")
+                .map(|state| {
+                    serde_json::json!({ "needs":
+                        eros_engine_core::needs::snapshot_json(state, Default::default()) })
+                });
             sqlx::query(
-                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-                 VALUES ($1, $2, $3, now() - make_interval(mins => $4))",
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at, metadata) \
+                 VALUES ($1, $2, $3, now() - make_interval(mins => $4), $5)",
             )
             .bind(session_id)
             .bind(role)
             .bind(content)
             .bind(mins)
+            .bind(stored)
             .execute(pool)
             .await
             .unwrap();
@@ -38074,9 +38207,12 @@ data: [DONE]\n\n"
     }
 
     fn holds_a_mean_line(system: &str) -> bool {
-        [1, 3, 5]
-            .into_iter()
-            .any(|tier| system.contains(crate::prompt::mean_line(tier)))
+        [1, 3, 5].into_iter().any(|tier| {
+            system.contains(crate::prompt::mean_line(
+                eros_engine_core::tone::MeanCause::ColdWar,
+                tier,
+            ))
+        })
     }
 
     fn holds_a_drowsy_line(system: &str) -> bool {
@@ -38135,6 +38271,89 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(tone_reply_metadata(&pool, session_id).await["tone"], "mean");
+    }
+
+    /// Her state with `irritability` high and settled there.
+    fn on_edge() -> eros_engine_core::drives::State {
+        let mut state = eros_engine_core::drives::State::at_rest(0);
+        state.base.irritability = 0.9;
+        state.mood.irritability = 0.9;
+        state
+    }
+
+    const MOODY_MEAN_LINE: &str = "你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短";
+    const ON_EDGE_LINE: &str = "- 你心里很烦：语气冲，但不是冲着对方";
+
+    /// Spec 2026-12-20-need-system-2-0-design.md §9.5, case 3: a moody
+    /// persona on edge takes it out on him, cold war or not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_moody_persona_on_edge_is_mean_outside_a_cold_war(pool: PgPool) {
+        let (mock, session_id) = run_tone_turn_at(
+            &pool,
+            "tones = { mean = 1.0 }",
+            Some(plain_verdict()),
+            None,
+            false,
+            ToneScene {
+                moody: Some(true),
+                own_state: Some(on_edge()),
+                ..ToneScene::default()
+            },
+        )
+        .await;
+        assert_eq!(tone_reply_metadata(&pool, session_id).await["tone"], "mean");
+        let messages = tone_chat_messages(&mock).await;
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains(MOODY_MEAN_LINE), "{system}");
+        assert!(!holds_a_mean_line(system), "no cold-war line: {system}");
+        assert!(!system.contains("你们正在冷战"), "{system}");
+        // The line that says the fire is not his gives way to this turn's.
+        assert!(!system.contains(ON_EDGE_LINE), "{system}");
+    }
+
+    /// On edge alone is her own business: no `mean`, and her mood line says
+    /// so.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn on_edge_alone_is_not_mean_and_shows_in_mood(pool: PgPool) {
+        let (mock, session_id) = run_tone_turn_at(
+            &pool,
+            "tones = { mean = 1.0 }",
+            Some(plain_verdict()),
+            None,
+            false,
+            ToneScene {
+                own_state: Some(on_edge()),
+                ..ToneScene::default()
+            },
+        )
+        .await;
+        assert!(tone_reply_metadata(&pool, session_id).await["tone"] != "mean");
+        let messages = tone_chat_messages(&mock).await;
+        let system = messages[0]["content"].as_str().unwrap();
+        assert!(system.contains("[mood]"), "{system}");
+        assert!(system.contains(ON_EDGE_LINE), "{system}");
+        assert!(!system.contains(MOODY_MEAN_LINE), "{system}");
+        // A feeling is never written where she would say it.
+        assert!(!system.contains("此刻的需要"), "{system}");
+    }
+
+    /// With `tones.mean` off, nothing of this draws the tone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_moody_persona_on_edge_is_not_mean_with_the_tone_off(pool: PgPool) {
+        let (_mock, session_id) = run_tone_turn_at(
+            &pool,
+            "tones = { emotional = 0.0 }",
+            Some(plain_verdict()),
+            None,
+            false,
+            ToneScene {
+                moody: Some(true),
+                own_state: Some(on_edge()),
+                ..ToneScene::default()
+            },
+        )
+        .await;
+        assert!(tone_reply_metadata(&pool, session_id).await["tone"] != "mean");
     }
 
     /// No cold war, or a turn that carries a user action: no `mean` roll.
