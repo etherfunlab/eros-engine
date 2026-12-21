@@ -6556,6 +6556,7 @@ pub(crate) fn run_stream_with(
                 Some(user_msg.user_message_id),
                 chrono::Utc::now(),
                 crate::prompt::persona_habits(&input.persona),
+                crate::prompt::persona_sleeper(&input.persona),
             )
             .await
             .unwrap_or_else(|e| {
@@ -6606,6 +6607,37 @@ pub(crate) fn run_stream_with(
                 tracing::warn!("stream: event read failed: {e}");
                 eros_engine_store::events::CurrentEvents::none(chrono::Utc::now())
             });
+        // What her night makes of this message (spec 2026-12-20-need-system-
+        // 2-0-design.md §11.3): inside her sleep window it wakes her unless
+        // the run of messages it belongs to kept her up or something she is
+        // in the middle of is under way. Read with or without the judge,
+        // which is not told.
+        let arrival = match crate::prompt::persona_sleeper(&input.persona).and_then(|s| {
+            eros_engine_core::sleep::window_at(&s.tz, s.chronotype, current.at)
+        }) {
+            Some(window) => {
+                use eros_engine_core::sleep;
+                let earlier = chat_repo
+                    .user_message_times(
+                        user_msg.user_message_id,
+                        window.from - chrono::Duration::minutes(sleep::QUIET_MINUTES),
+                    )
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("stream: earlier messages read failed: {e}");
+                        Vec::new()
+                    });
+                sleep::arrival(
+                    window,
+                    current.at,
+                    sleep::run_start(&earlier, current.at),
+                    current.foreground.is_some(),
+                    prior.as_ref().and_then(|f| f.marks.woke_at),
+                    state.model_config.pde_enabled(),
+                )
+            }
+            None => eros_engine_core::sleep::Arrival::default(),
+        };
         // An action turn and a client-forced image turn are always answered,
         // never met with silence.
         let action_turn = user_msg.action.is_some();
@@ -7312,7 +7344,7 @@ pub(crate) fn run_stream_with(
                     }),
                     hot_conversation: timing
                         .is_some_and(|t| t.recent_user_messages >= HOT_CONVERSATION_MESSAGES),
-                    wakes: false,
+                    wakes: arrival.costs,
                     accepted: accepted_now(&input.event, plan.action_response),
                     replied: plan.action_type != ActionType::Ghost,
                 },
@@ -7347,7 +7379,13 @@ pub(crate) fn run_stream_with(
                         &after,
                         &eros_engine_core::needs::Marks {
                             voiced: said,
-                            ..marks
+                            // When she was last woken: this message, or
+                            // what the state had.
+                            woke_at: if arrival.wakes {
+                                Some(at)
+                            } else {
+                                marks.woke_at
+                            },
                         },
                     ),
                 )
@@ -8390,6 +8428,7 @@ pub(crate) fn run_stream_with(
                         feelings: turn_needs.map(|l| l.feelings),
                         mean: mean_cause
                             .filter(|_| tone == Some(eros_engine_core::tone::Tone::Mean)),
+                        woken: arrival.woken,
                     },
                     partner_gender,
                     intimacy: intimacy_section.map(str::to_string),
@@ -8594,6 +8633,7 @@ pub(crate) fn run_stream_with(
                             locale_bg,
                             secretary_bg,
                             Some(reaction_bg),
+                            arrival.woken,
                         )
                         .await;
                     });
@@ -9223,6 +9263,7 @@ pub(crate) fn run_stream_with(
                         locale_bg,
                         secretary_bg,
                         Some(reaction_bg),
+                        arrival.woken,
                     )
                     .await;
                 });
@@ -32157,6 +32198,7 @@ data: [DONE]\n\n"
             None,
             chrono::Utc::now(),
             habits,
+            None,
         )
         .await
         .unwrap()
@@ -32847,6 +32889,7 @@ data: [DONE]\n\n"
                 Some(t.umid),
                 chrono::Utc::now(),
                 habits,
+                None,
             )
         };
         let first = read().await.unwrap().expect("the earlier snapshot");
@@ -32983,6 +33026,166 @@ data: [DONE]\n\n"
         let s = stored_state(&pool, t.umid).await;
         assert!((s.base.elation - 0.20).abs() < 0.01, "{}", s.base.elation);
         assert!((s.base.play - 0.25).abs() < 0.01, "{}", s.base.play);
+    }
+
+    // ─── her night's sleep (spec 2026-12-20-need-system-2-0-design.md §11) ───
+
+    const WOKEN_LINE: &str = "现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意";
+
+    /// A card whose clock reads `hour` o'clock now: at 3 she is two hours
+    /// and some minutes into her window, at 1 some minutes into it.
+    fn clock_at(hour: u32) -> Option<serde_json::Value> {
+        Some(serde_json::json!({
+            "timezone": crate::routes::companion::testutil::zone_where_it_is(hour)
+        }))
+    }
+
+    /// A user row `mins_ago` whose snapshot is her state at rest, last
+    /// woken `woke_mins_ago`.
+    fn rested_row(mins_ago: i32, woke_mins_ago: Option<i64>) -> SeedRow {
+        let marks = eros_engine_core::needs::Marks {
+            woke_at: woke_mins_ago.map(|m| chrono::Utc::now() - chrono::Duration::minutes(m)),
+            ..Default::default()
+        };
+        SeedRow {
+            role: "user",
+            action: None,
+            metadata: serde_json::json!({
+                "needs": eros_engine_core::needs::snapshot_json(
+                    &eros_engine_core::drives::State::at_rest(0),
+                    &marks,
+                )
+            }),
+            mins_ago,
+        }
+    }
+
+    async fn night_turn(
+        pool: &PgPool,
+        rows: &[SeedRow],
+        events: &[EventSeed],
+        verdict: Option<serde_json::Value>,
+        art: Option<serde_json::Value>,
+    ) -> NeedsTurn {
+        run_event_turn_in(pool, rows, events, &[], verdict, 0, None, false, art).await
+    }
+
+    async fn told_she_was_woken(t: &NeedsTurn) -> bool {
+        chat_request_body(&t.mock.received_requests().await.unwrap()).contains(WOKEN_LINE)
+    }
+
+    async fn woke_at(pool: &PgPool, umid: Uuid) -> Option<chrono::DateTime<chrono::Utc>> {
+        let json = stored_needs(pool, umid).await.expect("a snapshot");
+        match eros_engine_core::needs::stored(&json) {
+            Some(eros_engine_core::needs::Stored::State(_, marks)) => marks.woke_at,
+            other => panic!("not a stored state: {other:?}"),
+        }
+    }
+
+    async fn sent_at(pool: &PgPool, id: Uuid) -> chrono::DateTime<chrono::Utc> {
+        sqlx::query_scalar("SELECT sent_at FROM engine.chat_messages WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// An hour of quiet in her night, then a message: it wakes her. The
+    /// reply is told, the judge is not, it costs her temper once and the
+    /// snapshot records when.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_message_in_her_sleep_wakes_her(pool: PgPool) {
+        let rows = [rested_row(60, None)];
+        let t = night_turn(&pool, &rows, &[], Some(replying()), clock_at(3)).await;
+        assert!(told_she_was_woken(&t).await);
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert!(!judge_request(&reqs).contains("睡觉的时间"));
+        assert_eq!(
+            woke_at(&pool, t.umid).await,
+            Some(sent_at(&pool, t.umid).await)
+        );
+        let woken = stored_state(&pool, t.umid).await.base.irritability;
+
+        // The same hour and rows for a persona whose card has no clock, and
+        // for one whose clock is no zone.
+        for art in [None, Some(serde_json::json!({"timezone": "Mars/Olympus"}))] {
+            let t = night_turn(&pool, &rows, &[], Some(replying()), art).await;
+            assert!(!told_she_was_woken(&t).await);
+            assert_eq!(woke_at(&pool, t.umid).await, None);
+            let calm = stored_state(&pool, t.umid).await.base.irritability;
+            assert!(woken > calm + 0.1, "{woken} {calm}");
+        }
+    }
+
+    /// Ten minutes after the message that woke her: the reply still knows
+    /// what hour it is for her, and nothing more is taken from her temper.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_next_message_of_the_run_is_told_and_costs_nothing(pool: PgPool) {
+        let rows = [rested_row(10, Some(9))];
+        let t = night_turn(&pool, &rows, &[], Some(replying()), clock_at(3)).await;
+        assert!(told_she_was_woken(&t).await);
+        let carried = woke_at(&pool, t.umid).await.expect("carried");
+        assert!(carried < sent_at(&pool, t.umid).await);
+        let after = stored_state(&pool, t.umid).await.base.irritability;
+
+        let t = night_turn(&pool, &rows, &[], Some(replying()), None).await;
+        let calm = stored_state(&pool, t.umid).await.base.irritability;
+        assert!((after - calm).abs() < 0.01, "{after} {calm}");
+    }
+
+    /// A chat that began before one o'clock and never paused for half an
+    /// hour keeps her up: its turns are ordinary ones.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_that_ran_past_bedtime_keeps_her_up(pool: PgPool) {
+        let plain = |mins_ago| SeedRow {
+            role: "user",
+            action: None,
+            metadata: serde_json::json!({}),
+            mins_ago,
+        };
+        let rows = [plain(80), plain(60), plain(40), rested_row(20, None)];
+        let t = night_turn(&pool, &rows, &[], Some(replying()), clock_at(1)).await;
+        assert!(!told_she_was_woken(&t).await);
+        assert_eq!(woke_at(&pool, t.umid).await, None);
+        let after = stored_state(&pool, t.umid).await.base.irritability;
+        let t = night_turn(&pool, &rows, &[], Some(replying()), None).await;
+        let calm = stored_state(&pool, t.umid).await.base.irritability;
+        assert!((after - calm).abs() < 0.01, "{after} {calm}");
+    }
+
+    /// In the middle of something she is up, whatever the hour.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn in_the_middle_of_something_she_is_not_woken(pool: PgPool) {
+        let t = night_turn(
+            &pool,
+            &[rested_row(60, None)],
+            &[ev("temp_work", 20, 40)],
+            Some(replying()),
+            clock_at(3),
+        )
+        .await;
+        assert!(!told_she_was_woken(&t).await);
+        assert_eq!(woke_at(&pool, t.umid).await, None);
+    }
+
+    /// Sleep does not depend on the judge: with none there is no state to
+    /// keep, and the run of messages alone tells the reply.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_a_judge_she_is_still_woken(pool: PgPool) {
+        let plain = |mins_ago| SeedRow {
+            role: "user",
+            action: None,
+            metadata: serde_json::json!({}),
+            mins_ago,
+        };
+        // Her own run, and one that began ten minutes ago inside the window.
+        for rows in [[plain(60)], [plain(10)]] {
+            let t = night_turn(&pool, &rows, &[], None, clock_at(3)).await;
+            assert!(told_she_was_woken(&t).await);
+            assert!(stored_needs(&pool, t.umid).await.is_none());
+        }
+        let t = night_turn(&pool, &[plain(60)], &[], None, None).await;
+        assert!(!told_she_was_woken(&t).await);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -36352,6 +36555,7 @@ data: [DONE]\n\n"
                 false,
                 &[],
                 None,
+                false,
                 false,
             )
             .await;

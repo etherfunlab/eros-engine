@@ -486,7 +486,7 @@ The state is stored where a rating is stored today: the user row's
 }
 ```
 
-`woke_at` is when a message last woke her at the cost of §11.3, or `null`.
+`woke_at` is when a message last woke her (§11.3), or `null`.
 
 `labels` is the habituation window (at most eight). `fear_run` is what
 `fear_*` labels have added in the current run of messages. `voiced` is the

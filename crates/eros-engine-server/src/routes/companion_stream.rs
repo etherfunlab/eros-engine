@@ -1982,15 +1982,16 @@ pub async fn send_message_stream(
                         }) {
                         Some(n) => Some(n),
                         None => {
-                            match crate::pipeline::handlers::load_habits(&state.pool, instance_id)
+                            match crate::pipeline::handlers::load_bearing(&state.pool, instance_id)
                                 .await
                             {
-                                Ok(habits) => crate::pipeline::handlers::load_needs(
+                                Ok((habits, sleeper)) => crate::pipeline::handlers::load_needs(
                                     &state.pool,
                                     instance_id,
                                     Some(user_message_id),
                                     chrono::Utc::now(),
                                     habits,
+                                    sleeper,
                                 )
                                 .await
                                 .ok()

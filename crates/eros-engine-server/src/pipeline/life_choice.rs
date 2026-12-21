@@ -1459,12 +1459,38 @@ mod tests {
                 &[],
                 None,
                 false,
+                false,
             )
             .await;
         }
 
         async fn turn(&self, state: &AppState, text: &str) {
             self.turn_in(state, self.session_id, text).await;
+        }
+
+        /// [`Self::turn`] for a message that woke her.
+        async fn woken_turn(&self, state: &AppState, text: &str) {
+            let umid = self.user_row(self.session_id, text).await;
+            run_affinity_turn(
+                state,
+                self.session_id,
+                self.user_id,
+                self.instance_id,
+                &self.persona,
+                ActionType::ReplyText,
+                text,
+                "嗯，我在听。",
+                Default::default(),
+                Default::default(),
+                Some(umid),
+                None,
+                false,
+                &[],
+                None,
+                false,
+                true,
+            )
+            .await;
         }
 
         /// (status, tier_gap, message_id) of every choice in the session.
@@ -3880,6 +3906,23 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("confess")]);
         assert_eq!(s.ask_rows().await[0].1, CONFESS_TEXT);
         assert_eq!(only_cue(&mock).await, json!(CONFESS_CUE));
+    }
+
+    /// Spec 2026-12-20-need-system-2-0-design.md §11.4: on a turn whose
+    /// message woke her she raises no ask; the next ordinary turn does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn woken_in_the_night_she_asks_for_nothing(pool: PgPool) {
+        let s = chemistry_led(&pool, "none").await;
+        let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+
+        s.turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        s.woken_turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "the third warm turn woke her");
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("confess")]);
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §4.2: an avoidant persona confesses on the

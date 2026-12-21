@@ -1132,6 +1132,13 @@ async fn plan_event(
     if event_repo.by_key(session_id, &key).await?.is_some() {
         return Ok((EventPlan::Stored, traits));
     }
+    // Inside her sleep window, by her card's clock alone, nothing happens to
+    // her (spec 2026-12-20-need-system-2-0-design.md §11.4).
+    if crate::prompt::persona_sleeper(&persona)
+        .is_some_and(|s| eros_engine_core::sleep::window_at(&s.tz, s.chronotype, now).is_some())
+    {
+        return Ok((EventPlan::Nothing, traits));
+    }
     // She has put a choice to the user and waits for an answer: the ask is
     // the foreground drama, and it keeps an offline stretch from starting
     // mid-question (spec 2026-10-19 §3.1). Any session of the instance.
@@ -1159,6 +1166,7 @@ async fn plan_event(
             None,
             now,
             crate::prompt::persona_habits(&persona),
+            crate::prompt::persona_sleeper(&persona),
         )
         .await?
     } else {
@@ -2941,6 +2949,51 @@ mod tests {
         let e = out.event.expect("napping");
         assert!(e.offline && e.message_id.is_none() && out.message.is_none());
         assert!(calls(&mock).await.is_empty());
+    }
+
+    /// Spec 2026-12-20-need-system-2-0-design.md §11.4: nothing is drawn
+    /// inside her window, by her card's clock alone. 19:00 UTC is 03:00 in
+    /// Taipei: a night owl is still up, and a persona whose card has no
+    /// clock draws at night as she always did.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn nothing_is_drawn_while_she_sleeps(pool: PgPool) {
+        let night: DateTime<Utc> = "2026-12-20T19:00:00Z".parse().unwrap();
+        let mock = MockServer::start().await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let draw = |session_id, user_id, key: &'static str| {
+            let state = state.clone();
+            async move {
+                draw_event_at(
+                    &state,
+                    session_id,
+                    user_id,
+                    req(key, Some(vec![EventKindDto::Napping])),
+                    night,
+                    rolls(0.5),
+                )
+                .await
+                .unwrap()
+                .event
+            }
+        };
+
+        let user_id = Uuid::new_v4();
+        let (instance_id, session_id) = setup(&pool, user_id).await;
+        seed_user_messages(&pool, session_id, 10).await;
+        set_art(&pool, instance_id, json!({"timezone": "Asia/Taipei"})).await;
+        assert!(draw(session_id, user_id, "n1").await.is_none());
+        set_art(
+            &pool,
+            instance_id,
+            json!({"timezone": "Asia/Taipei", "chronotype": "nightowl"}),
+        )
+        .await;
+        assert!(draw(session_id, user_id, "n2").await.is_some());
+
+        let other = Uuid::new_v4();
+        let (_, session_id) = setup(&pool, other).await;
+        seed_user_messages(&pool, session_id, 10).await;
+        assert!(draw(session_id, other, "n3").await.is_some());
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

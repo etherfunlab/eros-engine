@@ -324,12 +324,40 @@ pub(crate) fn mean_line(cause: eros_engine_core::tone::MeanCause, bond_tier: u8)
 
 /// What her own state adds to a reply's prompt (spec
 /// 2026-12-20-need-system-2-0-design.md §9.3–§9.5): her feelings, which put
-/// lines in `[mood]` and may shorten the reply, and, on a `mean` turn, why it
-/// is one. The default adds nothing.
+/// lines in `[mood]` and may shorten the reply; on a `mean` turn, why it is
+/// one; and whether the message woke her (§11.3), which puts a line under
+/// her clock in `[now]`. The default adds nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OwnState {
     pub feelings: Option<eros_engine_core::needs::Feelings>,
     pub mean: Option<eros_engine_core::tone::MeanCause>,
+    pub woken: bool,
+}
+
+/// What `[now]` says on a turn whose message woke her (spec
+/// 2026-12-20-need-system-2-0-design.md §9.6).
+const WOKEN_LINE: &str = "现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意";
+
+/// The clock a persona sleeps by and which six hours of it (spec
+/// 2026-12-20-need-system-2-0-design.md §11.1).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sleeper {
+    pub tz: chrono_tz::Tz,
+    pub chronotype: eros_engine_core::sleep::Chronotype,
+}
+
+/// How the persona sleeps: `Some` only when her card's `timezone` is a valid
+/// IANA zone. The fallbacks of her clock (the user's zone, then SGT) do not
+/// make her sleep.
+pub(crate) fn persona_sleeper(persona: &CompanionPersona) -> Option<Sleeper> {
+    let tz = meta_str(persona, "timezone")?
+        .trim()
+        .parse::<chrono_tz::Tz>()
+        .ok()?;
+    Some(Sleeper {
+        tz,
+        chronotype: eros_engine_core::sleep::Chronotype::from_card(meta_str(persona, "chronotype")),
+    })
 }
 
 impl OwnState {
@@ -3761,7 +3789,7 @@ fn render_prompt(
          [reply_length]\n{lr}{relationship}\
          {attitude}{state}{hints_section}{emotional_section}{quote_section}\n\
          \n\
-         [now]\n{tc}{holiday}{birthday}{anniversaries}{events}{this_turn}\n\
+         [now]\n{tc}{woken}{holiday}{birthday}{anniversaries}{events}{this_turn}\n\
          \n\
          ---\n\
          [iron_rules — 违反即失效]\n\
@@ -3771,6 +3799,11 @@ fn render_prompt(
          \n\
          [output]直接输出回复文字（纯文本，不要 JSON，不要 markdown，不要 quote 符号；不要用括号或星号标注动作、神态、心理活动或旁白，想表达动作或情绪，让它体现在话语本身）",
         tc = now_context_at(now.now, timezone, now.user_timezone),
+        woken = if own.woken {
+            format!("\n{WOKEN_LINE}")
+        } else {
+            String::new()
+        },
         rule1 = rule_one(reply_mode),
     )
 }
@@ -13816,7 +13849,7 @@ mod tests {
     fn own(feelings: Feelings) -> OwnState {
         OwnState {
             feelings: Some(feelings),
-            mean: None,
+            ..OwnState::default()
         }
     }
 
@@ -13846,6 +13879,46 @@ mod tests {
             &[],
             own,
         )
+    }
+
+    /// Spec §11.1: only a card with a valid `timezone` sleeps; `chronotype`
+    /// picks the hours and any other word is `normal`.
+    #[test]
+    fn only_a_card_with_a_valid_timezone_sleeps() {
+        use eros_engine_core::sleep::Chronotype;
+        let mut p = fixture_persona();
+        assert!(persona_sleeper(&p).is_none(), "no timezone");
+        set_meta(&mut p, "chronotype", serde_json::json!("nightowl"));
+        assert!(persona_sleeper(&p).is_none(), "a chronotype alone");
+        set_meta(&mut p, "timezone", serde_json::json!("Mars/Olympus"));
+        assert!(persona_sleeper(&p).is_none(), "not a zone");
+        set_meta(&mut p, "timezone", serde_json::json!(" Asia/Taipei "));
+        let s = persona_sleeper(&p).expect("a zone");
+        assert_eq!(s.tz, chrono_tz::Asia::Taipei);
+        assert_eq!(s.chronotype, Chronotype::Nightowl);
+        set_meta(&mut p, "chronotype", serde_json::json!("lark"));
+        assert_eq!(persona_sleeper(&p).unwrap().chronotype, Chronotype::Normal);
+    }
+
+    /// Spec §9.6, §11.3: the woken line sits in `[now]`, right under her
+    /// clock, and only on a turn that carries it.
+    #[test]
+    fn the_woken_line_sits_under_her_clock() {
+        const LINE: &str = "现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意";
+        let woken = own_prompt(
+            None,
+            None,
+            OwnState {
+                woken: true,
+                ..OwnState::default()
+            },
+        );
+        let now = &woken[woken.find("[now]").expect(&woken)..];
+        assert!(
+            now.contains(&format!("不要编造其它日期或时间。\n{LINE}\n")),
+            "{now}"
+        );
+        assert!(!own_prompt(None, None, OwnState::default()).contains(LINE));
     }
 
     fn close_affinity() -> Affinity {
@@ -14131,6 +14204,7 @@ mod tests {
                     f.dejection = NeedLevel::Mid;
                 })),
                 mean: Some(MeanCause::Moody),
+                ..OwnState::default()
             },
         );
         assert!(

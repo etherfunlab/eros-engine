@@ -338,6 +338,8 @@ pub struct Marks {
 /// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
 /// stored with its marks, or the four levels a judge rated before there was
 /// a state.
+// Read once per row and taken apart at once: not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stored {
     State(State, Marks),
@@ -402,21 +404,23 @@ pub fn seeded(rated: &Needs, habits: Habits) -> State {
 
 /// How far ahead the next change of a level is looked for, and in what
 /// steps.
-const CHANGE_HORIZON_HOURS: i64 = 72;
+pub const CHANGE_HORIZON_HOURS: i64 = 72;
 const CHANGE_STEP_MINUTES: i64 = 15;
 /// A state stored longer ago than this has come to rest: no change is
 /// looked for.
 const SETTLED_AFTER_DAYS: i64 = 10;
 
 /// The first moment after `now` at which `state`, stored at `stored_at`,
-/// reads as other levels than it does at `now`, with nothing new happening;
-/// `None` when no level changes within the horizon. The fold has no closed
+/// reads as other levels than it does at `now`, with nothing new happening
+/// and her asleep over the `asleep` spans; `None` when no level changes
+/// within the horizon. The fold has no closed
 /// form, so this steps it forward.
 pub fn next_level_change(
     state: &State,
     stored_at: DateTime<Utc>,
     now: DateTime<Utc>,
     inputs: &[drives::Timed],
+    asleep: &[drives::Span],
     habits: Habits,
 ) -> Option<DateTime<Utc>> {
     if now - stored_at > chrono::Duration::days(SETTLED_AFTER_DAYS) {
@@ -428,7 +432,7 @@ pub fn next_level_change(
             stored_at,
             t,
             inputs,
-            &[],
+            asleep,
             habits.count_true(),
         ))
     };
@@ -1184,17 +1188,26 @@ mod tests {
         };
         // Five hours on, `social` is still mid; it reads high from about
         // nine hours.
-        let change = next_level_change(&alone, at(0), at(5), &[], Habits::default()).unwrap();
+        let change = next_level_change(&alone, at(0), at(5), &[], &[], Habits::default()).unwrap();
         let hours = (change - at(0)).num_minutes() as f64 / 60.0;
         assert!((8.5..=9.25).contains(&hours), "{hours}");
+        // Six hours asleep on the way are not time away: six hours later.
+        let night = [drives::Span {
+            from: at(2),
+            to: at(8),
+        }];
+        let change =
+            next_level_change(&alone, at(0), at(5), &[], &night, Habits::default()).unwrap();
+        let hours = (change - at(0)).num_minutes() as f64 / 60.0;
+        assert!((14.5..=15.25).contains(&hours), "{hours}");
         // At its cap, with everything else at rest, nothing is coming.
         assert_eq!(
-            next_level_change(&alone, at(0), at(30), &[], Habits::default()),
+            next_level_change(&alone, at(0), at(30), &[], &[], Habits::default()),
             None
         );
         // Nor is anything looked for in a state long settled.
         assert_eq!(
-            next_level_change(&alone, at(0), at(24 * 30), &[], Habits::default()),
+            next_level_change(&alone, at(0), at(24 * 30), &[], &[], Habits::default()),
             None
         );
     }

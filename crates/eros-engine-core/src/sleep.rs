@@ -150,6 +150,79 @@ pub fn run_start(earlier: &[DateTime<Utc>], at: DateTime<Utc>) -> DateTime<Utc> 
     start
 }
 
+/// What a message finds when it arrives inside her window (spec §11.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Arrival {
+    /// It wakes her: she was asleep.
+    pub wakes: bool,
+    /// The reply is told a message woke her: this one, or the one that
+    /// began the run it belongs to.
+    pub woken: bool,
+    /// Being woken costs her: the first waking of the window.
+    pub costs: bool,
+}
+
+/// What the message at `at`, inside `window`, finds. `run` is
+/// [`run_start`] for it, `incident` whether something she is in the middle
+/// of was under way when it arrived, and `woke_at` when her stored state
+/// has her last woken. `stored` is false when there is no stored state to
+/// say: a later message of a run is then told by where the run began.
+pub fn arrival(
+    window: Span,
+    at: DateTime<Utc>,
+    run: DateTime<Utc>,
+    incident: bool,
+    woke_at: Option<DateTime<Utc>>,
+    stored: bool,
+) -> Arrival {
+    let wakes = run == at && !incident;
+    let follows =
+        run < at && run >= window.from && (!stored || woke_at.is_some_and(|woke| woke >= run));
+    Arrival {
+        wakes,
+        woken: wakes || follows,
+        costs: wakes && !woke_at.is_some_and(|woke| window.from <= woke && woke < window.to),
+    }
+}
+
+/// Whether she is asleep, and until when that holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status {
+    pub asleep: bool,
+    /// Asleep: when she wakes. Awake: when she next falls asleep, with
+    /// nothing new happening.
+    pub until: DateTime<Utc>,
+}
+
+/// Her sleep at `now` (spec §10). `quiet_from` is half an hour after the
+/// last message that reached her; `incidents` are those under way.
+pub fn status<Tz: TimeZone>(
+    tz: &Tz,
+    chronotype: Chronotype,
+    now: DateTime<Utc>,
+    quiet_from: DateTime<Utc>,
+    incidents: &[Span],
+) -> Status {
+    let ahead = windows(tz, chronotype, now, now + Duration::days(2));
+    match asleep_spans(&ahead, quiet_from, incidents)
+        .into_iter()
+        .find(|s| s.to > now)
+    {
+        Some(s) if s.from <= now => Status {
+            asleep: true,
+            until: s.to,
+        },
+        Some(s) => Status {
+            asleep: false,
+            until: s.from,
+        },
+        None => Status {
+            asleep: false,
+            until: next_window_start(tz, chronotype, now),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +432,163 @@ mod tests {
             utc("2026-12-20T16:00:00Z"),
         ];
         assert_eq!(run_start(&earlier, at), utc("2026-12-20T16:55:00Z"));
+    }
+
+    /// The night of the 21st in Taipei, 01:00 to 07:00 there.
+    fn night() -> Span {
+        span("2026-12-20T17:00:00Z", "2026-12-20T23:00:00Z")
+    }
+
+    /// `hh:mm` on her clock that night.
+    fn local(hm: &str) -> DateTime<Utc> {
+        let (h, m) = hm.split_once(':').unwrap();
+        let (h, m): (i64, i64) = (h.parse().unwrap(), m.parse().unwrap());
+        // 00:00 on the 21st in Taipei.
+        utc("2026-12-20T16:00:00Z") + Duration::minutes(h * 60 + m)
+    }
+
+    /// Spec §11.3: a chat that crosses bedtime keeps her up; a message after
+    /// fifty quiet minutes wakes her, at a cost; the next one is told too
+    /// and costs nothing.
+    #[test]
+    fn a_chat_past_bedtime_then_a_message_that_wakes_her() {
+        // 01:05 and 01:20, in a run that began at 00:50.
+        for at in ["01:05", "01:20"] {
+            let a = arrival(night(), local(at), local("00:50"), false, None, true);
+            assert_eq!(a, Arrival::default(), "{at}");
+        }
+        // 02:10, its own run.
+        let a = arrival(night(), local("02:10"), local("02:10"), false, None, true);
+        assert_eq!(
+            a,
+            Arrival {
+                wakes: true,
+                woken: true,
+                costs: true
+            }
+        );
+        // 02:20, the same run; the state has her woken at 02:10.
+        let woke = Some(local("02:10"));
+        let a = arrival(night(), local("02:20"), local("02:10"), false, woke, true);
+        assert_eq!(
+            a,
+            Arrival {
+                wakes: false,
+                woken: true,
+                costs: false
+            }
+        );
+        // 04:00, after she fell asleep again: woken, at no second cost.
+        let a = arrival(night(), local("04:00"), local("04:00"), false, woke, true);
+        assert_eq!(
+            a,
+            Arrival {
+                wakes: true,
+                woken: true,
+                costs: false
+            }
+        );
+        // The next night it costs again.
+        let next = Span {
+            from: night().from + Duration::days(1),
+            to: night().to + Duration::days(1),
+        };
+        let at = local("02:10") + Duration::days(1);
+        assert!(arrival(next, at, at, false, woke, true).costs);
+    }
+
+    /// Spec §11.1, §11.3: in the middle of something she is up, and a run
+    /// that began then carries no line.
+    #[test]
+    fn a_message_in_the_middle_of_something_does_not_wake_her() {
+        let a = arrival(night(), local("01:30"), local("01:30"), true, None, true);
+        assert_eq!(a, Arrival::default());
+        // The run that began at 01:30 goes on after the incident ended.
+        let a = arrival(night(), local("01:50"), local("01:30"), false, None, true);
+        assert_eq!(a, Arrival::default());
+        // A waking earlier in the night does not make this run a woken one.
+        let earlier = Some(local("01:10"));
+        let a = arrival(
+            night(),
+            local("03:20"),
+            local("03:00"),
+            false,
+            earlier,
+            true,
+        );
+        assert_eq!(a, Arrival::default());
+    }
+
+    /// With no stored state the run alone decides whether the reply is told.
+    #[test]
+    fn without_a_stored_state_the_run_decides() {
+        let a = arrival(night(), local("02:20"), local("02:10"), false, None, false);
+        assert!(a.woken && !a.wakes);
+        let a = arrival(night(), local("01:20"), local("00:50"), false, None, false);
+        assert!(!a.woken);
+        let a = arrival(night(), local("02:10"), local("02:10"), true, None, false);
+        assert!(!a.woken, "her own run, in the middle of something");
+    }
+
+    /// Spec §10: asleep now and until the window ends; awake in the window
+    /// until the quiet half hour is up or the incident ends; awake by day
+    /// until tonight.
+    #[test]
+    fn asleep_now_and_until_when() {
+        let at = |now: &str, quiet: &str, incidents: &[Span]| {
+            status(
+                &Taipei,
+                Chronotype::Normal,
+                local(now),
+                local(quiet),
+                incidents,
+            )
+        };
+        assert_eq!(
+            at("03:00", "00:30", &[]),
+            Status {
+                asleep: true,
+                until: local("07:00")
+            }
+        );
+        // A message at 02:50: asleep from 03:20.
+        assert_eq!(
+            at("03:00", "03:20", &[]),
+            Status {
+                asleep: false,
+                until: local("03:20")
+            }
+        );
+        // Something under way until 04:00.
+        let busy = [Span {
+            from: local("00:30"),
+            to: local("04:00"),
+        }];
+        assert_eq!(
+            at("03:00", "00:30", &busy),
+            Status {
+                asleep: false,
+                until: local("04:00")
+            }
+        );
+        // A message at 06:50: no sleep left tonight.
+        assert_eq!(
+            at("06:55", "07:20", &[]),
+            Status {
+                asleep: false,
+                until: local("25:00")
+            }
+        );
+        // By day: tonight's bedtime; the last message is long past.
+        assert_eq!(
+            at("12:00", "09:00", &[]),
+            Status {
+                asleep: false,
+                until: local("25:00")
+            }
+        );
+        // The window's end is not inside it.
+        assert!(!at("07:00", "00:30", &[]).asleep);
+        assert!(at("01:00", "00:30", &[]).asleep);
     }
 }
