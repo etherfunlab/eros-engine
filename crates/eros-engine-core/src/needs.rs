@@ -508,9 +508,6 @@ pub enum Want {
     Bath,
 }
 
-/// The four feelings that weigh on her.
-const NEGATIVE_FEELINGS: [Dim; 4] = [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear];
-
 /// Whether she wants it. `returned` is her state as the first message of
 /// the run found her, read for `social` only; `left` is her state as the
 /// turn left her, read for everything else.
@@ -525,7 +522,8 @@ const NEGATIVE_FEELINGS: [Dim; 4] = [Dim::Anxiety, Dim::Dejection, Dim::Irritabi
 pub fn wants(want: Want, returned: &State, left: &State, habits: Habits) -> bool {
     let level = |state: &State, dim: Dim| drives::level(dim, state.base.get(dim));
     let high = |state: &State, dim: Dim| level(state, dim) == NeedLevel::High;
-    let upset = NEGATIVE_FEELINGS.iter().any(|&dim| high(left, dim));
+    let negative = || Dim::ALL.into_iter().filter(|dim| dim.is_negative());
+    let upset = negative().any(|dim| high(left, dim));
     match want {
         Want::Meal => {
             let food_habit = habits.gluttony == Some(true) || habits.cooking == Some(true);
@@ -536,9 +534,7 @@ pub fn wants(want: Want, returned: &State, left: &State, habits: Habits) -> bool
         Want::Bed => !upset && (high(left, Dim::Play) || high(left, Dim::Elation)),
         Want::Bath => {
             level(left, Dim::Elation) != NeedLevel::Low
-                && NEGATIVE_FEELINGS
-                    .iter()
-                    .all(|&dim| level(left, dim) == NeedLevel::Low)
+                && negative().all(|dim| level(left, dim) == NeedLevel::Low)
         }
     }
 }

@@ -106,8 +106,8 @@ pub fn next_window_start<Tz: TimeZone>(
 }
 
 /// Whether `at` is within an hour of the start of one of her sleep
-/// windows, before or after (spec 2026-12-22-life-choices-2-0-design.md
-/// §7.5).
+/// windows, before or after: from an hour before it, included, to an hour
+/// after it, excluded (spec 2026-12-22-life-choices-2-0-design.md §7.5).
 pub fn near_bedtime<Tz: TimeZone>(tz: &Tz, chronotype: Chronotype, at: DateTime<Utc>) -> bool {
     next_window_start(tz, chronotype, at - Duration::hours(1)) <= at + Duration::hours(1)
 }
@@ -358,8 +358,10 @@ mod tests {
         let near = |c: Chronotype, at: &str| near_bedtime(&tz, c, utc(at));
         // normal: bedtime 01:00
         assert!(!near(Chronotype::Normal, "2026-10-01T23:59:00Z"));
+        assert!(near(Chronotype::Normal, "2026-10-02T00:00:00Z"));
         assert!(near(Chronotype::Normal, "2026-10-02T00:01:00Z"));
         assert!(near(Chronotype::Normal, "2026-10-02T01:59:00Z"));
+        assert!(!near(Chronotype::Normal, "2026-10-02T02:00:00Z"));
         assert!(!near(Chronotype::Normal, "2026-10-02T02:01:00Z"));
         // nightowl: bedtime 04:00
         assert!(!near(Chronotype::Nightowl, "2026-10-02T02:59:00Z"));
