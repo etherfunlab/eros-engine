@@ -10,6 +10,8 @@
 
 One wire value is renamed with no alias (`asleep` → `napping`), one field of the judge's verdict is replaced (`needs` → `signal`), and `needs` on the wire gains six keys. Everything else is added.
 
+The other notes for this release: [the migration baseline](v3-2-0-migration-baseline.md), [the profile rebuild, button-only turns and together actions on a vehicle](v3-2-0-profile-rebuild-and-button-only-turns.md).
+
 **Design:** [`2026-12-20-need-system-2-0-design.md`](../superpowers/specs/2026-12-20-need-system-2-0-design.md)
 
 The rules are in:
