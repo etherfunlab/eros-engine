@@ -501,6 +501,10 @@ temperament; `mood` at temperament; no labels. No backfill.
 With no snapshot at all, the state starts at temperament. The first judged
 turn writes the first snapshot.
 
+A read passes over a row whose `v` is a later version's, and uses the
+newest snapshot it understands: an image rolled back onto rows a newer one
+wrote keeps her state instead of resetting it.
+
 ### 8.2 Who writes
 
 Every 1:1 text turn that reaches the judge stage, in a deployment with a

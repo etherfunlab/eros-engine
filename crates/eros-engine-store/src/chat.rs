@@ -21,7 +21,8 @@ pub struct NeedsRating {
 pub struct TurnTiming {
     /// When the turn's user message was sent.
     pub sent_at: DateTime<Utc>,
-    /// When her newest message before it in the session was sent.
+    /// When her newest message before it in the session was sent, if that
+    /// was within the minute before; `None` otherwise.
     pub previous_reply_at: Option<DateTime<Utc>>,
     /// The session's user messages in the ten minutes ending at the turn's,
     /// itself included.
@@ -702,8 +703,10 @@ impl<'a> ChatRepo<'a> {
 
     /// The newest snapshot of `instance_id`, across its sessions: strictly
     /// before `before`'s `(sent_at, id)` when given, else the newest at all.
-    /// A stored value that reads as neither a state nor an older rating
-    /// (`needs::stored`) reads as none.
+    /// A row written by a later version (its `v` is not this version's) is
+    /// passed over, so that her state is not reset after a rollback. A
+    /// stored value of this version that reads as neither a state nor an
+    /// older rating (`needs::stored`) reads as none.
     /// One partial-index probe per session (spec §5.3), then the newest of
     /// those per-session heads.
     pub async fn latest_needs(
@@ -720,6 +723,7 @@ impl<'a> ChatRepo<'a> {
                        SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
                          FROM engine.chat_messages c \
                         WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
+                          AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
                           AND ($2::uuid IS NULL OR (c.sent_at, c.id) < \
                                (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
                         ORDER BY c.sent_at DESC, c.id DESC \
@@ -743,7 +747,9 @@ impl<'a> ChatRepo<'a> {
     }
 
     /// The timing of the turn whose user row is `user_message_id`; `None`
-    /// for an unknown row.
+    /// for an unknown row. Rows of one instant are ordered by `(sent_at,
+    /// id)`, as `latest_needs` orders them, so a turn driven again reads the
+    /// same.
     pub async fn turn_timing(
         &self,
         user_message_id: Uuid,
@@ -752,12 +758,13 @@ impl<'a> ChatRepo<'a> {
             "SELECT m.sent_at, \
                     (SELECT a.sent_at FROM engine.chat_messages a \
                       WHERE a.session_id = m.session_id AND a.role = 'assistant' \
-                        AND a.sent_at < m.sent_at \
-                      ORDER BY a.sent_at DESC LIMIT 1), \
+                        AND a.sent_at >= m.sent_at - interval '1 minute' \
+                        AND (a.sent_at, a.id) < (m.sent_at, m.id) \
+                      ORDER BY a.sent_at DESC, a.id DESC LIMIT 1), \
                     (SELECT count(*) FROM engine.chat_messages u \
                       WHERE u.session_id = m.session_id AND u.role = 'user' \
                         AND u.sent_at > m.sent_at - interval '10 minutes' \
-                        AND u.sent_at <= m.sent_at) \
+                        AND (u.sent_at, u.id) <= (m.sent_at, m.id)) \
                FROM engine.chat_messages m \
               WHERE m.id = $1 AND m.role = 'user'",
         )
@@ -7963,7 +7970,6 @@ mod tests {
         insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
         for (minute, broken) in [
             json!({"needs": {"social": "starving"}}),
-            json!({"needs": {"v": 3, "base": {}}}),
             json!({"needs": {"v": 2}}),
         ]
         .into_iter()
@@ -7973,6 +7979,94 @@ mod tests {
             insert_user_row(&pool, s.id, &sent, broken, None).await;
             assert!(repo.latest_needs(instance, None).await.unwrap().is_none());
         }
+    }
+
+    /// A row written by a later version (after a rollback, say) is passed
+    /// over: the newest snapshot this version reads is the one used, so her
+    /// state is not reset.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_snapshot_of_a_later_version_is_skipped(pool: PgPool) {
+        use serde_json::json;
+        let owner = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, owner).await;
+        let repo = ChatRepo { pool: &pool };
+        let s = repo.create_session(owner, instance).await.unwrap();
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        let later = insert_user_row(
+            &pool,
+            s.id,
+            "2026-10-01T10:00:00Z",
+            json!({"needs": {"v": 3, "state": {}}}),
+            None,
+        )
+        .await;
+        let got = repo.latest_needs(instance, None).await.unwrap().unwrap();
+        assert_eq!(social_of(&got), 0.2);
+        assert_eq!(got.rated_at, at("2026-10-01T09:00:00Z"));
+        // The same holds when a turn anchors after the later row.
+        let anchor = insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", json!({}), None).await;
+        let got = repo
+            .latest_needs(instance, Some(anchor))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.2);
+        let _ = later;
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_timing_orders_rows_of_one_instant_by_id(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let id = |n: u128| Uuid::from_u128(n);
+        let put = |n: u128, role: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO engine.chat_messages (id, session_id, role, content, sent_at) \
+                     VALUES ($1, $2, $3, '', '2026-10-01T10:00:00Z')",
+                )
+                .bind(id(n))
+                .bind(s.id)
+                .bind(role)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        // Five rows of the same instant; the turn's own is number 3.
+        put(1, "user").await;
+        put(2, "assistant").await;
+        put(3, "user").await;
+        put(4, "assistant").await;
+        put(5, "user").await;
+        let t = repo.turn_timing(id(3)).await.unwrap().unwrap();
+        assert_eq!(t.recent_user_messages, 2, "rows 1 and 3, not 5");
+        assert_eq!(
+            t.previous_reply_at,
+            Some(at("2026-10-01T10:00:00Z")),
+            "row 2 sorts before the turn; row 4 does not"
+        );
+        let first = repo.turn_timing(id(1)).await.unwrap().unwrap();
+        assert_eq!(first.recent_user_messages, 1);
+        assert_eq!(first.previous_reply_at, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_timing_looks_for_her_reply_in_the_last_minute_only(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        insert_row(&pool, s.id, "assistant", "嗯", "2026-10-01T09:58:00Z").await;
+        let row = insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", json!({}), None).await;
+        let t = ChatRepo { pool: &pool }
+            .turn_timing(row)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            t.previous_reply_at, None,
+            "two minutes back is not a quick reply"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
