@@ -1213,7 +1213,7 @@ async fn plan_event(
                 crate::prompt::meta_str(&persona, "timezone"),
                 req.user_timezone.as_deref(),
             ),
-            needs,
+            needs: needs.map(|l| l.needs),
             intimacy_rung: rung,
             persona: &traits,
             history: &history,

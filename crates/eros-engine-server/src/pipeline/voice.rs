@@ -168,11 +168,12 @@ pub struct VoiceBootstrap {
     /// byte-stable for the call.
     #[serde(default)]
     pub effects: Vec<eros_engine_core::effects::ActiveEffect>,
-    /// The persona's needs carried to the call's first turn (spec
-    /// 2026-10-13-persona-needs-design.md §8). `None` with no rating or when
-    /// the deployment runs no LLM judge.
+    /// The persona's needs and feelings as they read at the call's first
+    /// turn (spec 2026-10-13-persona-needs-design.md §8). `None` before her
+    /// first judged turn or when the deployment runs no LLM judge. A marker
+    /// frozen before there were feelings reads them as `low`.
     #[serde(default)]
-    pub needs: Option<eros_engine_core::needs::Needs>,
+    pub needs: Option<eros_engine_core::needs::Levels>,
     /// The relationship's opening and arc at the call's first turn (spec
     /// 2026-10-28-memory-2-dreaming-plus-design.md §6.3), `\n`-joined. `None`
     /// with no arc yet or with the relationship layer off. Constant text, so
@@ -234,7 +235,7 @@ fn render_bootstrap(
         .chain(
             b.needs
                 .as_ref()
-                .and_then(|n| crate::prompt::needs_line(n, habits, pick))
+                .and_then(|l| crate::prompt::needs_line(&l.needs, habits, pick))
                 .map(|l| format!("此刻的需要：{l}")),
         )
         .collect();
@@ -361,13 +362,14 @@ async fn load_bootstrap_effects(
     crate::pipeline::handlers::load_effects(pool, affinity.session_id, None).await
 }
 
-/// The persona's needs carried to now. With no LLM judge there is nothing to
-/// read and no query runs; no rating is an empty part, still a success.
+/// The persona's needs and feelings as they read now. With no LLM judge
+/// there is nothing to read and no query runs; no snapshot is an empty part,
+/// still a success.
 async fn load_bootstrap_needs(
     pool: &PgPool,
     instance_id: Uuid,
     enabled: bool,
-) -> Result<Option<eros_engine_core::needs::Needs>, sqlx::Error> {
+) -> Result<Option<eros_engine_core::needs::Levels>, sqlx::Error> {
     if !enabled {
         return Ok(None);
     }
@@ -1438,13 +1440,16 @@ mod tests {
         assert!(b.effects.is_empty());
     }
 
-    fn wanting() -> eros_engine_core::needs::Needs {
-        use eros_engine_core::needs::{NeedLevel, Needs};
-        Needs {
-            social: NeedLevel::High,
-            emotional: NeedLevel::High,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
+    fn wanting() -> eros_engine_core::needs::Levels {
+        use eros_engine_core::needs::{Feelings, Levels, NeedLevel, Needs};
+        Levels {
+            needs: Needs {
+                social: NeedLevel::High,
+                emotional: NeedLevel::High,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            feelings: Feelings::default(),
         }
     }
 
@@ -1478,11 +1483,14 @@ mod tests {
         };
         let at_micros = |micros: i64| {
             let mut s = snapshot(&[], None);
-            s.needs = Some(eros_engine_core::needs::Needs {
-                social: NeedLevel::Mid,
-                emotional: NeedLevel::Mid,
-                outing: NeedLevel::Mid,
-                indulgence: NeedLevel::High,
+            s.needs = Some(eros_engine_core::needs::Levels {
+                needs: eros_engine_core::needs::Needs {
+                    social: NeedLevel::Mid,
+                    emotional: NeedLevel::Mid,
+                    outing: NeedLevel::Mid,
+                    indulgence: NeedLevel::High,
+                },
+                feelings: Default::default(),
             });
             s.created_at = chrono::DateTime::from_timestamp_micros(1_790_000_000_000_000 + micros)
                 .expect("a valid instant");

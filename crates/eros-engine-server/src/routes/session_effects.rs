@@ -83,9 +83,11 @@ impl From<eros_engine_core::needs::NeedLevel> for NeedLevelDto {
     }
 }
 
-/// The persona's needs (spec 2026-10-13-persona-needs-design.md §3,
-/// 2026-10-28-outing-indulgence-needs-and-habits-design.md §2). Also the
-/// `needs` shape of the `body_state` stream frame.
+/// The persona's needs and feelings as levels (spec
+/// 2026-12-20-need-system-2-0-design.md §5, §10). Also the `needs` shape of
+/// the `body_state` stream frame. The first four are needs: they rest at
+/// `mid` and mean something at both ends. The other six are feelings: they
+/// rest at `low` and mean something as they rise.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct NeedsView {
     /// `high` wants company, `low` wants to be left alone.
@@ -96,15 +98,33 @@ pub struct NeedsView {
     pub outing: NeedLevelDto,
     /// `high` craves what she's hooked on: a smoke, a drink, weed, a coffee.
     pub indulgence: NeedLevelDto,
+    /// Uneasy.
+    pub anxiety: NeedLevelDto,
+    /// Low in spirits.
+    pub dejection: NeedLevelDto,
+    /// On edge.
+    pub irritability: NeedLevelDto,
+    /// Afraid.
+    pub fear: NeedLevelDto,
+    /// In high spirits.
+    pub elation: NeedLevelDto,
+    /// In the mood to play.
+    pub play: NeedLevelDto,
 }
 
-impl From<&eros_engine_core::needs::Needs> for NeedsView {
-    fn from(n: &eros_engine_core::needs::Needs) -> Self {
+impl From<&eros_engine_core::needs::Levels> for NeedsView {
+    fn from(l: &eros_engine_core::needs::Levels) -> Self {
         Self {
-            social: n.social.into(),
-            emotional: n.emotional.into(),
-            outing: n.outing.into(),
-            indulgence: n.indulgence.into(),
+            social: l.needs.social.into(),
+            emotional: l.needs.emotional.into(),
+            outing: l.needs.outing.into(),
+            indulgence: l.needs.indulgence.into(),
+            anxiety: l.feelings.anxiety.into(),
+            dejection: l.feelings.dejection.into(),
+            irritability: l.feelings.irritability.into(),
+            fear: l.feelings.fear.into(),
+            elation: l.feelings.elation.into(),
+            play: l.feelings.play.into(),
         }
     }
 }
@@ -113,8 +133,8 @@ impl From<&eros_engine_core::needs::Needs> for NeedsView {
 pub struct EffectsResponse {
     /// Newest give first; empty when nothing is at work.
     pub effects: Vec<EffectView>,
-    /// The persona's needs carried to now; `null` with no rating, or when the
-    /// deployment runs no LLM judge.
+    /// The persona's needs and feelings as they read now; `null` before her
+    /// first judged turn, or when the deployment runs no LLM judge.
     pub needs: Option<NeedsView>,
     /// The persona's foreground event under way now, or `null`.
     pub event: Option<crate::routes::session_events::EventView>,
@@ -168,14 +188,7 @@ async fn get_effects(
     let (_session, instance_id) = resolve_text_session(&state, session_id, user_id).await?;
     let now = chrono::Utc::now();
     let effects = crate::pipeline::handlers::load_effects(&state.pool, session_id, None).await?;
-    let rating = if state.model_config.pde_enabled() {
-        eros_engine_store::chat::ChatRepo { pool: &state.pool }
-            .latest_needs(instance_id, None)
-            .await?
-    } else {
-        None
-    };
-    // How `indulgence` drifts, whether an event keeps her offline, and her
+    // How `indulgence` returns, whether an event keeps her offline, and her
     // cycle depend on the persona. A BYOC instance has no genome, no events,
     // no cycle and no traits.
     let persona = eros_engine_store::persona::PersonaRepo { pool: &state.pool }
@@ -192,20 +205,19 @@ async fn get_effects(
         .as_ref()
         .map(crate::prompt::persona_habits)
         .unwrap_or_default();
-    // As `load_needs` carries them, plus when the carried levels next step.
-    let (needs, needs_change) = match &rating {
-        Some(r) => {
-            let hours = (now - r.rated_at).num_milliseconds() as f64 / 3_600_000.0;
-            let next = eros_engine_core::needs::next_change(r.needs, hours, habits).map(|h| {
-                r.rated_at + chrono::Duration::milliseconds((h * 3_600_000.0).round() as i64)
-            });
-            (
-                Some(eros_engine_core::needs::carried(r.needs, hours, habits)),
-                next,
-            )
-        }
-        None => (None, None),
+    // Her state folded to now, and when its levels next change with nothing
+    // new happening.
+    let folded = if state.model_config.pde_enabled() {
+        crate::pipeline::handlers::load_state(&state.pool, instance_id, None, now, habits).await?
+    } else {
+        None
     };
+    let needs = folded
+        .as_ref()
+        .map(|f| eros_engine_core::needs::levels(&f.state));
+    let needs_change = folded.as_ref().and_then(|f| {
+        eros_engine_core::needs::next_level_change(&f.stored, f.stored_at, now, &f.inputs, habits)
+    });
     let view = |e: &Option<eros_engine_store::events::EventRecord>| {
         e.as_ref()
             .map(|e| crate::routes::session_events::EventView::new(e, &traits))
@@ -749,9 +761,20 @@ mod tests {
         )
     }
 
+    /// The route's `needs` when every feeling is at rest.
+    fn calm(social: &str, indulgence: &str) -> serde_json::Value {
+        json!({"social": social, "emotional": "mid", "outing": "mid", "indulgence": indulgence,
+            "anxiety": "low", "dejection": "low", "irritability": "low", "fear": "low",
+            "elation": "low", "play": "low"})
+    }
+
+    fn instant(body: &serde_json::Value, key: &str) -> chrono::DateTime<chrono::Utc> {
+        serde_json::from_value(body[key].clone()).unwrap_or_else(|_| panic!("{key} in {body}"))
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn effects_carry_indulgence_by_habit_count(pool: sqlx::PgPool) {
-        // Social and emotional at rest, so only `indulgence` can move.
+        // `social` stays high throughout, so only `indulgence` can change.
         let rated = || json!({"needs": {"social": "high", "emotional": "mid"}});
         let run = |art: serde_json::Value, mins_ago: i32| {
             let pool = pool.clone();
@@ -774,48 +797,79 @@ mod tests {
                 (rated_at, body)
             }
         };
+        // With two habits the craving is back about eleven hours after it
+        // was last at `mid`.
         let two = json!({"smoking": true, "alcoholic": true});
-        let (_, body) = run(two.clone(), 9 * 60).await;
-        assert_eq!(
-            body["needs"],
-            json!({"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "high"})
-        );
+        let (_, body) = run(two.clone(), 13 * 60).await;
+        assert_eq!(body["needs"], calm("high", "high"));
         assert_eq!(body["changes_at"], serde_json::Value::Null);
         let (rated_at, body) = run(two, 3 * 60).await;
         assert_eq!(body["needs"]["indulgence"], "mid");
-        assert_eq!(
-            body["changes_at"],
-            json!(rated_at + chrono::Duration::hours(8))
+        let back = instant(&body, "changes_at") - rated_at;
+        assert!(
+            back > chrono::Duration::minutes(10 * 60 + 45)
+                && back <= chrono::Duration::minutes(11 * 60 + 30),
+            "{back}"
         );
+        // With none it rests at `mid` and nothing is coming.
         let (_, body) = run(json!({}), 3 * 60).await;
         assert_eq!(body["needs"]["indulgence"], "mid");
         assert_eq!(body["changes_at"], serde_json::Value::Null);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn needs_are_carried_to_now(pool: sqlx::PgPool) {
+    async fn needs_are_folded_to_now(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = seed_session(&pool, owner, instance_id).await;
-        // Rated 13 hours ago: social low → mid (12h period); the rest unchanged.
-        let rated_at = user_row(
+        // Rated five hours ago wanting to be left alone: back in the middle
+        // by now, and on the way to wanting company.
+        user_row(
             &pool,
             session_id,
-            780,
+            300,
             json!({"needs": {"social": "low", "emotional": "mid"}}),
         )
         .await;
         let (s, body) = get_judged(pool, session_id, owner).await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(
-            body["needs"],
-            json!({"social": "mid", "emotional": "mid", "outing": "mid", "indulgence": "mid"})
-        );
-        // Social reaches high 24 hours after the rating.
-        assert_eq!(
-            body["changes_at"],
-            json!(rated_at + chrono::Duration::hours(24))
-        );
+        assert_eq!(body["needs"], calm("mid", "mid"));
+        assert!(instant(&body, "changes_at") > instant(&body, "as_of"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_since_the_snapshot_shows_in_the_levels(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = seed_session(&pool, owner, instance_id).await;
+        user_row(
+            &pool,
+            session_id,
+            30,
+            json!({"needs": {"social": "mid", "emotional": "mid"}}),
+        )
+        .await;
+        let now = chrono::Utc::now();
+        eros_engine_store::events::EventRepo { pool: &pool }
+            .insert(
+                &eros_engine_store::events::NewEvent {
+                    instance_id,
+                    session_id,
+                    event_key: "k1",
+                    kind: eros_engine_core::events::EventKind::Irritable,
+                    started_at: now - chrono::Duration::minutes(5),
+                    ends_at: now + chrono::Duration::hours(1),
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let (s, body) = get_judged(pool, session_id, owner).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body["needs"]["irritability"], "mid", "{body}");
+        // Something is due to change: the event ends, or the feeling fades.
+        assert!(instant(&body, "changes_at") > now);
     }
 
     /// `as_of` is the handler's instant and differs per run: check it parses,
@@ -835,37 +889,32 @@ mod tests {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = seed_session(&pool, owner, instance_id).await;
-        // Social steps 12 hours after the rating, 10 minutes from now.
         user_row(
             &pool,
             session_id,
-            710,
+            300,
             json!({"needs": {"social": "low", "emotional": "mid"}}),
         )
         .await;
         let (s, body) = get_judged(pool, session_id, owner).await;
         assert_eq!(s, StatusCode::OK);
-        let as_of: chrono::DateTime<chrono::Utc> =
-            serde_json::from_value(body["as_of"].clone()).unwrap();
-        let changes_at: chrono::DateTime<chrono::Utc> =
-            serde_json::from_value(body["changes_at"].clone()).unwrap();
-        let gap = changes_at - as_of;
-        assert!(
-            gap > chrono::Duration::minutes(8) && gap <= chrono::Duration::minutes(10),
-            "{gap}"
-        );
+        // The next change is looked for in quarter hours from `as_of`.
+        let gap = instant(&body, "changes_at") - instant(&body, "as_of");
+        assert!(gap > chrono::Duration::zero(), "{gap}");
+        assert_eq!(gap.num_seconds() % (15 * 60), 0, "{gap}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_need_stepping_before_the_event_ends_sets_changes_at(pool: sqlx::PgPool) {
+    async fn a_need_changing_before_the_event_ends_sets_changes_at(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = seed_session(&pool, owner, instance_id).await;
-        // Social steps 12 hours after the rating, 10 minutes from now.
-        let rated_at = user_row(
+        // Wanting to be left alone, an hour and forty minutes ago: back at
+        // `mid` within the hour.
+        user_row(
             &pool,
             session_id,
-            710,
+            100,
             json!({"needs": {"social": "low", "emotional": "mid"}}),
         )
         .await;
@@ -888,9 +937,11 @@ mod tests {
         let (s, body) = get_judged(pool, session_id, owner).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(body["event"]["kind"], json!("reading"));
-        assert_eq!(
-            body["changes_at"],
-            json!(rated_at + chrono::Duration::hours(12))
+        assert_eq!(body["needs"]["social"], "low");
+        let changes_at = instant(&body, "changes_at");
+        assert!(
+            changes_at > now && changes_at < now + chrono::Duration::hours(2),
+            "{body}"
         );
     }
 
@@ -908,7 +959,7 @@ mod tests {
         .await;
         let (s, body) = get_judged(pool, session_id, owner).await;
         assert_eq!(s, StatusCode::OK);
-        assert!(body["needs"].is_object(), "{body}");
+        assert_eq!(body["needs"], calm("high", "mid"), "{body}");
         assert_eq!(
             body.get("changes_at"),
             Some(&serde_json::Value::Null),
@@ -942,17 +993,23 @@ mod tests {
 
     #[test]
     fn needs_view_matches_the_frame_shape() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
-        let n = Needs {
-            social: NeedLevel::Low,
-            emotional: NeedLevel::High,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
+        use eros_engine_core::needs::{Feelings, Levels, NeedLevel, Needs};
+        let l = Levels {
+            needs: Needs {
+                social: NeedLevel::Low,
+                emotional: NeedLevel::High,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            feelings: Feelings {
+                fear: NeedLevel::High,
+                play: NeedLevel::Mid,
+                ..Feelings::default()
+            },
         };
-        assert_eq!(
-            serde_json::to_value(NeedsView::from(&n)).unwrap(),
-            serde_json::to_value(n).unwrap()
-        );
+        let view = serde_json::to_value(NeedsView::from(&l)).unwrap();
+        assert_eq!(view, serde_json::to_value(l).unwrap());
+        assert_eq!(view.as_object().unwrap().len(), 10);
     }
 
     /// The route's element and the frame's element serialize identically.

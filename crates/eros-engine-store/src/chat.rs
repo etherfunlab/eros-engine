@@ -6,14 +6,27 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// A needs rating and when it was made; with an anchor, also the anchor's
-/// `sent_at`, the moment a turn carries the rating to (spec
-/// 2026-10-13-persona-needs-design.md §5.2).
+/// What a user row stored of her state and when (spec
+/// 2026-12-20-need-system-2-0-design.md §8.1); with an anchor, also the
+/// anchor's `sent_at`, the moment a turn folds the state to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NeedsRating {
-    pub needs: eros_engine_core::needs::Needs,
+    pub stored: eros_engine_core::needs::Stored,
     pub rated_at: DateTime<Utc>,
     pub anchor_at: Option<DateTime<Utc>>,
+}
+
+/// What a turn reads of its own row and the rows before it (spec §7.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnTiming {
+    /// When the turn's user message was sent.
+    pub sent_at: DateTime<Utc>,
+    /// When her newest message before it in the session was sent, if that
+    /// was within the minute before; `None` otherwise.
+    pub previous_reply_at: Option<DateTime<Utc>>,
+    /// The session's user messages in the ten minutes ending at the turn's,
+    /// itself included.
+    pub recent_user_messages: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -667,13 +680,14 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
-    /// Store the judge's needs rating on the rated turn's user row as
+    /// Store the turn's snapshot of her state on its user row as
     /// `metadata.needs`, keeping every other key (spec
-    /// 2026-10-13-persona-needs-design.md §5.1).
+    /// 2026-12-20-need-system-2-0-design.md §8.1). `snapshot` is
+    /// `needs::snapshot_json`'s.
     pub async fn set_needs(
         &self,
         user_message_id: Uuid,
-        needs: &eros_engine_core::needs::Needs,
+        snapshot: &serde_json::Value,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE engine.chat_messages \
@@ -681,15 +695,18 @@ impl<'a> ChatRepo<'a> {
               WHERE id = $1 AND role = 'user'",
         )
         .bind(user_message_id)
-        .bind(serde_json::to_value(needs).expect("Needs serializes"))
+        .bind(snapshot)
         .execute(self.pool)
         .await?;
         Ok(())
     }
 
-    /// The newest needs rating of `instance_id`, across its sessions (spec
-    /// §5.2): strictly before `before`'s `(sent_at, id)` when given, else the
-    /// newest at all. A stored value that does not parse reads as no rating.
+    /// The newest snapshot of `instance_id`, across its sessions: strictly
+    /// before `before`'s `(sent_at, id)` when given, else the newest at all.
+    /// A row written by a later version (its `v` is not this version's) is
+    /// passed over, so that her state is not reset after a rollback. A
+    /// stored value of this version that reads as neither a state nor an
+    /// older rating (`needs::stored`) reads as none.
     /// One partial-index probe per session (spec §5.3), then the newest of
     /// those per-session heads.
     pub async fn latest_needs(
@@ -706,6 +723,7 @@ impl<'a> ChatRepo<'a> {
                        SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
                          FROM engine.chat_messages c \
                         WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
+                          AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
                           AND ($2::uuid IS NULL OR (c.sent_at, c.id) < \
                                (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
                         ORDER BY c.sent_at DESC, c.id DESC \
@@ -720,12 +738,46 @@ impl<'a> ChatRepo<'a> {
             .fetch_optional(self.pool)
             .await?;
         Ok(row.and_then(|(v, rated_at, anchor_at)| {
-            serde_json::from_value(v).ok().map(|needs| NeedsRating {
-                needs,
+            eros_engine_core::needs::stored(&v).map(|stored| NeedsRating {
+                stored,
                 rated_at,
                 anchor_at,
             })
         }))
+    }
+
+    /// The timing of the turn whose user row is `user_message_id`; `None`
+    /// for an unknown row. Rows of one instant are ordered by `(sent_at,
+    /// id)`, as `latest_needs` orders them, so a turn driven again reads the
+    /// same.
+    pub async fn turn_timing(
+        &self,
+        user_message_id: Uuid,
+    ) -> Result<Option<TurnTiming>, sqlx::Error> {
+        let row: Option<(DateTime<Utc>, Option<DateTime<Utc>>, i64)> = sqlx::query_as(
+            "SELECT m.sent_at, \
+                    (SELECT a.sent_at FROM engine.chat_messages a \
+                      WHERE a.session_id = m.session_id AND a.role = 'assistant' \
+                        AND a.sent_at >= m.sent_at - interval '1 minute' \
+                        AND (a.sent_at, a.id) < (m.sent_at, m.id) \
+                      ORDER BY a.sent_at DESC, a.id DESC LIMIT 1), \
+                    (SELECT count(*) FROM engine.chat_messages u \
+                      WHERE u.session_id = m.session_id AND u.role = 'user' \
+                        AND u.sent_at > m.sent_at - interval '10 minutes' \
+                        AND (u.sent_at, u.id) <= (m.sent_at, m.id)) \
+               FROM engine.chat_messages m \
+              WHERE m.id = $1 AND m.role = 'user'",
+        )
+        .bind(user_message_id)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(row.map(
+            |(sent_at, previous_reply_at, recent_user_messages)| TurnTiming {
+                sent_at,
+                previous_reply_at,
+                recent_user_messages,
+            },
+        ))
     }
 
     /// Projection-narrowed read used by BFF endpoints (and any caller that
@@ -7757,7 +7809,8 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn set_needs_writes_the_key_and_keeps_the_rest(pool: PgPool) {
-        use eros_engine_core::needs::{NeedLevel, Needs};
+        use eros_engine_core::drives::State;
+        use eros_engine_core::needs::snapshot_json;
         use serde_json::json;
         let s = throwaway_session(&pool).await;
         let id = insert_user_row(
@@ -7769,13 +7822,9 @@ mod tests {
         )
         .await;
         let repo = ChatRepo { pool: &pool };
-        let n = Needs {
-            social: NeedLevel::Low,
-            emotional: NeedLevel::Mid,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
-        };
-        repo.set_needs(id, &n).await.unwrap();
+        let mut state = State::at_rest(0);
+        state.base.social = 0.25;
+        repo.set_needs(id, &snapshot_json(&state)).await.unwrap();
         let meta: serde_json::Value =
             sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
                 .bind(id)
@@ -7783,61 +7832,63 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(meta["action"], json!({"type": "hug"}));
-        assert_eq!(
-            meta["needs"],
-            json!({"social": "low", "emotional": "mid", "outing": "mid", "indulgence": "mid"})
-        );
-        repo.set_needs(
-            id,
-            &Needs {
-                social: NeedLevel::High,
-                ..n
-            },
-        )
-        .await
-        .unwrap();
-        let social: String = sqlx::query_scalar(
-            "SELECT metadata->'needs'->>'social' FROM engine.chat_messages WHERE id = $1",
+        assert_eq!(meta["needs"], snapshot_json(&state));
+        state.base.social = 0.75;
+        repo.set_needs(id, &snapshot_json(&state)).await.unwrap();
+        let social: f64 = sqlx::query_scalar(
+            "SELECT (metadata->'needs'->'base'->>'social')::float8 FROM engine.chat_messages WHERE id = $1",
         )
         .bind(id)
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(social, "high", "a second rating overwrites the first");
+        assert_eq!(social, 0.75);
     }
 
     #[sqlx::test(migrations = "./migrations")]
     async fn set_needs_on_a_row_without_metadata(pool: PgPool) {
-        use eros_engine_core::needs::{NeedLevel, Needs};
+        use eros_engine_core::drives::State;
+        use eros_engine_core::needs::snapshot_json;
         let s = throwaway_session(&pool).await;
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', 'hi') RETURNING id",
+             VALUES ($1, 'user', '') RETURNING id",
         )
         .bind(s.id)
         .fetch_one(&pool)
         .await
         .unwrap();
-        let n = Needs {
-            social: NeedLevel::Mid,
-            emotional: NeedLevel::Low,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
-        };
-        ChatRepo { pool: &pool }.set_needs(id, &n).await.unwrap();
-        let emotional: Option<String> = sqlx::query_scalar(
-            "SELECT metadata->'needs'->>'emotional' FROM engine.chat_messages WHERE id = $1",
+        let state = State::at_rest(0);
+        ChatRepo { pool: &pool }
+            .set_needs(id, &snapshot_json(&state))
+            .await
+            .unwrap();
+        let v: i64 = sqlx::query_scalar(
+            "SELECT (metadata->'needs'->>'v')::int8 FROM engine.chat_messages WHERE id = $1",
         )
         .bind(id)
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(emotional.as_deref(), Some("low"));
+        assert_eq!(v, 2);
+    }
+
+    /// A stored state whose `social` is `base`.
+    fn snapshot(social: f64) -> serde_json::Value {
+        let mut state = eros_engine_core::drives::State::at_rest(0);
+        state.base.social = social;
+        serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state) })
+    }
+
+    fn social_of(r: &NeedsRating) -> f64 {
+        match &r.stored {
+            eros_engine_core::needs::Stored::State(s) => s.base.social,
+            eros_engine_core::needs::Stored::Levels(_) => panic!("a rating, not a state"),
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn latest_needs_reads_the_newest_rating_across_the_instance(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel;
+    async fn latest_needs_reads_the_newest_snapshot_across_the_instance(pool: PgPool) {
         use serde_json::json;
         let owner = Uuid::new_v4();
         let instance = seed_persona_instance(&pool, owner).await;
@@ -7847,13 +7898,13 @@ mod tests {
         // Same owner, another persona: must never leak in.
         let other_instance = seed_persona_instance(&pool, owner).await;
         let other = repo.create_session(owner, other_instance).await.unwrap();
-        insert_user_row(&pool, a.id, "2026-10-01T09:00:00Z", rated("low"), None).await;
-        insert_user_row(&pool, b.id, "2026-10-01T10:00:00Z", rated("high"), None).await;
+        insert_user_row(&pool, a.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        insert_user_row(&pool, b.id, "2026-10-01T10:00:00Z", snapshot(0.8), None).await;
         insert_user_row(&pool, a.id, "2026-10-01T11:00:00Z", json!({}), None).await;
-        insert_user_row(&pool, other.id, "2026-10-01T12:00:00Z", rated("mid"), None).await;
+        insert_user_row(&pool, other.id, "2026-10-01T12:00:00Z", snapshot(0.5), None).await;
 
         let got = repo.latest_needs(instance, None).await.unwrap().unwrap();
-        assert_eq!(got.needs.social, NeedLevel::High);
+        assert_eq!(social_of(&got), 0.8);
         assert_eq!(got.rated_at, at("2026-10-01T10:00:00Z"));
         assert_eq!(got.anchor_at, None);
         assert!(repo
@@ -7865,15 +7916,14 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn latest_needs_with_an_anchor_reads_strictly_before_it(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel;
         let owner = Uuid::new_v4();
         let instance = seed_persona_instance(&pool, owner).await;
         let repo = ChatRepo { pool: &pool };
         let s = repo.create_session(owner, instance).await.unwrap();
-        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", rated("low"), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
         let anchor =
-            insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", rated("high"), None).await;
-        insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", rated("mid"), None).await;
+            insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", snapshot(0.8), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", snapshot(0.5), None).await;
 
         let got = repo
             .latest_needs(instance, Some(anchor))
@@ -7881,9 +7931,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            got.needs.social,
-            NeedLevel::Low,
-            "the anchor's own rating is excluded"
+            social_of(&got),
+            0.2,
+            "the anchor's own snapshot is excluded"
         );
         assert_eq!(got.rated_at, at("2026-10-01T09:00:00Z"));
         assert_eq!(got.anchor_at, Some(at("2026-10-01T10:00:00Z")));
@@ -7895,22 +7945,156 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn a_malformed_newest_rating_reads_as_none(pool: PgPool) {
+    async fn an_old_rating_is_still_read(pool: PgPool) {
+        use eros_engine_core::needs::{NeedLevel, Stored};
+        let owner = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, owner).await;
+        let repo = ChatRepo { pool: &pool };
+        let s = repo.create_session(owner, instance).await.unwrap();
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", rated("high"), None).await;
+        let got = repo.latest_needs(instance, None).await.unwrap().unwrap();
+        let Stored::Levels(levels) = got.stored else {
+            panic!("an old rating reads as levels");
+        };
+        assert_eq!(levels.social, NeedLevel::High);
+        assert_eq!(levels.outing, NeedLevel::Mid);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_newest_snapshot_that_does_not_parse_reads_as_none(pool: PgPool) {
         use serde_json::json;
         let owner = Uuid::new_v4();
         let instance = seed_persona_instance(&pool, owner).await;
         let repo = ChatRepo { pool: &pool };
         let s = repo.create_session(owner, instance).await.unwrap();
-        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", rated("low"), None).await;
-        insert_user_row(
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        for (minute, broken) in [
+            json!({"needs": {"social": "starving"}}),
+            json!({"needs": {"v": 2}}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sent = format!("2026-10-01T10:0{minute}:00Z");
+            insert_user_row(&pool, s.id, &sent, broken, None).await;
+            assert!(repo.latest_needs(instance, None).await.unwrap().is_none());
+        }
+    }
+
+    /// A row written by a later version (after a rollback, say) is passed
+    /// over: the newest snapshot this version reads is the one used, so her
+    /// state is not reset.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_snapshot_of_a_later_version_is_skipped(pool: PgPool) {
+        use serde_json::json;
+        let owner = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, owner).await;
+        let repo = ChatRepo { pool: &pool };
+        let s = repo.create_session(owner, instance).await.unwrap();
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        let later = insert_user_row(
             &pool,
             s.id,
             "2026-10-01T10:00:00Z",
-            json!({"needs": {"social": "starving"}}),
+            json!({"needs": {"v": 3, "state": {}}}),
             None,
         )
         .await;
-        assert!(repo.latest_needs(instance, None).await.unwrap().is_none());
+        let got = repo.latest_needs(instance, None).await.unwrap().unwrap();
+        assert_eq!(social_of(&got), 0.2);
+        assert_eq!(got.rated_at, at("2026-10-01T09:00:00Z"));
+        // The same holds when a turn anchors after the later row.
+        let anchor = insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", json!({}), None).await;
+        let got = repo
+            .latest_needs(instance, Some(anchor))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.2);
+        let _ = later;
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_timing_orders_rows_of_one_instant_by_id(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let id = |n: u128| Uuid::from_u128(n);
+        let put = |n: u128, role: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO engine.chat_messages (id, session_id, role, content, sent_at) \
+                     VALUES ($1, $2, $3, '', '2026-10-01T10:00:00Z')",
+                )
+                .bind(id(n))
+                .bind(s.id)
+                .bind(role)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        // Five rows of the same instant; the turn's own is number 3.
+        put(1, "user").await;
+        put(2, "assistant").await;
+        put(3, "user").await;
+        put(4, "assistant").await;
+        put(5, "user").await;
+        let t = repo.turn_timing(id(3)).await.unwrap().unwrap();
+        assert_eq!(t.recent_user_messages, 2, "rows 1 and 3, not 5");
+        assert_eq!(
+            t.previous_reply_at,
+            Some(at("2026-10-01T10:00:00Z")),
+            "row 2 sorts before the turn; row 4 does not"
+        );
+        let first = repo.turn_timing(id(1)).await.unwrap().unwrap();
+        assert_eq!(first.recent_user_messages, 1);
+        assert_eq!(first.previous_reply_at, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_timing_looks_for_her_reply_in_the_last_minute_only(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        insert_row(&pool, s.id, "assistant", "嗯", "2026-10-01T09:58:00Z").await;
+        let row = insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", json!({}), None).await;
+        let t = ChatRepo { pool: &pool }
+            .turn_timing(row)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            t.previous_reply_at, None,
+            "two minutes back is not a quick reply"
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_timing_reads_the_row_the_reply_before_and_the_recent_count(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        // Eleven minutes back: outside the window.
+        insert_user_row(&pool, s.id, "2026-10-01T09:49:00Z", json!({}), None).await;
+        insert_row(&pool, s.id, "assistant", "早", "2026-10-01T09:49:30Z").await;
+        insert_user_row(&pool, s.id, "2026-10-01T09:55:00Z", json!({}), None).await;
+        insert_row(&pool, s.id, "assistant", "嗯", "2026-10-01T09:59:20Z").await;
+        let row = insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", json!({}), None).await;
+        // A reply that came after the row is not "before" it.
+        insert_row(&pool, s.id, "assistant", "好", "2026-10-01T10:00:05Z").await;
+        insert_user_row(&pool, s.id, "2026-10-01T10:01:00Z", json!({}), None).await;
+
+        let t = repo.turn_timing(row).await.unwrap().unwrap();
+        assert_eq!(t.sent_at, at("2026-10-01T10:00:00Z"));
+        assert_eq!(t.previous_reply_at, Some(at("2026-10-01T09:59:20Z")));
+        assert_eq!(t.recent_user_messages, 2, "09:55 and itself");
+
+        let first = throwaway_session(&pool).await;
+        let only = insert_user_row(&pool, first.id, "2026-10-01T10:00:00Z", json!({}), None).await;
+        let t = repo.turn_timing(only).await.unwrap().unwrap();
+        assert_eq!(t.previous_reply_at, None);
+        assert_eq!(t.recent_user_messages, 1);
+        assert!(repo.turn_timing(Uuid::new_v4()).await.unwrap().is_none());
     }
 
     fn event_row(meta: serde_json::Value) -> ProactiveInsert {

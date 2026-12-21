@@ -6066,7 +6066,7 @@
               },
               {
                 "$ref": "#/components/schemas/NeedsView",
-                "description": "The persona's needs carried to now; `null` with no rating, or when the\ndeployment runs no LLM judge."
+                "description": "The persona's needs and feelings as they read now; `null` before her\nfirst judged turn, or when the deployment runs no LLM judge."
               }
             ]
           }
@@ -7882,25 +7882,55 @@
       },
       "NeedsView": {
         "type": "object",
-        "description": "The persona's needs (spec 2026-10-13-persona-needs-design.md §3,\n2026-10-28-outing-indulgence-needs-and-habits-design.md §2). Also the\n`needs` shape of the `body_state` stream frame.",
+        "description": "The persona's needs and feelings as levels (spec\n2026-12-20-need-system-2-0-design.md §5, §10). Also the `needs` shape of\nthe `body_state` stream frame. The first four are needs: they rest at\n`mid` and mean something at both ends. The other six are feelings: they\nrest at `low` and mean something as they rise.",
         "required": [
           "social",
           "emotional",
           "outing",
-          "indulgence"
+          "indulgence",
+          "anxiety",
+          "dejection",
+          "irritability",
+          "fear",
+          "elation",
+          "play"
         ],
         "properties": {
+          "anxiety": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "Uneasy."
+          },
+          "dejection": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "Low in spirits."
+          },
+          "elation": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "In high spirits."
+          },
           "emotional": {
             "$ref": "#/components/schemas/NeedLevelDto",
             "description": "`high` wants to be cared about, `low` feels content."
+          },
+          "fear": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "Afraid."
           },
           "indulgence": {
             "$ref": "#/components/schemas/NeedLevelDto",
             "description": "`high` craves what she's hooked on: a smoke, a drink, weed, a coffee."
           },
+          "irritability": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "On edge."
+          },
           "outing": {
             "$ref": "#/components/schemas/NeedLevelDto",
             "description": "`high` wants to go out, `low` wants to stay in."
+          },
+          "play": {
+            "$ref": "#/components/schemas/NeedLevelDto",
+            "description": "In the mood to play."
           },
           "social": {
             "$ref": "#/components/schemas/NeedLevelDto",

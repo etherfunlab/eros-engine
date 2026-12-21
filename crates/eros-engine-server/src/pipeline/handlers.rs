@@ -845,29 +845,84 @@ pub(crate) async fn load_effects(
     Ok(crate::prompt::effects_from_metadata(&rows))
 }
 
-/// The persona's needs carried to the reader's moment (spec
-/// 2026-10-13-persona-needs-design.md §5.2): the newest rating strictly before
-/// `before`, carried to that row's `sent_at`; with `None`, the newest rating
-/// carried to `now`. `habits` set how `indulgence` drifts. `Ok(None)` with no
-/// rating.
-pub(crate) async fn load_needs(
+/// Her state as a reader finds it: the newest stored state, what happened
+/// to her since, and the fold of both to the reader's moment.
+pub(crate) struct Folded {
+    /// The state as it reads at `at`.
+    pub state: eros_engine_core::drives::State,
+    /// The state as stored, before the fold.
+    pub stored: eros_engine_core::drives::State,
+    /// When it was stored: the `sent_at` of the row that holds it.
+    pub stored_at: chrono::DateTime<chrono::Utc>,
+    /// The moment `state` is folded to.
+    pub at: chrono::DateTime<chrono::Utc>,
+    /// The events between the two that move her state.
+    pub inputs: Vec<eros_engine_core::drives::Timed>,
+}
+
+/// Her state folded to the reader's moment (spec
+/// 2026-12-20-need-system-2-0-design.md §8.3): the newest snapshot strictly
+/// before `before`, folded to that row's `sent_at`; with `None`, the newest
+/// snapshot folded to `now`. A rating from before there was a state seeds
+/// one. `habits` set how `indulgence` returns. `Ok(None)` with no snapshot.
+pub(crate) async fn load_state(
     pool: &PgPool,
     instance_id: Uuid,
     before: Option<Uuid>,
     now: chrono::DateTime<chrono::Utc>,
     habits: eros_engine_core::needs::Habits,
-) -> Result<Option<eros_engine_core::needs::Needs>, sqlx::Error> {
+) -> Result<Option<Folded>, sqlx::Error> {
+    use eros_engine_core::needs::{self, Stored};
     let Some(r) = (ChatRepo { pool })
         .latest_needs(instance_id, before)
         .await?
     else {
         return Ok(None);
     };
-    let to = r.anchor_at.unwrap_or(now);
-    let hours = (to - r.rated_at).num_milliseconds() as f64 / 3_600_000.0;
-    Ok(Some(eros_engine_core::needs::carried(
-        r.needs, hours, habits,
-    )))
+    let at = r.anchor_at.unwrap_or(now);
+    let stored = match r.stored {
+        Stored::State(state) => state,
+        Stored::Levels(rated) => needs::seeded(&rated, habits),
+    };
+    let inputs: Vec<eros_engine_core::drives::Timed> =
+        (eros_engine_store::events::EventRepo { pool })
+            .started_between(instance_id, r.rated_at, at)
+            .await?
+            .into_iter()
+            .map(|(kind, at)| eros_engine_core::drives::Timed {
+                at,
+                deltas: needs::event_deltas(kind),
+            })
+            .filter(|input| !input.deltas.is_empty())
+            .collect();
+    let state = eros_engine_core::drives::advance(
+        &stored,
+        r.rated_at,
+        at,
+        &inputs,
+        &[],
+        habits.count_true(),
+    );
+    Ok(Some(Folded {
+        state,
+        stored,
+        stored_at: r.rated_at,
+        at,
+        inputs,
+    }))
+}
+
+/// The levels her state reads as at the reader's moment; see [`load_state`].
+pub(crate) async fn load_needs(
+    pool: &PgPool,
+    instance_id: Uuid,
+    before: Option<Uuid>,
+    now: chrono::DateTime<chrono::Utc>,
+    habits: eros_engine_core::needs::Habits,
+) -> Result<Option<eros_engine_core::needs::Levels>, sqlx::Error> {
+    Ok(load_state(pool, instance_id, before, now, habits)
+        .await?
+        .map(|f| eros_engine_core::needs::levels(&f.state)))
 }
 
 /// The instance's persona habits, for a reader that has not loaded the
@@ -6080,7 +6135,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn load_needs_carries_the_newest_rating_to_now(pool: PgPool) {
+    async fn load_needs_folds_the_newest_snapshot_to_now(pool: PgPool) {
         use eros_engine_core::needs::NeedLevel;
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
@@ -6092,8 +6147,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(got.social, NeedLevel::High, "low + 24.5h → two steps up");
-        assert_eq!(got.emotional, NeedLevel::Mid);
+        assert_eq!(
+            got.needs.social,
+            NeedLevel::High,
+            "a day with nobody to talk to"
+        );
+        assert_eq!(got.needs.emotional, NeedLevel::Mid);
+        assert_eq!(got.feelings, Default::default());
         assert!(
             load_needs(&pool, Uuid::new_v4(), None, now, Default::default())
                 .await
@@ -6103,24 +6163,71 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn load_needs_with_an_anchor_carries_to_the_anchor_not_to_now(pool: PgPool) {
+    async fn load_needs_with_an_anchor_folds_to_the_anchor_not_to_now(pool: PgPool) {
         use eros_engine_core::needs::NeedLevel;
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id =
             crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
         rated_row(&pool, session_id, "2026-10-01T00:00:00Z", "low").await;
-        let anchor = rated_row(&pool, session_id, "2026-10-01T12:30:00Z", "high").await;
+        let anchor = rated_row(&pool, session_id, "2026-10-01T00:30:00Z", "high").await;
         let far: chrono::DateTime<chrono::Utc> = "2026-10-05T00:00:00Z".parse().unwrap();
-        let got = load_needs(&pool, instance_id, Some(anchor), far, Default::default())
+        let got = load_state(&pool, instance_id, Some(anchor), far, Default::default())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(
-            got.social,
-            NeedLevel::Mid,
-            "low + 12.5h to the anchor → one step"
+            got.at,
+            "2026-10-01T00:30:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
         );
+        assert_eq!(
+            eros_engine_core::needs::levels(&got.state).needs.social,
+            NeedLevel::Low,
+            "half an hour on, not four days"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn load_state_folds_the_events_since_the_snapshot(pool: PgPool) {
+        use eros_engine_core::needs::NeedLevel;
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id =
+            crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
+        rated_row(&pool, session_id, "2026-10-01T00:00:00Z", "mid").await;
+        for (key, kind, started) in [
+            // At the snapshot's own instant: already in it.
+            ("a", "got_hit_by_stranger", "2026-10-01T00:00:00Z"),
+            ("b", "irritable", "2026-10-01T00:10:00Z"),
+            // After the read: not yet.
+            ("c", "period_scare", "2026-10-01T00:30:00Z"),
+            // A kind that moves nothing.
+            ("d", "reading", "2026-10-01T00:05:00Z"),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.persona_events (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + interval '1 hour')",
+            )
+            .bind(instance_id)
+            .bind(session_id)
+            .bind(key)
+            .bind(kind)
+            .bind(started)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let now: chrono::DateTime<chrono::Utc> = "2026-10-01T00:20:00Z".parse().unwrap();
+        let got = load_state(&pool, instance_id, None, now, Default::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.inputs.len(), 1, "{:?}", got.inputs);
+        let l = eros_engine_core::needs::levels(&got.state);
+        assert_eq!(l.feelings.irritability, NeedLevel::Mid);
+        assert_eq!(l.feelings.fear, NeedLevel::Low);
     }
 
     // ─── build_emotional_reply_request (spec 2026-11-12-chat-tone-emotional-design.md §4) ───

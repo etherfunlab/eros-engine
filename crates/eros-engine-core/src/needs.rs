@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The persona's basic needs: rated by the PDE judge, carried forward in time
-//! by the engine (spec 2026-10-13-persona-needs-design.md §3).
+//! The persona's needs and feelings as levels, read from her state
+//! (`drives::State`), and what a give, a gesture and an event do to that
+//! state (spec 2026-12-20-need-system-2-0-design.md §5.3, §7.3, §7.4, §8.1).
 
 use serde::{Deserialize, Serialize};
 
+use chrono::{DateTime, Utc};
+
+use crate::drives::{self, Delta, Dim, State};
+use crate::events::{ActionGroup, EventKind};
 use crate::types::{GivenItem, UserAction};
 
 /// One need's level.
@@ -138,134 +143,286 @@ impl Habits {
     }
 }
 
-/// Where each need settles with time, and the hours one step takes (§3.2).
-const SOCIAL_DRIFT: (NeedLevel, f64) = (NeedLevel::High, 12.0);
-const EMOTIONAL_DRIFT: (NeedLevel, f64) = (NeedLevel::Mid, 12.0);
-const OUTING_DRIFT: (NeedLevel, f64) = (NeedLevel::Mid, 8.0);
-
-/// Where `indulgence` settles and how fast, by how many habits are `true`
-/// (spec 2026-10-28 §2.2): the more she uses, the sooner the urge returns.
-/// Three or more share the fastest pace.
-fn indulgence_drift(habits: Habits) -> (NeedLevel, f64) {
-    match habits.count_true() {
-        0 => (NeedLevel::Mid, 8.0),
-        1 => (NeedLevel::High, 12.0),
-        2 => (NeedLevel::High, 8.0),
-        _ => (NeedLevel::High, 4.0),
-    }
+/// The six feelings as levels (spec 2026-12-20-need-system-2-0-design.md
+/// §5.1). A feeling rests low; a stored value without one reads it as `low`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feelings {
+    #[serde(default = "low")]
+    pub anxiety: NeedLevel,
+    #[serde(default = "low")]
+    pub dejection: NeedLevel,
+    #[serde(default = "low")]
+    pub irritability: NeedLevel,
+    #[serde(default = "low")]
+    pub fear: NeedLevel,
+    #[serde(default = "low")]
+    pub elation: NeedLevel,
+    #[serde(default = "low")]
+    pub play: NeedLevel,
 }
 
-impl NeedLevel {
-    fn rank(self) -> i8 {
-        match self {
-            NeedLevel::Low => 0,
-            NeedLevel::Mid => 1,
-            NeedLevel::High => 2,
+fn low() -> NeedLevel {
+    NeedLevel::Low
+}
+
+impl Default for Feelings {
+    fn default() -> Self {
+        Feelings {
+            anxiety: NeedLevel::Low,
+            dejection: NeedLevel::Low,
+            irritability: NeedLevel::Low,
+            fear: NeedLevel::Low,
+            elation: NeedLevel::Low,
+            play: NeedLevel::Low,
         }
     }
+}
 
-    fn from_rank(rank: i8) -> Self {
-        match rank {
-            ..=0 => NeedLevel::Low,
-            1 => NeedLevel::Mid,
-            _ => NeedLevel::High,
+/// Her state as everything outside the engine's arithmetic reads it: the
+/// four needs and the six feelings, each a level. On the wire the two sit in
+/// one object of ten keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Levels {
+    #[serde(flatten)]
+    pub needs: Needs,
+    #[serde(flatten)]
+    pub feelings: Feelings,
+}
+
+/// The levels `state` reads as (spec §5.3).
+pub fn levels(state: &State) -> Levels {
+    let at = |dim: Dim| drives::level(dim, state.base.get(dim));
+    Levels {
+        needs: Needs {
+            social: at(Dim::Social),
+            emotional: at(Dim::Emotional),
+            outing: at(Dim::Outing),
+            indulgence: at(Dim::Indulgence),
+        },
+        feelings: Feelings {
+            anxiety: at(Dim::Anxiety),
+            dejection: at(Dim::Dejection),
+            irritability: at(Dim::Irritability),
+            fear: at(Dim::Fear),
+            elation: at(Dim::Elation),
+            play: at(Dim::Play),
+        },
+    }
+}
+
+/// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
+/// stored, or the four levels a judge rated before there was a state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stored {
+    State(State),
+    Levels(Needs),
+}
+
+/// The version of the stored form [`snapshot_json`] writes.
+const SNAPSHOT_VERSION: u64 = 2;
+
+/// `json` as a stored state or an older rating; `None` for anything else,
+/// a later version's shape included.
+pub fn stored(json: &serde_json::Value) -> Option<Stored> {
+    match json.get("v") {
+        Some(v) if v.as_u64() == Some(SNAPSHOT_VERSION) => {
+            serde_json::from_value(json.clone()).ok().map(Stored::State)
         }
+        Some(_) => None,
+        None => serde_json::from_value(json.clone())
+            .ok()
+            .map(Stored::Levels),
     }
 }
 
-/// One level toward `rest` for every full `period` hours, stopping there.
-fn drift(level: NeedLevel, (rest, period): (NeedLevel, f64), hours: f64) -> NeedLevel {
-    if hours <= 0.0 {
-        return level;
-    }
-    // `as` saturates, so a huge or NaN span cannot overflow.
-    let steps = (hours / period).floor() as i8;
-    let (from, to) = (level.rank(), rest.rank());
-    let moved = if from < to {
-        from + steps.min(to - from)
-    } else {
-        from - steps.min(from - to)
-    };
-    NeedLevel::from_rank(moved)
+/// `state` in the form a turn stores.
+pub fn snapshot_json(state: &State) -> serde_json::Value {
+    let mut json = serde_json::to_value(state).expect("State serializes");
+    json["v"] = SNAPSHOT_VERSION.into();
+    json
 }
 
-/// Levels rated `hours` ago, carried forward to now (§3.2).
-pub fn carried(rated: Needs, hours: f64, habits: Habits) -> Needs {
-    Needs {
-        social: drift(rated.social, SOCIAL_DRIFT, hours),
-        emotional: drift(rated.emotional, EMOTIONAL_DRIFT, hours),
-        outing: drift(rated.outing, OUTING_DRIFT, hours),
-        indulgence: drift(rated.indulgence, indulgence_drift(habits), hours),
+/// The state an older rating stands for (spec §8.1): each need in the middle
+/// of the band it was rated in, everything else at rest.
+pub fn seeded(rated: &Needs, habits: Habits) -> State {
+    let mut state = State::at_rest(habits.count_true());
+    for (dim, level) in [
+        (Dim::Social, rated.social),
+        (Dim::Emotional, rated.emotional),
+        (Dim::Outing, rated.outing),
+        (Dim::Indulgence, rated.indulgence),
+    ] {
+        state.base.set(
+            dim,
+            match level {
+                NeedLevel::Low => 0.25,
+                NeedLevel::Mid => 0.50,
+                NeedLevel::High => 0.75,
+            },
+        );
     }
+    state
 }
 
-/// Hours after the rating at which one need, rated `hours` ago, takes its
-/// next step; `None` once it is at rest.
-fn next_step(level: NeedLevel, (rest, period): (NeedLevel, f64), hours: f64) -> Option<f64> {
-    if drift(level, (rest, period), hours) == rest {
+/// How far ahead the next change of a level is looked for, and in what
+/// steps.
+const CHANGE_HORIZON_HOURS: i64 = 72;
+const CHANGE_STEP_MINUTES: i64 = 15;
+/// A state stored longer ago than this has come to rest: no change is
+/// looked for.
+const SETTLED_AFTER_DAYS: i64 = 10;
+
+/// The first moment after `now` at which `state`, stored at `stored_at`,
+/// reads as other levels than it does at `now`, with nothing new happening;
+/// `None` when no level changes within the horizon. The fold has no closed
+/// form, so this steps it forward.
+pub fn next_level_change(
+    state: &State,
+    stored_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    inputs: &[drives::Timed],
+    habits: Habits,
+) -> Option<DateTime<Utc>> {
+    if now - stored_at > chrono::Duration::days(SETTLED_AFTER_DAYS) {
         return None;
     }
-    let done = (hours.max(0.0) / period).floor();
-    Some((done + 1.0) * period)
+    let at = |t| {
+        levels(&drives::advance(
+            state,
+            stored_at,
+            t,
+            inputs,
+            &[],
+            habits.count_true(),
+        ))
+    };
+    let current = at(now);
+    (1..=CHANGE_HORIZON_HOURS * 60 / CHANGE_STEP_MINUTES)
+        .map(|n| now + chrono::Duration::minutes(n * CHANGE_STEP_MINUTES))
+        .find(|t| at(*t) != current)
 }
 
-/// Hours after the rating at which levels rated `hours` ago next change under
-/// `carried`, or `None` when every need is at rest.
-pub fn next_change(rated: Needs, hours: f64, habits: Habits) -> Option<f64> {
-    [
-        next_step(rated.social, SOCIAL_DRIFT, hours),
-        next_step(rated.emotional, EMOTIONAL_DRIFT, hours),
-        next_step(rated.outing, OUTING_DRIFT, hours),
-        next_step(rated.indulgence, indulgence_drift(habits), hours),
-    ]
-    .into_iter()
-    .flatten()
-    .min_by(f64::total_cmp)
-}
+// What her state takes from the things that happen around a turn, as
+// nominal deltas for `drives::apply_deltas` (spec
+// 2026-12-20-need-system-2-0-design.md §7.3, §7.4). These tables are the
+// engine's own: Drivesoid has nothing for a give, a gesture or a life event.
 
-/// What an accepted give of `item` does to (social, indulgence), in levels
-/// (spec 2026-10-30 §2.1, 2026-11-08 §3, 2026-11-16 §4.2): tobacco, drink,
-/// weed, a dish, a dessert and an ice treat loosen her up; medicine and
-/// coffee do the opposite. `None` for an item that moves nothing, plain food and soup
-/// included.
-fn give_move(item: GivenItem) -> Option<(i8, i8)> {
+/// Something she is hooked on eases the craving and loosens her up.
+const HABIT_ITEM: &[Delta] = &[
+    (Dim::Social, 0.15),
+    (Dim::Indulgence, -0.30),
+    (Dim::Elation, 0.10),
+];
+/// Medicine and coffee do the opposite of loosening her up.
+const SOBERING: &[Delta] = &[(Dim::Social, -0.15), (Dim::Indulgence, -0.15)];
+/// Anything else given to her is being cared about.
+const GIFT: &[Delta] = &[(Dim::Emotional, -0.08), (Dim::Elation, 0.12)];
+/// A hug, a kiss, a pat.
+const COMFORT: &[Delta] = &[
+    (Dim::Anxiety, -0.15),
+    (Dim::Dejection, -0.10),
+    (Dim::Emotional, -0.15),
+];
+/// Company, whatever the two of them do.
+const COMPANY: Delta = (Dim::Social, -0.10);
+
+/// What an accepted give of `item` does (§7.3). The quantity does not count.
+pub fn give_deltas(item: GivenItem) -> &'static [Delta] {
     use GivenItem::*;
-    Some(match item {
-        Cigarette | Alcohol | Herb | Cuisine | Dessert | IceTreat => (1, 1),
-        Medicine | Coffee => (-1, -1),
+    match item {
+        Cigarette | Alcohol | Herb | Cuisine | Dessert | IceTreat => HABIT_ITEM,
+        Medicine | Coffee => SOBERING,
+        _ => GIFT,
+    }
+}
+
+/// What `action`, accepted, does on its own turn (§7.3): a give, a gift or a
+/// comforting gesture. Nothing for an action that starts something the two
+/// do together: its event row carries that ([`event_deltas`]), so it is
+/// counted once.
+pub fn accepted_deltas(action: &UserAction) -> &'static [Delta] {
+    if action.together_kind().is_some() {
+        return &[];
+    }
+    match action {
+        UserAction::Give { item, .. } => give_deltas(*item),
+        UserAction::Gift { .. } => GIFT,
+        UserAction::Hug
+        | UserAction::HugFromBehind
+        | UserAction::Kiss
+        | UserAction::FrenchKiss
+        | UserAction::Pat => COMFORT,
+        _ => &[],
+    }
+}
+
+/// The item a together kind stands for a give of, as `UserAction::consumed`
+/// has it for the action that places the kind.
+fn shared_item(kind: EventKind) -> Option<GivenItem> {
+    use EventKind::*;
+    Some(match kind {
+        SmokingTogether => GivenItem::Cigarette,
+        SmokingWeedTogether => GivenItem::Herb,
+        DrinkingTogether => GivenItem::Alcohol,
+        EatingHotpotTogether
+        | EatingTogether
+        | CookingTogether
+        | BarbecuingTogether
+        | EatingSeafoodTogether
+        | FormalDinnerTogether => GivenItem::Cuisine,
+        DrinkingMilkTeaTogether => GivenItem::MilkTea,
         _ => return None,
     })
 }
 
-/// `base` moved `by` levels, stopping at the ends; `rest` when the item does
-/// not move this need at all.
-fn step(base: NeedLevel, rest: NeedLevel, by: i8) -> NeedLevel {
-    if by == 0 {
-        rest
-    } else {
-        NeedLevel::from_rank(base.rank() + by)
-    }
-}
-
-/// The levels to store after an accepted give of `item` (spec 2026-10-30
-/// §2.2): the needs the item moves are `baseline` (the levels the judge was
-/// shown) moved one level, whatever the judge rated them; the rest are
-/// `judged`, else `baseline`. `None` when there is nothing to write: no
-/// baseline and no rating, or an item that moves nothing and no rating.
-pub fn after_give(
-    baseline: Option<Needs>,
-    judged: Option<Needs>,
-    item: GivenItem,
-) -> Option<Needs> {
-    let (Some(base), Some((s, i))) = (baseline, give_move(item)) else {
-        return judged;
+/// What an event of `kind` does to her state when it starts (§7.4). A kind
+/// takes the first row it matches; most kinds move nothing.
+pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
+    use Dim::*;
+    use EventKind::*;
+    let row: &[Delta] = match kind {
+        WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior | WantQuarrelClient
+        | ScoldedByStranger | ScoldedBySuperior | ScoldedByClient => {
+            &[(Irritability, 0.20), (Dejection, 0.10)]
+        }
+        GotHitByStranger | GotHitBySuperior | GotHitByClient => {
+            &[(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
+        }
+        Irritable => &[(Irritability, 0.25)],
+        ExMessage | ExWantsBack => &[(Anxiety, 0.12), (Emotional, 0.15)],
+        Unwell | Sick | Hospitalized | PostSurgery => &[(Dejection, 0.12), (Emotional, 0.15)],
+        PeriodScare | PregnancyScare => &[(Fear, 0.25), (Anxiety, 0.20)],
+        GotLost | MissedRide => &[(Anxiety, 0.10), (Irritability, 0.10)],
+        WantToQuitJob | PonderingLife => &[(Dejection, 0.10)],
+        WantToGoOut => &[(Outing, 0.25)],
+        WantToGoHome => &[(Outing, -0.25)],
+        BrosGathering | SisGathering => &[(Social, -0.20), (Elation, 0.10)],
+        FlashOfInspiration => &[(Elation, 0.20)],
+        OnADate | TravelingTogether => &[
+            (Outing, -0.25),
+            (Social, -0.15),
+            (Emotional, -0.10),
+            (Elation, 0.20),
+        ],
+        HavingSexTogether | AsleepTogether => &[(Emotional, -0.15), (Anxiety, -0.10)],
+        // A quarrel the two play out is a story, not a mood.
+        QuarrelingTogether => &[],
+        k if k.together_group() == Some(ActionGroup::Outdoor) => {
+            &[(Outing, -0.25), (Social, -0.10), (Elation, 0.10)]
+        }
+        k => {
+            return match shared_item(k) {
+                Some(item) => {
+                    let mut deltas = give_deltas(item).to_vec();
+                    deltas.push(COMPANY);
+                    deltas
+                }
+                None if k.together_group().is_some() => vec![COMPANY],
+                None => Vec::new(),
+            };
+        }
     };
-    let rest = judged.unwrap_or(base);
-    Some(Needs {
-        social: step(base.social, rest.social, s),
-        indulgence: step(base.indulgence, rest.indulgence, i),
-        ..rest
-    })
+    row.to_vec()
 }
 
 #[cfg(test)]
@@ -274,15 +431,6 @@ mod tests {
     use crate::types::GivenItem;
     use serde_json::json;
     use NeedLevel::{High, Low, Mid};
-
-    fn all(level: NeedLevel) -> Needs {
-        Needs {
-            social: level,
-            emotional: level,
-            outing: Mid,
-            indulgence: Mid,
-        }
-    }
 
     fn habits(true_keys: usize) -> Habits {
         let set = |i: usize| Some(i < true_keys);
@@ -294,121 +442,6 @@ mod tests {
             gluttony: set(4),
             ..Habits::default()
         }
-    }
-
-    #[test]
-    fn no_time_or_negative_time_changes_nothing() {
-        for level in [Low, Mid, High] {
-            assert_eq!(carried(all(level), 0.0, Habits::default()), all(level));
-            assert_eq!(carried(all(level), -5.0, Habits::default()), all(level));
-        }
-    }
-
-    /// Each need: (field, start level, hours, expected level).
-    #[test]
-    fn each_need_drifts_toward_its_resting_level() {
-        type Pick = fn(&Needs) -> NeedLevel;
-        let social: Pick = |n| n.social;
-        let emotional: Pick = |n| n.emotional;
-        let cases: [(&str, Pick, NeedLevel, f64, NeedLevel); 6] = [
-            ("social", social, Low, 11.9, Low),
-            ("social", social, Low, 12.0, Mid),
-            ("social", social, Low, 24.0, High),
-            ("emotional", emotional, High, 11.9, High),
-            ("emotional", emotional, High, 12.0, Mid),
-            ("emotional", emotional, Low, 1000.0, Mid),
-        ];
-        for (name, pick, from, hours, want) in cases {
-            assert_eq!(
-                pick(&carried(all(from), hours, Habits::default())),
-                want,
-                "{name} {from:?} +{hours}h"
-            );
-        }
-    }
-
-    fn at_rest() -> Needs {
-        Needs {
-            social: High,
-            emotional: Mid,
-            outing: Mid,
-            indulgence: Mid,
-        }
-    }
-
-    #[test]
-    fn next_change_is_none_when_every_need_is_at_rest() {
-        for hours in [0.0, 5.0, 1000.0] {
-            assert_eq!(
-                next_change(at_rest(), hours, Habits::default()),
-                None,
-                "+{hours}h"
-            );
-        }
-    }
-
-    /// (rated, hours since the rating, expected hours of the next change).
-    #[test]
-    fn next_change_is_the_earliest_pending_step() {
-        let social_low = Needs {
-            social: Low,
-            ..at_rest()
-        };
-        let emotional_high = Needs {
-            emotional: High,
-            ..at_rest()
-        };
-        let social_low_outing_high = Needs {
-            social: Low,
-            outing: High,
-            ..at_rest()
-        };
-        let cases = [
-            (social_low, 0.0, Some(12.0)),
-            (social_low, -2.0, Some(12.0)),
-            (social_low, 13.0, Some(24.0)),
-            (social_low, 24.0, None),
-            (emotional_high, 3.0, Some(12.0)),
-            (emotional_high, 12.0, None),
-            (social_low_outing_high, 1.0, Some(8.0)),
-            (social_low_outing_high, 9.0, Some(12.0)),
-            (social_low_outing_high, 13.0, Some(24.0)),
-        ];
-        for (rated, hours, want) in cases {
-            assert_eq!(
-                next_change(rated, hours, Habits::default()),
-                want,
-                "{rated:?} +{hours}h"
-            );
-        }
-    }
-
-    /// At the reported hour, `carried` returns different levels; just before
-    /// it, the same ones.
-    #[test]
-    fn next_change_agrees_with_carried() {
-        let rated = Needs {
-            social: Mid,
-            emotional: Low,
-            outing: High,
-            indulgence: Low,
-        };
-        let mut hours = 0.0;
-        while let Some(at) = next_change(rated, hours, Habits::default()) {
-            assert_eq!(
-                carried(rated, at - 0.001, Habits::default()),
-                carried(rated, hours, Habits::default())
-            );
-            assert_ne!(
-                carried(rated, at, Habits::default()),
-                carried(rated, hours, Habits::default())
-            );
-            hours = at;
-        }
-        assert_eq!(
-            carried(rated, hours, Habits::default()),
-            carried(rated, 1000.0, Habits::default())
-        );
     }
 
     #[test]
@@ -463,215 +496,6 @@ mod tests {
         );
     }
 
-    fn only(outing: NeedLevel, indulgence: NeedLevel) -> Needs {
-        Needs {
-            outing,
-            indulgence,
-            ..all(Mid)
-        }
-    }
-
-    #[test]
-    fn outing_drifts_to_mid_every_8h() {
-        for n in 0..=3 {
-            for (from, hours, want) in [
-                (Low, 7.9, Low),
-                (Low, 8.0, Mid),
-                (High, 8.0, Mid),
-                (High, 1000.0, Mid),
-            ] {
-                assert_eq!(
-                    carried(only(from, Mid), hours, habits(n)).outing,
-                    want,
-                    "{n} true, {from:?} +{hours}h"
-                );
-            }
-        }
-    }
-
-    /// (habits, start level, hours, expected level).
-    #[test]
-    fn indulgence_drift_follows_the_habit_count() {
-        let cases = [
-            (Habits::default(), High, 8.0, Mid),
-            (Habits::default(), Low, 1000.0, Mid),
-            (habits(0), High, 8.0, Mid),
-            (habits(0), Low, 1000.0, Mid),
-            (habits(1), Low, 11.9, Low),
-            (habits(1), Low, 12.0, Mid),
-            (habits(1), Low, 24.0, High),
-            (habits(2), Low, 8.0, Mid),
-            (habits(2), Low, 16.0, High),
-            (habits(3), Low, 4.0, Mid),
-            (habits(3), Mid, 4.0, High),
-            (habits(3), High, 1000.0, High),
-            (habits(4), Low, 4.0, Mid),
-            (habits(4), Mid, 4.0, High),
-        ];
-        for (h, from, hours, want) in cases {
-            assert_eq!(
-                carried(only(Mid, from), hours, h).indulgence,
-                want,
-                "{h:?} {from:?} +{hours}h"
-            );
-        }
-    }
-
-    #[test]
-    fn next_change_follows_the_habit_count() {
-        let rested = Needs {
-            social: High,
-            ..only(Mid, Low)
-        };
-        assert_eq!(next_change(rested, 0.0, habits(0)), Some(8.0));
-        assert_eq!(next_change(rested, 0.0, habits(1)), Some(12.0));
-        assert_eq!(next_change(rested, 5.0, habits(3)), Some(8.0));
-        assert_eq!(next_change(rested, 8.0, habits(3)), None);
-    }
-
-    /// (item, expected social / indulgence after the move), the judge
-    /// abstaining. A dish loosens her up like what she is hooked on (spec
-    /// 2026-11-08 §3); jewelry moves nothing.
-    #[test]
-    fn each_item_moves_its_needs_one_level_from_the_baseline() {
-        use GivenItem::*;
-        let base = all(Mid);
-        let cases = [
-            (Cigarette, (High, High)),
-            (Alcohol, (High, High)),
-            (Herb, (High, High)),
-            (Cuisine, (High, High)),
-            (Medicine, (Low, Low)),
-            (Coffee, (Low, Low)),
-        ];
-        for (item, (s, i)) in cases {
-            let got = after_give(Some(base), None, item).unwrap();
-            assert_eq!((got.social, got.indulgence), (s, i), "{item:?}");
-            assert_eq!(
-                (got.emotional, got.outing),
-                (Mid, Mid),
-                "{item:?} leaves the rest"
-            );
-        }
-        assert_eq!(after_give(Some(base), None, Jewelry), None);
-    }
-
-    /// A vehicle or a horse is a valuable: it moves no need and no habit
-    /// reads it, whatever the judge rated.
-    #[test]
-    fn a_vehicle_or_a_horse_moves_nothing() {
-        use GivenItem::*;
-        let judged = all(High);
-        for item in [Car, Motorcycle, Boat, Horse] {
-            assert_eq!(after_give(Some(all(Mid)), None, item), None, "{item:?}");
-            assert_eq!(
-                after_give(Some(all(Mid)), Some(judged), item),
-                Some(judged),
-                "{item:?}"
-            );
-            assert_eq!(after_give(None, None, item), None, "{item:?}");
-            assert_eq!(habits(5).uses(item), None, "{item:?}");
-        }
-    }
-
-    /// Plain food moves no need: the judge's rating passes through, and
-    /// without one there is nothing to write.
-    #[test]
-    fn food_moves_no_need() {
-        assert_eq!(after_give(Some(all(Mid)), None, GivenItem::Food), None);
-        assert_eq!(
-            after_give(Some(all(Mid)), Some(all(High)), GivenItem::Food),
-            Some(all(High))
-        );
-    }
-
-    #[test]
-    fn moves_clamp_at_the_ends() {
-        let floor = Needs {
-            social: Low,
-            indulgence: Low,
-            ..all(Mid)
-        };
-        let got = after_give(Some(floor), None, GivenItem::Medicine).unwrap();
-        assert_eq!((got.social, got.indulgence), (Low, Low));
-        let ceiling = Needs {
-            social: High,
-            indulgence: High,
-            ..all(Mid)
-        };
-        let got = after_give(Some(ceiling), None, GivenItem::Alcohol).unwrap();
-        assert_eq!((got.social, got.indulgence), (High, High));
-    }
-
-    #[test]
-    fn the_judge_is_overridden_on_moved_needs_and_kept_on_the_rest() {
-        // The judge saw the drink and already raised social low → high.
-        let baseline = Needs {
-            social: Low,
-            ..all(Mid)
-        };
-        let judged = Needs {
-            social: High,
-            emotional: Low,
-            outing: High,
-            indulgence: Low,
-        };
-        let got = after_give(Some(baseline), Some(judged), GivenItem::Alcohol).unwrap();
-        assert_eq!(
-            got.social, Mid,
-            "baseline low +1; the judge's high would count the drink twice"
-        );
-        assert_eq!(got.indulgence, High, "baseline mid +1");
-        assert_eq!((got.emotional, got.outing), (Low, High), "the judge's");
-    }
-
-    #[test]
-    fn a_valuable_passes_the_judge_through() {
-        let judged = all(High);
-        assert_eq!(
-            after_give(Some(all(Mid)), Some(judged), GivenItem::Watch),
-            Some(judged)
-        );
-        assert_eq!(
-            after_give(Some(all(Mid)), None, GivenItem::Watch),
-            None,
-            "nothing to write"
-        );
-    }
-
-    /// Spec 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-
-    /// four-give-items-and-two-life-events-design.md §6: an instrument and an
-    /// album move no need.
-    #[test]
-    fn an_instrument_and_an_album_move_no_need() {
-        let judged = all(High);
-        for item in [
-            GivenItem::Instrument,
-            GivenItem::Cassette,
-            GivenItem::Cd,
-            GivenItem::Vinyl,
-            GivenItem::Shoes,
-        ] {
-            assert_eq!(give_move(item), None, "{item:?}");
-            assert_eq!(
-                after_give(Some(all(Mid)), Some(judged), item),
-                Some(judged),
-                "{item:?}"
-            );
-            assert_eq!(after_give(Some(all(Mid)), None, item), None, "{item:?}");
-        }
-    }
-
-    #[test]
-    fn without_a_baseline_the_judge_is_written_unshifted_or_nothing() {
-        let judged = all(High);
-        assert_eq!(
-            after_give(None, Some(judged), GivenItem::Alcohol),
-            Some(judged)
-        );
-        assert_eq!(after_give(None, None, GivenItem::Alcohol), None);
-    }
-
     #[test]
     fn habits_count_and_uses() {
         assert_eq!(Habits::default().count_true(), 0);
@@ -694,16 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dessert_moves_needs_as_a_dish_does_and_a_soup_moves_none() {
-        assert_eq!(
-            after_give(Some(all(Mid)), None, GivenItem::Dessert),
-            after_give(Some(all(Mid)), None, GivenItem::Cuisine)
-        );
-        assert!(after_give(Some(all(Mid)), None, GivenItem::Dessert).is_some());
-        assert_eq!(after_give(Some(all(Mid)), None, GivenItem::Soup), None);
-    }
-
-    #[test]
     fn the_three_tastes_are_habits_and_diet_is_not() {
         let h = Habits {
             sugar: Some(true),
@@ -715,7 +529,10 @@ mod tests {
         assert_eq!(h.count_true(), 3);
         assert_eq!(h.uses(GivenItem::Dessert), Some(true));
         assert_eq!(h.uses(GivenItem::Soup), None);
-        assert_eq!(indulgence_drift(h), (High, 4.0));
+        assert_eq!(
+            drives::params(Dim::Indulgence, h.count_true()).tau_hours,
+            4.0
+        );
         let dieting = Habits {
             diet: Some(true),
             ..Habits::default()
@@ -774,12 +591,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn five_habits_drift_at_the_fastest_pace() {
-        assert_eq!(habits(5).count_true(), 5);
-        assert_eq!(indulgence_drift(habits(5)), indulgence_drift(habits(3)));
-    }
-
     /// `ice` is the habit for an ice treat, which a diet rolls on as it does
     /// a dessert, and which moves her needs as a dessert does (spec
     /// 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
@@ -807,12 +618,10 @@ mod tests {
             .uses(GivenItem::IceTreat),
             Some(true)
         );
-        for base in [all(Low), all(Mid), all(High)] {
-            assert_eq!(
-                after_give(Some(base), None, GivenItem::IceTreat),
-                after_give(Some(base), None, GivenItem::Dessert)
-            );
-        }
+        assert_eq!(
+            give_deltas(GivenItem::IceTreat),
+            give_deltas(GivenItem::Dessert)
+        );
     }
 
     /// The ten habits count toward the drift; `hotpot` is the key of no item.
@@ -824,7 +633,10 @@ mod tests {
             ..Habits::default()
         };
         assert_eq!(h.count_true(), 2);
-        assert_eq!(indulgence_drift(h), (High, 8.0));
+        assert_eq!(
+            drives::params(Dim::Indulgence, h.count_true()).tau_hours,
+            8.0
+        );
         let no_hotpot = Habits {
             hotpot: Some(false),
             ..Habits::default()
@@ -874,14 +686,14 @@ mod tests {
             ..Habits::default()
         };
         assert!(!dieting.rolls_on(GivenItem::MilkTea));
-        // It moves her needs as a soft drink does: not at all.
-        for base in [all(Low), all(Mid), all(High)] {
-            assert_eq!(after_give(Some(base), None, GivenItem::MilkTea), None);
-            assert_eq!(
-                after_give(Some(base), None, GivenItem::MilkTea),
-                after_give(Some(base), None, GivenItem::SoftDrink)
-            );
-        }
+        // It moves her state as a soft drink does: a gift, no appetite.
+        assert_eq!(
+            give_deltas(GivenItem::MilkTea),
+            give_deltas(GivenItem::SoftDrink)
+        );
+        assert!(!give_deltas(GivenItem::MilkTea)
+            .iter()
+            .any(|(dim, _)| *dim == Dim::Indulgence));
         let every = Habits {
             smoking: Some(true),
             alcoholic: Some(true),
@@ -940,5 +752,291 @@ mod tests {
         };
         assert_eq!(h.uses(GivenItem::Cuisine), Some(false));
         assert_eq!(h.uses(GivenItem::Food), None);
+    }
+
+    fn at(hours_after: i64) -> DateTime<Utc> {
+        DateTime::<Utc>::from_timestamp(1_800_000_000 + hours_after * 3600, 0).unwrap()
+    }
+
+    #[test]
+    fn levels_read_each_dimension_by_its_thresholds() {
+        let mut s = State::at_rest(0);
+        s.base.social = 0.70;
+        s.base.outing = 0.30;
+        s.base.anxiety = 0.50;
+        s.base.play = 0.70;
+        s.base.fear = 0.40;
+        let l = levels(&s);
+        assert_eq!(
+            l.needs,
+            Needs {
+                social: High,
+                emotional: Mid,
+                outing: Low,
+                indulgence: Mid
+            }
+        );
+        assert_eq!(
+            l.feelings,
+            Feelings {
+                anxiety: Mid,
+                play: High,
+                ..Feelings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn levels_are_one_object_of_ten_keys_on_the_wire() {
+        let json = serde_json::to_value(levels(&State::at_rest(0))).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 10);
+        assert_eq!(json["social"], "mid");
+        assert_eq!(json["elation"], "low");
+        // A value written before there were feelings reads them as low.
+        let old: Levels =
+            serde_json::from_value(json!({"social": "high", "emotional": "low"})).unwrap();
+        assert_eq!(old.feelings, Feelings::default());
+        assert_eq!(old.needs.outing, Mid);
+    }
+
+    #[test]
+    fn a_snapshot_round_trips() {
+        let mut s = State::at_rest(2);
+        s.base.anxiety = 0.61;
+        s.replied = false;
+        let json = snapshot_json(&s);
+        assert_eq!(json["v"], 2);
+        assert_eq!(stored(&json), Some(Stored::State(s)));
+    }
+
+    #[test]
+    fn an_old_rating_reads_as_levels() {
+        for json in [
+            json!({"social": "low", "emotional": "high"}),
+            json!({"social": "low", "emotional": "high", "hunger": "high", "stamina": "low"}),
+        ] {
+            assert_eq!(
+                stored(&json),
+                Some(Stored::Levels(Needs {
+                    social: Low,
+                    emotional: High,
+                    outing: Mid,
+                    indulgence: Mid
+                }))
+            );
+        }
+    }
+
+    #[test]
+    fn anything_else_is_no_snapshot() {
+        let mut headless = snapshot_json(&State::at_rest(0));
+        headless.as_object_mut().unwrap().remove("mood");
+        for json in [
+            json!({}),
+            json!({"v": 3}),
+            json!("x"),
+            json!(null),
+            headless,
+        ] {
+            assert_eq!(stored(&json), None, "{json}");
+        }
+    }
+
+    #[test]
+    fn a_seed_reads_back_as_the_levels_it_came_from() {
+        for level in [Low, Mid, High] {
+            let rated = Needs {
+                social: level,
+                emotional: level,
+                outing: level,
+                indulgence: level,
+            };
+            let seed = seeded(&rated, habits(1));
+            let l = levels(&seed);
+            assert_eq!(l.needs, rated);
+            assert_eq!(l.feelings, Feelings::default());
+            assert_eq!(seed.mood, State::at_rest(1).mood);
+            assert!(seed.replied);
+        }
+    }
+
+    #[test]
+    fn the_next_change_is_found() {
+        let alone = State {
+            replied: false,
+            ..State::at_rest(0)
+        };
+        // Five hours on, `social` is still mid; it reads high from about
+        // nine hours.
+        let change = next_level_change(&alone, at(0), at(5), &[], Habits::default()).unwrap();
+        let hours = (change - at(0)).num_minutes() as f64 / 60.0;
+        assert!((8.5..=9.25).contains(&hours), "{hours}");
+        // At its cap, with everything else at rest, nothing is coming.
+        assert_eq!(
+            next_level_change(&alone, at(0), at(30), &[], Habits::default()),
+            None
+        );
+        // Nor is anything looked for in a state long settled.
+        assert_eq!(
+            next_level_change(&alone, at(0), at(24 * 30), &[], Habits::default()),
+            None
+        );
+    }
+
+    mod tables {
+        use super::super::*;
+        use crate::drives::Dim::*;
+        use crate::events::EventKind;
+        use crate::types::{GivenItem, UserAction};
+
+        fn give(item: GivenItem) -> UserAction {
+            UserAction::Give {
+                item,
+                name: None,
+                quantity: 1,
+            }
+        }
+
+        #[test]
+        fn a_habit_item_eases_the_craving() {
+            use GivenItem::*;
+            for item in [Cigarette, Alcohol, Herb, Cuisine, Dessert, IceTreat] {
+                assert_eq!(
+                    give_deltas(item),
+                    [(Social, 0.15), (Indulgence, -0.30), (Elation, 0.10)],
+                    "{item:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn medicine_and_coffee_lower_both() {
+            for item in [GivenItem::Medicine, GivenItem::Coffee] {
+                assert_eq!(give_deltas(item), [(Social, -0.15), (Indulgence, -0.15)]);
+            }
+        }
+
+        #[test]
+        fn any_other_gift_is_care() {
+            for item in [GivenItem::Food, GivenItem::MilkTea, GivenItem::Flower] {
+                assert_eq!(
+                    give_deltas(item),
+                    [(Emotional, -0.08), (Elation, 0.12)],
+                    "{item:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn what_an_accepted_action_does_on_its_turn() {
+            let comfort = [(Anxiety, -0.15), (Dejection, -0.10), (Emotional, -0.15)];
+            for action in [
+                UserAction::Hug,
+                UserAction::HugFromBehind,
+                UserAction::Kiss,
+                UserAction::FrenchKiss,
+                UserAction::Pat,
+            ] {
+                assert_eq!(accepted_deltas(&action), comfort, "{action:?}");
+            }
+            assert_eq!(
+                accepted_deltas(&give(GivenItem::Cigarette)),
+                give_deltas(GivenItem::Cigarette)
+            );
+            // An action that starts something together is carried by its
+            // event row, not by the turn; the rest move nothing.
+            for action in [
+                UserAction::SmokeTogether,
+                UserAction::WalkTogether,
+                UserAction::TreatMeal,
+                UserAction::Tip { amount_usd: 5.0 },
+                UserAction::Wink,
+                UserAction::Tease,
+            ] {
+                assert!(accepted_deltas(&action).is_empty(), "{action:?}");
+            }
+        }
+
+        #[test]
+        fn events_move_by_kind() {
+            use EventKind::*;
+            let quarrel = vec![(Irritability, 0.20), (Dejection, 0.10)];
+            for kind in [WantQuarrel, WantQuarrelClient, ScoldedBySuperior] {
+                assert_eq!(event_deltas(kind), quarrel, "{kind:?}");
+            }
+            assert_eq!(
+                event_deltas(GotHitByStranger),
+                [(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
+            );
+            assert_eq!(event_deltas(Irritable), [(Irritability, 0.25)]);
+            for kind in [ExMessage, ExWantsBack] {
+                assert_eq!(event_deltas(kind), [(Anxiety, 0.12), (Emotional, 0.15)]);
+            }
+            for kind in [Unwell, Sick, Hospitalized, PostSurgery] {
+                assert_eq!(event_deltas(kind), [(Dejection, 0.12), (Emotional, 0.15)]);
+            }
+            for kind in [PeriodScare, PregnancyScare] {
+                assert_eq!(event_deltas(kind), [(Fear, 0.25), (Anxiety, 0.20)]);
+            }
+            for kind in [GotLost, MissedRide] {
+                assert_eq!(event_deltas(kind), [(Anxiety, 0.10), (Irritability, 0.10)]);
+            }
+            for kind in [WantToQuitJob, PonderingLife] {
+                assert_eq!(event_deltas(kind), [(Dejection, 0.10)]);
+            }
+            assert_eq!(event_deltas(WantToGoOut), [(Outing, 0.25)]);
+            assert_eq!(event_deltas(WantToGoHome), [(Outing, -0.25)]);
+            for kind in [BrosGathering, SisGathering] {
+                assert_eq!(event_deltas(kind), [(Social, -0.20), (Elation, 0.10)]);
+            }
+            assert_eq!(event_deltas(FlashOfInspiration), [(Elation, 0.20)]);
+            for kind in [OnADate, TravelingTogether] {
+                assert_eq!(
+                    event_deltas(kind),
+                    [
+                        (Outing, -0.25),
+                        (Social, -0.15),
+                        (Emotional, -0.10),
+                        (Elation, 0.20)
+                    ]
+                );
+            }
+            for kind in [HavingSexTogether, AsleepTogether] {
+                assert_eq!(event_deltas(kind), [(Emotional, -0.15), (Anxiety, -0.10)]);
+            }
+        }
+
+        #[test]
+        fn together_kinds_by_what_they_are() {
+            use EventKind::*;
+            // Outdoors.
+            for kind in [HikingTogether, SwimmingTogether] {
+                assert_eq!(
+                    event_deltas(kind),
+                    [(Outing, -0.25), (Social, -0.10), (Elation, 0.10)],
+                    "{kind:?}"
+                );
+            }
+            // One that stands for a give: the item's row, then the company.
+            let mut smoke = give_deltas(GivenItem::Cigarette).to_vec();
+            smoke.push((Social, -0.10));
+            assert_eq!(event_deltas(SmokingTogether), smoke);
+            let mut meal = give_deltas(GivenItem::Cuisine).to_vec();
+            meal.push((Social, -0.10));
+            for kind in [EatingTogether, CookingTogether, FormalDinnerTogether] {
+                assert_eq!(event_deltas(kind), meal, "{kind:?}");
+            }
+            let mut tea = give_deltas(GivenItem::MilkTea).to_vec();
+            tea.push((Social, -0.10));
+            assert_eq!(event_deltas(DrinkingMilkTeaTogether), tea);
+            // Any other: company.
+            for kind in [SingingTogether, CustomTogether, UsingToiletTogether] {
+                assert_eq!(event_deltas(kind), [(Social, -0.10)], "{kind:?}");
+            }
+            // A quarrel is only a story, and most kinds move nothing.
+            for kind in [QuarrelingTogether, Reading, Busy, BusinessTrip, Period] {
+                assert!(event_deltas(kind).is_empty(), "{kind:?}");
+            }
+        }
     }
 }

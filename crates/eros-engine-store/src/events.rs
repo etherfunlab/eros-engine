@@ -571,6 +571,34 @@ impl EventRepo<'_> {
         Ok(rows.into_iter().filter_map(record).collect())
     }
 
+    /// The kinds and start times of the instance's events started after
+    /// `after` and no later than `until`, across its sessions, oldest first:
+    /// what a fold of her state from `after` to `until` takes in (spec
+    /// 2026-12-20-need-system-2-0-design.md §8.3). A row whose kind this
+    /// version does not know is skipped.
+    pub async fn started_between(
+        &self,
+        instance_id: Uuid,
+        after: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<(EventKind, DateTime<Utc>)>, sqlx::Error> {
+        let rows: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT kind, started_at \
+               FROM engine.persona_events \
+              WHERE instance_id = $1 AND started_at > $2 AND started_at <= $3 \
+              ORDER BY started_at, id",
+        )
+        .bind(instance_id)
+        .bind(after)
+        .bind(until)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(kind, at)| Some((EventKind::parse(&kind)?, at)))
+            .collect())
+    }
+
     /// Whether the instance has ever had an event of any of `kinds`, however
     /// long ago: not bounded by `lookback()`.
     pub async fn ever(&self, instance_id: Uuid, kinds: &[EventKind]) -> Result<bool, sqlx::Error> {
@@ -1058,6 +1086,62 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn started_between_is_open_below_and_closed_above(pool: PgPool) {
+        let (_, instance, session) = instance_and_session(&pool).await;
+        let (_, other_instance, other_session) = instance_and_session(&pool).await;
+        for (key, kind, i, s, started) in [
+            ("a", "irritable", instance, session, "2026-10-01T09:00:00Z"),
+            ("b", "ex_message", instance, session, "2026-10-01T09:30:00Z"),
+            ("c", "got_lost", instance, session, "2026-10-01T10:00:00Z"),
+            ("d", "sick", instance, session, "2026-10-01T10:00:01Z"),
+            (
+                "e",
+                "no_such_kind",
+                instance,
+                session,
+                "2026-10-01T09:40:00Z",
+            ),
+            (
+                "f",
+                "unwell",
+                other_instance,
+                other_session,
+                "2026-10-01T09:30:00Z",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.persona_events (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + interval '1 hour')",
+            )
+            .bind(i)
+            .bind(s)
+            .bind(key)
+            .bind(kind)
+            .bind(started)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let got = EventRepo { pool: &pool }
+            .started_between(
+                instance,
+                at("2026-10-01T09:00:00Z"),
+                at("2026-10-01T10:00:00Z"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            [
+                (EventKind::ExMessage, at("2026-10-01T09:30:00Z")),
+                (EventKind::GotLost, at("2026-10-01T10:00:00Z")),
+            ],
+            "after the first instant, up to and including the last, oldest first"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
