@@ -253,7 +253,7 @@ constants and the shape of its functions. Named by their place in
 | Context valence | `contextValence`, `NEG_CTX_LABELS` | The recent labels read as `positive`, `negative` or `unknown` |
 | Structural message effect | `MSG_CONTACT`, `MSG_SOOTHE`, the two `*_COMP` constants | §7.2 |
 | Timing signals | `MSG_QUICK_REPLY*`, `MSG_HOT_CONV*` | §7.2 |
-| Time away | `accumulateTime`, `TIME_PER_HOUR`, `TIME_CAPS`, `DEJECTION_THRESHOLD_H` | §7.5 |
+| Time away | `accumulateTime`, `TIME_PER_HOUR`, `TIME_CAPS`, `DEJECTION_THRESHOLD_H` | Not ported for the feelings; `social` has a rule of its own (§7.5) |
 | Unanswered milestones | `checkUnansweredMilestones`, `UNANSWERED`, `ANXIETY_UNANSWERED_CAP` | §7.5 |
 | Fear cap | `FEAR_LABEL_CAP` | The `fear` a run of `fear_*` labels can add is capped at 0.60 per run of messages (a run ends after 15 minutes of silence) |
 | Label delta clamp | the `clamp(…, -0.25, 0.25)` in `processEvents` | A label's delta on one dimension stays within ±0.25 after habituation |
@@ -320,7 +320,12 @@ The label reaches the judge's audit payload in place of the rated needs.
 Every 1:1 text turn that reaches the judge stage, whatever the label and
 also when the judge fails:
 
-- **Contact:** `social` −0.06.
+- **Contact:** `social` −0.06. A fall in `social` that a message brings
+  (this one, a label's, a hot conversation's) stops at its temperament:
+  company answers the want for it and does not turn it into wanting to be
+  left alone. Without the stop, three or four messages of any chat would
+  take `social` to `low`. What she accepts (§7.3) and what happens to her
+  (§7.4) can still take it lower.
 - **Soothing, unless the context valence is `negative`:** `dejection`
   −0.08, `anxiety` −0.025, `irritability` −0.020.
 - **After an `affectionate`, `playful` or `reassuring` label:** `anxiety`
@@ -400,13 +405,16 @@ Between a snapshot and a read, with the snapshot's time as the start of the
 absence:
 
 - **Decay** runs the anchor chain of §6 over the span.
-- **Time away, the feelings**, awake hours only, each capped per absence
-  and folded hour by hour with the decay, as Drivesoid does: `anxiety`
-  +0.02 per hour up to +0.18; after six hours, `dejection` +0.01 per hour
-  up to +0.08; `irritability` +0.02 per hour up to +0.10. These are
-  Drivesoid's `anxiety`, `dejection` and `irritability_unanswered` rows.
-  The `irritability` row runs only while she is waiting on an answer, as
-  the milestones do. Folded this way each rises a little and fades again.
+- **Time away does not move the feelings.** Drivesoid has rows for it
+  (`TIME_PER_HOUR`: `anxiety`, `dejection`, an `irritability` row while
+  unanswered, each capped per absence by `TIME_CAPS`), and they are not
+  ported. In Drivesoid as it runs, the caps are never reset once a state
+  exists (the reset in `accumulateTime` compares two timestamps that are
+  equal after every user message), so each row is spent once in a state's
+  lifetime. Ported as written, per absence, they keep `anxiety` raised
+  through an ordinary day of four messages, to `mid` by the end of a week,
+  which Drivesoid's own quiet-week scenario rules out. What an absence does
+  to a feeling is the unanswered milestones below, and nothing else.
 - **Time away, `social`** *(owner's ruling: the longer away the higher, up
   to a cap, and it holds)*. This one leaves Drivesoid: its `longing` peaks
   some hours into an absence and then fades, so that a week away reads as
@@ -428,11 +436,14 @@ absence:
   `anxiety` +0.12 and `irritability` +0.08, at 1 h `anxiety` +0.10, at 2 h
   `anxiety` +0.08, capped at +0.28.
 - **Sleep** (§11.1): across a sleep interval, `mood` returns to temperament
-  three times faster, and time away and the milestones do not run. A
-  milestone that came due during sleep applies at the moment she wakes.
+  three times faster, and time away does not run. Falling asleep ends the
+  wait for an answer, as Drivesoid's `sleep_start` does: a milestone that
+  has not landed by then never does, and the `irritability` row stops for
+  the rest of the absence.
 
-Time away raises the feelings by small capped amounts. From rest, none of
-them reaches `high` on absence alone.
+From rest, no feeling reaches `high` on absence alone. After a message
+with more at stake, `anxiety` does read `mid` from about an hour to about
+four hours into the silence.
 
 ## 8. Storage and folding
 
@@ -651,8 +662,8 @@ table. Nothing is stored.
 
 ### 11.2 What sleep does to her state
 
-§7.5, over the spans she is asleep: her mood recovers three times faster,
-and time away and the unanswered milestones do not run. For the fold, the
+§7.5, over the spans she is asleep: her mood recovers three times faster
+and time away does not run, and falling asleep ends the wait for an answer. For the fold, the
 spans are her window from 30 minutes after the snapshot's message, less any
 incident.
 
@@ -825,30 +836,32 @@ touching the rest.
 9. The rate of `social`'s time-away term (0.017 per awake hour), set so
    that `high` comes at about nine hours, the figure the owner was shown.
    Drivesoid's rate, 0.04, would bring it at about four.
-10. Not ported: circadian offsets, display noise, whims, display couplings.
+10. Not ported: circadian offsets, display noise, whims, display couplings,
+    and the time-away rows of the feelings (§7.5).
+11. A fall in `social` from a message stops at its temperament (§7.2).
 
 **How it shows**
 
-11. The rhythm of the need line is `0.7^count`, reset when the level
+12. The rhythm of the need line is `0.7^count`, reset when the level
     changes. A feeling's `[mood]` line starts at `mid`.
-12. A feeling's line renders wherever `[mood]` does and is not gated by the
+13. A feeling's line renders wherever `[mood]` does and is not gated by the
     affinity scope.
-13. `listen` and a high feeling drop the reply length one tier between
+14. `listen` and a high feeling drop the reply length one tier between
     them, not two.
-14. "Low patience" in §9.5 is the reading `[mood]` already uses (in scope
+15. "Low patience" in §9.5 is the reading `[mood]` already uses (in scope
     and under 0.35); the owner's 情绪化 is read as the card key `moody`.
-15. The judge still reads the feelings on its `[需求]` line and may write
+16. The judge still reads the feelings on its `[需求]` line and may write
     them into its `inner_state` sentence; that second, softer channel is
     left as it is.
-16. Voice keeps its frozen, whole line, the four needs only.
-17. The four feelings are added to the wire `needs`, and `sleep` to the
+17. Voice keeps its frozen, whole line, the four needs only.
+18. The four feelings are added to the wire `needs`, and `sleep` to the
     effects read.
 
 **Sleep**
 
-18. The judge is not told she was woken.
-19. The cost of being woken is taken once per window; no sleep debt.
-20. The events route stops by the clock alone; her asks stop only on a
+19. The judge is not told she was woken.
+20. The cost of being woken is taken once per window; no sleep debt.
+21. The events route stops by the clock alone; her asks stop only on a
     turn with the woken line.
-21. `chronotype` as the card key's name.
-22. No alias for `asleep`.
+22. `chronotype` as the card key's name.
+23. No alias for `asleep`.
