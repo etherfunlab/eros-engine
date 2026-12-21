@@ -361,6 +361,25 @@ fn a_timing_signal_without_context_does_nothing() {
         Sim::new(vec![plain]).at(10.0),
         Sim::new(vec![signalled]).at(10.0),
     );
-    assert!((a.base.anxiety - b.base.anxiety).abs() <= 0.005);
-    assert!((a.base.social - b.base.social).abs() <= 0.005);
+    for dim in Dim::ALL {
+        let moved = (a.base.get(dim) - b.base.get(dim)).abs();
+        assert!(moved <= 0.005, "{dim:?} moved by {moved}");
+    }
+}
+
+/// The engine's own: banter lifts her into a playful mood, and it passes.
+#[test]
+fn banter_lifts_play_and_fades() {
+    let mut sim = Sim::new(vec![msg(0.0, Label::Playful), msg(2.0, Label::Playful)]);
+    let play = |sim: &mut Sim, minute: f64| {
+        let s = sim.at(minute);
+        level(Dim::Play, s.base.play)
+    };
+    assert_eq!(play(&mut sim, 3.0), NeedLevel::High);
+    assert_ne!(play(&mut sim, 3.0 * HOUR), NeedLevel::High);
+    assert_eq!(play(&mut sim, 9.0 * HOUR), NeedLevel::Low);
+    // Elation did not ride along: playing is not good news.
+    let mut sim = Sim::new(vec![msg(0.0, Label::Playful), msg(2.0, Label::Playful)]);
+    let s = sim.at(3.0);
+    assert_eq!(level(Dim::Elation, s.base.elation), NeedLevel::Low);
 }

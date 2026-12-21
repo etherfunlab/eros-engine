@@ -24,8 +24,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! The persona's own state as eight continuous values, and how they move
-//! (spec 2026-12-20-need-system-2-0-design.md §5–§7): the four needs and four
+//! The persona's own state as ten continuous values, and how they move
+//! (spec 2026-12-20-need-system-2-0-design.md §5–§7): the four needs and six
 //! feelings, under the dynamics of Drivesoid v2.0.0. Pure: a state and its
 //! inputs go in, a state comes out; no clock and no randomness.
 
@@ -35,8 +35,9 @@ use serde::{Deserialize, Serialize};
 use crate::needs::NeedLevel;
 
 /// One dimension of her state. The first four are needs: they rest in the
-/// middle and mean something at both ends. The last four are feelings: they
-/// rest low and mean something only as they rise (spec §5.1).
+/// middle and mean something at both ends. The other six are feelings: they
+/// rest low and mean something only as they rise, four of them negative and
+/// two positive (spec §5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dim {
     Social,
@@ -47,10 +48,12 @@ pub enum Dim {
     Dejection,
     Irritability,
     Fear,
+    Elation,
+    Play,
 }
 
 impl Dim {
-    pub const ALL: [Dim; 8] = [
+    pub const ALL: [Dim; 10] = [
         Dim::Social,
         Dim::Emotional,
         Dim::Outing,
@@ -59,10 +62,17 @@ impl Dim {
         Dim::Dejection,
         Dim::Irritability,
         Dim::Fear,
+        Dim::Elation,
+        Dim::Play,
     ];
 
-    /// Drivesoid's `NEG_DIMS`: relief on these stops at the mood.
+    /// A feeling rests low and reads by the feelings' thresholds.
     pub fn is_feeling(self) -> bool {
+        self.is_negative() || matches!(self, Dim::Elation | Dim::Play)
+    }
+
+    /// Drivesoid's `NEG_DIMS`: relief on these stops at the mood.
+    pub fn is_negative(self) -> bool {
         matches!(
             self,
             Dim::Anxiety | Dim::Dejection | Dim::Irritability | Dim::Fear
@@ -87,6 +97,8 @@ pub struct Values {
     pub dejection: f64,
     pub irritability: f64,
     pub fear: f64,
+    pub elation: f64,
+    pub play: f64,
 }
 
 impl Values {
@@ -100,6 +112,8 @@ impl Values {
             Dim::Dejection => self.dejection,
             Dim::Irritability => self.irritability,
             Dim::Fear => self.fear,
+            Dim::Elation => self.elation,
+            Dim::Play => self.play,
         }
     }
 
@@ -113,6 +127,8 @@ impl Values {
             Dim::Dejection => &mut self.dejection,
             Dim::Irritability => &mut self.irritability,
             Dim::Fear => &mut self.fear,
+            Dim::Elation => &mut self.elation,
+            Dim::Play => &mut self.play,
         } = value;
     }
 }
@@ -144,6 +160,8 @@ pub fn params(dim: Dim, habits: usize) -> Params {
         Dim::Dejection => (0.15, 8.0, 0.0),
         Dim::Irritability => (0.15, 3.0, 0.0),
         Dim::Fear => (0.0, 7.0, 0.0),
+        Dim::Elation => (0.20, 3.0, 0.02),
+        Dim::Play => (0.25, 3.0, 0.03),
     };
     Params {
         temperament,
@@ -190,9 +208,12 @@ pub enum Label {
 }
 
 impl Label {
-    /// What the label does, as nominal deltas (spec §7.1). The feelings'
-    /// values are Drivesoid's `LABEL_DELTAS`; `social` takes its `longing`
-    /// column; `emotional` is the engine's own. No label moves an appetite.
+    /// What the label does, as nominal deltas (spec §7.1). The negative
+    /// feelings' values and `play`'s are Drivesoid's `LABEL_DELTAS`; `social`
+    /// takes its `longing` column; `emotional` is the engine's own, and so is
+    /// `elation` but for its fall on `fear_death`: playing moves `play`, good
+    /// things happening move `elation`, where Drivesoid has one label raise
+    /// both alike. No label moves an appetite.
     pub fn deltas(self) -> &'static [Delta] {
         use Dim::*;
         match self {
@@ -201,8 +222,14 @@ impl Label {
                 (Fear, -0.08),
                 (Social, -0.10),
                 (Emotional, -0.20),
+                (Elation, 0.10),
             ],
-            Label::Playful => &[(Irritability, -0.10), (Emotional, -0.08)],
+            Label::Playful => &[
+                (Irritability, -0.10),
+                (Emotional, -0.08),
+                (Elation, 0.08),
+                (Play, 0.20),
+            ],
             Label::Vulnerable => &[(Anxiety, 0.12), (Dejection, 0.08)],
             Label::Reassuring => &[(Anxiety, -0.25), (Fear, -0.15), (Emotional, -0.25)],
             Label::Cold => &[
@@ -237,7 +264,13 @@ impl Label {
                 (Fear, 0.20),
                 (Social, 0.15),
             ],
-            Label::FearDeath => &[(Anxiety, 0.30), (Irritability, 0.20), (Fear, 0.35)],
+            Label::FearDeath => &[
+                (Anxiety, 0.30),
+                (Irritability, 0.20),
+                (Fear, 0.35),
+                (Elation, -0.10),
+                (Play, -0.15),
+            ],
             Label::FearConcern => &[(Anxiety, 0.20), (Fear, 0.28), (Social, 0.12)],
             Label::FearGeneral => &[(Anxiety, 0.10), (Fear, 0.20)],
             Label::Neutral => &[(Anxiety, -0.05), (Social, -0.04)],
@@ -268,9 +301,11 @@ impl Label {
         )
     }
 
-    /// A message after which being left unanswered weighs more.
+    /// A message after which being left unanswered weighs more (spec §7.5).
+    /// Drivesoid counts `affectionate` too; where affectionate messages are
+    /// the ordinary ones, that has her uneasy after most of them.
     fn is_high_stakes(self) -> bool {
-        matches!(self, Label::Affectionate | Label::Vulnerable)
+        self == Label::Vulnerable
     }
 }
 
@@ -335,6 +370,8 @@ impl State {
             dejection: 0.0,
             irritability: 0.0,
             fear: 0.0,
+            elation: 0.0,
+            play: 0.0,
         };
         for dim in Dim::ALL {
             base.set(dim, params(dim, habits).temperament);
@@ -377,8 +414,8 @@ fn sanitized(state: &State) -> State {
 /// Apply nominal `deltas` to `state.base` (Drivesoid's `applyDeltas`). The
 /// effect depends on where the value is: a rise scales with the headroom
 /// left, a fall with the level, and at 0.5 either equals the nominal delta.
-/// A fall on a feeling stops at its mood: soothing calms the moment, not
-/// what lies under it. Nothing goes under its floor.
+/// A fall on a negative feeling stops at its mood: soothing calms the
+/// moment, not what lies under it. Nothing goes under its floor.
 pub fn apply_deltas(state: &mut State, deltas: &[Delta]) {
     for &(dim, d) in deltas {
         let x = state.base.get(dim);
@@ -388,7 +425,7 @@ pub fn apply_deltas(state: &mut State, deltas: &[Delta]) {
             d * 2.0 * x
         };
         let mut next = (x + eff).max(params(dim, 0).floor);
-        if d < 0.0 && dim.is_feeling() {
+        if d < 0.0 && dim.is_negative() {
             next = next.max(x.min(state.mood.get(dim)));
         }
         state.base.set(dim, in_range(next, x));
@@ -419,9 +456,13 @@ const MSG_ANXIETY_COMP: f64 = -0.075;
 const MSG_IRRITABILITY_COMP: f64 = -0.060;
 // Timing signals carry arousal, not direction; they borrow it from the
 // recent context and do nothing when there is none.
-const MSG_QUICK_REPLY: &[Delta] = &[(Dim::Anxiety, -0.10)];
+const MSG_QUICK_REPLY: &[Delta] = &[(Dim::Anxiety, -0.10), (Dim::Elation, 0.10)];
 const MSG_QUICK_REPLY_NEG: &[Delta] = &[(Dim::Anxiety, 0.05), (Dim::Irritability, 0.05)];
-const MSG_HOT_CONV: &[Delta] = &[(Dim::Social, -0.20)];
+const MSG_HOT_CONV: &[Delta] = &[
+    (Dim::Social, -0.20),
+    (Dim::Play, 0.12),
+    (Dim::Elation, 0.10),
+];
 const MSG_HOT_CONV_NEG: &[Delta] = &[(Dim::Anxiety, 0.06), (Dim::Irritability, 0.06)];
 /// Being woken (Drivesoid's `sleep_interrupt`).
 const WOKEN: &[Delta] = &[(Dim::Irritability, 0.12)];
@@ -780,6 +821,8 @@ mod tests {
             (Dim::Dejection, 0.15, 8.0, 0.0),
             (Dim::Irritability, 0.15, 3.0, 0.0),
             (Dim::Fear, 0.0, 7.0, 0.0),
+            (Dim::Elation, 0.20, 3.0, 0.02),
+            (Dim::Play, 0.25, 3.0, 0.03),
         ];
         for (dim, temperament, tau_hours, floor) in want {
             assert_eq!(
@@ -814,6 +857,7 @@ mod tests {
         }
         for (value, want) in [(0.449, Low), (0.45, Mid), (0.65, Mid), (0.651, High)] {
             assert_eq!(level(Dim::Anxiety, value), want, "feeling {value}");
+            assert_eq!(level(Dim::Play, value), want, "positive feeling {value}");
         }
     }
 
@@ -829,7 +873,28 @@ mod tests {
         let feelings: Vec<Dim> = Dim::ALL.into_iter().filter(|d| d.is_feeling()).collect();
         assert_eq!(
             feelings,
+            [
+                Dim::Anxiety,
+                Dim::Dejection,
+                Dim::Irritability,
+                Dim::Fear,
+                Dim::Elation,
+                Dim::Play
+            ]
+        );
+        let negative: Vec<Dim> = Dim::ALL.into_iter().filter(|d| d.is_negative()).collect();
+        assert_eq!(
+            negative,
             [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear]
+        );
+    }
+
+    #[test]
+    fn relief_on_a_positive_feeling_ignores_mood() {
+        // Bad news takes the fun out of her, whatever the mood under it.
+        close(
+            after(with(Dim::Play, 0.60, 0.50), Dim::Play, -0.15),
+            0.60 - 0.15 * 2.0 * 0.60,
         );
     }
 
@@ -1029,9 +1094,18 @@ mod tests {
                     (Fear, -0.08),
                     (Social, -0.10),
                     (Emotional, -0.20),
+                    (Elation, 0.10),
                 ],
             ),
-            (Label::Playful, &[(Irritability, -0.10), (Emotional, -0.08)]),
+            (
+                Label::Playful,
+                &[
+                    (Irritability, -0.10),
+                    (Emotional, -0.08),
+                    (Elation, 0.08),
+                    (Play, 0.20),
+                ],
+            ),
             (Label::Vulnerable, &[(Anxiety, 0.12), (Dejection, 0.08)]),
             (
                 Label::Reassuring,
@@ -1086,7 +1160,13 @@ mod tests {
             ),
             (
                 Label::FearDeath,
-                &[(Anxiety, 0.30), (Irritability, 0.20), (Fear, 0.35)],
+                &[
+                    (Anxiety, 0.30),
+                    (Irritability, 0.20),
+                    (Fear, 0.35),
+                    (Elation, -0.10),
+                    (Play, -0.15),
+                ],
             ),
             (
                 Label::FearConcern,
@@ -1276,7 +1356,12 @@ mod tests {
         )
         .base;
         close(quick.anxiety, plain.anxiety - 0.10 * 2.0 * plain.anxiety);
+        close(
+            quick.elation,
+            plain.elation + 0.10 * 2.0 * (1.0 - plain.elation),
+        );
         close(quick.social, plain.social);
+        close(quick.play, plain.play);
         let hot = apply_turn(
             &warm,
             minute(-1),
@@ -1287,6 +1372,11 @@ mod tests {
         )
         .base;
         close(hot.social, plain.social - 0.20 * 2.0 * plain.social);
+        close(hot.play, plain.play + 0.12 * 2.0 * (1.0 - plain.play));
+        close(
+            hot.elation,
+            plain.elation + 0.10 * 2.0 * (1.0 - plain.elation),
+        );
         close(hot.anxiety, plain.anxiety);
 
         let heated = recent(start(), &[Label::Conflict]);
@@ -1355,6 +1445,43 @@ mod tests {
         let t = apply_turn(&s, minute(0), &turn(minute(1)));
         assert_eq!(t.labels, s.labels);
         assert!(t.replied);
+    }
+
+    #[test]
+    fn playing_moves_play_and_good_news_moves_elation() {
+        let rest = State::at_rest(0);
+        let once = apply_turn(&rest, minute(-60), &labelled(minute(0), Label::Playful));
+        assert_eq!(level(Dim::Play, once.base.play), Mid, "{}", once.base.play);
+        assert_eq!(level(Dim::Elation, once.base.elation), Low);
+        let twice = apply_turn(&once, minute(0), &labelled(minute(2), Label::Playful));
+        assert_eq!(
+            level(Dim::Play, twice.base.play),
+            High,
+            "{}",
+            twice.base.play
+        );
+        assert_eq!(level(Dim::Elation, twice.base.elation), Low);
+
+        let warm = apply_turn(
+            &rest,
+            minute(-60),
+            &labelled(minute(0), Label::Affectionate),
+        );
+        assert!(warm.base.elation > rest.base.elation);
+        close(warm.base.play, rest.base.play);
+    }
+
+    #[test]
+    fn an_affectionate_message_left_unanswered_is_an_ordinary_wait() {
+        let warm = recent(State::at_rest(0), &[Label::Affectionate]);
+        let step = |before: i64, after: i64| {
+            read(&warm, after).base.anxiety - read(&warm, before).base.anxiety
+        };
+        assert!(step(25, 35) < 0.02, "no half-hour milestone");
+        assert!(step(55, 65) >= 0.04, "the ordinary one-hour one");
+        for minutes in [30, 60, 120, 240] {
+            assert_eq!(level(Dim::Anxiety, read(&warm, minutes).base.anxiety), Low);
+        }
     }
 
     /// `s` as of minute 0, read `minutes` later, awake throughout.
