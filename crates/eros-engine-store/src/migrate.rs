@@ -30,7 +30,8 @@ const FLOOR: i64 = 100;
 pub enum MigrateFailure {
     #[error(
         "this database predates v3.1.4 (its migration history stops before \
-         0100); upgrade to v3.1.5 and run its migrations first"
+         0100); upgrade to v3.1.5 and run its migrations first (a database \
+         older than v2.3.1 goes through v2.3.1 on the way)"
     )]
     PredatesBaseline,
     /// A folded history row is marked failed (`success = false`): the schema
@@ -323,15 +324,15 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            let rows = history.len();
             fake_history(&pool, history).await;
+            let before = bookkeeping(&pool).await;
             let err = migrate(&pool).await.unwrap_err();
             assert!(
                 matches!(err, MigrateFailure::PredatesBaseline),
                 "got: {err}"
             );
             assert!(err.to_string().contains("v3.1.5"), "{err}");
-            assert_eq!(bookkeeping(&pool).await.len(), rows, "history untouched");
+            assert_eq!(bookkeeping(&pool).await, before, "history untouched");
         }
     }
 
@@ -344,13 +345,20 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        let before = bookkeeping(&pool).await;
         let err = migrate(&pool).await.unwrap_err();
         assert!(
             matches!(err, MigrateFailure::DirtyHistory(90)),
             "got: {err}"
         );
         assert!(err.to_string().contains("version 90"), "{err}");
-        assert_eq!(bookkeeping(&pool).await.len(), 24, "history untouched");
+        assert_eq!(bookkeeping(&pool).await, before, "history untouched");
+        let still_failed: bool =
+            sqlx::query_scalar("SELECT NOT success FROM _sqlx_migrations WHERE version = 90")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(still_failed, "the failed row keeps its mark");
     }
 
     #[sqlx::test(migrations = false)]
