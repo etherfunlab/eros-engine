@@ -166,7 +166,8 @@ Candidates: every reality group. Stages, in order:
    second): bring the number of admitted groups in that domain up to 3.
    Candidates are the domain's `unknown` groups followed by its
    `transient` / `one_off` groups with a session count of 2 or more, each
-   run ordered as in stage 3.
+   run ordered as in stage 3. A slot goes to the domain's first candidate
+   that fits.
 3. **The rest of `unknown`**, by session count descending, occurrences
    descending, last seen descending.
 4. **`transient` and `one_off`**, same order.
@@ -244,8 +245,9 @@ replace / clear / keep. A write that would only clear never creates a
 profile row. A claim that is gone writes nothing and the rebuild returns
 `None`, as today.
 
-When both calls failed there is nothing to write: no transaction is
-opened and the outcome is `Failed`, as a failed rebuild is today.
+When both calls failed both halves are kept and the write changes no
+row, but it still checks the claim; the outcome is `Failed` when the claim
+holds.
 
 `RebuildOutcome`:
 
@@ -268,12 +270,10 @@ share one `run_id`, so a reader counts rebuilds by `run_id`.
 
 When the rows are written:
 
-- a write was attempted and the claim held: every row of the rebuild is
-  written after it, the `parse_error` row of a failed half included;
-- a write was attempted and the claim was gone: no row is written, so
-  nothing is recorded under a user who was erased meanwhile;
-- both calls failed: their `parse_error` rows are written with no claim
-  check, which is what a failed rebuild does today.
+- the claim held at the write: every row of the rebuild is written after
+  it, the `parse_error` row of a failed half included;
+- the claim was gone: no row is written, so nothing is recorded under a
+  user who was erased meanwhile. That holds when both calls failed too.
 
 A call that got no reply writes no row, as today.
 
@@ -297,7 +297,7 @@ three arrays. The sentence 「账本是你掌握的关于该用户的全部信�
 
 **Kinks prompt.** Two labelled blocks, either of which may be absent:
 
-> 以下是【真人用户】在性与亲密偏好方面的证据，分两部分。
+> 以下是【真人用户】在性与亲密偏好方面的证据，分两部分，各按领域分组（## 领域）；每行是一条事实（意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期。
 >
 > 【现实中的表述与行为】
 > …
@@ -335,8 +335,9 @@ apply to.
   erase and strike-out tests still hold.
 - Post-process: a button-only turn makes no extraction call; a turn with an
   action and typed text does; a `custom` action with no typed text does;
-  so does an action with a typed `name`. Every `UserAction` variant is
-  walked, so a new one has to be placed on one side.
+  so does an action with a typed `name`. `carries_user_words` matches
+  every `UserAction` variant by name, so a new one has to be placed on one
+  side before it compiles.
 
 ## 8. Readings after release
 

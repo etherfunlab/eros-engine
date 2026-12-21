@@ -731,7 +731,95 @@ impl UserAction {
             | UserAction::SexTogether { name, .. } => name.as_deref().is_some_and(typed),
             UserAction::Gift { name, .. } => typed(name),
             UserAction::Date { place, content, .. } => typed(place) || typed(content),
-            _ => false,
+            // Every other action, by name: one added later has to be placed
+            // on one side before this compiles.
+            UserAction::Kiss
+            | UserAction::Hug
+            | UserAction::Touch
+            | UserAction::Lick
+            | UserAction::FrenchKiss
+            | UserAction::HugFromBehind
+            | UserAction::Tease
+            | UserAction::Pat
+            | UserAction::Wink
+            | UserAction::Blink
+            | UserAction::AskMassage
+            | UserAction::Photo
+            | UserAction::Bluff
+            | UserAction::Threaten
+            | UserAction::Trick
+            | UserAction::Strip
+            | UserAction::AskStrip
+            | UserAction::ShowerTogether
+            | UserAction::BathTogether
+            | UserAction::SaunaTogether
+            | UserAction::ToiletTogether
+            | UserAction::SmokeTogether
+            | UserAction::FallAsleepTogether
+            | UserAction::WalkTogether
+            | UserAction::SmokeWeedTogether
+            | UserAction::JogTogether
+            | UserAction::YogaTogether
+            | UserAction::StargazeTogether
+            | UserAction::RideHorseTogether
+            | UserAction::StreakTogether
+            | UserAction::DrinkTogether
+            | UserAction::Propose
+            | UserAction::BreakUp
+            | UserAction::HotSpringTogether
+            | UserAction::FightTogether
+            | UserAction::WorkoutTogether
+            | UserAction::SwimTogether
+            | UserAction::ScubaDiveTogether
+            | UserAction::SurfTogether
+            | UserAction::WindsurfTogether
+            | UserAction::CycleTogether
+            | UserAction::HikeTogether
+            | UserAction::SkiTogether
+            | UserAction::AdventureTogether
+            | UserAction::PlayWithFireTogether
+            | UserAction::SingTogether
+            | UserAction::SkinnyDipTogether
+            | UserAction::FreeDiveTogether
+            | UserAction::SurfNakedTogether
+            | UserAction::CommitCrimeTogether
+            | UserAction::FishTogether
+            | UserAction::RideHorseNakedTogether
+            | UserAction::YogaNakedTogether
+            | UserAction::HikeNakedTogether
+            | UserAction::SkiNakedTogether
+            | UserAction::HotSpringNakedTogether
+            | UserAction::MassageTogether
+            | UserAction::MassageNakedTogether
+            | UserAction::DiscoTogether
+            | UserAction::RockClimbTogether
+            | UserAction::MushroomTogether
+            | UserAction::SunbatheTogether
+            | UserAction::ViewHouseTogether
+            | UserAction::HotpotTogether
+            | UserAction::HighSpeedRailTogether
+            | UserAction::TreatMeal
+            | UserAction::TreatMilkTea
+            | UserAction::AskTreatMeal
+            | UserAction::AskTreatMilkTea
+            | UserAction::CookTogether
+            | UserAction::SparTogether
+            | UserAction::QuarrelTogether
+            | UserAction::BuyCarTogether
+            | UserAction::CampTogether
+            | UserAction::BbqTogether
+            | UserAction::HuntTogether
+            | UserAction::FarmTogether
+            | UserAction::CatchFishTogether
+            | UserAction::CatchFishNakedTogether
+            | UserAction::SeafoodTogether
+            | UserAction::Challenge
+            | UserAction::Bet
+            | UserAction::PlayMahjong
+            | UserAction::PlayPoker
+            | UserAction::ChallengeCooking
+            | UserAction::AskWearAccessory { .. }
+            | UserAction::Tip { .. } => false,
         }
     }
 

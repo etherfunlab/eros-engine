@@ -1749,11 +1749,6 @@ struct CallAudit {
     generation_id: Option<String>,
 }
 
-/// Top-level entry: extract the turn's facts, record them in the user's fact
-/// ledger, and rebuild the derived profile once enough have piled up.
-/// Writes one human_insights_events row per OpenRouter call that returned a
-/// response. Fail-open: an audit-row or ledger write failure only warns and
-/// never breaks the turn.
 /// A user turn that is a button press and nothing more: it carries an action,
 /// no text of the user's own, and the action holds no words the user typed.
 /// The marker of such a turn is worded whole by the engine.
@@ -1761,6 +1756,11 @@ fn button_only(action: Option<&eros_engine_core::types::UserAction>, content: &s
     action.is_some_and(|a| content.trim().is_empty() && !a.carries_user_words())
 }
 
+/// Top-level entry: extract the turn's facts, record them in the user's fact
+/// ledger, and rebuild the derived profile once enough have piled up.
+/// Writes one human_insights_events row per OpenRouter call that returned a
+/// response. Fail-open: an audit-row or ledger write failure only warns and
+/// never breaks the turn.
 async fn extract_insights(
     state: &AppState,
     session_id: Uuid,

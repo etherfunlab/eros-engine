@@ -128,12 +128,12 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Admit `g` when its line (and its domain's header, if new) still fits.
-    /// A group that does not fit is passed over: the walk goes on to smaller
-    /// ones. A group already in is left alone.
-    fn admit(&mut self, g: &'a FactGroup) {
+    /// Admit `g` when its line (and its domain's header, if new) still fits,
+    /// and say whether it went in. A group that does not fit is passed over:
+    /// the walk goes on to smaller ones. A group already in is left alone.
+    fn admit(&mut self, g: &'a FactGroup) -> bool {
         if self.admitted.contains(&g.group_id) {
-            return;
+            return false;
         }
         let line = group_line(g);
         let domain = domain_of(g);
@@ -145,7 +145,7 @@ impl<'a> Walk<'a> {
         };
         let cost = header + line_cost(&line);
         if (self.used + cost).saturating_sub(1) > self.budget {
-            return;
+            return false;
         }
         self.used += cost;
         self.admitted.insert(g.group_id);
@@ -153,6 +153,7 @@ impl<'a> Walk<'a> {
             Some(i) => self.domains[i].1.push(line),
             None => self.domains.push((domain, vec![line])),
         }
+        true
     }
 
     fn admitted_in(&self, domain: &str) -> usize {
@@ -257,8 +258,11 @@ pub(crate) fn select_reality(groups: &[FactGroup], budget: usize) -> Selection {
             if walk.admitted_in(domain) >= slot {
                 continue;
             }
-            if let Some(g) = run.iter().find(|g| !walk.admitted.contains(&g.group_id)) {
-                walk.admit(g);
+            // The slot goes to the domain's first candidate that fits.
+            for g in run {
+                if walk.admit(g) {
+                    break;
+                }
             }
         }
     }
@@ -637,29 +641,29 @@ async fn rebuild(state: &AppState, user_id: Uuid, token: ClaimToken) -> Option<R
     let replaced = matches!(reality, Half::Replace(_)) || matches!(kinks, Half::Replace(_));
     let reality_write = reality.to_write(ProjectedColumns::default());
     let kinks_write = kinks.to_write(Vec::new());
-    // Both calls failed: both halves stay as stored and nothing is written.
-    if reality_write.is_some() || kinks_write.is_some() {
-        match (HumanInsightRepo { pool: &state.pool })
-            .write_halves_if_claimed(
-                user_id,
-                token,
-                reality_write.as_ref(),
-                kinks_write.as_deref(),
-            )
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                tracing::info!(
-                    %user_id,
-                    "profile rebuild: claim gone before the write, profile not written"
-                );
-                return None;
-            }
-            Err(e) => {
-                tracing::warn!(%user_id, "profile rebuild: profile write failed: {e}");
-                return Some(RebuildOutcome::Failed);
-            }
+    // With both calls failed both halves are kept and the write changes
+    // nothing, but it still says whether the claim holds: no audit row is
+    // written under a user who was erased meanwhile.
+    match (HumanInsightRepo { pool: &state.pool })
+        .write_halves_if_claimed(
+            user_id,
+            token,
+            reality_write.as_ref(),
+            kinks_write.as_deref(),
+        )
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(
+                %user_id,
+                "profile rebuild: claim gone before the write, profile not written"
+            );
+            return None;
+        }
+        Err(e) => {
+            tracing::warn!(%user_id, "profile rebuild: profile write failed: {e}");
+            return Some(RebuildOutcome::Failed);
         }
     }
     // The rows of one rebuild share a run id, so a reader counts rebuilds by it.
@@ -982,6 +986,32 @@ mod tests {
             s.text
         );
         assert!(!s.complete);
+    }
+
+    /// A domain whose first floor candidate does not fit is offered its
+    /// next one in the same slot, not passed over until the budget is gone.
+    #[test]
+    fn the_floor_goes_past_a_group_that_does_not_fit() {
+        let long = "很长".repeat(300);
+        let groups = vec![
+            group(&long, "career", "unknown", 9, 20),
+            group("在做后端", "career", "unknown", 1, 20),
+            group("家1", "family", "unknown", 5, 20),
+            group("家2", "family", "unknown", 4, 20),
+            group("家3", "family", "unknown", 3, 20),
+        ];
+        // Room for the short career line and two of family's: by the floor,
+        // career gets its line before family gets its third.
+        let fits = [
+            "## career",
+            &group_line(&groups[1]),
+            "## family",
+            &group_line(&groups[2]),
+            &group_line(&groups[3]),
+        ]
+        .join("\n");
+        let s = select_reality(&groups, chars(&fits));
+        assert_eq!(picked(&s), ["在做后端", "家1", "家2"], "{}", s.text);
     }
 
     #[test]
@@ -2268,6 +2298,34 @@ mod tests {
             halves_now(&pool, user).await,
             (Some("后端工程师".into()), vec![], vec![])
         );
+    }
+
+    /// Both calls failing writes nothing to the profile, and still asks
+    /// whether the claim holds: a user erased meanwhile gets no audit row.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn both_calls_failing_under_a_gone_claim_writes_no_audit_row(pool: PgPool) {
+        let user = Uuid::new_v4();
+        seed_mixed_ledger(&pool, user).await;
+        let token = seed_claim(&pool, user).await;
+
+        let slow = |reply: &str| replying(reply).set_delay(Duration::from_millis(600));
+        let (state, mock) =
+            state_replying_apart(pool.clone(), slow("抱歉。"), slow("我无法完成。")).await;
+        let rebuild = tokio::spawn({
+            let state = state.clone();
+            async move { rebuild_user(&state, user, token).await }
+        });
+        while mock.received_requests().await.unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        ErasureRepo { pool: &pool }.erase_user(user).await.unwrap();
+
+        assert_eq!(
+            rebuild.await.unwrap(),
+            RebuildOutcome::Empty,
+            "the claim is gone: nothing is this rebuild's to settle"
+        );
+        assert_eq!(audit_rows(&pool, user).await, (vec![], 0));
     }
 
     /// A user erased while the replies are out leaves no audit row behind,
