@@ -129,6 +129,20 @@ impl From<&eros_engine_core::needs::Levels> for NeedsView {
     }
 }
 
+/// Her night's sleep. A persona sleeps six hours of every day on her card's
+/// clock (`timezone`, with `chronotype` picking the hours); inside them she
+/// is asleep once no message has reached her for half an hour and nothing
+/// she is in the middle of is under way. A message sent while she is asleep
+/// wakes her and is answered.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SleepView {
+    /// Whether she is asleep now.
+    pub asleep: bool,
+    /// Asleep: when she wakes. Awake: when she next falls asleep with
+    /// nothing new happening.
+    pub until: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct EffectsResponse {
     /// Newest give first; empty when nothing is at work.
@@ -136,6 +150,9 @@ pub struct EffectsResponse {
     /// The persona's needs and feelings as they read now; `null` before her
     /// first judged turn, or when the deployment runs no LLM judge.
     pub needs: Option<NeedsView>,
+    /// Her sleep; `null` for a persona whose card sets no valid `timezone`,
+    /// who does not sleep.
+    pub sleep: Option<SleepView>,
     /// The persona's foreground event under way now, or `null`.
     pub event: Option<crate::routes::session_events::EventView>,
     /// The persona's background under way now (a trip or an illness), or
@@ -150,9 +167,9 @@ pub struct EffectsResponse {
     /// the response, so the device clock does not matter.
     pub as_of: chrono::DateTime<chrono::Utc>,
     /// The earliest time at which this response changes with no new turn and
-    /// no new event: the next drift step of a need, the end of `event`,
-    /// `background_event` or `cycle_event`, or the start of her next period.
-    /// `null` when nothing changes on its own.
+    /// no new event: the next change of a level in `needs`, `sleep.until`,
+    /// the end of `event`, `background_event` or `cycle_event`, or the start
+    /// of her next period. `null` when nothing changes on its own.
     pub changes_at: Option<chrono::DateTime<chrono::Utc>>,
     /// The persona's date that is `ongoing`, or `ended` and not yet settled
     /// (spec 2026-11-12-activity-sub-session-design.md §10): its
@@ -207,8 +224,10 @@ async fn get_effects(
         .unwrap_or_default();
     // Her state folded to now, and when its levels next change with nothing
     // new happening.
+    let sleeper = persona.as_ref().and_then(crate::prompt::persona_sleeper);
     let folded = if state.model_config.pde_enabled() {
-        crate::pipeline::handlers::load_state(&state.pool, instance_id, None, now, habits).await?
+        crate::pipeline::handlers::load_state(&state.pool, instance_id, None, now, habits, sleeper)
+            .await?
     } else {
         None
     };
@@ -216,8 +235,43 @@ async fn get_effects(
         .as_ref()
         .map(|f| eros_engine_core::needs::levels(&f.state));
     let needs_change = folded.as_ref().and_then(|f| {
-        eros_engine_core::needs::next_level_change(&f.stored, f.stored_at, now, &f.inputs, habits)
+        eros_engine_core::needs::next_level_change(
+            &f.stored,
+            f.stored_at,
+            now,
+            &f.inputs,
+            &f.asleep,
+            habits,
+        )
     });
+    // Her sleep now (spec 2026-12-20-need-system-2-0-design.md §10, §11.1),
+    // by her clock, the last message to her and the incident under way.
+    let sleep = match sleeper {
+        Some(s) => {
+            use eros_engine_core::sleep;
+            let quiet_from = (eros_engine_store::chat::ChatRepo { pool: &state.pool })
+                .last_user_message_at(instance_id)
+                .await?
+                .map(|sent| sent + chrono::Duration::minutes(sleep::QUIET_MINUTES))
+                .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
+            let incidents: Vec<sleep::Span> = current
+                .foreground
+                .iter()
+                .map(|e| sleep::Span {
+                    from: e.started_at,
+                    to: e.ends_at,
+                })
+                .collect();
+            Some(sleep::status(
+                &s.tz,
+                s.chronotype,
+                now,
+                quiet_from,
+                &incidents,
+            ))
+        }
+        None => None,
+    };
     let view = |e: &Option<eros_engine_store::events::EventRecord>| {
         e.as_ref()
             .map(|e| crate::routes::session_events::EventView::new(e, &traits))
@@ -234,6 +288,7 @@ async fn get_effects(
         .and_then(|_| eros_engine_core::cycle::next_period_start(&current.cycle_rows, now));
     let changes_at = [
         needs_change,
+        sleep.map(|s| s.until),
         current.foreground.as_ref().map(|e| e.ends_at),
         current.background.as_ref().map(|e| e.ends_at),
         current.cycle.as_ref().map(|e| e.ends_at),
@@ -245,6 +300,10 @@ async fn get_effects(
     Ok(Json(EffectsResponse {
         effects: effects.iter().map(EffectView::from).collect(),
         needs: needs.as_ref().map(NeedsView::from),
+        sleep: sleep.map(|s| SleepView {
+            asleep: s.asleep,
+            until: s.until,
+        }),
         event: view(&current.foreground),
         background_event: view(&current.background),
         cycle_event: current
@@ -332,7 +391,7 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(
             without_as_of(body),
-            json!({"effects": [], "needs": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
+            json!({"effects": [], "needs": null, "sleep": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
         );
     }
 
@@ -354,7 +413,7 @@ mod tests {
             json!({"effects": [
                 {"item": "cigarette", "quantity": 1, "level": 3, "phase": "peak", "step": 1, "steps": 1},
                 {"item": "alcohol", "name": "威士忌", "quantity": 3, "level": 3, "phase": "peak", "step": 3, "steps": 3},
-            ], "needs": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
+            ], "needs": null, "sleep": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
         );
     }
 
@@ -367,7 +426,7 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(
             without_as_of(body),
-            json!({"effects": [], "needs": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
+            json!({"effects": [], "needs": null, "sleep": null, "event": null, "background_event": null, "cycle_event": null, "changes_at": null})
         );
     }
 
@@ -988,6 +1047,106 @@ mod tests {
             body.get("needs"),
             Some(&serde_json::Value::Null),
             "no judge configured: {body}"
+        );
+    }
+
+    fn time(v: &serde_json::Value) -> chrono::DateTime<chrono::Utc> {
+        v.as_str().expect("a time").parse().unwrap()
+    }
+
+    /// A persona whose card's clock reads `hour` o'clock now, and a session
+    /// of hers.
+    async fn sleeper_at(pool: &sqlx::PgPool, owner: Uuid, hour: u32) -> (Uuid, Uuid) {
+        let instance_id = seed_persona_instance(pool, owner).await;
+        let session_id = seed_session(pool, owner, instance_id).await;
+        let zone = crate::routes::companion::testutil::zone_where_it_is(hour);
+        set_art(pool, instance_id, json!({"timezone": zone})).await;
+        (instance_id, session_id)
+    }
+
+    /// Spec 2026-12-20-need-system-2-0-design.md §10, §11.1: a persona whose
+    /// card has no clock does not sleep.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_persona_with_no_clock_has_no_sleep(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = seed_session(&pool, owner, instance_id).await;
+        let (s, body) = get(pool.clone(), session_id, owner).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body.get("sleep"), Some(&serde_json::Value::Null), "{body}");
+        set_art(&pool, instance_id, json!({"timezone": "Mars/Olympus"})).await;
+        let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body.get("sleep"), Some(&serde_json::Value::Null), "{body}");
+    }
+
+    /// At three in her night with nothing said for a while she is asleep
+    /// until seven, with or without a judge.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_is_asleep_at_night_until_her_window_ends(pool: sqlx::PgPool) {
+        use chrono::Timelike;
+        let owner = Uuid::new_v4();
+        let (_, session_id) = sleeper_at(&pool, owner, 3).await;
+        user_row(&pool, session_id, 45, json!({})).await;
+        let (s, body) = get(pool, session_id, owner).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body["sleep"]["asleep"], json!(true), "{body}");
+        let (until, as_of) = (time(&body["sleep"]["until"]), time(&body["as_of"]));
+        assert_eq!((until.minute(), until.second()), (0, 0), "{body}");
+        let ahead = until - as_of;
+        // Three o'clock when her zone was picked; the hour may have turned.
+        assert!(
+            ahead > chrono::Duration::hours(2) && ahead <= chrono::Duration::hours(4),
+            "{body}"
+        );
+        assert_eq!(time(&body["changes_at"]), until, "{body}");
+    }
+
+    /// A message ten minutes ago keeps her up for twenty more.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_recent_message_keeps_her_up(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let (_, session_id) = sleeper_at(&pool, owner, 3).await;
+        let sent_at = user_row(&pool, session_id, 10, json!({})).await;
+        let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
+        let until = time(&body["sleep"]["until"]);
+        assert_eq!(until, sent_at + chrono::Duration::minutes(30), "{body}");
+        assert_eq!(time(&body["changes_at"]), until, "{body}");
+    }
+
+    /// Something she is in the middle of keeps her up until it ends.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn what_she_is_doing_keeps_her_up(pool: sqlx::PgPool) {
+        use eros_engine_core::events::EventKind;
+        let owner = Uuid::new_v4();
+        let (instance_id, session_id) = sleeper_at(&pool, owner, 3).await;
+        let now = micros_now();
+        let ends = now + chrono::Duration::minutes(50);
+        seed_event(
+            &pool,
+            instance_id,
+            session_id,
+            EventKind::Reading,
+            now - chrono::Duration::minutes(10),
+            ends,
+        )
+        .await;
+        let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
+        assert_eq!(time(&body["sleep"]["until"]), ends, "{body}");
+    }
+
+    /// By day she is up until one tonight.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn by_day_her_sleep_is_tonight(pool: sqlx::PgPool) {
+        let owner = Uuid::new_v4();
+        let (_, session_id) = sleeper_at(&pool, owner, 12).await;
+        let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
+        let ahead = time(&body["sleep"]["until"]) - time(&body["as_of"]);
+        assert!(
+            ahead > chrono::Duration::hours(11) && ahead <= chrono::Duration::hours(13),
+            "{body}"
         );
     }
 

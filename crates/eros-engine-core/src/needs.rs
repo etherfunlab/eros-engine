@@ -327,12 +327,22 @@ pub fn unvoiced(previous: Option<&Needs>, now: &Needs, said: Voiced) -> Voiced {
     }
 }
 
+/// What a turn stores beside her state (spec §8.1): how often the reply has
+/// said each need, and when a message last woke her at a cost (§11.3).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Marks {
+    pub voiced: Voiced,
+    pub woke_at: Option<DateTime<Utc>>,
+}
+
 /// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
-/// stored with its counts, or the four levels a judge rated before there
-/// was a state.
+/// stored with its marks, or the four levels a judge rated before there was
+/// a state.
+// Read once per row and taken apart at once: not worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stored {
-    State(State, Voiced),
+    State(State, Marks),
     Levels(Needs),
 }
 
@@ -345,11 +355,14 @@ pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     match json.get("v") {
         Some(v) if v.as_u64() == Some(SNAPSHOT_VERSION) => {
             let state = serde_json::from_value(json.clone()).ok()?;
-            let said = json
-                .get("voiced")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            Some(Stored::State(state, said))
+            let read = |key: &str| json.get(key).cloned();
+            let marks = Marks {
+                voiced: read("voiced")
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default(),
+                woke_at: read("woke_at").and_then(|v| serde_json::from_value(v).ok()),
+            };
+            Some(Stored::State(state, marks))
         }
         Some(_) => None,
         None => serde_json::from_value(json.clone())
@@ -358,11 +371,12 @@ pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     }
 }
 
-/// `state` and the counts of what the reply said, in the form a turn stores.
-pub fn snapshot_json(state: &State, said: Voiced) -> serde_json::Value {
+/// `state` and its marks, in the form a turn stores.
+pub fn snapshot_json(state: &State, marks: &Marks) -> serde_json::Value {
     let mut json = serde_json::to_value(state).expect("State serializes");
     json["v"] = SNAPSHOT_VERSION.into();
-    json["voiced"] = serde_json::to_value(said).expect("Voiced serializes");
+    json["voiced"] = serde_json::to_value(marks.voiced).expect("Voiced serializes");
+    json["woke_at"] = serde_json::to_value(marks.woke_at).expect("a time serializes");
     json
 }
 
@@ -390,21 +404,23 @@ pub fn seeded(rated: &Needs, habits: Habits) -> State {
 
 /// How far ahead the next change of a level is looked for, and in what
 /// steps.
-const CHANGE_HORIZON_HOURS: i64 = 72;
+pub const CHANGE_HORIZON_HOURS: i64 = 72;
 const CHANGE_STEP_MINUTES: i64 = 15;
 /// A state stored longer ago than this has come to rest: no change is
 /// looked for.
 const SETTLED_AFTER_DAYS: i64 = 10;
 
 /// The first moment after `now` at which `state`, stored at `stored_at`,
-/// reads as other levels than it does at `now`, with nothing new happening;
-/// `None` when no level changes within the horizon. The fold has no closed
+/// reads as other levels than it does at `now`, with nothing new happening
+/// and her asleep over the `asleep` spans; `None` when no level changes
+/// within the horizon. The fold has no closed
 /// form, so this steps it forward.
 pub fn next_level_change(
     state: &State,
     stored_at: DateTime<Utc>,
     now: DateTime<Utc>,
     inputs: &[drives::Timed],
+    asleep: &[drives::Span],
     habits: Habits,
 ) -> Option<DateTime<Utc>> {
     if now - stored_at > chrono::Duration::days(SETTLED_AFTER_DAYS) {
@@ -416,7 +432,7 @@ pub fn next_level_change(
             stored_at,
             t,
             inputs,
-            &[],
+            asleep,
             habits.count_true(),
         ))
     };
@@ -932,14 +948,28 @@ mod tests {
             social: 2,
             ..Voiced::default()
         };
-        let json = snapshot_json(&s, said);
+        let marks = Marks {
+            voiced: said,
+            woke_at: Some(at(3)),
+        };
+        let json = snapshot_json(&s, &marks);
         assert_eq!(json["v"], 2);
         assert_eq!(json["voiced"]["social"], 2);
-        assert_eq!(stored(&json), Some(Stored::State(s.clone(), said)));
-        // One stored before there was a count reads as nothing said yet.
+        assert_eq!(json["woke_at"], serde_json::json!(at(3)));
+        assert_eq!(stored(&json), Some(Stored::State(s.clone(), marks)));
+        // One stored before there were marks reads as nothing said yet and
+        // never woken.
         let mut bare = json.clone();
         bare.as_object_mut().unwrap().remove("voiced");
-        assert_eq!(stored(&bare), Some(Stored::State(s, Voiced::default())));
+        bare.as_object_mut().unwrap().remove("woke_at");
+        assert_eq!(
+            stored(&bare),
+            Some(Stored::State(s.clone(), Marks::default()))
+        );
+        // Never woken is written as null and reads back as none.
+        let json = snapshot_json(&s, &Marks::default());
+        assert!(json["woke_at"].is_null());
+        assert_eq!(stored(&json), Some(Stored::State(s, Marks::default())));
     }
 
     fn four(
@@ -1119,7 +1149,7 @@ mod tests {
 
     #[test]
     fn anything_else_is_no_snapshot() {
-        let mut headless = snapshot_json(&State::at_rest(0), Voiced::default());
+        let mut headless = snapshot_json(&State::at_rest(0), &Marks::default());
         headless.as_object_mut().unwrap().remove("mood");
         for json in [
             json!({}),
@@ -1158,17 +1188,26 @@ mod tests {
         };
         // Five hours on, `social` is still mid; it reads high from about
         // nine hours.
-        let change = next_level_change(&alone, at(0), at(5), &[], Habits::default()).unwrap();
+        let change = next_level_change(&alone, at(0), at(5), &[], &[], Habits::default()).unwrap();
         let hours = (change - at(0)).num_minutes() as f64 / 60.0;
         assert!((8.5..=9.25).contains(&hours), "{hours}");
+        // Six hours asleep on the way are not time away: six hours later.
+        let night = [drives::Span {
+            from: at(2),
+            to: at(8),
+        }];
+        let change =
+            next_level_change(&alone, at(0), at(5), &[], &night, Habits::default()).unwrap();
+        let hours = (change - at(0)).num_minutes() as f64 / 60.0;
+        assert!((14.5..=15.25).contains(&hours), "{hours}");
         // At its cap, with everything else at rest, nothing is coming.
         assert_eq!(
-            next_level_change(&alone, at(0), at(30), &[], Habits::default()),
+            next_level_change(&alone, at(0), at(30), &[], &[], Habits::default()),
             None
         );
         // Nor is anything looked for in a state long settled.
         assert_eq!(
-            next_level_change(&alone, at(0), at(24 * 30), &[], Habits::default()),
+            next_level_change(&alone, at(0), at(24 * 30), &[], &[], Habits::default()),
             None
         );
     }

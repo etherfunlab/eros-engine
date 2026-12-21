@@ -599,6 +599,31 @@ impl EventRepo<'_> {
             .collect())
     }
 
+    /// Start and end of every incident of the instance (a foreground event,
+    /// across its sessions) that overlaps `from..to`, oldest first: what keeps
+    /// her up inside her sleep window (spec
+    /// 2026-12-20-need-system-2-0-design.md §11.1).
+    pub async fn incidents_between(
+        &self,
+        instance_id: Uuid,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<Vec<(DateTime<Utc>, DateTime<Utc>)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT started_at, ends_at \
+               FROM engine.persona_events \
+              WHERE instance_id = $1 AND started_at < $3 AND ends_at > $2 \
+                AND kind = ANY($4) \
+              ORDER BY started_at, id",
+        )
+        .bind(instance_id)
+        .bind(from)
+        .bind(to)
+        .bind(kind_strs(Slot::Foreground))
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Whether the instance has ever had an event of any of `kinds`, however
     /// long ago: not bounded by `lookback()`.
     pub async fn ever(&self, instance_id: Uuid, kinds: &[EventKind]) -> Result<bool, sqlx::Error> {
@@ -1086,6 +1111,60 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn incidents_between_are_the_foreground_events_overlapping_the_span(pool: PgPool) {
+        let (_, instance, session) = instance_and_session(&pool).await;
+        let (_, other_instance, other_session) = instance_and_session(&pool).await;
+        for (key, kind, i, s, from, to) in [
+            // Ends as the span begins: no overlap.
+            ("a", "reading", instance, session, "00:00", "01:00"),
+            ("b", "on_a_date", instance, session, "00:30", "02:00"),
+            ("c", "gaming", instance, session, "03:00", "04:00"),
+            // Starts as the span ends: no overlap.
+            ("d", "busy", instance, session, "07:00", "08:00"),
+            // A background and the cycle are not incidents.
+            ("e", "long_trip", instance, session, "00:00", "09:00"),
+            ("f", "period", instance, session, "00:00", "09:00"),
+            ("g", "no_such_kind", instance, session, "02:00", "03:00"),
+            (
+                "h",
+                "reading",
+                other_instance,
+                other_session,
+                "02:00",
+                "03:00",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.persona_events (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)",
+            )
+            .bind(i)
+            .bind(s)
+            .bind(key)
+            .bind(kind)
+            .bind(format!("2026-10-01T{from}:00Z"))
+            .bind(format!("2026-10-01T{to}:00Z"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let at = |s: &str| {
+            format!("2026-10-01T{s}:00Z")
+                .parse::<DateTime<Utc>>()
+                .unwrap()
+        };
+        let got = EventRepo { pool: &pool }
+            .incidents_between(instance, at("01:00"), at("07:00"))
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            [(at("00:30"), at("02:00")), (at("03:00"), at("04:00"))],
+            "oldest first"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -2223,7 +2302,7 @@ mod tests {
             AwayFromPhone,
             Busy,
             InBattle,
-            Asleep,
+            Napping,
             BrosGathering,
             SisGathering,
             TakingSpace,
@@ -2562,8 +2641,8 @@ mod tests {
                 &ev(
                     i,
                     s,
-                    "asleep",
-                    Asleep,
+                    "napping",
+                    Napping,
                     "2026-10-01T02:00:00Z",
                     "2026-10-01T08:00:00Z",
                 ),
@@ -3870,7 +3949,7 @@ mod tests {
             i,
             s,
             "a",
-            Asleep,
+            Napping,
             "2026-11-28T08:00:00Z",
             "2026-11-28T11:00:00Z",
         );

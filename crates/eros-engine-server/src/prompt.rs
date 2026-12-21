@@ -324,12 +324,40 @@ pub(crate) fn mean_line(cause: eros_engine_core::tone::MeanCause, bond_tier: u8)
 
 /// What her own state adds to a reply's prompt (spec
 /// 2026-12-20-need-system-2-0-design.md §9.3–§9.5): her feelings, which put
-/// lines in `[mood]` and may shorten the reply, and, on a `mean` turn, why it
-/// is one. The default adds nothing.
+/// lines in `[mood]` and may shorten the reply; on a `mean` turn, why it is
+/// one; and whether the message woke her (§11.3), which puts a line under
+/// her clock in `[now]`. The default adds nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OwnState {
     pub feelings: Option<eros_engine_core::needs::Feelings>,
     pub mean: Option<eros_engine_core::tone::MeanCause>,
+    pub woken: bool,
+}
+
+/// What `[now]` says on a turn whose message woke her (spec
+/// 2026-12-20-need-system-2-0-design.md §9.6).
+const WOKEN_LINE: &str = "现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意";
+
+/// The clock a persona sleeps by and which six hours of it (spec
+/// 2026-12-20-need-system-2-0-design.md §11.1).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sleeper {
+    pub tz: chrono_tz::Tz,
+    pub chronotype: eros_engine_core::sleep::Chronotype,
+}
+
+/// How the persona sleeps: `Some` only when her card's `timezone` is a valid
+/// IANA zone. The fallbacks of her clock (the user's zone, then SGT) do not
+/// make her sleep.
+pub(crate) fn persona_sleeper(persona: &CompanionPersona) -> Option<Sleeper> {
+    let tz = meta_str(persona, "timezone")?
+        .trim()
+        .parse::<chrono_tz::Tz>()
+        .ok()?;
+    Some(Sleeper {
+        tz,
+        chronotype: eros_engine_core::sleep::Chronotype::from_card(meta_str(persona, "chronotype")),
+    })
 }
 
 impl OwnState {
@@ -1542,7 +1570,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         Irritable => "烦躁",
         Busy => "正在忙",
         InBattle => "在打一场硬仗",
-        Asleep => "睡着了",
+        Napping => "小睡",
         OutShopping => "在逛街",
         BrosGathering => "兄弟聚会",
         SisGathering => "姐妹聚会",
@@ -1840,7 +1868,7 @@ fn under_way(
 /// offline stretch she has not explained, a separation that ended and has not
 /// been marked, a false alarm not yet resolved, then the date they are just
 /// back from, each 「临时接到工作（1 小时前开始，约 3 小时
-/// 后结束）」, 「睡着了（2 小时前结束，期间对方的消息你没有回）」, 「说好暂时
+/// 后结束）」, 「小睡（2 小时前结束，期间对方的消息你没有回）」, 「说好暂时
 /// 分开（2 小时前结束，对方等到了约定之后）」, 「月经没来（1 小时前结束，结果
 /// 是虚惊一场）」 or 「和对方约会（1 小时前结束）」; a false alarm under way is
 /// its label alone, with no span; `None` when there is nothing. `separation`
@@ -2022,7 +2050,7 @@ fn aftermath_text(kind: eros_engine_core::events::EventKind) -> Option<&'static 
         AwayFromPhone => "有段时间没看手机，对方那时发来的消息你现在才看到",
         Busy => "一直在忙，对方那时发来的消息你现在才看到",
         InBattle => "在打一场硬仗，对方那时发来的消息你现在才看到",
-        Asleep => "睡着了，对方那时发来的消息你现在才看到",
+        Napping => "小睡了一会儿，对方那时发来的消息你现在才看到",
         OutShopping => "在逛街，对方那时发来的消息你现在才看到",
         BrosGathering => "去了兄弟聚会，对方那时发来的消息你现在才看到",
         SisGathering => "去了姐妹聚会，对方那时发来的消息你现在才看到",
@@ -3761,7 +3789,7 @@ fn render_prompt(
          [reply_length]\n{lr}{relationship}\
          {attitude}{state}{hints_section}{emotional_section}{quote_section}\n\
          \n\
-         [now]\n{tc}{holiday}{birthday}{anniversaries}{events}{this_turn}\n\
+         [now]\n{tc}{woken}{holiday}{birthday}{anniversaries}{events}{this_turn}\n\
          \n\
          ---\n\
          [iron_rules — 违反即失效]\n\
@@ -3771,6 +3799,11 @@ fn render_prompt(
          \n\
          [output]直接输出回复文字（纯文本，不要 JSON，不要 markdown，不要 quote 符号；不要用括号或星号标注动作、神态、心理活动或旁白，想表达动作或情绪，让它体现在话语本身）",
         tc = now_context_at(now.now, timezone, now.user_timezone),
+        woken = if own.woken {
+            format!("\n{WOKEN_LINE}")
+        } else {
+            String::new()
+        },
         rule1 = rule_one(reply_mode),
     )
 }
@@ -7618,7 +7651,7 @@ mod tests {
             ),
             (Busy, "一直在忙，对方那时发来的消息你现在才看到"),
             (InBattle, "在打一场硬仗，对方那时发来的消息你现在才看到"),
-            (Asleep, "睡着了，对方那时发来的消息你现在才看到"),
+            (Napping, "小睡了一会儿，对方那时发来的消息你现在才看到"),
             (HavingSex, "在做爱，对方那时发来的消息你现在才看到"),
             // Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
             // windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
@@ -7639,8 +7672,10 @@ mod tests {
             Some("验出两条杠，后来复查是虚惊一场")
         );
         assert_eq!(
-            just_now_text(Some(&rec(Asleep)), None, Some(&rec(PeriodScare)), None).as_deref(),
-            Some("睡着了，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场")
+            just_now_text(Some(&rec(Napping)), None, Some(&rec(PeriodScare)), None).as_deref(),
+            Some(
+                "小睡了一会儿，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场"
+            )
         );
         assert_eq!(just_now_text(None, None, None, None), None);
     }
@@ -7693,12 +7728,12 @@ mod tests {
     #[test]
     fn the_judge_hears_both_aftermaths() {
         use eros_engine_core::events::EventKind::*;
-        let (asleep, at) = event_at(Asleep, 180, -120);
+        let (asleep, at) = event_at(Napping, 180, -120);
         let (scare, _) = event_at(PregnancyScare, 70, -10);
         let none = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
             events_judge_text(&none, Some(&asleep), None, Some(&scare), None, false).as_deref(),
-            Some("睡着了（2 小时前结束，期间对方的消息你没有回）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
+            Some("小睡（2 小时前结束，期间对方的消息你没有回）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
 
@@ -7736,7 +7771,7 @@ mod tests {
     fn the_separation_speaks_for_itself_and_beside_other_entries() {
         use eros_engine_core::events::EventKind::*;
         let (space, at) = event_at(TakingSpace, 480, -120);
-        let (asleep, _) = event_at(Asleep, 100, -20);
+        let (asleep, _) = event_at(Napping, 100, -20);
         let (scare, _) = event_at(PregnancyScare, 70, -10);
         let none = eros_engine_store::events::CurrentEvents::none(at);
         let honoured = (space.clone(), false);
@@ -7753,11 +7788,11 @@ mod tests {
         // separation, then a false alarm, joined by 「；」.
         assert_eq!(
             just_now_text(Some(&asleep), Some(&honoured), Some(&scare), None).as_deref(),
-            Some("睡着了，对方那时发来的消息你现在才看到；你们之前说好分开一阵，现在时间到了，你们重新开始联系；验出两条杠，后来复查是虚惊一场")
+            Some("小睡了一会儿，对方那时发来的消息你现在才看到；你们之前说好分开一阵，现在时间到了，你们重新开始联系；验出两条杠，后来复查是虚惊一场")
         );
         assert_eq!(
             events_judge_text(&none, Some(&asleep), Some(&honoured), Some(&scare), None, false).as_deref(),
-            Some("睡着了（不到 1 小时前结束，期间对方的消息你没有回）；说好暂时分开（2 小时前结束，对方等到了约定之后）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
+            Some("小睡（不到 1 小时前结束，期间对方的消息你没有回）；说好暂时分开（2 小时前结束，对方等到了约定之后）；验出怀孕（不到 1 小时前结束，结果是虚惊一场）")
         );
     }
 
@@ -7767,7 +7802,7 @@ mod tests {
     #[test]
     fn back_from_a_date_names_the_place_and_when_it_ended() {
         use eros_engine_core::events::EventKind::*;
-        let (asleep, at) = event_at(Asleep, 400, -300);
+        let (asleep, at) = event_at(Napping, 400, -300);
         let ended = at - chrono::Duration::minutes(130);
         let date = eros_engine_store::activity::ActivityRecord {
             id: Uuid::new_v4(),
@@ -7795,11 +7830,11 @@ mod tests {
         );
         assert_eq!(
             just_now_text(Some(&asleep), None, None, Some(&date)).as_deref(),
-            Some("睡着了，对方那时发来的消息你现在才看到；你们刚约会回来（海边，看海）")
+            Some("小睡了一会儿，对方那时发来的消息你现在才看到；你们刚约会回来（海边，看海）")
         );
         assert_eq!(
             events_judge_text(&none, Some(&asleep), None, None, Some(&date), false).as_deref(),
-            Some("睡着了（5 小时前结束，期间对方的消息你没有回）；和对方约会（2 小时前结束）")
+            Some("小睡（5 小时前结束，期间对方的消息你没有回）；和对方约会（2 小时前结束）")
         );
     }
 
@@ -8666,7 +8701,7 @@ mod tests {
                 "烦躁",
                 "正在忙",
                 "在打一场硬仗",
-                "睡着了",
+                "小睡",
                 "在逛街",
                 "兄弟聚会",
                 "姐妹聚会",
@@ -13814,7 +13849,7 @@ mod tests {
     fn own(feelings: Feelings) -> OwnState {
         OwnState {
             feelings: Some(feelings),
-            mean: None,
+            ..OwnState::default()
         }
     }
 
@@ -13844,6 +13879,46 @@ mod tests {
             &[],
             own,
         )
+    }
+
+    /// Spec §11.1: only a card with a valid `timezone` sleeps; `chronotype`
+    /// picks the hours and any other word is `normal`.
+    #[test]
+    fn only_a_card_with_a_valid_timezone_sleeps() {
+        use eros_engine_core::sleep::Chronotype;
+        let mut p = fixture_persona();
+        assert!(persona_sleeper(&p).is_none(), "no timezone");
+        set_meta(&mut p, "chronotype", serde_json::json!("nightowl"));
+        assert!(persona_sleeper(&p).is_none(), "a chronotype alone");
+        set_meta(&mut p, "timezone", serde_json::json!("Mars/Olympus"));
+        assert!(persona_sleeper(&p).is_none(), "not a zone");
+        set_meta(&mut p, "timezone", serde_json::json!(" Asia/Taipei "));
+        let s = persona_sleeper(&p).expect("a zone");
+        assert_eq!(s.tz, chrono_tz::Asia::Taipei);
+        assert_eq!(s.chronotype, Chronotype::Nightowl);
+        set_meta(&mut p, "chronotype", serde_json::json!("lark"));
+        assert_eq!(persona_sleeper(&p).unwrap().chronotype, Chronotype::Normal);
+    }
+
+    /// Spec §9.6, §11.3: the woken line sits in `[now]`, right under her
+    /// clock, and only on a turn that carries it.
+    #[test]
+    fn the_woken_line_sits_under_her_clock() {
+        const LINE: &str = "现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意";
+        let woken = own_prompt(
+            None,
+            None,
+            OwnState {
+                woken: true,
+                ..OwnState::default()
+            },
+        );
+        let now = &woken[woken.find("[now]").expect(&woken)..];
+        assert!(
+            now.contains(&format!("不要编造其它日期或时间。\n{LINE}\n")),
+            "{now}"
+        );
+        assert!(!own_prompt(None, None, OwnState::default()).contains(LINE));
     }
 
     fn close_affinity() -> Affinity {
@@ -14129,6 +14204,7 @@ mod tests {
                     f.dejection = NeedLevel::Mid;
                 })),
                 mean: Some(MeanCause::Moody),
+                ..OwnState::default()
             },
         );
         assert!(

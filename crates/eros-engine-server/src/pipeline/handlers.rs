@@ -858,23 +858,31 @@ pub(crate) struct Folded {
     pub at: chrono::DateTime<chrono::Utc>,
     /// The events between the two that move her state.
     pub inputs: Vec<eros_engine_core::drives::Timed>,
-    /// How often the reply has said each need at its stored level.
-    pub voiced: eros_engine_core::needs::Voiced,
+    /// What the stored state carries beside itself: how often the reply
+    /// has said each need, and when she was last woken.
+    pub marks: eros_engine_core::needs::Marks,
+    /// The stretches she is asleep, from the stored state to three days
+    /// past the read; empty for a persona who does not sleep.
+    pub asleep: Vec<eros_engine_core::drives::Span>,
 }
 
 /// Her state folded to the reader's moment (spec
 /// 2026-12-20-need-system-2-0-design.md §8.3): the newest snapshot strictly
 /// before `before`, folded to that row's `sent_at`; with `None`, the newest
 /// snapshot folded to `now`. A rating from before there was a state seeds
-/// one. `habits` set how `indulgence` returns. `Ok(None)` with no snapshot.
+/// one. `habits` set how `indulgence` returns; a `sleeper` is asleep in her
+/// window from half an hour after the stored message, less the incidents
+/// (§11.2). `Ok(None)` with no snapshot.
 pub(crate) async fn load_state(
     pool: &PgPool,
     instance_id: Uuid,
     before: Option<Uuid>,
     now: chrono::DateTime<chrono::Utc>,
     habits: eros_engine_core::needs::Habits,
+    sleeper: Option<crate::prompt::Sleeper>,
 ) -> Result<Option<Folded>, sqlx::Error> {
     use eros_engine_core::needs::{self, Stored};
+    use eros_engine_core::sleep;
     let Some(r) = (ChatRepo { pool })
         .latest_needs(instance_id, before)
         .await?
@@ -882,9 +890,9 @@ pub(crate) async fn load_state(
         return Ok(None);
     };
     let at = r.anchor_at.unwrap_or(now);
-    let (stored, voiced) = match r.stored {
-        Stored::State(state, said) => (state, said),
-        Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Voiced::default()),
+    let (stored, marks) = match r.stored {
+        Stored::State(state, marks) => (state, marks),
+        Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Marks::default()),
     };
     let inputs: Vec<eros_engine_core::drives::Timed> =
         (eros_engine_store::events::EventRepo { pool })
@@ -897,12 +905,40 @@ pub(crate) async fn load_state(
             })
             .filter(|input| !input.deltas.is_empty())
             .collect();
+    // Her nights from the stored state on, past the read as far as the next
+    // change of a level is looked for.
+    let nights = sleeper
+        .map(|s| {
+            sleep::windows(
+                &s.tz,
+                s.chronotype,
+                r.rated_at,
+                at + chrono::Duration::hours(needs::CHANGE_HORIZON_HOURS),
+            )
+        })
+        .unwrap_or_default();
+    let asleep = match (nights.first(), nights.last()) {
+        (Some(first), Some(last)) => {
+            let incidents: Vec<sleep::Span> = (eros_engine_store::events::EventRepo { pool })
+                .incidents_between(instance_id, first.from, last.to)
+                .await?
+                .into_iter()
+                .map(|(from, to)| sleep::Span { from, to })
+                .collect();
+            sleep::asleep_spans(
+                &nights,
+                r.rated_at + chrono::Duration::minutes(sleep::QUIET_MINUTES),
+                &incidents,
+            )
+        }
+        _ => Vec::new(),
+    };
     let state = eros_engine_core::drives::advance(
         &stored,
         r.rated_at,
         at,
         &inputs,
-        &[],
+        &asleep,
         habits.count_true(),
     );
     Ok(Some(Folded {
@@ -911,7 +947,8 @@ pub(crate) async fn load_state(
         stored_at: r.rated_at,
         at,
         inputs,
-        voiced,
+        marks,
+        asleep,
     }))
 }
 
@@ -922,23 +959,37 @@ pub(crate) async fn load_needs(
     before: Option<Uuid>,
     now: chrono::DateTime<chrono::Utc>,
     habits: eros_engine_core::needs::Habits,
+    sleeper: Option<crate::prompt::Sleeper>,
 ) -> Result<Option<eros_engine_core::needs::Levels>, sqlx::Error> {
-    Ok(load_state(pool, instance_id, before, now, habits)
+    Ok(load_state(pool, instance_id, before, now, habits, sleeper)
         .await?
         .map(|f| eros_engine_core::needs::levels(&f.state)))
 }
 
-/// The instance's persona habits, for a reader that has not loaded the
-/// persona; none for an instance without one.
-pub(crate) async fn load_habits(
+/// What of the instance's persona her state's fold bears on, for a reader
+/// that has not loaded the persona: her habits and how she sleeps. No
+/// habits and no sleep for an instance without one.
+pub(crate) async fn load_bearing(
     pool: &PgPool,
     instance_id: Uuid,
-) -> Result<eros_engine_core::needs::Habits, sqlx::Error> {
-    Ok(eros_engine_store::persona::PersonaRepo { pool }
+) -> Result<
+    (
+        eros_engine_core::needs::Habits,
+        Option<crate::prompt::Sleeper>,
+    ),
+    sqlx::Error,
+> {
+    let persona = eros_engine_store::persona::PersonaRepo { pool }
         .load_companion(instance_id)
-        .await?
+        .await?;
+    Ok(persona
         .as_ref()
-        .map(crate::prompt::persona_habits)
+        .map(|p| {
+            (
+                crate::prompt::persona_habits(p),
+                crate::prompt::persona_sleeper(p),
+            )
+        })
         .unwrap_or_default())
 }
 
@@ -6132,10 +6183,170 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn load_habits_defaults_without_a_persona(pool: PgPool) {
+    async fn load_bearing_defaults_without_a_persona(pool: PgPool) {
+        let (habits, sleeper) = load_bearing(&pool, Uuid::new_v4()).await.unwrap();
+        assert_eq!(habits, eros_engine_core::needs::Habits::default());
+        assert!(sleeper.is_none());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn load_bearing_reads_the_cards_clock(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        assert!(load_bearing(&pool, instance_id).await.unwrap().1.is_none());
+        sqlx::query(
+            "UPDATE engine.persona_genomes g \
+                SET art_metadata = g.art_metadata || '{\"timezone\":\"Asia/Taipei\",\"chronotype\":\"nightowl\"}'::jsonb \
+               FROM engine.persona_instances i WHERE i.id = $1 AND g.id = i.genome_id",
+        )
+        .bind(instance_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let sleeper = load_bearing(&pool, instance_id).await.unwrap().1.unwrap();
+        assert_eq!(sleeper.tz, chrono_tz::Asia::Taipei);
         assert_eq!(
-            load_habits(&pool, Uuid::new_v4()).await.unwrap(),
-            eros_engine_core::needs::Habits::default()
+            sleeper.chronotype,
+            eros_engine_core::sleep::Chronotype::Nightowl
+        );
+    }
+
+    fn taipei() -> Option<crate::prompt::Sleeper> {
+        Some(crate::prompt::Sleeper {
+            tz: chrono_tz::Asia::Taipei,
+            chronotype: eros_engine_core::sleep::Chronotype::Normal,
+        })
+    }
+
+    fn utc(s: &str) -> chrono::DateTime<chrono::Utc> {
+        s.parse().unwrap()
+    }
+
+    /// A user row carrying `state` as its snapshot.
+    async fn state_row(
+        pool: &PgPool,
+        session_id: Uuid,
+        at: &str,
+        state: &eros_engine_core::drives::State,
+    ) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'user', '', $2, $3::timestamptz) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(serde_json::json!({
+            "needs": eros_engine_core::needs::snapshot_json(state, &Default::default())
+        }))
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec §7.5, §11.2: over the hours she is asleep time away does not run
+    /// and her mood comes back faster. Taipei's 01:00 to 07:00 is 17:00 to
+    /// 23:00 UTC.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_night_asleep_is_folded_into_her_state(pool: PgPool) {
+        use eros_engine_core::needs::NeedLevel;
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id =
+            crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
+        let mut state = eros_engine_core::drives::State::at_rest(0);
+        state.base.anxiety = 0.7;
+        state.mood.anxiety = 0.7;
+        // 23:00 on her clock; read at 08:00.
+        state_row(&pool, session_id, "2026-10-01T15:00:00Z", &state).await;
+        let now = utc("2026-10-02T00:00:00Z");
+        let awake = load_state(&pool, instance_id, None, now, Default::default(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        let slept = load_state(&pool, instance_id, None, now, Default::default(), taipei())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(awake.asleep.is_empty());
+        assert_eq!(
+            slept.asleep[0],
+            eros_engine_core::drives::Span {
+                from: utc("2026-10-01T17:00:00Z"),
+                to: utc("2026-10-01T23:00:00Z"),
+            }
+        );
+        let level = |f: &Folded| eros_engine_core::needs::levels(&f.state).needs.social;
+        assert_eq!(level(&awake), NeedLevel::High, "nine hours with nobody");
+        assert_eq!(level(&slept), NeedLevel::Mid, "three of them awake");
+        assert!(
+            slept.state.mood.anxiety < awake.state.mood.anxiety,
+            "{} {}",
+            slept.state.mood.anxiety,
+            awake.state.mood.anxiety
+        );
+    }
+
+    /// Her sleep starts half an hour after the stored message, and not
+    /// while something she is in the middle of is under way.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_sleep_waits_for_quiet_and_for_what_she_is_doing(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id =
+            crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
+        let state = eros_engine_core::drives::State::at_rest(0);
+        // 03:00 on her clock, read at 05:00.
+        let row = state_row(&pool, session_id, "2026-10-01T19:00:00Z", &state).await;
+        let got = load_state(
+            &pool,
+            instance_id,
+            None,
+            utc("2026-10-01T21:00:00Z"),
+            Default::default(),
+            taipei(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.asleep[0].from, utc("2026-10-01T19:30:00Z"));
+        assert_eq!(got.asleep[0].to, utc("2026-10-01T23:00:00Z"));
+
+        // Stored at 23:00 the night before, with a date until 02:00; read
+        // three days on.
+        sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+            .bind(row)
+            .execute(&pool)
+            .await
+            .unwrap();
+        state_row(&pool, session_id, "2026-10-01T15:00:00Z", &state).await;
+        sqlx::query(
+            "INSERT INTO engine.persona_events (instance_id, session_id, event_key, kind, started_at, ends_at) \
+             VALUES ($1, $2, 'd', 'on_a_date', '2026-10-01T16:30:00Z', '2026-10-01T18:00:00Z')",
+        )
+        .bind(instance_id)
+        .bind(session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let got = load_state(
+            &pool,
+            instance_id,
+            None,
+            utc("2026-10-04T15:00:00Z"),
+            Default::default(),
+            taipei(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let spans: Vec<_> = got.asleep.iter().take(3).map(|s| (s.from, s.to)).collect();
+        assert_eq!(
+            spans,
+            [
+                (utc("2026-10-01T18:00:00Z"), utc("2026-10-01T23:00:00Z")),
+                (utc("2026-10-02T17:00:00Z"), utc("2026-10-02T23:00:00Z")),
+                (utc("2026-10-03T17:00:00Z"), utc("2026-10-03T23:00:00Z")),
+            ]
         );
     }
 
@@ -6148,7 +6359,7 @@ mod tests {
             crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
         rated_row(&pool, session_id, "2026-10-01T00:00:00Z", "low").await;
         let now: chrono::DateTime<chrono::Utc> = "2026-10-02T00:30:00Z".parse().unwrap();
-        let got = load_needs(&pool, instance_id, None, now, Default::default())
+        let got = load_needs(&pool, instance_id, None, now, Default::default(), None)
             .await
             .unwrap()
             .unwrap();
@@ -6160,7 +6371,7 @@ mod tests {
         assert_eq!(got.needs.emotional, NeedLevel::Mid);
         assert_eq!(got.feelings, Default::default());
         assert!(
-            load_needs(&pool, Uuid::new_v4(), None, now, Default::default())
+            load_needs(&pool, Uuid::new_v4(), None, now, Default::default(), None)
                 .await
                 .unwrap()
                 .is_none()
@@ -6177,10 +6388,17 @@ mod tests {
         rated_row(&pool, session_id, "2026-10-01T00:00:00Z", "low").await;
         let anchor = rated_row(&pool, session_id, "2026-10-01T00:30:00Z", "high").await;
         let far: chrono::DateTime<chrono::Utc> = "2026-10-05T00:00:00Z".parse().unwrap();
-        let got = load_state(&pool, instance_id, Some(anchor), far, Default::default())
-            .await
-            .unwrap()
-            .unwrap();
+        let got = load_state(
+            &pool,
+            instance_id,
+            Some(anchor),
+            far,
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(
             got.at,
             "2026-10-01T00:30:00Z"
@@ -6225,7 +6443,7 @@ mod tests {
             .unwrap();
         }
         let now: chrono::DateTime<chrono::Utc> = "2026-10-01T00:20:00Z".parse().unwrap();
-        let got = load_state(&pool, instance_id, None, now, Default::default())
+        let got = load_state(&pool, instance_id, None, now, Default::default(), None)
             .await
             .unwrap()
             .unwrap();

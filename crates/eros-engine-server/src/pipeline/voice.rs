@@ -373,8 +373,9 @@ async fn load_bootstrap_needs(
     if !enabled {
         return Ok(None);
     }
-    let habits = crate::pipeline::handlers::load_habits(pool, instance_id).await?;
-    crate::pipeline::handlers::load_needs(pool, instance_id, None, Utc::now(), habits).await
+    let (habits, sleeper) = crate::pipeline::handlers::load_bearing(pool, instance_id).await?;
+    crate::pipeline::handlers::load_needs(pool, instance_id, None, Utc::now(), habits, sleeper)
+        .await
 }
 
 /// `opening` and `arc` joined by `\n`, blank parts omitted; `None` when both

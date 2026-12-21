@@ -1296,6 +1296,18 @@ pub(crate) fn test_state(pool: sqlx::PgPool) -> AppState {
 // them via `crate::routes::companion::testutil` — `mod tests` is private by convention.
 #[cfg(test)]
 pub(crate) mod testutil {
+    /// A fixed-offset zone in which it is `hour` o'clock at this moment, for
+    /// a route that reads its own clock.
+    pub fn zone_where_it_is(hour: u32) -> String {
+        use chrono::Timelike;
+        let east = (hour as i32 - chrono::Utc::now().hour() as i32).rem_euclid(24);
+        // UTC-11 to UTC+12; the `Etc` names count the other way.
+        match if east > 12 { east - 24 } else { east } {
+            0 => "Etc/GMT".into(),
+            east => format!("Etc/GMT{:+}", -east),
+        }
+    }
+
     use axum::{
         body::{to_bytes, Body},
         http::{Request, StatusCode},

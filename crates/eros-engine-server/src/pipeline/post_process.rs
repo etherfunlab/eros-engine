@@ -115,6 +115,7 @@ pub async fn run(
         user_locale,
         None,
         None,
+        false,
     )
     .await;
 }
@@ -174,6 +175,9 @@ pub async fn run_with(
     user_locale: crate::holiday::UserLocale,
     secretary: Option<SecretaryTurn>,
     reaction: Option<ReactionTurn>,
+    // The turn's message woke her (spec 2026-12-20-need-system-2-0-design.md
+    // §11.4): she raises no ask on it.
+    woken: bool,
 ) {
     // The archive endpoint can land between the turn and this detached task —
     // the entry check documented on `session_still_live`.
@@ -312,6 +316,7 @@ pub async fn run_with(
             tier_drop,
             user_locale.timezone,
             activity_turn,
+            woken,
         )
         .await;
     };
@@ -530,6 +535,7 @@ pub(crate) async fn run_affinity_turn(
     tier_drop: &'static [eros_engine_core::affinity::AffinityLine],
     journal_tz: Option<chrono_tz::Tz>,
     activity_turn: bool,
+    woken: bool,
 ) {
     // Semantic eval gate: Reply turns only, with a non-trivial user message
     // and a non-empty produced assistant message (or image_caption proxy for
@@ -656,7 +662,8 @@ pub(crate) async fn run_affinity_turn(
     }
 
     // Last, so the ask's own generation never delays the feeling clause.
-    if committed.is_some() && judged {
+    // Woken in the night she asks for nothing.
+    if committed.is_some() && judged && !woken {
         super::life_choice::maybe_ask(state, session_id, user_id, instance_id, persona).await;
     }
 }
@@ -4958,6 +4965,7 @@ mod tests {
             &[],
             None,
             false,
+            false,
         )
         .await;
 
@@ -6700,6 +6708,7 @@ mod tests {
             tier_drop,
             None,
             false,
+            false,
         )
         .await;
     }
@@ -6962,6 +6971,7 @@ mod tests {
             Default::default(),
             secretary,
             None,
+            false,
         )
         .await;
     }
@@ -7374,6 +7384,7 @@ mod tests {
                 user_image: None,
                 pending_image: None,
             }),
+            false,
         )
         .await;
     }

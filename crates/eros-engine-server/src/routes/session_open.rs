@@ -1341,7 +1341,7 @@ mod tests {
         seed_event(
             &pool,
             session_id,
-            EventKind::Asleep,
+            EventKind::Napping,
             now - chrono::Duration::minutes(10),
             now + chrono::Duration::minutes(50),
         )

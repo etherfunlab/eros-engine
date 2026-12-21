@@ -137,9 +137,9 @@ fn non_blank<'a>(data: &'a serde_json::Map<String, Value>, field: &str) -> Optio
         .filter(|s| !s.trim().is_empty())
 }
 
-/// Validate a card (docs/eros-character/eros-character-v1.7.3.md; `spec_version` `"1"`,
+/// Validate a card (docs/eros-character/eros-character-v1.7.4.md; `spec_version` `"1"`,
 /// `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`,
-/// `"1.7.1"`, `"1.7.2"` or `"1.7.3"`,
+/// `"1.7.1"`, `"1.7.2"`, `"1.7.3"` or `"1.7.4"`,
 /// read the same) on a `serde_json::Value`.
 /// serde's own error text quotes the input, so it is never surfaced: every
 /// `Err` is one of the fixed messages below.
@@ -166,6 +166,7 @@ pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
                 | "1.7.1"
                 | "1.7.2"
                 | "1.7.3"
+                | "1.7.4"
         )
     ) {
         return Err("unsupported spec_version".into());
@@ -560,8 +561,12 @@ mod tests {
             serde_json::json!({"spec":"eros-character","spec_version":"1.7.3","data":{"name":"A","system_prompt":"p"}})
         )
         .is_ok());
+        assert!(ok(
+            serde_json::json!({"spec":"eros-character","spec_version":"1.7.4","data":{"name":"A","system_prompt":"p"}})
+        )
+        .is_ok());
         for unknown in [
-            "1.8", "1.7.4", "1.6.3", "1.7 ", "1.7.1 ", "1.7.2 ", "1.7.3 ",
+            "1.8", "1.7.5", "1.6.3", "1.7 ", "1.7.1 ", "1.7.2 ", "1.7.3 ", "1.7.4 ",
         ] {
             assert_eq!(
                 ok(serde_json::json!({"spec":"eros-character","spec_version":unknown,"data":{"name":"A","system_prompt":"p"}}))

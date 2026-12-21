@@ -1433,7 +1433,7 @@ mod tests {
         .await;
         for (key, kind, ago) in [
             ("k3", "gaming", 3),
-            ("k4", "asleep", 2),
+            ("k4", "napping", 2),
             ("k5", "want_quarrel", 1),
         ] {
             seed_event(
@@ -1452,7 +1452,7 @@ mod tests {
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind.as_str()).collect();
         assert_eq!(
             kinds,
-            vec!["want_quarrel", "asleep", "long_trip"],
+            vec!["want_quarrel", "napping", "long_trip"],
             "the cap keeps the newest; a row under way survives it"
         );
     }
@@ -1482,7 +1482,7 @@ mod tests {
         )
         .await;
         let (st, en) = ended(20);
-        seed_event(&pool, inst, Some(s), "k2", "asleep", st, en, None).await;
+        seed_event(&pool, inst, Some(s), "k2", "napping", st, en, None).await;
         let ex = seed_told(&pool, a, "前任找我了").await;
         let (st, en) = ended(30);
         seed_event(&pool, inst, Some(a), "k3", "ex_message", st, en, Some(ex)).await;
@@ -1518,7 +1518,7 @@ mod tests {
             told,
             vec![
                 ("animal_encounter", Some("我遇到一只猫")),
-                ("asleep", None),
+                ("napping", None),
                 ("ex_message", None),
                 ("irritable", None),
             ]

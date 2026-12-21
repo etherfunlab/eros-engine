@@ -486,7 +486,7 @@ The state is stored where a rating is stored today: the user row's
 }
 ```
 
-`woke_at` is when a message last woke her at the cost of §11.3, or `null`.
+`woke_at` is when a message last woke her (§11.3), or `null`.
 
 `labels` is the habituation window (at most eight). `fear_run` is what
 `fear_*` labels have added in the current run of messages. `voiced` is the
@@ -668,7 +668,7 @@ The other lines:
 | `mean`, case 2 | 你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短 |
 | `mean`, case 3 | 你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短 |
 | The nap, on waking (§11.5) | 小睡了一会儿，对方那时发来的消息你现在才看到 |
-| The nap, as a recent event | 小睡了一会儿（…前结束，期间对方的消息你没有回） |
+| The nap, under way or as a recent event | 小睡（约…后结束） · 小睡（…前结束，期间对方的消息你没有回） |
 
 ## 10. Wire
 

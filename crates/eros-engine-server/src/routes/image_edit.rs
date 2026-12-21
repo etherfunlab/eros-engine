@@ -1062,6 +1062,7 @@ async fn edit_image(
                 &[],
                 user_locale.timezone,
                 on_date,
+                false,
             )
             .await;
         });

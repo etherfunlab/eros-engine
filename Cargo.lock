@@ -646,6 +646,7 @@ name = "eros-engine-core"
 version = "3.1.5"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "serde",
  "serde_json",
  "uuid",
