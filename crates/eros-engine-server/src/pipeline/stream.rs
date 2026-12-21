@@ -6925,6 +6925,17 @@ pub(crate) fn run_stream_with(
         // challenge-bet-design.md §4, 2026-11-24-focused-tone-four-together-
         // actions-and-user-gender-design.md §6): refused, and free.
         let world_refused = pde::world_ruled_out(&input.event, traits.setting);
+        // A together action while she is on a vehicle (spec 2026-12-21-
+        // together-actions-on-a-vehicle-design.md §4): refused, and free.
+        // The rule-outs above come first and keep their own outcomes.
+        let on_vehicle = current
+            .foreground
+            .as_ref()
+            .is_some_and(|e| e.kind.is_vehicle());
+        let vehicle_refused = !strip_refused
+            && !together_refused
+            && !world_refused
+            && pde::vehicle_ruled_out(&input.event, current.foreground.as_ref().map(|e| e.kind));
         // During her period sex and the water actions are rolled (spec
         // 2026-11-24-period-cycle-design.md §8): refused, and free. The rule-
         // outs above come first and keep their own outcomes. A late period
@@ -6936,6 +6947,7 @@ pub(crate) fn run_stream_with(
         let period_refused = !strip_refused
             && !together_refused
             && !world_refused
+            && !vehicle_refused
             && pde::period_refuses(&input.event, on_period, rand::thread_rng().gen());
         // A date she cannot go on (spec 2026-11-12-activity-sub-session-
         // design.md §4.3): she is offline, or a `mid` one is asked below bond
@@ -6978,6 +6990,7 @@ pub(crate) fn run_stream_with(
             || strip_refused
             || together_refused
             || world_refused
+            || vehicle_refused
             || period_refused
             || date_refused
             || status_refused;
@@ -7274,10 +7287,11 @@ pub(crate) fn run_stream_with(
             );
         }
         // A refusal her period's roll ruled drops no line (spec 2026-11-24-
-        // period-cycle-design.md §8). The roll cannot be recomputed later, so
-        // the plan carries it to post-process: after every `plan_for`, which
-        // builds a plan without it.
-        plan.refusal_free = period_refused;
+        // period-cycle-design.md §8), nor does one ruled by the vehicle she
+        // is on. Neither can be recomputed later, so the plan carries it to
+        // post-process: after every `plan_for`, which builds a plan without
+        // it.
+        plan.refusal_free = period_refused || vehicle_refused;
         // An accepted strip undresses her this turn (spec 2026-11-08-strip-and-
         // world-setting-design.md §2.2), over the judge and a named outfit:
         // after every `plan_for`, which would put a named outfit back.
@@ -8088,7 +8102,11 @@ pub(crate) fn run_stream_with(
                 // action in hand, on a date as well (spec 2026-11-26-more-
                 // together-actions-bath-outfit-chemistry-drop-and-custom-
                 // together-design.md §8.3).
-                let placed = accepted_together(user_msg.action.as_ref(), plan.action_response);
+                // On a vehicle an accepted `sex_together` or `custom_together`
+                // is recorded beside it and she stays where she is (spec
+                // 2026-12-21-together-actions-on-a-vehicle-design.md §4).
+                let placed = accepted_together(user_msg.action.as_ref(), plan.action_response)
+                    .filter(|_| !on_vehicle);
                 // A dance that names its style carries the style's words the
                 // same way (spec 2026-11-28-dance-styles-design.md §6).
                 let doing_words = user_msg
@@ -17925,6 +17943,79 @@ data: [DONE]\n\n";
         assert!(events_of_kind(&pool, "fighting_together").await.is_empty());
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
+    // ── Together actions while she is on a vehicle (spec 2026-12-21-
+    //    together-actions-on-a-vehicle-design.md) ─────────────────────────
+
+    /// A together action on a plane is refused over a judge that accepts, at
+    /// no cost, and the plane goes on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_action_on_a_plane_is_refused_and_the_plane_goes_on(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            eros_engine_core::types::UserAction::ViewHouseTogether,
+            Some("accept"),
+            true,
+            &[ev("short_trip", 600, 600), ev("on_a_plane", 1, 120)],
+            false,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert!(events_of_kind(&pool, "house_viewing_together")
+            .await
+            .is_empty());
+        let plane = events_of_kind(&pool, "on_a_plane").await;
+        assert!(
+            plane[0].3 > chrono::Utc::now() + chrono::Duration::minutes(100),
+            "the ride is not cut short: {plane:?}"
+        );
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
+    /// The same action on her way somewhere is not a vehicle's to refuse.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_action_on_her_way_is_placed_as_before(pool: PgPool) {
+        let (frames, _, _) = run_together_turn(
+            &pool,
+            eros_engine_core::types::UserAction::ViewHouseTogether,
+            Some("accept"),
+            true,
+            &[ev("short_trip", 600, 600), ev("on_the_way", 1, 120)],
+            false,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(
+            events_of_kind(&pool, "house_viewing_together").await.len(),
+            1
+        );
+    }
+
+    /// Sex on a plane is the judge's to decide; accepted, the act is recorded
+    /// for an instant beside the ride, which goes on.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn sex_on_a_plane_is_recorded_and_the_plane_goes_on(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            eros_engine_core::types::UserAction::sex_together(),
+            Some("accept"),
+            true,
+            &[ev("short_trip", 600, 600), ev("on_a_plane", 1, 120)],
+            false,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let act = events_of_kind(&pool, "having_sex_together").await;
+        assert_eq!(act.len(), 1, "{act:?}");
+        assert_eq!(act[0].0, format!("action:{umid}:having_sex_together"));
+        assert_eq!(act[0].3 - act[0].2, chrono::Duration::seconds(1));
+        let plane = events_of_kind(&pool, "on_a_plane").await;
+        assert!(
+            plane[0].3 > chrono::Utc::now() + chrono::Duration::minutes(100),
+            "the ride is not cut short: {plane:?}"
+        );
     }
 
     /// The same cycle in a modern persona's world is accepted and placed.
