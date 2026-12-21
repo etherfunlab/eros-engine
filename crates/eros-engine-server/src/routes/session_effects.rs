@@ -245,12 +245,12 @@ async fn get_effects(
         )
     });
     // Her sleep now (spec 2026-12-20-need-system-2-0-design.md §10, §11.1),
-    // by her clock, the session's last message and the incident under way.
+    // by her clock, the last message to her and the incident under way.
     let sleep = match sleeper {
         Some(s) => {
             use eros_engine_core::sleep;
             let quiet_from = (eros_engine_store::chat::ChatRepo { pool: &state.pool })
-                .last_user_message_at(session_id)
+                .last_user_message_at(instance_id)
                 .await?
                 .map(|sent| sent + chrono::Duration::minutes(sleep::QUIET_MINUTES))
                 .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
@@ -1093,8 +1093,9 @@ mod tests {
         let (until, as_of) = (time(&body["sleep"]["until"]), time(&body["as_of"]));
         assert_eq!((until.minute(), until.second()), (0, 0), "{body}");
         let ahead = until - as_of;
+        // Three o'clock when her zone was picked; the hour may have turned.
         assert!(
-            ahead > chrono::Duration::hours(3) && ahead <= chrono::Duration::hours(4),
+            ahead > chrono::Duration::hours(2) && ahead <= chrono::Duration::hours(4),
             "{body}"
         );
         assert_eq!(time(&body["changes_at"]), until, "{body}");
@@ -1144,7 +1145,7 @@ mod tests {
         assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
         let ahead = time(&body["sleep"]["until"]) - time(&body["as_of"]);
         assert!(
-            ahead > chrono::Duration::hours(12) && ahead <= chrono::Duration::hours(13),
+            ahead > chrono::Duration::hours(11) && ahead <= chrono::Duration::hours(13),
             "{body}"
         );
     }

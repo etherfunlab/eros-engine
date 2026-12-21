@@ -6617,24 +6617,30 @@ pub(crate) fn run_stream_with(
         }) {
             Some(window) => {
                 use eros_engine_core::sleep;
-                let earlier = chat_repo
+                match chat_repo
                     .user_message_times(
                         user_msg.user_message_id,
                         window.from - chrono::Duration::minutes(sleep::QUIET_MINUTES),
                     )
                     .await
-                    .unwrap_or_else(|e| {
+                {
+                    // With no stored state before this row, the run alone
+                    // says whether a later message of it is told.
+                    Ok(earlier) => sleep::arrival(
+                        window,
+                        current.at,
+                        sleep::run_start(&earlier, current.at),
+                        current.foreground.is_some(),
+                        prior.as_ref().and_then(|f| f.marks.woke_at),
+                        prior.is_some(),
+                    ),
+                    // Unread, the turn is an ordinary one: she is not woken
+                    // on a guess.
+                    Err(e) => {
                         tracing::warn!("stream: earlier messages read failed: {e}");
-                        Vec::new()
-                    });
-                sleep::arrival(
-                    window,
-                    current.at,
-                    sleep::run_start(&earlier, current.at),
-                    current.foreground.is_some(),
-                    prior.as_ref().and_then(|f| f.marks.woke_at),
-                    state.model_config.pde_enabled(),
-                )
+                        sleep::Arrival::default()
+                    }
+                }
             }
             None => eros_engine_core::sleep::Arrival::default(),
         };
