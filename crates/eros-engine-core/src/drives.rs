@@ -189,6 +189,91 @@ pub enum Label {
     Neutral,
 }
 
+impl Label {
+    /// What the label does, as nominal deltas (spec §7.1). The feelings'
+    /// values are Drivesoid's `LABEL_DELTAS`; `social` takes its `longing`
+    /// column; `emotional` is the engine's own. No label moves an appetite.
+    pub fn deltas(self) -> &'static [Delta] {
+        use Dim::*;
+        match self {
+            Label::Affectionate => &[
+                (Anxiety, -0.18),
+                (Fear, -0.08),
+                (Social, -0.10),
+                (Emotional, -0.20),
+            ],
+            Label::Playful => &[(Irritability, -0.10), (Emotional, -0.08)],
+            Label::Vulnerable => &[(Anxiety, 0.12), (Dejection, 0.08)],
+            Label::Reassuring => &[(Anxiety, -0.25), (Fear, -0.15), (Emotional, -0.25)],
+            Label::Cold => &[
+                (Anxiety, 0.15),
+                (Dejection, 0.12),
+                (Social, 0.10),
+                (Emotional, 0.15),
+            ],
+            Label::Conflict => &[
+                (Anxiety, 0.20),
+                (Dejection, 0.15),
+                (Irritability, 0.15),
+                (Emotional, 0.15),
+            ],
+            Label::Distant => &[
+                (Anxiety, 0.12),
+                (Dejection, 0.10),
+                (Social, 0.12),
+                (Emotional, 0.12),
+            ],
+            Label::Struggling => &[(Anxiety, 0.12), (Dejection, 0.12)],
+            Label::Hostile => &[
+                (Anxiety, 0.18),
+                (Dejection, 0.22),
+                (Irritability, 0.12),
+                (Emotional, 0.18),
+            ],
+            Label::FearSeparation => &[
+                (Anxiety, 0.15),
+                (Dejection, 0.10),
+                (Irritability, 0.08),
+                (Fear, 0.20),
+                (Social, 0.15),
+            ],
+            Label::FearDeath => &[(Anxiety, 0.30), (Irritability, 0.20), (Fear, 0.35)],
+            Label::FearConcern => &[(Anxiety, 0.20), (Fear, 0.28), (Social, 0.12)],
+            Label::FearGeneral => &[(Anxiety, 0.10), (Fear, 0.20)],
+            Label::Neutral => &[(Anxiety, -0.05), (Social, -0.04)],
+        }
+    }
+
+    fn is_fear(self) -> bool {
+        matches!(
+            self,
+            Label::FearSeparation | Label::FearDeath | Label::FearConcern | Label::FearGeneral
+        )
+    }
+
+    /// Drivesoid's `NEG_CTX_LABELS`: what makes the recent context negative.
+    fn is_negative_context(self) -> bool {
+        self.is_fear()
+            || matches!(
+                self,
+                Label::Cold | Label::Conflict | Label::Distant | Label::Hostile | Label::Struggling
+            )
+    }
+
+    /// Drivesoid's `SOOTHING_LABELS`.
+    fn is_soothing(self) -> bool {
+        matches!(
+            self,
+            Label::Affectionate | Label::Playful | Label::Reassuring
+        )
+    }
+
+    /// A message after which being left unanswered weighs more.
+    fn is_high_stakes(self) -> bool {
+        matches!(self, Label::Affectionate | Label::Vulnerable)
+    }
+}
+
 /// A label and the time of the message it was given to.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Labelled {
@@ -294,6 +379,148 @@ pub fn apply_deltas(state: &mut State, deltas: &[Delta]) {
         }
         state.base.set(dim, in_range(next, x));
     }
+}
+
+/// How long a label stays recent: the window of habituation, of the context
+/// valence, and of one run of messages (Drivesoid's `RECENT_LABEL_WINDOW_MS`
+/// and its 15-minute segment).
+const RECENT_MINUTES: i64 = 15;
+/// Each earlier repeat of a label inside the window scales it by this.
+const HABITUATION_FACTOR: f64 = 0.7;
+/// The most one label moves one dimension, after habituation.
+const LABEL_DELTA_MAX: f64 = 0.25;
+/// The most a run of `fear_*` labels adds to `fear`.
+const FEAR_LABEL_CAP: f64 = 0.60;
+
+// The structural effect of a message (Drivesoid's `MSG_*`): contact resolves
+// absence and always applies; soothing is withheld in a negative context,
+// where a message is contact, not comfort.
+const MSG_CONTACT: &[Delta] = &[(Dim::Social, -0.06)];
+const MSG_SOOTHE: &[Delta] = &[
+    (Dim::Dejection, -0.08),
+    (Dim::Anxiety, -0.025),
+    (Dim::Irritability, -0.020),
+];
+const MSG_ANXIETY_COMP: f64 = -0.075;
+const MSG_IRRITABILITY_COMP: f64 = -0.060;
+// Timing signals carry arousal, not direction; they borrow it from the
+// recent context and do nothing when there is none.
+const MSG_QUICK_REPLY: &[Delta] = &[(Dim::Anxiety, -0.10)];
+const MSG_QUICK_REPLY_NEG: &[Delta] = &[(Dim::Anxiety, 0.05), (Dim::Irritability, 0.05)];
+const MSG_HOT_CONV: &[Delta] = &[(Dim::Social, -0.20)];
+const MSG_HOT_CONV_NEG: &[Delta] = &[(Dim::Anxiety, 0.06), (Dim::Irritability, 0.06)];
+/// Being woken (Drivesoid's `sleep_interrupt`).
+const WOKEN: &[Delta] = &[(Dim::Irritability, 0.12)];
+
+/// The direction of the recent conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Valence {
+    Positive,
+    Negative,
+    Unknown,
+}
+
+/// The labels of `labels` given in the window before `at`.
+fn recent_labels(labels: &[Labelled], at: DateTime<Utc>) -> impl Iterator<Item = Label> + '_ {
+    labels
+        .iter()
+        .filter(move |l| {
+            let age = at - l.at;
+            age >= chrono::Duration::zero() && age < chrono::Duration::minutes(RECENT_MINUTES)
+        })
+        .map(|l| l.label)
+}
+
+/// How the recent labels read at `at` (Drivesoid's `contextValence`):
+/// negative when half of them or more are, unknown when there are none.
+pub fn valence(labels: &[Labelled], at: DateTime<Utc>) -> Valence {
+    let (mut all, mut negative) = (0, 0);
+    for label in recent_labels(labels, at) {
+        all += 1;
+        negative += usize::from(label.is_negative_context());
+    }
+    if all == 0 {
+        Valence::Unknown
+    } else if negative * 2 >= all {
+        Valence::Negative
+    } else {
+        Valence::Positive
+    }
+}
+
+/// One user message and what the turn knows about it.
+#[derive(Debug, Clone, Copy)]
+pub struct Turn<'a> {
+    /// When the message was sent.
+    pub at: DateTime<Utc>,
+    /// The judge's label, `None` when it gave none.
+    pub label: Option<Label>,
+    /// The message came quickly after her last reply.
+    pub quick_reply: bool,
+    /// The message is one of many in a short while.
+    pub hot_conversation: bool,
+    /// The message woke her.
+    pub wakes: bool,
+    /// What an accepted gesture or give does.
+    pub accepted: &'a [Delta],
+    /// Whether the turn ends with her speaking.
+    pub replied: bool,
+}
+
+/// `state`, as of the previous message at `since`, after the message of
+/// `turn` (spec §8.3). Time between the two is not applied here: fold to
+/// `turn.at` with [`advance`] first.
+pub fn apply_turn(state: &State, since: DateTime<Utc>, turn: &Turn) -> State {
+    let mut s = sanitized(state);
+    if turn.at - since > chrono::Duration::minutes(RECENT_MINUTES) {
+        s.fear_run = 0.0;
+    }
+    let context = valence(&s.labels, turn.at);
+    if turn.wakes {
+        apply_deltas(&mut s, WOKEN);
+    }
+    apply_deltas(&mut s, MSG_CONTACT);
+    if context != Valence::Negative {
+        apply_deltas(&mut s, MSG_SOOTHE);
+    }
+    for (on, positive, negative) in [
+        (turn.quick_reply, MSG_QUICK_REPLY, MSG_QUICK_REPLY_NEG),
+        (turn.hot_conversation, MSG_HOT_CONV, MSG_HOT_CONV_NEG),
+    ] {
+        match (on, context) {
+            (true, Valence::Positive) => apply_deltas(&mut s, positive),
+            (true, Valence::Negative) => apply_deltas(&mut s, negative),
+            _ => {}
+        }
+    }
+    if let Some(label) = turn.label {
+        let repeats = recent_labels(&s.labels, turn.at)
+            .filter(|l| *l == label)
+            .count();
+        let habituation = HABITUATION_FACTOR.powi(repeats as i32);
+        for &(dim, nominal) in label.deltas() {
+            let mut d = (nominal * habituation).clamp(-LABEL_DELTA_MAX, LABEL_DELTA_MAX);
+            if dim == Dim::Fear && label.is_fear() {
+                d = d.min(FEAR_LABEL_CAP - s.fear_run).max(0.0);
+                s.fear_run += d;
+            }
+            apply_deltas(&mut s, &[(dim, d)]);
+        }
+        if label.is_soothing() {
+            apply_deltas(
+                &mut s,
+                &[
+                    (Dim::Anxiety, MSG_ANXIETY_COMP * habituation),
+                    (Dim::Irritability, MSG_IRRITABILITY_COMP * habituation),
+                ],
+            );
+        }
+        s.labels.insert(0, Labelled { label, at: turn.at });
+        s.labels.truncate(LABELS_KEPT);
+    }
+    apply_deltas(&mut s, turn.accepted);
+    s.replied = turn.replied;
+    s
 }
 
 // The mood layer (Drivesoid's `MOOD_*`): `base` decays toward `mood`; `mood`
@@ -527,6 +754,312 @@ mod tests {
 
     fn minute(n: i64) -> DateTime<Utc> {
         DateTime::<Utc>::from_timestamp(1_800_000_000 + n * 60, 0).unwrap()
+    }
+
+    fn turn(at: DateTime<Utc>) -> Turn<'static> {
+        Turn {
+            at,
+            label: None,
+            quick_reply: false,
+            hot_conversation: false,
+            wakes: false,
+            accepted: &[],
+            replied: true,
+        }
+    }
+
+    fn labelled(at: DateTime<Utc>, label: Label) -> Turn<'static> {
+        Turn {
+            label: Some(label),
+            ..turn(at)
+        }
+    }
+
+    /// `s` with `labels` given one minute apart, the last one a minute
+    /// before minute 0.
+    fn recent(mut s: State, labels: &[Label]) -> State {
+        let n = labels.len() as i64;
+        s.labels = labels
+            .iter()
+            .enumerate()
+            .map(|(i, &label)| Labelled {
+                label,
+                at: minute(i as i64 - n),
+            })
+            .rev()
+            .collect();
+        s
+    }
+
+    #[test]
+    fn the_label_table_matches_the_spec() {
+        use Dim::*;
+        let table: [(Label, &[Delta]); 14] = [
+            (
+                Label::Affectionate,
+                &[(Anxiety, -0.18), (Fear, -0.08), (Social, -0.10), (Emotional, -0.20)],
+            ),
+            (Label::Playful, &[(Irritability, -0.10), (Emotional, -0.08)]),
+            (Label::Vulnerable, &[(Anxiety, 0.12), (Dejection, 0.08)]),
+            (
+                Label::Reassuring,
+                &[(Anxiety, -0.25), (Fear, -0.15), (Emotional, -0.25)],
+            ),
+            (
+                Label::Cold,
+                &[(Anxiety, 0.15), (Dejection, 0.12), (Social, 0.10), (Emotional, 0.15)],
+            ),
+            (
+                Label::Conflict,
+                &[
+                    (Anxiety, 0.20),
+                    (Dejection, 0.15),
+                    (Irritability, 0.15),
+                    (Emotional, 0.15),
+                ],
+            ),
+            (
+                Label::Distant,
+                &[(Anxiety, 0.12), (Dejection, 0.10), (Social, 0.12), (Emotional, 0.12)],
+            ),
+            (Label::Struggling, &[(Anxiety, 0.12), (Dejection, 0.12)]),
+            (
+                Label::Hostile,
+                &[
+                    (Anxiety, 0.18),
+                    (Dejection, 0.22),
+                    (Irritability, 0.12),
+                    (Emotional, 0.18),
+                ],
+            ),
+            (
+                Label::FearSeparation,
+                &[
+                    (Anxiety, 0.15),
+                    (Dejection, 0.10),
+                    (Irritability, 0.08),
+                    (Fear, 0.20),
+                    (Social, 0.15),
+                ],
+            ),
+            (
+                Label::FearDeath,
+                &[(Anxiety, 0.30), (Irritability, 0.20), (Fear, 0.35)],
+            ),
+            (
+                Label::FearConcern,
+                &[(Anxiety, 0.20), (Fear, 0.28), (Social, 0.12)],
+            ),
+            (Label::FearGeneral, &[(Anxiety, 0.10), (Fear, 0.20)]),
+            (Label::Neutral, &[(Anxiety, -0.05), (Social, -0.04)]),
+        ];
+        for (label, want) in table {
+            let got = label.deltas();
+            assert_eq!(got.len(), want.len(), "{label:?}");
+            for d in want {
+                assert!(got.contains(d), "{label:?} lacks {d:?}");
+            }
+            assert!(
+                !got.iter().any(|(dim, _)| matches!(dim, Outing | Indulgence)),
+                "{label:?} moves an appetite"
+            );
+        }
+    }
+
+    #[test]
+    fn valence_reads_the_recent_labels() {
+        let labels = |l: &[Label]| recent(State::at_rest(0), l).labels;
+        assert_eq!(valence(&[], minute(0)), Valence::Unknown);
+        assert_eq!(
+            valence(&labels(&[Label::Cold, Label::Affectionate]), minute(0)),
+            Valence::Negative,
+            "a tie reads as negative"
+        );
+        assert_eq!(
+            valence(
+                &labels(&[Label::Affectionate, Label::Affectionate, Label::Cold]),
+                minute(0)
+            ),
+            Valence::Positive
+        );
+        assert_eq!(
+            valence(&labels(&[Label::Cold]), minute(15)),
+            Valence::Unknown,
+            "a label 16 minutes old is not counted"
+        );
+    }
+
+    #[test]
+    fn every_message_is_contact() {
+        let s = apply_turn(&with(Dim::Social, 0.80, 0.50), minute(-60), &turn(minute(0)));
+        close(s.base.social, 0.80 - 0.06 * 2.0 * 0.80);
+    }
+
+    #[test]
+    fn soothing_is_withheld_in_a_negative_context() {
+        let low = with(Dim::Dejection, 0.40, 0.0);
+        let mid_fight = recent(low.clone(), &[Label::Conflict]);
+        let s = apply_turn(&mid_fight, minute(-1), &turn(minute(0)));
+        close(s.base.dejection, 0.40);
+        let s = apply_turn(&low, minute(-60), &turn(minute(0)));
+        close(s.base.dejection, 0.40 - 0.08 * 2.0 * 0.40);
+    }
+
+    #[test]
+    fn a_soothing_label_adds_its_compensation() {
+        let s = apply_turn(
+            &with(Dim::Anxiety, 0.50, 0.0),
+            minute(-60),
+            &labelled(minute(0), Label::Reassuring),
+        );
+        let soothed = 0.50 - 0.025 * 2.0 * 0.50;
+        let by_label = soothed - 0.25 * 2.0 * soothed;
+        close(s.base.anxiety, by_label - 0.075 * 2.0 * by_label);
+    }
+
+    #[test]
+    fn a_repeated_label_habituates() {
+        let mut s = State::at_rest(0);
+        let mut drops = Vec::new();
+        for n in 0..3 {
+            s.base.emotional = 0.80;
+            let next = apply_turn(&s, minute(2 * n - 2), &labelled(minute(2 * n), Label::Affectionate));
+            drops.push(0.80 - next.base.emotional);
+            s = next;
+        }
+        assert!((drops[1] / drops[0] - 0.7).abs() < 0.01, "{drops:?}");
+        assert!((drops[2] / drops[0] - 0.49).abs() < 0.01, "{drops:?}");
+    }
+
+    #[test]
+    fn a_run_of_fear_labels_is_capped() {
+        let mut s = State::at_rest(0);
+        let mut fear = Vec::new();
+        for n in 0..5 {
+            s = apply_turn(&s, minute(2 * n - 2), &labelled(minute(2 * n), Label::FearDeath));
+            assert!(s.fear_run <= 0.60 + 1e-9, "turn {n}: {}", s.fear_run);
+            fear.push(s.base.fear);
+        }
+        close(s.fear_run, 0.60);
+        assert!(fear[2] > fear[1] && fear[1] > fear[0], "{fear:?}");
+        assert!(fear[4] <= fear[3], "the cap is spent: {fear:?}");
+        // Twenty minutes of silence end the run.
+        let s = apply_turn(&s, minute(8), &labelled(minute(28), Label::FearDeath));
+        close(s.fear_run, 0.25);
+    }
+
+    #[test]
+    fn timing_signals_borrow_their_direction() {
+        let both = |at| Turn {
+            quick_reply: true,
+            hot_conversation: true,
+            ..turn(at)
+        };
+        let start = || {
+            let mut s = with(Dim::Anxiety, 0.50, 0.0);
+            s.base.social = 0.80;
+            s.base.irritability = 0.40;
+            s.mood.irritability = 0.0;
+            s
+        };
+
+        let unknown = start();
+        assert_eq!(
+            apply_turn(&unknown, minute(-60), &both(minute(0))).base,
+            apply_turn(&unknown, minute(-60), &turn(minute(0))).base
+        );
+
+        let warm = recent(start(), &[Label::Affectionate]);
+        let plain = apply_turn(&warm, minute(-1), &turn(minute(0))).base;
+        let quick = apply_turn(
+            &warm,
+            minute(-1),
+            &Turn {
+                quick_reply: true,
+                ..turn(minute(0))
+            },
+        )
+        .base;
+        close(quick.anxiety, plain.anxiety - 0.10 * 2.0 * plain.anxiety);
+        close(quick.social, plain.social);
+        let hot = apply_turn(
+            &warm,
+            minute(-1),
+            &Turn {
+                hot_conversation: true,
+                ..turn(minute(0))
+            },
+        )
+        .base;
+        close(hot.social, plain.social - 0.20 * 2.0 * plain.social);
+        close(hot.anxiety, plain.anxiety);
+
+        let heated = recent(start(), &[Label::Conflict]);
+        let plain = apply_turn(&heated, minute(-1), &turn(minute(0))).base;
+        let escalated = apply_turn(&heated, minute(-1), &both(minute(0))).base;
+        assert!(escalated.anxiety > plain.anxiety);
+        assert!(escalated.irritability > plain.irritability);
+        close(escalated.social, plain.social);
+    }
+
+    #[test]
+    fn waking_costs_irritability() {
+        let s = apply_turn(
+            &State::at_rest(0),
+            minute(-600),
+            &Turn {
+                wakes: true,
+                ..turn(minute(0))
+            },
+        );
+        let woken = 0.15 + 0.12 * 2.0 * 0.85;
+        close(s.base.irritability, woken - 0.020 * 2.0 * woken);
+    }
+
+    #[test]
+    fn accepted_deltas_apply_last() {
+        let mut s = State::at_rest(1);
+        s.base.anxiety = 0.50;
+        s.mood.anxiety = 0.0;
+        let given = [(Dim::Indulgence, -0.30), (Dim::Anxiety, 0.10)];
+        let with_give = apply_turn(
+            &s,
+            minute(-60),
+            &Turn {
+                accepted: &given,
+                ..labelled(minute(0), Label::Reassuring)
+            },
+        );
+        let without = apply_turn(&s, minute(-60), &labelled(minute(0), Label::Reassuring));
+        close(with_give.base.indulgence, 0.70 - 0.30 * 2.0 * 0.70);
+        let a = without.base.anxiety;
+        close(with_give.base.anxiety, a + 0.10 * 2.0 * (1.0 - a));
+    }
+
+    #[test]
+    fn the_turn_records_its_label_and_replied() {
+        let s = recent(State::at_rest(0), &[Label::Neutral; 8]);
+        let s = apply_turn(
+            &s,
+            minute(-1),
+            &Turn {
+                replied: false,
+                ..labelled(minute(0), Label::Playful)
+            },
+        );
+        assert_eq!(s.labels.len(), 8);
+        assert_eq!(
+            s.labels[0],
+            Labelled {
+                label: Label::Playful,
+                at: minute(0)
+            }
+        );
+        assert!(!s.replied);
+        // A turn without a label records none.
+        let t = apply_turn(&s, minute(0), &turn(minute(1)));
+        assert_eq!(t.labels, s.labels);
+        assert!(t.replied);
     }
 
     #[test]
