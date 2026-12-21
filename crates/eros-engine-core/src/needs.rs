@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::drives::{Delta, Dim};
+use crate::events::{ActionGroup, EventKind};
 use crate::types::{GivenItem, UserAction};
 
 /// One need's level.
@@ -266,6 +268,129 @@ pub fn after_give(
         indulgence: step(base.indulgence, rest.indulgence, i),
         ..rest
     })
+}
+
+// What her state takes from the things that happen around a turn, as
+// nominal deltas for `drives::apply_deltas` (spec
+// 2026-12-20-need-system-2-0-design.md §7.3, §7.4). These tables are the
+// engine's own: Drivesoid has nothing for a give, a gesture or a life event.
+
+/// Something she is hooked on eases the craving and loosens her up.
+const HABIT_ITEM: &[Delta] = &[
+    (Dim::Social, 0.15),
+    (Dim::Indulgence, -0.30),
+    (Dim::Elation, 0.10),
+];
+/// Medicine and coffee do the opposite of loosening her up.
+const SOBERING: &[Delta] = &[(Dim::Social, -0.15), (Dim::Indulgence, -0.15)];
+/// Anything else given to her is being cared about.
+const GIFT: &[Delta] = &[(Dim::Emotional, -0.08), (Dim::Elation, 0.12)];
+/// A hug, a kiss, a pat.
+const COMFORT: &[Delta] = &[
+    (Dim::Anxiety, -0.15),
+    (Dim::Dejection, -0.10),
+    (Dim::Emotional, -0.15),
+];
+/// Company, whatever the two of them do.
+const COMPANY: Delta = (Dim::Social, -0.10);
+
+/// What an accepted give of `item` does (§7.3). The quantity does not count.
+pub fn give_deltas(item: GivenItem) -> &'static [Delta] {
+    use GivenItem::*;
+    match item {
+        Cigarette | Alcohol | Herb | Cuisine | Dessert | IceTreat => HABIT_ITEM,
+        Medicine | Coffee => SOBERING,
+        _ => GIFT,
+    }
+}
+
+/// What `action`, accepted, does on its own turn (§7.3): a give, a gift or a
+/// comforting gesture. Nothing for an action that starts something the two
+/// do together: its event row carries that ([`event_deltas`]), so it is
+/// counted once.
+pub fn accepted_deltas(action: &UserAction) -> &'static [Delta] {
+    if action.together_kind().is_some() {
+        return &[];
+    }
+    match action {
+        UserAction::Give { item, .. } => give_deltas(*item),
+        UserAction::Gift { .. } => GIFT,
+        UserAction::Hug
+        | UserAction::HugFromBehind
+        | UserAction::Kiss
+        | UserAction::FrenchKiss
+        | UserAction::Pat => COMFORT,
+        _ => &[],
+    }
+}
+
+/// The item a together kind stands for a give of, as `UserAction::consumed`
+/// has it for the action that places the kind.
+fn shared_item(kind: EventKind) -> Option<GivenItem> {
+    use EventKind::*;
+    Some(match kind {
+        SmokingTogether => GivenItem::Cigarette,
+        SmokingWeedTogether => GivenItem::Herb,
+        DrinkingTogether => GivenItem::Alcohol,
+        EatingHotpotTogether
+        | EatingTogether
+        | CookingTogether
+        | BarbecuingTogether
+        | EatingSeafoodTogether
+        | FormalDinnerTogether => GivenItem::Cuisine,
+        DrinkingMilkTeaTogether => GivenItem::MilkTea,
+        _ => return None,
+    })
+}
+
+/// What an event of `kind` does to her state when it starts (§7.4). A kind
+/// takes the first row it matches; most kinds move nothing.
+pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
+    use Dim::*;
+    use EventKind::*;
+    let row: &[Delta] = match kind {
+        WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior | WantQuarrelClient
+        | ScoldedByStranger | ScoldedBySuperior | ScoldedByClient => {
+            &[(Irritability, 0.20), (Dejection, 0.10)]
+        }
+        GotHitByStranger | GotHitBySuperior | GotHitByClient => {
+            &[(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
+        }
+        Irritable => &[(Irritability, 0.25)],
+        ExMessage | ExWantsBack => &[(Anxiety, 0.12), (Emotional, 0.15)],
+        Unwell | Sick | Hospitalized | PostSurgery => &[(Dejection, 0.12), (Emotional, 0.15)],
+        PeriodScare | PregnancyScare => &[(Fear, 0.25), (Anxiety, 0.20)],
+        GotLost | MissedRide => &[(Anxiety, 0.10), (Irritability, 0.10)],
+        WantToQuitJob | PonderingLife => &[(Dejection, 0.10)],
+        WantToGoOut => &[(Outing, 0.25)],
+        WantToGoHome => &[(Outing, -0.25)],
+        BrosGathering | SisGathering => &[(Social, -0.20), (Elation, 0.10)],
+        FlashOfInspiration => &[(Elation, 0.20)],
+        OnADate | TravelingTogether => &[
+            (Outing, -0.25),
+            (Social, -0.15),
+            (Emotional, -0.10),
+            (Elation, 0.20),
+        ],
+        HavingSexTogether | AsleepTogether => &[(Emotional, -0.15), (Anxiety, -0.10)],
+        // A quarrel the two play out is a story, not a mood.
+        QuarrelingTogether => &[],
+        k if k.together_group() == Some(ActionGroup::Outdoor) => {
+            &[(Outing, -0.25), (Social, -0.10), (Elation, 0.10)]
+        }
+        k => {
+            return match shared_item(k) {
+                Some(item) => {
+                    let mut deltas = give_deltas(item).to_vec();
+                    deltas.push(COMPANY);
+                    deltas
+                }
+                None if k.together_group().is_some() => vec![COMPANY],
+                None => Vec::new(),
+            };
+        }
+    };
+    row.to_vec()
 }
 
 #[cfg(test)]
@@ -940,5 +1065,162 @@ mod tests {
         };
         assert_eq!(h.uses(GivenItem::Cuisine), Some(false));
         assert_eq!(h.uses(GivenItem::Food), None);
+    }
+
+    mod tables {
+        use super::super::*;
+        use crate::drives::Dim::*;
+        use crate::events::EventKind;
+        use crate::types::{GivenItem, UserAction};
+
+        fn give(item: GivenItem) -> UserAction {
+            UserAction::Give {
+                item,
+                name: None,
+                quantity: 1,
+            }
+        }
+
+        #[test]
+        fn a_habit_item_eases_the_craving() {
+            use GivenItem::*;
+            for item in [Cigarette, Alcohol, Herb, Cuisine, Dessert, IceTreat] {
+                assert_eq!(
+                    give_deltas(item),
+                    [(Social, 0.15), (Indulgence, -0.30), (Elation, 0.10)],
+                    "{item:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn medicine_and_coffee_lower_both() {
+            for item in [GivenItem::Medicine, GivenItem::Coffee] {
+                assert_eq!(give_deltas(item), [(Social, -0.15), (Indulgence, -0.15)]);
+            }
+        }
+
+        #[test]
+        fn any_other_gift_is_care() {
+            for item in [GivenItem::Food, GivenItem::MilkTea, GivenItem::Flower] {
+                assert_eq!(
+                    give_deltas(item),
+                    [(Emotional, -0.08), (Elation, 0.12)],
+                    "{item:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn what_an_accepted_action_does_on_its_turn() {
+            let comfort = [(Anxiety, -0.15), (Dejection, -0.10), (Emotional, -0.15)];
+            for action in [
+                UserAction::Hug,
+                UserAction::HugFromBehind,
+                UserAction::Kiss,
+                UserAction::FrenchKiss,
+                UserAction::Pat,
+            ] {
+                assert_eq!(accepted_deltas(&action), comfort, "{action:?}");
+            }
+            assert_eq!(
+                accepted_deltas(&give(GivenItem::Cigarette)),
+                give_deltas(GivenItem::Cigarette)
+            );
+            // An action that starts something together is carried by its
+            // event row, not by the turn; the rest move nothing.
+            for action in [
+                UserAction::SmokeTogether,
+                UserAction::WalkTogether,
+                UserAction::TreatMeal,
+                UserAction::Tip { amount_usd: 5.0 },
+                UserAction::Wink,
+                UserAction::Tease,
+            ] {
+                assert!(accepted_deltas(&action).is_empty(), "{action:?}");
+            }
+        }
+
+        #[test]
+        fn events_move_by_kind() {
+            use EventKind::*;
+            let quarrel = vec![(Irritability, 0.20), (Dejection, 0.10)];
+            for kind in [WantQuarrel, WantQuarrelClient, ScoldedBySuperior] {
+                assert_eq!(event_deltas(kind), quarrel, "{kind:?}");
+            }
+            assert_eq!(
+                event_deltas(GotHitByStranger),
+                [(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
+            );
+            assert_eq!(event_deltas(Irritable), [(Irritability, 0.25)]);
+            for kind in [ExMessage, ExWantsBack] {
+                assert_eq!(event_deltas(kind), [(Anxiety, 0.12), (Emotional, 0.15)]);
+            }
+            for kind in [Unwell, Sick, Hospitalized, PostSurgery] {
+                assert_eq!(event_deltas(kind), [(Dejection, 0.12), (Emotional, 0.15)]);
+            }
+            for kind in [PeriodScare, PregnancyScare] {
+                assert_eq!(event_deltas(kind), [(Fear, 0.25), (Anxiety, 0.20)]);
+            }
+            for kind in [GotLost, MissedRide] {
+                assert_eq!(event_deltas(kind), [(Anxiety, 0.10), (Irritability, 0.10)]);
+            }
+            for kind in [WantToQuitJob, PonderingLife] {
+                assert_eq!(event_deltas(kind), [(Dejection, 0.10)]);
+            }
+            assert_eq!(event_deltas(WantToGoOut), [(Outing, 0.25)]);
+            assert_eq!(event_deltas(WantToGoHome), [(Outing, -0.25)]);
+            for kind in [BrosGathering, SisGathering] {
+                assert_eq!(event_deltas(kind), [(Social, -0.20), (Elation, 0.10)]);
+            }
+            assert_eq!(event_deltas(FlashOfInspiration), [(Elation, 0.20)]);
+            for kind in [OnADate, TravelingTogether] {
+                assert_eq!(
+                    event_deltas(kind),
+                    [
+                        (Outing, -0.25),
+                        (Social, -0.15),
+                        (Emotional, -0.10),
+                        (Elation, 0.20)
+                    ]
+                );
+            }
+            for kind in [HavingSexTogether, AsleepTogether] {
+                assert_eq!(event_deltas(kind), [(Emotional, -0.15), (Anxiety, -0.10)]);
+            }
+        }
+
+        #[test]
+        fn together_kinds_by_what_they_are() {
+            use EventKind::*;
+            // Outdoors.
+            for kind in [HikingTogether, SwimmingTogether] {
+                assert_eq!(
+                    event_deltas(kind),
+                    [(Outing, -0.25), (Social, -0.10), (Elation, 0.10)],
+                    "{kind:?}"
+                );
+            }
+            // One that stands for a give: the item's row, then the company.
+            let mut smoke = give_deltas(GivenItem::Cigarette).to_vec();
+            smoke.push((Social, -0.10));
+            assert_eq!(event_deltas(SmokingTogether), smoke);
+            let mut meal = give_deltas(GivenItem::Cuisine).to_vec();
+            meal.push((Social, -0.10));
+            for kind in [EatingTogether, CookingTogether, FormalDinnerTogether] {
+                assert_eq!(event_deltas(kind), meal, "{kind:?}");
+            }
+            let mut tea = give_deltas(GivenItem::MilkTea).to_vec();
+            tea.push((Social, -0.10));
+            assert_eq!(event_deltas(DrinkingMilkTeaTogether), tea);
+            // Any other: company.
+            for kind in [SingingTogether, CustomTogether, UsingToiletTogether] {
+                assert_eq!(event_deltas(kind), [(Social, -0.10)], "{kind:?}");
+            }
+            // A quarrel is only a story, and most kinds move nothing.
+            for kind in [QuarrelingTogether, Reading, Busy, BusinessTrip, Period] {
+                assert!(event_deltas(kind).is_empty(), "{kind:?}");
+            }
+        }
     }
 }
