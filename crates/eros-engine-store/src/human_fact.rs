@@ -189,7 +189,54 @@ pub struct FactGroup {
     pub facts: Vec<HumanFactRow>,
 }
 
+/// How strongly a `persistence` label says a fact lasts: `stable` most,
+/// `one_off` least. A label outside `PERSISTENCES` ranks with `unknown`.
+fn persistence_rank(persistence: &str) -> u8 {
+    match persistence {
+        "stable" => 4,
+        "ongoing" => 3,
+        "transient" => 1,
+        "one_off" => 0,
+        _ => 2,
+    }
+}
+
 impl FactGroup {
+    /// The user's rows as their groups: rows sharing a `group_id` are one
+    /// group, its members in the order `facts` documents. Groups come out by
+    /// `group_id`, an order that says nothing and only keeps the result the
+    /// same from one call to the next.
+    pub fn fold(mut rows: Vec<HumanFactRow>) -> Vec<FactGroup> {
+        rows.sort_by(|a, b| {
+            a.group_id
+                .cmp(&b.group_id)
+                .then(b.occurrences.cmp(&a.occurrences))
+                .then(a.first_seen_at.cmp(&b.first_seen_at))
+                .then(a.id.cmp(&b.id))
+        });
+        let mut groups: Vec<FactGroup> = Vec::new();
+        for row in rows {
+            match groups.last_mut() {
+                Some(g) if g.group_id == row.group_id => g.facts.push(row),
+                _ => groups.push(FactGroup {
+                    group_id: row.group_id,
+                    facts: vec![row],
+                }),
+            }
+        }
+        groups
+    }
+
+    /// The strongest `persistence` among the members: `stable`, then
+    /// `ongoing`, `unknown`, `transient`, `one_off`.
+    pub fn persistence(&self) -> &str {
+        self.facts
+            .iter()
+            .map(|f| f.persistence.as_str())
+            .max_by_key(|p| persistence_rank(p))
+            .expect("non-empty")
+    }
+
     /// Every member shares it: placement never crosses the realm.
     pub fn roleplay(&self) -> bool {
         self.facts[0].evidence_type == "roleplay_expression"
@@ -679,6 +726,55 @@ mod tests {
             first_seen_at: at(0),
             last_seen_at: at(0),
             group_id: Uuid::new_v4(),
+        }
+    }
+
+    #[test]
+    fn fold_groups_rows_and_orders_members() {
+        let (g1, g2) = (Uuid::new_v4(), Uuid::new_v4());
+        let member = |group_id, occurrences, seen| HumanFactRow {
+            group_id,
+            first_seen_at: at(seen),
+            ..row(occurrences, 1)
+        };
+        let (a, b, c, d) = (
+            member(g1, 1, 3),
+            member(g1, 5, 9),
+            member(g2, 2, 1),
+            member(g1, 5, 2),
+        );
+        let groups = FactGroup::fold(vec![a.clone(), b.clone(), c.clone(), d.clone()]);
+        assert_eq!(groups.len(), 2);
+        let of = |id| groups.iter().find(|g| g.group_id == id).unwrap();
+        assert_eq!(
+            of(g1).facts.iter().map(|f| f.id).collect::<Vec<_>>(),
+            vec![d.id, b.id, a.id],
+            "most occurrences first, ties to the earliest"
+        );
+        assert_eq!(of(g1).occurrences(), 11);
+        assert_eq!(of(g2).facts[0].id, c.id);
+        assert!(FactGroup::fold(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn group_persistence_is_the_strongest_member() {
+        let group = |labels: &[&str]| FactGroup {
+            group_id: Uuid::new_v4(),
+            facts: labels
+                .iter()
+                .map(|p| HumanFactRow {
+                    persistence: (*p).into(),
+                    ..row(1, 1)
+                })
+                .collect(),
+        };
+        let order = ["one_off", "transient", "unknown", "ongoing", "stable"];
+        for (i, strongest) in order.iter().enumerate() {
+            // Whatever the order of the members, the strongest label wins.
+            let mut labels = order[..=i].to_vec();
+            assert_eq!(group(&labels).persistence(), *strongest);
+            labels.reverse();
+            assert_eq!(group(&labels).persistence(), *strongest);
         }
     }
 

@@ -15,8 +15,8 @@
 //!      JSONB instead of a flat `CompanionPersona` DTO
 //!
 //! 2. **Insight extraction prompts** (`facts_user_message`,
-//!    `profile_rebuild_prompt`) — drive the post-process insight-extraction
-//!    pipeline. The schema description constant `PROFILE_REBUILD_SCHEMA`
+//!    `reality_rebuild_prompt`, `kinks_rebuild_prompt`) — drive the post-process insight-extraction
+//!    pipeline. The schema constants `REALITY_PROFILE_SCHEMA` and `KINKS_PROFILE_SCHEMA`
 //!    belongs to the second of these.
 //!
 //! Memory-layer "prompts" are not LLM-driven (the embedding router only) and
@@ -4218,16 +4218,18 @@ pub fn build_mean_prompt(
 // module and future syncs from the closed-source `eros-gateway/src/ai/
 // prompts.rs` have a clear destination.
 
-/// Output contract of the profile rebuild: the keys
-/// `human_insight::project_profile` reads, and the rules for filling them.
+/// Output contract of the rebuild's reality call: the keys of
+/// `human_insight::project_profile` other than `kinks`, and the rules for
+/// filling them (spec 2026-12-21-rebuild-selection-two-calls-and-button-only-
+/// turns-design.md §6).
 ///
 /// Every value is a `<…>` slot, never an example: the projection drops any
 /// value still shaped like a slot, and a concrete example would be copied
 /// back into real rows. `love_values` and `emotional_needs` are single
-/// strings and the four array fields are string arrays, because that is what
+/// strings and the three array fields are string arrays, because that is what
 /// the projection accepts. The accepted `education_level` codes are the
 /// store's `EDUCATION_LEVELS` / `EDUCATION_STATUSES` (a test pins them).
-pub const PROFILE_REBUILD_SCHEMA: &str = r#"
+pub const REALITY_PROFILE_SCHEMA: &str = r#"
 profile schema（真人用户画像；所有字段可选；只输出下列字段，不要新增/编造字段名）：
 {
   "occupation": "<职业与工作状态，含行业、职级与日常细节>",
@@ -4245,26 +4247,42 @@ profile schema（真人用户画像；所有字段可选；只输出下列字段
   "social_pattern": "<社交模式：独处与聚会倾向、线上线下社交习惯>",
   "future_plans": "<近期目标、人生方向与正在筹划的事>",
   "finance_status": "<收入水平、消费习惯与经济压力>",
-  "kinks": ["<性方面的具体玩法或角色设定，每项一个短语>"],
   "ideology": "<政治立场、宗教信仰与价值倾向>",
   "mental_health": "<用户自述的心理与精神健康状况>"
 }
 填写规范：
 - schema 描述的是【真人用户】本人 —— 所有字段都指用户，绝不是 AI 伴侣。
-- 账本是你掌握的关于该用户的全部信息。只填账本清楚支持的字段，没有依据就整个省略该字段，绝不猜测、外推或编造；对已支持的内容尽量写足细节与情境，用完整短语或句子，不要用单个词/标签凑数。
+- 上方列出的事实是你填写的唯一依据。只填这些事实清楚支持的字段，没有依据就整个省略该字段，绝不猜测、外推或编造；对已支持的内容尽量写足细节与情境，用完整短语或句子，不要用单个词/标签凑数。
 - 标为 transient 的事实只反映当下状态，不进任何字段；除非其出现频次标注为 repeated_across_sessions（跨会话反复出现）。
 - interests、personality_traits 每项是 4~12 个汉字、带实际细节的具体短语，不要孤立的单字/双字标签。
-- interests、personality_traits、deal_breakers、kinks 每个数组至多 12 项：按出现频次与新近度挑最重要的；同一数组内不要重复，也不要换措辞重复同一条。
+- interests、personality_traits、deal_breakers 每个数组至多 12 项：按出现频次与新近度挑最重要的；同一数组内不要重复，也不要换措辞重复同一条。
 - love_values、emotional_needs 各写成一个字符串，至多三条命题，用分号隔开。
 - deal_breakers 只收现实生活中的无法接受点；对 AI 说话风格的不满、剧情中的即时反应不算。
-- kinks 保留具体的玩法与角色设定，不要概括成笼统标签；证据来自角色扮演的条目，在短语里写明「角色扮演中」。
-- 证据类型为 roleplay_expression 的事实只能进 kinks，不得进入其它任何字段。
 - ideology 可以依据事实里呈现出的行为，措辞要留有余地；绝不依据用户是谁（年龄、性别、职业、国籍、兴趣、所用语言）推断。
 - mental_health 只记用户自述，不做诊断、不下结论。
 - mbti_guess：用户自报的类型原样填；没有自报时，只有当多条事实里反复出现同一类行为/表达模式，才可基于此谨慎推断，并在值里带「像/偏」措辞；不要凭一两条事实臆断。
-- education 写学校、专业等具体信息；education_level 是编码对象：level 取 secondary_or_below（高中及以下）、associate（大专）、bachelor（本科）、master（硕士）、doctorate（博士）之一，status 取 enrolled（在读）、graduated（已毕业）之一；账本只支持其中一项时只写那一项，不要写这些代码之外的值。
+- education 写学校、专业等具体信息；education_level 是编码对象：level 取 secondary_or_below（高中及以下）、associate（大专）、bachelor（本科）、master（硕士）、doctorate（博士）之一，status 取 enrolled（在读）、graduated（已毕业）之一；事实只支持其中一项时只写那一项，不要写这些代码之外的值。
 - 只输出上表列出的字段名，不要新增、不要改名。
-- 仅输出一个紧凑的 JSON 对象（不要缩进或换行），不要 markdown、不要解释；账本里没有任何可写的内容时输出 {}。
+- 仅输出一个紧凑的 JSON 对象（不要缩进或换行），不要 markdown、不要解释；没有任何可写的内容时输出 {}。
+"#;
+
+/// Output contract of the rebuild's kinks call: the one key `kinks`, and the
+/// rules for filling it (spec 2026-12-21-rebuild-selection-two-calls-and-
+/// button-only-turns-design.md §6). The value is a `<…>` slot, as in
+/// `REALITY_PROFILE_SCHEMA`.
+pub const KINKS_PROFILE_SCHEMA: &str = r#"
+profile schema（真人用户画像中的一个字段；只输出这一个字段，不要新增/编造字段名）：
+{
+  "kinks": ["<性方面的具体玩法或角色设定，每项一个短语>"]
+}
+填写规范：
+- schema 描述的是【真人用户】本人，绝不是 AI 伴侣。
+- 上方列出的事实是你填写的唯一依据。只写这些事实清楚支持的条目，没有依据就输出 {}，绝不猜测、外推或编造。
+- 标为 transient 的事实只反映当下状态，不写入；除非其出现频次标注为 repeated_across_sessions（跨会话反复出现）。
+- kinks 保留具体的玩法与角色设定，不要概括成笼统标签；证据类型为 roleplay_expression 的条目，在短语里写明「角色扮演中」。
+- kinks 至多 12 项：按出现频次与新近度挑最重要的；不要重复，也不要换措辞重复同一条。
+- 只输出上表列出的字段名，不要新增、不要改名。
+- 仅输出一个紧凑的 JSON 对象（不要缩进或换行），不要 markdown、不要解释；没有任何可写的内容时输出 {}。
 "#;
 
 /// Build the *user* message for the facts-extraction call: just the turn,
@@ -4274,21 +4292,55 @@ pub fn facts_user_message(user_msg: &str, assistant_msg: &str) -> String {
     format!("用户: {user_msg}\nAI:   {assistant_msg}")
 }
 
-/// Profile-rebuild prompt: a single user message holding the user's whole
-/// fact ledger (rendered by the caller, grouped by domain) and
-/// `PROFILE_REBUILD_SCHEMA`. The previous profile is deliberately not an
-/// input; the model's JSON replaces the row and is parsed by
-/// `human_insight::project_profile`.
-pub fn profile_rebuild_prompt(ledger: &str) -> String {
+/// Appended to a rebuild prompt whose input left part of the ledger out.
+const SELECTION_NOTE: &str = "（账本较长，以上是按重要性选出的一部分，不是全部。）";
+
+/// The rebuild's reality call: a single user message holding the selected
+/// reality facts (rendered by the caller, grouped by domain) and
+/// `REALITY_PROFILE_SCHEMA`. `complete` is false when the selection left
+/// groups out, and the prompt then says so. The previous profile is
+/// deliberately not an input; the model's JSON replaces the reality half of
+/// the row and is parsed by `human_insight::project_profile`.
+pub fn reality_rebuild_prompt(ledger: &str, complete: bool) -> String {
+    let note = if complete { "" } else { SELECTION_NOTE };
     format!(
-        "以下是【真人用户】的完整证据账本，按领域分组（## 领域）；每行是一条事实，\
-         附证据类型、持久性、出现频次与最近出现日期：\n\
-         {ledger}\n\n\
-         请只根据上方账本，填充以下 schema 中账本能支持的字段。\
+        "以下是【真人用户】证据账本中的现实事实，按领域分组（## 领域）；每行是一条事实\
+         （意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期：\n\
+         {ledger}\n{note}\n\
+         请只根据上方事实，填充以下 schema 中这些事实能支持的字段。\
          schema 描述的是【真人用户】本人，绝不是 AI 伴侣：\n\
-         {PROFILE_REBUILD_SCHEMA}",
+         {REALITY_PROFILE_SCHEMA}",
     )
 }
+
+/// The rebuild's kinks call: a single user message holding what the user
+/// stated or did in reality about sex (`stated`) and what they played out
+/// (`roleplay`), each rendered by the caller, and `KINKS_PROFILE_SCHEMA`. An
+/// empty block is left out with its label. `complete` is as for
+/// `reality_rebuild_prompt`.
+pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, complete: bool) -> String {
+    let block = |label: &str, text: &str| {
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!("\n【{label}】\n{text}\n")
+        }
+    };
+    let note = if complete { "" } else { SELECTION_NOTE };
+    format!(
+        "以下是【真人用户】在性与亲密偏好方面的证据，分两部分，各按领域分组（## 领域）；\
+         每行是一条事实（意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期。\n\
+         {}{}{note}\n\
+         请只根据上方事实填写以下 schema。schema 描述的是【真人用户】本人，绝不是 AI 伴侣：\n\
+         {KINKS_PROFILE_SCHEMA}",
+        block(STATED_BLOCK, stated),
+        block(ROLEPLAY_BLOCK, roleplay),
+    )
+}
+
+/// The labels of the kinks prompt's two blocks.
+pub(crate) const STATED_BLOCK: &str = "现实中的表述与行为";
+pub(crate) const ROLEPLAY_BLOCK: &str = "角色扮演中的表现";
 
 /// System prompt of the relationship-arc rewrite (`arc_rewrite`). Engine-owned:
 /// the task block supplies only the model and its parameters. The engine
@@ -6119,10 +6171,10 @@ mod tests {
         "mental_health",
     ];
 
-    /// `(key, value text)` for every top-level line of the schema block: a
+    /// `(key, value text)` for every top-level line of a schema block: a
     /// two-space indent, then `"key": <value>`.
-    fn profile_schema_entries() -> Vec<(&'static str, &'static str)> {
-        PROFILE_REBUILD_SCHEMA
+    fn schema_entries(schema: &'static str) -> Vec<(&'static str, &'static str)> {
+        schema
             .lines()
             .filter_map(|l| l.strip_prefix("  \""))
             .filter_map(|l| l.split_once("\":"))
@@ -6130,80 +6182,121 @@ mod tests {
             .collect()
     }
 
+    const REBUILD_SCHEMAS: [&str; 2] = [REALITY_PROFILE_SCHEMA, KINKS_PROFILE_SCHEMA];
+
     #[test]
-    fn profile_rebuild_prompt_contains_ledger_and_schema() {
+    fn the_reality_prompt_holds_the_ledger_then_its_schema() {
         let ledger = "## career\n- 用户做后端开发（explicit_statement，stable）";
-        let p = profile_rebuild_prompt(ledger);
+        let p = reality_rebuild_prompt(ledger, true);
         assert!(p.contains(ledger), "ledger must be embedded verbatim: {p}");
+        assert!(p.contains(REALITY_PROFILE_SCHEMA), "{p}");
         assert!(
-            p.contains(PROFILE_REBUILD_SCHEMA),
-            "schema must be embedded: {p}"
-        );
-        assert!(
-            p.find(ledger) < p.find(PROFILE_REBUILD_SCHEMA),
+            p.find(ledger) < p.find(REALITY_PROFILE_SCHEMA),
             "the model reads the ledger before the schema"
         );
         assert!(p.contains("真人用户"), "subject must be named: {p}");
     }
 
     #[test]
-    fn profile_rebuild_schema_caps_arrays_and_asks_compact_json() {
+    fn the_kinks_prompt_holds_its_blocks_then_its_schema() {
+        let (stated, roleplay) = ("## kink\n- 说过喜欢被绑", "## kink\n- 剧情里扮演医生");
+        let p = kinks_rebuild_prompt(stated, roleplay, true);
+        let at = |needle: &str| p.find(needle).unwrap_or_else(|| panic!("{needle}: {p}"));
+        assert!(at("【现实中的表述与行为】") < at(stated));
+        assert!(at(stated) < at("【角色扮演中的表现】"));
+        assert!(at("【角色扮演中的表现】") < at(roleplay));
+        assert!(at(roleplay) < at(KINKS_PROFILE_SCHEMA));
+        assert!(p.contains("真人用户"));
+    }
+
+    #[test]
+    fn an_absent_block_is_not_labelled() {
+        let only_roleplay = kinks_rebuild_prompt("", "## kink\n- 剧情里扮演医生", true);
+        assert!(!only_roleplay.contains("【现实中的表述与行为】"));
+        assert!(only_roleplay.contains("【角色扮演中的表现】"));
+        let only_stated = kinks_rebuild_prompt("## kink\n- 说过喜欢被绑", "", true);
+        assert!(only_stated.contains("【现实中的表述与行为】"));
+        assert!(!only_stated.contains("【角色扮演中的表现】"));
+    }
+
+    /// Spec §6: neither prompt says its input is the whole ledger, and a
+    /// selection that left groups out is named as one.
+    #[test]
+    fn neither_prompt_calls_its_input_complete() {
+        for complete in [true, false] {
+            for p in [
+                reality_rebuild_prompt("## career\n- x", complete),
+                kinks_rebuild_prompt("## kink\n- x", "## kink\n- y", complete),
+            ] {
+                for whole in ["完整证据账本", "完整账本", "全部信息"] {
+                    assert!(!p.contains(whole), "{whole}: {p}");
+                }
+                assert_eq!(p.contains(SELECTION_NOTE), !complete, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_rebuild_schemas_cap_arrays_and_ask_compact_json() {
         // The projection enforces the same cap at write time (#463); the two
         // must quote one number.
         let cap = format!(
             "至多 {} 项",
             eros_engine_store::human_insight::PROFILE_LIST_MAX_ITEMS
         );
-        assert!(
-            PROFILE_REBUILD_SCHEMA.contains(&cap),
-            "array cap must be stated: {PROFILE_REBUILD_SCHEMA}"
-        );
-        assert!(
-            PROFILE_REBUILD_SCHEMA.contains("不要重复"),
-            "the no-duplicates rule must be stated"
-        );
-        assert!(
-            PROFILE_REBUILD_SCHEMA.contains("紧凑"),
-            "compact JSON must be asked for"
-        );
+        for schema in REBUILD_SCHEMAS {
+            assert!(schema.contains(&cap), "array cap must be stated: {schema}");
+            assert!(schema.contains("不要重复"), "{schema}");
+            assert!(schema.contains("紧凑"), "compact JSON must be asked for");
+        }
     }
 
     #[test]
-    fn profile_rebuild_schema_has_no_copyable_examples() {
-        for marker in ["例：", "例:", "深圳"] {
-            assert!(
-                !PROFILE_REBUILD_SCHEMA.contains(marker),
-                "schema must not carry example values ({marker})"
-            );
-        }
-        let entries = profile_schema_entries();
-        assert!(!entries.is_empty());
-        for (key, value) in entries {
-            // Quoted segments sit at odd positions; only the object keys of
-            // `education_level` may be bare words, everything else is a slot.
-            for seg in value.split('"').skip(1).step_by(2) {
+    fn the_rebuild_schemas_have_no_copyable_examples() {
+        for schema in REBUILD_SCHEMAS {
+            for marker in ["例：", "例:", "深圳"] {
                 assert!(
-                    seg == "level"
-                        || seg == "status"
-                        || (seg.starts_with('<')
-                            && seg.ends_with('>')
-                            && eros_engine_store::human_insight::is_placeholder(seg)),
-                    "{key}: {seg:?} must be a <…> placeholder the engine drops"
+                    !schema.contains(marker),
+                    "schema must not carry example values ({marker})"
                 );
+            }
+            let entries = schema_entries(schema);
+            assert!(!entries.is_empty());
+            for (key, value) in entries {
+                // Quoted segments sit at odd positions; only the object keys
+                // of `education_level` may be bare words, everything else is
+                // a slot.
+                for seg in value.split('"').skip(1).step_by(2) {
+                    assert!(
+                        seg == "level"
+                            || seg == "status"
+                            || (seg.starts_with('<')
+                                && seg.ends_with('>')
+                                && eros_engine_store::human_insight::is_placeholder(seg)),
+                        "{key}: {seg:?} must be a <…> placeholder the engine drops"
+                    );
+                }
             }
         }
     }
 
+    /// Between them the two schemas list exactly the profile's keys: `kinks`
+    /// in its own, every other key in the reality one.
     #[test]
-    fn profile_rebuild_schema_lists_exactly_the_2_0_keys() {
-        let mut keys: Vec<&str> = profile_schema_entries()
-            .into_iter()
-            .map(|(k, _)| k)
+    fn the_two_schemas_split_exactly_the_2_0_keys() {
+        let keys = |schema| -> Vec<&str> {
+            let mut k: Vec<&str> = schema_entries(schema).into_iter().map(|(k, _)| k).collect();
+            k.sort_unstable();
+            k
+        };
+        let mut want: Vec<&str> = PROFILE_KEYS
+            .iter()
+            .copied()
+            .filter(|k| *k != "kinks")
             .collect();
-        keys.sort_unstable();
-        let mut want = PROFILE_KEYS.to_vec();
         want.sort_unstable();
-        assert_eq!(keys, want);
+        assert_eq!(keys(REALITY_PROFILE_SCHEMA), want);
+        assert_eq!(keys(KINKS_PROFILE_SCHEMA), vec!["kinks"]);
         for gone in [
             "matching_preferences",
             "preferred_gender",
@@ -6213,19 +6306,32 @@ mod tests {
             "hometown",
             "nationality",
         ] {
-            assert!(
-                !PROFILE_REBUILD_SCHEMA.contains(&format!("\"{gone}\"")),
-                "retired key {gone} must not be described"
-            );
+            for schema in REBUILD_SCHEMAS {
+                assert!(
+                    !schema.contains(&format!("\"{gone}\"")),
+                    "retired key {gone} must not be described"
+                );
+            }
         }
     }
 
+    /// The reality call cannot be told to write `kinks`, and has no roleplay
+    /// rule to break: no roleplay line is in its input.
     #[test]
-    fn profile_rebuild_schema_codes_match_store_enums() {
+    fn the_reality_schema_has_no_kinks_and_no_roleplay_rule() {
+        assert!(!REALITY_PROFILE_SCHEMA.contains("kinks"));
+        assert!(!REALITY_PROFILE_SCHEMA.contains("roleplay_expression"));
+        assert!(!REALITY_PROFILE_SCHEMA.contains("角色扮演"));
+        assert!(KINKS_PROFILE_SCHEMA.contains("roleplay_expression"));
+        assert!(KINKS_PROFILE_SCHEMA.contains("「角色扮演中」"));
+    }
+
+    #[test]
+    fn the_reality_schema_codes_match_store_enums() {
         use eros_engine_store::human_insight::{EDUCATION_LEVELS, EDUCATION_STATUSES};
         for code in EDUCATION_LEVELS.iter().chain(EDUCATION_STATUSES) {
             assert!(
-                PROFILE_REBUILD_SCHEMA.contains(code),
+                REALITY_PROFILE_SCHEMA.contains(code),
                 "schema must name the accepted code {code}"
             );
         }

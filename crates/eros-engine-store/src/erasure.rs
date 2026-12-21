@@ -57,8 +57,8 @@ const BY_MESSAGE: &str = "message_id IN (SELECT m.id FROM engine.chat_messages m
 /// report should have counted.
 const DERIVED: &[(&str, &str)] = &[
     // The state row is the lock anchor that serializes this erase against an
-    // in-flight profile write (`HumanInsightRepo::replace_profile_if_claimed`
-    // writes under a `FOR UPDATE` on it). It must be deleted first: the delete
+    // in-flight profile write (`HumanInsightRepo::write_halves_if_claimed` and
+    // its siblings write under a `FOR UPDATE` on it). It must be deleted first: the delete
     // waits for a write that holds the lock, and the `human_insights` delete
     // below then removes the row that write committed.
     ("human_profile_state", BY_USER),

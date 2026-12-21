@@ -715,6 +715,114 @@ impl UserAction {
             .undressed_by_fkk(fkk, romance_compatible)
     }
 
+    /// Whether the action holds words the user typed: the text of a `custom`
+    /// or a `custom_together`, a `name` given to a gift, an outfit, a dance or
+    /// an act, a `gift`'s name, a `date`'s place and content. An action without
+    /// any is one the engine words whole, from the button the user pressed.
+    pub fn carries_user_words(&self) -> bool {
+        let typed = |s: &str| !s.trim().is_empty();
+        match self {
+            UserAction::Custom { text } | UserAction::CustomTogether { text } => typed(text),
+            UserAction::Give { name, .. }
+            | UserAction::AskDancing { name, .. }
+            | UserAction::AskWear { name, .. }
+            | UserAction::DanceTogether { name, .. }
+            | UserAction::DanceNakedTogether { name, .. }
+            | UserAction::SexTogether { name, .. } => name.as_deref().is_some_and(typed),
+            UserAction::Gift { name, .. } => typed(name),
+            UserAction::Date { place, content, .. } => typed(place) || typed(content),
+            // Every other action, by name: one added later has to be placed
+            // on one side before this compiles.
+            UserAction::Kiss
+            | UserAction::Hug
+            | UserAction::Touch
+            | UserAction::Lick
+            | UserAction::FrenchKiss
+            | UserAction::HugFromBehind
+            | UserAction::Tease
+            | UserAction::Pat
+            | UserAction::Wink
+            | UserAction::Blink
+            | UserAction::AskMassage
+            | UserAction::Photo
+            | UserAction::Bluff
+            | UserAction::Threaten
+            | UserAction::Trick
+            | UserAction::Strip
+            | UserAction::AskStrip
+            | UserAction::ShowerTogether
+            | UserAction::BathTogether
+            | UserAction::SaunaTogether
+            | UserAction::ToiletTogether
+            | UserAction::SmokeTogether
+            | UserAction::FallAsleepTogether
+            | UserAction::WalkTogether
+            | UserAction::SmokeWeedTogether
+            | UserAction::JogTogether
+            | UserAction::YogaTogether
+            | UserAction::StargazeTogether
+            | UserAction::RideHorseTogether
+            | UserAction::StreakTogether
+            | UserAction::DrinkTogether
+            | UserAction::Propose
+            | UserAction::BreakUp
+            | UserAction::HotSpringTogether
+            | UserAction::FightTogether
+            | UserAction::WorkoutTogether
+            | UserAction::SwimTogether
+            | UserAction::ScubaDiveTogether
+            | UserAction::SurfTogether
+            | UserAction::WindsurfTogether
+            | UserAction::CycleTogether
+            | UserAction::HikeTogether
+            | UserAction::SkiTogether
+            | UserAction::AdventureTogether
+            | UserAction::PlayWithFireTogether
+            | UserAction::SingTogether
+            | UserAction::SkinnyDipTogether
+            | UserAction::FreeDiveTogether
+            | UserAction::SurfNakedTogether
+            | UserAction::CommitCrimeTogether
+            | UserAction::FishTogether
+            | UserAction::RideHorseNakedTogether
+            | UserAction::YogaNakedTogether
+            | UserAction::HikeNakedTogether
+            | UserAction::SkiNakedTogether
+            | UserAction::HotSpringNakedTogether
+            | UserAction::MassageTogether
+            | UserAction::MassageNakedTogether
+            | UserAction::DiscoTogether
+            | UserAction::RockClimbTogether
+            | UserAction::MushroomTogether
+            | UserAction::SunbatheTogether
+            | UserAction::ViewHouseTogether
+            | UserAction::HotpotTogether
+            | UserAction::HighSpeedRailTogether
+            | UserAction::TreatMeal
+            | UserAction::TreatMilkTea
+            | UserAction::AskTreatMeal
+            | UserAction::AskTreatMilkTea
+            | UserAction::CookTogether
+            | UserAction::SparTogether
+            | UserAction::QuarrelTogether
+            | UserAction::BuyCarTogether
+            | UserAction::CampTogether
+            | UserAction::BbqTogether
+            | UserAction::HuntTogether
+            | UserAction::FarmTogether
+            | UserAction::CatchFishTogether
+            | UserAction::CatchFishNakedTogether
+            | UserAction::SeafoodTogether
+            | UserAction::Challenge
+            | UserAction::Bet
+            | UserAction::PlayMahjong
+            | UserAction::PlayPoker
+            | UserAction::ChallengeCooking
+            | UserAction::AskWearAccessory { .. }
+            | UserAction::Tip { .. } => false,
+        }
+    }
+
     /// The user's own words of a `custom_together`, a `sex_together`'s act
     /// name, or the words of a dance together that names its style: what the
     /// event it places is about. `None` for every other action.
@@ -2411,6 +2519,57 @@ mod tests {
             assert_eq!(a.consumed(), None, "{a:?}");
             assert_eq!(a.status_ask(), None, "{a:?}");
             assert_eq!(a.together_text(), None, "{a:?}");
+        }
+    }
+
+    /// An action carries the user's words exactly when one of its free-text
+    /// fields (`name`, `text`, `place`, `content`) holds more than blanks. Read
+    /// off the stored shape, so an action added with such a field is caught.
+    #[test]
+    fn a_typed_name_or_text_is_the_users_words() {
+        let by_shape = |a: &UserAction| {
+            let v = serde_json::to_value(a).unwrap();
+            ["name", "text", "place", "content"].iter().any(|k| {
+                v.get(k)
+                    .and_then(|x| x.as_str())
+                    .is_some_and(|s| !s.trim().is_empty())
+            })
+        };
+        for a in all_actions() {
+            assert_eq!(a.carries_user_words(), by_shape(&a), "{a:?}");
+        }
+        assert!(!UserAction::Hug.carries_user_words());
+        let custom = |text: &str| UserAction::Custom { text: text.into() };
+        assert!(custom("摸头").carries_user_words());
+        assert!(!custom("  ").carries_user_words());
+        assert!(UserAction::CustomTogether {
+            text: "看电影".into()
+        }
+        .carries_user_words());
+        // Every action with an optional name: none, blanks, a name.
+        for name in [None, Some("  "), Some("x")] {
+            let n = name.map(str::to_owned);
+            let named = [
+                UserAction::Give {
+                    item: GivenItem::Food,
+                    name: n.clone(),
+                    quantity: 1,
+                },
+                serde_json::from_value(serde_json::json!({"type": "ask_wear", "name": n})).unwrap(),
+                serde_json::from_value(serde_json::json!({"type": "ask_dancing", "name": n}))
+                    .unwrap(),
+                serde_json::from_value(serde_json::json!({"type": "dance_together", "name": n}))
+                    .unwrap(),
+                serde_json::from_value(
+                    serde_json::json!({"type": "dance_naked_together", "name": n}),
+                )
+                .unwrap(),
+                serde_json::from_value(serde_json::json!({"type": "sex_together", "name": n}))
+                    .unwrap(),
+            ];
+            for a in named {
+                assert_eq!(a.carries_user_words(), name == Some("x"), "{a:?}");
+            }
         }
     }
 
