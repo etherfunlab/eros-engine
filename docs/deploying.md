@@ -89,6 +89,8 @@ docker compose up -d engine
 
 **Upgrading an existing deployment across v1.6.x–v1.7.2?** That range is a four-release chain whose migrations are each safe only against the code one hop earlier — skipping a hop breaks live traffic for the length of the rollout (lost writes on some paths, failed reads on others). Read [migrating/v1-7-2-llm-generations.md](migrating/v1-7-2-llm-generations.md) before jumping versions. (Fresh installs are exempt.)
 
+**Upgrading from before v3.1.4?** The baseline holds the v3.1.5 schema, and `migrate` refuses a database whose migration history stops earlier. Upgrade to v3.1.5 first, then to the current release. See [migrating/v3-2-0-migration-baseline.md](migrating/v3-2-0-migration-baseline.md).
+
 At least one auth source must be wired — `SUPABASE_URL` (or `SUPABASE_JWKS_URL`) for asymmetric JWKS validation, or a non-empty legacy `SUPABASE_JWT_SECRET`. With neither, the engine refuses to boot — by design, so a misconfigured deploy fails loudly instead of silently rejecting every request.
 
 **Model config:** the image bakes the sanitized `examples/model_config.toml` at `/etc/eros-engine/model_config.toml` and presets `MODEL_CONFIG_PATH` to it, so the container boots as-is. Note the baked example includes live `[tasks.world_*]` sections — harmless with zero world enrollments (no LLM calls), but the world sweepers do run; set `WORLD_DISABLED=true` if you want the [World system](world-system.md) fully inert. It also enables `[tasks.group_director]`; remove that block and every member of a group answers in join order (see [Group chat → The director](group-chat.md#the-director)).

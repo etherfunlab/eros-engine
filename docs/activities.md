@@ -503,6 +503,6 @@ row are chat data, which neither touches.
 - `crates/eros-engine-llm/src/model_config.rs`: `resolve_activity_judge`,
   `ACTIVITY_JUDGE_MIN_TOKENS`.
 - `crates/eros-engine-server/src/state.rs`: the three `AFFINITY_ACTIVITY_*` knobs.
-- `crates/eros-engine-store/migrations/0085_activities.sql`.
+- `crates/eros-engine-store/migrations/0000_baseline.sql`.
 - Design spec:
   [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md).

@@ -521,5 +521,4 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - `crates/eros-engine-server/src/backfill.rs` — the `backfill-dreaming` subcommand
 - `crates/eros-engine-server/src/pipeline/handlers.rs` — recall and prompt injection
 - `crates/eros-engine-server/src/pipeline/voice.rs` — the voice bootstrap snapshot and per-turn recall
-- `crates/eros-engine-store/migrations/0000_baseline.sql` — `companion_memories` and its indexes
-- `crates/eros-engine-store/migrations/0082_relationship_memory.sql` — the five relationship tables
+- `crates/eros-engine-store/migrations/0000_baseline.sql` — `companion_memories` and its indexes, and the five relationship tables

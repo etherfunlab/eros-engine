@@ -467,6 +467,6 @@ ORDER BY e.created_at DESC, e.stage;
 - `crates/eros-engine-server/src/routes/user_rows.rs` —— 用户本人的事实与记忆列表和删除
 - `crates/eros-engine-server/src/routes/companion.rs` —— `GET /comp/user/{user_id}/profile`
 - `crates/eros-engine-llm/src/model_config.rs` —— `resolve_insight_extract`、`resolve_profile_rebuild`、`validate_structuring_prompt_unset`
-- `crates/eros-engine-store/migrations/0079_human_facts.sql`、`0080_human_facts_backfill.sql`、`0081_insights_2_cleanup.sql`、`0084_row_deletions.sql`
+- `crates/eros-engine-store/migrations/0000_baseline.sql`
 - `examples/model_config.toml` —— `[tasks.insight_extraction]` 与 `[tasks.profile_rebuild]`
 - 设计：[2026-10-26-insights-2-fact-ledger-design.md](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md)、[2026-11-10-row-deletion-and-deletion-stream-design.md](superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md)

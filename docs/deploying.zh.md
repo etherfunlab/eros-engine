@@ -89,6 +89,8 @@ docker compose up -d engine
 
 **已有部署要跨 v1.6.x–v1.7.2 升级？** 这段是一条四个版本的链，每个迁移只对前一跳的代码安全——跳过任何一跳，rollout 期间线上流量就会出问题——有的路径丢写入，有的路径读全挂。跨版本前先读 [migrating/v1-7-2-llm-generations.md](migrating/v1-7-2-llm-generations.md)（英文；全新安装不受影响）。
 
+**要从 v3.1.4 之前的版本升级？** 基线是 v3.1.5 的 schema，迁移历史停在它之前的数据库会被 `migrate` 拒绝。先升到 v3.1.5，再升到当前版本。见 [migrating/v3-2-0-migration-baseline.md](migrating/v3-2-0-migration-baseline.md)（英文）。
+
 至少要接一个 auth 来源——非对称 JWKS 校验用 `SUPABASE_URL`（或 `SUPABASE_JWKS_URL`），或者一个非空的旧版 `SUPABASE_JWT_SECRET`。两者都没有时引擎会拒绝启动——这是刻意设计，让配错的部署直接报错，而不是默默拒掉每一个请求。
 
 **模型配置：**镜像把脱敏过的 `examples/model_config.toml` 烧在 `/etc/eros-engine/model_config.toml`，并预设了 `MODEL_CONFIG_PATH` 指向它，所以容器开箱即可启动。注意烧进去的示例带有生效的 `[tasks.world_*]` section——零注册时无害（不会有 LLM 调用），但世界 sweeper 会跑起来；想让[世界系统](world-system.zh.md)完全不动就设 `WORLD_DISABLED=true`。示例同时启用了 `[tasks.group_director]`；删掉这个 section，群里的每位成员就按加入顺序依次回答（见[群聊 → 导演](group-chat.zh.md#导演)）。

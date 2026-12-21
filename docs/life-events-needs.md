@@ -4288,5 +4288,5 @@ choice's session with the two wordings in
   and her sleep read; `latest_scopes`,
   the scopes the romantic choices judge a pair by.
 - `crates/eros-engine-store/migrations/0000_baseline.sql`: the events and choices
-  tables, the needs index, and the widened affinity `event_type` check (folded
-  from the pre-baseline chain); `0089_persona_events_cycle_idx.sql`: the cycle's index.
+  tables, the needs index, the cycle's index, and the widened affinity
+  `event_type` check.

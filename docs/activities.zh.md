@@ -379,5 +379,5 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 - `crates/eros-engine-store/src/story.rs`：`life_events` 与 `chat_evidence` 把约会排除在外。
 - `crates/eros-engine-llm/src/model_config.rs`：`resolve_activity_judge`、`ACTIVITY_JUDGE_MIN_TOKENS`。
 - `crates/eros-engine-server/src/state.rs`：三个 `AFFINITY_ACTIVITY_*` 旋钮。
-- `crates/eros-engine-store/migrations/0085_activities.sql`。
+- `crates/eros-engine-store/migrations/0000_baseline.sql`。
 - 设计 spec：[2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md)。
