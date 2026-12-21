@@ -670,8 +670,16 @@ pub(crate) async fn run_affinity_turn(
 
     // Last, so the ask's own generation never delays the feeling clause.
     if committed.is_some() && judged {
-        super::life_choice::maybe_ask(state, session_id, user_id, instance_id, persona, woken)
-            .await;
+        super::life_choice::maybe_ask(
+            state,
+            session_id,
+            user_id,
+            instance_id,
+            persona,
+            user_message_id,
+            woken,
+        )
+        .await;
     }
 }
 

@@ -36659,6 +36659,31 @@ data: [DONE]\n\n"
             .await;
         }
 
+        /// A user row in the parent `ago` before now carrying `state` as its
+        /// snapshot, with no turn: her state, which this scene's PDE judge
+        /// makes her asks read.
+        async fn seed_state(&self, ago: chrono::Duration, state: &eros_engine_core::drives::State) {
+            let umid: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', '在吗', now() - make_interval(secs => $2)) RETURNING id",
+            )
+            .bind(self.parent)
+            .bind(ago.num_seconds() as f64)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            eros_engine_store::chat::ChatRepo { pool: &self.pool }
+                .set_needs(
+                    umid,
+                    &eros_engine_core::needs::snapshot_json(
+                        state,
+                        &eros_engine_core::needs::Marks::default(),
+                    ),
+                )
+                .await
+                .unwrap();
+        }
+
         /// (kind, status) of every life choice of the parent or the date.
         async fn life_choices(&self) -> Vec<(String, String)> {
             sqlx::query_as(
@@ -37345,6 +37370,13 @@ data: [DONE]\n\n"
         assert!(s.life_choices().await.is_empty());
 
         s.end().await;
+        // Her state wants bed: at rest an hour before the run, playful now.
+        use eros_engine_core::drives::{Dim, State};
+        s.seed_state(chrono::Duration::hours(1), &State::at_rest(0))
+            .await;
+        let mut playful = State::at_rest(0);
+        playful.base.set(Dim::Play, 0.70);
+        s.seed_state(chrono::Duration::zero(), &playful).await;
         s.judged_main_chat_turn().await;
         assert_eq!(
             s.life_choices().await,
@@ -37386,6 +37418,13 @@ data: [DONE]\n\n"
             })))
             .mount(&s.mock)
             .await;
+        // Her state wants out: at rest an hour before the run, then high.
+        use eros_engine_core::drives::{Dim, State};
+        s.seed_state(chrono::Duration::hours(1), &State::at_rest(0))
+            .await;
+        let mut restless = State::at_rest(0);
+        restless.base.set(Dim::Outing, 0.70);
+        s.seed_state(chrono::Duration::zero(), &restless).await;
 
         for _ in 0..3 {
             s.judged_main_chat_turn().await;
