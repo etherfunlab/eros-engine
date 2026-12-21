@@ -51,7 +51,7 @@ life event, which does take her offline, is a nap and is renamed so.
 
 **Goals.**
 
-1. Eight dimensions of her state, continuous inside the engine, read
+1. Ten dimensions of her state, continuous inside the engine, read
    everywhere outside it as `low` / `mid` / `high`.
 2. Every dimension that reaches a prompt has a path the user can reach that
    brings it down *(owner's acceptance rule)*.
@@ -65,7 +65,7 @@ life event, which does take her offline, is a nap and is renamed so.
 6. The Drivesoid dynamics land first as a faithful, unwired port; the
    engine's own version is built on top of it *(owner's order of work)*.
 
-**Non-goals.** Drivesoid's dimensions outside the eight (§5.1). A classifier
+**Non-goals.** Drivesoid's dimensions outside the ten (§5.1). A classifier
 task of its own. Labels on the persona's own replies. Needs in a deployment
 with no judge, in group chat, or written by a voice call. Any change to
 affinity, goodwill or fame. Any change to when dreaming runs. Need levels
@@ -87,7 +87,7 @@ read by ghost rules or picture rules. New factors on the event draw.
 
 | Decision | Ruling |
 |---|---|
-| Dimensions | The four needs plus Drivesoid's four negative feelings |
+| Dimensions | The four needs, Drivesoid's four negative feelings, and two positive ones, `elation` and `play` |
 | The four needs | Kept, moved onto the new dynamics, still read as three levels |
 | Who labels a turn | The PDE judge, in its verdict; no added LLM call |
 | How a need shows | The reply's `此刻的需要` line, on a rhythm |
@@ -102,7 +102,11 @@ read by ghost rules or picture rules. New factors on the event draw.
 | Who sleeps | A persona whose card sets `timezone`; no fallback clock |
 | A message in her sleep | She is woken and replies |
 | A chat running past her bedtime | Keeps her up; asleep after 30 quiet minutes |
-| The mood layer | The four feelings, `social` and `emotional`; not `outing`, not `indulgence` |
+| The mood layer | The six feelings, `social` and `emotional`; not `outing`, not `indulgence` |
+| A positive feeling | Leaves the reply length alone; its `[mood]` line gives way to a negative feeling's |
+| A wait with more at stake | After a `vulnerable` message only, not an `affectionate` one |
+| `social` at `low` | Only from what she accepts and what happens to her; a chat brings it to rest and no further |
+| The copy | Fixed in §9.6 |
 | `social` over a long absence | Rises to a cap and holds until the user is back |
 | The `asleep` event | Renamed `napping`, the wire name included |
 | While she sleeps | No event draw, no life-choice ask from her |
@@ -158,7 +162,7 @@ The owner picked A.
 
 ### 5.1 Dimensions
 
-Eight values in `0..=1`.
+Ten values in `0..=1`.
 
 | Dimension | Kind | What `high` is |
 |---|---|---|
@@ -170,10 +174,14 @@ Eight values in `0..=1`.
 | `dejection` | feeling | low |
 | `irritability` | feeling | on edge |
 | `fear` | feeling | afraid |
+| `elation` | feeling, positive | in high spirits |
+| `play` | feeling, positive | in the mood to play |
 
 A **need** rests in the middle and means something at both ends, as today.
-A **feeling** rests low and means something only as it rises. The four
-feelings are Drivesoid's `NEG_DIMS`, taken with their parameters.
+A **feeling** rests low and means something only as it rises. Four are
+negative, Drivesoid's `NEG_DIMS`; two are positive, its `elation` and
+`play`. All six come with Drivesoid's parameters. Where this document says
+"negative feeling" it means the four.
 
 Not taken from Drivesoid, and why:
 
@@ -183,7 +191,6 @@ Not taken from Drivesoid, and why:
 | `vitality`, `fatigue` | No label moves `vitality`; sleep is modelled in §11 without a fatigue value |
 | `longing`, `seeking` | `social` is this, and takes `longing`'s inputs |
 | `contentment` | The same thing as `emotional` at `low` |
-| `elation`, `play` | Not chosen for this release |
 | `possessiveness`, `protectiveness` | Rise only; nothing lowers them |
 | `jealousy` | Nothing raises it |
 | `lust`, intention, frustration | Overlaps the `erotic` tone, `sex_addict` and her own asks |
@@ -203,8 +210,10 @@ verbatim; the needs' rows are the author's.
 | `dejection` | 0.15 | 8 | 0 | yes |
 | `irritability` | 0.15 | 3 | 0 | yes |
 | `fear` | 0 | 7 | 0 | yes |
+| `elation` | 0.20 | 3 | 0.02 | yes |
+| `play` | 0.25 | 3 | 0.03 | yes |
 
-**The mood layer** *(owner's ruling)*. The four feelings and the two needs
+**The mood layer** *(owner's ruling)*. The six feelings and the two needs
 that are about people, `social` and `emotional`, run on Drivesoid's two
 timescales: a slow `mood` under the fast `base` (§6). The two appetites,
 `outing` and `indulgence`, run on one: their `mood` is their temperament
@@ -248,7 +257,7 @@ constants and the shape of its functions. Named by their place in
 | Mechanism | Drivesoid | Kept as |
 |---|---|---|
 | Three-level anchor chain | `decayBaseTo`, the `MOOD_*` constants | `base` decays to `mood` by the dimension's `tau`; `mood` follows `base` at a speed gated by their distance, and returns to temperament over 72 h, three times faster asleep. A dimension without the mood layer (§5.2) holds `mood` at temperament |
-| State-dependent impact | `applyDeltas` | A rise scales with `2·(1−x)`, a fall with `2·x`; a fall on a feeling stops at `min(x, mood)`; nothing goes under its floor |
+| State-dependent impact | `applyDeltas` | A rise scales with `2·(1−x)`, a fall with `2·x`; a fall on a negative feeling stops at `min(x, mood)`; nothing goes under its floor |
 | Habituation | `recentLabels`, `HABITUATION_FACTOR` | The same label inside 15 minutes counts ×0.7 per earlier repeat; the eight most recent labels are kept |
 | Context valence | `contextValence`, `NEG_CTX_LABELS` | The recent labels read as `positive`, `negative` or `unknown` |
 | Structural message effect | `MSG_CONTACT`, `MSG_SOOTHE`, the two `*_COMP` constants | §7.2 |
@@ -259,8 +268,8 @@ constants and the shape of its functions. Named by their place in
 | Label delta clamp | the `clamp(…, -0.25, 0.25)` in `processEvents` | A label's delta on one dimension stays within ±0.25 after habituation |
 | Sleep interrupt | the `sleep_interrupt` case | §11.3 |
 
-Negativity bias is not a separate mechanism: it is the feelings' longer
-`tau` values and the mood floor on their relief.
+Negativity bias is not a separate mechanism: it is the negative feelings'
+longer `tau` values and the mood floor on their relief.
 
 Not ported: the circadian offsets (`gaussianOffset`), the AR(1) display
 noise (`stepNoise`), whims (`maybeFireWhim`), the display couplings in
@@ -289,26 +298,34 @@ Fourteen labels: Drivesoid's sixteen without `intimate_reference` and
 Drivesoid's (`SYSTEM_PROMPT` in `src/classifier.js`), written into the
 reference judge prompt in `examples/model_config.toml` in Chinese.
 
-What each label does, as nominal deltas. The feelings' columns are
-Drivesoid's `LABEL_DELTAS` verbatim. `social` takes Drivesoid's `longing`
-column. The `emotional` column is the author's.
+What each label does, as nominal deltas. The negative feelings' columns
+and `play`'s are Drivesoid's `LABEL_DELTAS` verbatim. `social` takes
+Drivesoid's `longing` column. The `emotional` column is the author's.
 
-| Label | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` |
-|---|---|---|---|---|---|---|
-| `affectionate` | −0.18 | | | −0.08 | −0.10 | −0.20 |
-| `playful` | | | −0.10 | | | −0.08 |
-| `vulnerable` | +0.12 | +0.08 | | | | |
-| `reassuring` | −0.25 | | | −0.15 | | −0.25 |
-| `cold` | +0.15 | +0.12 | | | +0.10 | +0.15 |
-| `conflict` | +0.20 | +0.15 | +0.15 | | | +0.15 |
-| `distant` | +0.12 | +0.10 | | | +0.12 | +0.12 |
-| `struggling` | +0.12 | +0.12 | | | | |
-| `hostile` | +0.18 | +0.22 | +0.12 | | | +0.18 |
-| `fear_separation` | +0.15 | +0.10 | +0.08 | +0.20 | +0.15 | |
-| `fear_death` | +0.30 | | +0.20 | +0.35 | | |
-| `fear_concern` | +0.20 | | | +0.28 | +0.12 | |
-| `fear_general` | +0.10 | | | +0.20 | | |
-| `neutral` | −0.05 | | | | −0.04 | |
+| Label | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` | `elation` | `play` |
+|---|---|---|---|---|---|---|---|---|
+| `affectionate` | −0.18 | | | −0.08 | −0.10 | −0.20 | +0.10 | |
+| `playful` | | | −0.10 | | | −0.08 | +0.08 | +0.20 |
+| `vulnerable` | +0.12 | +0.08 | | | | | | |
+| `reassuring` | −0.25 | | | −0.15 | | −0.25 | | |
+| `cold` | +0.15 | +0.12 | | | +0.10 | +0.15 | | |
+| `conflict` | +0.20 | +0.15 | +0.15 | | | +0.15 | | |
+| `distant` | +0.12 | +0.10 | | | +0.12 | +0.12 | | |
+| `struggling` | +0.12 | +0.12 | | | | | | |
+| `hostile` | +0.18 | +0.22 | +0.12 | | | +0.18 | | |
+| `fear_separation` | +0.15 | +0.10 | +0.08 | +0.20 | +0.15 | | | |
+| `fear_death` | +0.30 | | +0.20 | +0.35 | | | −0.10 | −0.15 |
+| `fear_concern` | +0.20 | | | +0.28 | +0.12 | | | |
+| `fear_general` | +0.10 | | | +0.20 | | | | |
+| `neutral` | −0.05 | | | | −0.04 | | | |
+
+**`elation` and `play` are kept apart** *(owner's ruling)*. In Drivesoid
+one label, `playful`, gives the two nearly the same rise (+0.18 and +0.20),
+and what told them apart there (calendar events, whims, the hour of day) is
+not ported, so taken as they are the two would be one curve under two
+names. Here playing moves `play` and good things happening move `elation`:
+`playful` gives `elation` +0.08, an `affectionate` message gives it +0.10,
+and the rest of what raises it is in §7.2 to §7.4.
 
 No label moves `outing` or `indulgence`. Drivesoid multiplies a label's
 deltas by the classifier's confidence; here the factor is 1.
@@ -336,8 +353,8 @@ context valence and do nothing when it is `unknown`:
 
 | Signal | When (author's definition) | Positive context | Negative context |
 |---|---|---|---|
-| Quick reply | The user's message is sent within 60 seconds of her previous reply | `anxiety` −0.10 | `anxiety` +0.05, `irritability` +0.05 |
-| Hot conversation | This is the sixth user message or later within 10 minutes | `social` −0.20 | `anxiety` +0.06, `irritability` +0.06 |
+| Quick reply | The user's message is sent within 60 seconds of her previous reply | `anxiety` −0.10, `elation` +0.10 | `anxiety` +0.05, `irritability` +0.05 |
+| Hot conversation | This is the sixth user message or later within 10 minutes | `social` −0.20, `play` +0.12, `elation` +0.10 | `anxiety` +0.06, `irritability` +0.06 |
 
 A turn can carry both.
 
@@ -350,9 +367,9 @@ already counted on the affinity lines and on fame.
 | Accepted action | Deltas |
 |---|---|
 | A comforting gesture: `hug`, `hug_from_behind`, `kiss`, `french_kiss`, and the builder's reading of the same intent across `UserAction` | `anxiety` −0.15, `dejection` −0.10, `emotional` −0.15 |
-| A give of `cigarette`, `alcohol`, `herb`, `cuisine`, `dessert`, `ice_treat` | `social` +0.15, `indulgence` −0.30 |
+| A give of `cigarette`, `alcohol`, `herb`, `cuisine`, `dessert`, `ice_treat` | `social` +0.15, `indulgence` −0.30, `elation` +0.10 |
 | A give of `medicine`, `coffee` | `social` −0.15, `indulgence` −0.15 |
-| A give of anything else | `emotional` −0.08 |
+| A give of anything else | `emotional` −0.08, `elation` +0.12 |
 
 A give's quantity is ignored, as today. A together action that counts as a
 give of an item today (`UserAction::consumed`) does not use this table: its
@@ -378,10 +395,11 @@ listed moves nothing.
 | `want_to_quit_job`, `pondering_life` | `dejection` +0.10 |
 | `want_to_go_out` | `outing` +0.25 |
 | `want_to_go_home` | `outing` −0.25 |
-| `bros_gathering`, `sis_gathering` | `social` −0.20 |
-| `on_a_date`, `traveling_together` | `outing` −0.25, `social` −0.15, `emotional` −0.10 |
+| `bros_gathering`, `sis_gathering` | `social` −0.20, `elation` +0.10 |
+| `flash_of_inspiration` | `elation` +0.20 |
+| `on_a_date`, `traveling_together` | `outing` −0.25, `social` −0.15, `emotional` −0.10, `elation` +0.20 |
 | `having_sex_together`, `asleep_together` | `emotional` −0.15, `anxiety` −0.10 |
-| A together kind in the outdoor group | `outing` −0.25, `social` −0.10 |
+| A together kind in the outdoor group | `outing` −0.25, `social` −0.10, `elation` +0.10 |
 | A together kind that stands for a give of an item | The give's row in §7.3, and `social` −0.10 |
 | Any other together kind, `quarreling_together` excepted | `social` −0.10 |
 
@@ -429,9 +447,10 @@ absence:
   waiting on an answer when the snapshot's turn ended with her speaking: a
   turn the judge ghosted leaves no thread, since the silence is hers. The
   snapshot records which (`replied`, §8.1). The thread starts at the
-  snapshot's time. Its stakes are `high` when the
-  snapshot's recent labels hold `affectionate` or `vulnerable`, else
-  `normal`. Normal: at 1 h `anxiety` +0.04 and `irritability` +0.03, at 2 h
+  snapshot's time. Its stakes are `high` when the snapshot's recent labels
+  hold `vulnerable`, else `normal` *(owner's ruling: Drivesoid also counts
+  `affectionate`, and where affectionate messages are the ordinary ones
+  that has her uneasy after most of them)*. Normal: at 1 h `anxiety` +0.04 and `irritability` +0.03, at 2 h
   `anxiety` +0.03, `anxiety` capped at +0.10 in all. High: at 30 min
   `anxiety` +0.12 and `irritability` +0.08, at 1 h `anxiety` +0.10, at 2 h
   `anxiety` +0.08, capped at +0.28.
@@ -441,8 +460,8 @@ absence:
   has not landed by then never does, and the `irritability` row stops for
   the rest of the absence.
 
-From rest, no feeling reaches `high` on absence alone. After a message
-with more at stake, `anxiety` does read `mid` from about an hour to about
+From rest, no feeling reaches `high` on absence alone. After a
+`vulnerable` message, `anxiety` does read `mid` from about an hour to about
 four hours into the silence.
 
 ## 8. Storage and folding
@@ -456,8 +475,9 @@ The state is stored where a rating is stored today: the user row's
 {
   "v": 2,
   "base": { "social": 0.61, "emotional": 0.44, "outing": 0.50, "indulgence": 0.70,
-            "anxiety": 0.31, "dejection": 0.15, "irritability": 0.22, "fear": 0.0 },
-  "mood": { "…": "the same eight keys" },
+            "anxiety": 0.31, "dejection": 0.15, "irritability": 0.22, "fear": 0.0,
+            "elation": 0.20, "play": 0.25 },
+  "mood": { "…": "the same ten keys" },
   "labels": [ { "label": "reassuring", "at": "2026-12-20T03:04:05Z" } ],
   "fear_run": 0.0,
   "voiced": { "social": 2 },
@@ -527,7 +547,8 @@ A BYOC persona's card is open only inside a turn. Outside one, her
 
 The `[需求]` line stays on every judged turn, with levels in words:
 `社交欲`, `情感需求`, `外出` always; `享受` only when `high`; a feeling
-only when it is `mid` or `high`. Before the first snapshot it reads
+only when it is `mid` or `high`, under the words `焦虑`, `低落`, `烦躁`,
+`害怕`, `兴奋`, `玩心`. Before the first snapshot it reads
 `[需求] 尚未判定`. The reference prompt no longer asks the judge to re-rate
 needs; it describes the line as her present state and asks for `signal`.
 Habits stay out of the judge's brief.
@@ -570,16 +591,22 @@ turns only.
 
 A feeling at `mid` or `high` puts one directive in `[mood]`, beside the
 ones affinity puts there and under the same header (never to be mentioned
-in the reply). One line per feeling and level, eight in all; the words are
-new copy (§15). The line is there on every turn the level holds and absent
-on the first turn it does not: no roll, no count.
+in the reply). One line per feeling and level, twelve in all (§9.6). The
+line is there on every turn the level holds and absent on the first turn it
+does not: no roll, no count.
+
+A negative feeling comes first *(owner's ruling)*: while any of the four is
+at `mid` or above, the lines of `elation` and `play` are left out, so the
+block never asks for two opposite things. They are back on the first turn
+no negative feeling holds, if their own levels still do.
 
 These lines are not gated by the affinity scope, which gates what affinity
 says about him. `[mood]` renders when either source has a line. The lines
 appear wherever `[mood]` does, so a tone built on the `emotional` template
 does not carry them.
 
-A feeling is never written into `此刻的需要`.
+A line says how she sounds and never how long she writes: length is
+`[reply_length]`'s alone. A feeling is never written into `此刻的需要`.
 
 ### 9.4 Reply length
 
@@ -588,11 +615,14 @@ tier, as it does on the judge's `listen`. The two reasons do not stack: a
 turn with `listen` and a high feeling drops one tier, and the lowest tier
 stays the lowest.
 
+A positive feeling does not change the length *(owner's ruling)*: how much
+she may write stays affinity's to set, and a joke does not lift that bar.
+
 ### 9.5 The tone draws
 
 - **`emotional`.** The needs factor (×3, once) holds when `emotional` or
   `indulgence` is `high`, as today, or when `anxiety`, `dejection` or
-  `fear` is `high`.
+  `fear` is `high`. The positive feelings are not read.
 - **`mean`.** `mean` is a tone aimed at the user, so her own irritability
   alone does not draw it, with one exception *(owner's ruling)*. The draw
   is made, at the chance `tones.mean`, when any of these holds:
@@ -605,21 +635,47 @@ stays the lowest.
 
   At `tones.mean = 0` the tone stays off. Outside a cold war the message
   carries a line of its own in place of the cold-war line, one for case 2
-  and one for case 3 (new copy, §15).
+  and one for case 3 (§9.6). On a `mean` turn drawn by case 2 or 3 the
+  `irritability` line of `[mood]` is left out: that line says the fire is
+  not aimed at him, and this turn's says it is.
 
 The order among the tone draws is unchanged.
+
+### 9.6 The words
+
+Fixed copy. The `[mood]` lines:
+
+| Feeling | `mid` | `high` |
+|---|---|---|
+| `anxiety` | 你心里有点不踏实，话里会多一点确认 | 你心里发慌，定不下神：语气发紧，容易多想 |
+| `dejection` | 你有点提不起劲，语气淡淡的 | 你心情很低落：没什么兴致，也不强撑着热情 |
+| `irritability` | 你有点烦，耐心比平时少 | 你心里很烦：语气冲，但不是冲着对方 |
+| `fear` | 你心里有点怕，想有人陪着说说话 | 你很害怕，没有安全感：话里发紧，想要有人在 |
+| `elation` | 你心情不错，话里带着轻快 | 你正高兴着，藏不住：语气上扬，爱接话 |
+| `play` | 你有点想逗人，话里带点玩笑 | 你玩心很重：爱开玩笑、接梗、故意逗对方 |
+
+The other lines:
+
+| Where | Line |
+|---|---|
+| A turn that wakes her (§11.3) | 现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意 |
+| `mean`, case 2 | 你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短 |
+| `mean`, case 3 | 你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短 |
+| The nap, on waking (§11.5) | 小睡了一会儿，对方那时发来的消息你现在才看到 |
+| The nap, as a recent event | 小睡了一会儿（…前结束，期间对方的消息你没有回） |
 
 ## 10. Wire
 
 - **`needs`** on the `body_state` frame, on `GET …/effects` and in a voice
-  snapshot gains `anxiety`, `dejection`, `irritability`, `fear`, each
-  `low` / `mid` / `high`. A stored value without them reads them as `low`.
+  snapshot gains `anxiety`, `dejection`, `irritability`, `fear`, `elation`
+  and `play`, each `low` / `mid` / `high`. A stored value without them
+  reads them as `low`.
 - **`GET …/effects`** gains `sleep`: `{ "asleep": bool, "until": timestamp }`
   for a persona who sleeps, `asleep` by the rule of §11.1 and `until` the
   next moment it changes by the clock and the quiet rule (the end of her
   window, the moment she falls asleep, or the start of the next window);
   `null` for one who does not. `changes_at` also
-  counts the next level change of any of the eight dimensions and the next
+  counts the next level change of any of the ten dimensions and the next
   sleep boundary. The next level change has no closed form; step the fold
   forward to find it.
 - **The PDE verdict** takes `signal` and drops `needs` (§7.1).
@@ -673,7 +729,7 @@ A 1:1 text turn whose user message arrives while she is asleep wakes her.
 She replies; the turn runs as any other.
 
 - **The woken line.** The reply's prompt carries one line saying a message
-  woke her (new copy, §15). It is on the waking turn and on the turns that
+  woke her (§9.6). It is on the waking turn and on the turns that
   follow it in the same run of messages (each within 30 minutes of the one
   before, still inside the window), so the reply keeps knowing what hour it
   is for her. A run that began before the window, or while she was up, has
@@ -729,7 +785,7 @@ One pull request at a time, into `dev`.
 1. **The port.** The pure dynamics module in `eros-engine-core` with its
    scenario tests (§14), and this document. Nothing calls it; no behaviour
    changes.
-2. **Needs 2.0.** The eight dimensions and their tables, `signal`, the
+2. **Needs 2.0.** The ten dimensions and their tables, `signal`, the
    snapshot and the fold, the judge line, the reply line's rhythm, the two
    tone draws, the wire keys. The builder may split it in two (state and
    wire, then expression) if it reads better.
@@ -794,20 +850,11 @@ No test asserts on wording or on how a reply reads.
 
 ## 15. Left open
 
-**To the owner, before the code that carries them merges.** Copy is judged
-by a person. Candidates go side by side on one page for the owner to pick:
-
-- The eight `[mood]` lines: each of the four feelings at `mid` and at
-  `high`. Each describes her own condition and how it shapes her writing,
-  and none names the user as its cause.
-- The words for the four feelings in the judge's `[需求]` line.
-- The line on a turn that wakes her.
-- The two `mean` lines outside a cold war (§9.5, cases 2 and 3).
-- The nap's wording.
+Nothing is left to the owner: the copy is fixed in §9.6.
 
 **To the builder.**
 
-- File and type names; how the eight dimensions are held in Rust.
+- File and type names; how the ten dimensions are held in Rust.
 - The exact `UserAction` and `EventKind` members behind the families in
   §7.3 and §7.4, read from the enums with the stated intent.
 - The step and the horizon of the search for the next level change.
@@ -824,7 +871,8 @@ touching the rest.
 
 1. No confidence value on the label; the factor is 1.
 2. `intimate_reference` and `intimate_event` are not labels here.
-3. The `emotional` column of §7.1 and every row of §7.3 and §7.4.
+3. The `emotional` column of §7.1, the `elation` column apart from
+   `fear_death`, and every row of §7.3 and §7.4.
 4. The needs' parameters and the level thresholds (§5.2, §5.3).
 5. `indulgence` returns through its temperament and `tau`, set by the habit
    count, and so still rests at `high` for a persona with a habit.
@@ -854,7 +902,7 @@ touching the rest.
     them into its `inner_state` sentence; that second, softer channel is
     left as it is.
 17. Voice keeps its frozen, whole line, the four needs only.
-18. The four feelings are added to the wire `needs`, and `sleep` to the
+18. The six feelings are added to the wire `needs`, and `sleep` to the
     effects read.
 
 **Sleep**
