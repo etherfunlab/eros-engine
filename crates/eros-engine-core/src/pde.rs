@@ -1769,12 +1769,22 @@ mod tests {
             ] {
                 assert!(!world_ruled_out(&a, s), "{accessory:?} {s:?}");
             }
-            let p = PersonaTraits {
-                naturism: Taste::Dislike,
-                risky: Taste::Dislike,
-                ..Default::default()
-            };
-            assert_eq!(taste_roll(&a, &p, 0.0, 0.0), None, "{accessory:?}");
+            // A dislike refuses on a high roll and a love accepts on a low
+            // one, so both ends are rolled for each.
+            for taste in [Taste::Dislike, Taste::Love] {
+                let p = PersonaTraits {
+                    naturism: taste,
+                    risky: taste,
+                    ..Default::default()
+                };
+                for roll in [0.0, 0.99] {
+                    assert_eq!(
+                        taste_roll(&a, &p, 0.0, roll),
+                        None,
+                        "{accessory:?} {taste:?} {roll}"
+                    );
+                }
+            }
         }
     }
 

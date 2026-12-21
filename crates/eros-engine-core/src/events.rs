@@ -5348,18 +5348,21 @@ mod tests {
 
     #[test]
     fn a_prior_ended_49_hours_ago_is_not_live() {
-        let none = PersonaTraits::default();
+        // The draw of `a_live_prior_triples_its_follow_on`: a prior that
+        // counted as live would land 0.5 on HavingSex. `having_sex` is drawn
+        // for a sex addict only, so only for her does the window decide.
+        let addicted = addict(Some(true));
+        let r = rolls(0.0, 0.5);
         let stale = [past(ExMessage, 52, 3)];
         assert_eq!(
-            pick_with(
-                &none,
-                None,
-                3,
-                &stale,
-                &[HavingSex, Reading],
-                rolls(0.0, 0.5)
-            ),
+            pick_with(&addicted, None, 3, &stale, &[HavingSex, Reading], r),
             Some(Reading)
+        );
+        // One that ended 47 hours ago still counts.
+        let live = [past(ExMessage, 50, 3)];
+        assert_eq!(
+            pick_with(&addicted, None, 3, &live, &[HavingSex, Reading], r),
+            Some(HavingSex)
         );
     }
 
@@ -8139,12 +8142,15 @@ mod tests {
         assert_eq!(Outdoorsy::parse("yes"), None);
     }
 
-    /// An outdoor persona draws an outdoor kind she would not otherwise: the
-    /// factor reaches the draw.
+    /// An outdoor persona draws an outdoor kind she would not otherwise: both
+    /// halves of the factor reach the draw. Reading 2 : WantToGoOut 1, Reading
+    /// drawn first, so Reading wins below 2/3. For her it is 2/3 : 3, Reading
+    /// below 2/11. With only the third on Reading it would be below 2/5, with
+    /// only the triple on WantToGoOut below 2/5 as well: 0.3 sits under both.
     #[test]
     fn an_outdoor_persona_leans_outdoors() {
         let only = [Reading, WantToGoOut];
-        let roll = rolls(0.0, 0.45);
+        let roll = rolls(0.0, 0.3);
         let at = |p: &PersonaTraits| pick_with(p, None, 1, &[], &only, roll);
         assert_eq!(at(&PersonaTraits::default()), Some(Reading));
         let out = PersonaTraits {
@@ -8411,6 +8417,23 @@ mod tests {
         };
         for k in [Drinking, Smoking, SmokingWeed] {
             assert_eq!(indulgence_factor(k, Some(&high)), 3.0, "{k:?}");
+        }
+    }
+
+    /// Spec 2026-10-28-outing-indulgence-needs-and-habits-design.md §5.2: a
+    /// high craving doubles the two kinds it sends her to, and only a high one.
+    #[test]
+    fn a_high_craving_doubles_going_out_and_irritable() {
+        let at = |indulgence| Needs {
+            social: NeedLevel::Mid,
+            emotional: NeedLevel::Mid,
+            outing: NeedLevel::Mid,
+            indulgence,
+        };
+        for k in [WantToGoOut, Irritable] {
+            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::High))), 2.0);
+            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::Mid))), 1.0);
+            assert_eq!(indulgence_factor(k, None), 1.0, "{k:?}");
         }
     }
 
