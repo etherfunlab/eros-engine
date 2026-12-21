@@ -809,6 +809,32 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
+    /// [`Self::user_message_times`] with each row's id: the user's messages to
+    /// this row's persona before it, in any session of hers, from `since` on,
+    /// newest first.
+    pub async fn user_messages_before(
+        &self,
+        user_message_id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<(Uuid, DateTime<Utc>)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT u.id, u.sent_at \
+               FROM engine.chat_messages m \
+               JOIN engine.chat_sessions own ON own.id = m.session_id \
+               JOIN engine.chat_sessions s ON s.instance_id = own.instance_id \
+               JOIN engine.chat_messages u \
+                 ON u.session_id = s.id AND u.role = 'user' \
+                AND u.sent_at >= $2 \
+                AND (u.sent_at, u.id) < (m.sent_at, m.id) \
+              WHERE m.id = $1 AND m.role = 'user' \
+              ORDER BY u.sent_at DESC, u.id DESC",
+        )
+        .bind(user_message_id)
+        .bind(since)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// When the newest user message to the instance's persona was sent, in
     /// any session of hers.
     pub async fn last_user_message_at(
@@ -8191,6 +8217,53 @@ mod tests {
         );
         assert!(repo
             .user_message_times(Uuid::new_v4(), at("2026-10-01T00:00:00Z"))
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn user_messages_before_are_the_earlier_user_rows_with_ids_newest_first(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let other = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        insert_user_row(&pool, s.id, "2026-10-01T00:10:00Z", json!({}), None).await;
+        let first = insert_user_row(&pool, s.id, "2026-10-01T00:50:00Z", json!({}), None).await;
+        insert_row(&pool, s.id, "assistant", "嗯", "2026-10-01T00:50:20Z").await;
+        let second = insert_user_row(&pool, s.id, "2026-10-01T01:05:00Z", json!({}), None).await;
+        insert_user_row(&pool, other.id, "2026-10-01T01:10:00Z", json!({}), None).await;
+        // Another session of the same persona: a message there reached her too.
+        let sibling = repo
+            .create_session(s.user_id, s.instance_id.unwrap())
+            .await
+            .unwrap();
+        let third =
+            insert_user_row(&pool, sibling.id, "2026-10-01T01:15:00Z", json!({}), None).await;
+        let row = insert_user_row(&pool, s.id, "2026-10-01T01:20:00Z", json!({}), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T01:30:00Z", json!({}), None).await;
+
+        assert_eq!(
+            repo.user_messages_before(row, at("2026-10-01T00:30:00Z"))
+                .await
+                .unwrap(),
+            [
+                (third, at("2026-10-01T01:15:00Z")),
+                (second, at("2026-10-01T01:05:00Z")),
+                (first, at("2026-10-01T00:50:00Z")),
+            ],
+            "her replies, another persona's session, the row itself and later rows are left out"
+        );
+        assert_eq!(
+            repo.user_messages_before(row, at("2026-10-01T00:50:00Z"))
+                .await
+                .unwrap()
+                .len(),
+            3,
+            "`since` is inclusive"
+        );
+        assert!(repo
+            .user_messages_before(Uuid::new_v4(), at("2026-10-01T00:00:00Z"))
             .await
             .unwrap()
             .is_empty());
