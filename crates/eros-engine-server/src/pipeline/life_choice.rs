@@ -114,7 +114,8 @@ const RUN_LOOKBACK_HOURS: i64 = 12;
 
 /// Her state as her asks read it (spec 2026-12-22-life-choices-2-0-design.md
 /// §6).
-// Read once per pass and passed by reference: not worth a box.
+// Read at most once per pass and held in the `OnceCell` of `Her`, which the
+// triggers get by reference: not worth a box.
 #[allow(clippy::large_enum_variant)]
 enum HerState {
     /// No PDE judge in the deployment: every condition on her state is met.
@@ -5566,8 +5567,8 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("confess")]);
     }
 
-    /// A stored rating of four levels with no `v` (what a row held before
-    /// there was a state) seeds her state: here `outing` at `high`.
+    /// A stored rating of four levels with no `v` seeds her state: here
+    /// `outing` at `high`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_older_rating_seeds_her_state(pool: PgPool) {
         let mock = mock_llm(WARM, Some(TRAVEL_TEXT)).await;
