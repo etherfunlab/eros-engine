@@ -858,8 +858,9 @@ pub(crate) struct Folded {
     pub at: chrono::DateTime<chrono::Utc>,
     /// The events between the two that move her state.
     pub inputs: Vec<eros_engine_core::drives::Timed>,
-    /// How often the reply has said each need at its stored level.
-    pub voiced: eros_engine_core::needs::Voiced,
+    /// What the stored state carries beside itself: how often the reply
+    /// has said each need, and when she was last woken.
+    pub marks: eros_engine_core::needs::Marks,
 }
 
 /// Her state folded to the reader's moment (spec
@@ -882,9 +883,9 @@ pub(crate) async fn load_state(
         return Ok(None);
     };
     let at = r.anchor_at.unwrap_or(now);
-    let (stored, voiced) = match r.stored {
-        Stored::State(state, said) => (state, said),
-        Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Voiced::default()),
+    let (stored, marks) = match r.stored {
+        Stored::State(state, marks) => (state, marks),
+        Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Marks::default()),
     };
     let inputs: Vec<eros_engine_core::drives::Timed> =
         (eros_engine_store::events::EventRepo { pool })
@@ -911,7 +912,7 @@ pub(crate) async fn load_state(
         stored_at: r.rated_at,
         at,
         inputs,
-        voiced,
+        marks,
     }))
 }
 

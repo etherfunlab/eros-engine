@@ -327,12 +327,20 @@ pub fn unvoiced(previous: Option<&Needs>, now: &Needs, said: Voiced) -> Voiced {
     }
 }
 
+/// What a turn stores beside her state (spec §8.1): how often the reply has
+/// said each need, and when a message last woke her at a cost (§11.3).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Marks {
+    pub voiced: Voiced,
+    pub woke_at: Option<DateTime<Utc>>,
+}
+
 /// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
-/// stored with its counts, or the four levels a judge rated before there
-/// was a state.
+/// stored with its marks, or the four levels a judge rated before there was
+/// a state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stored {
-    State(State, Voiced),
+    State(State, Marks),
     Levels(Needs),
 }
 
@@ -345,11 +353,14 @@ pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     match json.get("v") {
         Some(v) if v.as_u64() == Some(SNAPSHOT_VERSION) => {
             let state = serde_json::from_value(json.clone()).ok()?;
-            let said = json
-                .get("voiced")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            Some(Stored::State(state, said))
+            let read = |key: &str| json.get(key).cloned();
+            let marks = Marks {
+                voiced: read("voiced")
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default(),
+                woke_at: read("woke_at").and_then(|v| serde_json::from_value(v).ok()),
+            };
+            Some(Stored::State(state, marks))
         }
         Some(_) => None,
         None => serde_json::from_value(json.clone())
@@ -358,11 +369,12 @@ pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     }
 }
 
-/// `state` and the counts of what the reply said, in the form a turn stores.
-pub fn snapshot_json(state: &State, said: Voiced) -> serde_json::Value {
+/// `state` and its marks, in the form a turn stores.
+pub fn snapshot_json(state: &State, marks: &Marks) -> serde_json::Value {
     let mut json = serde_json::to_value(state).expect("State serializes");
     json["v"] = SNAPSHOT_VERSION.into();
-    json["voiced"] = serde_json::to_value(said).expect("Voiced serializes");
+    json["voiced"] = serde_json::to_value(marks.voiced).expect("Voiced serializes");
+    json["woke_at"] = serde_json::to_value(marks.woke_at).expect("a time serializes");
     json
 }
 
@@ -932,14 +944,28 @@ mod tests {
             social: 2,
             ..Voiced::default()
         };
-        let json = snapshot_json(&s, said);
+        let marks = Marks {
+            voiced: said,
+            woke_at: Some(at(3)),
+        };
+        let json = snapshot_json(&s, &marks);
         assert_eq!(json["v"], 2);
         assert_eq!(json["voiced"]["social"], 2);
-        assert_eq!(stored(&json), Some(Stored::State(s.clone(), said)));
-        // One stored before there was a count reads as nothing said yet.
+        assert_eq!(json["woke_at"], serde_json::json!(at(3)));
+        assert_eq!(stored(&json), Some(Stored::State(s.clone(), marks)));
+        // One stored before there were marks reads as nothing said yet and
+        // never woken.
         let mut bare = json.clone();
         bare.as_object_mut().unwrap().remove("voiced");
-        assert_eq!(stored(&bare), Some(Stored::State(s, Voiced::default())));
+        bare.as_object_mut().unwrap().remove("woke_at");
+        assert_eq!(
+            stored(&bare),
+            Some(Stored::State(s.clone(), Marks::default()))
+        );
+        // Never woken is written as null and reads back as none.
+        let json = snapshot_json(&s, &Marks::default());
+        assert!(json["woke_at"].is_null());
+        assert_eq!(stored(&json), Some(Stored::State(s, Marks::default())));
     }
 
     fn four(
@@ -1119,7 +1145,7 @@ mod tests {
 
     #[test]
     fn anything_else_is_no_snapshot() {
-        let mut headless = snapshot_json(&State::at_rest(0), Voiced::default());
+        let mut headless = snapshot_json(&State::at_rest(0), &Marks::default());
         headless.as_object_mut().unwrap().remove("mood");
         for json in [
             json!({}),

@@ -7325,7 +7325,8 @@ pub(crate) fn run_stream_with(
                 .as_ref()
                 .map(|f| eros_engine_core::needs::levels(&f.stored).needs);
             let now = eros_engine_core::needs::levels(&after).needs;
-            let counts = prior.as_ref().map(|f| f.voiced).unwrap_or_default();
+            let marks = prior.as_ref().map(|f| f.marks).unwrap_or_default();
+            let counts = marks.voiced;
             let (shown, said) = if plan.action_type.bears_text() {
                 eros_engine_core::needs::voice(
                     previous.as_ref(),
@@ -7342,7 +7343,13 @@ pub(crate) fn run_stream_with(
             if let Err(e) = chat_repo
                 .set_needs(
                     user_msg.user_message_id,
-                    &eros_engine_core::needs::snapshot_json(&after, said),
+                    &eros_engine_core::needs::snapshot_json(
+                        &after,
+                        &eros_engine_core::needs::Marks {
+                            voiced: said,
+                            ..marks
+                        },
+                    ),
                 )
                 .await
             {
@@ -32948,7 +32955,7 @@ data: [DONE]\n\n"
                 label: Label::Affectionate,
                 at: chrono::Utc::now() - chrono::Duration::minutes(mins_ago),
             }];
-            serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, Default::default()) })
+            serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, &Default::default()) })
         };
         let user = |metadata: serde_json::Value, mins_ago: i32| SeedRow {
             role: "user",
@@ -34734,7 +34741,7 @@ data: [DONE]\n\n"
                 .filter(|_| role == "user")
                 .map(|state| {
                     serde_json::json!({ "needs":
-                        eros_engine_core::needs::snapshot_json(state, Default::default()) })
+                        eros_engine_core::needs::snapshot_json(state, &Default::default()) })
                 });
             sqlx::query(
                 "INSERT INTO engine.chat_messages (session_id, role, content, sent_at, metadata) \

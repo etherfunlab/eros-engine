@@ -7824,7 +7824,7 @@ mod tests {
         let repo = ChatRepo { pool: &pool };
         let mut state = State::at_rest(0);
         state.base.social = 0.25;
-        repo.set_needs(id, &snapshot_json(&state, Default::default()))
+        repo.set_needs(id, &snapshot_json(&state, &Default::default()))
             .await
             .unwrap();
         let meta: serde_json::Value =
@@ -7834,9 +7834,9 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(meta["action"], json!({"type": "hug"}));
-        assert_eq!(meta["needs"], snapshot_json(&state, Default::default()));
+        assert_eq!(meta["needs"], snapshot_json(&state, &Default::default()));
         state.base.social = 0.75;
-        repo.set_needs(id, &snapshot_json(&state, Default::default()))
+        repo.set_needs(id, &snapshot_json(&state, &Default::default()))
             .await
             .unwrap();
         let social: f64 = sqlx::query_scalar(
@@ -7864,7 +7864,7 @@ mod tests {
         .unwrap();
         let state = State::at_rest(0);
         ChatRepo { pool: &pool }
-            .set_needs(id, &snapshot_json(&state, Default::default()))
+            .set_needs(id, &snapshot_json(&state, &Default::default()))
             .await
             .unwrap();
         let v: i64 = sqlx::query_scalar(
@@ -7881,7 +7881,7 @@ mod tests {
     fn snapshot(social: f64) -> serde_json::Value {
         let mut state = eros_engine_core::drives::State::at_rest(0);
         state.base.social = social;
-        serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, Default::default()) })
+        serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, &Default::default()) })
     }
 
     fn social_of(r: &NeedsRating) -> f64 {

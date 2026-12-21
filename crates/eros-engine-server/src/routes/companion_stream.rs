@@ -3595,7 +3595,7 @@ data: [DONE]\n\n";
                         state.base.irritability = 0.50;
                         state
                     },
-                    Default::default(),
+                    &Default::default(),
                 ),
             )
             .await
