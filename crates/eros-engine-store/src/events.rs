@@ -706,7 +706,8 @@ impl EventRepo<'_> {
     /// (spec 2026-11-24-period-cycle-design.md §5, §7). The cycle reads the
     /// newest `period` and the newest `period_scare` row started by the
     /// moment, however old; a row of either kind under way lands in neither
-    /// of the other two slots. With `period` `None` the cycle rows are not
+    /// of the other two slots. A vehicle under way is the foreground
+    /// even while a together row written beside it runs its instant. With `period` `None` the cycle rows are not
     /// read. One statement, and one more for the action of a foreground that
     /// points at a user's message (its text and `fkk`).
     pub async fn current(
@@ -785,13 +786,22 @@ impl EventRepo<'_> {
                 }
                 continue;
             }
-            let slot = match e.kind.slot() {
-                Slot::Foreground => &mut out.foreground,
-                Slot::Background => &mut out.background,
-                Slot::Cycle => continue,
-            };
-            if slot.is_none() {
-                *slot = Some(e);
+            match e.kind.slot() {
+                Slot::Foreground => {
+                    // A vehicle under way is the foreground over a row
+                    // written beside it, which started later (spec
+                    // 2026-12-21-together-actions-on-a-vehicle-design.md §4).
+                    let beside_a_vehicle = e.kind.is_vehicle()
+                        && out
+                            .foreground
+                            .as_ref()
+                            .is_some_and(|f| !f.kind.is_vehicle());
+                    if out.foreground.is_none() || beside_a_vehicle {
+                        out.foreground = Some(e);
+                    }
+                }
+                Slot::Background if out.background.is_none() => out.background = Some(e),
+                Slot::Background | Slot::Cycle => {}
             }
         }
         if let Some(e) = out.foreground.as_mut() {
@@ -1980,13 +1990,16 @@ mod tests {
                     ],
                     "{placed:?} on {vehicle:?}: the ride runs on, the act lasts an instant"
                 );
-                let now = EventRepo { pool: &pool }
-                    .current(i, None, t("2026-10-01T10:30:00Z"), None)
-                    .await
-                    .unwrap()
-                    .foreground
-                    .expect("under way");
-                assert_eq!(now.kind, vehicle, "she is still on it");
+                // Within the act's own second as well as after it.
+                for at in ["2026-10-01T10:00:00.500Z", "2026-10-01T10:30:00Z"] {
+                    let now = EventRepo { pool: &pool }
+                        .current(i, None, t(at), None)
+                        .await
+                        .unwrap()
+                        .foreground
+                        .expect("under way");
+                    assert_eq!(now.kind, vehicle, "she is still on it at {at}");
+                }
             }
         }
     }
