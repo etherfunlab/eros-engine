@@ -190,10 +190,10 @@ back.
 Added:
 
 - **The want.** `social` reads `high` (she has been without company), or
-  she has a food habit and `indulgence` reads `high`. A food habit is one
-  of the card's `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`,
-  `milk_tea`, `cooking` set to `true` *(author's call: the eight of the
-  twelve habits that are about eating)*.
+  she has a food habit and `indulgence` reads `high`. A food habit is the
+  card's `gluttony` or `cooking` set to `true` *(owner's ruling: these two
+  only; a taste for sweet, salty or spicy food, hotpot, ice or milk tea
+  does not make her ask the user to a meal)*.
 - **The clock is her card's.** Her hour is read from the card's `timezone`
   alone. With no valid zone on the card she does not ask *(owner's
   ruling)*; the fallback to the user's zone and then to SGT is removed for
@@ -456,7 +456,6 @@ Each can be overturned without touching the rest.
 - `bail_out` is left alone with the relationship asks.
 - `formal_dinner` wants `elation` at `high`, and reads the card's clock
   only, as the everyday meal does.
-- The eight food habits of §7.1.
 - `social` is read as the first message of the run found it; every other
   dimension as the turn left it (§6.1).
 - With the PDE judge configured and no snapshot, no ask of the six kinds
