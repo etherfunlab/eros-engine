@@ -366,10 +366,10 @@ already counted on the affinity lines and on fame.
 
 | Accepted action | Deltas |
 |---|---|
-| A comforting gesture: `hug`, `hug_from_behind`, `kiss`, `french_kiss`, and the builder's reading of the same intent across `UserAction` | `anxiety` −0.15, `dejection` −0.10, `emotional` −0.15 |
+| A comforting gesture: `hug`, `hug_from_behind`, `kiss`, `french_kiss`, `pat` | `anxiety` −0.15, `dejection` −0.10, `emotional` −0.15 |
 | A give of `cigarette`, `alcohol`, `herb`, `cuisine`, `dessert`, `ice_treat` | `social` +0.15, `indulgence` −0.30, `elation` +0.10 |
 | A give of `medicine`, `coffee` | `social` −0.15, `indulgence` −0.15 |
-| A give of anything else | `emotional` −0.08, `elation` +0.12 |
+| A give of anything else, and a `gift` | `emotional` −0.08, `elation` +0.12 |
 
 A give's quantity is ignored, as today. A together action that counts as a
 give of an item today (`UserAction::consumed`) does not use this table: its
@@ -669,7 +669,10 @@ The other lines:
 - **`needs`** on the `body_state` frame, on `GET …/effects` and in a voice
   snapshot gains `anxiety`, `dejection`, `irritability`, `fear`, `elation`
   and `play`, each `low` / `mid` / `high`. A stored value without them
-  reads them as `low`.
+  reads them as `low`. With a judge configured, a text turn always sends
+  the `body_state` frame: her levels are known from her first judged turn
+  on, so the frame is there also when no effect is at work and every level
+  is at rest.
 - **`GET …/effects`** gains `sleep`: `{ "asleep": bool, "until": timestamp }`
   for a persona who sleeps, `asleep` by the rule of §11.1 and `until` the
   next moment it changes by the clock and the quiet rule (the end of her
@@ -876,7 +879,9 @@ touching the rest.
 4. The needs' parameters and the level thresholds (§5.2, §5.3).
 5. `indulgence` returns through its temperament and `tau`, set by the habit
    count, and so still rests at `high` for a persona with a habit.
-6. The definitions of a quick reply and a hot conversation (§7.2).
+6. The definitions of a quick reply and a hot conversation (§7.2); `pat`
+   among the comforting gestures and a `gift` read as a give of anything
+   else (§7.3).
 7. Together actions move her state through their event rows, not through
    the turn, so the turn that starts one does not yet show it. One accepted
    during a date moves nothing of its own.

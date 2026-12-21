@@ -1963,16 +1963,23 @@ pub async fn send_message_stream(
                         m.metadata.as_ref(),
                     )
                 });
-                // The needs the reply was written with: the row's own rating,
-                // else the levels carried to it (spec 2026-10-13-persona-
-                // needs-design.md §7.1).
+                // The levels the reply was written with: those of the state
+                // the row stored, else her state folded to the row (spec
+                // 2026-12-20-need-system-2-0-design.md §8).
                 let needs = if state.model_config.pde_enabled() {
+                    use eros_engine_core::needs::{self, Stored};
                     match row
                         .as_ref()
                         .and_then(|m| m.metadata.as_ref())
                         .and_then(|m| m.get("needs"))
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    {
+                        .and_then(needs::stored)
+                        .map(|stored| match stored {
+                            Stored::State(state) => needs::levels(&state),
+                            Stored::Levels(rated) => needs::Levels {
+                                needs: rated,
+                                feelings: needs::Feelings::default(),
+                            },
+                        }) {
                         Some(n) => Some(n),
                         None => {
                             match crate::pipeline::handlers::load_habits(&state.pool, instance_id)
@@ -3581,12 +3588,12 @@ data: [DONE]\n\n";
         chat_repo
             .set_needs(
                 user_msg_id,
-                &eros_engine_core::needs::Needs {
-                    social: eros_engine_core::needs::NeedLevel::High,
-                    emotional: eros_engine_core::needs::NeedLevel::Mid,
-                    outing: eros_engine_core::needs::NeedLevel::Mid,
-                    indulgence: eros_engine_core::needs::NeedLevel::Mid,
-                },
+                &eros_engine_core::needs::snapshot_json(&{
+                    let mut state = eros_engine_core::drives::State::at_rest(0);
+                    state.base.social = 0.80;
+                    state.base.irritability = 0.50;
+                    state
+                }),
             )
             .await
             .unwrap();
@@ -3658,7 +3665,7 @@ data: [DONE]\n\n";
         assert!(bs < meta, "body: {body_text}");
         assert!(
             body_text.contains(
-                "\"needs\":{\"social\":\"high\",\"emotional\":\"mid\",\"outing\":\"mid\",\"indulgence\":\"mid\"}"
+                "\"needs\":{\"social\":\"high\",\"emotional\":\"mid\",\"outing\":\"mid\",\"indulgence\":\"mid\",\"anxiety\":\"low\",\"dejection\":\"low\",\"irritability\":\"mid\",\"fear\":\"low\",\"elation\":\"low\",\"play\":\"low\"}"
             ),
             "{body_text}"
         );

@@ -194,7 +194,7 @@ pub enum ProtocolFrame {
     BodyState {
         user_message_id: Uuid,
         effects: Vec<eros_engine_core::effects::ActiveEffect>,
-        needs: Option<eros_engine_core::needs::Needs>,
+        needs: Option<eros_engine_core::needs::Levels>,
     },
     /// Group turns: who is about to speak, in order (after the director, or
     /// after the rule fallback).
@@ -342,7 +342,7 @@ pub(crate) fn action_response_frame(
 pub(crate) fn body_state_frame(
     user_message_id: Uuid,
     effects: &[eros_engine_core::effects::ActiveEffect],
-    needs: Option<eros_engine_core::needs::Needs>,
+    needs: Option<eros_engine_core::needs::Levels>,
 ) -> Option<ProtocolFrame> {
     (!effects.is_empty() || needs.is_some()).then(|| ProtocolFrame::BodyState {
         user_message_id,
@@ -2806,52 +2806,18 @@ pub(crate) struct PdeVerdict {
     /// §4.2). `None` = no action, or the judge abstained → accept.
     #[serde(default)]
     action_response: Option<eros_engine_core::types::ActionResponse>,
-    /// The persona's needs as the judge rates them this turn (spec
-    /// 2026-10-13-persona-needs-design.md §4.2). `None` = the judge abstained;
-    /// a value that does not parse also reads as `None` and never fails the
-    /// verdict.
-    #[serde(default, deserialize_with = "lenient_needs")]
-    needs: Option<VerdictNeeds>,
+    /// What the judge reads the user's message as this turn (spec
+    /// 2026-12-20-need-system-2-0-design.md §7.1). `None` = the judge gave
+    /// none; a value outside the list also reads as `None` and never fails
+    /// the verdict. A `needs` object from a judge on an older prompt is
+    /// ignored.
+    #[serde(default, deserialize_with = "lenient_signal")]
+    signal: Option<eros_engine_core::drives::Label>,
 }
 
-/// The needs as the judge rated them. `social` and `emotional` are required;
-/// a judge that leaves out `outing` or `indulgence` (an older prompt, or a
-/// non-strict judge whose line did not show `享受`) keeps the levels it was
-/// shown for them (spec 2026-10-28-outing-indulgence-needs-and-habits-
-/// design.md §4.1). `hunger` and `stamina` from a judge on an older prompt
-/// are ignored (spec 2026-11-16-remove-hunger-stamina-design.md §4.3).
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-struct VerdictNeeds {
-    social: eros_engine_core::needs::NeedLevel,
-    emotional: eros_engine_core::needs::NeedLevel,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    outing: Option<eros_engine_core::needs::NeedLevel>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    indulgence: Option<eros_engine_core::needs::NeedLevel>,
-}
-
-impl VerdictNeeds {
-    /// The levels in effect: a key the judge left out takes the level it was
-    /// `shown`, `mid` when it was shown none.
-    fn resolve(
-        self,
-        shown: Option<&eros_engine_core::needs::Needs>,
-    ) -> eros_engine_core::needs::Needs {
-        eros_engine_core::needs::Needs {
-            social: self.social,
-            emotional: self.emotional,
-            outing: self
-                .outing
-                .unwrap_or_else(|| shown.map(|n| n.outing).unwrap_or_default()),
-            indulgence: self
-                .indulgence
-                .unwrap_or_else(|| shown.map(|n| n.indulgence).unwrap_or_default()),
-        }
-    }
-}
-
-/// `needs` as `Some` only when it parses; anything else is `None`.
-fn lenient_needs<'de, D>(d: D) -> Result<Option<VerdictNeeds>, D::Error>
+/// `signal` as `Some` only when it is one of the labels; anything else is
+/// `None`.
+fn lenient_signal<'de, D>(d: D) -> Result<Option<eros_engine_core::drives::Label>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -2950,7 +2916,7 @@ fn pde_response_format() -> serde_json::Value {
             "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["action", "inner_state", "reply_mode", "reason", "image_ref", "aspect_ratio", "clothing", "action_response", "needs"],
+                "required": ["action", "inner_state", "reply_mode", "reason", "image_ref", "aspect_ratio", "clothing", "action_response", "signal"],
                 "properties": {
                     "action": { "type": "string",
                         "enum": ["reply_text", "ghost", "reply_image", "reply_text_image", "product_qa"] },
@@ -2964,15 +2930,10 @@ fn pde_response_format() -> serde_json::Value {
                     "clothing": { "type": ["string", "null"] },
                     "action_response": { "type": ["string", "null"],
                         "enum": ["accept", "refuse", null] },
-                    "needs": { "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "required": ["social", "emotional", "outing", "indulgence"],
-                        "properties": {
-                            "social": { "type": "string", "enum": ["low", "mid", "high"] },
-                            "emotional": { "type": "string", "enum": ["low", "mid", "high"] },
-                            "outing": { "type": "string", "enum": ["low", "mid", "high"] },
-                            "indulgence": { "type": "string", "enum": ["low", "mid", "high"] }
-                        } }
+                    "signal": { "type": ["string", "null"],
+                        "enum": ["affectionate", "playful", "vulnerable", "reassuring", "cold",
+                            "conflict", "distant", "struggling", "hostile", "fear_separation",
+                            "fear_death", "fear_concern", "fear_general", "neutral", null] }
                 }
             }
         }
@@ -3258,13 +3219,20 @@ fn apply_forced_accept(plan: &mut eros_engine_core::types::ActionPlan, accepted:
     }
 }
 
-/// What an accepted turn has her take: the item of a `give`, or of a habit
-/// action (spec 2026-11-23-twelve-together-actions-and-propose-design.md §5);
-/// `None` on a refusal and on any other turn.
-fn taken_on_accept(
+/// A user message this soon after her previous reply is a quick reply, and
+/// one that is at least the sixth within ten minutes is part of a hot
+/// conversation (spec 2026-12-20-need-system-2-0-design.md §7.2).
+const QUICK_REPLY_SECONDS: i64 = 60;
+const HOT_CONVERSATION_MESSAGES: i64 = 6;
+
+/// What the action of an accepted turn does to her state on the turn itself
+/// (spec 2026-12-20-need-system-2-0-design.md §7.3): a give, a gift, a
+/// comforting gesture. Nothing on a refusal, on any other turn, or for an
+/// action that starts something together, which its event row carries.
+fn accepted_now(
     event: &eros_engine_core::types::Event,
     response: Option<eros_engine_core::types::ActionResponse>,
-) -> Option<eros_engine_core::types::GivenItem> {
+) -> &'static [eros_engine_core::drives::Delta] {
     match (event, response) {
         (
             eros_engine_core::types::Event::UserMessage {
@@ -3272,8 +3240,8 @@ fn taken_on_accept(
                 ..
             },
             Some(eros_engine_core::types::ActionResponse::Accept),
-        ) => action.consumed().map(|(item, _)| item),
-        _ => None,
+        ) => eros_engine_core::needs::accepted_deltas(action),
+        _ => &[],
     }
 }
 
@@ -3381,7 +3349,7 @@ fn build_pde_ctx(
     image_available: bool,
     product_qa_recent: Option<&str>,
     body_state: Option<&str>,
-    needs: Option<&eros_engine_core::needs::Needs>,
+    needs: Option<&eros_engine_core::needs::Levels>,
     event: Option<&str>,
     refused_before_judge: bool,
 ) -> String {
@@ -3489,7 +3457,7 @@ fn build_pde_ctx_decided(
     image_available: bool,
     product_qa_recent: Option<&str>,
     body_state: Option<&str>,
-    needs: Option<&eros_engine_core::needs::Needs>,
+    needs: Option<&eros_engine_core::needs::Levels>,
     event: Option<&str>,
     decided: Option<eros_engine_core::types::ActionResponse>,
 ) -> String {
@@ -3562,31 +3530,44 @@ fn build_pde_ctx_decided(
             format!("[产品咨询] 本轮可答产品问题=是\n[最近产品咨询]\n{recent}\n")
         }
     };
-    // The persona's needs before this turn, carried to it (spec
-    // 2026-10-13-persona-needs-design.md §4.1). Always present on a judged
+    // Her state before this turn, folded to it (spec
+    // 2026-12-20-need-system-2-0-design.md §9.1): the needs she reads as,
+    // and each feeling that is at `mid` or above. Always present on a judged
     // turn: a missing line must not read as "all low".
     let needs_line = match needs {
         None => "[需求] 尚未判定\n".to_string(),
-        Some(n) => {
+        Some(l) => {
             use eros_engine_core::needs::NeedLevel;
             let w = |l: NeedLevel| match l {
                 NeedLevel::Low => "低",
                 NeedLevel::Mid => "中",
                 NeedLevel::High => "高",
             };
-            format!(
-                "[需求] 社交欲={} 情感需求={} 外出={}{}\n",
-                w(n.social),
-                w(n.emotional),
-                w(n.outing),
-                // `享受` shows only when high; its absence reads as "not
-                // high" (spec 2026-10-28 §4.1).
-                if n.indulgence == NeedLevel::High {
-                    " 享受=高"
-                } else {
-                    ""
+            let mut line = format!(
+                "[需求] 社交欲={} 情感需求={} 外出={}",
+                w(l.needs.social),
+                w(l.needs.emotional),
+                w(l.needs.outing),
+            );
+            // `享受` shows only when high; its absence reads as "not high"
+            // (spec 2026-10-28 §4.1). A feeling shows from `mid`.
+            if l.needs.indulgence == NeedLevel::High {
+                line.push_str(" 享受=高");
+            }
+            for (word, level) in [
+                ("焦虑", l.feelings.anxiety),
+                ("低落", l.feelings.dejection),
+                ("烦躁", l.feelings.irritability),
+                ("害怕", l.feelings.fear),
+                ("兴奋", l.feelings.elation),
+                ("玩心", l.feelings.play),
+            ] {
+                if level != NeedLevel::Low {
+                    line.push_str(&format!(" {word}={}", w(level)));
                 }
-            )
+            }
+            line.push('\n');
+            line
         }
     };
     // The background and the foreground under way at this turn (spec
@@ -3667,7 +3648,7 @@ fn build_pde_ctx_decided(
 /// 2026-12-19-fame-design.md §5, §7).
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
-    needs: Option<&eros_engine_core::needs::Needs>,
+    needs: Option<&eros_engine_core::needs::Levels>,
     fame: Option<f64>,
     goodwill_roll: Option<&str>,
     accept_chance: Option<f64>,
@@ -3801,9 +3782,9 @@ struct VerdictAudit<'a> {
     /// the response in effect lives on the user row.
     #[serde(skip_serializing_if = "Option::is_none")]
     action_response: Option<&'static str>,
-    /// What the judge rated; absent when it gave no needs.
+    /// What the judge read the user's message as; absent when it gave none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    needs: Option<VerdictNeeds>,
+    signal: Option<eros_engine_core::drives::Label>,
 }
 
 impl<'a> VerdictAudit<'a> {
@@ -3828,7 +3809,7 @@ impl<'a> VerdictAudit<'a> {
             aspect_ratio: v.aspect_ratio.as_deref(),
             clothing: v.clothing.as_deref(),
             action_response: v.action_response.map(|r| r.as_str()),
-            needs: v.needs,
+            signal: v.signal,
         }
     }
 }
@@ -6565,11 +6546,11 @@ pub(crate) fn run_stream_with(
             Vec::new()
         });
         let body_state = crate::prompt::body_state(&given_effects);
-        // The persona's needs before this turn (spec 2026-10-13-persona-
-        // needs-design.md §5.2): the newest rating strictly before this
-        // turn's row, carried to its `sent_at`. Read only with the judge.
-        let prior_needs = if state.model_config.pde_enabled() {
-            crate::pipeline::handlers::load_needs(
+        // Her state before this turn (spec 2026-12-20-need-system-2-0-
+        // design.md §8.3): the newest snapshot strictly before this turn's
+        // row, folded to its `sent_at`. Read only with the judge.
+        let prior = if state.model_config.pde_enabled() {
+            crate::pipeline::handlers::load_state(
                 &state.pool,
                 user_msg.instance_id,
                 Some(user_msg.user_message_id),
@@ -6584,6 +6565,9 @@ pub(crate) fn run_stream_with(
         } else {
             None
         };
+        let prior_needs = prior
+            .as_ref()
+            .map(|f| eros_engine_core::needs::levels(&f.state));
         // An ordinary message that arrives while a choice of hers is pending
         // answers it, before the read below, so this very turn already sees
         // the result: the choice settles as `ignored`, at no cost and with no
@@ -7184,12 +7168,11 @@ pub(crate) fn run_stream_with(
                 }
                 None => (pde::decide(&input), None), // feature off
             };
-        // The judge's rating, resolved against what it was shown.
-        let judged_needs = pde_run
+        // What the judge read the user's message as.
+        let signal = pde_run
             .as_ref()
             .and_then(|r| r.verdict.as_ref())
-            .and_then(|v| v.needs)
-            .map(|r| r.resolve(prior_needs.as_ref()));
+            .and_then(|v| v.signal);
 
         // Ghosting kill-switch (§4.1) — path-wide final gate (LLM / fallback /
         // pure-rule / tip). Uses the in-scope sanitized hints, not plan.context_hints.
@@ -7289,26 +7272,69 @@ pub(crate) fn run_stream_with(
             ));
         }
 
-        // The needs stored on this row (spec 2026-10-13 §5.1, 2026-10-30
-        // §2.2): the judge's rating, or, once a give or a habit action is
-        // accepted for good, the baseline moved by what she took. The rating describes the
-        // persona, not the reply, so it is written whatever the turn's
-        // outcome, before any frame.
-        let accepted_give = taken_on_accept(&input.event, plan.action_response);
-        let written_needs = match accepted_give {
-            Some(item) => eros_engine_core::needs::after_give(prior_needs, judged_needs, item),
-            None => judged_needs,
-        };
-        if let Some(n) = &written_needs {
-            if let Err(e) = chat_repo.set_needs(user_msg.user_message_id, n).await {
+        // Her state after this turn's message, stored on its row (spec
+        // 2026-12-20-need-system-2-0-design.md §8.2, §8.3): the folded state
+        // with the message itself, the judge's label and what she accepted
+        // applied. It describes her, not the reply, so it is written
+        // whatever the turn's outcome, before any frame; a turn whose judge
+        // failed or gave no label still writes one.
+        let turn_state = if state.model_config.pde_enabled() {
+            let timing = chat_repo
+                .turn_timing(user_msg.user_message_id)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!("stream: turn timing read failed: {e}");
+                    None
+                });
+            let at = timing
+                .map(|t| t.sent_at)
+                .or(prior.as_ref().map(|f| f.at))
+                .unwrap_or_else(chrono::Utc::now);
+            let habits = crate::prompt::persona_habits(&input.persona);
+            let (before, since) = match &prior {
+                Some(f) => (f.state.clone(), f.stored_at),
+                // Nothing stored yet: she starts at rest, at this message.
+                None => (
+                    eros_engine_core::drives::State::at_rest(habits.count_true()),
+                    at,
+                ),
+            };
+            let after = eros_engine_core::drives::apply_turn(
+                &before,
+                since,
+                &eros_engine_core::drives::Turn {
+                    at,
+                    label: signal,
+                    quick_reply: timing.is_some_and(|t| {
+                        t.previous_reply_at.is_some_and(|reply| {
+                            at - reply <= chrono::Duration::seconds(QUICK_REPLY_SECONDS)
+                        })
+                    }),
+                    hot_conversation: timing
+                        .is_some_and(|t| t.recent_user_messages >= HOT_CONVERSATION_MESSAGES),
+                    wakes: false,
+                    accepted: accepted_now(&input.event, plan.action_response),
+                    replied: plan.action_type != ActionType::Ghost,
+                },
+            );
+            if let Err(e) = chat_repo
+                .set_needs(
+                    user_msg.user_message_id,
+                    &eros_engine_core::needs::snapshot_json(&after),
+                )
+                .await
+            {
                 tracing::warn!("stream: needs write failed: {e}");
             }
-        }
-        // The needs this turn's reply is written with (spec §6.1).
-        let turn_needs = written_needs.or(prior_needs);
-        let needs_text = turn_needs.as_ref().and_then(|n| {
+            Some(after)
+        } else {
+            None
+        };
+        // The levels this turn's reply is written with.
+        let turn_needs = turn_state.as_ref().map(eros_engine_core::needs::levels);
+        let needs_text = turn_needs.as_ref().and_then(|l| {
             crate::prompt::needs_line(
-                n,
+                &l.needs,
                 crate::prompt::persona_habits(&input.persona),
                 rand::thread_rng().gen(),
             )
@@ -7341,7 +7367,7 @@ pub(crate) fn run_stream_with(
             eros_engine_core::tone::emotional_probability(
                 tone_base,
                 crate::prompt::persona_moody(&input.persona),
-                turn_needs.as_ref(),
+                turn_needs.as_ref().map(|l| &l.needs),
                 eros_engine_core::scope::romance_compatible(affinity_scope),
             )
         });
@@ -18053,7 +18079,15 @@ data: [DONE]\n\n";
             })
             .collect();
         // meta(reply_text_image) → delta* → done → image_request → final.
-        assert_eq!(types.first().map(String::as_str), Some("meta"), "{types:?}");
+        // With a judge the turn opens with `body_state`; `meta` follows it.
+        assert_eq!(
+            types
+                .iter()
+                .map(String::as_str)
+                .find(|t| *t != "body_state"),
+            Some("meta"),
+            "{types:?}"
+        );
         assert_eq!(types.last().map(String::as_str), Some("final"), "{types:?}");
         assert!(
             types.iter().any(|t| t == "delta"),
@@ -18770,7 +18804,15 @@ data: [DONE]\n\n";
         // meta(reply_text_image) → delta* → done → image_request → final,
         // preserved even though the composer is still running when the chat
         // burst's `done` frame is emitted.
-        assert_eq!(types.first().map(String::as_str), Some("meta"), "{types:?}");
+        // With a judge the turn opens with `body_state`; `meta` follows it.
+        assert_eq!(
+            types
+                .iter()
+                .map(String::as_str)
+                .find(|t| *t != "body_state"),
+            Some("meta"),
+            "{types:?}"
+        );
         assert_eq!(types.last().map(String::as_str), Some("final"), "{types:?}");
         assert!(
             types.iter().any(|t| t == "delta"),
@@ -23916,7 +23958,11 @@ data: [DONE]\n\n";
         // frame order: meta(product_qa) → delta+ → done → final
         assert!(
             matches!(
-                &frames[0],
+                // With a judge the turn opens with `body_state`.
+                frames
+                    .iter()
+                    .find(|f| !matches!(f, ProtocolFrame::BodyState { .. }))
+                    .expect("a frame"),
                 ProtocolFrame::Meta {
                     action_type: FrameActionType::ProductQa,
                     ..
@@ -23935,7 +23981,7 @@ data: [DONE]\n\n";
             .collect();
         assert_eq!(
             types,
-            ["meta", "delta", "done", "final"],
+            ["body_state", "meta", "delta", "done", "final"],
             "product_qa sequence, got {frames:?}"
         );
 
@@ -24609,7 +24655,11 @@ data: [DONE]\n\n";
         // frame order: meta(product_qa) → delta(phrase) → done → final.
         assert!(
             matches!(
-                &frames[0],
+                // With a judge the turn opens with `body_state`.
+                frames
+                    .iter()
+                    .find(|f| !matches!(f, ProtocolFrame::BodyState { .. }))
+                    .expect("a frame"),
                 ProtocolFrame::Meta {
                     action_type: FrameActionType::ProductQa,
                     ..
@@ -24628,7 +24678,7 @@ data: [DONE]\n\n";
             .collect();
         assert_eq!(
             types,
-            ["meta", "delta", "done", "final"],
+            ["body_state", "meta", "delta", "done", "final"],
             "exhausted-chain product_qa sequence, got {frames:?}"
         );
 
@@ -28193,87 +28243,88 @@ data: [DONE]\n\n";
     }
 
     #[test]
-    fn a_verdict_carries_needs() {
-        use eros_engine_core::needs::NeedLevel;
+    fn a_verdict_carries_its_signal() {
+        use eros_engine_core::drives::Label;
         let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","needs":{"social":"low","emotional":"high"}}"#,
+            r#"{"action":"reply_text","inner_state":"x","signal":"fear_separation"}"#,
         )
         .unwrap();
-        let n = v.needs.expect("parsed");
-        assert_eq!((n.social, n.emotional), (NeedLevel::Low, NeedLevel::High));
-    }
-
-    /// A non-strict judge on a prompt that still names `hunger` and
-    /// `stamina` is rated on the rest; the two keys are ignored.
-    #[test]
-    fn a_verdict_that_still_rates_hunger_and_stamina_is_accepted() {
-        use eros_engine_core::needs::NeedLevel;
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","needs":{"hunger":"high","social":"low","stamina":"mid","emotional":"mid"}}"#,
-        )
-        .unwrap();
-        let n = v.needs.expect("parsed").resolve(None);
-        assert_eq!((n.social, n.emotional), (NeedLevel::Low, NeedLevel::Mid));
+        assert_eq!(v.signal, Some(Label::FearSeparation));
     }
 
     #[test]
-    fn a_null_or_absent_needs_reads_as_none() {
+    fn a_null_absent_or_unknown_signal_reads_as_none() {
         for raw in [
-            r#"{"action":"reply_text","inner_state":"x","needs":null}"#,
-            r#"{"action":"reply_text","inner_state":"x"}"#,
-        ] {
-            assert!(parse_pde_verdict(raw).unwrap().needs.is_none(), "{raw}");
-        }
-    }
-
-    #[test]
-    fn a_bad_needs_value_keeps_the_verdict() {
-        for raw in [
-            r#"{"action":"ghost","inner_state":"x","needs":{"social":"medium","emotional":"mid"}}"#,
-            r#"{"action":"ghost","inner_state":"x","needs":{"hunger":"high"}}"#,
-            r#"{"action":"ghost","inner_state":"x","needs":"hungry"}"#,
+            r#"{"action":"ghost","inner_state":"x","signal":null}"#,
+            r#"{"action":"ghost","inner_state":"x"}"#,
+            r#"{"action":"ghost","inner_state":"x","signal":"apologetic"}"#,
+            r#"{"action":"ghost","inner_state":"x","signal":{"label":"cold"}}"#,
+            r#"{"action":"ghost","inner_state":"x","signal":3}"#,
         ] {
             let v = parse_pde_verdict(raw).expect(raw);
             assert_eq!(v.action, PdeAction::Ghost, "{raw}");
-            assert!(v.needs.is_none(), "{raw}");
+            assert!(v.signal.is_none(), "{raw}");
+        }
+    }
+
+    /// A judge on an older prompt still rates the needs and names no signal:
+    /// the verdict stands, and the rating is ignored.
+    #[test]
+    fn a_verdict_that_still_rates_needs_is_accepted() {
+        for raw in [
+            r#"{"action":"reply_text","inner_state":"x","needs":{"social":"low","emotional":"high"}}"#,
+            r#"{"action":"reply_text","inner_state":"x","needs":{"hunger":"high","social":"low","stamina":"mid","emotional":"mid"}}"#,
+            r#"{"action":"reply_text","inner_state":"x","needs":"hungry"}"#,
+        ] {
+            let v = parse_pde_verdict(raw).expect(raw);
+            assert_eq!(v.action, PdeAction::ReplyText, "{raw}");
+            assert!(v.signal.is_none(), "{raw}");
         }
     }
 
     #[test]
-    fn pde_response_format_requires_a_nullable_needs_object() {
+    fn pde_response_format_requires_a_nullable_signal() {
         let f = pde_response_format();
         let schema = &f["json_schema"]["schema"];
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|k| k == "needs"));
-        let level = serde_json::json!({"type": "string", "enum": ["low", "mid", "high"]});
-        assert_eq!(
-            schema["properties"]["needs"],
-            serde_json::json!({
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "required": ["social", "emotional", "outing", "indulgence"],
-                "properties": {"social": level, "emotional": level,
-                    "outing": level, "indulgence": level},
-            })
-        );
+        let required = schema["required"].as_array().unwrap();
+        assert!(required.iter().any(|k| k == "signal"));
+        assert!(!required.iter().any(|k| k == "needs"));
+        assert!(schema["properties"].get("needs").is_none());
+        let signal = &schema["properties"]["signal"];
+        assert_eq!(signal["type"], serde_json::json!(["string", "null"]));
+        let labels = signal["enum"].as_array().unwrap();
+        assert_eq!(labels.len(), 15, "fourteen labels and null");
+        assert!(labels.iter().any(|l| l.is_null()));
+        // Every word the schema lists is one the verdict reads.
+        for label in labels.iter().filter_map(|l| l.as_str()) {
+            let raw = format!(r#"{{"action":"reply_text","inner_state":"x","signal":"{label}"}}"#);
+            assert!(parse_pde_verdict(&raw).unwrap().signal.is_some(), "{label}");
+        }
+    }
+
+    fn shown(
+        needs: eros_engine_core::needs::Needs,
+        feelings: eros_engine_core::needs::Feelings,
+    ) -> eros_engine_core::needs::Levels {
+        eros_engine_core::needs::Levels { needs, feelings }
     }
 
     #[test]
     fn the_needs_line_shows_indulgence_only_when_high() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
         let input = fixture_decision_input();
         let t = JudgeTranscript::default();
         let line = |indulgence| {
-            let n = Needs {
-                social: NeedLevel::Mid,
-                emotional: NeedLevel::Mid,
-                outing: NeedLevel::Mid,
-                indulgence,
-            };
-            build_pde_ctx(&t, &input, false, None, None, Some(&n), None, false)
+            let l = shown(
+                Needs {
+                    social: NeedLevel::Mid,
+                    emotional: NeedLevel::Mid,
+                    outing: NeedLevel::Mid,
+                    indulgence,
+                },
+                Feelings::default(),
+            );
+            build_pde_ctx(&t, &input, false, None, None, Some(&l), None, false)
         };
         let high = line(NeedLevel::High);
         assert!(
@@ -28291,45 +28342,46 @@ data: [DONE]\n\n";
     }
 
     #[test]
-    fn a_verdict_lacking_the_new_needs_keeps_what_it_was_shown() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
-        let two = r#"{"action":"reply_text","inner_state":"x","needs":{"social":"high","emotional":"mid"}}"#;
-        let rated = parse_pde_verdict(two).unwrap().needs.expect("parsed");
-        let shown = Needs {
-            social: NeedLevel::Low,
-            emotional: NeedLevel::Low,
-            outing: NeedLevel::Low,
+    fn the_judge_line_shows_a_feeling_only_from_mid() {
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
+        let input = fixture_decision_input();
+        let t = JudgeTranscript::default();
+        let needs = Needs {
+            social: NeedLevel::High,
+            emotional: NeedLevel::Mid,
+            outing: NeedLevel::Mid,
             indulgence: NeedLevel::High,
         };
-        let kept = rated.resolve(Some(&shown));
-        assert_eq!(
-            (kept.social, kept.emotional),
-            (NeedLevel::High, NeedLevel::Mid)
+        let calm = shown(needs, Feelings::default());
+        let ctx = build_pde_ctx(&t, &input, false, None, None, Some(&calm), None, false);
+        assert!(
+            ctx.contains("[需求] 社交欲=高 情感需求=中 外出=中 享受=高\n"),
+            "{ctx}"
         );
-        assert_eq!(
-            (kept.outing, kept.indulgence),
-            (NeedLevel::Low, NeedLevel::High)
+        let stirred = shown(
+            needs,
+            Feelings {
+                anxiety: NeedLevel::Mid,
+                dejection: NeedLevel::High,
+                irritability: NeedLevel::Low,
+                fear: NeedLevel::Mid,
+                elation: NeedLevel::High,
+                play: NeedLevel::Mid,
+            },
         );
-        let fresh = rated.resolve(None);
-        assert_eq!(
-            (fresh.outing, fresh.indulgence),
-            (NeedLevel::Mid, NeedLevel::Mid)
+        let ctx = build_pde_ctx(&t, &input, false, None, None, Some(&stirred), None, false);
+        assert!(
+            ctx.contains(
+                "[需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高 害怕=中 兴奋=高 玩心=中\n"
+            ),
+            "{ctx}"
         );
-        let four = r#"{"action":"reply_text","inner_state":"x","needs":{"social":"low","emotional":"mid","outing":"high","indulgence":"low"}}"#;
-        let full = parse_pde_verdict(four)
-            .unwrap()
-            .needs
-            .unwrap()
-            .resolve(Some(&shown));
-        assert_eq!(
-            (full.outing, full.indulgence),
-            (NeedLevel::High, NeedLevel::Low)
-        );
+        assert!(!ctx.contains("烦躁"), "{ctx}");
     }
 
     #[test]
     fn build_pde_ctx_states_the_needs_before_the_body_state() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
         let input = fixture_decision_input();
         let t = JudgeTranscript::default();
         let none = build_pde_ctx(
@@ -28343,19 +28395,22 @@ data: [DONE]\n\n";
             false,
         );
         assert!(none.contains("[需求] 尚未判定\n"), "{none}");
-        let n = Needs {
-            social: NeedLevel::Low,
-            emotional: NeedLevel::High,
-            outing: NeedLevel::High,
-            indulgence: NeedLevel::Mid,
-        };
+        let l = shown(
+            Needs {
+                social: NeedLevel::Low,
+                emotional: NeedLevel::High,
+                outing: NeedLevel::High,
+                indulgence: NeedLevel::Mid,
+            },
+            Feelings::default(),
+        );
         let ctx = build_pde_ctx(
             &t,
             &input,
             false,
             None,
             Some("1 支烟，烟劲很足，正在劲头上"),
-            Some(&n),
+            Some(&l),
             None,
             false,
         );
@@ -28391,31 +28446,36 @@ data: [DONE]\n\n";
     }
 
     #[test]
-    fn the_audit_keeps_what_the_judge_said_and_what_it_was_shown() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","needs":{"social":"low","emotional":"mid"}}"#,
-        )
-        .unwrap();
+    fn the_audit_keeps_the_signal_and_what_the_judge_was_shown() {
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
+        let v =
+            parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x","signal":"reassuring"}"#)
+                .unwrap();
         let audit = serde_json::to_value(VerdictAudit::new(&v, None, None)).unwrap();
-        assert_eq!(audit["needs"]["social"], "low");
-        assert!(audit["needs"].get("outing").is_none(), "{audit}");
+        assert_eq!(audit["signal"], "reassuring");
+        assert!(audit.get("needs").is_none(), "{audit}");
         let bare = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x"}"#).unwrap();
         let audit = serde_json::to_value(VerdictAudit::new(&bare, None, None)).unwrap();
-        assert!(audit.get("needs").is_none(), "{audit}");
+        assert!(audit.get("signal").is_none(), "{audit}");
 
         let a = eros_engine_core::affinity::Affinity::unrecorded();
         assert!(pde_inputs_snapshot(&a, None, None, None, None, None)["needs"].is_null());
-        let shown = Needs {
-            social: NeedLevel::Mid,
-            emotional: NeedLevel::Low,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
-        };
-        assert_eq!(
-            pde_inputs_snapshot(&a, Some(&shown), None, None, None, None)["needs"]["emotional"],
-            "low"
+        let l = shown(
+            Needs {
+                social: NeedLevel::Mid,
+                emotional: NeedLevel::Low,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            Feelings {
+                anxiety: NeedLevel::High,
+                ..Feelings::default()
+            },
         );
+        let inputs = pde_inputs_snapshot(&a, Some(&l), None, None, None, None);
+        assert_eq!(inputs["needs"]["emotional"], "low");
+        assert_eq!(inputs["needs"]["anxiety"], "high");
+        assert_eq!(inputs["needs"]["play"], "low");
     }
 
     #[test]
@@ -31830,10 +31890,11 @@ data: [DONE]\n\n"
         }
     }
 
-    /// A baseline rating for the give→needs tests: every need `mid`.
-    fn rated_mid() -> serde_json::Value {
-        serde_json::json!({"needs": {"social": "mid", "emotional": "mid", "outing": "mid",
-            "indulgence": "mid"}})
+    /// A rating from before there was a state, as an earlier version stored
+    /// it; a turn seeds her state from it.
+    fn old_rating(social: &str, emotional: &str, indulgence: &str) -> serde_json::Value {
+        serde_json::json!({"needs": {"social": social, "emotional": emotional, "outing": "mid",
+            "indulgence": indulgence}})
     }
 
     fn give_of(item: eros_engine_core::types::GivenItem) -> eros_engine_core::types::UserAction {
@@ -31844,96 +31905,128 @@ data: [DONE]\n\n"
         }
     }
 
-    async fn stored_levels(pool: &PgPool, umid: Uuid) -> Option<eros_engine_core::needs::Needs> {
-        stored_needs(pool, umid)
+    /// The state the turn stored on its row.
+    async fn stored_state(pool: &PgPool, umid: Uuid) -> eros_engine_core::drives::State {
+        let json = stored_needs(pool, umid)
             .await
-            .map(|v| serde_json::from_value(v).unwrap())
+            .expect("a snapshot on the row");
+        match eros_engine_core::needs::stored(&json) {
+            Some(eros_engine_core::needs::Stored::State(state)) => state,
+            other => panic!("not a stored state: {other:?} from {json}"),
+        }
     }
 
-    /// The baseline says social low; the judge saw the drink and already
-    /// says high. The stored row and the frame say mid, baseline +1, not the
-    /// judge's high (spec 2026-10-30 §2.2: the drink counts once). The other
-    /// needs are the judge's.
+    fn accepting() -> serde_json::Value {
+        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"})
+    }
+
+    /// She craves a smoke and is handed one: the craving falls, she loosens
+    /// up, and it is a small good thing (spec 2026-12-20-need-system-2-0-
+    /// design.md §7.3).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_alcohol_give_moves_social_from_the_baseline(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Low, Mid};
-        let mut lonely = rated_mid();
-        lonely["needs"]["social"] = serde_json::json!("low");
+    async fn an_accepted_cigarette_eases_the_craving_and_loosens_her(pool: PgPool) {
+        use eros_engine_core::drives::{level, Dim};
+        use eros_engine_core::needs::NeedLevel::Low;
         let (frames, _, umid) = run_action_turn_in(
             &pool,
-            give_of(eros_engine_core::types::GivenItem::Alcohol),
+            give_of(eros_engine_core::types::GivenItem::Cigarette),
             None,
-            &[lonely],
+            &[old_rating("mid", "mid", "high")],
             &[],
-            Some(serde_json::json!({"alcoholic": true})),
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": {"social": "high", "emotional": "low", "outing": "mid", "indulgence": "mid"}}),
+            Some(serde_json::json!({"smoking": true})),
+            accepting(),
             200,
         )
         .await;
-        let stored = stored_levels(&pool, umid).await.expect("written");
+        let s = stored_state(&pool, umid).await;
         assert_eq!(
-            (stored.social, stored.emotional, stored.indulgence),
-            (Mid, Low, High)
+            level(Dim::Indulgence, s.base.indulgence),
+            Low,
+            "{}",
+            s.base.indulgence
         );
+        assert!(s.base.social > 0.60, "{}", s.base.social);
+        assert!(s.base.elation > 0.30, "{}", s.base.elation);
         let framed = body_state_needs(&frames);
         assert_eq!(
-            framed.last().copied().flatten().map(|n| n.social),
-            Some(Mid),
+            framed.last().copied().flatten().map(|l| l.needs.indulgence),
+            Some(Low),
             "{frames:?}"
         );
     }
 
-    /// Plain food moves no need: the judge's rating is stored as rated.
+    /// Plain food is a gift: she feels cared for, and no appetite moves.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_food_give_stores_the_judges_rating_unshifted(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Mid};
+    async fn an_accepted_food_give_moves_no_appetite(pool: PgPool) {
         let (_, _, umid) = run_action_turn_in(
             &pool,
             give_of(eros_engine_core::types::GivenItem::Food),
             None,
-            &[rated_mid()],
+            &[old_rating("mid", "mid", "mid")],
             &[],
             None,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": {"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "mid"}}),
+            accepting(),
             200,
         )
         .await;
-        let stored = stored_levels(&pool, umid)
-            .await
-            .expect("the judge's rating");
-        assert_eq!((stored.social, stored.indulgence), (High, Mid));
+        let s = stored_state(&pool, umid).await;
+        assert!(
+            (s.base.indulgence - 0.50).abs() < 0.01,
+            "{}",
+            s.base.indulgence
+        );
+        assert!(s.base.emotional < 0.45, "{}", s.base.emotional);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_cigarette_raises_social_and_indulgence(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Mid};
+    async fn a_refused_give_moves_nothing(pool: PgPool) {
         let (_, _, umid) = run_action_turn_in(
             &pool,
-            give_of(eros_engine_core::types::GivenItem::Cigarette),
+            give_of(eros_engine_core::types::GivenItem::Alcohol),
             None,
-            &[rated_mid()],
+            &[old_rating("mid", "mid", "high")],
             &[],
-            Some(serde_json::json!({"smoking": true})),
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": null}),
+            Some(serde_json::json!({"alcoholic": true})),
+            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
             200,
         )
         .await;
-        let stored = stored_levels(&pool, umid)
-            .await
-            .expect("written from the baseline");
-        assert_eq!(
-            (stored.social, stored.indulgence, stored.emotional),
-            (High, High, Mid)
-        );
+        let s = stored_state(&pool, umid).await;
+        assert!(s.base.indulgence > 0.70, "{}", s.base.indulgence);
+        assert!((s.base.elation - 0.20).abs() < 0.005, "{}", s.base.elation);
+        assert!(s.base.social < 0.51, "{}", s.base.social);
     }
 
-    /// Spec 2026-11-23-twelve-together-actions-and-propose-design.md §5: what
-    /// the turn has her take, for the need move.
+    /// With nothing stored before, the turn starts her at rest and stores
+    /// what the message and the gift did.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_first_turn_starts_her_at_rest(pool: PgPool) {
+        let (_, _, umid) = run_action_turn_in(
+            &pool,
+            give_of(eros_engine_core::types::GivenItem::Food),
+            None,
+            &[],
+            &[],
+            None,
+            accepting(),
+            200,
+        )
+        .await;
+        let s = stored_state(&pool, umid).await;
+        assert!(
+            (s.base.emotional - (0.50 - 0.08)).abs() < 0.001,
+            "{}",
+            s.base.emotional
+        );
+        assert!((s.base.outing - 0.50).abs() < 0.001);
+        assert!((s.base.anxiety - 0.20).abs() < 0.03, "{}", s.base.anxiety);
+        assert!(s.replied);
+    }
+
+    /// Spec §7.3: what the action of an accepted turn does on the turn.
     #[test]
-    fn only_an_accepted_give_or_habit_action_has_her_take_something() {
+    fn only_an_accepted_give_gift_or_comfort_moves_her_on_its_turn() {
+        use eros_engine_core::needs::{accepted_deltas, give_deltas};
         use eros_engine_core::types::ActionResponse::{Accept, Refuse};
         use eros_engine_core::types::{Event, GivenItem, UserAction};
         let turn = |a: UserAction| Event::UserMessage {
@@ -31949,120 +32042,79 @@ data: [DONE]\n\n"
             outfit: None,
             fkk: false,
         };
-        for (a, item) in [
-            (give_of(GivenItem::Coffee), GivenItem::Coffee),
-            (UserAction::SmokeTogether, GivenItem::Cigarette),
-            (UserAction::SmokeWeedTogether, GivenItem::Herb),
-            (UserAction::DrinkTogether, GivenItem::Alcohol),
+        for a in [
+            give_of(GivenItem::Coffee),
+            UserAction::Kiss,
+            UserAction::Pat,
         ] {
             let e = turn(a.clone());
-            assert_eq!(taken_on_accept(&e, Some(Accept)), Some(item), "{a:?}");
-            assert_eq!(taken_on_accept(&e, Some(Refuse)), None, "{a:?}");
-            assert_eq!(taken_on_accept(&e, None), None, "{a:?}");
+            assert_eq!(accepted_now(&e, Some(Accept)), accepted_deltas(&a), "{a:?}");
+            assert!(!accepted_now(&e, Some(Accept)).is_empty(), "{a:?}");
+            assert!(accepted_now(&e, Some(Refuse)).is_empty(), "{a:?}");
+            assert!(accepted_now(&e, None).is_empty(), "{a:?}");
         }
+        assert_eq!(
+            accepted_now(&turn(give_of(GivenItem::Coffee)), Some(Accept)),
+            give_deltas(GivenItem::Coffee)
+        );
+        // Something done together is carried by its event row, and the rest
+        // move nothing.
         for a in [
+            UserAction::SmokeTogether,
+            UserAction::DrinkTogether,
             UserAction::WalkTogether,
             UserAction::sex_together(),
-            UserAction::Kiss,
             UserAction::Propose,
         ] {
-            assert_eq!(
-                taken_on_accept(&turn(a.clone()), Some(Accept)),
-                None,
+            assert!(
+                accepted_now(&turn(a.clone()), Some(Accept)).is_empty(),
                 "{a:?}"
             );
         }
-        assert_eq!(
-            taken_on_accept(&Event::ProactiveTrigger, Some(Accept)),
-            None
-        );
+        assert!(accepted_now(&Event::ProactiveTrigger, Some(Accept)).is_empty());
     }
 
-    /// Spec 2026-11-23 §5: drinking together moves her needs as an accepted
-    /// give of one drink does, from the baseline.
+    /// Spec §7.4: drinking together moves nothing on its own turn; the event
+    /// it places does, at the next read.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_habit_action_moves_needs_as_a_give_of_one(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Mid};
+    async fn a_together_action_moves_her_state_through_its_event(pool: PgPool) {
+        use eros_engine_core::needs::NeedLevel::{High, Low};
         let (_, _, umid) = run_action_turn_in(
             &pool,
             eros_engine_core::types::UserAction::DrinkTogether,
             None,
-            &[rated_mid()],
+            &[old_rating("mid", "mid", "high")],
             &[],
             Some(serde_json::json!({"alcoholic": true})),
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": null}),
+            accepting(),
             200,
         )
         .await;
-        let stored = stored_levels(&pool, umid)
-            .await
-            .expect("written from the baseline");
-        assert_eq!(
-            (stored.social, stored.indulgence, stored.emotional),
-            (High, High, Mid)
-        );
-    }
-
-    /// Spec 2026-11-23 §5: a together action that is not a habit action moves
-    /// no need: the judge's rating is stored as rated.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_outing_moves_no_need(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Mid};
-        let (_, _, umid) = run_action_turn_in(
+        let on_the_turn = eros_engine_core::needs::levels(&stored_state(&pool, umid).await);
+        assert_eq!(on_the_turn.needs.indulgence, High, "not yet");
+        let instance: Uuid = sqlx::query_scalar(
+            "SELECT s.instance_id FROM engine.chat_messages m \
+               JOIN engine.chat_sessions s ON s.id = m.session_id WHERE m.id = $1",
+        )
+        .bind(umid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let habits = eros_engine_core::needs::Habits {
+            alcoholic: Some(true),
+            ..Default::default()
+        };
+        let after = crate::pipeline::handlers::load_needs(
             &pool,
-            eros_engine_core::types::UserAction::WalkTogether,
+            instance,
             None,
-            &[rated_mid()],
-            &[],
-            None,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": {"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "mid"}}),
-            200,
+            chrono::Utc::now(),
+            habits,
         )
-        .await;
-        let stored = stored_levels(&pool, umid)
-            .await
-            .expect("the judge's rating");
-        assert_eq!((stored.social, stored.indulgence), (High, Mid));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_refused_give_moves_no_need(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel::{High, Mid};
-        let (_, _, umid) = run_action_turn_in(
-            &pool,
-            give_of(eros_engine_core::types::GivenItem::Alcohol),
-            None,
-            &[rated_mid()],
-            &[],
-            None,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse",
-                "needs": {"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "mid"}}),
-            200,
-        )
-        .await;
-        let stored = stored_levels(&pool, umid)
-            .await
-            .expect("the judge's rating");
-        assert_eq!((stored.social, stored.indulgence), (High, Mid));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_give_with_an_abstaining_judge_and_no_baseline_writes_nothing(pool: PgPool) {
-        let (_, _, umid) = run_action_turn_in(
-            &pool,
-            give_of(eros_engine_core::types::GivenItem::Food),
-            None,
-            &[],
-            &[],
-            None,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept",
-                "needs": null}),
-            200,
-        )
-        .await;
-        assert_eq!(stored_levels(&pool, umid).await, None);
+        .await
+        .unwrap()
+        .expect("her state");
+        assert_eq!(after.needs.indulgence, Low, "the drink they had together");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -32078,7 +32130,7 @@ data: [DONE]\n\n"
             200,
         )
         .await;
-        assert!(!frame_shape(&frames).contains(&"body_state"), "{frames:?}");
+        assert!(sends_no_effects(&frames), "{frames:?}");
         let reqs = mock.received_requests().await.expect("recorded requests");
         assert!(reqs
             .iter()
@@ -32101,10 +32153,7 @@ data: [DONE]\n\n"
             200,
         )
         .await;
-        assert!(
-            !frame_shape(&frames).contains(&"body_state"),
-            "the accepting turn: {frames:?}"
-        );
+        assert!(sends_no_effects(&frames), "the accepting turn: {frames:?}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -32162,7 +32211,7 @@ data: [DONE]\n\n"
             200,
         )
         .await;
-        assert!(!frame_shape(&frames).contains(&"body_state"), "{frames:?}");
+        assert!(sends_no_effects(&frames), "{frames:?}");
         let reqs = mock.received_requests().await.expect("recorded requests");
         assert!(reqs
             .iter()
@@ -32524,10 +32573,6 @@ data: [DONE]\n\n"
         NeedsTurn { frames, mock, umid }
     }
 
-    fn needs_json(s: &str, e: &str) -> serde_json::Value {
-        serde_json::json!({"social": s, "emotional": e, "outing": "mid", "indulgence": "mid"})
-    }
-
     /// The judge call's raw request body: JSON, so a line break inside the
     /// payload reads `\n` (backslash, n) — assert on `\\n`.
     fn judge_request(reqs: &[wiremock::Request]) -> String {
@@ -32537,7 +32582,7 @@ data: [DONE]\n\n"
             .expect("the judge ran")
     }
 
-    fn body_state_needs(frames: &[ProtocolFrame]) -> Vec<Option<eros_engine_core::needs::Needs>> {
+    fn body_state_needs(frames: &[ProtocolFrame]) -> Vec<Option<eros_engine_core::needs::Levels>> {
         frames
             .iter()
             .filter_map(|f| match f {
@@ -32545,6 +32590,17 @@ data: [DONE]\n\n"
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether no lingering effect reached the caller. With a judge a turn
+    /// always sends `body_state`, since her levels are known from her first
+    /// judged turn on; what a turn with nothing at work must not send is an
+    /// effect in it.
+    fn sends_no_effects(frames: &[ProtocolFrame]) -> bool {
+        frames.iter().all(|f| match f {
+            ProtocolFrame::BodyState { effects, .. } => effects.is_empty(),
+            _ => true,
+        })
     }
 
     async fn stored_needs(pool: &PgPool, id: Uuid) -> Option<serde_json::Value> {
@@ -32555,65 +32611,109 @@ data: [DONE]\n\n"
             .unwrap()
     }
 
+    fn replying() -> serde_json::Value {
+        serde_json::json!({"action": "reply_text", "inner_state": ""})
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_judged_turn_records_its_rating_and_replies_with_it(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel;
+    async fn a_judged_turn_stores_a_snapshot_and_replies_with_its_levels(pool: PgPool) {
+        use eros_engine_core::needs::NeedLevel::{High, Low, Mid};
+        // She wanted to be left alone and to be cared about, ten minutes ago.
+        let t = run_needs_turn(
+            &pool,
+            &[(old_rating("low", "high", "mid"), 10)],
+            Some(replying()),
+        )
+        .await;
+        let stored = stored_needs(&pool, t.umid).await.expect("a snapshot");
+        assert_eq!(stored["v"], 2, "{stored}");
+        let sent = body_state_needs(&t.frames);
+        assert_eq!(sent.len(), 1, "{:?}", t.frames);
+        let l = sent[0].expect("levels on the frame");
+        assert_eq!(
+            (l.needs.social, l.needs.emotional, l.needs.outing),
+            (Low, High, Mid)
+        );
+        assert_eq!(
+            l,
+            eros_engine_core::needs::levels(&stored_state(&pool, t.umid).await)
+        );
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert!(
+            judge_request(&reqs).contains("[需求] 社交欲=低 情感需求=高 外出=中\\n"),
+            "{}",
+            judge_request(&reqs)
+        );
+        assert!(
+            chat_request_body(&reqs).contains("- 此刻的需要：不想跟人打交道；很想被在乎"),
+            "{}",
+            chat_request_body(&reqs)
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_first_turn_tells_the_judge_nothing_is_known_and_stores_her_at_rest(pool: PgPool) {
+        let t = run_needs_turn(&pool, &[], Some(replying())).await;
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert!(judge_request(&reqs).contains("[需求] 尚未判定\\n"));
+        let s = stored_state(&pool, t.umid).await;
+        assert!((s.base.social - 0.50).abs() < 0.001, "{}", s.base.social);
+        assert!(s.replied);
+        // At rest nothing is worth a line in the reply.
+        assert!(!chat_request_body(&reqs).contains("此刻的需要"));
+    }
+
+    /// The judge's label moves her state before the reply is written.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_signal_moves_her_state_on_the_turn(pool: PgPool) {
+        let cold = run_needs_turn(
+            &pool,
+            &[],
+            Some(
+                serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "hostile"}),
+            ),
+        )
+        .await;
+        let s = stored_state(&pool, cold.umid).await;
+        assert!(s.base.dejection > 0.40, "{}", s.base.dejection);
+        assert!(s.base.anxiety > 0.40, "{}", s.base.anxiety);
+        assert_eq!(s.labels.len(), 1);
+        assert_eq!(s.labels[0].label, eros_engine_core::drives::Label::Hostile);
+    }
+
+    /// A judge on an older prompt rates the needs and names no signal: the
+    /// turn still stores her state, moved by the message itself.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_without_a_signal_still_stores_one(pool: PgPool) {
         let t = run_needs_turn(
             &pool,
             &[],
             Some(
                 serde_json::json!({"action": "reply_text", "inner_state": "",
-                "needs": needs_json("high", "high")}),
+                "needs": {"social": "high", "emotional": "high"}}),
             ),
         )
         .await;
-        assert_eq!(
-            stored_needs(&pool, t.umid).await,
-            Some(needs_json("high", "high"))
-        );
-        let sent = body_state_needs(&t.frames);
-        assert_eq!(sent.len(), 1, "{:?}", t.frames);
-        let n = sent[0].expect("needs on the frame");
-        assert_eq!((n.social, n.emotional), (NeedLevel::High, NeedLevel::High));
-        let reqs = t.mock.received_requests().await.unwrap();
-        assert!(judge_request(&reqs).contains("[需求] 尚未判定\\n"));
-        assert!(chat_request_body(&reqs).contains("- 此刻的需要：想找人说说话；很想被在乎"));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_abstaining_judge_carries_the_previous_rating(pool: PgPool) {
-        use eros_engine_core::needs::NeedLevel;
-        let t = run_needs_turn(
-            &pool,
-            &[(serde_json::json!({"needs": needs_json("mid", "mid")}), 780)],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": "", "needs": null})),
-        )
-        .await;
-        assert_eq!(stored_needs(&pool, t.umid).await, None, "nothing written");
-        let reqs = t.mock.received_requests().await.unwrap();
-        // mid + 13h: social one step up (12h period), the rest unchanged.
+        let s = stored_state(&pool, t.umid).await;
+        assert!(s.labels.is_empty());
+        // The old rating is not read: she is where the message left her.
         assert!(
-            judge_request(&reqs).contains("[需求] 社交欲=高 情感需求=中 外出=中\\n"),
+            (s.base.emotional - 0.50).abs() < 0.001,
             "{}",
-            judge_request(&reqs)
+            s.base.emotional
         );
-        assert_eq!(
-            body_state_needs(&t.frames)[0].unwrap().social,
-            NeedLevel::High
-        );
-        assert!(chat_request_body(&reqs).contains("- 此刻的需要：想找人说说话"));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_rating_newer_than_the_turn_is_not_shown_to_the_judge(pool: PgPool) {
+    async fn a_snapshot_newer_than_the_turn_is_not_read(pool: PgPool) {
         let t = run_needs_turn(
             &pool,
             &[
-                (serde_json::json!({"needs": needs_json("low", "mid")}), 30),
+                (old_rating("low", "mid", "mid"), 30),
                 // A row stamped after the turn's own: a re-driven turn must not see it.
-                (serde_json::json!({"needs": needs_json("high", "high")}), -5),
+                (old_rating("high", "high", "mid"), -5),
             ],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(replying()),
         )
         .await;
         let reqs = t.mock.received_requests().await.unwrap();
@@ -32624,15 +32724,53 @@ data: [DONE]\n\n"
         );
     }
 
+    /// Driven again, a turn reads what it read the first time: the snapshot
+    /// before its own row, not the one it wrote.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_ghost_turn_still_records_the_rating(pool: PgPool) {
+    async fn a_turn_reads_the_state_strictly_before_its_own_row(pool: PgPool) {
+        let t = run_needs_turn(
+            &pool,
+            &[(old_rating("low", "high", "mid"), 10)],
+            Some(serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "reassuring"})),
+        )
+        .await;
+        let instance: Uuid = sqlx::query_scalar(
+            "SELECT s.instance_id FROM engine.chat_messages m \
+               JOIN engine.chat_sessions s ON s.id = m.session_id WHERE m.id = $1",
+        )
+        .bind(t.umid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let habits = eros_engine_core::needs::Habits::default();
+        let read = || {
+            crate::pipeline::handlers::load_state(
+                &pool,
+                instance,
+                Some(t.umid),
+                chrono::Utc::now(),
+                habits,
+            )
+        };
+        let first = read().await.unwrap().expect("the earlier snapshot");
+        let again = read().await.unwrap().expect("the earlier snapshot");
+        assert_eq!(first.state, again.state);
+        assert_eq!(first.stored_at, again.stored_at);
+        // The turn's own snapshot is another one: the label landed in it.
+        let own = stored_state(&pool, t.umid).await;
+        assert!(first.state.labels.is_empty());
+        assert_eq!(own.labels.len(), 1);
+        assert!(own.base.emotional < first.state.base.emotional);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_ghost_turn_stores_replied_false(pool: PgPool) {
         let prior: Vec<(serde_json::Value, i32)> =
             (0..12).map(|i| (serde_json::json!({}), 60 - i)).collect();
         let t = run_needs_turn(
             &pool,
             &prior,
-            Some(serde_json::json!({"action": "ghost", "inner_state": "",
-                "needs": needs_json("low", "low")})),
+            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
         )
         .await;
         assert!(
@@ -32646,34 +32784,89 @@ data: [DONE]\n\n"
             "{:?}",
             t.frames
         );
-        assert_eq!(
-            stored_needs(&pool, t.umid).await,
-            Some(needs_json("low", "low"))
-        );
+        assert!(!stored_state(&pool, t.umid).await.replied);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn without_the_judge_needs_stay_out_of_the_turn(pool: PgPool) {
-        let t = run_needs_turn(
-            &pool,
-            &[(serde_json::json!({"needs": needs_json("high", "high")}), 10)],
-            None,
-        )
-        .await;
+        let t = run_needs_turn(&pool, &[(old_rating("high", "high", "mid"), 10)], None).await;
         assert!(body_state_needs(&t.frames).is_empty(), "{:?}", t.frames);
+        assert_eq!(stored_needs(&pool, t.umid).await, None, "nothing stored");
         let chat = chat_request_body(&t.mock.received_requests().await.unwrap());
         assert!(!chat.contains("此刻的需要"), "{chat}");
     }
 
+    /// Something that happened to her since the snapshot is in the state the
+    /// judge is shown.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_decision_row_keeps_the_rating_and_what_the_judge_saw(pool: PgPool) {
+    async fn an_event_since_the_snapshot_is_folded_in(pool: PgPool) {
+        let snapshot = SeedRow {
+            role: "user",
+            action: None,
+            metadata: old_rating("mid", "mid", "mid"),
+            mins_ago: 60,
+        };
+        let t = run_event_turn(
+            &pool,
+            &[snapshot],
+            &[ev("scolded_by_client", 20, 10)],
+            &[],
+            Some(replying()),
+            0,
+        )
+        .await;
+        let reqs = t.mock.received_requests().await.unwrap();
+        let judge = judge_request(&reqs);
+        assert!(judge.contains(" 烦躁=中\\n"), "{judge}");
+    }
+
+    /// A reply within the minute, in a warm conversation that has been going
+    /// back and forth: both timing signals are read from the rows.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_quick_reply_and_a_hot_conversation_are_read_from_the_rows(pool: PgPool) {
+        use eros_engine_core::drives::{Label, Labelled, State};
+        let warm = |mins_ago: i64| {
+            let mut state = State::at_rest(0);
+            state.labels = vec![Labelled {
+                label: Label::Affectionate,
+                at: chrono::Utc::now() - chrono::Duration::minutes(mins_ago),
+            }];
+            serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state) })
+        };
+        let user = |metadata: serde_json::Value, mins_ago: i32| SeedRow {
+            role: "user",
+            action: None,
+            metadata,
+            mins_ago,
+        };
+        // Five messages in the last ten minutes, her reply just now.
+        let mut busy: Vec<SeedRow> = (2..=5).map(|m| user(serde_json::json!({}), m)).collect();
+        busy.push(user(warm(1), 1));
+        busy.push(SeedRow {
+            role: "assistant",
+            action: Some("reply"),
+            metadata: serde_json::json!({}),
+            mins_ago: 0,
+        });
+        let t = run_seeded_turn(&pool, &busy, Some(replying())).await;
+        let s = stored_state(&pool, t.umid).await;
+        assert!(s.base.elation > 0.30, "{}", s.base.elation);
+        assert!(s.base.play > 0.40, "{}", s.base.play);
+
+        // The same warm context an hour of silence later: neither signal.
+        let quiet = [user(warm(1), 1)];
+        let t = run_seeded_turn(&pool, &quiet, Some(replying())).await;
+        let s = stored_state(&pool, t.umid).await;
+        assert!((s.base.elation - 0.20).abs() < 0.01, "{}", s.base.elation);
+        assert!((s.base.play - 0.25).abs() < 0.01, "{}", s.base.play);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_decision_row_keeps_the_signal_and_what_the_judge_saw(pool: PgPool) {
         let t = run_needs_turn(
             &pool,
-            &[(serde_json::json!({"needs": needs_json("low", "mid")}), 10)],
-            Some(
-                serde_json::json!({"action": "reply_text", "inner_state": "",
-                "needs": needs_json("high", "mid")}),
-            ),
+            &[(old_rating("low", "mid", "mid"), 10)],
+            Some(serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "cold"})),
         )
         .await;
         let mut row: Option<(Option<serde_json::Value>, Option<serde_json::Value>)> = None;
@@ -32691,15 +32884,12 @@ data: [DONE]\n\n"
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let (payload, inputs) = row.expect("the decision row lands");
-        assert_eq!(payload.unwrap()["needs"]["social"], "high");
-        assert_eq!(inputs.unwrap()["needs"]["social"], "low");
-        // The verdict's fresh rating wins over the carried one (spec §6.1).
-        assert_eq!(
-            body_state_needs(&t.frames)[0].unwrap().social,
-            eros_engine_core::needs::NeedLevel::High
-        );
-        let chat = chat_request_body(&t.mock.received_requests().await.unwrap());
-        assert!(chat.contains("- 此刻的需要：想找人说说话"), "{chat}");
+        let payload = payload.unwrap();
+        assert_eq!(payload["signal"], "cold");
+        assert!(payload.get("needs").is_none(), "{payload}");
+        let inputs = inputs.unwrap();
+        assert_eq!(inputs["needs"]["social"], "low");
+        assert_eq!(inputs["needs"]["anxiety"], "low");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -34171,21 +34361,29 @@ data: [DONE]\n\n"
 
     #[test]
     fn body_state_frame_carries_needs_alone() {
-        use eros_engine_core::needs::{NeedLevel, Needs};
+        use eros_engine_core::needs::{Feelings, Levels, NeedLevel, Needs};
         let id = Uuid::new_v4();
         assert!(body_state_frame(id, &[], None).is_none());
-        let n = Needs {
-            social: NeedLevel::High,
-            emotional: NeedLevel::Mid,
-            outing: NeedLevel::Mid,
-            indulgence: NeedLevel::Mid,
+        let l = Levels {
+            needs: Needs {
+                social: NeedLevel::High,
+                emotional: NeedLevel::Mid,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            feelings: Feelings {
+                irritability: NeedLevel::Mid,
+                ..Feelings::default()
+            },
         };
-        let f = body_state_frame(id, &[], Some(n)).expect("needs alone send a frame");
+        let f = body_state_frame(id, &[], Some(l)).expect("needs alone send a frame");
         assert_eq!(
             serde_json::to_value(&f).unwrap(),
             serde_json::json!({
                 "type": "body_state", "user_message_id": id, "effects": [],
-                "needs": {"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "mid"},
+                "needs": {"social": "high", "emotional": "mid", "outing": "mid", "indulgence": "mid",
+                    "anxiety": "low", "dejection": "low", "irritability": "mid", "fear": "low",
+                    "elation": "low", "play": "low"},
             })
         );
     }
