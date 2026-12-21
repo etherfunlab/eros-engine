@@ -49,7 +49,7 @@ pub const PROFILE_LIST_MAX_ITEMS: usize = 12;
 
 /// The typed profile columns a rebuild writes. Owned values so the caller can
 /// move them straight into `.bind(...)`.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Clone)]
 pub struct ProjectedColumns {
     pub occupation: Option<String>,
     pub mbti_guess: Option<String>,
@@ -76,6 +76,16 @@ impl ProjectedColumns {
     /// True when no column carries a value.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// True when no column of the reality half (every column but `kinks`)
+    /// carries a value.
+    pub fn reality_is_empty(&self) -> bool {
+        Self {
+            kinks: Vec::new(),
+            ..self.clone()
+        }
+        .is_empty()
     }
 }
 
@@ -180,7 +190,7 @@ impl<'a> HumanInsightRepo<'a> {
         user_id: Uuid,
         c: &ProjectedColumns,
     ) -> Result<(), sqlx::Error> {
-        write_profile(self.pool, user_id, c).await
+        write_profile(self.pool, user_id, c, Halves::BOTH).await
     }
 
     /// `replace_profile` for a writer that holds the user's rebuild claim: the
@@ -212,7 +222,56 @@ impl<'a> HumanInsightRepo<'a> {
             tx.rollback().await?;
             return Ok(false);
         }
-        write_profile(&mut *tx, user_id, c).await?;
+        write_profile(&mut *tx, user_id, c, Halves::BOTH).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Write the profile by halves, for a rebuild that holds the user's claim
+    /// (guarded on `token` as `replace_profile_if_claimed` is). The reality
+    /// half is every column but `kinks`; the other half is `kinks`. For each,
+    /// `None` keeps what is stored and `Some` sets it, an empty value
+    /// clearing it. `reality.kinks` is not read. A user with no profile row
+    /// gets one only when a half is set to something: clearing never creates
+    /// a row. Returns whether the claim held.
+    pub async fn write_halves_if_claimed(
+        &self,
+        user_id: Uuid,
+        token: crate::profile_state::ClaimToken,
+        reality: Option<&ProjectedColumns>,
+        kinks: Option<&[String]>,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "SELECT user_id FROM engine.human_profile_state \
+             WHERE user_id = $1 AND claimed_at = $2 FOR UPDATE",
+        )
+        .bind(user_id)
+        .bind(token)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if claimed.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let halves = Halves {
+            reality: reality.is_some(),
+            kinks: kinks.is_some(),
+        };
+        let columns = ProjectedColumns {
+            kinks: kinks.map(<[String]>::to_vec).unwrap_or_default(),
+            ..reality.cloned().unwrap_or_default()
+        };
+        let exists: Option<Uuid> = sqlx::query_scalar(
+            "SELECT user_id FROM engine.human_insights WHERE user_id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let writes = (halves.reality || halves.kinks) && (exists.is_some() || !columns.is_empty());
+        if writes {
+            write_profile(&mut *tx, user_id, &columns, halves).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }
@@ -298,19 +357,42 @@ impl<'a> HumanInsightRepo<'a> {
         .fetch_optional(&mut *tx)
         .await?;
         if exists.is_some() {
-            write_profile(&mut *tx, user_id, &ProjectedColumns::default()).await?;
+            write_profile(
+                &mut *tx,
+                user_id,
+                &ProjectedColumns::default(),
+                Halves::BOTH,
+            )
+            .await?;
         }
         tx.commit().await?;
         Ok(true)
     }
 }
 
-/// The profile upsert shared by `replace_profile` and
-/// `replace_profile_if_claimed`.
+/// Which halves of a stored profile a write replaces: every column but
+/// `kinks`, and `kinks`. A half left out keeps its stored columns.
+#[derive(Clone, Copy)]
+struct Halves {
+    reality: bool,
+    kinks: bool,
+}
+
+impl Halves {
+    const BOTH: Halves = Halves {
+        reality: true,
+        kinks: true,
+    };
+}
+
+/// The profile upsert every profile write goes through. On a user with a
+/// stored row, only the columns of the halves in `halves` are replaced; a new
+/// row takes `c` whole.
 async fn write_profile<'e>(
     exec: impl sqlx::PgExecutor<'e>,
     user_id: Uuid,
     c: &ProjectedColumns,
+    halves: Halves,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO engine.human_insights \
@@ -322,25 +404,25 @@ async fn write_profile<'e>(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
                  $16, $17, $18, $19, $20) \
          ON CONFLICT (user_id) DO UPDATE SET \
-             occupation           = EXCLUDED.occupation, \
-             mbti_guess           = EXCLUDED.mbti_guess, \
-             love_values          = EXCLUDED.love_values, \
-             emotional_needs      = EXCLUDED.emotional_needs, \
-             life_rhythm          = EXCLUDED.life_rhythm, \
-             interests            = EXCLUDED.interests, \
-             personality_traits   = EXCLUDED.personality_traits, \
-             deal_breakers        = EXCLUDED.deal_breakers, \
-             education            = EXCLUDED.education, \
-             education_level      = EXCLUDED.education_level, \
-             education_status     = EXCLUDED.education_status, \
-             family               = EXCLUDED.family, \
-             relationship_history = EXCLUDED.relationship_history, \
-             social_pattern       = EXCLUDED.social_pattern, \
-             future_plans         = EXCLUDED.future_plans, \
-             finance_status       = EXCLUDED.finance_status, \
-             kinks                = EXCLUDED.kinks, \
-             ideology             = EXCLUDED.ideology, \
-             mental_health        = EXCLUDED.mental_health, \
+             occupation = CASE WHEN $21 THEN EXCLUDED.occupation ELSE human_insights.occupation END, \
+             mbti_guess = CASE WHEN $21 THEN EXCLUDED.mbti_guess ELSE human_insights.mbti_guess END, \
+             love_values = CASE WHEN $21 THEN EXCLUDED.love_values ELSE human_insights.love_values END, \
+             emotional_needs = CASE WHEN $21 THEN EXCLUDED.emotional_needs ELSE human_insights.emotional_needs END, \
+             life_rhythm = CASE WHEN $21 THEN EXCLUDED.life_rhythm ELSE human_insights.life_rhythm END, \
+             interests = CASE WHEN $21 THEN EXCLUDED.interests ELSE human_insights.interests END, \
+             personality_traits = CASE WHEN $21 THEN EXCLUDED.personality_traits ELSE human_insights.personality_traits END, \
+             deal_breakers = CASE WHEN $21 THEN EXCLUDED.deal_breakers ELSE human_insights.deal_breakers END, \
+             education = CASE WHEN $21 THEN EXCLUDED.education ELSE human_insights.education END, \
+             education_level = CASE WHEN $21 THEN EXCLUDED.education_level ELSE human_insights.education_level END, \
+             education_status = CASE WHEN $21 THEN EXCLUDED.education_status ELSE human_insights.education_status END, \
+             family = CASE WHEN $21 THEN EXCLUDED.family ELSE human_insights.family END, \
+             relationship_history = CASE WHEN $21 THEN EXCLUDED.relationship_history ELSE human_insights.relationship_history END, \
+             social_pattern = CASE WHEN $21 THEN EXCLUDED.social_pattern ELSE human_insights.social_pattern END, \
+             future_plans = CASE WHEN $21 THEN EXCLUDED.future_plans ELSE human_insights.future_plans END, \
+             finance_status = CASE WHEN $21 THEN EXCLUDED.finance_status ELSE human_insights.finance_status END, \
+             kinks = CASE WHEN $22 THEN EXCLUDED.kinks ELSE human_insights.kinks END, \
+             ideology = CASE WHEN $21 THEN EXCLUDED.ideology ELSE human_insights.ideology END, \
+             mental_health = CASE WHEN $21 THEN EXCLUDED.mental_health ELSE human_insights.mental_health END, \
              updated_at           = now()",
     )
     .bind(user_id)
@@ -363,6 +445,8 @@ async fn write_profile<'e>(
     .bind(&c.kinks)
     .bind(&c.ideology)
     .bind(&c.mental_health)
+    .bind(halves.reality)
+    .bind(halves.kinks)
     .execute(exec)
     .await?;
     Ok(())
@@ -661,6 +745,137 @@ mod tests {
             .await
             .unwrap());
         assert!(repo.load(user_id).await.unwrap().is_none());
+    }
+
+    // ── The profile written by halves ──
+
+    /// A user with a pending fact, claimed. Returns the claim's token.
+    async fn claimed(pool: &PgPool, user_id: Uuid) -> crate::profile_state::ClaimToken {
+        let state = crate::profile_state::ProfileStateRepo { pool };
+        state.bump(user_id, 1).await.unwrap();
+        state
+            .claim(user_id, std::time::Duration::from_secs(600))
+            .await
+            .unwrap()
+            .expect("claimed")
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_kept_half_survives_the_other_halfs_write(pool: PgPool) {
+        let repo = HumanInsightRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let token = claimed(&pool, user_id).await;
+        let stored = project_profile(&serde_json::json!({
+            "occupation": "后端工程师", "interests": ["爬山"], "kinks": ["绑缚"],
+        }));
+        repo.replace_profile(user_id, &stored).await.unwrap();
+
+        // The reality half alone: kinks stays. A `kinks` on the reality
+        // columns is not read.
+        let reality = project_profile(&serde_json::json!({
+            "occupation": "设计师", "kinks": ["不该写入"],
+        }));
+        assert!(repo
+            .write_halves_if_claimed(user_id, token, Some(&reality), None)
+            .await
+            .unwrap());
+        let row = repo.load(user_id).await.unwrap().unwrap();
+        assert_eq!(row.occupation.as_deref(), Some("设计师"));
+        assert!(row.interests.is_empty(), "the half is replaced whole");
+        assert_eq!(row.kinks, strings(&["绑缚"]));
+
+        // The kinks half alone: the reality half stays.
+        assert!(repo
+            .write_halves_if_claimed(
+                user_id,
+                token,
+                None,
+                Some(&strings(&["角色扮演中扮演医生"]))
+            )
+            .await
+            .unwrap());
+        let row = repo.load(user_id).await.unwrap().unwrap();
+        assert_eq!(row.occupation.as_deref(), Some("设计师"));
+        assert_eq!(row.kinks, strings(&["角色扮演中扮演医生"]));
+
+        // An empty value clears its half and leaves the other.
+        assert!(repo
+            .write_halves_if_claimed(user_id, token, None, Some(&[]))
+            .await
+            .unwrap());
+        let row = repo.load(user_id).await.unwrap().unwrap();
+        assert_eq!(row.occupation.as_deref(), Some("设计师"));
+        assert!(row.kinks.is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn clearing_both_halves_never_creates_a_row(pool: PgPool) {
+        let repo = HumanInsightRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let token = claimed(&pool, user_id).await;
+        assert!(repo
+            .write_halves_if_claimed(
+                user_id,
+                token,
+                Some(&ProjectedColumns::default()),
+                Some(&[])
+            )
+            .await
+            .unwrap());
+        assert!(repo.load(user_id).await.unwrap().is_none());
+        // Keeping both halves writes nothing either.
+        assert!(repo
+            .write_halves_if_claimed(user_id, token, None, None)
+            .await
+            .unwrap());
+        assert!(repo.load(user_id).await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_set_half_creates_the_row_with_the_other_half_empty(pool: PgPool) {
+        let repo = HumanInsightRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let token = claimed(&pool, user_id).await;
+        assert!(repo
+            .write_halves_if_claimed(user_id, token, None, Some(&strings(&["绑缚"])))
+            .await
+            .unwrap());
+        let row = repo.load(user_id).await.unwrap().unwrap();
+        assert_eq!(row.kinks, strings(&["绑缚"]));
+        assert_eq!(row.occupation, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_half_write_without_the_claim_writes_nothing(pool: PgPool) {
+        let repo = HumanInsightRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let token = claimed(&pool, user_id).await;
+        sqlx::query("UPDATE engine.human_profile_state SET claimed_at = NULL WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let reality = project_profile(&serde_json::json!({ "occupation": "设计师" }));
+        assert!(!repo
+            .write_halves_if_claimed(user_id, token, Some(&reality), Some(&[]))
+            .await
+            .unwrap());
+        assert!(repo.load(user_id).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn reality_is_empty_ignores_kinks() {
+        let only_kinks = ProjectedColumns {
+            kinks: vec!["x".into()],
+            ..Default::default()
+        };
+        assert!(only_kinks.reality_is_empty() && !only_kinks.is_empty());
+        let with_job = project_profile(&serde_json::json!({ "occupation": "设计师" }));
+        assert!(!with_job.reality_is_empty());
     }
 
     /// An erase that has deleted the state row but not yet committed holds its
