@@ -296,6 +296,50 @@ pub fn apply_deltas(state: &mut State, deltas: &[Delta]) {
     }
 }
 
+// The mood layer (Drivesoid's `MOOD_*`): `base` decays toward `mood`; `mood`
+// follows `base` and slowly returns to the temperament; sleep brings it back
+// faster. Following is gated by how far apart the two are, so an intense
+// episode imprints on the mood faster than an everyday fluctuation.
+const MOOD_FOLLOW_TAU_H: f64 = 12.0;
+const MOOD_RETURN_TAU_H: f64 = 72.0;
+const MOOD_SLEEP_RETURN_MULT: f64 = 3.0;
+const MOOD_CONSOLIDATION_GAIN: f64 = 4.0;
+const MOOD_CONSOLIDATION_MIN: f64 = 0.25;
+const MOOD_CONSOLIDATION_MAX: f64 = 2.5;
+
+/// Run the anchor chain over `hours` that are wholly awake or wholly asleep
+/// (Drivesoid's `decayBaseTo`). A dimension without a mood layer holds its
+/// mood at the temperament, so its base returns straight there.
+fn decay(state: &mut State, hours: f64, asleep: bool, habits: usize) {
+    if hours.is_nan() || hours <= 0.0 {
+        return;
+    }
+    let return_tau = if asleep {
+        MOOD_RETURN_TAU_H / MOOD_SLEEP_RETURN_MULT
+    } else {
+        MOOD_RETURN_TAU_H
+    };
+    let ret = (-hours / return_tau).exp();
+    for dim in Dim::ALL {
+        let p = params(dim, habits);
+        let base = state.base.get(dim);
+        let mood = if dim.has_mood_layer() {
+            let mood = state.mood.get(dim);
+            let gain = (MOOD_CONSOLIDATION_GAIN * (base - mood).abs())
+                .clamp(MOOD_CONSOLIDATION_MIN, MOOD_CONSOLIDATION_MAX);
+            let follow = 1.0 - (-hours * gain / MOOD_FOLLOW_TAU_H).exp();
+            let followed = mood + (base - mood) * follow;
+            (p.temperament + (followed - p.temperament) * ret).clamp(p.floor, 1.0)
+        } else {
+            p.temperament
+        };
+        state.mood.set(dim, mood);
+        state
+            .base
+            .set(dim, mood + (base - mood) * (-hours / p.tau_hours).exp());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +456,73 @@ mod tests {
     fn nothing_goes_under_its_floor() {
         close(after(with(Dim::Social, 0.12, 0.5), Dim::Social, -0.25), 0.10);
         close(after(with(Dim::Anxiety, 0.03, 0.0), Dim::Anxiety, -0.25), 0.02);
+    }
+
+    fn decayed(mut s: State, hours: f64, asleep: bool, habits: usize) -> State {
+        decay(&mut s, hours, asleep, habits);
+        s
+    }
+
+    #[test]
+    fn base_returns_toward_mood_by_tau() {
+        // Mood follows to 0.395 and returns to 0.382; base keeps e^-1 of its
+        // distance to it.
+        let s = decayed(with(Dim::Anxiety, 0.60, 0.20), 5.0, false, 0);
+        assert!(s.mood.anxiety < s.base.anxiety && s.base.anxiety < 0.60);
+        assert!((s.base.anxiety - 0.462).abs() < 0.01, "{}", s.base.anxiety);
+    }
+
+    #[test]
+    fn an_intense_episode_imprints_on_mood() {
+        let intense = decayed(with(Dim::Anxiety, 0.80, 0.20), 2.0, false, 0);
+        assert!(intense.mood.anxiety > 0.25, "{}", intense.mood.anxiety);
+        let everyday = decayed(with(Dim::Anxiety, 0.25, 0.20), 2.0, false, 0);
+        assert!(everyday.mood.anxiety < 0.21, "{}", everyday.mood.anxiety);
+    }
+
+    #[test]
+    fn mood_returns_to_temperament_over_days() {
+        let three_days = decayed(with(Dim::Anxiety, 0.50, 0.50), 72.0, false, 0);
+        let want = 0.20 + 0.30 * (-1.0f64).exp();
+        assert!((three_days.mood.anxiety - want).abs() < 0.03);
+        let ten_days = decayed(with(Dim::Anxiety, 0.50, 0.50), 240.0, false, 0);
+        assert!((ten_days.mood.anxiety - 0.20).abs() < 0.02);
+    }
+
+    #[test]
+    fn sleep_returns_mood_three_times_faster() {
+        let start = || with(Dim::Anxiety, 0.50, 0.50);
+        let asleep = decayed(start(), 24.0, true, 0).mood.anxiety;
+        let awake = decayed(start(), 24.0, false, 0).mood.anxiety;
+        let awake_three_times_as_long = decayed(start(), 72.0, false, 0).mood.anxiety;
+        assert!(asleep < awake);
+        assert!((asleep - awake_three_times_as_long).abs() < 0.02);
+    }
+
+    #[test]
+    fn an_appetite_has_no_mood() {
+        let after_a_give = || {
+            let mut s = State::at_rest(1);
+            s.base.indulgence = 0.28;
+            s.mood.indulgence = 0.30; // whatever was stored
+            s
+        };
+        let later = decayed(after_a_give(), 26.0, false, 1);
+        close(later.mood.indulgence, 0.70);
+        assert!(later.base.indulgence >= 0.65, "{}", later.base.indulgence);
+        let sooner = decayed(after_a_give(), 20.0, false, 1);
+        assert!(sooner.base.indulgence < 0.65, "{}", sooner.base.indulgence);
+        // Three habits bring it back in a third of the time.
+        let hooked = decayed(after_a_give(), 9.0, false, 3);
+        assert!(hooked.base.indulgence >= 0.65, "{}", hooked.base.indulgence);
+    }
+
+    #[test]
+    fn zero_or_negative_hours_change_nothing() {
+        let s = with(Dim::Anxiety, 0.60, 0.30);
+        assert_eq!(decayed(s.clone(), 0.0, false, 0), s);
+        assert_eq!(decayed(s.clone(), -3.0, true, 0), s);
+        assert_eq!(decayed(s.clone(), f64::NAN, false, 0), s);
     }
 
     fn minute(n: i64) -> DateTime<Utc> {
