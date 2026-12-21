@@ -163,6 +163,10 @@ pub struct EventRepo<'a> {
     pub pool: &'a PgPool,
 }
 
+/// How long a together row written beside a vehicle lasts: an instant, as
+/// the table takes no row that ends when it starts.
+pub const BESIDE_A_VEHICLE: chrono::Duration = chrono::Duration::seconds(1);
+
 /// Whether a row of `kind` that a user's action places points at the user's
 /// message that asked, not at hers: every kind a together action places
 /// does. A `custom_together`'s text, a `sex_together`'s act, a dance's style
@@ -339,6 +343,18 @@ impl EventRepo<'_> {
         // instance may land between them. The lock is held to the caller's
         // commit.
         Self::end_foreground_in_tx(tx, e.instance_id, e.started_at).await?;
+        Self::insert_pointing_in_tx(tx, e, e.ends_at, message_id).await
+    }
+
+    /// Insert `e`, ending at `ends_at` and pointing at `message_id`, and
+    /// nothing else: no foreground is ended. The caller holds the instance's
+    /// lock.
+    async fn insert_pointing_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        e: &NewEvent<'_>,
+        ends_at: DateTime<Utc>,
+        message_id: Option<Uuid>,
+    ) -> Result<EventRecord, sqlx::Error> {
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO engine.persona_events \
                (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
@@ -350,7 +366,7 @@ impl EventRepo<'_> {
         .bind(e.event_key)
         .bind(e.kind.as_str())
         .bind(e.started_at)
-        .bind(e.ends_at)
+        .bind(ends_at)
         .bind(message_id)
         .fetch_one(&mut **tx)
         .await?;
@@ -359,7 +375,7 @@ impl EventRepo<'_> {
             kind: e.kind,
             session_id: Some(e.session_id),
             started_at: e.started_at,
-            ends_at: e.ends_at,
+            ends_at,
             message_id,
             text: None,
             fkk: false,
@@ -382,6 +398,13 @@ impl EventRepo<'_> {
     /// 2026-12-01-ask-wear-design.md §10); a row of any other kind points at
     /// no message. One message places at most one row, so
     /// `persona_events_message_uidx` holds.
+    ///
+    /// While a vehicle of the instance (`EventKind::VEHICLES`) is under way at
+    /// `started_at` the row never replaces it (spec 2026-12-21-together-
+    /// actions-on-a-vehicle-design.md §4): a `having_sex_together` or a
+    /// `custom_together` is written beside it, ending no foreground and
+    /// lasting [`BESIDE_A_VEHICLE`], so she stays on the vehicle while her
+    /// history holds the act; a row of any other kind is not written.
     pub async fn place_together_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         e: &NewEvent<'_>,
@@ -401,7 +424,25 @@ impl EventRepo<'_> {
             return Ok(());
         }
         let message_id = points_at_the_user(e.kind).then_some(user_message_id);
-        Self::insert_preempting_pointing_in_tx(tx, e, message_id).await?;
+        let vehicles: Vec<&str> = EventKind::VEHICLES.iter().map(|k| k.as_str()).collect();
+        let riding: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.persona_events \
+                             WHERE instance_id = $1 AND started_at <= $2 AND ends_at > $2 \
+                               AND kind = ANY($3))",
+        )
+        .bind(e.instance_id)
+        .bind(e.started_at)
+        .bind(&vehicles)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !riding {
+            Self::insert_preempting_pointing_in_tx(tx, e, message_id).await?;
+        } else if matches!(
+            e.kind,
+            EventKind::HavingSexTogether | EventKind::CustomTogether
+        ) {
+            Self::insert_pointing_in_tx(tx, e, e.started_at + BESIDE_A_VEHICLE, message_id).await?;
+        }
         Ok(())
     }
 
@@ -1855,6 +1896,138 @@ mod tests {
                 .expect("under way");
             assert_eq!(e.kind, kind);
             assert_eq!(e.message_id, want_pointing.then_some(asked), "{kind:?}");
+        }
+    }
+
+    // ── A together row while she is on a vehicle (spec 2026-12-21-together-
+    //    actions-on-a-vehicle-design.md §4) ───────────────────────────────
+
+    /// Her foreground `kind` from 09:00 to 13:00, then the user's message at
+    /// 10:00 placing `placed` for an hour. Returns the instance and what the
+    /// event table holds for it after: (kind, started_at, ends_at), oldest
+    /// first.
+    async fn placed_during(
+        pool: &PgPool,
+        kind: EventKind,
+        placed: EventKind,
+    ) -> (Uuid, Vec<(String, DateTime<Utc>, DateTime<Utc>)>) {
+        let (_, i, s) = instance_and_session(pool).await;
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at) \
+             VALUES ($1, $2, 'draw:1', $3, '2026-10-01T09:00:00Z', '2026-10-01T13:00:00Z')",
+        )
+        .bind(i)
+        .bind(s)
+        .bind(kind.as_str())
+        .execute(pool)
+        .await
+        .unwrap();
+        let asked: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'user', '', '{}'::jsonb, '2026-10-01T10:00:00Z') RETURNING id",
+        )
+        .bind(s)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let key = format!("action:{asked}:{}", placed.as_str());
+        let mut tx = pool.begin().await.unwrap();
+        EventRepo::place_together_in_tx(
+            &mut tx,
+            &ev(
+                i,
+                s,
+                &key,
+                placed,
+                "2026-10-01T10:00:00Z",
+                "2026-10-01T11:00:00Z",
+            ),
+            asked,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let rows = sqlx::query_as(
+            "SELECT kind, started_at, ends_at FROM engine.persona_events \
+              WHERE instance_id = $1 ORDER BY started_at, id",
+        )
+        .bind(i)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        (i, rows)
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn sex_or_a_custom_together_on_a_vehicle_is_recorded_beside_it(pool: PgPool) {
+        for placed in [HavingSexTogether, CustomTogether] {
+            for vehicle in EventKind::VEHICLES {
+                let (i, rows) = placed_during(&pool, vehicle, placed).await;
+                assert_eq!(
+                    rows,
+                    vec![
+                        (
+                            vehicle.as_str().to_string(),
+                            t("2026-10-01T09:00:00Z"),
+                            t("2026-10-01T13:00:00Z")
+                        ),
+                        (
+                            placed.as_str().to_string(),
+                            t("2026-10-01T10:00:00Z"),
+                            t("2026-10-01T10:00:01Z")
+                        ),
+                    ],
+                    "{placed:?} on {vehicle:?}: the ride runs on, the act lasts an instant"
+                );
+                let now = EventRepo { pool: &pool }
+                    .current(i, None, t("2026-10-01T10:30:00Z"), None)
+                    .await
+                    .unwrap()
+                    .foreground
+                    .expect("under way");
+                assert_eq!(now.kind, vehicle, "she is still on it");
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn any_other_together_row_is_not_written_on_a_vehicle(pool: PgPool) {
+        for placed in [HouseViewingTogether, JoggingTogether, ShoweringTogether] {
+            let (_, rows) = placed_during(&pool, OnAPlane, placed).await;
+            assert_eq!(
+                rows,
+                vec![(
+                    "on_a_plane".to_string(),
+                    t("2026-10-01T09:00:00Z"),
+                    t("2026-10-01T13:00:00Z")
+                )],
+                "{placed:?}"
+            );
+        }
+    }
+
+    /// Off a vehicle nothing changes: the together row ends her foreground.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_together_row_still_ends_any_other_foreground(pool: PgPool) {
+        for kind in [Reading, OnTheWay] {
+            let (_, rows) = placed_during(&pool, kind, HavingSexTogether).await;
+            assert_eq!(
+                rows,
+                vec![
+                    (
+                        kind.as_str().to_string(),
+                        t("2026-10-01T09:00:00Z"),
+                        t("2026-10-01T10:00:00Z")
+                    ),
+                    (
+                        "having_sex_together".to_string(),
+                        t("2026-10-01T10:00:00Z"),
+                        t("2026-10-01T11:00:00Z")
+                    ),
+                ],
+                "{kind:?}"
+            );
         }
     }
 

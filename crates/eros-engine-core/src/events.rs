@@ -659,6 +659,28 @@ impl EventKind {
         EventKind::HavingSexTogether,
     ];
 
+    /// The kinds that have her riding something (spec 2026-11-19-vehicles-
+    /// actions-species-design.md §2; spec 2026-12-08-card-v1-5-persona-keys-
+    /// weather-rides-and-coat-design.md §5). While one is her foreground a
+    /// together action neither is accepted nor replaces it (spec 2026-12-21-
+    /// together-actions-on-a-vehicle-design.md). `on_the_way` and
+    /// `on_the_road` name no vehicle and are not among them.
+    pub const VEHICLES: [EventKind; 8] = [
+        EventKind::OnABoat,
+        EventKind::OnACruise,
+        EventKind::OnABus,
+        EventKind::OnATrain,
+        EventKind::OnAPlane,
+        EventKind::Driving,
+        EventKind::OnATaxi,
+        EventKind::OnACarriage,
+    ];
+
+    /// Whether the kind is one of [`Self::VEHICLES`].
+    pub fn is_vehicle(self) -> bool {
+        Self::VEHICLES.contains(&self)
+    }
+
     /// The kinds she wakes from beside the user: once one has ended, her
     /// first reply may be `drowsy` (spec
     /// 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-design.md
@@ -8679,6 +8701,26 @@ mod tests {
         (OnAPlane, "on_a_plane", 2, 4),
         (Driving, "driving", 1, 3),
     ];
+
+    /// Spec 2026-12-21-together-actions-on-a-vehicle-design.md §2: the
+    /// eight kinds that name what she rides, and no other.
+    #[test]
+    fn the_vehicles_are_the_eight_rides() {
+        let rides = [
+            OnABoat,
+            OnACruise,
+            OnABus,
+            OnATrain,
+            OnAPlane,
+            Driving,
+            OnATaxi,
+            OnACarriage,
+        ];
+        for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
+            assert_eq!(k.is_vehicle(), rides.contains(&k), "{k:?}");
+        }
+        assert!(!OnTheWay.is_vehicle() && !OnTheRoad.is_vehicle() && !MissedRide.is_vehicle());
+    }
 
     #[test]
     fn six_vehicle_kinds_parse_and_rule() {

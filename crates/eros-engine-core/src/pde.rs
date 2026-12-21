@@ -362,6 +362,29 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
     }
 }
 
+/// Whether this turn's action is a together action she cannot take up from
+/// where she is, ruled out before the judge (spec 2026-12-21-together-
+/// actions-on-a-vehicle-design.md §4): her `foreground` is a vehicle
+/// ([`crate::events::EventKind::is_vehicle`]) and the action would place a
+/// together event. A `sex_together` and a `custom_together` are left to the
+/// judge; accepted, they do not replace the vehicle either. Such a refusal
+/// drops no tier.
+pub fn vehicle_ruled_out(event: &Event, foreground: Option<crate::events::EventKind>) -> bool {
+    let Event::UserMessage {
+        action: Some(action),
+        ..
+    } = event
+    else {
+        return false;
+    };
+    foreground.is_some_and(crate::events::EventKind::is_vehicle)
+        && action.together_kind().is_some()
+        && !matches!(
+            action,
+            UserAction::SexTogether { .. } | UserAction::CustomTogether { .. }
+        )
+}
+
 /// Whether this turn's action is one the persona's world does not have,
 /// ruled out before the judge (spec 2026-11-23-hot-spring-fight-challenge-
 /// bet-design.md §4; spec 2026-11-24-focused-tone-four-together-actions-and-
@@ -1784,6 +1807,54 @@ mod tests {
                         "{accessory:?} {taste:?} {roll}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Spec 2026-12-21-together-actions-on-a-vehicle-design.md §4.
+    #[test]
+    fn a_together_action_is_ruled_out_on_a_vehicle() {
+        use crate::events::EventKind;
+        let sex: UserAction =
+            serde_json::from_value(serde_json::json!({"type": "sex_together"})).unwrap();
+        let custom = UserAction::CustomTogether {
+            text: "看窗外的云".into(),
+        };
+        let refused = [
+            UserAction::ViewHouseTogether,
+            UserAction::WalkTogether,
+            UserAction::ShowerTogether,
+            UserAction::FallAsleepTogether,
+            UserAction::DrinkTogether,
+        ];
+        let never = [sex, custom, UserAction::Hug, UserAction::Photo];
+        for vehicle in EventKind::VEHICLES {
+            for a in &refused {
+                assert!(
+                    vehicle_ruled_out(&action_msg(a.clone()), Some(vehicle)),
+                    "{a:?} on {vehicle:?}"
+                );
+            }
+            for a in &never {
+                assert!(
+                    !vehicle_ruled_out(&action_msg(a.clone()), Some(vehicle)),
+                    "{a:?} on {vehicle:?}"
+                );
+            }
+        }
+        // Off a vehicle nothing is ruled out here: on her way, on the road,
+        // in any other incident, or in none.
+        for foreground in [
+            Some(EventKind::OnTheWay),
+            Some(EventKind::OnTheRoad),
+            Some(EventKind::Reading),
+            None,
+        ] {
+            for a in &refused {
+                assert!(
+                    !vehicle_ruled_out(&action_msg(a.clone()), foreground),
+                    "{a:?} {foreground:?}"
+                );
             }
         }
     }
