@@ -2,10 +2,12 @@
 
 [English](life-events-needs.md) · [中文](life-events-needs.zh.md)
 
-角色有自己的一天，有两类状态跟着这一天走。**需求**是四项基本水平（社交欲、情感需求、外出、享受），
-由 PDE 判官评定，由 engine 随时间往前推，被接受的 give 也会改动它。**生活事件**是发生在她身上的事，调用方来要的时候才抽：
-一趟出差、一场病、路上遇到的一只流浪猫、一个小时没看手机。两者都以平实的当前事实交给判官和回复，
-都不告诉她该怎么表现；例外是本身就是沉默的事件（离线类种类）。两者之上还有第三件事：**生活选择**。她可以向用户问两人到底是什么关系（告白、提出结成伙伴、求婚、分手），
+角色有自己的一天，有两类状态跟着这一天走。**需求**是四项水平（社交欲、情感需求、外出、享受），
+和六项情绪（焦虑、低落、烦躁、害怕、兴奋、玩心）合在一起，是她自己的一份状态。改动它的是 engine：
+按 PDE 判官给用户这条消息贴的标签、按消息本身、按她接受了什么、按她这一天里发生的事，也按时间。**生活事件**是发生在她身上的事，调用方来要的时候才抽：
+一趟出差、一场病、路上遇到的一只流浪猫、一个小时没看手机。需求和事件都以平实的当前事实交给判官和回复，
+情绪则作为 `[mood]` 里的几行进入回复。事件不告诉她该怎么表现；例外是本身就是沉默的事件（离线类种类）。
+角色卡上给了她时钟的角色，夜里还会睡觉（见[睡眠](#睡眠)）。两者之上还有第三件事：**生活选择**。她可以向用户问两人到底是什么关系（告白、提出结成伙伴、求婚、分手），
 也可以提出一起过夜、一起洗澡、一起去旅行、一起吃饭，或请用户保释她（见[生活选择](#生活选择)）；用户把她的耐心磨光了，这一对就会陷入冷战（见[冷战](#冷战)）。
 
 请求与响应的形状见 [api-reference.zh.md](api-reference.zh.md)，判官的上下文和 verdict 见
@@ -16,157 +18,339 @@
 
 | | 需求 | 生活事件 |
 |---|---|---|
-| 是什么 | 四项水平：`social`、`emotional`、`outing`、`indulgence`，各为 `low` / `mid` / `high` | 发生在她一天里的事，分四个类别 |
-| 谁写入 | PDE 判官，在被判官评过的文字回合；被接受的 give 上 engine 也写（见[give 会改动需求](#give-会改动需求)） | 调用方的 `POST /v2/comp/session/{session_id}/events`，种类由 engine 选 |
-| 存在哪 | 被评定那一行用户消息的 `metadata.needs` | `engine.persona_events`，外加讲述它的那条消息（她不讲的离线类种类没有） |
+| 是什么 | 十项水平：四项需求（`social`、`emotional`、`outing`、`indulgence`）和六项情绪（`anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play`），各为 `low` / `mid` / `high` | 发生在她一天里的事，分四个类别 |
+| 谁写入 | engine，在每个走到判官那一步的 1:1 文字回合（见[谁来改动它](#谁来改动它)） | 调用方的 `POST /v2/comp/session/{session_id}/events`，种类由 engine 选 |
+| 存在哪 | 这一回合那行用户消息的 `metadata.needs`，是她状态的一份快照 | `engine.persona_events`，外加讲述它的那条消息（她不讲的离线类种类没有） |
 | 范围 | 每个角色实例一份状态，跨它所有的 session | 同左 |
-| 时间 | 两次评定之间漂移，读取时现算 | `started_at` 与 `ends_at`；冷却从开始时刻算起 |
+| 时间 | 读取时往前推算；回合之间什么都不存 | `started_at` 与 `ends_at`；冷却从开始时刻算起 |
 | 需要 LLM 判官 | 需要 | 不需要 |
 | 判官看到 | `[需求]` 行 | `[近期事件]` 行 |
-| 回复看到 | `- 此刻的需要：…` | `- 正在经历：…` 与 `- 刚才：…` |
+| 回复看到 | `- 此刻的需要：…`，情绪则是 `[mood]` 里的几行 | `- 正在经历：…` 与 `- 刚才：…` |
 | 画图合成器看到 | — | `[此刻状态]` 段 |
 | 调用方拿到 | `body_state` 帧和 `GET …/effects` 上的 `needs` | events 路由的响应；`GET …/effects` 上的 `event`、`background_event` 与 `cycle_event` |
 
-语音通话读需求、不读事件。群聊轮次的回复两者都不读；只有群聊图片的合成器会读发言人的事件。细节见下文。
+语音通话读需求、不读事件。群聊轮次的回复两者都不读；只有群聊图片的合成器会读发言人的事件。她夜里的睡眠由角色卡上的时钟推出，哪里都不存；调用方从 `GET …/effects` 的 `sleep` 读到它（见[睡眠](#睡眠)）。细节见下文。
 
 ## 需求
 
-### 四项需求
+### 十个维度
+
+她的状态是十个 0 到 1 之间的数值。其中四个是**需求**：静息在中间，两头都有含义。
 
 | 需求 | `low` | `high` | 回复里的措辞，`low` / `high` |
 |---|---|---|---|
 | `social` | 不想有人陪 | 想找人说话 | 不想跟人打交道 / 想找人说说话 |
 | `emotional` | 心里满足 | 很想被在乎 | 心里挺满足 / 很想被在乎 |
 | `outing` | 只想待在家里 | 想出门 | 只想待在屋里 / 想出门走走 |
-| `indulgence` | 没有这个念头 | 对成瘾物的渴求：抽根烟、喝一杯、来口大麻、喝杯咖啡、吃顿好的 | — / 很想抽根烟、很想喝一杯、很想抽口大麻、很想喝杯咖啡、很想吃顿好的或很想放纵一下（[见下](#需求出现在哪)） |
+| `indulgence` | 没有这个念头 | 对成瘾物的渴求：抽根烟、喝一杯、来口大麻、喝杯咖啡、吃顿好的 | — / 很想抽根烟、很想喝一杯、很想抽口大麻、很想喝杯咖啡、很想吃顿好的或很想放纵一下（[见下](#状态出现在哪)） |
 
-水平是有序的档位。判官从不读也不写数字，`mid` 就是不值一提的中间。
+另外六个是**情绪**：静息在低处，只有升起来才有含义。四个是负面的，两个是正面的。
 
-### 谁来判定
+| 情绪 | | 升起来时，她 |
+|---|---|---|
+| `anxiety` | 负面 | 心里不踏实 |
+| `dejection` | 负面 | 情绪低落 |
+| `irritability` | 负面 | 心烦 |
+| `fear` | 负面 | 害怕 |
+| `elation` | 正面 | 兴致很高 |
+| `play` | 正面 | 想玩闹 |
 
-需求属于可选的 LLM 判官（配置了 `[tasks.pde_decision].filter_prompt`）。没有判官就没有需求：
-没有 `[需求]` 行，回复里没有对应的行，帧和 effects 路由上的 `needs` 为 `null`，事件抽取里没有需求加权，
+engine 的运算之外，所有读取方读到的都是由数值读出的水平：
+
+| | `low` | `mid` | `high` |
+|---|---|---|---|
+| 需求 | 低于 0.35 | 0.35 到 0.65 | 高于 0.65 |
+| 情绪 | 低于 0.45 | 0.45 到 0.65 | 高于 0.65 |
+
+没有任何模型读或写数字：prompt 里带的是用词写出的水平，调用方拿到的也是水平。对需求来说，`mid` 是不值一提的中间；对情绪来说，`low` 才是。
+
+### 谁来改动它
+
+只有跑着可选的 LLM 判官（配置了 `[tasks.pde_decision].filter_prompt`）的部署才有这份状态。没有判官就没有：
+没有 `[需求]` 行，回复里没有对应的行，帧和 effects 路由上的 `needs` 为 `null`，事件抽取里没有需求系数，
 语音通话里也没有。
 
-- **verdict。** 判官的 JSON 可以带 `needs`：四个键齐全的对象，或 `null`，意思是“不变，沿用上次的判定”。
-  解析不了的值按 `null` 处理，永远不会让 verdict 失败。严格的 `response_format` 要求非空对象里四个键齐全。
-  有 `social` 和 `emotional`、但缺 `outing` 或 `indulgence` 的对象（判官 prompt 没要这两项，或判官不走严格模式），缺的那一项沿用判官看到的水平（第一次评定之前为 `mid`）；
-  缺 `social` 或 `emotional`，整个对象解析不了。engine 不评的键，比如旧版判官 prompt 还会给的 `hunger`、`stamina`，一律忽略。
-- **评谁。** 只评角色本人，不评你们之间的关系；关系由好感度评估器评。
-- **存在哪。** 存在判官评过的那个回合的用户消息行上，键为 `metadata.needs`，不管这一回合的结局是回复、
-  图片、ghost 还是产品咨询。如果这一回合有被接受的 give，由 engine 写入存下的水平，判官弃权时也照写：give 改动的那几项取自基线，
-  其余各项取自判官，判官弃权时取基线（见[下文](#give-会改动需求)）。写入会等它完成，回合才继续。
-  写入失败只记日志，回合带着本来要写的水平继续往下走。
-- **什么情况不写。** 规则引擎回合（判官关闭或失败）、`needs: null` 的 verdict、被离线类种类
-  压成沉默的回合（它不跑判官），以及所有群聊和语音回合。例外是配置了判官的部署里、改动了某项需求的被接受的 give：
-  只要此前已有一次评定，判官失败或给出 `needs: null` 的回合也照写。没有判官的部署不读基线，give 在那里什么都不写。
-- **谁的状态。** 角色实例的。读取时跨该实例的所有 session 找最新一次评定，所以再开一个会话不会让她的需求清零。
+判官什么都不评。它在 `[需求]` 行上看到这份状态，再给用户这条消息贴一个标签；改动状态的是 engine：
 
-判官给出的 `needs` 和它看到的水平，会随 verdict 一起进审计；见
+| 什么改动它 | 何时生效 | |
+|---|---|---|
+| 判官给用户消息贴的标签 | 这一回合 | [判官的标签](#判官的标签) |
+| 消息本身和它的时机 | 这一回合 | [消息本身](#消息本身) |
+| 她接受的 give、gift 或安抚性的举动 | 这一回合 | [give 会改动需求](#give-会改动需求) |
+| 夜里睡着时被吵醒 | 这一回合 | [睡眠](#睡眠) |
+| 生活事件 | 事件开始时 | [事件改动她的状态](#2-事件改动她的状态) |
+| 回到静息、离开的时间、没等到的回复、一夜的睡眠 | 回合之间 | [回合之间的时间](#回合之间的时间) |
+
+- **哪些回合会存。** 每个走到判官那一步的 1:1 文字回合，都把这一回合之后她的状态存在自己那行用户消息上，
+  键为 `metadata.needs`，不管这一回合的结局是回复、图片、ghost 还是产品咨询。判官失败或没给标签的回合也照存：
+  消息本身就是一项输入。写入会等它完成，才开始构建回复。写入失败只记日志，回合带着本来要写的状态继续往下走。
+- **什么情况不存。** 在判官之前就沉默的回合（离线的那一段、goodwill 掷出的 ghost）、所有群聊和语音回合、
+  `/open` 开场白、事件消息、events 路由和生活选择的路由，以及没有判官的部署里的每一个回合。
+- **谁的状态。** 角色实例的。读取时跨该实例的所有 session 找最新存下的状态，所以再开一个会话不会让它清零。
+  第一次存下之前，她处在静息状态，第一个被判官评过的回合从那里开始。
+- **名义增量。** 本页各表里的数字是名义值。上升按剩余的余量的两倍缩放（`2 × (1 − 数值)`），下降按数值本身的两倍缩放，
+  所以数值在 0.5 时正好挪动表里的那个数；它离被推向的那一头越近，挪得越少。负面情绪的下降停在她在这一项上的心境
+  （见[下文](#回合之间的时间)）：安抚平复的是眼前这一刻，不是底下的东西。任何数值都不会低于它的下限：需求是 0.10，
+  情绪在 0 到 0.03 之间。
+
+判官给出的 `signal` 和它看到的水平，会随 verdict 一起进审计；见
 [llm-audit.zh.md](llm-audit.zh.md#pde-判官的-payload)。
+
+### 判官的标签
+
+判官的 JSON 带 `signal`：给这一回合用户消息的一个标签，不给时为 `null`。严格的 `response_format` 要求这个键必须有，
+值是十四个标签之一或 `null`。键缺失，或值不在清单里，都按 `null` 处理，永远不会让 verdict 失败；
+这一回合就只按其余各项改动她的状态。各标签的含义写在 `examples/model_config.toml` 的参考判官 prompt 里。
+
+| `signal` | 用户这条消息 | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` | `elation` | `play` |
+|---|---|---|---|---|---|---|---|---|---|
+| `affectionate` | 亲昵，表达在乎或喜欢 | −0.18 | | | −0.08 | −0.10 | −0.20 | +0.10 | |
+| `playful` | 逗弄、开玩笑、打闹，包括假装威胁 | | | −0.10 | | | −0.08 | +0.08 | +0.20 |
+| `vulnerable` | 示弱，不安，情绪脆弱 | +0.12 | +0.08 | | | | | | |
+| `reassuring` | 安慰、肯定、给支持 | −0.25 | | | −0.15 | | −0.25 | | |
+| `cold` | 冷淡、抽离，话短而没有温度 | +0.15 | +0.12 | | | +0.10 | +0.15 | | |
+| `conflict` | 真的在争吵，情绪升级 | +0.20 | +0.15 | +0.15 | | | +0.15 | | |
+| `distant` | 心不在焉，不想聊 | +0.12 | +0.10 | | | +0.12 | +0.12 | | |
+| `struggling` | 说自己压力大、累、撑不住 | +0.12 | +0.12 | | | | | | |
+| `hostile` | 单方面的攻击、嘲讽、重话 | +0.18 | +0.22 | +0.12 | | | +0.18 | | |
+| `fear_separation` | 怕分开，怕对方离开或不在 | +0.15 | +0.10 | +0.08 | +0.20 | +0.15 | | | |
+| `fear_death` | 提到死亡、自杀、重大事故或生命危险 | +0.30 | | +0.20 | +0.35 | | | −0.10 | −0.15 |
+| `fear_concern` | 担心对方出事 | +0.20 | | | +0.28 | +0.12 | | | |
+| `fear_general` | 其他的害怕或受惊 | +0.10 | | | +0.20 | | | | |
+| `neutral` | 平常的一句话，没有情绪色彩 | −0.05 | | | | −0.04 | | | |
+
+没有标签会改动 `outing` 或 `indulgence`。标签的作用受两条规则限制：
+
+- **习惯化。** 15 分钟内再次给出同一个标签，这段时间里此前每出现过一次，它的分量就乘 0.7；状态里保留最近的八个标签。
+  习惯化之后，一个标签对一个维度的改动不超过 0.25。
+- **害怕的上限。** 一串消息里，`fear_*` 标签给 `fear` 加的总量以 0.60 为限。两个被判官评过的回合相隔超过 15 分钟，一串就结束。
+
+### 消息本身
+
+每个存状态的回合都会应用下面这些，不管标签是什么，没有标签时也一样：
+
+| 作用 | 什么时候 | 增量 |
+|---|---|---|
+| 接触 | 每次 | `social` −0.06 |
+| 安抚 | 近期语境不是负面 | `dejection` −0.08、`anxiety` −0.025、`irritability` −0.020 |
+| 安抚性的标签 | 标签是 `affectionate`、`playful` 或 `reassuring` | `anxiety` −0.075、`irritability` −0.060，各乘以该标签的习惯化系数 |
+| 秒回 | 这条消息发出时，距她在这个 session 里上一条消息不超过 60 秒 | 正面语境：`anxiety` −0.10、`elation` +0.10；负面语境：`anxiety` +0.05、`irritability` +0.05 |
+| 热聊 | 这条消息是这个 session 10 分钟内的第六条用户消息，或更靠后的一条 | 正面语境：`social` −0.20、`play` +0.12、`elation` +0.10；负面语境：`anxiety` +0.06、`irritability` +0.06 |
+
+**近期语境**由这条消息之前 15 分钟内给出的标签读出：其中一半或以上是 `cold`、`conflict`、`distant`、`hostile`、`struggling`
+或某个 `fear_*` 标签时为负面，否则为正面，一个标签都没有时为未知。两个时机信号自己不带方向，语境未知时什么都不做。一个回合可以两个都带。
+
+消息带来的 `social` 下降（它的接触、它的标签、一次热聊）停在 0.50，也就是 `social` 的静息处：有人陪是回应了她想找人的念头，
+不会把它变成想一个人待着。她接受的东西和发生在她身上的事可以让它更低。
 
 ### give 会改动需求
 
-配置了判官的部署里，1:1 文字回合的 `give` 一旦被接受，engine 把两项需求各挪动一档：
+在 1:1 文字回合里，动作被她接受时，这个动作改动一次她的状态：
 
-| `give` 的物品 | `social` | `indulgence` |
+| 被接受的动作 | 增量 |
+|---|---|
+| `give` 的是 `cigarette`、`alcohol`、`herb`、`cuisine`、`dessert`、`ice_treat` | `social` +0.15、`indulgence` −0.30、`elation` +0.10 |
+| `give` 的是 `medicine`、`coffee` | `social` −0.15、`indulgence` −0.15 |
+| `give` 的是其他任何物品，包括 `food`、`soup` 和 `milk_tea`；以及 `gift` | `emotional` −0.08、`elation` +0.12 |
+| `hug`、`hug_from_behind`、`kiss`、`french_kiss`、`pat` | `anxiety` −0.15、`dejection` −0.10、`emotional` −0.15 |
+| 其他任何动作 | 这一回合不改动 |
+
+她有瘾的东西缓解那份渴求，也让她放松下来；药和咖啡正相反，让她收紧；其他递给她的东西，对她来说是被在乎。
+数量不计：一次 give 只改动一次状态。
+
+*被接受*指这一回合实际生效的回应是接受。拒绝什么都不改动，不论是判官拒的、规则拒的还是掷骰拒的
+（见[习惯掷骰](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。
+失败放行的回合（判官失败）照“判官失败即接受”接受 give，所以改动在那里同样生效。
+
+开启一件两人一起做的事的动作，在它自己那一回合什么都不改动。它写下的事件在开始时改动她的状态
+（见[事件改动她的状态](#2-事件改动她的状态)），所以只算一次。算作给了一样东西的一起做的动作也是这样：
+`smoke_together`、`smoke_weed_together`、`drink_together`、`hotpot_together`、`treat_meal`、`ask_treat_meal`、
+`cook_together`、`bbq_together`、`seafood_together`、`treat_milk_tea` 和 `ask_treat_milk_tea`
+（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。约会里被接受的一起做的动作不写事件，所以什么都不改动。
+
+语音和群聊回合不论有没有 give，什么都不改动。
+
+### 回合之间的时间
+
+回合之间什么都不存，也没有任何定时推进。读取时取最新存下的状态，把它往前推到读取的那一刻：推过这段时间、
+这段时间里开始的事件（见[事件改动她的状态](#2-事件改动她的状态)）和她的夜晚（见[睡眠](#睡眠)）。
+
+**回到静息。** 每个维度各有一个静息值，也就是她的气质，并按各自的时间常数朝它回落：
+
+| 维度 | 静息值 | 时间常数 |
 |---|---|---|
-| `cigarette`、`alcohol`、`herb`、`cuisine`、`dessert`、`ice_treat` | +1 | +1 |
-| `medicine`、`coffee` | −1 | −1 |
-| 其他任何物品，包括 `food`、`soup` 和 `milk_tea` | | |
+| `social` | 0.50（`mid`） | 6 小时 |
+| `emotional` | 0.50（`mid`） | 8 小时 |
+| `outing` | 0.50（`mid`） | 8 小时 |
+| `indulgence`，没有习惯为 `true` | 0.50（`mid`） | 8 小时 |
+| `indulgence`，一项习惯为 `true` | 0.70（`high`） | 12 小时 |
+| `indulgence`，两项习惯为 `true` | 0.70（`high`） | 8 小时 |
+| `indulgence`，三项及以上习惯为 `true` | 0.70（`high`） | 4 小时 |
+| `anxiety` | 0.20（`low`） | 5 小时 |
+| `dejection` | 0.15（`low`） | 8 小时 |
+| `irritability` | 0.15（`low`） | 3 小时 |
+| `fear` | 0（`low`） | 7 小时 |
+| `elation` | 0.20（`low`） | 3 小时 |
+| `play` | 0.25（`low`） | 3 小时 |
 
-−1 是朝 `low` 方向一档，+1 是朝 `high` 方向一档，到头就停。数量不计：一次 give 只挪一档。
-被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together`，按一次给 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine` 的 give 挪动；`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together` 按 1 份 `cuisine` 挪动，`treat_milk_tea` 或 `ask_treat_milk_tea` 按 1 份 `milk_tea` 算，什么都不挪（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。
+数值并不直接回到静息值。每个数值底下还有一个更慢的数值，是她在这个维度上的*心境*。数值按上表的时间常数回到心境。
+心境跟着数值走，两者差得越远跟得越快，所以一段强烈的经历会在心境上留下痕迹，日常的起伏几乎不会；
+心境自己再用 72 小时回到静息值，她睡着时快三倍。`outing` 和 `indulgence` 没有心境：它们直接回到静息值。
 
-*被接受*指这一回合实际生效的回应是接受。判官拒绝，或习惯掷骰强制拒收
-（见[习惯掷骰](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)），都不挪动任何需求。
-失败放行的回合（判官失败）照“判官失败即接受”接受 give，所以挪动在那里同样生效。
-
-写入的内容：
-
-- **基线。** 判官看到的那组水平：这一行用户消息之前最新的一次评定，推到这一行的 `sent_at`。
-- **被挪动的需求。** 物品挪动的每一项，存下的水平是基线再挪一档。判官这一回合对该项的评定丢弃：
-  它在 `[用户动作]` 里看到了这次 give，常常自己就挪了这几项，再在它的评定上挪一次，这次 give 就算了两遍。
-- **其余需求。** 取判官的评定，和任何回合一样相对基线解析。判官弃权或失败时，保留基线。
-- **没有基线。** 还没有任何评定时，判官的评定原样写入；判官也没有评定，就什么都不写。
-  engine 从不凭空编造水平。
-- **一次写入。** 结果写到这一行用户消息上，只写一次，用的就是上面那次写入。give 的回合里，
-  判官弃权时也会写，因为 engine 自己有评定的理由。
-- **读取方。** 回复、`body_state` 帧和 `GET …/effects` 和读任何评定一样读这组写下的水平。
-  判官的审计里保留的仍是判官说的。
-
-表里没有的物品什么都不挪，这一回合判官的评定照常写入。语音和群聊回合不论有没有 give 都不写需求。
-生活事件只通过判官影响需求（见[下文](#2-事件从不改写已存的需求)）。
-
-### 两次评定之间的漂移
-
-两次评定之间什么都不存。当前状态就是最新一次评定加上此后经过的时间。自评定起每满一个周期，
-每项需求朝它的静息水平挪一档，到了就停：
-
-| 需求 | 静息水平 | 每隔多久一档 |
-|---|---|---|
-| `social` | `high` | 12 小时 |
-| `emotional` | `mid` | 12 小时 |
-| `outing` | `mid` | 8 小时 |
-| `indulgence`，没有习惯为 `true` | `mid` | 8 小时 |
-| `indulgence`，一项习惯为 `true` | `high` | 12 小时 |
-| `indulgence`，两项习惯为 `true` | `high` | 8 小时 |
-| `indulgence`，三项及以上习惯为 `true` | `high` | 4 小时 |
-
-离开得越久，她越想找人说话；情感需求和想出门或想待着的念头则向中间回落。中午评成 `low` 的社交欲，午夜读作 `mid`，
-第二天中午起读作 `high`。习惯指角色的 `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` 十二个键（见[角色设置](#角色设置)）；`false` 和不写算作一样。
-为 `true` 的越多，判官把这份渴求评低之后，它回来得越快。存下时没有 `outing` 和 `indulgence` 的评定，这两项都读作 `mid`；还带着 `hunger` 或 `stamina` 的评定，读的时候忽略这两个键。
+习惯指角色的 `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` 十二个键（见[角色设置](#角色设置)）；`false` 和不写算作一样。
+有一项或以上习惯的角色，`indulgence` 静息在 `high`；为 `true` 的越多，一次 give 缓解这份渴求之后，它回来得越快：
+从静息状态起，接受一次她有瘾的东西之后，一项、两项、三项及以上习惯的角色分别在约 26、17、8.5 小时后重新读作 `high`。
 BYOC 角色的这几个键在她的卡片上，engine 只在一轮对话里才打开卡片：在对话之外（`GET …/effects`，以及回放时退回到推算水平的那一步），
-她的 `indulgence` 按没有习惯的角色漂移。常量在 `crates/eros-engine-core/src/needs.rs`。
+她的 `indulgence` 按没有习惯的角色回落，她也不睡觉。
 
-评定被推到哪个时刻，取决于谁在读：
+**离开的时间。** `social` 随存下状态以来的时间上升：她醒着的每一个小时 +0.017，最多 +0.35，在读取时加到推算出的数值上。
+它不参与回到静息的过程，所以一直保持到下一个被判官评过的回合，由那一回合存下的状态接住。从静息状态起，
+醒着约九个小时后她读作 `high`，约二十个小时后这份上升到顶。离开的时间不给任何情绪加东西。
+
+**没等到回复。** 存下状态的那一回合如果以她说话收尾（一条回复或一张图，不是 ghost），她就在等回复，从那一回合的用户消息起算：
+
+| 过了 | 这段等待加上 | 在 `vulnerable` 的消息之后，加上 |
+|---|---|---|
+| 30 分钟 | | `anxiety` +0.12、`irritability` +0.08 |
+| 1 小时 | `anxiety` +0.04、`irritability` +0.03 | `anxiety` +0.10 |
+| 2 小时 | `anxiety` +0.03 | `anxiety` +0.08 |
+| `anxiety` 合计 | 最多 +0.10 | 最多 +0.28 |
+
+那一回合的消息，或它之前 15 分钟内的某一条被贴了 `vulnerable` 时，用右边一列。这段等待只在她醒着时计：
+她一睡着就结束，到那时还没落下的节点就不再落下。
+
+**推到哪个时刻**，取决于谁在读：
 
 | 读取方 | 推到 |
 |---|---|
-| 文字回合：判官那一行、回复、`body_state` 帧 | 这一回合自己那行用户消息的发送时间 |
+| 文字回合：判官那一行，以及这一回合自己的输入所作用的状态 | 这一回合自己那行用户消息的发送时间 |
 | `GET …/effects`、一次事件抽取 | 调用发生的时刻 |
 | 语音通话 | 通话的第一轮，之后冻结 |
 
-文字回合读的是严格早于自己这一行的最新评定，所以被重新驱动的回合，判官看到的还是同一行。
+文字回合读的是严格早于自己这一行的最新状态，所以被重新驱动的回合，判官看到的还是同一行。常量在
+`crates/eros-engine-core/src/drives.rs` 和 `crates/eros-engine-core/src/needs.rs`。
 
-### 需求出现在哪
+### 状态出现在哪
 
-- **判官**在每个被判官评过的回合得到一行 `[需求]`，排在 `[近期事件]` 和 `[身体状态]` 之前：
+- **判官**在每个被判官评过的回合得到一行 `[需求]`，排在 `[近期事件]` 和 `[身体状态]` 之前：这一回合的消息之前、推到这一回合的状态。
 
   ```
   [需求] 社交欲=低 情感需求=高 外出=中
-  [需求] 社交欲=低 情感需求=高 外出=中 享受=高
+  [需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高
   ```
 
-  `外出` 每次都在；`享受=高` 只在 `indulgence` 为 `high` 时出现，没有它就读作“不高”（参考判官 prompt 里写明了这一点）。
-  严格模式下的判官每个回合仍然要评 `indulgence`，却看不出它原来是 `low` 还是 `mid`，所以连续聊天时它每一轮都在重新猜这一项，
-  按习惯数目的漂移只在两次评定之间起作用。第一次评定之前读作 `[需求] 尚未判定`。这一行永远在，因为缺这一行会被读成“全是低”。
-- **回复**得到不是 `mid` 的那些水平，按上表的顺序，用 `；` 连起来，作为 `[character_state]` 里的一行：
+  `社交欲`、`情感需求` 和 `外出` 每次都在。`享受=高` 只在 `indulgence` 为 `high` 时出现，情绪只在 `mid` 或 `high` 时出现，
+  用词是 `焦虑`（`anxiety`）、`低落`（`dejection`）、`烦躁`（`irritability`）、`害怕`（`fear`）、`兴奋`（`elation`）和 `玩心`（`play`）；
+  没出现的，`享受` 读作“不高”，情绪读作 `low`（参考判官 prompt 里写明了这一点）。第一次存下状态之前读作 `[需求] 尚未判定`。
+  这一行永远在，因为缺这一行会被读成“全是低”。判官不用对这一行做任何事：它是她此刻的状态，由 engine 给出。
+- **回复**得到她的需求，按上表的顺序，用 `；` 连起来，作为 `[character_state]` 里的一行：
 
   ```
   [character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）
   - 此刻的需要：想找人说说话；很想被在乎
   ```
 
-  `indulgence` 只在 `high` 时出现。它点名一样她用的东西，每一轮从值为 `true` 的习惯键里随机挑一个：`smoking` 是很想抽根烟，
-  `alcoholic` 是很想喝一杯，`drug` 是很想抽口大麻，`coffee` 是很想喝杯咖啡，`gluttony` 是很想吃顿好的，`sugar` 是很想吃点甜的，`salty` 是很想吃点咸的，`spicy` 是很想吃点辣的，`hotpot` 是很想吃顿火锅，`ice` 是很想吃点冰的，`milk_tea` 是很想喝杯奶茶，`cooking` 是很想下厨做顿饭；没有键为 `true` 时读作很想放纵一下。各项都是 `mid`（`low` 的 `indulgence` 在这里也按 `mid` 算），
-  或还没有评定，就什么都不加，prompt 保持不变。被判官评过的回合，回复按这一回合最终的水平来写：
-  写在这一行上的水平（被接受的 give 挪动的那几项取自基线），否则用判官看到的那组推算后的水平。
-  配置了判官的部署里，规则引擎回合用推算后的水平，再加上被接受的 give 的挪动。
-- **调用方**在 `body_state` 帧上拿到同样的水平（`needs`，对象或 `null`）。有 give 余效在起作用，或需求已知时发送，
-  幂等重放时重发。`GET …/effects` 返回推到调用时刻的水平，没有评定或没有判官时为 `null`；
-  它的 `changes_at` 给出这份响应下一次自己变化的时刻：某项需求的下一步、进行中事件的结束，或她下一次月经的开始（见[她的周期](#她的周期)）；`as_of` 是计算它的时刻，
-  客户端据此把等待算成一段时长。见
+  不在 `mid` 的需求才值得说，`indulgence` 只在 `high` 时。它在到达这个水平的那一回合说出来，也就是水平和此前存下的状态里不同的那一回合；
+  之后按 0.7 的“已说次数”次方的概率说：说过一次后是 70%，说过两次后是 49%。这一回合没说的需求不进这一行，一项都没说就没有这一行。
+  她没写文字的回合（ghost、只有图）什么都不说，也不算说过，所以在这种回合到达的需求由她下一条回复说出来。被重新驱动的回合重新掷。
+
+  `high` 的 `indulgence` 点名一样她用的东西，每一轮从值为 `true` 的习惯键里随机挑一个：`smoking` 是很想抽根烟，
+  `alcoholic` 是很想喝一杯，`drug` 是很想抽口大麻，`coffee` 是很想喝杯咖啡，`gluttony` 是很想吃顿好的，`sugar` 是很想吃点甜的，`salty` 是很想吃点咸的，`spicy` 是很想吃点辣的，`hotpot` 是很想吃顿火锅，`ice` 是很想吃点冰的，`milk_tea` 是很想喝杯奶茶，`cooking` 是很想下厨做顿饭；没有键为 `true` 时读作很想放纵一下。
+
+  回复按这一回合结束时的状态来写：算上了这条消息、它的标签和她接受的东西。
+- **情绪从不说出口。** 每项在 `mid` 或 `high` 的情绪给回复的 `[mood]` 块加一行固定的话，和好感度放进去的那几行并排，
+  用同一个标题（绝不在回复里提及），这个水平保持多久就带多久：
+
+  | 情绪 | `mid` | `high` |
+  |---|---|---|
+  | `anxiety` | 你心里有点不踏实，话里会多一点确认 | 你心里发慌，定不下神：语气发紧，容易多想 |
+  | `dejection` | 你有点提不起劲，语气淡淡的 | 你心情很低落：没什么兴致，也不强撑着热情 |
+  | `irritability` | 你有点烦，耐心比平时少 | 你心里很烦：语气冲，但不是冲着对方 |
+  | `fear` | 你心里有点怕，想有人陪着说说话 | 你很害怕，没有安全感：话里发紧，想要有人在 |
+  | `elation` | 你心情不错，话里带着轻快 | 你正高兴着，藏不住：语气上扬，爱接话 |
+  | `play` | 你有点想逗人，话里带点玩笑 | 你玩心很重：爱开玩笑、接梗、故意逗对方 |
+
+  四项负面情绪里只要有一项在 `mid` 或以上，`elation` 和 `play` 的那两行就不出现，所以这个块不会同时要求两件相反的事。
+  这几行不看 affinity scope，两个来源里任何一个有内容，`[mood]` 就渲染。`emotional`、`erotic` 或 `drowsy` 语气的回复没有 `[mood]`，
+  一行都不带；`mean` 的回合不带 `irritability` 那一行（见[冷战或心烦的时候](#冷战或心烦的时候)）。
+- **回复长度。** `irritability` 或 `dejection` 为 `high` 时，`[reply_length]` 降一档，和判官给出 `listen` 时一样。
+  两者不叠加，最低一档仍是最低。
+- **语气的抽取。** 有两个读她的状态。`emotional` 抽取里的需求系数（×3，只乘一次）在 `emotional` 或 `indulgence` 为 `high` 时成立，
+  `anxiety`、`dejection` 或 `fear` 为 `high` 时也成立。`irritability` 为 `high` 时，一个回合可能是 `mean`
+  （见[冷战或心烦的时候](#冷战或心烦的时候)）。抽取的规则见
+  [model-config.zh.md](model-config.zh.md#tones--聊天语气仅限-chat-任务)。
+- **调用方**在 `body_state` 帧上拿到全部十项水平（`needs`，对象或 `null`）：就是回复写的时候用的那组。
+  每个走到判官那一步的文字回合都发这一帧，幂等重放时重发；没有判官时，只有 give 的余效在起作用才发，`needs` 为 `null`。
+  `GET …/effects` 返回推到调用时刻的水平，她第一个被判官评过的回合之前或没有判官时为 `null`；
+  它的 `changes_at` 给出这份响应下一次自己变化的时刻：某项水平的下一次变化、她睡眠的下一个边界、进行中事件的结束，或她下一次月经的开始（见[她的周期](#她的周期)）；`as_of` 是计算它的时刻，
+  客户端据此把等待算成一段时长。水平的下一次变化按 15 分钟一步往前找，最多找 72 小时。见
   [消息流](api-reference.zh.md#post-compchatsession_idmessagestream)和
   [effects 路由](api-reference.zh.md#get-v2compsessionsession_ideffects)。
-- **语音通话**把推到通话第一轮的水平冻结进 bootstrap 快照。它们渲染成 `[身体状态]` 块里的
-  `此刻的需要：…`，每一轮的 `body_state` 帧带的都是冻结的水平。通话不评定也不推进它们；`high` 的 `indulgence`
+- **语音通话**把推到通话第一轮的水平冻结进 bootstrap 快照。四项需求整行渲染（没有上面那套节奏），成为 `[身体状态]` 块里的
+  `此刻的需要：…`；情绪不给它的 prompt 加任何东西；每一轮的 `body_state` 帧带的都是冻结的水平，十项齐全。通话不改动它们；`high` 的 `indulgence`
   在整通电话里点名同一样东西：挑哪一样由快照的创建时刻推出。见
   [语音回合](api-reference.zh.md#post-compvoicesession_idturnstream)。
-- **看不到需求的地方：**`/open` 开场白、事件消息、改图和群聊轮次。
+- **看不到的地方：**`/open` 开场白、事件消息、改图和群聊轮次。
 
-engine 用到需求的地方只有一处：事件抽取的权重（见下）。没有任何 ghost 规则或图片规则读它们。不想跟人打交道的角色
-不会因为规则更容易 ghost；判官看到这些水平，自己判断。
+engine 用到这份状态的地方有三处：事件抽取的权重（见[下文](#1-需求给种类加权)）、两个语气的抽取和回复长度。
+没有任何 ghost 规则或图片规则读它。不想跟人打交道的角色不会因为规则更容易 ghost；判官看到这些水平，自己判断。
+
+## 睡眠
+
+角色卡的 `timezone` 是合法 IANA 时区的角色，按那个时钟每天睡六个小时。睡眠时段每次读取时由时钟算出；哪里都不存，
+也不需要 LLM 判官。卡上没有合法的 `timezone`，她就不睡：请求里的 `user_timezone` 和默认时区（她的时钟在别处会退回到它们）都不算数。
+
+| 卡上的 `chronotype` | 她的睡眠时段，按她的时钟 |
+|---|---|
+| 不写，或其他任何词 | 01:00 到 07:00 |
+| `"nightowl"` | 04:00 到 10:00 |
+
+`chronotype` 是[角色卡](eros-character/eros-character-v1.7.4.md)上的键，和 `timezone` 一样从 `art_metadata` 读。
+
+**睡着。** 在睡眠时段里，下面两条同时成立的时刻，她是睡着的：
+
+- 此前 30 分钟内没有用户消息发给她，她的任何一个 session 都算；
+- 没有插曲在进行。背景（旅行、生病）不会让她醒着。
+
+否则她醒着。聊到过了睡觉时间的对话会让她一直醒着，安静满 30 分钟她才睡着。插曲在时段里结束时，只要已经安静了那么久，
+她从插曲结束起就睡着。
+
+**对她状态的作用。** 在她睡着的各段时间里，心境回到静息值的速度是三倍，离开的时间不给 `social` 加东西，
+对回复的等待也结束（见[回合之间的时间](#回合之间的时间)）。推算时，这些时间段是她的睡眠时段里、存下状态的那条消息 30 分钟之后的部分，
+再去掉插曲。
+
+**她睡着时来的消息。** 1:1 聊天回合的消息在她睡着时到达，会把她吵醒，这一回合和其他回合一样走完。判官不知道这件事，
+所以睡眠不会多出一条通向沉默的路。
+
+- **被吵醒的回合。** 吵醒她的那一回合算，同一串消息里跟在它后面的回合也算：每一条都在上一条之后 30 分钟以内，
+  而且时钟还在睡眠时段里。在时段开始之前就聊起来的那一串不算：那场对话让她一直没睡。
+- **那一行。** 被吵醒的回合里，回复的 prompt 在 `[now]` 里她的时钟下面带一行固定的话，回复就一直知道她那边是几点：
+
+  ```
+  现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意
+  ```
+
+  每种语气的回复都带它，`emotional`、`erotic` 和 `drowsy` 也在内。
+- **代价。** 在跑判官的部署里，一个睡眠时段里第一次被吵醒，给她的状态加 `irritability` +0.12；同一个时段里再被吵醒不加。
+- **不加语气。** `drowsy` 还是原来的意思：她在用户身边睡醒后的第一条回复（见[她在你身边醒来的时候](#她在你身边醒来的时候)）。
+
+**暂停的东西。**
+
+- 她的时钟在睡眠时段里时，events 路由什么都不抽，不论她睡着还是被聊得没睡，返回 `{"event": null, "message": null}`；
+  已经抽过的 `event_key` 重复请求时照样返回它的事件。已经在进行的插曲或背景照常继续。
+- 被吵醒的回合里她不提出任何请求：回合结束时哪一种都不检查（见[她什么时候提出](#她什么时候提出)）。冷战开始或结束的那次检查和其他回合一样照做。
+  让她一直没睡的那场对话里的回合是普通回合。
+
+群聊、语音通话和 `/open` 不看她的睡眠。
+
+**调用方**从 `GET …/effects` 的 `sleep` 读到它：`{"asleep": bool, "until": timestamp}`，不睡觉的角色为 `null`。
+睡着时，`until` 是她醒来的时刻，也就是睡眠时段的结束。醒着时，它是没有新事情发生的情况下她下一次睡着的时刻：
+下一个睡眠时段的开始；已经在时段里时，则是最后一条消息之后 30 分钟和进行中插曲的结束这两者里较晚的那个。
+`changes_at` 把它算在内。BYOC 角色的卡片在对话之外不打开，所以她的 `sleep` 为 `null`。
+
+**不是 `napping` 事件。** `napping`（小睡）是一个生活事件：一到四小时的[离线类](#离线类)种类，和其他种类一样抽出来，
+期间她不回复，事后会解释。她夜里的睡眠不是事件：没有行，一条消息就把它结束，这条消息和其他时候一样得到回应。
+`asleep_together` 是两人一起睡着的那个事件（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。
 
 ## 生活事件
 
@@ -247,6 +431,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
   也免得一段离线时段在问话中间开始。带着已经抽过的 `event_key` 来重复调用，照样返回那个事件。
 - 她有一场还没结算的约会时，不论正在进行还是已经结束，同样完全不抽，角色的任何一个 session 都一样：她正和用户在外面，
   或者已经回来、约会还没进她的记忆（见 [activities.zh.md](activities.zh.md#暂停的东西)）。重复的 `event_key` 照样返回它的事件。
+- 会睡觉的角色，时钟在她的睡眠时段里时同样完全不抽，不论她睡着还是被聊得没睡（见[睡眠](#睡眠)）。重复的 `event_key` 照样返回它的事件。
 - 一件插曲和一个背景可以同时进行。背景里抽到的插曲，是从背景里讲出来的。
 - 这以角色实例为单位，跨它所有的 session：她只有一段人生。抽取会读该实例最近 90 天的事件，也就是最长的那个冷却；
   为了她的周期，还会读最新的一条 `period` 和一条 `period_scare`，不论多久以前。
@@ -291,7 +476,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `raining`、`snowing`、`thundering`、`want_to_see_sea` | 她的世界不是 `undersea`（见[世界规则](#世界规则)），`snowing` 和 `thundering` 另有上面各自的门槛 |
 | `gaming` | 角色的 `art_metadata.gaming` 不为 `"none"` |
 | `having_sex` | 角色的 `art_metadata.sex_addict` 为 `true`；在 `eros_first` 里不写的键读作 `true` |
-| `away_from_phone`、`busy`、`in_battle`、`asleep`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的 `out_shopping` | ghost 保护允许（见[下文](#离线类)） |
+| `away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的 `out_shopping` | ghost 保护允许（见[下文](#离线类)） |
 
 `just_have_sex` 只看档位：它和 `strip` 不同，不查性向是否相容。
 
@@ -302,7 +487,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 
 ### 角色设置
 
-角色 genome 的 `art_metadata` 里有五十一个键，由 engine 读取，由写角色的人填写，和 `gender`、`birthday`、
+角色 genome 的 `art_metadata` 里有五十二个键，由 engine 读取，由写角色的人填写，和 `gender`、`birthday`、
 `timezone` 放在一起：
 
 | 键 | 取值 | 效果 |
@@ -316,13 +501,13 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `hygienic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `showering`、`bathing`、`want_hot_spring` 与 `want_sauna` 3 倍，`false` 时三分之一；它也决定[一起洗澡](#一起洗澡)要 chemistry 到第几档。在 `outbreak` 里不写这个键读作 `true`（见[世界规则](#世界规则)） |
 | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（见[冲突的对象](#冲突的对象)）在各自类别内分别为三分之一、1 倍、3 倍；`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示她有事业心：`tones.focused` 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气（见[上班时](#上班时)） |
 | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | 每个类别内部：`outdoor` 时户外种类 3 倍、室内种类三分之一，`indoor` 反过来；中性种类不动（见[下文](#户外还是室内)）。为 `outdoor` 或 `indoor` 时，户外组的每个一起做的动作在判官之前掷的是它，排在动作自己的键后面（见[她爱什么、不爱什么](#她爱什么不爱什么)）；其他值按 `neutral` 读 |
-| `moody` | `true`、`false`、不写（默认） | 各自类别内部：`true` 时十三种冲突类种类（见[冲突的对象](#冲突的对象)）3 倍，`false` 时三分之一；`got_bumped` 是意外，不动；不是布尔值的按不写读。`tones.emotional` 大于 0 时，它还决定日常回复用 `emotional` 语气的频率（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
+| `moody` | `true`、`false`、不写（默认） | 各自类别内部：`true` 时十三种冲突类种类（见[冲突的对象](#冲突的对象)）3 倍，`false` 时三分之一；`got_bumped` 是意外，不动；不是布尔值的按不写读。`tones.emotional` 大于 0 时，它还决定日常回复用 `emotional` 语气的频率（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；`tones.mean` 大于 0 时，为 `true` 的角色光凭 `high` 的 `irritability` 就可能让一个回合用 `mean` 语气（见[冷战或心烦的时候](#冷战或心烦的时候)） |
 | `setting` | `"modern"`（默认）以及另外八十一个（见[她的世界](#她的世界)），或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界（见[下文](#她的世界)），或她同时生活的几个世界：各世界的清单合并，其中一个成员的禁令对全部成立（见[多个世界](#多个世界)）：她的世界没有的种类不会被抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`view_house_together`、`high_speed_rail_together` 和 `buy_car_together`，她的世界没有对应的事件时她拒绝（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"unclothed"` 里她在每张图、每条回复里都什么都没穿，并拒绝用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift`（见[没有衣服的世界](#没有衣服的世界)）；`"battle_maidens"` 里中性的 `naturism` 读作 `love`，并肩作战或切磋会撕破她的衣服（见[美斗士的世界](#美斗士的世界)）；`"no_toilets"` 没有厕所，`"undersea"` 没有天气，也没有海可看，`"no_firearms"` 和 `"atlantis"` 拒收递来的武器，`"outbreak"`、`"boom_years"`、`"body_cult"`、`"drinkers"` 和 `"eros_first"` 各把一个角色卡键读成自己的样子，`"crime_city"` 读两个，`"uncanny_powers"` 和 `"crime_city"` 不管叠在哪个地点上都带来 `fighting_together`，`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 排除一部分 `ask_wear` 款式，`"always_raining"` 和 `"artists"` 给种类加权，nature 大类的地点或 `"nature"` 改变她的穿着，并给她的回复 prompt 加一句（见[世界规则](#世界规则)）；其他值按 `modern` 读 |
 | `species` | 任意词 | `"robot"` 和 `"android"` 是机器：她没有月经，不会抽到 `pregnancy_scare`、`using_toilet`，也拒绝用户的 `toilet_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"human"` 以外的其他词让她没有月经，除非 `period` 为 `true`；抽取的其余部分不受影响。这个词对 prompt 的作用见 [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
-| `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：决定 `indulgence` 回来得多快（见[漂移](#两次评定之间的漂移)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒、吃火锅、下厨、烧烤或吃海鲜，以及用户请她吃饭、喝奶茶或让她请客（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed`。在 `drinkers` 里不写的 `alcoholic` 读作 `true`（见[世界规则](#世界规则)） |
+| `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：决定 `indulgence` 静息在哪、回来得多快（见[回合之间的时间](#回合之间的时间)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒、吃火锅、下厨、烧烤或吃海鲜，以及用户请她吃饭、喝奶茶或让她请客（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed`。在 `drinkers` 里不写的 `alcoholic` 读作 `true`（见[世界规则](#世界规则)） |
 | `diet` | `true`、`false`、不写（默认） | `true`：她在节食，递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，`hotpot_together`、`cook_together`、`bbq_together`、`seafood_together`，以及 `treat_meal` 或 `ask_treat_meal`，要过习惯那一掷（见下），不管其他键怎么写；`milk_tea` 不管是递来的还是请客的，都和所有饮品一样不受影响。它不是习惯：不影响 `indulgence`，也不会被点名 |
-| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.3.md#the-trait-sentences)） |
+| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.4.md#the-trait-sentences)） |
 | `reading` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | `mid` 内部：`love` 时 `reading` 3 倍，`dislike` 时三分之一。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `narcissistic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `taking_selfie` 3 倍，并给她的回复 prompt 加一句 |
 | `fear_heat` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `want_hot_spring` 与 `want_sauna` 三分之一，她就很少主动想要自己随后会推掉的东西：用户请她蒸桑拿、泡温泉、晒日光浴和吃火锅，她三次里拒绝两次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它给她的回复 prompt 加一句，[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)也读它 |
@@ -342,6 +527,7 @@ engine 用到需求的地方只有一处：事件抽取的权重（见下）。�
 | `water` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | `short` 内部：`love` 时 `want_to_play_water` 和 `want_to_swim` 3 倍，`dislike` 时三分之一。为 `love` 或 `dislike` 时，`swim_together` 在判官之前掷的是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `tv`、`radio` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | `short` 内部：`love` 时 `watching_tv`（`tv`）或 `listening_to_radio`（`radio`）3 倍，`dislike` 时三分之一（见[电视、广播和报纸](#电视广播和报纸)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `jewelry` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 没有事件读它。为 `love` 或 `dislike` 时，递来的 `jewelry`、`necklace` 或 `gem` 在判官之前掷的是它，排在 `loves_money` 前面；`necklace` 或 `earrings` 的 `ask_wear_accessory` 掷的也是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
+| `chronotype` | `"nightowl"`；不写（默认）或其他任何词是普通作息 | 她睡卡上时钟的哪六个小时：01:00 到 07:00，夜猫子是 04:00 到 10:00。卡上没有合法的 `timezone` 时它什么都不做，有了 `timezone` 她才会睡觉（见[睡眠](#睡眠)）。没有事件的抽取读它，它也不进任何 prompt |
 
 `prefer_trip` 管她动不动，`homesick` 管她动起来往哪去。两者都为 `true` 的空姐角色经常出行、照常出差，
 放假回家而不是去别处。
@@ -365,7 +551,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 | 室内 | `showering`、`bathing`、`admiring_art`、`want_sauna`、`using_toilet`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client`、`doing_makeup`、`changing_clothes`、`creating`、`watching_tv` | `reading`、`gaming`、`want_to_go_home`、`got_hit_by_superior`、`got_hit_by_client` |
 | 中性 | 其余 `short` 种类，性相关的种类、`streaking`、`want_quarrel`、`raining`、`thundering`、`snowing` 与 `flash_of_inspiration` 都在其中 | 其余 `mid` 种类 |
 
-可能让她离线的种类（`asleep`、`in_battle`、`busy`、`away_from_phone`、`out_shopping`、两个聚会、`having_sex`）一律中性，
+可能让她离线的种类（`napping`、`in_battle`、`busy`、`away_from_phone`、`out_shopping`、两个聚会、`having_sex`）一律中性，
 所以 `outdoorsy` 不会改变她联系不上的频率。它和同一种类上的其他系数相乘，不改门槛、冷却、时长，也不改各类别出现的比例。
 
 `outdoorsy` 还管户外组的一起做的动作：那是判官之前的另一掷，按动作的分组读，和这里的场所无关（见[她爱什么、不爱什么](#她爱什么不爱什么)）。
@@ -374,7 +560,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 `health` 缩放整个 `body` 类别，也决定她的月经持续多久；抽取给她的第一次月经之后，其余的都按[她的周期](#她的周期)来。
 `prefer_trip` 提高的是出行的概率，不是频率：每周一次的类别冷却对它同样适用。
 
-十二个习惯键通过 `indulgence` 的漂移影响抽取，其中三个（`smoking`、`alcoholic`、`drug`）还是习惯类事件的门槛（见[下文](#迷路习惯与性)）。判官的角色块（`[角色人格]`）不列它们，所以她不会每一轮都提烟、酒、大麻、咖啡或吃的；
+十二个习惯键通过 `indulgence` 静息在哪、回来得多快影响抽取（见[回合之间的时间](#回合之间的时间)），其中三个（`smoking`、`alcoholic`、`drug`）还是习惯类事件的门槛（见[下文](#迷路习惯与性)）。判官的角色块（`[角色人格]`）不列它们，所以她不会每一轮都提烟、酒、大麻、咖啡或吃的；
 希望这些习惯带进她说话的角色，要在人设里自己写明。没有哪个习惯键给她的回复 prompt 加句子。engine 从不写这些键。
 
 **递来她不用的东西。** 一轮的动作是 `give`，递的是 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea`，而对应的键（`smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`ice`、`milk_tea`）
@@ -457,7 +643,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 ### 她怎么讲出来
 
-每种事件都由一条主动消息讲出来，除了 `away_from_phone`、`asleep`、`having_sex`、两个聚会，以及亲密度档 2 以下的 `busy`、
+每种事件都由一条主动消息讲出来，除了 `away_from_phone`、`napping`、`having_sex`、两个聚会，以及亲密度档 2 以下的 `busy`、
 `in_battle` 和女性角色的 `out_shopping`（见[下文](#离线类)）。这条消息走和回复同一条 companion 模型路径
 （角色设定、历史窗口、记忆召回、`[now]`），不经过判官，不流式，也没有用户消息行。engine 在请求末尾补一条舞台提示，
 作为最后一条 `user` 消息。提示不落库。它只陈述事实，不下指令：
@@ -616,30 +802,39 @@ chemistry 在档 4 及以上。有一条不满足，消息就和没有这个键�
 
 没有性向条件，也没有 chemistry 门槛。`drowsy` 排在 `mean` 之后、`erotic` 之前。消息的行带 `metadata.tone = "drowsy"`。
 
-### 冷战的时候
+### 冷战或心烦的时候
 
-部署打开 [`tones.mean`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）、会话又在[冷战](affinity-model.zh.md#冷战)中时，
-不带用户动作的 1:1 文字回合按键的概率用 `mean` 语气来写：默认回复带着历史，`[reply_length]` 在最低一档，
-`[this_turn]` 里一行话由这一对的 bond 档位决定（两人越亲近，她解释得越少）。开启冷战的那一回合和宣布冷战的那条消息不是 `mean`；
+部署打开 [`tones.mean`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，下面任何一条成立，
+不带用户动作的 1:1 文字回合就按键的概率用 `mean` 语气来写。最先成立的那一条决定这一回合 `[this_turn]` 里唯一的那行话：
+
+| 原因 | `[this_turn]` 里的那一行 |
+|---|---|
+| 会话在[冷战](affinity-model.zh.md#冷战)中 | 三句里的一句，由这一对的 bond 档位决定（两人越亲近，她解释得越少） |
+| `irritability` 为 `high`，而她对用户的耐心本来就低：`patience` 轴在 scope 里且低于 0.35，也就是让 `[mood]` 里出现不耐烦那一行的读法 | `你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短` |
+| `irritability` 为 `high`，而卡上写了 `moody: true`（见[角色设置](#角色设置)） | `你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短` |
+
+`mean` 是冲着用户的，所以光是心烦抽不出它：没有冷战时，还要她对用户的耐心本来就低，或者她是 moody 的角色。
+这条回复是默认回复带着历史，`[reply_length]` 在最低一档，`[this_turn]` 里就是那一行；它的 `[mood]` 不带 `irritability` 那一行，
+那一行说的是她的火气不是冲着对方（见[状态出现在哪](#状态出现在哪)）。开启冷战的那一回合和宣布冷战的那条消息不是 `mean`；
 冷战期间约会里的回合是。`mean` 排在所有语气之前。消息的行带 `metadata.tone = "mean"`。
 
 她的回复是判官读到的内容之一，而冷战要连续三个判定回合的耐心高于最低档才结束，所以开着这个语气时冷战可能更久。
 
 ### 离线类
 
-八个可抽取的种类会让角色联系不上，直到它们结束：`away_from_phone`、`busy`、`in_battle`、`asleep`、`bros_gathering`、
+八个可抽取的种类会让角色联系不上，直到它们结束：`away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、
 `sis_gathering`、`having_sex`，以及只对女性角色生效的 `out_shopping`。离线是事件持续期间她的行为方式，
 不是类别：`busy` 按时长属于 `mid`，按行为属于离线。它们的门槛、沉默、例外和事后的解释都相同；
 区别只在措辞，以及她讲不讲出来。`in_battle` 的措辞让她的世界观决定它是什么：现代角色把它读成一场艰难的谈判、
 一顿商务宴请或一件难办的事，历史或奇幻角色把它读成一场真正的战斗。存量的 `taking_space` 对所有角色都是离线，
 走的是同一套机制（见[提出分开的存量数据](#选择存在哪)）；`taken_away` 也一样，它是被拒绝的 `bail_out` 写入的那十二个小时（见[被捕](#被捕)）。各种类及其时长见
-[events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)。
+[events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)。她夜里的睡眠不是离线类种类：一条消息就把她吵醒，这一回合照常进行（见[睡眠](#睡眠)）。
 
 **讲出来，还是沉默。** 哪些种类算离线、开始时讲不讲：
 
 | 种类 | 谁会离线 | 讲不讲 |
 |---|---|---|
-| `away_from_phone`、`asleep` | 所有角色 | 从不讲 |
+| `away_from_phone`、`napping` | 所有角色 | 从不讲 |
 | `busy`、`in_battle` | 所有角色 | 亲密度档 2 起讲；以下沉默 |
 | `out_shopping` | 女性角色；其他角色照常回复 | 女性角色档 2 起讲、以下沉默；其他角色每一档都讲，是一件普通的插曲 |
 | `bros_gathering`、`sis_gathering` | 所有角色 | 从不讲；事后由她解释 |
@@ -678,7 +873,7 @@ chemistry 在档 4 及以上。有一条不满足，消息就和没有这个键�
 - 不调用 `record_ghost`：`ghost_streak`、`total_ghosts`、`last_ghost_at` 都不动，判官自己的 ghost 否决也不受影响。
   这种沉默是处境使然，不是她对用户的判断。
 - 这一轮只有三帧：`meta(ghost)`、`done`、`final`。判官没跑，所以没有 `reasoning` 帧，也没有 `body_state` 帧，
-  也不评定需求。
+  也不存她的状态。
 - `/open` 返回 `greeting: null`，不生成。检查发生在生成之前；开场白正在生成时才开始的这一段不会拦住它。
 
 有两种轮次是例外，走正常路径：
@@ -701,12 +896,12 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 `E` 未解释期间，在 `S` 里生成的每一条角色消息都带下面这一行：一轮回复、一条 `/open` 开场白或一条事件消息。
 文字是这个种类自己的：是什么让她联系不上，以及对方那时发来的消息她现在才看到。
 判官的 `[近期事件]` 行末尾会多一项 `{label}（{span}前结束，期间对方的消息你没有回）`，比如
-`睡着了（2 小时前结束，期间对方的消息你没有回）`。`E` 结束后写下的第一行带文字的 assistant 消息终结它，只有图的回复不算。窗内角色写过的回复
+`小睡（2 小时前结束，期间对方的消息你没有回）`。`E` 结束后写下的第一行带文字的 assistant 消息终结它，只有图的回复不算。窗内角色写过的回复
 （动作轮次的那种）不算，`busy`、`in_battle` 或 `out_shopping` 开始时讲的那条消息也不算：它写在事件开始的时候，早于结束。
 每个种类的文字见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)。
 
 ```
-- 刚才：睡着了，对方那时发来的消息你现在才看到
+- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到
 ```
 
 两个聚会从不事先讲出来，所以由这里来交代：`去了兄弟聚会，对方那时发来的消息你现在才看到` 与
@@ -746,7 +941,7 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 判官按同样的顺序得到两项：
 
 ```
-- 刚才：睡着了，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场
+- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场
 ```
 
 ### 她的周期
@@ -933,7 +1128,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 什么都不写入。判官自己的回答留在它的审计 payload 里，被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
 它没有拒绝时才掷 `risky`。她的世界也排在前面：在没有 `fighting_together` 的世界里（`atlantis` 也是），`fight_together` 不管 `fighting` 怎么写都在判官之前被拒，
 而她照样会切磋，因为 `spar_together` 每个世界都适用。`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及她的世界不让穿的款式的 `ask_wear` 也一样：
-都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.3.md#the-trait-sentences)），掷的时候和其他键一样读。
+都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.4.md#the-trait-sentences)），掷的时候和其他键一样读。
 `fighting` 不读吵架，也不读打猎；怕冷、怕热都不读并肩作战、切磋和露营。
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
@@ -1264,18 +1459,18 @@ composer 自己定。她穿什么：
 都是刺激组动作，持续两到三小时，被拒时降 bond。晒日光浴和 `swim_together` 一样属于户外组，穿着也照游泳来（见[她在水里穿什么](#她在水里穿什么)），
 但它不在水里：经期里不掷骰，进行期间她照样会提一起洗澡、一起上床。看房和坐高铁是一般组动作，被拒时降 chemistry，没有喜好键管它们；看房持续一小时，坐高铁两到三小时。
 吃火锅和 `drink_together` 一样，是习惯动作（见下）。蹦迪、看房和坐高铁只适用于有它们的世界（见[她的世界](#她的世界)）。七种都没有天然组的对应动作。
-`mushroom_together` 不给她任何东西：不读习惯键，不挪需求，也不留余效。
+`mushroom_together` 不给她任何东西：不读习惯键，也不留余效；它的事件和其他一起做的事件一样改动她的状态（见[事件改动她的状态](#2-事件改动她的状态)）。
 
 `smoke_together`、`smoke_weed_together` 和 `drink_together` 只在三件事上算作给了她 1 份
-`cigarette`、`herb` 或 `alcohol` 的 give：习惯掷骰（见[角色设置](#角色设置)）、被接受时挪动的需求（见 [give 会改动需求](#give-会改动需求)），
+`cigarette`、`herb` 或 `alcohol` 的 give：习惯掷骰（见[角色设置](#角色设置)）、被接受后写下的事件对她状态的改动（见[事件改动她的状态](#2-事件改动她的状态)），
 以及留下的余效（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。被拒的 `smoke_together` 和 `drink_together` 降 chemistry，不降 bond，
-`smoke_weed_together` 是刺激组动作，被拒时降 bond。`hotpot_together` 让她吃下 1 份 `cuisine`，在挪动的需求和余效上算作给了它的 give，
+`smoke_weed_together` 是刺激组动作，被拒时降 bond。`hotpot_together` 让她吃下 1 份 `cuisine`，在对她状态的改动和余效上算作给了它的 give，
 两处都读作一道不带名字的菜（1 道菜，`{"item": "cuisine", "quantity": 1}`）；它的习惯掷骰看 `hotpot` 和 `diet`，从不看 `gluttony`，被拒时降 chemistry。
 也不往[纪事](memory-layers.zh.md#纪事)里写任何时刻。
 
 `treat_meal` 和 `treat_milk_tea` 是用户请她吃饭、喝奶茶，`ask_treat_meal` 和 `ask_treat_milk_tea` 是用户请她请客；`cook_together` 请她和用户一起下厨。
 四种请客和 `drink_together` 一样，下厨和 `hotpot_together` 一样：都是一般组的习惯动作，持续一小时，每个世界都适用，不在水里，没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。五种都不带字段。
-吃饭和下厨让她吃下 1 份 `cuisine`，奶茶让她喝下 1 份 `milk_tea`，不论谁付钱；在习惯掷骰（见[角色设置](#角色设置)）、挪动的需求（奶茶什么都不挪）和余效上都算作给了它的 give，
+吃饭和下厨让她吃下 1 份 `cuisine`，奶茶让她喝下 1 份 `milk_tea`，不论谁付钱；在习惯掷骰（见[角色设置](#角色设置)）、它的事件对她状态的改动（奶茶在这里算一份普通的礼物）和余效上都算作给了它的 give，
 余效读作一道不带名字的菜或一杯奶茶（`{"item": "cuisine", "quantity": 1}`、`{"item": "milk_tea", "quantity": 1}`），不标明是请客。`cook_together` 的习惯掷骰看 `cooking` 和 `diet`，从不看 `gluttony`。
 请她请客的两个动作把 `loves_money` 当作习惯那一掷多出来的一条理由（见[她爱什么、不爱什么](#她爱什么不爱什么)）；`fear_heat` 五种都不读。被拒时降 chemistry。
 事件的标签不论谁付钱都一样；谁付钱写在动作的字样里：用户请客是想请你吃饭、想请你喝奶茶，请她请客是想让你请客吃饭、想让你请客喝奶茶，下厨是想和你一起下厨。
@@ -1291,8 +1486,8 @@ composer 自己定。她穿什么：
 - **买车**只属于有它的世界：她的世界没有 `car_buying_together` 时（每个奇幻类世界、`communist_utopia`、`drowned_world` 和 `last_train`），它和 `view_house_together` 一样在判官之前被拒，不付任何代价（见[她的世界](#她的世界)）。
   被接受时它什么都不给她：不写任何财物，不算作给了她 `car`，`loves_money` 也不读它。
 - **露营**属于户外组，持续两到三小时。它掷 `camping`，`camping` 为 `neutral` 时掷 `outdoorsy`，也是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。
-- **烧烤**和 `treat_meal` 一样是习惯动作：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）、挪动的需求和余效（`{"item": "cuisine", "quantity": 1}`）上都算作给了它的 give。
-  它属于户外组：习惯那一掷没有拒绝时，再掷 `outdoorsy`。`fear_heat` 不读它，被拒时降 chemistry。
+- **烧烤**和 `treat_meal` 一样是习惯动作：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）和余效（`{"item": "cuisine", "quantity": 1}`）上算作给了它的 give。
+  它属于户外组：习惯那一掷没有拒绝时，再掷 `outdoorsy`；它的事件按户外组事件改动她的状态，不按 give（见[事件改动她的状态](#2-事件改动她的状态)）。`fear_heat` 不读它，被拒时降 chemistry。
 - **打猎**是刺激组动作，持续两到三小时，掷 `risky`。打没打到猎物，engine 不做判断；在 `battle_maidens` 里打猎不撕破任何衣服。
 
 `farm_together`、`catch_fish_together`、`catch_fish_naked_together` 和 `seafood_together`
@@ -1302,7 +1497,7 @@ composer 自己定。她穿什么：
 - **种田**和 `camp_together` 一样，只是没有自己的喜好键：户外组，持续两到三小时，掷 `outdoorsy`，是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
 - **捕鱼**是用网、用笼或徒手抓鱼；用钓竿钓是 `fish_together`。它和 `hike_together` 一样：户外组，持续两到三小时，被拒时降 bond。它不是水里的动作：她不为它换泳装。它有天然组的对应动作，所以它的 `fkk` 和爬山的一样读：性向相容的一对解开一半，其余的一对忽略（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
 - **裸身捕鱼**就是那个对应动作，和 `hike_naked_together` 一样：判官之前掷 `naturism`，不因这一对的 scope 被拒，被拒时降 bond 和 chemistry，语气开启时她的回复用 `emotional`，它的事件在 chemistry 下降时结束（见[下文](#亲密事件提前结束)）。
-- **吃海鲜**和 `bbq_together` 一样是习惯动作，持续一小时：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）、挪动的需求和余效（`{"item": "cuisine", "quantity": 1}`）上都算作给了它的 give。它留在一般组，`outdoorsy` 不读它。`fear_heat` 不读它，被拒时降 chemistry。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
+- **吃海鲜**和 `bbq_together` 一样是习惯动作，持续一小时：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）、它的事件对她状态的改动和余效（`{"item": "cuisine", "quantity": 1}`）上都算作给了它的 give。它留在一般组，`outdoorsy` 不读它。`fear_heat` 不读它，被拒时降 chemistry。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
 
 `sex_together` 是她自己提出的 `sleep_together` 由用户反过来提，另有自己的可选字段（见[激情组](#激情组)）。被接受后，这个会话里她的这项请求就算有了结果（见[浪漫选择](#浪漫选择)）；
 用户接受她的 `sleep_together` 时也写入同一个事件。这个事件算作性：结束她的处女身份（见[角色设置](#角色设置)），也让验孕虚惊更容易出现（见[关联系数](#关联系数)）。
@@ -1928,7 +2123,7 @@ chemistry 第 3 档的性向相容的一对来读：
 没有哪个词是今天的某个国家、地区或城市；更细的世界观写在卡的 `backstory` 里，或写在 [World system 的世界观](world-system.zh.md#世界观worldview)里：
 今天的角色就是 `modern`，靠土地过日子的是 `nature`、`steppe` 或 `seaside`，具体的地方写进 `backstory`，她的时钟用 `timezone` 定。
 八十二个词里五十七个是地点，二十五个是前提（见[多个世界](#多个世界)）。
-每个世界是什么样的，见[角色卡](eros-character/eros-character-v1.7.3.md#the-worlds)。`setting` 也可以是由其中几个词组成的数组，最多五个地点、八个前提：她同时生活在这几个世界里
+每个世界是什么样的，见[角色卡](eros-character/eros-character-v1.7.4.md#the-worlds)。`setting` 也可以是由其中几个词组成的数组，最多五个地点、八个前提：她同时生活在这几个世界里
 （见[多个世界](#多个世界)）。本节从这里到那个小标题之前，说的都是只写一个世界的卡。
 
 有三十一个种类绑定世界：
@@ -2201,7 +2396,7 @@ chemistry 第 3 档的性向相容的一对来读：
 - **穿着。** 服装管家在 `[世界规则]` 里读到这个大类的那一行（见上表）。不拒绝任何 `ask_wear` 款式。
 - **她怎么看过日子。** 她的回复 prompt 多一句特质句，排在最后：
   `你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`
-  （见[特质句](eros-character/eros-character-v1.7.3.md#the-trait-sentences)）。语音提示词不带这一句，它本来就不带任何特质句。
+  （见[特质句](eros-character/eros-character-v1.7.4.md#the-trait-sentences)）。语音提示词不带这一句，它本来就不带任何特质句。
 
 别的大类都没有自己的效果。
 
@@ -2278,7 +2473,8 @@ chemistry 第 3 档的性向相容的一对来读：
 她不离线，照常回复。没有门槛，在任何背景里都抽，住院也在内；和其他插曲一样，提示以背景的状态开头：
 `（你正在住院。你现在很想出门走走。）`。两者都和其他 `mid` 种类一样可以写进 `prefer_events`。`high` 的 `outing` 让
 `want_to_go_out` 权重乘 3，`low` 的让 `want_to_go_home` 乘 3；`high` 的 `indulgence` 让 `want_to_go_out` 乘 2
-（见[下文](#1-需求给种类加权)）。
+（见[下文](#1-需求给种类加权)）。开始时，`want_to_go_out` 抬高 `outing`，`want_to_go_home` 压低它
+（见[事件改动她的状态](#2-事件改动她的状态)）。
 
 ### 与 `/open` 的关系
 
@@ -2294,8 +2490,11 @@ chemistry 第 3 档的性向相容的一对来读：
   种类是当前构建不认识的行，读取时跳过。第一次之后的经期没有行（见[她的周期](#她的周期)）；一个部分索引
   `persona_events_cycle_idx` 用来找实例最新的 `period` 和 `period_scare` 行，不论多久以前。
 - 消息是 `engine.chat_messages` 的一行，带 `metadata.proactive = 'event'`；事件的种类和时间在 `persona_events` 里。
-- 需求存在被评定的用户消息行上，键为 `metadata.needs`，配一个部分索引（`chat_messages_needs_idx`），让读取最新评定
-  对每个 session 都是一次索引探测。
+- 她的状态存在每个存过它的回合的那行用户消息上，键为 `metadata.needs`：一份快照，带 `v: 2`、十个数值（`base`）和它们底下的十个心境（`mood`）、
+  最近的标签和各自的时间（`labels`）、`fear_*` 标签在当前这一串里已经加了多少（`fear_run`）、这一回合是否以她说话收尾（`replied`）、
+  回复把每项需求说过几次（`voiced`），以及她上一次被消息吵醒的时刻（`woke_at`）。水平不存。一个部分索引（`chat_messages_needs_idx`）让读取最新状态
+  对每个 session 都是一次索引探测。读取时跳过 `v` 不认识的快照，用它认得的最新一份。没有 `v`、只以水平存着四项需求的值，
+  读作这样一份状态：每项需求在它那一档的中间（0.25、0.50、0.75），其余各项都在静息处。
 - 存量的 `taking_space` 和 `fell_out` 和其他事件一样是 `persona_events` 的一行，`message_id` 为 NULL；写下它们的那次选择在
   `engine.life_choices` 里（见[选择存在哪](#选择存在哪)）。
 
@@ -2332,22 +2531,50 @@ chemistry 第 3 档的性向相容的一对来读：
 
 `indulgence` 那两行是单独的一个系数，和上面各行相乘：`outing` 与 `indulgence` 都为 `high` 时 `want_to_go_out` 为 ×6，
 `indulgence` 与 `emotional` 都为 `high` 时 `irritable` 为 ×4。
-`social` 不给任何种类加权。只有部署配置了判官、并且角色有一次评定时，系数才生效（评定推到调用时刻）；否则所有系数都是 1。
+`social` 和六项情绪不给任何种类加权。只有部署配置了判官、并且角色有存下的状态时，系数才生效（状态推到调用时刻）；否则所有系数都是 1。
 系数不是门槛：权重 ×3 的种类仍然要先有资格。
 
-### 2. 事件从不改写已存的需求
+### 2. 事件改动她的状态
 
-没有任何代码路径会因为事件去写需求。判官读到 `[近期事件]`，以及 give 带来的 `[用户动作]` 和之后的 `[身体状态]`，
-自己在把它们放在眼前的前提下重新评定需求；`examples/model_config.toml` 里的参考判官 prompt 就是这样要求它的：
-以 `[需求]` 为起点，结合对话、`[近期事件]`、`[身体状态]` 和经过的时间重判。判官弃权（`needs: null`）时，不管发生了什么，上一次的评定继续往前漂。
-唯一不是判官写的，是被接受的 give 对两项需求的挪动（见[give 会改动需求](#give-会改动需求)），它只替换判官对这几项的评定。
+事件在开始时按它的种类改动一次她的状态。不为它写任何东西：读取时，把该实例在存下状态之后开始的每个事件，
+各在它的 `started_at` 推算进去（见[回合之间的时间](#回合之间的时间)）。增量是名义值（见[谁来改动它](#谁来改动它)），
+来自 `crates/eros-engine-core/src/needs.rs` 里的 `event_deltas`：
 
-### 3. 离线的那一段不写评定
+| 种类 | 增量 |
+|---|---|
+| `want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client` | `irritability` +0.20、`dejection` +0.10 |
+| `got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client` | `irritability` +0.20、`dejection` +0.10、`fear` +0.15 |
+| `irritable` | `irritability` +0.25 |
+| `ex_message`、`ex_wants_back` | `anxiety` +0.12、`emotional` +0.15 |
+| `unwell`、`sick`、`hospitalized`、`post_surgery` | `dejection` +0.12、`emotional` +0.15 |
+| `period_scare`、`pregnancy_scare` | `fear` +0.25、`anxiety` +0.20 |
+| `got_lost`、`missed_ride` | `anxiety` +0.10、`irritability` +0.10 |
+| `want_to_quit_job`、`pondering_life` | `dejection` +0.10 |
+| `want_to_go_out` | `outing` +0.25 |
+| `want_to_go_home` | `outing` −0.25 |
+| `bros_gathering`、`sis_gathering` | `social` −0.20、`elation` +0.10 |
+| `flash_of_inspiration` | `elation` +0.20 |
+| `on_a_date`、`traveling_together` | `outing` −0.25、`social` −0.15、`emotional` −0.10、`elation` +0.20 |
+| `having_sex_together`、`asleep_together` | `emotional` −0.15、`anxiety` −0.10 |
+| `quarreling_together` | 不改动：两人演出来的一场吵架只是剧情 |
+| 户外组的一起做的种类（见[一起做的动作的分组](#一起做的动作的分组)），包括 `barbecuing_together` | `outing` −0.25、`social` −0.10、`elation` +0.10 |
+| 算作给了一样东西的一起做的种类：`smoking_together`、`smoking_weed_together`、`drinking_together`、`eating_hotpot_together`、`eating_together`、`cooking_together`、`eating_seafood_together`、`formal_dinner_together`、`drinking_milk_tea_together` | 那次 give 的那一行（见 [give 会改动需求](#give-会改动需求)），再加 `social` −0.10 |
+| 其他任何一起做的种类 | `social` −0.10 |
+| 其他任何种类 | 不改动 |
 
-被离线类种类压成沉默的回合不跑判官，所以什么都不评。最后一次评定在这一段里一直往前漂，
-这一段之后第一个被判官评过的回合看到的，是把整段时间都推过去的水平：一段很长的沉默之后，她读起来比之前更想找人说话。
+一个种类从上往下读，取它符合的第一行。一起做的种类不论是谁提的都改动她的状态：用户被接受的一起做的动作、被接受的约会，
+和用户对她自己的请求说的“好”，写下的是同样的行。
 
-合在一起，两者构成一个以判官为中心的回路：想出门的角色更可能抽到 `want_to_go_out`；这件事进入判官的上下文；判官再评一次 `outing`。
+判官照样读 `[近期事件]` 一行，以及 give 带来的 `[用户动作]` 和之后的 `[身体状态]`，用在它要决定的所有事情上；这里的东西它一样都不评。
+
+### 3. 离线的那一段不存状态
+
+被离线类种类压成沉默的回合不跑判官，所以什么都不存，它的消息也不算输入：没有标签，没有接触，也不结束对回复的等待。
+这一段里，推算一直从最后存下的状态往前走，这一段之后第一个被判官评过的回合看到的就是推算的结果：
+一段很长的沉默之后，她读起来比之前更想找人说话。
+
+合在一起，两者构成一个回路：想出门的角色更可能抽到 `want_to_go_out`；这件事开始时抬高 `outing`；
+和用户一起出门，不论是约会还是户外组的一起做的动作，再把它压下来。
 
 ## 生活选择
 
@@ -2388,6 +2615,8 @@ engine 在每一轮 affinity 评估已经落库的 1:1 文字回合结束时检�
   BYOC session 从不触发，因为结算端点不服务 BYOC。
 
 触发是 engine 对已落库状态做的数学，没有判官参与。
+
+被吵醒的回合（见[睡眠](#睡眠)）里，冷战和其他回合一样照常开始或结束，但哪一种请求都不检查：她不提出任何请求。
 
 ### 她的请求与送达
 
@@ -2692,7 +2921,7 @@ chemistry 放大后的值，chemistry 为 0 时，判官的最高档读出来约
 | 不理会 | `ignored` | 无 | 无 | 没有单独的话：这一轮照常运行 |
 | 过期 | 仍为 `pending`，读作已过期 | 无 | 无 | 无 |
 
-接受什么都不给她：不挪需求，也不留余效，因为这顿饭是她的邀请，不是 give。
+接受什么都不给她，也不留余效，因为这顿饭是她的邀请，不是 give。它写下的事件按这顿饭的种类改动她的状态（见[事件改动她的状态](#2-事件改动她的状态)）。
 
 **这顿饭。** `eating_together`（和对方一起吃饭）就是用户的 `treat_meal` 和 `ask_treat_meal` 写入的那一种，`short` 插曲，持续一小时。
 `formal_dinner_together`（和对方一起吃正式大餐）只由她的邀请写入，没有哪个动作写它：`mid` 插曲，持续两到三小时，在用户接受时按整小时抽定。
@@ -2763,7 +2992,8 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 
 | | 没有 `[tasks.pde_decision].filter_prompt` |
 |---|---|
-| 需求 | 没有：没有评定，没有各处的行，`needs: null`，抽取里没有需求系数 |
+| 需求 | 没有：没有状态，没有各处的行，`needs: null`，抽取里没有需求系数；`mean` 语气只在冷战里抽 |
+| 睡眠 | 按角色卡的时钟照常运转：消息把她吵醒，回复带那一行，时钟在睡眠时段里时 events 路由什么都不抽，被吵醒的回合不提请求，`GET …/effects` 返回 `sleep`。只是没有状态可供它作用 |
 | 抽取 | 照常，只是没有需求系数 |
 | 事件消息 | 照常生成并讲出来 |
 | `正在经历` 与 `刚才` | 照常进入回复、`/open` 开场白和事件消息 |
@@ -2775,11 +3005,13 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 | fame | 和有判官时一样被读取，和 goodwill 一起掷。过了规则和掷骰的动作都按接受存下，每个存下的回答照常挪动 fame，所以 fame 只会因规则和掷骰的拒绝而下降（见 [fame](affinity-model.zh.md#fame)） |
 | `give` | 她的世界没有的武器照样被拒（`no_firearms` 里的 `gun`，`atlantis` 里的 `knife` 和 `gun`），习惯那一次也照样掷；过了之后规则引擎按接受处理 |
 | `ask_wear` | 她的世界（`unclothed` 每一个都拒，`no_underwear`、`no_outerwear` 和 `leaf_clothes` 拒掉各自不让穿的款式）、`lingerie` 和 `sexy_pajamas` 的激情组门槛和喜好那一掷照样在判官之前决定；过了之后规则引擎按接受处理 |
-| `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking`、`diet` | 为 `false` 的习惯键、为 `true` 的 `diet` 在 give 时照样掷（算作 give 的一起做的动作也一样），可能把它变成拒收，`loves_money` 在请她请客的两个动作上也一样；`smoking`、`alcoholic`、`drug` 照样是习惯类事件的门槛；没有 `indulgence` 可漂移、可点名、可加权 |
+| `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking`、`diet` | 为 `false` 的习惯键、为 `true` 的 `diet` 在 give 时照样掷（算作 give 的一起做的动作也一样），可能把它变成拒收，`loves_money` 在请她请客的两个动作上也一样；`smoking`、`alcoholic`、`drug` 照样是习惯类事件的门槛；没有 `indulgence` 可回落、可点名、可加权 |
 
 ## 代码指引
 
-- `crates/eros-engine-core/src/needs.rs`：水平、漂移常量、`Habits`、`carried`、`after_give`（give 的挪动）。
+- `crates/eros-engine-core/src/drives.rs`：十个维度（`Dim`）、`params`（各自静息在哪、回来得多快）、`level`、`Label` 与 `Label::deltas`、`apply_deltas`（名义增量）、`apply_turn`（一个回合的消息做了什么）与 `advance`（往前推算），以及习惯化、时机信号、心境、离开的时间和没等到回复这几组常量。
+- `crates/eros-engine-core/src/needs.rs`：`Habits`、`levels`、`voice` 与 `unvoiced`（需求那一行的节奏）、`give_deltas`、`accepted_deltas` 与 `event_deltas`（各张表）、`stored` 与 `snapshot_json`（存下的形式）、`next_level_change`。
+- `crates/eros-engine-core/src/sleep.rs`：`Chronotype`、`windows` 与 `window_at`、`asleep_spans`、`run_start` 与 `arrival`（消息在她的睡眠时段里遇到什么）、`status`。
 - `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛和机器角色的上厕所；`world_ruled_out`，即她的世界拒绝的动作，`naturism_taste`，即她的世界怎么读 `naturism`；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
 - `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上读 goodwill 与 fame 的那一掷；`lift_of` 和 `accept_chance`，`fkk` 与不戴套在这一掷上的加成；`refusal_relief`，从角色卡对不戴套的拒绝里减掉的部分；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
 - `crates/eros-engine-core/src/fame.rs`：`accept_value`，被接受的动作给 fame 加多少；`REFUSE_VALUE`，一次拒绝扣多少；`in_roll`，哪些动作的那一掷读 fame。
@@ -2788,7 +3020,7 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited` 与 `keeps_into_the_water`，她把什么穿进在水里的一起做的事件。
 - `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着；`shown_clothing`，天体事件加在它上面的解开一半。
 - `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start` 与各常量。
-- `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛。
+- `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛、睡眠时段里的暂停。
 - `crates/eros-engine-server/src/routes/life_choices.rs`：结算端点。
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`：delta 上的 `life_choice` 字段。
 - `crates/eros-engine-server/src/pipeline/proactive.rs`：事件消息和选择相关的消息、它们的舞台提示和写入（`kind_cue`、`find_cue`、`carsick_cue`）。
@@ -2799,19 +3031,20 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-core/src/effects.rs::is_valuable`：`loves_money` 读的那些物品。
 - `crates/eros-engine-core/src/types.rs`：`DanceStyle` 与 `dance_words`，各舞风和它们的措辞。
 - `crates/eros-engine-server/src/prompt.rs`：`strip_rung` 与 `self_stripped_clothing`，被接受的 `ask_strip` 脱到哪一步。
-- `crates/eros-engine-core/src/tone.rs`：`at_work` 与 `focused_probability`，一轮落在 `focused` 语气的机会；`EroticGate`、`fixed_erotic_probability` 与 `everyday_erotic_probability`，一条消息用 `erotic` 语气的条件和机会；`mean_probability` 与 `drowsy_probability`，一轮落在 `mean`、`drowsy` 语气的机会。
+- `crates/eros-engine-core/src/tone.rs`：`at_work` 与 `focused_probability`，一轮落在 `focused` 语气的机会；`EroticGate`、`fixed_erotic_probability` 与 `everyday_erotic_probability`，一条消息用 `erotic` 语气的条件和机会；`emotional_probability` 和它的需求系数；`mean_cause` 与 `mean_probability`，一轮为什么、有多大机会落在 `mean` 语气；`drowsy_probability`，一轮落在 `drowsy` 语气的机会。
 - `crates/eros-engine-store/src/events.rs::just_woke`：她是不是刚在用户身边睡醒。
-- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`：需求的读取与写入（被接受的 give 的挪动走 `after_give`）、`[需求]` 与 `[近期事件]` 两行
-  （`build_pde_ctx`）、判官之前的 offline 分支、掷出拒收后的改判（`apply_give_refusal`）、`body_state_frame`。
-- `crates/eros-engine-server/src/prompt.rs`：`needs_line`、`events_judge_text`、`events_reply_text`、
+- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`：她状态的读取、她的夜晚怎么看待这条消息（`sleep::arrival`）、这一回合自己的输入与写入（`apply_turn`、`accepted_now`、`QUICK_REPLY_SECONDS`、`HOT_CONVERSATION_MESSAGES`）、`[需求]` 与 `[近期事件]` 两行
+  （`build_pde_ctx`）、判官之前的 offline 分支、掷出拒收后的改判（`apply_forced_refusal`）、`body_state_frame`。
+- `crates/eros-engine-server/src/pipeline/handlers.rs::load_state`：把最新存下的状态推到读取方的时刻，算上这期间的事件和夜晚。
+- `crates/eros-engine-server/src/prompt.rs`：`needs_line`、`feeling_lines` 与 `OwnState`（`[mood]` 里她的情绪、变短的回复、被吵醒的回合的那一行）、`mean_line`、`persona_sleeper`（谁会睡觉、睡哪几个小时）、`events_judge_text`、`events_reply_text`、
   `just_now_text`、`persona_traits`、`persona_habits`、`[character_state]` 里的各行，以及 `[now]` 里的事件行；`water_clothing`，即 engine 写的 `[此刻穿着]`，和 `intimacy`，即 `[亲密]` 那一段；`COAT_LINE`、`coat_applies` 与 `is_naked_line`，那件外套和把它当成光着的判断。
 - `crates/eros-engine-server/src/pipeline/stream.rs::coat_over`：外套什么时候披上、什么时候脱掉；`crates/eros-engine-store/src/chat.rs::ChatRepo::strip_accepted_between`：它读的那次被接受的 `ask_strip` 或 `strip`。
-- `crates/eros-engine-server/src/routes/session_effects.rs`：`GET …/effects`。
+- `crates/eros-engine-server/src/routes/session_effects.rs`：`GET …/effects`，包括 `sleep` 和 `changes_at`。
 - `crates/eros-engine-server/src/pipeline/voice.rs`：bootstrap 里的需求。
-- `crates/eros-engine-store/src/events.rs::EventRepo`：`insert`、`insert_preempting_in_tx`、`by_key`、`recent`、`current`、`backgrounds_at`、`unexplained_offline`、`unreturned_separation`、`unresolved_scare`。
+- `crates/eros-engine-store/src/events.rs::EventRepo`：`insert`、`insert_preempting_in_tx`、`by_key`、`recent`、`current`、`backgrounds_at`、`unexplained_offline`、`unreturned_separation`、`unresolved_scare`；`started_between` 与 `incidents_between`，推算要算进去的事件和让她醒着的插曲。
 - `crates/eros-engine-store/src/story.rs::StoryRepo`：`life_events`、`life_choices`，以及不含 proactive 行的 `chat_evidence`。
 - `crates/eros-engine-server/src/pipeline/story.rs`：`load_evidence` 与故事 payload 的 `life_events`、`current_background`、`life_choices`；`pipeline/world.rs::direct_world`：世界导演的 `current_background`；`prompt.rs::event_when_text`：两者共用的相对时间。
 - `crates/eros-engine-store/src/life_choices.rs::LifeChoiceRepo`：选择行、`pending`、`resolve_in_tx`、`settled`、`settled_since`、`answered_since`、`asked_since`、`streak_anchor`。
 - `crates/eros-engine-store/src/affinity.rs::AffinityRepo`：`persist_life_choice_drop_in_tx`、`last_judged_endpoints`、`latest_status_change`、`write_relationship_in_tx`、`set_cold_war`。
-- `crates/eros-engine-store/src/chat.rs::ChatRepo`：`set_needs` 与 `latest_needs`；`latest_scopes`，浪漫选择据以判断一对关系的 scope。
+- `crates/eros-engine-store/src/chat.rs::ChatRepo`：`set_needs` 与 `latest_needs`；`turn_timing`、`user_message_times` 与 `last_user_message_at`，时机信号和她的睡眠读的那些时间；`latest_scopes`，浪漫选择据以判断一对关系的 scope。
 - `crates/eros-engine-store/migrations/0000_baseline.sql`：事件表与选择表、needs 索引，以及放宽后的 affinity `event_type` 检查（由 baseline 之前的迁移链折叠而来）；`0089_persona_events_cycle_idx.sql`：周期用的索引。

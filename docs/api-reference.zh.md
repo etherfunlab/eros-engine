@@ -121,7 +121,7 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 - **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只要判断器的模型返回了推理就会出现；body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判断器与导演的帧不带 `message_id`。
 - **带 `message_id` 的 `reasoning`** —— 回复自己的推理：`{"type":"reasoning","message_id":"01K…","content":"…"}`，`message_id` 就是这条回复的，与它的 `meta`、`delta` 相同。聊天模型返回推理就会出现（由 body 规则控制，可按语气分开设，见 [model-config.zh.md](model-config.zh.md)）。一条回复的推理通常排在它第一个 `delta` 之前：在它的 `meta` 之后；如果这一轮的 output filter 要等生成结束才放出正文，则排在 `meta` 之前。供应商在正文之后才发的推理也照样转发。某次尝试失败、链路回退时，下一次尝试的帧带下一次尝试的 `message_id`；在 `meta` 之前就失败的尝试，会留下没有其他帧提到的 id 下的推理，所以客户端在收到 `final` 时丢掉还挂着的推理。仅供展示，不落库，重放时不重发。
 - **`action_response`** —— 只在带 `action` 的回合出现：`user_message_id` 和 `response`（`"accept"` | `"refuse"`）。在第一个 `meta` 之前发一次，幂等重放时会重发（`reasoning` 帧不落库，重放时不重发）。客户端必须容忍不认识的帧类型。之后若该回合以 `error` 结束，这一轮就没有生效，历史里也不带它的 `response`。
-- **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，`{social, emotional, outing, indulgence}`，各为 `low` | `mid` | `high`，没有判定时为 `null`（只有配置了 LLM 判官才有需求，见 [model-config.zh.md](model-config.zh.md)）。有余效或已知需求时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。
+- **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，她的需求和情绪，共十个键，各为 `low` | `mid` | `high`：四项需求 `social`、`emotional`、`outing`、`indulgence` 静息在 `mid`（有嗜好的角色 `indulgence` 静息在 `high`），六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play` 静息在 `low`；她的状态未知时为 `null`（只有配置了 LLM 判官才有这份状态，从她第一个经判官的回合起才有，见 [model-config.zh.md](model-config.zh.md) 和 [life-events-needs.zh.md](life-events-needs.zh.md)）。有余效或她的状态已知时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。配置了 LLM 判官时，每一个走到判官的文字回合都带它，没有余效、各档都在静息位置时也带；在判官之前就被 ghost 的回合不带。
 
 **失败轮次在历史里的样子。** 以 `error` 结束的轮次没有生效：亲密度没有变化，动作轮次的用户行不带 `response`。通常还会留下一条 `system_error` 通知，它的 `user_message_id` 指向那条用户行。如果轮次失败之前已经有失败的回复尝试落库，就不留通知：回复链用尽时没有兜底话术可发（没有配置，或者整条链都是 BYOK，见 [byok.zh.md](byok.zh.md)），或者某一跳失败之后整轮超时。这时队列行按 `done` 结算，历史里保留每次失败尝试的 assistant 行，内容为空，或是它流出过的半截文本。async 端点的轮次走同一条管线，但最多可以尝试 `CHAT_QUEUE_MAX_ATTEMPTS` 次：还没有任何回复尝试落库就失败的会重试，只有最后一次尝试按上面的方式结算；已经有回复尝试落库之后才失败的不再重试。
 
@@ -568,8 +568,14 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **mean 与 drowsy 回复。** 不带动作的回合还有两种语气。部署打开 [`tones.mean`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）、
 这一对又在[冷战](affinity-model.zh.md#冷战)中时，她的回复可能用 `mean` 语气：照默认回复来写，但压得很短，话里带刺。
+不在冷战中时，她的 `irritability` 为 `high`，并且她对用户的耐心本来就低（`patience` 在 `affinity_scope` 里且低于 0.35）或角色卡的 `art_metadata.moody` 为 `true`，也掷同一次。
 部署打开 `tones.drowsy` 时，`asleep_together` 或 `having_sex_together` 事件结束后她的第一条文字回复可能用 `drowsy` 语气：
 她刚在用户身边睡醒，回复时面前没有聊天历史。这些行带 `metadata.tone = "mean"` 或 `"drowsy"`。
+
+**她睡着时发来的消息。** 角色卡的 `art_metadata.timezone` 是合法 IANA 时区的角色，每天按这只钟睡六个小时，[`GET …/effects`](#get-v2compsessionsession_ideffects) 的 `sleep` 说明她此刻是否睡着。
+她睡着时发来的 1:1 文字消息会把她叫醒，这一回合和别的回合一样走：她会回复。判官不知道这件事，所以她的睡眠不会多出一条让回合沉默的路。
+她写回复时知道是这条消息把她弄醒的（现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意），在她睡觉的那几个小时里跟在它后面、每条与前一条相隔不到 30 分钟的消息，回复时也一样。
+配置了 LLM 判官时，一晚里第一次被叫醒会让她的 `irritability` 升高。这不是 `drowsy` 语气，被叫醒这件事本身也不依赖判官。群聊回合、语音回合和 `/open` 不会叫醒她，也不带这一行。
 
 **约会。** `date` 是约她出去。先过 engine 的门槛：`short` 没有门槛，`mid` 要求 bond 达到第 2 档，她离线或正在另一场约会里时一律不通过；
 门槛不通过就是拒绝，不管判官怎么答。被拒时这一回合是没有代价的普通回合。被接受时，这一回合的 `final` 帧带 `activity`：
@@ -704,7 +710,7 @@ data: {"type":"image_request","message_id":"01J...","composed_prompt":"5YaZ5a6e.
 - 动作轮次：形状相同，只是 `action_response` 排在第一个 `meta` 之前——`action_response → meta(reply) → delta* → done → final`；不会是 `ghost` 或 `product_qa`
 - 有出图能力时被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、`ask_wear_accessory` 或一起做的动作：`action_response → meta(reply_text_image) → delta* → done → image_request → final`
 - 被接受的 `date`：`action_response → meta(reply) → delta* → done → final`，`final` 上带 `activity`
-- 带余效或已知需求的回合：`body_state` 位于第一个 `meta` 之前，两者都发时排在 `action_response` 之后——例如 `action_response → body_state → meta(reply) → delta* → done → final`
+- 带余效的回合，以及每一个走到 LLM 判官的回合：`body_state` 位于第一个 `meta` 之前，两者都发时排在 `action_response` 之后——例如 `action_response → body_state → meta(reply) → delta* → done → final`
 - `product_qa`：`meta(action_type=product_qa) → delta* → done → final` — 形状与普通文本回复相同，由独立的模型链（`[tasks.chat_product_qa]`）流式生成，而非 `chat_companion`；落库时带 `channel='product_qa'`，重放时同样报告为 `product_qa`。
 
 引擎从不绘图，也不存在任何绘图生命周期帧：消费方收到 `image_request` 后自行调用图像供应商。
@@ -1090,7 +1096,7 @@ key 下已有消息就重放它（见下），否则就是一次新的调用。`
 
 让角色的一天里发生点什么。什么时候要，由调用方决定；发不发生、发生什么，由 engine 决定。
 engine 抽一种事件，或者什么都不抽，然后角色用一条主动消息告诉用户——离线类种类除外，它们让她联系不上，只讲出一部分（见下）。
-她在等用户回答自己提出的某次生活选择时什么都不抽（见[生活选择路由](#post-v2compsessionsession_idlife-choiceschoice_id)），她的[约会](activities.zh.md)还没结算时也不抽。
+她在等用户回答自己提出的某次生活选择时什么都不抽（见[生活选择路由](#post-v2compsessionsession_idlife-choiceschoice_id)），她的[约会](activities.zh.md)还没结算时也不抽，她夜里睡觉的那几个小时里也不抽。
 事件持续期间，判官和回复都知道她正在经历它
 （见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)）。
 抽取怎么运转、事件和角色的需求怎么配合，见 [life-events-needs.zh.md](life-events-needs.zh.md)。
@@ -1184,7 +1190,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 | `mid` | `irritable` | 2–4 小时 | 烦躁 |
 | `mid` | `busy` | 1–3 小时 | 正在忙（离线） |
 | `mid` | `in_battle` | 2–4 小时 | 在打一场硬仗——商务宴请、谈判，或真正的战斗，由她的世界决定（离线） |
-| `mid` | `asleep` | 1–4 小时 | 睡着了（离线） |
+| `mid` | `napping` | 1–4 小时 | 在小睡（离线） |
 | `mid` | `out_shopping` | 2–4 小时 | 在逛街（女性角色离线） |
 | `mid` | `bros_gathering` | 2–4 小时 | 兄弟聚会（离线） |
 | `mid` | `sis_gathering` | 2–4 小时 | 姐妹聚会（离线） |
@@ -1250,9 +1256,13 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   `{"event": null, "message": null}`。带着已经抽过的 `event_key` 来重复调用，照样返回那个事件。
 - **约会没结算时什么都不抽。** 从她答应一场约会起，到它结算为止（约会结束之后也一样），角色任何一个 session 的抽取都返回同样的空值
   （见 [activities.zh.md](activities.zh.md#结算)）。重复的 `event_key` 照样返回它的事件。
+- **她睡觉的那几个小时里什么都不抽。** 角色卡的 `art_metadata.timezone` 是合法 IANA 时区的角色，每天按这只钟睡六个小时：
+  01:00 到 07:00，`art_metadata.chronotype` 为 `"nightowl"` 时是 04:00 到 10:00。在这几个小时里，抽取返回同样的空值，只看钟表：
+  有对话让她还醒着时也一样。重复的 `event_key` 照样返回它的事件。请求的 `user_timezone` 不能代替卡上的时区：
+  卡上没有合法 `timezone` 的角色不睡觉，几点都照常抽。
 - **冷却。** 每种事件从开始起有各自的冷却。trip 类每周最多开始一次，body 类每两周最多开始一次，不论具体是哪一种。
   任何离线类种类每 12 小时最多开始一次，不论具体是哪一种。
-- **她的需求给类别内的种类加权**，前提是部署配置了 LLM 判官，并且角色有一次判定：`high` 的 `outing` 偏向
+- **她的需求给类别内的种类加权**，前提是部署配置了 LLM 判官，并且她的状态已知（从她第一个经判官的回合起）：`high` 的 `outing` 偏向
   `want_to_go_out` 和 `want_to_see_sea`，`low` 的偏向 `want_to_go_home`，`high` 的 `indulgence` 偏向 `want_to_go_out` 和 `irritable`，
   更强地偏向 `drinking`、`smoking` 和 `smoking_weed`（完整的表见 [life-events-needs.zh.md](life-events-needs.zh.md#1-需求给种类加权)）。
 - **亲近度门槛。** `ex_message`、`breakup` 与 `ex_wants_back` 不会向不太熟的人抽出（intimacy 档 2 及以上）；
@@ -1282,7 +1292,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率分别是原来的三分之一 / 一倍 / 三倍，`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示有事业心：[`tones.focused`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气回复（见[上班时](life-events-needs.zh.md#上班时)） |
   | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | `outdoor`：户外种类在各自类别内被抽到的概率是原来的 3 倍，室内种类是三分之一；`indoor` 反过来。可能让她离线的种类算中性，不受影响；每种的场所见 [life-events-needs.zh.md](life-events-needs.zh.md#户外还是室内)。它也是她怎么对待户外组的一起做的动作，和喜好键一样掷：`outdoor` 读作 `love`，`indoor` 读作 `dislike`，排在动作自己的键后面（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）；其他值按 `neutral` 读 |
   | `moody` | `true` / `false` / 不写 | 十三种冲突类种类（`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率是原来的三倍 / 三分之一；`got_bumped` 是意外，不受影响；不是布尔值的按不写读。`tones.emotional` 打开时，`moody` 还决定日常回复用 `emotional` 语气的频率（见 [`tones`](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
-  | `setting` | `"modern"`（默认）以及另外八十一个，见[角色卡](eros-character/eros-character-v1.7.3.md#the-worlds)，或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界，或她同时生活的几个世界（见下）。它只说她生活在哪一种背景里，不说更细的：没有哪个值是今天的某个国家或城市，具体的地方、学校或作品写在卡的 `backstory` 里。五十七个值是地点，每个属于五个大类之一（`modern`、`fantasy`、`scifi`、`cyber`、`nature`），大类带着它那些世界共有的那部分清单；每个世界有一份清单，列出三十一个绑定世界的种类里它有哪些（见[她的世界](life-events-needs.zh.md#她的世界)）；二十五个值是前提，单独写时读 `modern` 的清单，只有 `ancient`（`fantasy` 大类的基础清单加 `watching_show`）、`nature`（`nature` 大类的基础清单），以及 `uncanny_powers` 和 `crime_city`（`modern` 的清单加 `fighting_together`）例外。她的世界没有的种类不管 `kinds` 或 `prefer_events` 怎么写都不会抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`view_house_together`、`high_speed_rail_together` 和 `buy_car_together`，她的世界没有对应事件时她拒绝（见[上文](#post-compchatsession_idmessagestream)）。大类只由 `setting` 推出，不在请求和响应里。`"unclothed"` 从不抽 `strip`、`streaking`、`changing_clothes` 和 `saw_clothes`，每张图、每条回复里她都是 什么都没穿，用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒、不降档（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`"battle_maidens"` 把为 `neutral` 或不写的 `naturism` 读作 `love`；`fighting_together` 或 `sparring_together` 进行期间，图和回复里她的穿着一行读作 `{那一行}，在战斗中被撕破了大半`（没有那一行时是 `衣服在战斗中被撕破了大半`）（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。另有一些世界各带一条规则（见[世界规则](life-events-needs.zh.md#世界规则)）：`"no_toilets"` 没有厕所，所以 `using_toilet` 从不被抽到，用户的 `toilet_together` 在判官之前被拒、不降档；`"undersea"` 没有天气，也没有海可看，所以 `raining`、`snowing`、`thundering` 和 `want_to_see_sea` 从不被抽到；`"no_firearms"` 以同样的方式拒收递来的 `gun`，`"atlantis"` 拒收递来的 `knife` 或 `gun`，也拒绝用户的 `fight_together`；`"outbreak"` 把不写的 `hygienic` 读作 `true`，`"boom_years"` 把 `loves_money` 读作 `true`（卡上写了 `false` 的除外），`"body_cult"` 把为 `neutral` 或不写的 `naturism` 读作 `love`，`"drinkers"` 把不写的 `alcoholic` 读作 `true`，`"eros_first"` 把不写的 `sex_addict` 读作 `true`，`"crime_city"` 把为 `neutral` 或不写的 `risky` 读作 `love`、把 `loves_stealing` 读作 `true`（卡上写了 `false` 的除外）；`"uncanny_powers"` 和 `"crime_city"` 叠在哪个地点上都带来 `fighting_together`，她的世界里有 `"atlantis"` 时除外；`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 各给服装管家一行，并拒掉规矩不留的款式的 `ask_wear`；`"always_raining"` 让 `raining` 的权重变成 3 倍、从不抽 `snowing`，`"artists"` 让 `flash_of_inspiration` 和 `creating` 的权重变成 3 倍。`nature` 大类的地点（`"steppe"`、`"seaside"`、`"remote_island"`、`"wild_west"`、`"drowned_world"`、`"frozen"`），以及叠在任何地点上的前提 `"nature"`，给服装管家一行，并给她的回复 prompt 加一句。其他值按 `modern` 读。数组写的是她同时生活的几个世界：engine 丢掉不认识的词、不是字符串的值和重复的词，按卡上的顺序留下前五个地点和前八个前提，两边分开数；只剩一个时和直接写那个词一样，一个都不剩时读作 `modern`。其中任何一个地点有某个绑定世界的种类，她就有；前提不添种类，只有 `uncanny_powers` 和 `crime_city` 带来并肩作战；全是前提时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，否则是 `modern` 的。里面有一条禁令（没有衣服、没有厕所、没有天气、没有热兵器、没有武器、穿衣规矩），就对全部成立；上面各个键的读法、权重和 nature 大类的效果，里面有那个世界就成立（见[多个世界](life-events-needs.zh.md#多个世界)） |
+  | `setting` | `"modern"`（默认）以及另外八十一个，见[角色卡](eros-character/eros-character-v1.7.4.md#the-worlds)，或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界，或她同时生活的几个世界（见下）。它只说她生活在哪一种背景里，不说更细的：没有哪个值是今天的某个国家或城市，具体的地方、学校或作品写在卡的 `backstory` 里。五十七个值是地点，每个属于五个大类之一（`modern`、`fantasy`、`scifi`、`cyber`、`nature`），大类带着它那些世界共有的那部分清单；每个世界有一份清单，列出三十一个绑定世界的种类里它有哪些（见[她的世界](life-events-needs.zh.md#她的世界)）；二十五个值是前提，单独写时读 `modern` 的清单，只有 `ancient`（`fantasy` 大类的基础清单加 `watching_show`）、`nature`（`nature` 大类的基础清单），以及 `uncanny_powers` 和 `crime_city`（`modern` 的清单加 `fighting_together`）例外。她的世界没有的种类不管 `kinds` 或 `prefer_events` 怎么写都不会抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`view_house_together`、`high_speed_rail_together` 和 `buy_car_together`，她的世界没有对应事件时她拒绝（见[上文](#post-compchatsession_idmessagestream)）。大类只由 `setting` 推出，不在请求和响应里。`"unclothed"` 从不抽 `strip`、`streaking`、`changing_clothes` 和 `saw_clothes`，每张图、每条回复里她都是 什么都没穿，用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒、不降档（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`"battle_maidens"` 把为 `neutral` 或不写的 `naturism` 读作 `love`；`fighting_together` 或 `sparring_together` 进行期间，图和回复里她的穿着一行读作 `{那一行}，在战斗中被撕破了大半`（没有那一行时是 `衣服在战斗中被撕破了大半`）（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。另有一些世界各带一条规则（见[世界规则](life-events-needs.zh.md#世界规则)）：`"no_toilets"` 没有厕所，所以 `using_toilet` 从不被抽到，用户的 `toilet_together` 在判官之前被拒、不降档；`"undersea"` 没有天气，也没有海可看，所以 `raining`、`snowing`、`thundering` 和 `want_to_see_sea` 从不被抽到；`"no_firearms"` 以同样的方式拒收递来的 `gun`，`"atlantis"` 拒收递来的 `knife` 或 `gun`，也拒绝用户的 `fight_together`；`"outbreak"` 把不写的 `hygienic` 读作 `true`，`"boom_years"` 把 `loves_money` 读作 `true`（卡上写了 `false` 的除外），`"body_cult"` 把为 `neutral` 或不写的 `naturism` 读作 `love`，`"drinkers"` 把不写的 `alcoholic` 读作 `true`，`"eros_first"` 把不写的 `sex_addict` 读作 `true`，`"crime_city"` 把为 `neutral` 或不写的 `risky` 读作 `love`、把 `loves_stealing` 读作 `true`（卡上写了 `false` 的除外）；`"uncanny_powers"` 和 `"crime_city"` 叠在哪个地点上都带来 `fighting_together`，她的世界里有 `"atlantis"` 时除外；`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 各给服装管家一行，并拒掉规矩不留的款式的 `ask_wear`；`"always_raining"` 让 `raining` 的权重变成 3 倍、从不抽 `snowing`，`"artists"` 让 `flash_of_inspiration` 和 `creating` 的权重变成 3 倍。`nature` 大类的地点（`"steppe"`、`"seaside"`、`"remote_island"`、`"wild_west"`、`"drowned_world"`、`"frozen"`），以及叠在任何地点上的前提 `"nature"`，给服装管家一行，并给她的回复 prompt 加一句。其他值按 `modern` 读。数组写的是她同时生活的几个世界：engine 丢掉不认识的词、不是字符串的值和重复的词，按卡上的顺序留下前五个地点和前八个前提，两边分开数；只剩一个时和直接写那个词一样，一个都不剩时读作 `modern`。其中任何一个地点有某个绑定世界的种类，她就有；前提不添种类，只有 `uncanny_powers` 和 `crime_city` 带来并肩作战；全是前提时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，否则是 `modern` 的。里面有一条禁令（没有衣服、没有厕所、没有天气、没有热兵器、没有武器、穿衣规矩），就对全部成立；上面各个键的读法、权重和 nature 大类的效果，里面有那个世界就成立（见[多个世界](life-events-needs.zh.md#多个世界)） |
   | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true` / `false` / 不写 | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：为 `true` 的越多，她的 `indulgence` 回到 `high` 越快，进而给抽取加权；为 `false` 的键可能让她拒收递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品），或拒绝对应的一起做的动作（`smoking` 对应 `smoke_together`、`drug` 对应 `smoke_weed_together`、`alcoholic` 对应 `drink_together`、`hotpot` 对应 `hotpot_together`、`gluttony` 对应 `treat_meal`、`ask_treat_meal`、`bbq_together` 和 `seafood_together`、`milk_tea` 对应 `treat_milk_tea` 和 `ask_treat_milk_tea`、`cooking` 对应 `cook_together`）（见[上文](#post-compchatsession_idmessagestream)）；`smoking`、`alcoholic`、`drug` 为 `true` 时她才会抽到 `smoking`、`drinking`、`smoking_weed`。在 `"drinkers"` 里不写的 `alcoholic` 读作 `true` |
   | `diet` | `true` / `false` / 不写 | `true`：她在节食，可能拒收递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，以及拒绝 `hotpot_together`、`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together`（见[上文](#post-compchatsession_idmessagestream)）；饮品（包括 `milk_tea`）不受影响；它不是习惯，不影响 `indulgence` |
   | `dance`、`naturism`、`risky` | 各为 `"love"` / `"neutral"`（默认）/ `"dislike"` | 她怎么对待一支舞（`ask_dancing`、`dance_together`）、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或 `bet`：`love` 时三次里有两次在判官之前就答应，`dislike` 时三次里有两次直接拒绝（见[上文](#post-compchatsession_idmessagestream)）；不戴套的 `sex_together` 也这样读 `risky`，和 `is_virgin` 合起来算；在 `"crime_city"` 里，`neutral` 或不写的 `risky` 读作 `love`；生活事件不读它们 |
@@ -1333,15 +1343,15 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
 
-**离线类。** `away_from_phone`、`busy`、`in_battle`、`asleep`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的
+**离线类。** `away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的
 `out_shopping` 持续期间，角色联系不上；对其他角色，`out_shopping` 是一件普通的插曲（`"offline": false`，每一档都讲出来），
 她照常回复。两个聚会的存在，是为了让她有自己的生活，不围着用户转。`busy`、`in_battle` 和女性角色的 `out_shopping`
-在 intimacy 档 2 及以上会用一条消息讲出来。其他情况，以及 `away_from_phone`、`asleep` 和两个聚会的所有情况，
+在 intimacy 档 2 及以上会用一条消息讲出来。其他情况，以及 `away_from_phone`、`napping` 和两个聚会的所有情况，
 都不生成任何东西：响应里带着事件，`"message": null`、`"message_id": null`，`started_at` 是调用的那一刻。`taken_away` 这条路由从不抽取，它对所有角色也是离线：
 用户拒绝她的 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id) 时开始。
 
 ```json
-{"event": {"kind": "asleep", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
+{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
  "message": null}
 ```
 
@@ -1353,7 +1363,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 角色只在 ghost 保护允许的地方才会这样沉默：部署的 ghosting 开关关闭（`ghosting = false`）时不会抽到任何离线类种类，已经在进行的一段也不再让轮次沉默，
 用户消息不足 10 条的会话里也不会抽到；调用方完全不想要它们，就在 `kinds` 里不写。这样被 ghost 的消息没有回执（没有判官读过它），
 角色解释之后它依然没有回执。事件结束后，在用户消息被 ghost 过的会话里，角色的下一条消息——回复、`/open` 开场白或事件消息——
-会按这一种的说法解释：她刚才睡着了、在忙、在打一场硬仗、在逛街、在兄弟或姐妹的聚会上、在做爱、被带走了，或没看手机，对方那时发来的消息她现在才看到。
+会按这一种的说法解释：她小睡了一会儿、在忙、在打一场硬仗、在逛街、在兄弟或姐妹的聚会上、在做爱、被带走了，或没看手机，对方那时发来的消息她现在才看到。
 `busy`、`in_battle` 或 `out_shopping` 开始时讲的那条消息不算解释：它写在事件结束之前。她在那里写过一条带文字的消息之后，这件事就了结了；只有图的回复不算。机制见
 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
 
@@ -1383,13 +1393,17 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-角色因被接受的 give 而带着的余效、她的需求和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是角色带到此刻的需求（形状与 `body_state` 帧里的一致），没有判定或没有配置 LLM 判官时为 `null`。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
+角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是她的需求和情绪此刻的档位（与 `body_state` 帧里的十个键相同），在她第一个经判官的回合之前、或没有配置 LLM 判官时为 `null`。`sleep` 是她夜里的睡眠，`{"asleep", "until"}`，不睡觉的角色为 `null`（见下）。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
 
-`changes_at` 是在没有新回合、没有新事件的前提下，这份响应最早会变的时刻：取某项需求下一次向静息档移动的时刻、`event`、`background_event` 或 `cycle_event` 的 `ends_at`，以及她下一次月经开始的时刻，其中最早的一个。不会自己变化时为 `null`。余效只随回合推进，不计入。`as_of` 是服务器计算这份响应的时刻，也就是推算需求和 `changes_at` 所用的那个时刻。缓存这份响应的客户端在每个回合之后、每次事件抽取之后，以及自收到响应起经过 `changes_at - as_of` 这段时长之后重新读取：按时长而不是按绝对时刻，设备时钟快慢就无所谓了。
+`changes_at` 是在没有新回合、没有新事件的前提下，这份响应最早会变的时刻：取 `needs` 里某一档下一次变化的时刻、`sleep.until`、`event`、`background_event` 或 `cycle_event` 的 `ends_at`，以及她下一次月经开始的时刻，其中最早的一个。档位下一次变化的时刻从 `as_of` 起每 15 分钟一步往后找，最多找 72 小时。不会自己变化时为 `null`。余效只随回合推进，不计入。`as_of` 是服务器计算这份响应的时刻，也就是推算需求和 `changes_at` 所用的那个时刻。缓存这份响应的客户端在每个回合之后、每次事件抽取之后，以及自收到响应起经过 `changes_at - as_of` 这段时长之后重新读取：按时长而不是按绝对时刻，设备时钟快慢就无所谓了。
+
+**睡眠。** 角色卡的 `art_metadata.timezone` 是合法 IANA 时区的角色，每天按这只钟睡六个小时：01:00 到 07:00，`art_metadata.chronotype` 为 `"nightowl"` 时是 04:00 到 10:00。在这几个小时里，她任何一个 session 都已有 30 分钟没有用户消息发来、又没有正在进行的插曲时，她就睡着了；背景（出行、生病）不会让她醒着。`asleep` 是她此刻是否睡着。`until` 是在没有新情况的前提下这一点改变的时刻：睡着时是她醒来的时刻；醒着时是她入睡的时刻，即这几个小时里安静满半小时或插曲结束的那一刻，否则是她下一晚开始的时刻。睡眠不是离线类事件，从不作为 `event` 出现：她睡着时发来的 1:1 文字消息会把她叫醒，并得到回复。`sleep` 不依赖 LLM 判官。卡上没有合法 `timezone` 的角色不睡觉（请求的 `user_timezone` 不能代替它），`sleep` 为 `null`；BYOC 会话也是 `null`，这条路由读不到它的卡。
 
 ```json
 {"effects": [{"item": "alcohol", "name": "威士忌", "quantity": 3, "level": 2, "phase": "rising", "step": 2, "steps": 3}],
- "needs": {"social": "high", "emotional": "mid", "outing": "high", "indulgence": "mid"},
+ "needs": {"social": "high", "emotional": "mid", "outing": "high", "indulgence": "mid",
+           "anxiety": "low", "dejection": "low", "irritability": "mid", "fear": "low", "elation": "low", "play": "low"},
+ "sleep": {"asleep": false, "until": "2026-10-16T17:00:00Z"},
  "event": null,
  "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null},
  "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null},
@@ -1424,7 +1438,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 `confess`、`partner_up`、`propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)，每个好感度快照都以 `relationship_status` 报告它。
 领先的线是档位较高的那条；档位相同时看分数。冷战期间她除了 `break_up` 和 `bail_out` 什么都不提。
 
-只有该 session 连续起算点之后的、被判官评过的回合才计数：她最新的请求、它的回答，以及最近一次状态或冷战的变化。她的[约会](activities.zh.md)进行期间、以及 `taken_away` 期间，她什么都不提，
+只有该 session 连续起算点之后的、被判官评过的回合才计数：她最新的请求、它的回答，以及最近一次状态或冷战的变化。她的[约会](activities.zh.md)进行期间、以及 `taken_away` 期间，她什么都不提；夜里被消息叫醒的回合（把她叫醒的那条，以及在她睡觉的那几个小时里跟在它后面、每条与前一条相隔不到 30 分钟的那些）也什么都不提，
 约会自己的回合也从来不是被判官评过的回合。她同一时间只有一个请求待回答，所以一轮里有几种同时满足时，顺序是 `bail_out`、`break_up`、`confess`、`partner_up`，
 然后 `propose` 或她的同睡请求（`propose` 优先），然后 `bathe_together`，然后 `formal_dinner`，然后 `travel_together`，最后 `eat_together`。
 
@@ -1800,7 +1814,7 @@ prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每�
 一个 `[关于他]` 块（`human_insights` bullets，默认中性档，见下面的
 `memory_scope`）加一个 `[你们的故事]` 块（这段关系的开头和弧线；仅当已经有弧线、且
 首轮的 `memory_scope` 保留关系记忆时才有）加一个 `[上次通话]` 块（上一通语音通话最后 8 条消息渲染出的
-文字记录）加一个 `[身体状态]` 块（通话所读亲密度那条记录所属的文字 session 的余效，以及通话开始时角色的需求；
+文字记录）加一个 `[身体状态]` 块（通话所读亲密度那条记录所属的文字 session 的余效，以及通话开始时角色的需求，她的情绪只在 `body_state` 帧里、不进 prompt；
 整通电话保持这份状态、不推进）。五部分各自独立、静默降级——组装失败时标记位不落，下一轮重试。
 每一轮都用当轮的档位让 `[关于他]` 的 bullets 过一遍[亲密度门控](memory-layers.zh.md#亲密度门控)。
 
@@ -2013,7 +2027,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 
 ## 自带角色（BYOC）
 
-BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.7.3.md](eros-character/eros-character-v1.7.3.md)。
+BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.7.4.md](eros-character/eros-character-v1.7.4.md)。
 
 ### `POST /v2/comp/byoc/init`
 
@@ -2974,7 +2988,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-用一张 [eros-character](eros-character/eros-character-v1.7.3.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
+用一张 [eros-character](eros-character/eros-character-v1.7.4.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -2982,14 +2996,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.7.3",
+          "spec_version": "1.7.4",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"`、`"1.4"`、`"1.5"`、`"1.6"`、`"1.6.1"`、`"1.6.2"`、`"1.7"`、`"1.7.1"`、`"1.7.2"` 或 `"1.7.3"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
+`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"`、`"1.4"`、`"1.5"`、`"1.6"`、`"1.6.1"`、`"1.6.2"`、`"1.7"`、`"1.7.1"`、`"1.7.2"`、`"1.7.3"` 或 `"1.7.4"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
 
 | 状态码 | 响应体 | 何时 |
 |---|---|---|
@@ -3006,7 +3020,7 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.3", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.4", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 
@@ -3051,7 +3065,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/companion_async.rs`——只入队的对话轮（`v2/comp/session/{session_id}/message/async`）
 - `crates/eros-engine-server/src/routes/session_open.rs`——角色先开口：生日、节日开场白与调用方指定的场合（`v2/comp/session/{session_id}/open`）
 - `crates/eros-engine-server/src/routes/session_events.rs`——角色讲述的生活事件：抽取，以及讲述它的那条主动消息（她不讲的离线类种类没有）（`v2/comp/session/{session_id}/events`）
-- `crates/eros-engine-server/src/routes/session_effects.rs`——角色因被接受的 give 而带着的余效、她的需求和正在经历的事件（`v2/comp/session/{session_id}/effects`）
+- `crates/eros-engine-server/src/routes/session_effects.rs`——角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件（`v2/comp/session/{session_id}/effects`）
 - `crates/eros-engine-server/src/routes/life_choices.rs`——用户对她提出的某次生活选择的回答：接受或拒绝（`v2/comp/session/{session_id}/life-choices/{choice_id}`）
 - `crates/eros-engine-server/src/routes/activities.rs`——结束并结算一场约会（`v2/comp/session/{session_id}/activities/{activity_id}/end`）；约会期间谁能发送，以及结算本身，在 `crates/eros-engine-server/src/pipeline/activity.rs`
 - `crates/eros-engine-server/src/routes/group.rs`——群管理与群发送路由（`v2/comp/group*`）
