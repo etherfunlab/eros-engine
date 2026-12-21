@@ -1,7 +1,7 @@
 # Migrating to v3.2.0: her needs and feelings, her night's sleep, and character card 1.7.4
 
 **Applies to:**
-- deployments: one migration, run before the new image serves;
+- deployments: one migration, run before the new image serves, on a [new baseline](v3-2-0-migration-baseline.md) that a database older than v3.1.4 cannot upgrade onto directly;
 - deployments whose `[tasks.pde_decision]` prompt is their own: it has to ask for `signal`;
 - clients that read `needs`, wait for the `body_state` frame, name life-event kinds, or read `GET …/effects`;
 - downstreams that author character cards, above all cards that set `timezone`;
@@ -112,11 +112,11 @@ A deployment that does not want this for a card removes `timezone` from it; her 
 ## Deployments
 
 1. Add the `signal` paragraph to the judge prompt if the prompt is your own.
-2. Run `migrate` (`0101`), then start the new image. An image older than this one skips a `napping` row as an unknown kind, and this image skips an `asleep` row, so a nap under way during the switch is not read by whichever side does not know its name.
+2. Run `migrate`, then start the new image. On a database that lived through v3.1.4 or v3.1.5 it first folds the migration history onto this release's [baseline](v3-2-0-migration-baseline.md), then applies `0101`. An image older than this one skips a `napping` row as an unknown kind, and this image skips an `asleep` row, so a nap under way during the switch is not read by whichever side does not know its name.
 
 ### Rolling back
 
-Redeploy the previous image. Do not run the previous image's `migrate` step once `0101` is applied: it refuses a database with a migration it does not know. On the previous image:
+Redeploy the previous image without its `migrate` step: on a database this release has migrated, the previous image's `migrate` fails before changing anything ([the baseline](v3-2-0-migration-baseline.md#rollback)). On the previous image:
 
 - **A stored `napping` event does not read.** To give the rows back their old name:
 

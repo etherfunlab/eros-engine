@@ -735,8 +735,8 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - `crates/eros-engine-core/src/fame.rs` — fame の定数、アクションの受け入れが加える値(`accept_value`)、保存された答えが別の答えに変わるときの移動(`moved`)、ロールが fame を読むターン(`in_roll`)。ロールそのものは `goodwill::action_roll`
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
-- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。テーブルは `migrations/0000_baseline.sql`、`activity` イベント型は `migrations/0085_activities.sql`、関係ステータスのカラムと `relationship` イベント型は `migrations/0088_relationship_status.sql`、生成カラムの下限は `migrations/0097_affinity_negative_lines.sql`。`write_graded` が goodwill を動かし、そのカラムは `migrations/0099_affinity_goodwill.sql`
-- `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`(読み取り)と `move_fame_in_tx`(アクションの答えを保存するトランザクション内での移動。`ChatRepo::set_action_response`、受け入れられた `date` では `ActivityRepo::accept`)。テーブルは `migrations/0100_user_metadata.sql`
+- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。`write_graded` が goodwill を動かす。テーブル、イベント型、関係ステータスのカラム、生成カラムの下限、goodwill のカラムはいずれも `migrations/0000_baseline.sql`
+- `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`(読み取り)と `move_fame_in_tx`(アクションの答えを保存するトランザクション内での移動。`ChatRepo::set_action_response`、受け入れられた `date` では `ActivityRepo::accept`)。テーブルは `migrations/0000_baseline.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)

@@ -272,5 +272,4 @@ LIMIT $3;
 - `crates/eros-engine-server/src/backfill.rs`——`backfill-dreaming` 子命令
 - `crates/eros-engine-server/src/pipeline/handlers.rs`——召回与 prompt 注入
 - `crates/eros-engine-server/src/pipeline/voice.rs`——语音引导快照与逐轮召回
-- `crates/eros-engine-store/migrations/0000_baseline.sql`——`companion_memories` 及其索引
-- `crates/eros-engine-store/migrations/0082_relationship_memory.sql`——五张关系表
+- `crates/eros-engine-store/migrations/0000_baseline.sql`——`companion_memories` 及其索引，以及五张关系表

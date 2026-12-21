@@ -3047,4 +3047,4 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-store/src/life_choices.rs::LifeChoiceRepo`：选择行、`pending`、`resolve_in_tx`、`settled`、`settled_since`、`answered_since`、`asked_since`、`streak_anchor`。
 - `crates/eros-engine-store/src/affinity.rs::AffinityRepo`：`persist_life_choice_drop_in_tx`、`last_judged_endpoints`、`latest_status_change`、`write_relationship_in_tx`、`set_cold_war`。
 - `crates/eros-engine-store/src/chat.rs::ChatRepo`：`set_needs` 与 `latest_needs`；`turn_timing`、`user_message_times` 与 `last_user_message_at`，时机信号和她的睡眠读的那些时间；`latest_scopes`，浪漫选择据以判断一对关系的 scope。
-- `crates/eros-engine-store/migrations/0000_baseline.sql`：事件表与选择表、needs 索引，以及放宽后的 affinity `event_type` 检查（由 baseline 之前的迁移链折叠而来）；`0089_persona_events_cycle_idx.sql`：周期用的索引。
+- `crates/eros-engine-store/migrations/0000_baseline.sql`：事件表与选择表、needs 索引、周期用的索引，以及放宽后的 affinity `event_type` 检查。

@@ -1422,15 +1422,14 @@ env override could break. So are goodwill's eight constants
 - `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`
   (persist_with_event, record_ghost, persist_life_choice_drop_in_tx,
   persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx
-  and the break-up write behind it, set_cold_war); its tables are in `migrations/0000_baseline.sql`, the
-  `activity` event type in `migrations/0085_activities.sql`, the
-  relationship columns and event type in `migrations/0088_relationship_status.sql`,
-  and the generated line columns' floors in `migrations/0097_affinity_negative_lines.sql`;
-  `write_graded` steps goodwill, in `migrations/0099_affinity_goodwill.sql`
+  and the break-up write behind it, set_cold_war); `write_graded` steps
+  goodwill; its tables, the event types, the relationship columns, the
+  generated line columns' floors and goodwill's column are in
+  `migrations/0000_baseline.sql`
 - `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`
   (the read) and `move_fame_in_tx`, the move in the transaction that stores an
   action's answer (`ChatRepo::set_action_response`, and `ActivityRepo::accept`
-  for an accepted `date`); the table in `migrations/0100_user_metadata.sql`
+  for an accepted `date`); the table in `migrations/0000_baseline.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — a date's settlement
   and the activity judge call
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`

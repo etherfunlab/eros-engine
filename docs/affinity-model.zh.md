@@ -877,10 +877,9 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
   `length_score`、`romance_compatible`（见「`affinity.rs` 与 `scope.rs`」）
 - `crates/eros-engine-store/src/affinity.rs`：`AffinityRepo`
   （`persist_with_event`、`record_ghost`、`persist_life_choice_drop_in_tx`、`persist_activity_in_tx`、`last_judged_endpoints`、
-  `write_relationship_in_tx` 和它背后分手的那一次写入、`set_cold_war`）；表在 `migrations/0000_baseline.sql`，
-  `activity` 事件类型在 `migrations/0085_activities.sql`，关系状态的两列和 `relationship` 事件类型在 `migrations/0088_relationship_status.sql`，
-  两个生成列的下限在 `migrations/0097_affinity_negative_lines.sql`；`write_graded` 挪动 goodwill，它的列在 `migrations/0099_affinity_goodwill.sql`
-- `crates/eros-engine-store/src/user_metadata.rs`：`UserMetadataRepo::fame`（读取）与 `move_fame_in_tx`，即在存动作回答的事务里挪动 fame（`ChatRepo::set_action_response`，被接受的 `date` 则是 `ActivityRepo::accept`）；表在 `migrations/0100_user_metadata.sql`
+  `write_relationship_in_tx` 和它背后分手的那一次写入、`set_cold_war`）；`write_graded` 挪动 goodwill；
+  表、事件类型、关系状态的两列、两个生成列的下限和 goodwill 的列都在 `migrations/0000_baseline.sql`
+- `crates/eros-engine-store/src/user_metadata.rs`：`UserMetadataRepo::fame`（读取）与 `move_fame_in_tx`，即在存动作回答的事务里挪动 fame（`ChatRepo::set_action_response`，被接受的 `date` 则是 `ActivityRepo::accept`）；表在 `migrations/0000_baseline.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs`：约会的结算和约会判官调用
 - `crates/eros-engine-store/src/life_choices.rs`：`LifeChoiceRepo`
   （选择行、连续起算点）
