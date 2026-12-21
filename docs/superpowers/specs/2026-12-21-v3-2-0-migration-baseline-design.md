@@ -1,7 +1,7 @@
 # The v3.2.0 migration baseline — Design
 
 - **Date:** 2026-12-21
-- **Status:** Proposed
+- **Status:** Approved
 - **Type:** Store change for v3.2.0: the baseline and migrations 0078–0100
   are folded into a new baseline file, and the `migrate` entry's collapse
   step moves its floor from 0077 to 0100. No schema change and no HTTP
@@ -33,8 +33,8 @@ The upgrade path must not regress for a deployment on the latest release.
    and `0078_…` through `0100_user_metadata.sql` are deleted and replaced by
    one new `0000_baseline.sql`, version 0, whose result on an empty database
    is exactly what the old baseline plus 0078–0100 produce: the schema, and
-   the one constant seed the chain carries (the ten
-   `engine.error_handling_config` rows).
+   the one constant seed the chain carries (the
+   `engine.error_handling_config` row of ten fallback phrases).
 2. **`0101_napping.sql` stays an incremental file.** It is v3.2.0's own
    migration: a database on v3.1.5 has not run it, and running it is what
    upgrading means. On a fresh database it updates no row. The rule this
@@ -64,8 +64,8 @@ The upgrade path must not regress for a deployment on the latest release.
   exists.
 - **Body:** the complete schema as of 0100, from a schema-only dump; the
   role-guarded lockdown block the current baseline ends with (it walks every
-  table of `engine`, so it covers the tables added since); the ten
-  `error_handling_config` rows.
+  table of `engine`, so it covers the tables added since); row-level
+  security on `_sqlx_migrations`; the `error_handling_config` row.
 - **Not in the body:** `_sqlx_migrations`, dump noise, and every
   data-touching step of 0078–0100 (the Insights 2.0 backfill and the like:
   no-ops on an empty database).
@@ -143,8 +143,10 @@ No other test in the workspace replays part of the history.
     guide on the way; `migrate` refuses otherwise.
   - Raw `sqlx migrate run` stays unsupported against an existing database.
   - **Rolling back** to v3.1.5: start the old image without its `migrate`
-    step. On a collapsed database the old `migrate` fails at version 0
-    before changing anything; `serve` never reads the bookkeeping. On Fly
+    step. On a collapsed database the old `migrate` refuses before
+    changing anything (it finds one row under its own floor of 77 with a
+    checksum that is not its baseline's and no row 77, which it reads as a
+    pre-v2.3.1 history); `serve` never reads the bookkeeping. On Fly
     that means overriding the release command for the rollback deploy.
   - **Shared databases:** when several apps run against one database, the
     first v3.2.0 `migrate` collapses it for all of them, and from then on

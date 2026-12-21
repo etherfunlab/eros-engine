@@ -1,14 +1,16 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- Baseline: the complete schema as of migration 0077 (engine v2.3.1), folding
--- the former 0000_schema.sql through 0077_affinity_event_life_choice.sql into
--- one file. Migrations 0078+ apply on top of it unchanged.
+-- Baseline: the complete schema as of migration 0100 (engine v3.1.4 and
+-- v3.1.5), folding the v2.5.0 baseline and 0078_chat_images_events_event.sql
+-- through 0100_user_metadata.sql into one file. Migrations 0101+ apply on top
+-- of it unchanged.
 --
 -- Existing databases NEVER run this file: the engine's migrate entry
 -- (eros_engine_store::migrate, the `eros-engine migrate` subcommand) first
--- collapses their _sqlx_migrations history — rows 0..77 become one version-0
+-- collapses their _sqlx_migrations history — rows 0..100 become one version-0
 -- row carrying this file's checksum — so sqlx sees it as already applied. A
--- database whose history predates 0077 (older than v2.3.1) is refused there.
+-- database whose history stops before 0100 (older than v3.1.4) is refused
+-- there.
 --
 -- The guard below only fires when raw sqlx is pointed at an existing
 -- database, which is unsupported; it aborts before touching anything.
@@ -17,7 +19,7 @@
 -- version 0 for every existing database. Schema changes go in new
 -- incremental migrations, never here.
 --
--- Spec: docs/superpowers/specs/2026-10-27-migration-baseline-squash-design.md
+-- Spec: docs/superpowers/specs/2026-12-21-v3-2-0-migration-baseline-design.md
 
 DO $baseline_guard$
 BEGIN
@@ -32,8 +34,6 @@ $baseline_guard$;
 --
 -- PostgreSQL database dump
 --
-
-
 
 
 --
@@ -55,6 +55,20 @@ CREATE EXTENSION IF NOT EXISTS vector;
 --
 
 
+--
+-- Name: fact_norm(text); Type: FUNCTION; Schema: engine; Owner: -
+--
+
+CREATE FUNCTION engine.fact_norm(t text) RETURNS text
+    LANGUAGE sql IMMUTABLE STRICT
+    SET search_path TO ''
+    AS $$
+    SELECT regexp_replace(
+        lower(normalize(t, NFKC)),
+        '[[:space:][:punct:]，。！？、；：「」『』（）《》〈〉【】…—～·“”‘’–‐‑‒―«»‹›〝〞]',
+        '', 'g')
+$$;
+
 
 --
 -- Name: touch_world_worldviews(); Type: FUNCTION; Schema: engine; Owner: -
@@ -62,6 +76,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE FUNCTION engine.touch_world_worldviews() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO ''
     AS $$
 BEGIN
     IF NEW.content IS DISTINCT FROM OLD.content THEN
@@ -72,6 +87,24 @@ END
 $$;
 
 
+--
+-- Name: activities; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.activities (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    sub_session_id uuid NOT NULL,
+    message_id uuid,
+    event_id uuid,
+    duration text NOT NULL,
+    place text NOT NULL,
+    content text NOT NULL,
+    settle_claimed_at timestamp with time zone,
+    settled_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT activities_duration_check CHECK ((duration = ANY (ARRAY['short'::text, 'mid'::text])))
+);
 
 
 --
@@ -148,8 +181,21 @@ CREATE TABLE engine.chat_images_events (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     llm_attempts jsonb,
     gateway_errors jsonb,
-    CONSTRAINT chat_images_events_source_check CHECK ((source = ANY (ARRAY['chat_reply_text_image'::text, 'chat_reply_image'::text, 'compose_endpoint'::text, 'compose_endpoint_stream'::text, 'image_edit'::text]))),
+    CONSTRAINT chat_images_events_source_check CHECK ((source = ANY (ARRAY['chat_reply_text_image'::text, 'chat_reply_image'::text, 'compose_endpoint'::text, 'compose_endpoint_stream'::text, 'image_edit'::text, 'event'::text]))),
     CONSTRAINT chat_images_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'exhausted'::text, 'not_configured'::text])))
+);
+
+
+--
+-- Name: chat_message_reactions; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.chat_message_reactions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    message_id uuid NOT NULL,
+    member_session_id uuid,
+    emoji text NOT NULL,
+    reacted_at timestamp with time zone NOT NULL
 );
 
 
@@ -185,10 +231,48 @@ CREATE TABLE engine.chat_messages (
     speaker_session_id uuid,
     CONSTRAINT chat_messages_assistant_action_type_check CHECK (((assistant_action_type IS NULL) OR (assistant_action_type = ANY (ARRAY['reply'::text, 'proactive'::text])))),
     CONSTRAINT chat_messages_channel_check CHECK (((channel IS NULL) OR (channel = ANY (ARRAY['voice'::text, 'product_qa'::text])))),
-    CONSTRAINT chat_messages_reaction_assistant_only CHECK (((reaction IS NULL) OR (role = 'assistant'::text))),
     CONSTRAINT chat_messages_reaction_pair CHECK (((reaction IS NULL) = (reacted_at IS NULL))),
     CONSTRAINT chat_messages_role_check CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text, 'system_error'::text]))),
     CONSTRAINT chat_messages_speaker_assistant_only CHECK (((speaker_session_id IS NULL) OR (role = 'assistant'::text)))
+);
+
+
+--
+-- Name: chat_scene_events; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.chat_scene_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    instance_id uuid NOT NULL,
+    session_id uuid,
+    message_id uuid,
+    role text NOT NULL,
+    status text NOT NULL,
+    scene text,
+    payload jsonb,
+    generation_id text,
+    llm_attempts jsonb,
+    gateway_errors jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chat_scene_events_role_check CHECK ((role = ANY (ARRAY['director'::text, 'secretary'::text]))),
+    CONSTRAINT chat_scene_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'exhausted'::text])))
+);
+
+
+--
+-- Name: chat_scene_state; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.chat_scene_state (
+    instance_id uuid NOT NULL,
+    place text,
+    place_at timestamp with time zone,
+    place_turn_at timestamp with time zone,
+    outfit text,
+    outfit_source text,
+    outfit_wear text,
+    outfit_at timestamp with time zone,
+    outfit_turn_at timestamp with time zone
 );
 
 
@@ -220,7 +304,6 @@ CREATE TABLE engine.chat_sessions (
     channel text DEFAULT 'text'::text NOT NULL,
     archived boolean DEFAULT false NOT NULL,
     title text,
-    CONSTRAINT chat_sessions_channel_check CHECK ((channel = ANY (ARRAY['text'::text, 'voice'::text, 'group'::text]))),
     CONSTRAINT chat_sessions_group_no_instance CHECK (((channel <> 'group'::text) OR (instance_id IS NULL))),
     CONSTRAINT chat_sessions_title_group_only CHECK (((title IS NULL) OR ((channel = 'group'::text) AND ((char_length(btrim(title)) >= 1) AND (char_length(btrim(title)) <= 64)))))
 );
@@ -242,6 +325,27 @@ CREATE TABLE engine.chat_turn_queue (
     params jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT chat_turn_queue_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'claimed'::text, 'done'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: chat_video_events; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.chat_video_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    message_id uuid NOT NULL,
+    status text NOT NULL,
+    inputs jsonb NOT NULL,
+    prompt text,
+    generation_id text,
+    attempts smallint DEFAULT 0 NOT NULL,
+    last_failure text,
+    llm_attempts jsonb,
+    gateway_errors jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT chat_video_events_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'ok'::text, 'exhausted'::text])))
 );
 
 
@@ -290,15 +394,27 @@ CREATE TABLE engine.companion_affinity (
     pending_deltas jsonb,
     warmth_grade smallint DEFAULT 2 NOT NULL,
     patience_grade smallint DEFAULT 2 NOT NULL,
-    bond double precision GENERATED ALWAYS AS (LEAST((1)::double precision, GREATEST((0)::double precision, ((trust + intrigue) / (2)::double precision)))) STORED,
-    chemistry double precision GENERATED ALWAYS AS (LEAST((1)::double precision, GREATEST((0)::double precision, ((intimacy + tension) / (2)::double precision)))) STORED,
     bond_tier smallint DEFAULT 1 NOT NULL,
     chem_tier smallint DEFAULT 1 NOT NULL,
     feeling_clause text,
     feeling_clause_at timestamp with time zone,
+    relationship_status text DEFAULT 'none'::text NOT NULL,
+    cold_war_since timestamp with time zone,
+    bond double precision GENERATED ALWAYS AS (LEAST((1)::double precision, GREATEST(('-0.62'::numeric)::double precision, ((trust + intrigue) / (2)::double precision)))) STORED,
+    chemistry double precision GENERATED ALWAYS AS (LEAST((1)::double precision, GREATEST(('-0.35'::numeric)::double precision, ((intimacy + tension) / (2)::double precision)))) STORED,
+    goodwill double precision DEFAULT 0 NOT NULL,
+    CONSTRAINT companion_affinity_goodwill_range CHECK (((goodwill >= ('-1'::integer)::double precision) AND (goodwill <= (1)::double precision))),
     CONSTRAINT companion_affinity_patience_grade_range CHECK (((patience_grade >= 1) AND (patience_grade <= 3))),
+    CONSTRAINT companion_affinity_relationship_status_check CHECK ((relationship_status = ANY (ARRAY['none'::text, 'dating'::text, 'partner'::text, 'peer'::text, 'fwb'::text, 'situationship'::text, 'engaged'::text, 'ex'::text]))),
     CONSTRAINT companion_affinity_warmth_grade_range CHECK (((warmth_grade >= 1) AND (warmth_grade <= 3)))
 );
+
+
+--
+-- Name: COLUMN companion_affinity.goodwill; Type: COMMENT; Schema: engine; Owner: -
+--
+
+COMMENT ON COLUMN engine.companion_affinity.goodwill IS 'What she makes of the user as a person, -1..=1: up 0.01 on a judged warmth level 3, down 0.05 on a judged patience level 1.';
 
 
 --
@@ -320,8 +436,7 @@ CREATE TABLE engine.companion_affinity_events (
     state_after jsonb,
     llm_attempts jsonb,
     gateway_errors jsonb,
-    user_message_id uuid,
-    CONSTRAINT companion_affinity_events_event_type_check CHECK ((event_type = ANY (ARRAY['message'::text, 'ghost'::text, 'gift'::text, 'proactive'::text, 'time_decay'::text, 'life_choice'::text])))
+    user_message_id uuid
 );
 
 
@@ -345,26 +460,6 @@ CREATE TABLE engine.companion_decision_events (
     llm_attempts jsonb,
     gateway_errors jsonb,
     CONSTRAINT companion_decision_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'empty'::text, 'parse_error'::text, 'timeout'::text, 'error'::text, 'upstream_error'::text, 'gateway_error'::text])))
-);
-
-
---
--- Name: companion_insights_events; Type: TABLE; Schema: engine; Owner: -
---
-
-CREATE TABLE engine.companion_insights_events (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    run_id uuid NOT NULL,
-    user_id uuid NOT NULL,
-    session_id uuid,
-    message_id uuid,
-    stage text NOT NULL,
-    status text NOT NULL,
-    payload jsonb,
-    generation_id text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT companion_insights_events_stage_check CHECK ((stage = ANY (ARRAY['facts'::text, 'structured'::text]))),
-    CONSTRAINT companion_insights_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'empty'::text, 'parse_error'::text])))
 );
 
 
@@ -410,12 +505,42 @@ CREATE TABLE engine.error_handling_config (
 
 
 --
+-- Name: human_facts; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.human_facts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    content text NOT NULL,
+    category text NOT NULL,
+    domain text NOT NULL,
+    evidence_type text NOT NULL,
+    temporality text NOT NULL,
+    persistence text NOT NULL,
+    confidence text NOT NULL,
+    occurrences integer DEFAULT 1 NOT NULL,
+    session_count integer DEFAULT 1 NOT NULL,
+    first_seen_at timestamp with time zone NOT NULL,
+    last_seen_at timestamp with time zone NOT NULL,
+    first_session_id uuid,
+    first_message_id uuid,
+    first_run_id uuid,
+    last_session_id uuid,
+    last_message_id uuid,
+    last_run_id uuid,
+    roleplay boolean GENERATED ALWAYS AS ((evidence_type = 'roleplay_expression'::text)) STORED,
+    content_hash text GENERATED ALWAYS AS (md5(engine.fact_norm(content))) STORED,
+    group_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    embedding vector(512)
+);
+
+
+--
 -- Name: human_insights; Type: TABLE; Schema: engine; Owner: -
 --
 
 CREATE TABLE engine.human_insights (
     user_id uuid NOT NULL,
-    city text,
     occupation text,
     mbti_guess text,
     love_values text,
@@ -423,20 +548,39 @@ CREATE TABLE engine.human_insights (
     life_rhythm text,
     interests text[] DEFAULT '{}'::text[] NOT NULL,
     personality_traits text[] DEFAULT '{}'::text[] NOT NULL,
-    preferred_gender text,
-    age_min integer,
-    age_max integer,
     deal_breakers text[] DEFAULT '{}'::text[] NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    location text,
-    hometown text,
-    nationality text,
     education text,
     family text,
     relationship_history text,
     social_pattern text,
     future_plans text,
-    finance_status text
+    finance_status text,
+    kinks text[] DEFAULT '{}'::text[] NOT NULL,
+    ideology text,
+    mental_health text,
+    education_level text,
+    education_status text
+);
+
+
+--
+-- Name: human_insights_events; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.human_insights_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    session_id uuid,
+    message_id uuid,
+    stage text NOT NULL,
+    status text NOT NULL,
+    payload jsonb,
+    generation_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT human_insights_events_stage_check CHECK ((stage = ANY (ARRAY['facts'::text, 'structured'::text, 'profile'::text]))),
+    CONSTRAINT human_insights_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'empty'::text, 'parse_error'::text])))
 );
 
 
@@ -453,6 +597,21 @@ CREATE TABLE engine.human_insights_snapshot (
 
 
 --
+-- Name: human_profile_state; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.human_profile_state (
+    user_id uuid NOT NULL,
+    pending_facts integer DEFAULT 0 NOT NULL,
+    last_fact_at timestamp with time zone,
+    last_rebuilt_at timestamp with time zone,
+    rebuild_failures integer DEFAULT 0 NOT NULL,
+    claimed_at timestamp with time zone,
+    rebuild_due boolean DEFAULT false NOT NULL
+);
+
+
+--
 -- Name: life_choices; Type: TABLE; Schema: engine; Owner: -
 --
 
@@ -461,11 +620,12 @@ CREATE TABLE engine.life_choices (
     session_id uuid NOT NULL,
     kind text NOT NULL,
     status text DEFAULT 'pending'::text NOT NULL,
-    tier_gap smallint NOT NULL,
+    tier_gap smallint,
     asked_at timestamp with time zone NOT NULL,
     resolved_at timestamp with time zone,
     message_id uuid,
-    event_id uuid
+    event_id uuid,
+    CONSTRAINT life_choices_tier_gap_kind CHECK (((kind = 'ask_for_space'::text) = (tier_gap IS NOT NULL)))
 );
 
 
@@ -479,8 +639,16 @@ CREATE TABLE engine.llm_generations (
     task text NOT NULL,
     model text,
     usage jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    served_model text
 );
+
+
+--
+-- Name: COLUMN llm_generations.served_model; Type: COMMENT; Schema: engine; Owner: -
+--
+
+COMMENT ON COLUMN engine.llm_generations.served_model IS 'The model of the response as the provider named it; NULL when it named none.';
 
 
 --
@@ -619,6 +787,147 @@ CREATE TABLE engine.persona_story_memories (
 
 
 --
+-- Name: relationship_arcs; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.relationship_arcs (
+    instance_id uuid NOT NULL,
+    opening text NOT NULL,
+    arc text NOT NULL,
+    previous_arc text,
+    folded_through timestamp with time zone NOT NULL,
+    generation_id text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: relationship_episodes; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.relationship_episodes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    instance_id uuid NOT NULL,
+    summary text NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone NOT NULL,
+    first_message_id uuid,
+    last_message_id uuid,
+    folded boolean DEFAULT false NOT NULL,
+    generation_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: relationship_journal; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.relationship_journal (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    instance_id uuid NOT NULL,
+    occurred_on date NOT NULL,
+    kind text NOT NULL,
+    realm text NOT NULL,
+    summary text NOT NULL,
+    source text NOT NULL,
+    message_id uuid,
+    affinity_event_id uuid,
+    dedup_key text,
+    due_on date,
+    recurrence text NOT NULL,
+    embedding vector(512),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT relationship_journal_realm_check CHECK ((realm = ANY (ARRAY['real'::text, 'roleplay'::text]))),
+    CONSTRAINT relationship_journal_recurrence_check CHECK ((recurrence = ANY (ARRAY['none'::text, 'monthly_then_yearly'::text, 'on_due'::text]))),
+    CONSTRAINT relationship_journal_source_check CHECK ((source = ANY (ARRAY['llm'::text, 'engine'::text])))
+);
+
+
+--
+-- Name: relationship_scan_events; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.relationship_scan_events (
+    id bigint NOT NULL,
+    instance_id uuid,
+    kind text NOT NULL,
+    status text NOT NULL,
+    model text,
+    served_fallback boolean DEFAULT false NOT NULL,
+    rows_covered integer DEFAULT 0 NOT NULL,
+    memories_written integer DEFAULT 0 NOT NULL,
+    episode_written boolean DEFAULT false NOT NULL,
+    journal_written integer DEFAULT 0 NOT NULL,
+    generation_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT relationship_scan_events_kind_check CHECK ((kind = ANY (ARRAY['scan'::text, 'arc'::text, 'backfill'::text]))),
+    CONSTRAINT relationship_scan_events_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'empty'::text, 'parse_error'::text, 'rejected'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: relationship_scan_events_id_seq; Type: SEQUENCE; Schema: engine; Owner: -
+--
+
+CREATE SEQUENCE engine.relationship_scan_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: relationship_scan_events_id_seq; Type: SEQUENCE OWNED BY; Schema: engine; Owner: -
+--
+
+ALTER SEQUENCE engine.relationship_scan_events_id_seq OWNED BY engine.relationship_scan_events.id;
+
+
+--
+-- Name: relationship_scan_state; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.relationship_scan_state (
+    instance_id uuid NOT NULL,
+    scanned_through_at timestamp with time zone NOT NULL,
+    live_from_at timestamp with time zone NOT NULL,
+    pending_turns integer DEFAULT 0 NOT NULL,
+    last_turn_at timestamp with time zone,
+    last_scanned_at timestamp with time zone,
+    scan_failures integer DEFAULT 0 NOT NULL,
+    claimed_at timestamp with time zone,
+    user_timezone text,
+    episodes_since_arc integer DEFAULT 0 NOT NULL,
+    arc_failures integer DEFAULT 0 NOT NULL,
+    backfilled_through_at timestamp with time zone
+);
+
+
+--
+-- Name: row_deletions; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.row_deletions (
+    kind text NOT NULL,
+    id uuid NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT row_deletions_kind_check CHECK ((kind = ANY (ARRAY['memory'::text, 'fact'::text])))
+);
+
+
+--
+-- Name: user_erasures; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.user_erasures (
+    user_id uuid NOT NULL,
+    erased_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: user_insights; Type: TABLE; Schema: engine; Owner: -
 --
 
@@ -668,6 +977,32 @@ CREATE TABLE engine.user_insights_snapshot (
     snapshot jsonb NOT NULL,
     captured_at timestamp with time zone NOT NULL
 );
+
+
+--
+-- Name: user_metadata; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.user_metadata (
+    user_id uuid NOT NULL,
+    fame double precision DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT user_metadata_fame_range CHECK (((fame >= ('-1'::integer)::double precision) AND (fame <= (1)::double precision)))
+);
+
+
+--
+-- Name: TABLE user_metadata; Type: COMMENT; Schema: engine; Owner: -
+--
+
+COMMENT ON TABLE engine.user_metadata IS 'One row per user: the home of the facts the engine keeps per user. One typed column per fact; user_id has no foreign key.';
+
+
+--
+-- Name: COLUMN user_metadata.fame; Type: COMMENT; Schema: engine; Owner: -
+--
+
+COMMENT ON COLUMN engine.user_metadata.fame IS 'How well the user is received across every persona, -1..=1: it moves with the answers their actions are stored with (accept up by tier, refuse down 0.01). No decay.';
 
 
 --
@@ -761,6 +1096,37 @@ CREATE TABLE engine.world_worldviews (
 
 
 --
+-- Name: relationship_scan_events id; Type: DEFAULT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_scan_events ALTER COLUMN id SET DEFAULT nextval('engine.relationship_scan_events_id_seq'::regclass);
+
+
+--
+-- Name: activities activities_message_id_key; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_message_id_key UNIQUE (message_id);
+
+
+--
+-- Name: activities activities_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: activities activities_sub_session_id_key; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_sub_session_id_key UNIQUE (sub_session_id);
+
+
+--
 -- Name: character_insights_events character_insights_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -793,6 +1159,14 @@ ALTER TABLE ONLY engine.chat_images_events
 
 
 --
+-- Name: chat_message_reactions chat_message_reactions_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_message_reactions
+    ADD CONSTRAINT chat_message_reactions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: chat_messages chat_messages_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -801,11 +1175,35 @@ ALTER TABLE ONLY engine.chat_messages
 
 
 --
+-- Name: chat_scene_events chat_scene_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_events
+    ADD CONSTRAINT chat_scene_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: chat_scene_state chat_scene_state_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_state
+    ADD CONSTRAINT chat_scene_state_pkey PRIMARY KEY (instance_id);
+
+
+--
 -- Name: chat_session_members chat_session_members_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
 ALTER TABLE ONLY engine.chat_session_members
     ADD CONSTRAINT chat_session_members_pkey PRIMARY KEY (group_session_id, member_session_id);
+
+
+--
+-- Name: chat_sessions chat_sessions_channel_check; Type: CHECK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.chat_sessions
+    ADD CONSTRAINT chat_sessions_channel_check CHECK ((channel = ANY (ARRAY['text'::text, 'voice'::text, 'group'::text, 'activity'::text]))) NOT VALID;
 
 
 --
@@ -833,11 +1231,27 @@ ALTER TABLE ONLY engine.chat_turn_queue
 
 
 --
+-- Name: chat_video_events chat_video_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_video_events
+    ADD CONSTRAINT chat_video_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: chat_vision_events chat_vision_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
 ALTER TABLE ONLY engine.chat_vision_events
     ADD CONSTRAINT chat_vision_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: companion_affinity_events companion_affinity_events_event_type_check; Type: CHECK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.companion_affinity_events
+    ADD CONSTRAINT companion_affinity_events_event_type_check CHECK ((event_type = ANY (ARRAY['message'::text, 'ghost'::text, 'gift'::text, 'proactive'::text, 'time_decay'::text, 'life_choice'::text, 'activity'::text, 'relationship'::text]))) NOT VALID;
 
 
 --
@@ -873,14 +1287,6 @@ ALTER TABLE ONLY engine.companion_decision_events
 
 
 --
--- Name: companion_insights_events companion_insights_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
---
-
-ALTER TABLE ONLY engine.companion_insights_events
-    ADD CONSTRAINT companion_insights_events_pkey PRIMARY KEY (id);
-
-
---
 -- Name: companion_insights_snapshot companion_insights_snapshot_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -905,6 +1311,22 @@ ALTER TABLE ONLY engine.error_handling_config
 
 
 --
+-- Name: human_facts human_facts_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_facts
+    ADD CONSTRAINT human_facts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: human_insights_events human_insights_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_insights_events
+    ADD CONSTRAINT human_insights_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: human_insights human_insights_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -918,6 +1340,14 @@ ALTER TABLE ONLY engine.human_insights
 
 ALTER TABLE ONLY engine.human_insights_snapshot
     ADD CONSTRAINT human_insights_snapshot_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: human_profile_state human_profile_state_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_profile_state
+    ADD CONSTRAINT human_profile_state_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -1001,6 +1431,62 @@ ALTER TABLE ONLY engine.persona_story_memories
 
 
 --
+-- Name: relationship_arcs relationship_arcs_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_arcs
+    ADD CONSTRAINT relationship_arcs_pkey PRIMARY KEY (instance_id);
+
+
+--
+-- Name: relationship_episodes relationship_episodes_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_episodes
+    ADD CONSTRAINT relationship_episodes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: relationship_journal relationship_journal_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_journal
+    ADD CONSTRAINT relationship_journal_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: relationship_scan_events relationship_scan_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_scan_events
+    ADD CONSTRAINT relationship_scan_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: relationship_scan_state relationship_scan_state_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_scan_state
+    ADD CONSTRAINT relationship_scan_state_pkey PRIMARY KEY (instance_id);
+
+
+--
+-- Name: row_deletions row_deletions_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.row_deletions
+    ADD CONSTRAINT row_deletions_pkey PRIMARY KEY (kind, id);
+
+
+--
+-- Name: user_erasures user_erasures_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.user_erasures
+    ADD CONSTRAINT user_erasures_pkey PRIMARY KEY (user_id);
+
+
+--
 -- Name: user_insights_events user_insights_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -1022,6 +1508,14 @@ ALTER TABLE ONLY engine.user_insights
 
 ALTER TABLE ONLY engine.user_insights_snapshot
     ADD CONSTRAINT user_insights_snapshot_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: user_metadata user_metadata_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.user_metadata
+    ADD CONSTRAINT user_metadata_pkey PRIMARY KEY (user_id);
 
 
 --
@@ -1070,6 +1564,20 @@ ALTER TABLE ONLY engine.world_states
 
 ALTER TABLE ONLY engine.world_worldviews
     ADD CONSTRAINT world_worldviews_pkey PRIMARY KEY (owner_uid);
+
+
+--
+-- Name: chat_message_reactions_member_idx; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX chat_message_reactions_member_idx ON engine.chat_message_reactions USING btree (member_session_id) WHERE (member_session_id IS NOT NULL);
+
+
+--
+-- Name: chat_message_reactions_message_member_key; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE UNIQUE INDEX chat_message_reactions_message_member_key ON engine.chat_message_reactions USING btree (message_id, member_session_id);
 
 
 --
@@ -1147,6 +1655,20 @@ CREATE INDEX chat_turn_queue_active_idx ON engine.chat_turn_queue USING btree (s
 --
 
 CREATE INDEX companion_memories_profile_created_idx ON engine.companion_memories USING btree (created_at, id) WHERE ((instance_id IS NULL) AND (category IS NOT NULL));
+
+
+--
+-- Name: idx_activities_event; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_activities_event ON engine.activities USING btree (event_id);
+
+
+--
+-- Name: idx_activities_session; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_activities_session ON engine.activities USING btree (session_id, created_at DESC);
 
 
 --
@@ -1234,10 +1756,10 @@ CREATE INDEX idx_chat_images_events_generation ON engine.chat_images_events USIN
 
 
 --
--- Name: idx_chat_images_events_instance; Type: INDEX; Schema: engine; Owner: -
+-- Name: idx_chat_images_events_instance_time; Type: INDEX; Schema: engine; Owner: -
 --
 
-CREATE INDEX idx_chat_images_events_instance ON engine.chat_images_events USING btree (instance_id);
+CREATE INDEX idx_chat_images_events_instance_time ON engine.chat_images_events USING btree (instance_id, created_at DESC);
 
 
 --
@@ -1283,6 +1805,34 @@ CREATE INDEX idx_chat_messages_session_reacted_at ON engine.chat_messages USING 
 
 
 --
+-- Name: idx_chat_scene_events_generation; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_scene_events_generation ON engine.chat_scene_events USING btree (generation_id);
+
+
+--
+-- Name: idx_chat_scene_events_instance_time; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_scene_events_instance_time ON engine.chat_scene_events USING btree (instance_id, created_at DESC);
+
+
+--
+-- Name: idx_chat_scene_events_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_scene_events_message ON engine.chat_scene_events USING btree (message_id);
+
+
+--
+-- Name: idx_chat_scene_events_session; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_scene_events_session ON engine.chat_scene_events USING btree (session_id);
+
+
+--
 -- Name: idx_chat_sessions_instance; Type: INDEX; Schema: engine; Owner: -
 --
 
@@ -1301,6 +1851,27 @@ CREATE INDEX idx_chat_sessions_user ON engine.chat_sessions USING btree (user_id
 --
 
 CREATE INDEX idx_chat_sessions_user_instance_channel ON engine.chat_sessions USING btree (user_id, instance_id, channel, last_active_at DESC);
+
+
+--
+-- Name: idx_chat_turn_queue_session_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_turn_queue_session_id ON engine.chat_turn_queue USING btree (session_id);
+
+
+--
+-- Name: idx_chat_video_events_generation; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_video_events_generation ON engine.chat_video_events USING btree (generation_id);
+
+
+--
+-- Name: idx_chat_video_events_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_chat_video_events_message ON engine.chat_video_events USING btree (message_id);
 
 
 --
@@ -1339,6 +1910,13 @@ CREATE INDEX idx_companion_affinity_events_generation ON engine.companion_affini
 
 
 --
+-- Name: idx_companion_affinity_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_companion_affinity_instance_id ON engine.companion_affinity USING btree (instance_id);
+
+
+--
 -- Name: idx_companion_decision_events_generation; Type: INDEX; Schema: engine; Owner: -
 --
 
@@ -1374,45 +1952,108 @@ CREATE INDEX idx_companion_decision_events_user_time ON engine.companion_decisio
 
 
 --
--- Name: idx_companion_insights_events_generation; Type: INDEX; Schema: engine; Owner: -
---
-
-CREATE INDEX idx_companion_insights_events_generation ON engine.companion_insights_events USING btree (generation_id);
-
-
---
--- Name: idx_companion_insights_events_message; Type: INDEX; Schema: engine; Owner: -
---
-
-CREATE INDEX idx_companion_insights_events_message ON engine.companion_insights_events USING btree (message_id);
-
-
---
--- Name: idx_companion_insights_events_run; Type: INDEX; Schema: engine; Owner: -
---
-
-CREATE INDEX idx_companion_insights_events_run ON engine.companion_insights_events USING btree (run_id);
-
-
---
--- Name: idx_companion_insights_events_session; Type: INDEX; Schema: engine; Owner: -
---
-
-CREATE INDEX idx_companion_insights_events_session ON engine.companion_insights_events USING btree (session_id);
-
-
---
--- Name: idx_companion_insights_events_user_time; Type: INDEX; Schema: engine; Owner: -
---
-
-CREATE INDEX idx_companion_insights_events_user_time ON engine.companion_insights_events USING btree (user_id, created_at DESC);
-
-
---
 -- Name: idx_companion_insights_snapshot_user_time; Type: INDEX; Schema: engine; Owner: -
 --
 
 CREATE INDEX idx_companion_insights_snapshot_user_time ON engine.companion_insights_snapshot USING btree (user_id, captured_at DESC);
+
+
+--
+-- Name: idx_companion_memories_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_companion_memories_instance_id ON engine.companion_memories USING btree (instance_id);
+
+
+--
+-- Name: idx_companion_memories_session_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_companion_memories_session_id ON engine.companion_memories USING btree (session_id);
+
+
+--
+-- Name: idx_human_facts_export; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_export ON engine.human_facts USING btree (last_seen_at, id);
+
+
+--
+-- Name: idx_human_facts_first_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_first_message ON engine.human_facts USING btree (first_message_id);
+
+
+--
+-- Name: idx_human_facts_first_session; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_first_session ON engine.human_facts USING btree (first_session_id);
+
+
+--
+-- Name: idx_human_facts_last_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_last_message ON engine.human_facts USING btree (last_message_id);
+
+
+--
+-- Name: idx_human_facts_last_session; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_last_session ON engine.human_facts USING btree (last_session_id);
+
+
+--
+-- Name: idx_human_facts_unplaced; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_unplaced ON engine.human_facts USING btree (first_seen_at, id) WHERE (embedding IS NULL);
+
+
+--
+-- Name: idx_human_facts_user_seen; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_facts_user_seen ON engine.human_facts USING btree (user_id, last_seen_at DESC);
+
+
+--
+-- Name: idx_human_insights_events_generation; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_insights_events_generation ON engine.human_insights_events USING btree (generation_id);
+
+
+--
+-- Name: idx_human_insights_events_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_insights_events_message ON engine.human_insights_events USING btree (message_id);
+
+
+--
+-- Name: idx_human_insights_events_run; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_insights_events_run ON engine.human_insights_events USING btree (run_id);
+
+
+--
+-- Name: idx_human_insights_events_session; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_insights_events_session ON engine.human_insights_events USING btree (session_id);
+
+
+--
+-- Name: idx_human_insights_events_user_time; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_human_insights_events_user_time ON engine.human_insights_events USING btree (user_id, created_at DESC);
 
 
 --
@@ -1507,10 +2148,101 @@ CREATE INDEX idx_persona_story_memories_embedding ON engine.persona_story_memori
 
 
 --
+-- Name: idx_persona_story_memories_event_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_persona_story_memories_event_id ON engine.persona_story_memories USING btree (event_id);
+
+
+--
 -- Name: idx_persona_story_memories_instance; Type: INDEX; Schema: engine; Owner: -
 --
 
 CREATE INDEX idx_persona_story_memories_instance ON engine.persona_story_memories USING btree (owner_uid, instance_id);
+
+
+--
+-- Name: idx_persona_story_memories_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_persona_story_memories_instance_id ON engine.persona_story_memories USING btree (instance_id);
+
+
+--
+-- Name: idx_relationship_episodes_first_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_episodes_first_message ON engine.relationship_episodes USING btree (first_message_id);
+
+
+--
+-- Name: idx_relationship_episodes_instance_ended; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_episodes_instance_ended ON engine.relationship_episodes USING btree (instance_id, ended_at DESC);
+
+
+--
+-- Name: idx_relationship_episodes_last_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_episodes_last_message ON engine.relationship_episodes USING btree (last_message_id);
+
+
+--
+-- Name: idx_relationship_journal_affinity_event; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_journal_affinity_event ON engine.relationship_journal USING btree (affinity_event_id);
+
+
+--
+-- Name: idx_relationship_journal_embedding; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_journal_embedding ON engine.relationship_journal USING ivfflat (embedding vector_cosine_ops) WITH (lists='100');
+
+
+--
+-- Name: idx_relationship_journal_instance_occurred; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_journal_instance_occurred ON engine.relationship_journal USING btree (instance_id, occurred_on);
+
+
+--
+-- Name: idx_relationship_journal_message; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_journal_message ON engine.relationship_journal USING btree (message_id);
+
+
+--
+-- Name: idx_relationship_journal_unembedded; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_journal_unembedded ON engine.relationship_journal USING btree (created_at) WHERE (embedding IS NULL);
+
+
+--
+-- Name: idx_relationship_scan_events_instance_created; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_relationship_scan_events_instance_created ON engine.relationship_scan_events USING btree (instance_id, created_at DESC);
+
+
+--
+-- Name: idx_row_deletions_export; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_row_deletions_export ON engine.row_deletions USING btree (deleted_at, id);
+
+
+--
+-- Name: idx_user_erasures_erased_at; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_user_erasures_erased_at ON engine.user_erasures USING btree (erased_at, user_id);
 
 
 --
@@ -1563,10 +2295,24 @@ CREATE INDEX idx_world_memories_embedding ON engine.world_memories USING ivfflat
 
 
 --
+-- Name: idx_world_memories_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_world_memories_instance_id ON engine.world_memories USING btree (instance_id);
+
+
+--
 -- Name: idx_world_memories_owner_instance; Type: INDEX; Schema: engine; Owner: -
 --
 
 CREATE INDEX idx_world_memories_owner_instance ON engine.world_memories USING btree (owner_uid, instance_id);
+
+
+--
+-- Name: idx_world_post_comments_author_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_world_post_comments_author_instance_id ON engine.world_post_comments USING btree (author_instance_id);
 
 
 --
@@ -1588,6 +2334,13 @@ CREATE INDEX idx_world_posts_due ON engine.world_posts USING btree (owner_uid, s
 --
 
 CREATE INDEX idx_world_posts_feed ON engine.world_posts USING btree (owner_uid, published_at DESC);
+
+
+--
+-- Name: idx_world_posts_instance_id; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_world_posts_instance_id ON engine.world_posts USING btree (instance_id);
 
 
 --
@@ -1616,6 +2369,13 @@ CREATE INDEX life_choices_message_idx ON engine.life_choices USING btree (messag
 --
 
 CREATE INDEX life_choices_session_idx ON engine.life_choices USING btree (session_id, asked_at DESC);
+
+
+--
+-- Name: persona_events_cycle_idx; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX persona_events_cycle_idx ON engine.persona_events USING btree (instance_id, kind, started_at DESC) WHERE (kind = ANY (ARRAY['period'::text, 'period_scare'::text]));
 
 
 --
@@ -1661,10 +2421,56 @@ CREATE UNIQUE INDEX persona_instances_byoc_key_uniq ON engine.persona_instances 
 
 
 --
+-- Name: uq_human_facts_dedup; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_human_facts_dedup ON engine.human_facts USING btree (user_id, roleplay, content_hash);
+
+
+--
+-- Name: uq_relationship_journal_dedup; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_relationship_journal_dedup ON engine.relationship_journal USING btree (instance_id, dedup_key) WHERE (dedup_key IS NOT NULL);
+
+
+--
 -- Name: world_worldviews trg_world_worldviews_touch; Type: TRIGGER; Schema: engine; Owner: -
 --
 
 CREATE TRIGGER trg_world_worldviews_touch BEFORE UPDATE ON engine.world_worldviews FOR EACH ROW EXECUTE FUNCTION engine.touch_world_worldviews();
+
+
+--
+-- Name: activities activities_event_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_event_id_fkey FOREIGN KEY (event_id) REFERENCES engine.persona_events(id) ON DELETE SET NULL;
+
+
+--
+-- Name: activities activities_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: activities activities_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_session_id_fkey FOREIGN KEY (session_id) REFERENCES engine.chat_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: activities activities_sub_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.activities
+    ADD CONSTRAINT activities_sub_session_id_fkey FOREIGN KEY (sub_session_id) REFERENCES engine.chat_sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -1724,6 +2530,22 @@ ALTER TABLE ONLY engine.chat_images_events
 
 
 --
+-- Name: chat_message_reactions chat_message_reactions_member_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_message_reactions
+    ADD CONSTRAINT chat_message_reactions_member_session_id_fkey FOREIGN KEY (member_session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_message_reactions chat_message_reactions_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_message_reactions
+    ADD CONSTRAINT chat_message_reactions_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chat_messages chat_messages_continues_from_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -1764,6 +2586,38 @@ ALTER TABLE ONLY engine.chat_messages
 
 
 --
+-- Name: chat_scene_events chat_scene_events_generation_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_events
+    ADD CONSTRAINT chat_scene_events_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES engine.llm_generations(generation_id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_scene_events chat_scene_events_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_events
+    ADD CONSTRAINT chat_scene_events_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_scene_events chat_scene_events_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_events
+    ADD CONSTRAINT chat_scene_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_scene_state chat_scene_state_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_scene_state
+    ADD CONSTRAINT chat_scene_state_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
 -- Name: chat_session_members chat_session_members_group_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -1801,6 +2655,22 @@ ALTER TABLE ONLY engine.chat_turn_queue
 
 ALTER TABLE ONLY engine.chat_turn_queue
     ADD CONSTRAINT chat_turn_queue_user_message_id_fkey FOREIGN KEY (user_message_id) REFERENCES engine.chat_messages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_video_events chat_video_events_generation_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_video_events
+    ADD CONSTRAINT chat_video_events_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES engine.llm_generations(generation_id) ON DELETE SET NULL;
+
+
+--
+-- Name: chat_video_events chat_video_events_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_video_events
+    ADD CONSTRAINT chat_video_events_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE CASCADE;
 
 
 --
@@ -1892,30 +2762,6 @@ ALTER TABLE ONLY engine.companion_decision_events
 
 
 --
--- Name: companion_insights_events companion_insights_events_generation_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
---
-
-ALTER TABLE ONLY engine.companion_insights_events
-    ADD CONSTRAINT companion_insights_events_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES engine.llm_generations(generation_id) ON DELETE SET NULL;
-
-
---
--- Name: companion_insights_events companion_insights_events_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
---
-
-ALTER TABLE ONLY engine.companion_insights_events
-    ADD CONSTRAINT companion_insights_events_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL NOT VALID;
-
-
---
--- Name: companion_insights_events companion_insights_events_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
---
-
-ALTER TABLE ONLY engine.companion_insights_events
-    ADD CONSTRAINT companion_insights_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL NOT VALID;
-
-
---
 -- Name: companion_memories companion_memories_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -1929,6 +2775,62 @@ ALTER TABLE ONLY engine.companion_memories
 
 ALTER TABLE ONLY engine.companion_memories
     ADD CONSTRAINT companion_memories_session_id_fkey FOREIGN KEY (session_id) REFERENCES engine.chat_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: human_facts human_facts_first_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_facts
+    ADD CONSTRAINT human_facts_first_message_id_fkey FOREIGN KEY (first_message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: human_facts human_facts_first_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_facts
+    ADD CONSTRAINT human_facts_first_session_id_fkey FOREIGN KEY (first_session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: human_facts human_facts_last_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_facts
+    ADD CONSTRAINT human_facts_last_message_id_fkey FOREIGN KEY (last_message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: human_facts human_facts_last_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_facts
+    ADD CONSTRAINT human_facts_last_session_id_fkey FOREIGN KEY (last_session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: human_insights_events human_insights_events_generation_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_insights_events
+    ADD CONSTRAINT human_insights_events_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES engine.llm_generations(generation_id) ON DELETE SET NULL;
+
+
+--
+-- Name: human_insights_events human_insights_events_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_insights_events
+    ADD CONSTRAINT human_insights_events_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL NOT VALID;
+
+
+--
+-- Name: human_insights_events human_insights_events_session_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.human_insights_events
+    ADD CONSTRAINT human_insights_events_session_id_fkey FOREIGN KEY (session_id) REFERENCES engine.chat_sessions(id) ON DELETE SET NULL NOT VALID;
 
 
 --
@@ -2044,6 +2946,78 @@ ALTER TABLE ONLY engine.persona_story_memories
 
 
 --
+-- Name: relationship_arcs relationship_arcs_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_arcs
+    ADD CONSTRAINT relationship_arcs_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: relationship_episodes relationship_episodes_first_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_episodes
+    ADD CONSTRAINT relationship_episodes_first_message_id_fkey FOREIGN KEY (first_message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: relationship_episodes relationship_episodes_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_episodes
+    ADD CONSTRAINT relationship_episodes_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: relationship_episodes relationship_episodes_last_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_episodes
+    ADD CONSTRAINT relationship_episodes_last_message_id_fkey FOREIGN KEY (last_message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: relationship_journal relationship_journal_affinity_event_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_journal
+    ADD CONSTRAINT relationship_journal_affinity_event_id_fkey FOREIGN KEY (affinity_event_id) REFERENCES engine.companion_affinity_events(id) ON DELETE SET NULL;
+
+
+--
+-- Name: relationship_journal relationship_journal_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_journal
+    ADD CONSTRAINT relationship_journal_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: relationship_journal relationship_journal_message_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_journal
+    ADD CONSTRAINT relationship_journal_message_id_fkey FOREIGN KEY (message_id) REFERENCES engine.chat_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: relationship_scan_events relationship_scan_events_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_scan_events
+    ADD CONSTRAINT relationship_scan_events_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE SET NULL;
+
+
+--
+-- Name: relationship_scan_state relationship_scan_state_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.relationship_scan_state
+    ADD CONSTRAINT relationship_scan_state_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
 -- Name: user_insights_events user_insights_events_generation_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -2108,6 +3082,12 @@ ALTER TABLE ONLY engine.world_posts
 
 
 --
+-- Name: activities; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.activities ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: character_insights; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
@@ -2132,10 +3112,28 @@ ALTER TABLE engine.character_insights_snapshot ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine.chat_images_events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: chat_message_reactions; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.chat_message_reactions ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: chat_messages; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
 ALTER TABLE engine.chat_messages ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: chat_scene_events; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.chat_scene_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: chat_scene_state; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.chat_scene_state ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: chat_session_members; Type: ROW SECURITY; Schema: engine; Owner: -
@@ -2154,6 +3152,12 @@ ALTER TABLE engine.chat_sessions ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE engine.chat_turn_queue ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: chat_video_events; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.chat_video_events ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: chat_vision_events; Type: ROW SECURITY; Schema: engine; Owner: -
@@ -2180,12 +3184,6 @@ ALTER TABLE engine.companion_affinity_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine.companion_decision_events ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: companion_insights_events; Type: ROW SECURITY; Schema: engine; Owner: -
---
-
-ALTER TABLE engine.companion_insights_events ENABLE ROW LEVEL SECURITY;
-
---
 -- Name: companion_insights_snapshot; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
@@ -2204,16 +3202,34 @@ ALTER TABLE engine.companion_memories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine.error_handling_config ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: human_facts; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.human_facts ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: human_insights; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
 ALTER TABLE engine.human_insights ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: human_insights_events; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.human_insights_events ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: human_insights_snapshot; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
 ALTER TABLE engine.human_insights_snapshot ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: human_profile_state; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.human_profile_state ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: life_choices; Type: ROW SECURITY; Schema: engine; Owner: -
@@ -2270,6 +3286,48 @@ ALTER TABLE engine.persona_story_insights ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine.persona_story_memories ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: relationship_arcs; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.relationship_arcs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: relationship_episodes; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.relationship_episodes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: relationship_journal; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.relationship_journal ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: relationship_scan_events; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.relationship_scan_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: relationship_scan_state; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.relationship_scan_state ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: row_deletions; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.row_deletions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: user_erasures; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.user_erasures ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: user_insights; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
@@ -2286,6 +3344,12 @@ ALTER TABLE engine.user_insights_events ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE engine.user_insights_snapshot ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: user_metadata; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.user_metadata ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: world_enrollments; Type: ROW SECURITY; Schema: engine; Owner: -
@@ -2329,9 +3393,9 @@ ALTER TABLE engine.world_worldviews ENABLE ROW LEVEL SECURITY;
 
 
 --
--- Supabase lockdown, carried from the folded chain (0013/0016 and the
--- per-table blocks): REVOKE the PostgREST roles where they exist, and hide
--- the schema from them. RLS enables are table properties and appear above.
+-- Supabase lockdown, carried from the folded chain: REVOKE the PostgREST
+-- roles where they exist, on every table of the schema, and hide the schema
+-- from them. RLS enables are table properties and appear above.
 --
 
 DO $baseline_lockdown$
@@ -2359,13 +3423,13 @@ END
 $baseline_lockdown$;
 
 -- public._sqlx_migrations exists before any migration runs (sqlx creates
--- it), and 0016 locked it down; RLS on it is carried here.
+-- it); the folded chain locked it down, and RLS on it is carried here.
 ALTER TABLE public._sqlx_migrations ENABLE ROW LEVEL SECURITY;
 
 --
--- The one constant seed in the folded chain (0020): the chat-stream failure
--- fallback phrases. Everything else data-touching in 0000..0077 was a no-op
--- on an empty database.
+-- The one constant seed in the folded chain: the chat-stream failure
+-- fallback phrases. Everything else data-touching in it was a no-op on an
+-- empty database.
 --
 INSERT INTO engine.error_handling_config (kind, payload) VALUES
   ('chat_stream_failure_fallback_phrases',
