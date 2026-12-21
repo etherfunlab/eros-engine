@@ -2,8 +2,9 @@
 
 **Applies to:** operators upgrading an existing database, and code that
 embeds the `eros-engine-store` crate and runs its migrations itself. Nothing
-on the HTTP surface changes here; what else v3.2.0 changes is in
-[its other guide](v3-2-0-need-system-2-0-and-sleep.md).
+on the HTTP surface changes here. The other notes for this release:
+[her needs, her sleep and card 1.7.4](v3-2-0-need-system-2-0-and-sleep.md),
+[the profile rebuild, button-only turns and together actions on a vehicle](v3-2-0-profile-rebuild-and-button-only-turns.md).
 **Design:** [`2026-12-21-v3-2-0-migration-baseline-design.md`](../superpowers/specs/2026-12-21-v3-2-0-migration-baseline-design.md)
 
 The v2.5.0 baseline and migrations `0078–0100`, which together are the

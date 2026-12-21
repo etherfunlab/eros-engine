@@ -2895,6 +2895,14 @@ opens with the trip: `（你正在短途旅行。你正在坐火车。）`. All 
 outdoor; none has a gate beyond the trip, and each keeps its own cooldown, so a train can follow
 a plane on one trip. Being `mid`, each can be named in `prefer_events`.
 
+**A together action while she rides.** While one of the eight is her foreground event, a together
+action is refused before the judge, at no cost (no tier drops, as with a refusal her period rules),
+and never replaces the ride. Two are left to the judge, who knows where she is: `sex_together` and
+`custom_together`. Accepted, the event is written beside the ride for one second and ends nothing:
+she stays on the vehicle, which is still what her reply and her picture read, while her history
+holds the act (her first time, the weighting of a `pregnancy_scare`, what the act does to her
+needs). `on_the_way` and `on_the_road` name no vehicle and are interrupted as any other incident is.
+
 They take the place of `on_the_road` for a `modern` persona: the first six together weigh what
 `on_the_road` weighed on a leisure trip, and five sixths of it on a business trip, and the taxi
 comes on top of that. Which of them she draws is her world's ([her world](#her-world)). Beside

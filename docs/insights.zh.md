@@ -18,7 +18,7 @@
    │        那条更早事实的组                                     group_id
    │
    └─ pending_facts ≥ 20，或闲置满闲置时长（清扫器；默认一小时）
-        └─ profile_rebuild   用户消息 = 整个账本 + 引擎自有的 schema
+        └─ profile_rebuild   两次调用：选出的现实事实，以及与 kinks 有关的事实
             → 整行替换 engine.human_insights         审计行  stage='profile'
 ```
 
@@ -88,7 +88,7 @@ AI:   {assistant message}
 
 它属于 post-process，在回复之后 spawn，从不阻塞回复。`memory_scope` 只管 prompt 注入，不管抽取。
 
-- **1:1 文本轮**（`post_process::run`）：每条非空文本的助手消息各跑一次，把用户消息与该条消息的文本配对。用户这一轮带 action 时，用户文本前会加上 action 标记。
+- **1:1 文本轮**（`post_process::run`）：每条非空文本的助手消息各跑一次，把用户消息与该条消息的文本配对。用户这一轮带 action 时，用户文本前会加上 action 标记。**纯按钮回合**不跑抽取：这一轮带 action、用户没有打字、action 里也没有用户自己写的字（`custom` 或 `custom_together` 的文字、手写的 `name`、`gift` 的名字、`date` 的地点与内容）。这种回合的用户一行只是引擎自己拼的标记，说不出关于用户的任何事。这一轮的其他读者（记忆写入、亲密度评估、场景秘书）照旧读带标记的文本。
 - **群聊轮**（`post_process::run_group`）：每轮跑一次。助手一侧是所有非空回复，写成 `{speaker name}：{reply}` 的行。见 [group-chat.zh.md](group-chat.zh.md#进入-11-的内容)。
 - **语音轮**从不运行。
 - session 已归档或用户文本为空白时，这次运行被跳过。
@@ -172,46 +172,74 @@ AI:   {assistant message}
 
 ### 重建读什么
 
-只读该用户的整个账本，别的什么都不读：**绝不读上一版画像。** 改写旧画像会让输出膨胀、被截断，而账本已经包含画像所概括的一切。prompt（引擎自有，`prompt.rs`）是一条 user 消息，内含渲染后的账本和 `PROFILE_REBUILD_SCHEMA`。
+只读该用户的账本，别的什么都不读：**绝不读上一版画像。** 改写旧画像会让输出膨胀、被截断，而账本已经包含画像所概括的一切。
 
-账本渲染成 `## <domain>` 分组，每条事实一行。行按 `occurrences` 降序、再按 `last_seen_at` 降序排名，依次放入，直到整段文本（含分组标题）达到 **16,000 个字符**。第一条放不下的事实结束遍历，所以读到的永远是账本按排名的前缀；其余的留在账本里，只是不进这一次重建。分组按各自第一条事实被放入的顺序出现。每行包含事实、证据类型、持久性（`unknown` 时省略）、事实出现不止一次时的复现档位及计数，以及最近出现的日期：
+**一个事实组一行。** 账本按[事实分组](#事实分组)来读。一组渲染成一行：代表事实的原文与证据类型（`occurrences` 最多的成员，并列取最早的），组内最强的 `persistence`（`stable` > `ongoing` > `unknown` > `transient` > `one_off`，`unknown` 时省略），按成员求和的复现档位与计数，最近一次出现的日期，组内多于一条事实时附成员数：
 
 ```
 ## hobby
-- 爱爬山（证据: explicit_statement；持续性: stable；复现: repeated_across_sessions，×3，2 个会话；最近 2026-10-21）
+- 爱爬山（证据: explicit_statement；持续性: stable；复现: repeated_across_sessions，×5，4 个会话；最近 2026-10-25；组内 3 条）
 ```
 
-标签按原样的代码打印，因为 prompt 的规则里引用的就是这些代码。
+标签按原样的代码打印，因为 prompt 的规则里引用的就是这些代码。各行列在 `## <domain>` 标题下，domain 取代表事实的。
+
+**两次调用，各有各的输入。** 事实是 `roleplay_expression` 的组是剧情组，其余是现实组；一个组不会两者混装。
+
+| 调用 | 读什么 | 预算 | 写什么 |
+|------|--------|------|--------|
+| 现实 | 现实组。 | 16,000 个字符 | `kinks` 以外的所有字段。 |
+| kinks | 两块：`kink` 与 `sexuality` 域的现实组（用户说过或做过的），以及剧情组。 | 4,000 与 8,000 个字符，两块各算各的 | `kinks`。 |
+
+`kink` 或 `sexuality` 域的现实组两次调用都读得到。剧情组绝不会出现在现实调用的输入里。
+
+**选材。** 每份输入按顺序放入，直到文本（含标题）达到预算。放不下的组跳过，继续看下一组。
+
+- *现实调用：* 先 `stable` 组，再 `ongoing` 组（会话数多的在前，其次是最近的）。然后是保底：`other` 以外的每个 domain，按字母序、各 domain 轮流一次一个名额，补到三组，候选是该 domain 的 `unknown` 组与在不止一个会话里出现过的 `transient` / `one_off` 组。之后是其余的 `unknown`，最后是 `transient` 与 `one_off`，都按会话数、出现次数、新近度排。
+- *kinks 调用的现实块：* `stable`、`ongoing`、`unknown`，再是 `transient` / `one_off`；每档之内按会话数、出现次数、新近度。
+- *kinks 调用的剧情块：* 按会话数、出现次数、新近度。
+
+没放进去的组留在账本里，只是不进这一次重建。某份输入有组没放进去时，它的 prompt 会说明这是选出的一部分，不是整本账本。
+
+**发起哪几次调用。** 一次调用要读的事实里有一条撑得起字段（不是从未跨会话复现的 `transient` 事实），并且预算里放得下东西，才会发起。只有现实事实的账本发起一次调用；只有剧情的账本也是一次。
 
 ### 重建写什么
 
-模型返回一个带有上述字段的 JSON 对象（schema 里只有 `<…>` 占位，没有可能被抄回去的示例值）。prompt 带的规则：
+每次调用按自己的 schema 返回一个 JSON 对象（schema 只用 `<…>` 占位符，绝不放可能被照抄回来的示例值）：现实 schema 列出 `kinks` 以外的所有字段，kinks schema 只列 `kinks`。prompt 带的规则：
 
-- 只填账本清楚支持的字段，其余省略。
-- 数组字段每个至多 12 项，按出现频次与新近度挑最重要的，不重复，也不换措辞重复。
-- `transient` 事实不进任何字段，除非它跨 session 反复出现。
-- `roleplay_expression` 事实只能进 `kinks`，并在短语里标明来自角色扮演；绝不进入现实生活的字段。
-- `mental_health` 只记用户自述；`ideology` 可以依据事实里表现出的行为，措辞留有余地。
-- `education_level` 是对象 `{"level", "status"}`；没有可写的内容时输出 `{}`。
-- 回复是一个紧凑的 JSON 对象，不带缩进和换行。
+- 只填所列事实清楚支持的字段，其余省略。
+- 数组字段每个至多 12 项，按出现频次与新近度挑选，不得重复，原样重复或换措辞重复都不行。
+- `transient` 事实不进任何字段，除非跨会话复现。
+- `kinks` 里证据为 `roleplay_expression` 的条目，在短语里写明「角色扮演中」；用户说出口的偏好照原样写。
+- `mental_health` 只记用户自述；`ideology` 可以依据事实里呈现的行为，措辞留有余地。
+- `education_level` 是对象 `{"level", "status"}`；没有可写内容时输出 `{}`。
+- 回复是一个紧凑的 JSON 对象，不缩进、不换行。
 
-写入之前，引擎把对象投影到各列，丢掉不携带信息的内容：标量必须是 JSON 字符串，数组只保留其中的字符串项——每项取首次出现的那条、至多 12 项（`PROFILE_LIST_MAX_ITEMS`），所以无视上限或在同一批条目上打转的回复，写进去的行仍然有界——空白、`string`、`null`、`unknown`、`N/A`（不分大小写）、`未知`、`无`，或没填的 `<…>` / `「<…>」` 槽位，都被丢弃。`education_level.level` 与 `.status` 各自只在是上表中的代码时才保留。类型不对的值和未知的键被忽略。
+写入之前，引擎把每个对象投影到各列，并丢掉不携带信息的值：标量必须是 JSON 字符串；数组只保留字符串项——每项只留第一次出现，至多 12 项（`PROFILE_LIST_MAX_ITEMS`），所以无视上限或在同一批上打转的回复写出的行仍然有界——空白、`string`、`null`、`unknown`、`N/A`（不分大小写）、`未知`、`无`，或没填的 `<…>` / `「<…>」` 占位符都被丢弃。`education_level.level` 与 `.status` 各自只在属于上表代码之一时保留。类型不对的值与未知的键都被忽略。
 
-投影与写入之间还有两道看账本的闸，兜住无视 prompt 规则的回复（投影是纯函数，看不到账本）：账本只有 `roleplay_expression` 事实时，只保留 `kinks`；账本没有 `health` / `mental_health` 域的事实时，丢弃 `mental_health`。
+**一个回复只写自己那一半**，不管模型返回了什么：现实调用回复里的 `kinks` 被丢掉，kinks 调用的回复只读 `kinks`。所以剧情证据进不了现实字段：它不在现实调用的输入里，而读得到它的那次调用只能写一个字段。现实那一半还留着一道看账本的闸：账本没有 `health` 或 `mental_health` 域的现实事实时，丢弃 `mental_health`。
 
-写入是一条语句**整体替换** 19 个字段：重建里省略的字段变空，`updated_at` 随之移动，这正是该行出现在 `GET /svc/v1/insights/changes` 里的原因。
+**两半各写各的。** 画像行分两半，`kinks` 以外的所有字段与 `kinks`，在认领之下由一条语句写入：
+
+| 这次调用 | 它那一半 |
+|----------|----------|
+| 没有发起 | 清空。 |
+| 回复里有可写内容 | 整半替换：回复里省略的字段变空。 |
+| 回复是对象但没有可写内容（包括 `{}`） | 清空。 |
+| 没有回复，或回复不是 JSON 对象 | 保留库里的值。 |
+
+只要写了这一行，`updated_at` 就会移动，这正是该行出现在 `GET /svc/v1/insights/changes` 里的原因。
 
 ### 结果
 
 | 结果 | 何时 | 画像行 | 计数器 |
 |------|------|--------|--------|
-| `ok` | 对象至少投影出一个字段，且写入成功。 | 被替换。 | `pending_facts = 0`，`last_rebuilt_at = now`，`rebuild_failures = 0`。 |
-| `empty` | 用户没有账本行，或只有从未跨 session 复现的 `transient` 事实（两种情况都不发起调用——正确的回复必然是 `{}`），或回复经投影与两道闸之后没有可写内容（包括 `{}`）。 | 用户有画像行时清空：每个字段为 `null` 或 `[]`，`updated_at` 前移。没有画像行的用户仍然没有。 | 与 `ok` 一样落定：这批事实作为残余被接受，用户的下一批事实重新武装触发器。 |
-| `failed` | 账本读取失败、调用没有返回回复、回复不是 JSON 对象，或写入失败。 | 不动；旧行继续服务。 | 保留 `pending_facts`，并设 `last_fact_at = now`，于是下一次尝试再等一个完整的闲置时长（`PROFILE_REBUILD_IDLE_SECS`，默认一小时），到期的用户也一样；`rebuild_failures` 加一。第三次连续失败则改为把 `pending_facts`、`rebuild_failures` 与 `rebuild_due` 清零；若这次重建是删除之后到期的那次，先像 `empty` 一样清空画像。 |
+| `ok` | 没有调用失败，且至少一半被替换。 | 每一半照上表。 | `pending_facts = 0`，`last_rebuilt_at = now`，`rebuild_failures = 0`。 |
+| `empty` | 用户没有账本行，或没有该发起的调用（只有从未跨会话复现的 `transient` 事实），或每个回复都没有可写内容。前两种情况不发起调用：正确的回复必然是 `{}`。 | 用户有画像行时清空：每个字段为 `null` 或 `[]`，`updated_at` 前移。没有画像行的用户仍然没有。 | 与 `ok` 一样落定：这批事实作为残余被接受，用户的下一批事实重新武装触发器。 |
+| `failed` | 账本读取失败、某次调用没有回复或回复不是 JSON 对象，或写入失败。 | 失败那次调用的那一半不动，继续服务；另一半照它自己那次调用的结果写入。 | 保留 `pending_facts`，并设 `last_fact_at = now`，于是下一次尝试再等一个完整的闲置时长（`PROFILE_REBUILD_IDLE_SECS`，默认一小时），到期的用户也一样；`rebuild_failures` 加一。重试时两次调用都重跑。第三次连续失败则改为把 `pending_facts`、`rebuild_failures` 与 `rebuild_due` 清零；若这次重建是删除之后到期的那次，先像 `empty` 一样清空画像。 |
 
-`empty` 会清空画像行，因为同一份账本总是得出同一个答案：账本已不再支持的画像，否则会一直留着服务。清空而不删除这一行，是为了让 `GET /svc/v1/insights/changes` 把清空后的画像带给镜像。因此模型对一份丰富的账本回了 `{}` 时，画像会空到下一次重建为止。
+一半会被清空，是因为同一份账本总是得出同一个答案：账本已不再支持的画像，否则会一直留着服务。清空而不删除这一行，是为了让 `GET /svc/v1/insights/changes` 把清空后的画像带给镜像。因此模型对一份丰富的账本回了 `{}` 时，那一半会空到下一次重建为止。
 
-所以账本无法重建的用户，每一波活动至多花三次调用，绝不会每个 tick 一次。无论哪种结果，认领都会释放。
+所以账本无法重建的用户，每一波活动至多花三次重建（每次至多两次调用），绝不会每个 tick 一次。无论哪种结果，认领都会释放。
 
 ## 读取方
 
@@ -364,7 +392,7 @@ genome 写入子树创建、覆盖角色 genome，不导出任何东西；本节
 
 | 列 | 含义 |
 |----|------|
-| `run_id` | 每次抽取运行一个，每次重建新开一个。它同时是该运行触及的账本行的 `first_run_id` / `last_run_id`。 |
+| `run_id` | 每次抽取运行一个，每次重建新开一个：一次重建的两次调用各自的行共用它，所以数重建次数要按 `run_id`。它同时是该运行触及的账本行的 `first_run_id` / `last_run_id`。 |
 | `user_id` | 这次运行是为谁的画像。无外键。 |
 | `session_id`、`message_id` | session 与所产出的助手消息（群聊取该轮最后一条）。`profile` 行上为 `NULL`：重建不是一个轮次。外键，`ON DELETE SET NULL`。 |
 | `stage` | `facts` 或 `profile`。 |
@@ -377,9 +405,11 @@ genome 写入子树创建、覆盖角色 genome，不导出任何东西；本节
 | `facts` | `ok` | `{"facts": [...]}`：数组原样保留模型输出的内容，包括引擎忽略的项。 |
 | `facts` | `empty` | 同样形状，但没有可用事实。 |
 | `facts` | `parse_error` | `NULL`。 |
-| `profile` | `ok` | 模型返回的 JSON 对象原样保留，包括 schema 之外的键。 |
-| `profile` | `empty` | 模型的 JSON 对象，其中没有可写内容。 |
-| `profile` | `parse_error` | `{"raw": "<回复的前 2000 个字符>"}`；provider 报了 `finish_reason` 时一并记下（`"length"`：被 `max_tokens` 截断）。 |
+| `profile` | `ok` | 模型返回的 JSON 对象原样保留，包括 schema 之外的键，另加 `_half`（见下）。这次调用的那一半已被替换。 |
+| `profile` | `empty` | 模型的 JSON 对象，其中没有可写内容，另加 `_half`。这次调用的那一半已被清空。 |
+| `profile` | `parse_error` | `{"raw": "<回复的前 2000 个字符>"}`；provider 报了 `finish_reason` 时一并记下（`"length"`：被 `max_tokens` 截断），另加 `_half`。这次调用的那一半保留库里的值。 |
+
+一次重建为每次返回了响应的调用各写一条 `profile` 行，所以至多两条，共用一个 `run_id`。`_half` 是引擎加进 payload 的键：写 `kinks` 以外所有字段的那次调用是 `"reality"`，另一次是 `"kinks"`。这些行在画像写入之后才写，而且只在重建的认领仍然有效时写；认领已经不在的重建一条也不写。
 
 `stage = 'structured'` 的行（以及形如 `{"facts": [...], "details": [...]}` 的 `facts` payload）是此前流水线留下的历史，现在没有任何东西再写它们。传输错误不写行；账本为空、或只有从未跨 session 复现的 `transient` 事实的用户触发重建时，不发起调用，也不写行。
 
@@ -444,7 +474,8 @@ ORDER BY e.created_at DESC, e.stage;
 - `session_count` 在事实于两个 session 之间交替出现时可能多计。
 - 一条事实始终保留首次出现时的标签，即使之后的出现会给它打别的标签。
 - 画像的新鲜度等于它上一次重建：最后一条新事实之后，最长可滞后一个闲置时长。
-- 账本超过 16,000 字符的预算时，每次重建只读它排名靠前的前缀。
+- 账本超过预算时，每次重建读的是选出的一部分：长期的现实事实只要放得下就全部进，其余取复现最多的。
+- 画像只在用户有新事实时重建：选材方式的改动到不了已经不再写的用户。
 - 重建返回了没有可写内容的结果时，这批事实作为残余被接受，不会重试，画像被清空。
 - 删除一条事实后，它的原文仍留在审计与快照里，直到抹除。
 - 没有任何代码路径清理 `engine.human_insights_snapshot` 或 `engine.human_insights_events`。
@@ -453,13 +484,13 @@ ORDER BY e.created_at DESC, e.stage;
 
 - `crates/eros-engine-store/src/human_fact.rs` —— 词表、`FactInput`、`HumanFactRepo::upsert_run`、复现档位
 - `crates/eros-engine-store/src/profile_state.rs` —— `REBUILD_K`、`MAX_REBUILD_FAILURES`、`bump`、`claim`、`claim_due`、`refresh_claim`、`finish_ok`、`finish_failed`（全部按令牌守卫）
-- `crates/eros-engine-store/src/human_insight.rs` —— 19 个字段、`project_profile`、`is_placeholder`、`replace_profile_if_claimed`、`clear_profile_if_claimed`、`list_changes`
+- `crates/eros-engine-store/src/human_insight.rs` —— 19 个字段、`project_profile`、`is_placeholder`、`write_halves_if_claimed`、`clear_profile_if_claimed`、`list_changes`
 - `crates/eros-engine-store/src/erasure.rs` —— `erase_user`、删除与清空的表清单、删除流
 - `crates/eros-engine-store/src/row_deletion.rs` —— `engine.row_deletions`、行删除流
 - `crates/eros-engine-store/src/insight.rs` —— `InsightEventRepo`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` —— `extract_insights`、`extract_facts`、`parse_fact_objects`、`record_facts`
-- `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` —— `render_ledger`、`rebuild_user`、清扫器、`LEDGER_BUDGET_CHARS`
-- `crates/eros-engine-server/src/prompt.rs` —— `facts_user_message`、`PROFILE_REBUILD_SCHEMA`、`profile_rebuild_prompt`
+- `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` —— `select_reality`、`select_stated`、`select_roleplay`、`rebuild_user`、清扫器、三个预算
+- `crates/eros-engine-server/src/prompt.rs` —— `facts_user_message`、`REALITY_PROFILE_SCHEMA`、`KINKS_PROFILE_SCHEMA`、`reality_rebuild_prompt`、`kinks_rebuild_prompt`
 - `crates/eros-engine-server/src/pipeline/handlers.rs` —— `human_insights_to_bullets`
 - `crates/eros-engine-server/src/pipeline/voice.rs` —— 引导快照
 - `crates/eros-engine-server/src/pipeline/snapshot.rs` —— 快照清扫器

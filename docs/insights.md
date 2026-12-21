@@ -18,8 +18,8 @@ user message + assistant message
    │        into the group of an earlier fact it restates           group_id
    │
    └─ pending_facts ≥ 20, or untouched for the idle period (sweeper; an hour by default)
-        └─ profile_rebuild   user = the whole ledger + the engine-owned schema
-            → full replace of engine.human_insights row         audit row  stage='profile'
+        └─ profile_rebuild   two calls: the selected reality facts, and what bears on kinks
+            → each replaces its half of the engine.human_insights row   audit rows  stage='profile'
 ```
 
 ## The fact ledger
@@ -88,7 +88,7 @@ AI:   {assistant message}
 
 The run is part of post-process, spawned after the reply and never blocking it. `memory_scope` gates prompt injection only; it does not gate extraction.
 
-- **1:1 text turn** (`post_process::run`): one run for each produced assistant message with non-empty text, pairing the user's message with that message's text. When the user's turn carries an action, the user text is prefixed with its action marker.
+- **1:1 text turn** (`post_process::run`): one run for each produced assistant message with non-empty text, pairing the user's message with that message's text. When the user's turn carries an action, the user text is prefixed with its action marker. A **button-only turn** makes no run: the turn carries an action, the user typed no text, and the action holds no words of theirs (the text of a `custom` or `custom_together`, a typed `name`, a `gift`'s name, a `date`'s place and content). Its user line would be the marker the engine itself built, which says nothing about the user. The other readers of the turn (the memory write, the affinity evaluation, the scene secretary) still read the marker.
 - **Group turn** (`post_process::run_group`): one run per turn. The assistant side is every non-empty reply as `{speaker name}：{reply}` lines. See [group-chat.md](group-chat.md#what-reaches-11).
 - **Voice turns** never run it.
 - A run is skipped when the session is already archived or the user text is blank.
@@ -172,46 +172,74 @@ A rebuild first claims the state row, so overlapping turns and the sweeper never
 
 ### What a rebuild reads
 
-The user's whole ledger and nothing else: **never the previous profile.** Rewriting the old profile is what makes output grow and truncate, and the ledger already holds everything the profile is a summary of. The prompt (engine-owned, `prompt.rs`) is one user message holding the rendered ledger and `PROFILE_REBUILD_SCHEMA`.
+The user's ledger and nothing else: **never the previous profile.** Rewriting the old profile is what makes output grow and truncate, and the ledger already holds everything the profile is a summary of.
 
-The ledger renders as `## <domain>` groups with one line per fact. Rows are ranked by `occurrences` descending, then `last_seen_at` descending, and admitted in that order while the whole text, headers included, stays within **16,000 characters**. The first fact that does not fit ends the walk, so what is read is always the top-ranked prefix of the ledger; the rest stays in the ledger and is left out of that rebuild only. Groups appear in the order their first fact was admitted. A line carries the fact, the evidence type, the persistence (omitted when `unknown`), the recurrence tier with counts when the fact was seen more than once, and the last-seen date:
+**One line per fact group.** The ledger is read as its [fact groups](#fact-groups). A group renders as one line: the representative's wording and evidence type (the member with the most `occurrences`, the earliest on a tie), the strongest `persistence` among the members (`stable` > `ongoing` > `unknown` > `transient` > `one_off`, omitted when `unknown`), the recurrence tier with the counts summed over the members, the latest last-seen date, and the member count when the group holds more than one fact:
 
 ```
 ## hobby
-- 爱爬山（证据: explicit_statement；持续性: stable；复现: repeated_across_sessions，×3，2 个会话；最近 2026-10-21）
+- 爱爬山（证据: explicit_statement；持续性: stable；复现: repeated_across_sessions，×5，4 个会话；最近 2026-10-25；组内 3 条）
 ```
 
-The labels are printed as their literal codes because the prompt's rules name them.
+The labels are printed as their literal codes because the prompts' rules name them. Lines sit under `## <domain>` headers, the domain being the representative's.
+
+**Two calls, each with its own input.** A group is a roleplay group when its facts are `roleplay_expression`, a reality group otherwise; a group never mixes the two.
+
+| Call | Reads | Budget | Writes |
+|------|-------|--------|--------|
+| Reality | The reality groups. | 16,000 characters | Every field but `kinks`. |
+| Kinks | Two blocks: the reality groups of the `kink` and `sexuality` domains (what the user stated or did), and the roleplay groups. | 4,000 and 8,000 characters, each block on its own | `kinks`. |
+
+A reality group of the `kink` or `sexuality` domain is read by both calls. No roleplay group is ever in the reality call's input.
+
+**Selection.** Each input is filled in order while its text, headers included, stays within the budget. A group that does not fit is passed over and the walk goes on to the next.
+
+- *Reality call:* `stable` groups, then `ongoing` ones (most sessions first, then most recent). Then a floor: every domain but `other`, one slot at a time across the domains in alphabetical order, is brought up to three groups, from its `unknown` groups and its `transient` / `one_off` groups seen in more than one session. Then the rest of `unknown`, then `transient` and `one_off`, each by sessions, occurrences and recency.
+- *Kinks call, stated block:* `stable`, `ongoing`, `unknown`, then `transient` / `one_off`; inside each by sessions, occurrences and recency.
+- *Kinks call, roleplay block:* by sessions, occurrences and recency.
+
+A group left out stays in the ledger and is left out of that rebuild only. When an input left groups out, its prompt says that it is a selection and not the whole ledger.
+
+**Which calls are made.** A call is made when one of the facts it would read can support a field (it is not a `transient` fact that never recurred across sessions) and something fits its budget. A ledger of reality facts alone makes one call; so does a ledger of roleplay alone.
 
 ### What a rebuild writes
 
-The model returns one JSON object with the fields above (the schema uses `<…>` placeholders only, never example values that could be copied back). Rules the prompt carries:
+Each call returns one JSON object in its own schema (the schemas use `<…>` placeholders only, never example values that could be copied back): the reality schema lists every field but `kinks`, the kinks schema lists `kinks` alone. Rules the prompts carry:
 
-- Fill only fields the ledger clearly supports; omit the rest.
+- Fill only fields the listed facts clearly support; omit the rest.
 - The array fields carry at most 12 items each, picked by occurrence and recency, with no duplicates, verbatim or reworded.
 - `transient` facts stay out of every field unless they recur across sessions.
-- `roleplay_expression` facts go only into `kinks`, marked as roleplay inside the phrase; they never reach a real-life field.
+- In `kinks`, an item whose evidence is `roleplay_expression` says so inside the phrase (「角色扮演中」); a stated preference is written as it is.
 - `mental_health` is the user's self-report; `ideology` may rest on behavior shown in the facts, with hedged wording.
 - `education_level` is an object `{"level", "status"}`; `{}` when nothing is writable.
 - The reply is one compact JSON object, no indentation or newlines.
 
-Before writing, the engine projects the object onto the columns and drops what carries no information: a scalar must be a JSON string, an array keeps only its string items — the first occurrence of each, at most 12 (`PROFILE_LIST_MAX_ITEMS`), so a reply that ignored the cap or looped on the same batch still writes a bounded row — and a value that is blank, `string`, `null`, `unknown`, `N/A` (any case), `未知`, `无`, or a `<…>` / `「<…>」` slot left unfilled is dropped. `education_level.level` and `.status` are each kept only when they are one of the codes in the table above. Wrong types and unknown keys are ignored.
+Before writing, the engine projects each object onto the columns and drops what carries no information: a scalar must be a JSON string, an array keeps only its string items — the first occurrence of each, at most 12 (`PROFILE_LIST_MAX_ITEMS`), so a reply that ignored the cap or looped on the same batch still writes a bounded row — and a value that is blank, `string`, `null`, `unknown`, `N/A` (any case), `未知`, `无`, or a `<…>` / `「<…>」` slot left unfilled is dropped. `education_level.level` and `.status` are each kept only when they are one of the codes in the table above. Wrong types and unknown keys are ignored.
 
-Two ledger-aware guards run between the projection and the write, for replies that ignored the prompt's rules (the projection is pure and cannot see the ledger): a ledger of only `roleplay_expression` facts keeps `kinks` and nothing else, and `mental_health` is dropped unless the ledger holds a `health` or `mental_health` fact.
+**A reply writes its own half and nothing else**, whatever the model returned: `kinks` in the reality call's reply is dropped, and only `kinks` is read from the kinks call's reply. Roleplay evidence therefore cannot reach a real-life field: it is not in the reality call's input, and the call that reads it can write one field. One ledger-aware guard remains on the reality half: `mental_health` is dropped unless the ledger holds a reality fact of the `health` or `mental_health` domain.
 
-The write is a **full replace** of the 19 fields in one statement: a field the rebuild omits becomes empty, and `updated_at` moves, which is what moves the row through `GET /svc/v1/insights/changes`.
+**Each half on its own.** The profile row is two halves, every field but `kinks` and `kinks`, written in one statement under the claim:
+
+| The call | Its half |
+|----------|----------|
+| Not made | Cleared. |
+| Replied with something writable | Replaced whole: a field the reply omits becomes empty. |
+| Replied with an object that leaves nothing writable (including `{}`) | Cleared. |
+| No reply, or a reply that is not a JSON object | Left as stored. |
+
+`updated_at` moves whenever the row is written, which is what moves the row through `GET /svc/v1/insights/changes`.
 
 ### Outcomes
 
 | Outcome | When | Profile row | Counter |
 |---------|------|-------------|---------|
-| `ok` | The object projected to at least one field and the write succeeded. | Replaced. | `pending_facts = 0`, `last_rebuilt_at = now`, `rebuild_failures = 0`. |
-| `empty` | The user has no ledger rows, or only `transient` facts that never recurred across sessions (no call is made in either case — the correct reply is always `{}`), or the reply is a JSON object with nothing writable after the projection and the guards (including `{}`). | Cleared, when the user has one: every field `null` or `[]`, `updated_at` moved. A user with no row still has none. | Settled like `ok`: the batch is accepted as a residual, and the user's next facts arm the trigger again. |
-| `failed` | The ledger read failed, the call returned no reply, the reply is not a JSON object, or the write failed. | Untouched; the old row keeps serving. | `pending_facts` is kept and `last_fact_at = now`, so the next try waits another full idle period (`PROFILE_REBUILD_IDLE_SECS`, one hour by default), a due one included; `rebuild_failures` goes up by one. The third consecutive failure instead zeroes `pending_facts`, `rebuild_failures` and `rebuild_due`; when the rebuild was due after a deletion, it first clears the profile as `empty` does. |
+| `ok` | No call failed and at least one half was replaced. | Each half as the table above says. | `pending_facts = 0`, `last_rebuilt_at = now`, `rebuild_failures = 0`. |
+| `empty` | The user has no ledger rows, or no call is owed (only `transient` facts that never recurred across sessions), or every reply left nothing writable. No call is made in the first two cases: the correct reply is always `{}`. | Cleared, when the user has one: every field `null` or `[]`, `updated_at` moved. A user with no row still has none. | Settled like `ok`: the batch is accepted as a residual, and the user's next facts arm the trigger again. |
+| `failed` | The ledger read failed, a call returned no reply or one that is not a JSON object, or the write failed. | The half of a failed call is untouched and keeps serving; the other half is written as its own call says. | `pending_facts` is kept and `last_fact_at = now`, so the next try waits another full idle period (`PROFILE_REBUILD_IDLE_SECS`, one hour by default), a due one included; `rebuild_failures` goes up by one. The retry makes both calls again. The third consecutive failure instead zeroes `pending_facts`, `rebuild_failures` and `rebuild_due`; when the rebuild was due after a deletion, it first clears the profile as `empty` does. |
 
-`empty` clears the row because the same ledger always gives the same answer: a profile the ledger no longer supports would otherwise keep serving for good. The row is cleared rather than deleted so that `GET /svc/v1/insights/changes` carries the cleared profile to a mirror. A model reply of `{}` for a rich ledger therefore empties the profile until the next rebuild.
+A half is cleared because the same ledger always gives the same answer: a profile the ledger no longer supports would otherwise keep serving for good. The row is cleared rather than deleted so that `GET /svc/v1/insights/changes` carries the cleared profile to a mirror. A model reply of `{}` for a rich ledger therefore empties that half until the next rebuild.
 
-A user with an unrebuildable ledger therefore costs at most three calls per burst of activity, never a call per tick. The claim is released in every outcome.
+A user with an unrebuildable ledger therefore costs at most three rebuilds, of up to two calls each, per burst of activity, never a call per tick. The claim is released in every outcome.
 
 ## Readers
 
@@ -364,7 +392,7 @@ Each LLM call that returned a response writes one row to `engine.human_insights_
 
 | Column | Meaning |
 |--------|---------|
-| `run_id` | One per extraction run, and a fresh one per rebuild. It is also the `first_run_id` / `last_run_id` of the ledger rows the run touched. |
+| `run_id` | One per extraction run, and a fresh one per rebuild: the rows of a rebuild's two calls share it, so rebuilds are counted by `run_id`. It is also the `first_run_id` / `last_run_id` of the ledger rows the run touched. |
 | `user_id` | Whose profile the run was for. No foreign key. |
 | `session_id`, `message_id` | The session and the produced assistant message (the turn's last one, for a group). `NULL` on a `profile` row: a rebuild is not a turn. Foreign keys, `ON DELETE SET NULL`. |
 | `stage` | `facts` or `profile`. |
@@ -377,9 +405,11 @@ Each LLM call that returned a response writes one row to `engine.human_insights_
 | `facts` | `ok` | `{"facts": [...]}`: the array exactly as the model emitted it, items the engine ignored included. |
 | `facts` | `empty` | The same shape with no usable fact. |
 | `facts` | `parse_error` | `NULL`. |
-| `profile` | `ok` | The model's JSON object as returned, off-schema keys included. |
-| `profile` | `empty` | The model's JSON object, with nothing writable in it. |
-| `profile` | `parse_error` | `{"raw": "<first 2000 characters of the reply>"}`, plus `finish_reason` when the provider reported one (`"length"`: truncated at `max_tokens`). |
+| `profile` | `ok` | The model's JSON object as returned, off-schema keys included, plus `_half` (below). The call's half was replaced. |
+| `profile` | `empty` | The model's JSON object, with nothing writable in it, plus `_half`. The call's half was cleared. |
+| `profile` | `parse_error` | `{"raw": "<first 2000 characters of the reply>"}`, plus `finish_reason` when the provider reported one (`"length"`: truncated at `max_tokens`), plus `_half`. The call's half was left as stored. |
+
+A rebuild writes one `profile` row per call that returned a response, so up to two, sharing a `run_id`. `_half` is a key the engine adds to the payload: `"reality"` for the call that writes every field but `kinks`, `"kinks"` for the other. The rows are written after the profile write and only while the rebuild's claim held; a rebuild whose claim was gone writes none.
 
 Rows with `stage = 'structured'` (and `facts` payloads of the form `{"facts": [...], "details": [...]}`) are history written by the previous pipeline; nothing writes them now. A transport error writes no row, and a rebuild for a user whose ledger is empty — or holds only `transient` facts that never recurred across sessions — makes no call and writes none.
 
@@ -444,7 +474,8 @@ The count (20) and the 600-second claim staleness are constants, not settings. S
 - `session_count` can overcount a fact that alternates between two sessions.
 - A fact keeps the first occurrence's labels even when a later occurrence would label it differently.
 - The profile is as fresh as its last rebuild: after the last new fact, up to the idle period.
-- A ledger larger than the 16,000-character budget feeds each rebuild its top-ranked prefix.
+- A ledger larger than the budgets feeds each rebuild a selection: every long-term reality fact where they fit, then the most repeated of the rest.
+- A profile is rebuilt only when its user has new facts: a change to how rebuilds select does not reach a user who has stopped writing.
 - A rebuild that returns nothing writable accepts its batch as a residual rather than retrying, and clears the profile.
 - Deleting a fact leaves its wording in the audit and the snapshots until an erase.
 - No code path prunes `engine.human_insights_snapshot` or `engine.human_insights_events`.
@@ -453,13 +484,13 @@ The count (20) and the 600-second claim staleness are constants, not settings. S
 
 - `crates/eros-engine-store/src/human_fact.rs` — vocabularies, `FactInput`, `HumanFactRepo::upsert_run`, the recurrence tier
 - `crates/eros-engine-store/src/profile_state.rs` — `REBUILD_K`, `MAX_REBUILD_FAILURES`, `bump`, `claim`, `claim_due`, `refresh_claim`, `finish_ok`, `finish_failed` (all token-guarded)
-- `crates/eros-engine-store/src/human_insight.rs` — the 19 fields, `project_profile`, `is_placeholder`, `replace_profile_if_claimed`, `clear_profile_if_claimed`, `list_changes`
+- `crates/eros-engine-store/src/human_insight.rs` — the 19 fields, `project_profile`, `is_placeholder`, `write_halves_if_claimed`, `clear_profile_if_claimed`, `list_changes`
 - `crates/eros-engine-store/src/erasure.rs` — `erase_user`, the deleted and blanked table lists, the deletion stream
 - `crates/eros-engine-store/src/row_deletion.rs` — `engine.row_deletions`, the row-deletion stream
 - `crates/eros-engine-store/src/insight.rs` — `InsightEventRepo`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — `extract_insights`, `extract_facts`, `parse_fact_objects`, `record_facts`
-- `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` — `render_ledger`, `rebuild_user`, the sweeper, `LEDGER_BUDGET_CHARS`
-- `crates/eros-engine-server/src/prompt.rs` — `facts_user_message`, `PROFILE_REBUILD_SCHEMA`, `profile_rebuild_prompt`
+- `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` — `select_reality`, `select_stated`, `select_roleplay`, `rebuild_user`, the sweeper, the three budgets
+- `crates/eros-engine-server/src/prompt.rs` — `facts_user_message`, `REALITY_PROFILE_SCHEMA`, `KINKS_PROFILE_SCHEMA`, `reality_rebuild_prompt`, `kinks_rebuild_prompt`
 - `crates/eros-engine-server/src/pipeline/handlers.rs` — `human_insights_to_bullets`
 - `crates/eros-engine-server/src/pipeline/voice.rs` — bootstrap snapshot
 - `crates/eros-engine-server/src/pipeline/snapshot.rs` — snapshot sweeper

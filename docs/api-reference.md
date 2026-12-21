@@ -468,7 +468,7 @@ relationship up to one tier on each line the action touches, less at high goodwi
 and the outdoor `jog_together`, `hike_together`, `fish_together`, `cycle_together`,
 `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` → bond; `streak_together`, `hike_naked_together`, `ski_naked_together`,
 `ride_horse_naked_together`, `catch_fish_naked_together` and a `sex_together` with a `name` → bond and chemistry; every other
-physical or custom action → chemistry), and a refused `tip`, `bluff`, `threaten`, `trick`, `challenge`, `bet`, `play_mahjong`, `play_poker`, `challenge_cooking`, `propose`, `break_up` or `quarrel_together` costs nothing, as does a together action her world rules out or her period refuses, and, in
+physical or custom action → chemistry), and a refused `tip`, `bluff`, `threaten`, `trick`, `challenge`, `bet`, `play_mahjong`, `play_poker`, `challenge_cooking`, `propose`, `break_up` or `quarrel_together` costs nothing, as does a together action her world rules out, her period refuses, or the vehicle she is on rules out ([a together action while she rides](life-events-needs.md)), and, in
 `unclothed`, an `ask_wear`, `strip`, `ask_strip` or `gift` of clothing, in `no_firearms` a `give`
 of `gun`, in `atlantis` a `give` of `knife` or `gun`, and in `no_underwear`, `no_outerwear` or
 `leaf_clothes` an `ask_wear` of a style the world rules out (see
