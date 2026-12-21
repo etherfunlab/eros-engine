@@ -153,6 +153,8 @@ date is `ongoing`. A date turn is a text turn with these differences:
   long-gap nudges a skipped turn otherwise applies are zeroed too. The per-turn delta route
   shows it moving nothing. The date is judged once, at [settlement](#settlement).
 - **Never ghosted.** She is with the user: a ghost verdict becomes a reply.
+- **Not asleep.** A date is an incident, so she does not fall asleep while it is on, whatever
+  the hour on her clock.
 - **No life choice.** A date turn neither triggers one nor answers one. Skipped turns neither
   count toward nor break a choice's streak.
 - **Actions keep their own rules.** A refused `give`, `gift` or physical action still drops its
@@ -170,15 +172,15 @@ date is `ongoing`. A date turn is a text turn with these differences:
   reads the sub-session's rows ([Memory](#memory)).
 - **Not story evidence.** The World Stories director never reads the sub-session's rows.
 
-Needs are rated (with the LLM judge) and insight extraction runs, as on any text turn: what the
+Her needs and feelings move (with the LLM judge) and insight extraction runs, as on any text turn: what the
 user says about themselves on a date still reaches the profile.
 
 **The relationship lives on the parent.** Everything the turn pipeline keys by session, other
 than the messages, is read and written on the parent: the affinity row and its ghost streak, the
 lingering effects of gives (a date's turns count where the parent's do), the scopes the romantic
 choices read, and the reasons behind `[emotional_context]`. A date turn starts from the state the
-main chat left, and the main chat after the date starts from the state the date left. Needs are
-per persona instance already.
+main chat left, and the main chat after the date starts from the state the date left. Her needs
+and feelings are per persona instance already.
 
 ### Her prompt on a date
 
@@ -462,7 +464,7 @@ row are chat data, which neither touches.
 |---|---|
 | The gate | unchanged |
 | Accept or refuse | the rule engine accepts whatever passes the gate |
-| Date turns | unchanged, with no needs rating |
+| Date turns | unchanged, without her needs and feelings |
 | Settlement | unchanged: the activity judge belongs with the affinity evaluator, not the PDE judge |
 
 ## Code pointers

@@ -2,13 +2,16 @@
 
 [English](life-events-needs.md) · [中文](life-events-needs.zh.md)
 
-A persona has a day of her own, and two kinds of state follow it. **Needs** are four
-basic levels (social, emotional, outing, indulgence) that the PDE judge
-rates, the engine carries forward in time, and an accepted give moves. **Life events** are
+A persona has a day of her own, and two kinds of state follow it. **Needs** are four levels
+(social, emotional, outing, indulgence), kept with six feelings (anxiety, dejection,
+irritability, fear, elation, play) as one state of her own. The engine moves it: by the label
+the PDE judge gives the user's message, by the message itself, by what she accepts, by what
+happens in her day and by time. **Life events** are
 things that happen to her, drawn when a caller asks: a trip, an illness, a stray cat, an
-hour away from her phone. Both reach the judge and the reply as plain facts in the present
-tense. Neither tells her how to behave; the exception is an event that is silence (the
-offline kinds). A
+hour away from her phone. Needs and events reach the judge and the reply as plain facts in the
+present tense, and her feelings reach the reply as lines of `[mood]`. No event tells her how to
+behave; the exception is an event that is silence (the
+offline kinds). A persona whose card gives her a clock also sleeps at night ([sleep](#sleep)). A
 third piece sits on top of both: *life choices*. She can ask the user what they are to each
 other (confess, offer a partnership, propose, break up), ask to spend the night, to bathe
 together, to go away together, to eat together or to bail her out ([life choices](#life-choices)); and when the user wears her
@@ -23,203 +26,418 @@ about how the pieces work and how they fit together.
 
 | | Needs | Life events |
 |---|---|---|
-| What it is | four levels: `social`, `emotional`, `outing`, `indulgence`, each `low` / `mid` / `high` | things that happen in her day, in four categories |
-| Written by | the PDE judge, on a judged text turn; the engine too, on an accepted give ([Gives move needs](#gives-move-needs)) | a caller's `POST /v2/comp/session/{session_id}/events`; the engine picks the kind |
-| Stored in | `metadata.needs` of the rated user row | `engine.persona_events`, plus the message that tells it (none for an offline kind she does not announce) |
+| What it is | ten levels: four needs (`social`, `emotional`, `outing`, `indulgence`) and six feelings (`anxiety`, `dejection`, `irritability`, `fear`, `elation`, `play`), each `low` / `mid` / `high` | things that happen in her day, in four categories |
+| Written by | the engine, on every 1:1 text turn that reaches the judge ([Who moves it](#who-moves-it)) | a caller's `POST /v2/comp/session/{session_id}/events`; the engine picks the kind |
+| Stored in | `metadata.needs` of that turn's user row, as a snapshot of her state | `engine.persona_events`, plus the message that tells it (none for an offline kind she does not announce) |
 | Scope | one state per persona instance, across all its sessions | the same |
-| Time | drifts between ratings, computed on read | `started_at` and `ends_at`; cooldowns count from the start |
+| Time | folded forward on read; nothing is stored between turns | `started_at` and `ends_at`; cooldowns count from the start |
 | Needs the LLM judge | yes | no |
 | Judge sees | the `[需求]` line | the `[近期事件]` line |
-| Reply sees | `- 此刻的需要：…` | `- 正在经历：…` and `- 刚才：…` |
+| Reply sees | `- 此刻的需要：…`, and her feelings as lines of `[mood]` | `- 正在经历：…` and `- 刚才：…` |
 | Picture composer sees | — | the `[此刻状态]` section |
 | Caller gets | `needs` on the `body_state` frame and on `GET …/effects` | the events route response; `event`, `background_event` and `cycle_event` on `GET …/effects` |
 
-Voice calls read needs and no events. Group turns read neither in the reply; only a group picture's composer reads the speaker's events. Details follow.
+Voice calls read needs and no events. Group turns read neither in the reply; only a group picture's composer reads the speaker's events. Her night's sleep is derived from her card's clock and stored nowhere; a caller reads it as `sleep` on `GET …/effects` ([sleep](#sleep)). Details follow.
 
 ## Needs
 
-### The four needs
+### The ten dimensions
+
+Her state is ten values between 0 and 1. Four are **needs**: they rest in the middle and mean
+something at both ends.
 
 | need | `low` | `high` | reply wording, `low` / `high` |
 |---|---|---|---|
 | `social` | wants no company | wants someone to talk to | 不想跟人打交道 / 想找人说说话 |
 | `emotional` | content | badly wants to be cared about | 心里挺满足 / 很想被在乎 |
 | `outing` | wants to stay in | wants to go out | 只想待在屋里 / 想出门走走 |
-| `indulgence` | no urge | craves what she's hooked on: a smoke, a drink, weed, a coffee, a good meal | — / 很想抽根烟, 很想喝一杯, 很想抽口大麻, 很想喝杯咖啡, 很想吃顿好的 or 很想放纵一下 ([below](#where-needs-show-up)) |
+| `indulgence` | no urge | craves what she's hooked on: a smoke, a drink, weed, a coffee, a good meal | — / 很想抽根烟, 很想喝一杯, 很想抽口大麻, 很想喝杯咖啡, 很想吃顿好的 or 很想放纵一下 ([below](#where-the-state-shows-up)) |
 
-Levels are ordinals. The judge never reads or writes a number, and `mid` is the unremarkable
-middle.
+Six are **feelings**: they rest low and mean something only as they rise. Four are negative and
+two positive.
 
-### Who rates them
+| feeling | | raised, she is |
+|---|---|---|
+| `anxiety` | negative | uneasy |
+| `dejection` | negative | low in spirits |
+| `irritability` | negative | on edge |
+| `fear` | negative | afraid |
+| `elation` | positive | in high spirits |
+| `play` | positive | in the mood to play |
 
-Needs belong to the opt-in LLM judge (`[tasks.pde_decision].filter_prompt` set). Without it
-there are no needs: no `[需求]` line, no reply line, `needs: null` on the frame and the
-effects route, no needs factor in the event draw, nothing in a voice call.
+Everything outside the engine's arithmetic reads a value as a level:
 
-- **The verdict.** The judge's JSON may carry `needs`: an object with all four keys, or `null`
-  for "no change, keep the previous rating". A value that does not parse reads as `null` and
-  never fails the verdict. The strict `response_format` requires all four keys inside a
-  non-null object. An object that has `social` and `emotional` but lacks `outing` or
-  `indulgence` (a judge prompt that does not ask for them, or a non-strict judge) keeps, for
-  each missing key, the level the judge was shown (`mid` before the first rating); one that
-  lacks `social` or `emotional` does not parse. Keys the engine does not rate, such as
-  `hunger` or `stamina` from an older judge prompt, are ignored.
-- **What it rates.** The persona alone, never the relationship; the affinity evaluator rates
-  that.
-- **Where it is stored.** On the user row of the turn the judge rated, as `metadata.needs`,
-  whatever the turn's outcome: reply, image, ghost or product question. On a turn with an
-  accepted give the engine writes the stored levels, even when the judge abstained: the needs
-  the item moves come from the baseline, and the rest from the judge, or from the baseline when
-  it abstained ([below](#gives-move-needs)). The write is awaited before the turn goes on. A failed write is
-  logged and the turn carries on with the levels it meant to write.
-- **What writes nothing.** A rule-engine turn (the judge is off or failed), a `needs: null`
-  verdict, a turn silenced by an offline stretch (it runs no judge), and every group
-  or voice turn. The exception is an accepted give that moves a need, in a deployment that
-  runs the judge: it writes on a turn whose judge failed or returned `needs: null` too, once a
-  rating precedes it. A deployment without the judge reads no baseline, so a give there writes
-  nothing.
-- **Whose state.** The persona instance's. The newest rated row is read across all the
-  instance's sessions, so a second session does not reset her needs.
+| | `low` | `mid` | `high` |
+|---|---|---|---|
+| a need | below 0.35 | 0.35 to 0.65 | above 0.65 |
+| a feeling | below 0.45 | 0.45 to 0.65 | above 0.65 |
 
-The judge's `needs` and the levels it was shown are audited with the rest of the verdict; see
+No model reads or writes a number: prompts carry the levels in words and a caller gets the
+levels. For a need `mid` is the unremarkable middle; for a feeling `low` is.
+
+### Who moves it
+
+The state exists only where the opt-in LLM judge runs (`[tasks.pde_decision].filter_prompt`
+set). Without it there is none: no `[需求]` line, no reply lines, `needs: null` on the frame and
+the effects route, no needs factor in the event draw, nothing in a voice call.
+
+The judge rates nothing. It is shown the state on its `[需求]` line and names the user's message
+with one label; the engine moves the state:
+
+| what moves it | applied | |
+|---|---|---|
+| the judge's label for the user's message | on the turn | [The judge's label](#the-judges-label) |
+| the message itself and its timing | on the turn | [The message itself](#the-message-itself) |
+| a give, a gift or a comforting gesture she accepts | on the turn | [Gives move needs](#gives-move-needs) |
+| being woken from her night's sleep | on the turn | [Sleep](#sleep) |
+| a life event | when it starts | [Events move her state](#2-events-move-her-state) |
+| the return to rest, time away, an unanswered message, a night's sleep | between turns | [Time between turns](#time-between-turns) |
+
+- **Which turns store it.** Every 1:1 text turn that reaches the judge stage stores her state
+  after the turn on its own user row, as `metadata.needs`, whatever the turn's outcome: reply,
+  image, ghost or product question. A turn whose judge failed or gave no label stores one too:
+  the message itself is an input. The write is awaited before the reply is built. A failed write
+  is logged and the turn carries on with the state it meant to write.
+- **What stores nothing.** A turn silenced before the judge (an offline stretch, a goodwill
+  ghost), every group or voice turn, an `/open` greeting, an event message, the events route and
+  the life-choice route, and every turn of a deployment without the judge.
+- **Whose state.** The persona instance's. The newest stored state is read across all the
+  instance's sessions, so a second session does not reset it. Before the first one she is at
+  rest, and the first judged turn starts from there.
+- **Nominal deltas.** The numbers in the tables of this page are nominal. A rise is scaled by
+  twice the headroom left (`2 × (1 − value)`) and a fall by twice the value, so at 0.5 a value
+  moves by the number in the table, and the nearer it already is to the end it is pushed toward,
+  the less it moves. A fall of a negative feeling stops at her mood for it
+  ([below](#time-between-turns)): soothing calms the moment, not what lies under it. No value
+  goes under its floor: 0.10 for a need, between 0 and 0.03 for a feeling.
+
+The judge's `signal` and the levels it was shown are audited with the rest of the verdict; see
 [llm-audit.md](llm-audit.md#pde-judge-payload).
+
+### The judge's label
+
+The judge's JSON carries `signal`: one label for the user's message of this turn, or `null` when
+it gives none. The strict `response_format` requires the key, as one of the fourteen labels or
+`null`. A missing key or a value outside the list reads as `null` and never fails the verdict;
+the turn then moves her state by everything else. The meanings are written into the reference
+judge prompt in `examples/model_config.toml`.
+
+| `signal` | the user's message | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` | `elation` | `play` |
+|---|---|---|---|---|---|---|---|---|---|
+| `affectionate` | shows affection, care or liking | −0.18 | | | −0.08 | −0.10 | −0.20 | +0.10 | |
+| `playful` | teases, jokes, plays around, a pretend threat included | | | −0.10 | | | −0.08 | +0.08 | +0.20 |
+| `vulnerable` | shows weakness or unease | +0.12 | +0.08 | | | | | | |
+| `reassuring` | comforts, affirms, gives support | −0.25 | | | −0.15 | | −0.25 | | |
+| `cold` | is cold and withdrawn, short and without warmth | +0.15 | +0.12 | | | +0.10 | +0.15 | | |
+| `conflict` | is part of a real quarrel that escalates | +0.20 | +0.15 | +0.15 | | | +0.15 | | |
+| `distant` | is absent-minded, does not want to talk | +0.12 | +0.10 | | | +0.12 | +0.12 | | |
+| `struggling` | says they are under pressure, tired, barely holding on | +0.12 | +0.12 | | | | | | |
+| `hostile` | attacks, mocks or speaks harshly, one-sidedly | +0.18 | +0.22 | +0.12 | | | +0.18 | | |
+| `fear_separation` | fears parting, or the other leaving or being gone | +0.15 | +0.10 | +0.08 | +0.20 | +0.15 | | | |
+| `fear_death` | mentions death, suicide, a serious accident or danger to life | +0.30 | | +0.20 | +0.35 | | | −0.10 | −0.15 |
+| `fear_concern` | worries that something will happen to the other | +0.20 | | | +0.28 | +0.12 | | | |
+| `fear_general` | any other fear or fright | +0.10 | | | +0.20 | | | | |
+| `neutral` | an ordinary line with no emotional colour | −0.05 | | | | −0.04 | | | |
+
+No label moves `outing` or `indulgence`. Two rules bound what a label does:
+
+- **Habituation.** The same label given again within 15 minutes counts 0.7 times as much for
+  each earlier one in that window; her state keeps its eight most recent labels. After
+  habituation, one label moves one dimension by no more than 0.25.
+- **The fear cap.** What `fear_*` labels add to `fear` over one run of messages is capped at
+  0.60 in all. A run ends when more than 15 minutes pass between two judged turns.
+
+### The message itself
+
+Every turn that stores her state applies these, whatever the label and also when there is none:
+
+| effect | when | deltas |
+|---|---|---|
+| contact | always | `social` −0.06 |
+| soothing | the recent context is not negative | `dejection` −0.08, `anxiety` −0.025, `irritability` −0.020 |
+| a soothing label | the label is `affectionate`, `playful` or `reassuring` | `anxiety` −0.075, `irritability` −0.060, each times the label's habituation |
+| a quick reply | the message is sent within 60 seconds of her newest message before it in the session | positive context: `anxiety` −0.10, `elation` +0.10; negative context: `anxiety` +0.05, `irritability` +0.05 |
+| a hot conversation | the message is the session's sixth user message, or a later one, within 10 minutes | positive context: `social` −0.20, `play` +0.12, `elation` +0.10; negative context: `anxiety` +0.06, `irritability` +0.06 |
+
+The **recent context** is read from the labels given in the 15 minutes before the message:
+negative when half of them or more are `cold`, `conflict`, `distant`, `hostile`, `struggling` or
+a `fear_*` label, positive otherwise, unknown when there are none. The two timing signals carry
+no direction of their own, so with an unknown context they do nothing. A turn can carry both.
+
+A fall in `social` that a message brings (its contact, its label, a hot conversation) stops at
+0.50, where `social` rests: company answers the want for it and does not turn it into wanting to
+be left alone. What she accepts and what happens to her can take it lower.
 
 ### Gives move needs
 
-In a deployment that runs the judge, on a 1:1 text turn whose `give` is accepted, the engine
-moves two needs by one level each:
+On a 1:1 text turn whose action she accepts, the action moves her state once:
 
-| `give` item | `social` | `indulgence` |
-|---|---|---|
-| `cigarette`, `alcohol`, `herb`, `cuisine`, `dessert`, `ice_treat` | +1 | +1 |
-| `medicine`, `coffee` | −1 | −1 |
-| any other item, `food`, `soup` and `milk_tea` included | | |
+| accepted action | deltas |
+|---|---|
+| a `give` of `cigarette`, `alcohol`, `herb`, `cuisine`, `dessert`, `ice_treat` | `social` +0.15, `indulgence` −0.30, `elation` +0.10 |
+| a `give` of `medicine`, `coffee` | `social` −0.15, `indulgence` −0.15 |
+| a `give` of any other item, `food`, `soup` and `milk_tea` included, and a `gift` | `emotional` −0.08, `elation` +0.12 |
+| `hug`, `hug_from_behind`, `kiss`, `french_kiss`, `pat` | `anxiety` −0.15, `dejection` −0.10, `emotional` −0.15 |
+| any other action | none on the turn |
 
-−1 is one level toward `low` and +1 one level toward `high`, stopping at the ends. The
-quantity is ignored: one give moves one level. An accepted `smoke_together`,
-`smoke_weed_together`, `drink_together` or `hotpot_together` moves them as a give of one
-`cigarette`, `herb`, `alcohol` or `cuisine` does, a `treat_meal`, `ask_treat_meal`,
-`cook_together`, `bbq_together` or `seafood_together` as one `cuisine`, and a `treat_milk_tea` or `ask_treat_milk_tea` as one
-`milk_tea`, which moves nothing ([together actions](#showering-bathing-and-the-sauna-together)).
+Something she is hooked on eases the craving and loosens her up; medicine and coffee do the
+opposite of loosening her up; anything else given to her is being cared about. The quantity is
+ignored: one give moves her state once.
 
-*Accepted* means the turn's effective response is accept. A judge refusal, or the habit roll
-forcing a refusal ([the habit roll](model-config.md#taskspde_decision--opt-in-llm-pde-judge)),
-moves nothing. A fail-open turn (the judge failed) accepts the give, since a failed judge means accept, so
+*Accepted* means the turn's effective response is accept. A refusal moves nothing, whether the
+judge's, a rule's or a roll's ([the habit roll](model-config.md#taskspde_decision--opt-in-llm-pde-judge)).
+A fail-open turn (the judge failed) accepts the give, since a failed judge means accept, so
 the move applies there too.
 
-What gets written:
+An action that starts something the two do together moves nothing on its own turn. The event it
+places moves her state when it starts ([Events move her state](#2-events-move-her-state)), so it
+is counted once. That holds for the together actions that stand for a give of an item:
+`smoke_together`, `smoke_weed_together`, `drink_together`, `hotpot_together`, `treat_meal`,
+`ask_treat_meal`, `cook_together`, `bbq_together`, `seafood_together`, `treat_milk_tea` and
+`ask_treat_milk_tea` ([together actions](#showering-bathing-and-the-sauna-together)). A together
+action accepted on a date places no event, so it moves nothing.
 
-- **The baseline.** The levels the judge was shown: the newest rating before this user row,
-  carried to its `sent_at`.
-- **The moved needs.** For each need the item moves, the stored level is the baseline moved by
-  one. The judge's rating of that need this turn is discarded: it sees the give in
-  `[用户动作]` and often moves those needs itself, and shifting on top of its rating would count
-  the give twice.
-- **The other needs.** The judge's rating, resolved against the baseline as on any turn. If the
-  judge abstained or failed, they keep the baseline.
-- **No baseline.** With no rating yet, the judge's rating is written unshifted; with no judge
-  rating either, nothing is written. The engine never invents levels from nothing.
-- **One write.** The result goes to the user row once, with the write above. On a give turn it
-  is written even when the judge abstained, because the engine has its own reason to rate.
-- **Readers.** The reply, the `body_state` frame and `GET …/effects` read the written levels as
-  they do any rating. The judge's audit keeps what the judge said.
+Voice and group turns move nothing, give or not.
 
-An item that is not in the table moves nothing, and the judge's rating of that turn is written
-as on any other. Voice and group turns write no needs, give or not. Life events move needs only
-through the judge ([below](#2-events-never-change-a-stored-need)).
+### Time between turns
 
-### Drift between ratings
+Nothing is stored between turns and nothing ticks. A read takes the newest stored state and
+folds it forward to its own moment: through the time since, the events that started since
+([Events move her state](#2-events-move-her-state)) and her nights ([Sleep](#sleep)).
 
-Nothing is stored between ratings. The current state is the newest rating plus the time
-since. Each need moves one level toward its resting level for every full period elapsed since
-the rating, and stops there:
+**The return to rest.** Each dimension rests at a value of its own, her temperament, and returns
+toward it on a time constant:
 
-| need | settles at | one step every |
+| dimension | rests at | time constant |
 |---|---|---|
-| `social` | `high` | 12 h |
-| `emotional` | `mid` | 12 h |
-| `outing` | `mid` | 8 h |
-| `indulgence`, no habit `true` | `mid` | 8 h |
-| `indulgence`, one habit `true` | `high` | 12 h |
-| `indulgence`, two habits `true` | `high` | 8 h |
-| `indulgence`, three or more habits `true` | `high` | 4 h |
+| `social` | 0.50 (`mid`) | 6 h |
+| `emotional` | 0.50 (`mid`) | 8 h |
+| `outing` | 0.50 (`mid`) | 8 h |
+| `indulgence`, no habit `true` | 0.50 (`mid`) | 8 h |
+| `indulgence`, one habit `true` | 0.70 (`high`) | 12 h |
+| `indulgence`, two habits `true` | 0.70 (`high`) | 8 h |
+| `indulgence`, three or more habits `true` | 0.70 (`high`) | 4 h |
+| `anxiety` | 0.20 (`low`) | 5 h |
+| `dejection` | 0.15 (`low`) | 8 h |
+| `irritability` | 0.15 (`low`) | 3 h |
+| `fear` | 0 (`low`) | 7 h |
+| `elation` | 0.20 (`low`) | 3 h |
+| `play` | 0.25 (`low`) | 3 h |
 
-Time away makes her want company; emotional need and the wish to go out or stay in settle
-toward the middle. A `low` social rated at noon reads `mid` at midnight and `high` from noon
-the next day. The habits are the persona's `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`,
+A value does not return to its temperament directly. Under each value lies a slower one, her
+*mood* for that dimension. The value returns to the mood on the time constant above. The mood
+follows the value, the faster the further apart the two are, so an intense episode leaves a mark
+on it and an everyday swing hardly does; and the mood itself returns to the temperament over 72
+hours, three times as fast while she sleeps. `outing` and `indulgence` have no mood: they return
+straight to their temperament.
+
+The habits are the persona's `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`,
 `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea` and `cooking` keys
-([Persona settings](#persona-settings)); `false` and absent count alike. The more of them are
-`true`, the sooner the craving comes back after the judge rated it down. A rating
-stored without `outing` and `indulgence` reads both as `mid`; one that still carries `hunger`
-or `stamina` reads with those keys ignored. A BYOC persona's keys live on
+([Persona settings](#persona-settings)); `false` and absent count alike. A persona with one of
+them or more rests with `indulgence` at `high`, and the more of them are `true`, the sooner the
+craving is back after a give eased it: from rest, one accepted give of something she is hooked
+on reads `high` again after about 26, 17 and 8.5 hours with one, two, and three or more habits.
+A BYOC persona's keys live on
 her card, which the engine opens only on a turn: outside a turn (`GET …/effects`, a replay that
-falls back to the carried levels) her `indulgence` drifts as for a persona with no habit. The
-constants are in `crates/eros-engine-core/src/needs.rs`.
+falls back to the folded levels) her `indulgence` returns as for a persona with no habit, and
+she does not sleep.
 
-The moment the rating is carried to depends on the reader:
+**Time away.** `social` rises with the time since the stored state: +0.017 for every hour she
+was awake, up to +0.35, added to the folded value at the read. It takes no part in the return to
+rest, so it holds until the next judged turn, whose stored state takes it in. From rest she
+reads `high` after about nine waking hours, and the rise reaches its cap after about twenty.
+Time away adds to no feeling.
 
-| reader | carried to |
+**Left unanswered.** When the stored turn ended with her speaking (a reply or a picture, not a
+ghost), she is waiting for an answer, counted from that turn's user message:
+
+| after | the wait adds | after a `vulnerable` message, it adds |
+|---|---|---|
+| 30 min | | `anxiety` +0.12, `irritability` +0.08 |
+| 1 h | `anxiety` +0.04, `irritability` +0.03 | `anxiety` +0.10 |
+| 2 h | `anxiety` +0.03 | `anxiety` +0.08 |
+| `anxiety`, in all | at most +0.10 | at most +0.28 |
+
+The right-hand column applies when that turn's message, or one in the 15 minutes before it, was
+labelled `vulnerable`. The wait runs only while she is awake: once she falls asleep it is over,
+and a milestone that has not landed by then never does.
+
+**The moment a read folds to** depends on the reader:
+
+| reader | folded to |
 |---|---|
-| a text turn: the judge's line, the reply, the `body_state` frame | the send time of the turn's own user row |
+| a text turn: the judge's line, and the state the turn's own inputs are applied to | the send time of the turn's own user row |
 | `GET …/effects`, an event draw | the moment of the call |
 | a voice call | the call's first turn, then frozen |
 
-A text turn reads the newest rating strictly before its own row, so a turn that is driven
-again shows the judge the same line.
+A text turn reads the newest stored state strictly before its own row, so a turn that is driven
+again shows the judge the same line. The constants are in
+`crates/eros-engine-core/src/drives.rs` and `crates/eros-engine-core/src/needs.rs`.
 
-### Where needs show up
+### Where the state shows up
 
 - **The judge** gets one `[需求]` line on every judged turn, before `[近期事件]` and
-  `[身体状态]`:
+  `[身体状态]`: her state before this turn's message, folded to it.
 
   ```
   [需求] 社交欲=低 情感需求=高 外出=中
-  [需求] 社交欲=低 情感需求=高 外出=中 享受=高
+  [需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高
   ```
 
-  `外出` is always on the line; `享受=高` is there only when `indulgence` is `high`, and its
-  absence reads as "not high" (the reference judge prompt says so). A strict judge still rates
-  `indulgence` on every judged turn without seeing whether it was `low` or `mid`, so in
-  continuous chat it re-guesses that level each turn, and the habit-count drift acts in the
-  gaps between ratings. Before the first rating it reads `[需求] 尚未判定`. The line is never
-  absent, because a missing line would read as "all low".
-- **The reply** gets the levels that are not `mid`, in the order of the table above, joined
-  by `；`, as a line of `[character_state]`:
+  `社交欲`, `情感需求` and `外出` are always on the line. `享受=高` is there only when
+  `indulgence` is `high`, and a feeling only at `mid` or `high`, as `焦虑` (`anxiety`), `低落`
+  (`dejection`), `烦躁` (`irritability`), `害怕` (`fear`), `兴奋` (`elation`) and `玩心` (`play`);
+  what is absent reads as "not high" for `享受` and as `low` for a feeling (the reference judge
+  prompt says so). Before the first stored state it reads `[需求] 尚未判定`. The line is never
+  absent, because a missing line would read as "all low". The judge is asked nothing about the
+  line: it is her present state, given by the engine.
+- **The reply** gets her needs as a line of `[character_state]`, in the order of the table
+  above, joined by `；`:
 
   ```
   [character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）
   - 此刻的需要：想找人说说话；很想被在乎
   ```
 
-  `indulgence` shows only at `high`. It names one thing she uses, picked at random each turn
+  A need is worth saying when it is off `mid`, `indulgence` only at `high`. It is said on the
+  turn it arrives at that level, which is a turn whose level differs from the one in the state
+  stored before it; after that it is said with a chance of 0.7 to the power of the times it has
+  been said at that level: 70 % after once, 49 % after twice. A need left unsaid this turn is
+  left out of the line, and with none said the line is absent. A turn on which she writes no
+  text (a ghost, a picture alone) says nothing and counts nothing as said, so a need that
+  arrived on it is said by her next reply. A turn that is driven again rolls again.
+
+  A high `indulgence` names one thing she uses, picked at random each turn
   among the habit keys set to `true`: `smoking` 很想抽根烟, `alcoholic` 很想喝一杯, `drug`
   很想抽口大麻, `coffee` 很想喝杯咖啡, `gluttony` 很想吃顿好的, `sugar` 很想吃点甜的, `salty`
-  很想吃点咸的, `spicy` 很想吃点辣的, `hotpot` 很想吃顿火锅, `ice` 很想吃点冰的, `milk_tea` 很想喝杯奶茶, `cooking` 很想下厨做顿饭. With no key `true` it reads 很想放纵一下. Every need at `mid` (a `low`
-  `indulgence` counts the same), or no rating, adds nothing and leaves the prompt
-  unchanged. A judged turn's reply is written with the levels the turn ends with: the
-  levels written to its row (with the needs an accepted give moved taken from the baseline), otherwise the
-  carried levels the judge was shown. A rule-engine turn in a deployment that has the judge
-  uses the carried levels, moved by an accepted give.
-- **The caller** gets the same levels on the `body_state` frame (`needs`, an object or `null`),
-  sent when a give's effect is at work or needs are known, and re-sent on an idempotent
-  replay. `GET …/effects` returns them carried to the moment of the call, or `null` with no
-  rating or no judge, and its `changes_at` says when the response next changes on its own: a
-  need's next step, the end of an event under way or the start of her next period
+  很想吃点咸的, `spicy` 很想吃点辣的, `hotpot` 很想吃顿火锅, `ice` 很想吃点冰的, `milk_tea` 很想喝杯奶茶, `cooking` 很想下厨做顿饭. With no key `true` it reads 很想放纵一下.
+
+  The reply is written with the state the turn ends with: after its message, its label and what
+  she accepted.
+- **Her feelings are never said.** Each feeling at `mid` or `high` adds one fixed line to the
+  reply's `[mood]` block, beside the lines affinity puts there and under the same header (never
+  to be mentioned in the reply), on every turn the level holds:
+
+  | feeling | `mid` | `high` |
+  |---|---|---|
+  | `anxiety` | 你心里有点不踏实，话里会多一点确认 | 你心里发慌，定不下神：语气发紧，容易多想 |
+  | `dejection` | 你有点提不起劲，语气淡淡的 | 你心情很低落：没什么兴致，也不强撑着热情 |
+  | `irritability` | 你有点烦，耐心比平时少 | 你心里很烦：语气冲，但不是冲着对方 |
+  | `fear` | 你心里有点怕，想有人陪着说说话 | 你很害怕，没有安全感：话里发紧，想要有人在 |
+  | `elation` | 你心情不错，话里带着轻快 | 你正高兴着，藏不住：语气上扬，爱接话 |
+  | `play` | 你有点想逗人，话里带点玩笑 | 你玩心很重：爱开玩笑、接梗、故意逗对方 |
+
+  While any of the four negative feelings is at `mid` or above, the lines of `elation` and
+  `play` are left out, so the block never asks for two opposite things. The lines do not depend
+  on the affinity scope, and `[mood]` renders when either source has a line. A reply in the
+  `emotional`, `erotic` or `drowsy` tone has no `[mood]` and carries none of them; on a `mean`
+  turn the `irritability` line is left out ([In a cold war, or on edge](#in-a-cold-war-or-on-edge)).
+- **Reply length.** With `irritability` or `dejection` at `high`, `[reply_length]` drops one
+  tier, as it does on the judge's `listen`. The two do not stack, and the lowest tier stays the
+  lowest.
+- **The tone draws.** Two of them read her state. The needs factor of the `emotional` draw (×3,
+  once) holds when `emotional` or `indulgence` is `high`, or when `anxiety`, `dejection` or
+  `fear` is. And `irritability` at `high` can make a turn `mean`
+  ([In a cold war, or on edge](#in-a-cold-war-or-on-edge)). The draws are in
+  [model-config.md](model-config.md#tones--chat-tones-chat-task-only).
+- **The caller** gets all ten levels on the `body_state` frame (`needs`, an object or `null`):
+  the levels the reply is written with. The frame is sent on every text turn that reaches the
+  judge, and re-sent on an idempotent
+  replay; without the judge it is sent only while a give's effect is at work, with `needs: null`. `GET …/effects` returns them folded to the moment of the call, or `null` before her
+  first judged turn or with no judge, and its `changes_at` says when the response next changes
+  on its own: the next change of a level, the next boundary of her sleep, the end of an event
+  under way or the start of her next period
   ([her cycle](#her-cycle)); `as_of` is the instant it was computed
-  for, so a client can count the wait as a duration. See
+  for, so a client can count the wait as a duration. The next change of a level is looked for in
+  steps of 15 minutes, up to 72 hours ahead. See
   [the message stream](api-reference.md#post-compchatsession_idmessagestream) and
   [the effects route](api-reference.md#get-v2compsessionsession_ideffects).
-- **A voice call** freezes the levels carried to its first turn into the bootstrap snapshot.
-  They render as `此刻的需要：…` inside the `[身体状态]` block, and every turn's `body_state`
-  frame carries the frozen levels. The call never rates or advances them, and a high
+- **A voice call** freezes the levels folded to its first turn into the bootstrap snapshot.
+  The four needs render whole, with no rhythm, as `此刻的需要：…` inside the `[身体状态]` block;
+  her feelings add nothing to its prompt; and every turn's `body_state`
+  frame carries the frozen levels, all ten. The call never moves them, and a high
   `indulgence` names the same thing for the whole call: the pick derives from the snapshot's
   creation time. See
   [the voice turn](api-reference.md#post-compvoicesession_idturnstream).
 - **Not shown to:** `/open` greetings, event messages, image edit and group turns.
 
-The engine acts on needs in one place: the weights of the event draw (below). No ghost rule
-and no image rule reads them. A persona who wants no company is not ghosting-prone by rule;
+The engine acts on her state in three places: the weights of the event draw
+([below](#1-needs-weight-the-kind-pick)), the two tone draws and the reply length. No ghost rule
+and no image rule reads it. A persona who wants no company is not ghosting-prone by rule;
 the judge sees the levels and decides.
+
+## Sleep
+
+A persona whose card sets `timezone` to a valid IANA zone sleeps six hours of every day on that
+clock. The window is computed from the clock whenever it is read; nothing stores it, and it does
+not need the LLM judge. Without a valid `timezone` on the card she does not sleep: the request's
+`user_timezone` and the default zone, which her clock falls back to elsewhere, do not count.
+
+| card `chronotype` | her window, on her clock |
+|---|---|
+| absent, or any other word | 01:00 to 07:00 |
+| `"nightowl"` | 04:00 to 10:00 |
+
+`chronotype` is a key of [the character card](eros-character/eros-character-v1.7.4.md), read
+from `art_metadata` like `timezone`.
+
+**Asleep.** Inside her window she is asleep at a moment when both hold:
+
+- no user message reached her in the 30 minutes before it, in any session of hers;
+- no incident is under way. A background (a trip, an illness) does not keep her up.
+
+Otherwise she is awake. A chat that runs past bedtime keeps her up, and she is asleep once it
+has been quiet for 30 minutes. An incident that ends inside the window leaves her asleep from
+its end, if it has been quiet that long.
+
+**What it does to her state.** Over the stretches she is asleep her mood returns to her
+temperament three times as fast, time away adds nothing to `social`, and the wait for an answer
+ends ([Time between turns](#time-between-turns)). For the fold, those stretches are her window
+from 30 minutes after the message of the stored state, less the incidents.
+
+**A message while she sleeps.** A 1:1 chat turn whose message arrives while she is asleep wakes
+her, and the turn runs as any other. The judge is not told, so sleep adds no path to silence.
+
+- **Woken turns.** The waking turn is one, and so are the turns that follow it in the same run
+  of messages, each within 30 minutes of the one before, while the clock is still inside the
+  window. A turn of a run that began before the window is not: that chat kept her up.
+- **The line.** On a woken turn the reply prompt carries one fixed line under her clock in
+  `[now]`, so the reply keeps knowing what hour it is for her:
+
+  ```
+  现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意
+  ```
+
+  Every tone's reply carries it, the `emotional`, `erotic` and `drowsy` ones included.
+- **The cost.** In a deployment that runs the judge, the first waking of a window adds
+  `irritability` +0.12 to her state; a second waking in the same window adds nothing.
+- **No tone.** `drowsy` stays what it is, her first reply after waking beside the user
+  ([When she wakes beside you](#when-she-wakes-beside-you)).
+
+**What pauses.**
+
+- The events route draws nothing while her clock is inside the window, whether she is asleep or
+  kept up, and answers `{"event": null, "message": null}`; a repeat of an `event_key` that
+  already drew still returns its event. An incident or a background already under way runs on.
+- On a woken turn she raises no ask: none of the kinds is checked at the end of the turn
+  ([When she asks](#when-she-asks)). The check that starts or ends a cold war is made as on any
+  other turn. A turn of a chat that kept her up is an ordinary turn.
+
+Group chat, voice calls and `/open` do not look at her sleep.
+
+**The caller** reads it on `GET …/effects` as `sleep`: `{"asleep": bool, "until": timestamp}`,
+or `null` for a persona who does not sleep. Asleep, `until` is when she wakes, the end of her
+window. Awake, it is when she next falls asleep with nothing new happening: the start of her
+next window or, inside a window, 30 minutes after the last message or the end of the incident
+under way, whichever is later. `changes_at` counts it. A BYOC persona's card is not open outside
+a turn, so her `sleep` is `null`.
+
+**Not the `napping` event.** `napping` (小睡) is a life event: an [offline kind](#offline-kinds)
+of one to four hours, drawn like any other, during which she does not answer and after which she
+explains. Her night's sleep is no event: it has no row, and a message ends it and is answered
+as at any other hour.
+`asleep_together` is the event the two fall asleep in
+([together actions](#showering-bathing-and-the-sauna-together)).
 
 ## Life events
 
@@ -356,6 +574,9 @@ eligible kind drops out of the first stage and the others share its weight.
   session of the persona: she is out with the user, or back with the date not yet in her memory
   ([activities.md](activities.md#what-pauses)). A repeat of an `event_key` still returns its
   event.
+- While the clock of a persona who sleeps is inside her sleep window, no draw happens either,
+  whether she is asleep or kept up ([Sleep](#sleep)). A repeat of an `event_key` still returns
+  its event.
 - This is per persona instance across all its sessions: she has one life. A draw reads the
   instance's events of the last 90 days, the longest cooldown there is, and for her cycle the
   newest `period` and `period_scare` rows, however old.
@@ -407,7 +628,7 @@ weight and never lifts a gate.
 | `raining`, `snowing`, `thundering`, `want_to_see_sea` | her world is not `undersea` ([world rules](#world-rules)), beside the gates `snowing` and `thundering` have above |
 | `gaming` | the persona's `art_metadata.gaming` is not `"none"` |
 | `having_sex` | the persona's `art_metadata.sex_addict` is `true`; in `eros_first` an absent key reads as `true` |
-| `away_from_phone`, `busy`, `in_battle`, `asleep`, `bros_gathering`, `sis_gathering`, `having_sex`, and `out_shopping` for a female persona | the ghost protections allow it (see [below](#offline-kinds)) |
+| `away_from_phone`, `busy`, `in_battle`, `napping`, `bros_gathering`, `sis_gathering`, `having_sex`, and `out_shopping` for a female persona | the ghost protections allow it (see [below](#offline-kinds)) |
 
 `just_have_sex` reads only the rung: it has no romance-compatibility check, unlike `strip`.
 
@@ -420,7 +641,7 @@ The rung (1 to 3) is read from the session's affinity, time-decayed as in a chat
 
 ### Persona settings
 
-Fifty-one keys in the persona genome's `art_metadata`, read by the engine and written by whoever
+Fifty-two keys in the persona genome's `art_metadata`, read by the engine and written by whoever
 authors the persona, sit beside `gender`, `birthday` and `timezone`:
 
 | key | value | effect |
@@ -434,13 +655,13 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; it also sets the chemistry tier [a bath together](#a-bath-together) needs. In `outbreak` an absent key reads as `true` ([world rules](#world-rules)) |
 | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)). With `outdoor` or `indoor` it is the key every together action of the outdoor group rolls on before the judge, after the action's own key ([what she loves and dislikes](#what-she-loves-and-dislikes)); any other value reads as `neutral` |
-| `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)) |
+| `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and with `tones.mean` above 0 a `true` lets a high `irritability` alone make a turn `mean` ([in a cold war, or on edge](#in-a-cold-war-or-on-edge)) |
 | `setting` | `"modern"` (default) and eighty-one more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"` and `"artists"` weigh kinds, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: how fast `indulgence` comes back ([drift](#drift-between-ratings)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`. In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`. In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, a `seafood_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.3.md#the-trait-sentences)) |
+| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.4.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
 | `narcissistic` | `true`, `false`, absent (default) | within `short`: `true` weighs `taking_selfie` 3 times, and adds a sentence to her reply prompt |
 | `fear_heat` | `true`, `false`, absent (default) | within `short`: `true` weighs `want_hot_spring` and `want_sauna` a third, so she seldom asks for what she then turns down: she refuses the user's sauna, hot spring, sunbathing and hot pot two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). It adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it |
@@ -460,6 +681,7 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `water` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `want_to_play_water` and `want_to_swim` 3 times, `dislike` a third. With `love` or `dislike` it is the key a `swim_together` rolls on before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
 | `tv`, `radio` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `watching_tv` (`tv`) or `listening_to_radio` (`radio`) 3 times, `dislike` a third ([television, radio and the paper](#television-radio-and-the-paper)). `love` and `dislike` each add a sentence to her reply prompt |
 | `jewelry` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads it. With `love` or `dislike` it is the key a `give` of `jewelry`, `necklace` or `gem` rolls on before the judge, ahead of `loves_money`, and the key of an `ask_wear_accessory` of `necklace` or `earrings` ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
+| `chronotype` | `"nightowl"`; absent (default) or any other word is the ordinary pattern | which six hours of the card's clock she sleeps: 01:00 to 07:00, or 04:00 to 10:00 for a night owl. It does nothing without a valid `timezone` on the card, which is what makes her sleep at all ([Sleep](#sleep)). No event's draw reads it and it reaches no prompt |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
 flight attendant with both `true` travels often, works her trips as before, and spends her
@@ -492,7 +714,7 @@ means out in the open air: a shop, a class, an office or a gallery is not outdoo
 | indoor | `showering`, `bathing`, `admiring_art`, `want_sauna`, `using_toilet`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_superior`, `scolded_by_client`, `hit_superior`, `hit_client`, `doing_makeup`, `changing_clothes`, `creating`, `watching_tv` | `reading`, `gaming`, `want_to_go_home`, `got_hit_by_superior`, `got_hit_by_client` |
 | neutral | every other `short` kind, the sex kinds, `streaking`, `want_quarrel`, `raining`, `thundering`, `snowing` and `flash_of_inspiration` among them | every other `mid` kind |
 
-Every kind that can take her offline (`asleep`, `in_battle`, `busy`, `away_from_phone`,
+Every kind that can take her offline (`napping`, `in_battle`, `busy`, `away_from_phone`,
 `out_shopping`, the gatherings, `having_sex`) is neutral, so `outdoorsy` never changes how
 often she is out of reach. It multiplies with the other factors on the same kind and changes
 no gate, cooldown or length, nor how often each category comes up.
@@ -507,7 +729,8 @@ category and sets how long her period lasts; after her first period, the one the
 her, the rest come on [her cycle](#her-cycle). `prefer_trip` raises the odds of a trip, not
 its frequency: the weekly category cooldown holds.
 
-The twelve habit keys reach the draw through the drift of `indulgence`, and three of them
+The twelve habit keys reach the draw through where `indulgence` rests and how fast it returns
+([time between turns](#time-between-turns)), and three of them
 (`smoking`, `alcoholic`, `drug`) also gate the habit kinds
 ([below](#getting-lost-her-habits-and-sex)). The judge's
 persona block (`[角色人格]`) does not list them, so she does not bring up tobacco, alcohol,
@@ -630,7 +853,7 @@ is refused with `409 wrong_channel`.
 
 ### How she tells it
 
-Every kind is told in one proactive message, except `away_from_phone`, `asleep`, `having_sex`, the two
+Every kind is told in one proactive message, except `away_from_phone`, `napping`, `having_sex`, the two
 gatherings, and `busy`, `in_battle` and a female persona's `out_shopping` below intimacy rung 2
 ([below](#offline-kinds)). It is generated by the
 same companion model path as a reply (persona, history window, memory recall, `[now]`), with
@@ -848,14 +1071,25 @@ The roll, against the key's value, is made on a 1:1 text turn without a user act
 There is no romance condition and no chemistry floor. `drowsy` comes after `mean` and before
 `erotic`. The message's rows carry `metadata.tone = "drowsy"`.
 
-### In a cold war
+### In a cold war, or on edge
 
 While the deployment has [`tones.mean`](model-config.md#tones--chat-tones-chat-task-only) above
-0 and the session's [cold war](affinity-model.md#the-cold-war) is on, a 1:1 text turn without a
-user action is written in the `mean` tone with the key's probability: the default reply with its
-history, `[reply_length]` at its lowest tier, and one `[this_turn]` line set by the pair's bond
-tier (the closer the pair, the less she explains). The turn that starts the cold war and the
-message that announces it are not `mean`; a date's turns during a cold war are. `mean` comes
+0, a 1:1 text turn without a user action is written in the `mean` tone with the key's
+probability when one of these holds. The first that holds sets the turn's one `[this_turn]`
+line:
+
+| cause | `[this_turn]` line |
+|---|---|
+| the session's [cold war](affinity-model.md#the-cold-war) is on | one of three, set by the pair's bond tier (the closer the pair, the less she explains) |
+| `irritability` is `high` and her patience with the user is already low: the `patience` axis is in scope and under 0.35, the reading that puts the impatient line in `[mood]` | `你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短` |
+| `irritability` is `high` and the card says `moody: true` ([persona settings](#persona-settings)) | `你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短` |
+
+`mean` is aimed at the user, so being on edge alone draws nothing: without a cold war it takes
+her low patience with the user or a moody persona as well. The reply is the default reply with
+its history, `[reply_length]` at its lowest tier and that one line in `[this_turn]`; its
+`[mood]` leaves out the `irritability` line, which says her temper is not aimed at the user
+([where the state shows up](#where-the-state-shows-up)). The turn that starts the cold war and
+the message that announces it are not `mean`; a date's turns during a cold war are. `mean` comes
 before every other tone. The message's rows carry `metadata.tone = "mean"`.
 
 Her replies are part of what the judge reads, and a cold war ends on three judged turns above the
@@ -864,7 +1098,7 @@ lowest patience level, so it may last longer with the tone on.
 ### Offline kinds
 
 Eight drawable kinds make a persona unreachable while they last: `away_from_phone`, `busy`,
-`in_battle`, `asleep`, `bros_gathering`, `sis_gathering`, `having_sex` and, for a female persona only,
+`in_battle`, `napping`, `bros_gathering`, `sis_gathering`, `having_sex` and, for a female persona only,
 `out_shopping`. Offline is how she behaves while the event lasts, not a category:
 `busy` is `mid` by length and offline by behaviour. They share the same gates, the same
 silence, the same exemptions and the same explanation afterwards; they differ in wording and
@@ -874,13 +1108,14 @@ historical or fantasy persona as a real fight. A stored `taking_space` is offlin
 persona and rides the same machinery ([stored data of the ask for
 space](#where-the-choice-is-stored)), and so does `taken_away`, the twelve hours a declined
 `bail_out` places ([the arrest](#the-arrest)). The kinds and their durations are in
-[the events route](api-reference.md#post-v2compsessionsession_idevents).
+[the events route](api-reference.md#post-v2compsessionsession_idevents). Her night's sleep is not
+an offline kind: a message wakes her and the turn runs as usual ([Sleep](#sleep)).
 
 **Announced or silent.** Which kinds are offline, and which are told when they start:
 
 | kind | who goes offline | told |
 |---|---|---|
-| `away_from_phone`, `asleep` | every persona | never |
+| `away_from_phone`, `napping` | every persona | never |
 | `busy`, `in_battle` | every persona | from intimacy rung 2; silent below |
 | `out_shopping` | a female persona; any other persona keeps replying | a female persona from rung 2 and silent below; any other persona at every rung, as an ordinary incident |
 | `bros_gathering`, `sis_gathering` | every persona | never; she explains afterwards |
@@ -926,7 +1161,7 @@ judge and without the ghost score. An announced `busy`, `in_battle` or `out_shop
   and the judge's own ghost vetoes are untouched. The silence is circumstance, not her reading
   of the user.
 - The turn is three frames, `meta(ghost)`, `done`, `final`. No judge ran, so there is no
-  `reasoning` frame and no `body_state` frame, and no needs are rated.
+  `reasoning` frame and no `body_state` frame, and her state is not stored.
 - `/open` returns `greeting: null` without generating. The check happens before generation; a
   stretch that starts while a greeting is being generated does not stop it.
 
@@ -959,14 +1194,14 @@ While `E` is unexplained, every persona message generated in `S` carries the lin
 turn's reply, an `/open` greeting or an event message. Its text is the kind's own: what kept
 her away, and that she only now sees what was sent. The judge's `[近期事件]` line ends with
 `{label}（{span}前结束，期间对方的消息你没有回）`, such as
-`睡着了（2 小时前结束，期间对方的消息你没有回）`. The first assistant row with text written
+`小睡（2 小时前结束，期间对方的消息你没有回）`. The first assistant row with text written
 after `E` ended closes it; an image-only reply does not. A reply the persona wrote inside the window (an action turn) does not, and
 neither does the announcement of `busy`, `in_battle` or `out_shopping`: it was written when the
 event started, before it ended. The text of every kind is in
 [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge).
 
 ```
-- 刚才：睡着了，对方那时发来的消息你现在才看到
+- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到
 ```
 
 The gatherings are never announced, so this is where she accounts for them:
@@ -1018,7 +1253,7 @@ both texts share the one line, the offline text first, joined by `；`, and the 
 items in the same order:
 
 ```
-- 刚才：睡着了，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场
+- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场
 ```
 
 ### Her cycle
@@ -1257,7 +1492,7 @@ when that did not refuse. Her world comes first too: in a world without `fightin
 `naturism`, `risky` or `underwear` rolls ([world rules](#world-rules)). `dance`, `naturism`, `risky` and `outdoorsy` reach no prompt: a persona whose love of
 dancing should colour her talk says so in her persona text. `bet`, `underwear`, `fighting`,
 `camping`, `sea_activities`, `water`, `jewelry`, `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat` each add a sentence to her reply prompt
-([the character card](eros-character/eros-character-v1.7.3.md#the-trait-sentences)), and the roll
+([the character card](eros-character/eros-character-v1.7.4.md#the-trait-sentences)), and the roll
 reads them as it reads the others. `fighting` reads neither a quarrel nor a hunt, and no fear reads
 a fight, a spar or a camp.
 
@@ -1737,17 +1972,18 @@ and riding the train are general actions whose refusal drops chemistry and that 
 reads; the house takes an hour, the train two to three.
 Hot pot behaves as `drink_together` does, a habit action (below). The disco, the house and the
 train fit only the worlds that have them ([her world](#her-world)). None of the seven has a naturism
-counterpart. `mushroom_together` hands her nothing: it reads no habit key, moves no need and
-leaves no lingering effect.
+counterpart. `mushroom_together` hands her nothing: it reads no habit key and leaves no
+lingering effect, and its event moves her state as any together event's does
+([events move her state](#2-events-move-her-state)).
 
 `smoke_together`, `smoke_weed_together` and `drink_together` have her take one `cigarette`,
 `herb` or `alcohol`, and count as a give of it for three things only: the habit roll
-([persona settings](#persona-settings)), the needs an accepted one moves
-([gives move needs](#gives-move-needs)) and the lingering effect it leaves
+([persona settings](#persona-settings)), what the event an accepted one places does to her state
+([events move her state](#2-events-move-her-state)) and the lingering effect it leaves
 ([the send route](api-reference.md#post-compchatsession_idmessagestream)). A refusal of a
 `smoke_together` or `drink_together` drops chemistry, not bond; a `smoke_weed_together` is a
 thrill action, and its refusal drops bond. `hotpot_together` has her take one `cuisine` and counts
-as a give of it for the needs and the lingering effect, which read it as one unnamed dish (1 道菜,
+as a give of it for her state and the lingering effect, which reads it as one unnamed dish (1 道菜,
 `{"item": "cuisine", "quantity": 1}`); its habit roll reads `hotpot` and `diet`, never `gluttony`, and its refusal drops
 chemistry. No moment is written to
 [the journal](memory-layers.md#the-journal).
@@ -1758,8 +1994,8 @@ her to cook with the user. The four treats behave as `drink_together` does and c
 `hotpot_together` does: general habit actions of an hour, in every world, not in water, with no
 naturism counterpart, so `fkk` puts both of them naked for any pair. None carries a field. A meal
 and cooking have her take one `cuisine` and a milk tea one `milk_tea`, whoever pays, and each
-counts as a give of it for the habit roll ([persona settings](#persona-settings)), the needs it
-moves (a milk tea moves none) and the lingering effect, which reads it as one unnamed dish or
+counts as a give of it for the habit roll ([persona settings](#persona-settings)), what its
+event does to her state (a milk tea is an ordinary gift there) and the lingering effect, which reads it as one unnamed dish or
 one milk tea (`{"item": "cuisine", "quantity": 1}`, `{"item": "milk_tea", "quantity": 1}`); nothing
 marks it as a treat. `cook_together`'s roll reads `cooking`
 and `diet`, never `gluttony`. The two asks that she pay take `loves_money` as one more reason
@@ -1792,9 +2028,10 @@ any, and none has a naturism counterpart, so `fkk` puts both of them naked for a
   `outdoorsy` when `camping` is `neutral`, and it is one of the outdoor actions whose refusal drops bond ([what a refusal costs](#what-a-refusal-costs)).
 - **A barbecue** is a habit action as `treat_meal` is: she takes one `cuisine`, which counts as a
   give of it for the habit roll (`gluttony` `false` or `diet` `true`,
-  [persona settings](#persona-settings)), the needs it moves and the lingering effect
+  [persona settings](#persona-settings)) and the lingering effect
   (`{"item": "cuisine", "quantity": 1}`). It is in the outdoor group: when the habit roll does
-  not refuse it, it rolls on `outdoorsy`. `fear_heat` does not read it, and a refusal drops
+  not refuse it, it rolls on `outdoorsy`, and its event moves her state as an outdoor event's
+  does, not as a give's ([events move her state](#2-events-move-her-state)). `fear_heat` does not read it, and a refusal drops
   chemistry.
 - **Hunting** is a thrill action of two to three hours, rolled on `risky`. The engine decides
   nothing about a catch, and a hunt tears nothing in `battle_maidens`.
@@ -1819,7 +2056,7 @@ world, and none happens in water, so her period rolls nothing for any.
   chemistry drop ends ([below](#when-chemistry-falls-the-intimate-event-ends)).
 - **Seafood** is a habit action as `bbq_together` is, one hour long: she takes one `cuisine`,
   which counts as a give of it for the habit roll (`gluttony` `false` or `diet` `true`,
-  [persona settings](#persona-settings)), the needs it moves and the lingering effect
+  [persona settings](#persona-settings)), what its event does to her state and the lingering effect
   (`{"item": "cuisine", "quantity": 1}`). It stays in the general group, so `outdoorsy` does not
   read it. `fear_heat` does not read it, and a refusal drops
   chemistry. It has no naturism counterpart, so `fkk` puts both of them naked for any pair.
@@ -2703,7 +2940,7 @@ No word is a country, a region or a city of today, and a finer worldview is writ
 is `modern`, or `nature`, `steppe` or `seaside` when she lives off the land, with the place in her
 `backstory` and her clock in `timezone`. Fifty-seven of the words are places and twenty-five are
 premises ([several worlds](#several-worlds)). What each world is is in
-[the character card](eros-character/eros-character-v1.7.3.md#the-worlds). `setting` may also be an
+[the character card](eros-character/eros-character-v1.7.4.md#the-worlds). `setting` may also be an
 array of those words, up to five places and eight premises: she then lives in all of them at once
 ([several worlds](#several-worlds)). The rest of this section, down to that heading, is said of a
 card that names one world.
@@ -3074,7 +3311,7 @@ among them still takes it away ([several worlds](#several-worlds)).
   style is refused.
 - **How she sees getting by.** Her reply prompt gains one trait sentence, the last of them:
   `你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`
-  ([the trait sentences](eros-character/eros-character-v1.7.3.md#the-trait-sentences)). The voice
+  ([the trait sentences](eros-character/eros-character-v1.7.4.md#the-trait-sentences)). The voice
   prompt does not carry it, as it carries no trait sentence.
 
 No other class has an effect of its own.
@@ -3171,6 +3408,8 @@ background, hospital included, where the cue opens with the background as every 
 does: `（你正在住院。你现在很想出门走走。）`. Both join `prefer_events`' vocabulary like any
 `mid` kind. A high `outing` weighs `want_to_go_out` 3 times and a low one `want_to_go_home`;
 a high `indulgence` weighs `want_to_go_out` twice ([below](#1-needs-weight-the-kind-pick)).
+When it starts, `want_to_go_out` raises `outing` and `want_to_go_home` lowers it
+([events move her state](#2-events-move-her-state)).
 
 ### Next to `/open`
 
@@ -3194,8 +3433,15 @@ offline kind or a date is under way.
   newest `period` and `period_scare` rows however old they are.
 - The message is a row of `engine.chat_messages` with `metadata.proactive = 'event'`; the
   event's kind and times live in `persona_events`.
-- Needs live on the rated user row, as `metadata.needs`, with a partial index
-  (`chat_messages_needs_idx`) that keeps the newest-rating read an index probe per session.
+- Her state lives on the user row of each turn that stored it, as `metadata.needs`: a snapshot
+  with `v: 2`, the ten values (`base`) and the ten moods under them (`mood`), the recent labels
+  with their times (`labels`), what `fear_*` labels have added in the current run (`fear_run`),
+  whether the turn ended with her speaking (`replied`), how often the reply has said each need
+  (`voiced`) and when a message last woke her (`woke_at`). Levels are not stored. A partial index
+  (`chat_messages_needs_idx`) keeps the newest-state read an index probe per session. A read
+  passes over a snapshot whose `v` it does not know and uses the newest one it understands. A
+  value without `v`, holding the four needs as levels, reads as a state with each need in the
+  middle of its band (0.25, 0.50, 0.75) and everything else at rest.
 - Stored `taking_space` and `fell_out` rows are rows of `persona_events` like any other, with
   `message_id` NULL; the choice that wrote them lives in `engine.life_choices`
   ([below](#where-the-choice-is-stored)).
@@ -3242,30 +3488,57 @@ steers which kind comes up, never whether a category does. The factors, from
 
 The `indulgence` rows are a factor of their own and multiply with the rows above: `outing` and
 `indulgence` both `high` weigh `want_to_go_out` ×6, and `indulgence` and `emotional` both
-`high` weigh `irritable` ×4. `social` weights nothing. The factors apply only when the
-deployment runs the judge and the persona has a rating, carried to the moment of the call;
+`high` weigh `irritable` ×4. `social` and the six feelings weight nothing. The factors apply only when the
+deployment runs the judge and the persona has a stored state, folded to the moment of the call;
 otherwise every factor is 1. A factor is not a gate: a kind weighted ×3 still has to be
 eligible.
 
-### 2. Events never change a stored need
+### 2. Events move her state
 
-Nothing writes a need from an event. The judge reads the `[近期事件]` line, and a give's
-`[用户动作]` and later `[身体状态]` lines, and rates the needs itself with them in view; the
-reference judge prompt in `examples/model_config.toml` tells it to start from `[需求]` and to
-take the conversation, `[近期事件]`, `[身体状态]` and the elapsed time into account. If the
-judge abstains (`needs: null`), the previous rating keeps drifting whatever happened. The one
-write that is not the judge's is an accepted give's move of two needs
-([Gives move needs](#gives-move-needs)), and it replaces the judge's rating of just those.
+An event moves her state once, when it starts, by its kind. Nothing is written for it: a read
+folds in every event of the instance that started after the stored state, each at its
+`started_at` ([Time between turns](#time-between-turns)). The deltas are nominal
+([Who moves it](#who-moves-it)), from `event_deltas` in `crates/eros-engine-core/src/needs.rs`:
 
-### 3. An offline stretch writes no rating
+| kinds | deltas |
+|---|---|
+| `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client` | `irritability` +0.20, `dejection` +0.10 |
+| `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client` | `irritability` +0.20, `dejection` +0.10, `fear` +0.15 |
+| `irritable` | `irritability` +0.25 |
+| `ex_message`, `ex_wants_back` | `anxiety` +0.12, `emotional` +0.15 |
+| `unwell`, `sick`, `hospitalized`, `post_surgery` | `dejection` +0.12, `emotional` +0.15 |
+| `period_scare`, `pregnancy_scare` | `fear` +0.25, `anxiety` +0.20 |
+| `got_lost`, `missed_ride` | `anxiety` +0.10, `irritability` +0.10 |
+| `want_to_quit_job`, `pondering_life` | `dejection` +0.10 |
+| `want_to_go_out` | `outing` +0.25 |
+| `want_to_go_home` | `outing` −0.25 |
+| `bros_gathering`, `sis_gathering` | `social` −0.20, `elation` +0.10 |
+| `flash_of_inspiration` | `elation` +0.20 |
+| `on_a_date`, `traveling_together` | `outing` −0.25, `social` −0.15, `emotional` −0.10, `elation` +0.20 |
+| `having_sex_together`, `asleep_together` | `emotional` −0.15, `anxiety` −0.10 |
+| `quarreling_together` | none: a quarrel the two play out is a story |
+| a together kind of the outdoor group ([together-action groups](#together-action-groups)), `barbecuing_together` included | `outing` −0.25, `social` −0.10, `elation` +0.10 |
+| a together kind that stands for a give of an item: `smoking_together`, `smoking_weed_together`, `drinking_together`, `eating_hotpot_together`, `eating_together`, `cooking_together`, `eating_seafood_together`, `formal_dinner_together`, `drinking_milk_tea_together` | the give's row ([Gives move needs](#gives-move-needs)), and `social` −0.10 |
+| any other together kind | `social` −0.10 |
+| any other kind | none |
 
-A turn silenced by an offline kind runs no judge, so it rates nothing. The last rating keeps
-drifting through the stretch, and the first judged turn afterwards is shown it carried across
-all of it: after a long stretch she reads lonelier than before.
+A kind takes the first row it matches, reading down. A together kind moves her state whoever
+asked: the user's accepted together action, an accepted date and the user's yes to her own ask
+all place the same rows.
 
-Put together, the two form a loop with the judge in the middle: a persona who wants to go out
-is likelier to draw `want_to_go_out`; the event reaches the judge's context; the judge rates
-`outing` again.
+The judge still reads the `[近期事件]` line, and a give's `[用户动作]` and later `[身体状态]`
+lines, for everything it decides; it rates none of this.
+
+### 3. An offline stretch stores no state
+
+A turn silenced by an offline kind runs no judge, so it stores nothing and its message is no
+input: no label, no contact, and no end to a wait for an answer. Through the stretch the fold
+goes on from the last stored state, and the first judged turn afterwards is shown the result:
+after a long stretch she reads lonelier than before.
+
+Put together, the two form a loop: a persona who wants to go out
+is likelier to draw `want_to_go_out`; the event raises `outing` when it starts; going out with
+the user, on a date or in an outdoor together action, brings it down.
 
 ## Life choices
 
@@ -3317,6 +3590,9 @@ the committed, time-decayed state, and every kind also needs:
   never triggers one, because the resolution endpoint refuses BYOC.
 
 The triggers are engine math over committed state; no judge takes part.
+
+On a woken turn ([Sleep](#sleep)) a cold war still starts or ends as on any other turn, and no
+kind is checked: she raises no ask.
 
 ### Her ask and its delivery
 
@@ -3773,8 +4049,9 @@ for a formal dinner; her replies at resolution use the resolution request's own 
 | ignore | `ignored` | none | nothing | none of its own: the turn runs as any other |
 | lapse | stays `pending`, reads as expired | none | nothing | none |
 
-An accept takes nothing: no need moves and nothing lingers, since the meal is her invitation, not
-a give.
+An accept takes nothing and nothing lingers, since the meal is her invitation, not
+a give. The event it places moves her state as the meal's kind does
+([events move her state](#2-events-move-her-state)).
 
 **The meal.** `eating_together` (和对方一起吃饭) is the kind the user's `treat_meal` and
 `ask_treat_meal` place, a `short` incident of one hour. `formal_dinner_together`
@@ -3878,7 +4155,8 @@ choice's session with the two wordings in
 
 | | Without `[tasks.pde_decision].filter_prompt` |
 |---|---|
-| Needs | none: no rating, no lines, `needs: null`, no draw factors |
+| Needs | none: no state, no lines, `needs: null`, no draw factors; the `mean` tone is drawn in a cold war only |
+| Sleep | works by her card's clock: a message wakes her and the reply carries the line, the events route draws nothing inside her window, a woken turn raises no ask, and `GET …/effects` returns `sleep`. There is no state for it to act on |
 | The draw | works, with no needs factors |
 | An event's message | generated and told as usual |
 | `正在经历` and `刚才` | reach replies, `/open` greetings and event messages |
@@ -3890,12 +4168,19 @@ choice's session with the two wordings in
 | Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
 | A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll still rolls; past them the rule engine accepts |
 | `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the rule engine accepts |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to drift, name or weigh them |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to return, name or weigh them |
 
 ## Code pointers
 
-- `crates/eros-engine-core/src/needs.rs`: the levels, the drift constants, `Habits`, `carried`,
-  `after_give` (the give's move).
+- `crates/eros-engine-core/src/drives.rs`: the ten dimensions (`Dim`), `params` (where each
+  rests and how fast it returns), `level`, `Label` and `Label::deltas`, `apply_deltas` (the
+  nominal deltas), `apply_turn` (what a turn's message does) and `advance` (the fold), with the
+  constants of habituation, the timing signals, the mood, time away and the unanswered wait.
+- `crates/eros-engine-core/src/needs.rs`: `Habits`, `levels`, `voice` and `unvoiced` (the rhythm
+  of the needs line), `give_deltas`, `accepted_deltas` and `event_deltas` (the tables), `stored`
+  and `snapshot_json` (the stored form), `next_level_change`.
+- `crates/eros-engine-core/src/sleep.rs`: `Chronotype`, `windows` and `window_at`,
+  `asleep_spans`, `run_start` and `arrival` (what a message finds in her window), `status`.
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
   the passion gate and a machine's toilet; `world_ruled_out`, what her world refuses, and
@@ -3935,7 +4220,7 @@ choice's session with the two wordings in
 - `crates/eros-engine-core/src/cycle.rs`: her cycle, `state`, `next_period_start` and the
   constants.
 - `crates/eros-engine-server/src/routes/session_events.rs`: the events route, the draw's
-  inputs, the offline gates.
+  inputs, the offline gates, the pause inside her sleep window.
 - `crates/eros-engine-server/src/routes/life_choices.rs`: the resolution endpoint.
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`: the `life_choice` field on the delta.
 - `crates/eros-engine-server/src/pipeline/proactive.rs`: the event message and the choice's
@@ -3959,14 +4244,21 @@ choice's session with the two wordings in
   accepted `ask_strip` goes.
 - `crates/eros-engine-core/src/tone.rs`: `at_work` and `focused_probability`, the chance of a
   `focused` turn; `EroticGate`, `fixed_erotic_probability` and `everyday_erotic_probability`,
-  the conditions and the chance of an `erotic` message; `mean_probability` and
-  `drowsy_probability`, the chance of a `mean` and of a `drowsy` turn.
+  the conditions and the chance of an `erotic` message; `emotional_probability` and its needs
+  factor; `mean_cause` and `mean_probability`, why and how often a turn is `mean`;
+  `drowsy_probability`, the chance of a `drowsy` turn.
 - `crates/eros-engine-store/src/events.rs::just_woke`: whether she just woke beside the user.
-- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`: the needs read and write (the
-  accepted give's move goes through `after_give`), the `[需求]` and `[近期事件]` lines
+- `crates/eros-engine-server/src/pipeline/stream.rs::run_stream`: the read of her state, what
+  her night makes of the message (`sleep::arrival`), the turn's own inputs and the write
+  (`apply_turn`, `accepted_now`, `QUICK_REPLY_SECONDS`, `HOT_CONVERSATION_MESSAGES`), the
+  `[需求]` and `[近期事件]` lines
   (`build_pde_ctx`), the offline branch ahead of the judge, the give roll's refusal
-  (`apply_give_refusal`), `body_state_frame`.
-- `crates/eros-engine-server/src/prompt.rs`: `needs_line`, `events_judge_text`,
+  (`apply_forced_refusal`), `body_state_frame`.
+- `crates/eros-engine-server/src/pipeline/handlers.rs::load_state`: the fold of the newest stored
+  state to the reader's moment, with the events and the nights since.
+- `crates/eros-engine-server/src/prompt.rs`: `needs_line`, `feeling_lines` and `OwnState` (her
+  feelings in `[mood]`, the shorter reply, the line of a woken turn), `mean_line`,
+  `persona_sleeper` (who sleeps, and which hours), `events_judge_text`,
   `events_reply_text`, `just_now_text`, `persona_traits`, `persona_habits`, the `[character_state]` lines and the
   event lines under `[now]`; `water_clothing`, the engine-written `[此刻穿着]`, and `intimacy`,
   the `[亲密]` section; `COAT_LINE`, `coat_applies` and `is_naked_line`, the coat and the test that
@@ -3974,11 +4266,13 @@ choice's session with the two wordings in
 - `crates/eros-engine-server/src/pipeline/stream.rs::coat_over`: when the coat goes on and comes
   off; `crates/eros-engine-store/src/chat.rs::ChatRepo::strip_accepted_between`: the accepted
   `ask_strip` or `strip` it reads.
-- `crates/eros-engine-server/src/routes/session_effects.rs`: `GET …/effects`.
+- `crates/eros-engine-server/src/routes/session_effects.rs`: `GET …/effects`, with `sleep` and
+  `changes_at`.
 - `crates/eros-engine-server/src/pipeline/voice.rs`: the bootstrap's needs.
 - `crates/eros-engine-store/src/events.rs::EventRepo`: `insert`, `insert_preempting_in_tx`,
   `by_key`, `recent`, `current`, `backgrounds_at`, `unexplained_offline`,
-  `unreturned_separation`, `unresolved_scare`.
+  `unreturned_separation`, `unresolved_scare`; `started_between` and `incidents_between`, the
+  events a fold takes in and the incidents that keep her up.
 - `crates/eros-engine-store/src/story.rs::StoryRepo`: `life_events`, `life_choices`, and
   `chat_evidence` without proactive rows.
 - `crates/eros-engine-server/src/pipeline/story.rs`: `load_evidence` and the story payload's
@@ -3989,7 +4283,9 @@ choice's session with the two wordings in
   `resolve_in_tx`, `settled`, `settled_since`, `answered_since`, `asked_since`, `streak_anchor`.
 - `crates/eros-engine-store/src/affinity.rs::AffinityRepo`: `persist_life_choice_drop_in_tx`,
   `last_judged_endpoints`, `latest_status_change`, `write_relationship_in_tx`, `set_cold_war`.
-- `crates/eros-engine-store/src/chat.rs::ChatRepo`: `set_needs` and `latest_needs`; `latest_scopes`,
+- `crates/eros-engine-store/src/chat.rs::ChatRepo`: `set_needs` and `latest_needs`;
+  `turn_timing`, `user_message_times` and `last_user_message_at`, the times the timing signals
+  and her sleep read; `latest_scopes`,
   the scopes the romantic choices judge a pair by.
 - `crates/eros-engine-store/migrations/0000_baseline.sql`: the events and choices
   tables, the needs index, and the widened affinity `event_type` check (folded

@@ -491,6 +491,14 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7.4: [eros-character-v1.7.4.md](eros-character-v1.7.4.md).
+It adds the `chronotype` key, which six hours of her day she sleeps. The
+engine reads a card of every version by 1.7.4's rules: a card that sets a valid
+`timezone` sleeps ([her sleep](eros-character-v1.7.4.md#her-sleep)), the
+life-event kind of a nap is `napping`, in `prefer_events` above too, and
+`moody` above also lets a `mean` turn be drawn outside a cold war
+([the migrating guide](../migrating/v3-2-0-need-system-2-0-and-sleep.md)).
+
 - **1.7.3** adds six taste keys, `sea_activities`, `water`, `charity`, `tv`,
   `radio` and `jewelry`, and two values of `setting`, the premise `undersea`
   and the place `video_game`: eighty-two in all. Three more life-event kinds

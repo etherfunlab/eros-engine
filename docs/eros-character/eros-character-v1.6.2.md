@@ -257,8 +257,8 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.3: [eros-character-v1.7.3.md](eros-character-v1.7.3.md).
-The engine reads a card of every version with 1.7.3's world list: a `setting`
+The current version is 1.7.4: [eros-character-v1.7.4.md](eros-character-v1.7.4.md).
+The engine reads a card of every version with 1.7.4's world list: a `setting`
 value above that is not among its eighty-two reads as `modern`, `steppe` is the
 grassland of today, and `ancient` and `uncanny_powers` are premises (the migrating guides for
 [v3.0.0](../migrating/v3-0-0-the-world-list.md),

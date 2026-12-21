@@ -130,7 +130,7 @@ Frame fields worth noting:
 - **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear whenever the judge's model returns reasoning; a body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
 - **`reasoning` with `message_id`** — the reply's own reasoning: `{"type":"reasoning","message_id":"01K…","content":"…"}`, where `message_id` is that reply's, as on its `meta` and `delta`. It appears whenever the chat model returns reasoning (a body rule controls it, per tone if wanted; see [model-config.md](model-config.md)). A reply's reasoning normally comes before its first `delta`: after its `meta`, or ahead of it on a turn whose output filter holds the reply text until generation ends. A provider that sends reasoning after text still has it forwarded. When an attempt fails and the chain falls back, the next attempt's frames carry the next attempt's `message_id`; an attempt that fails before its `meta` leaves reasoning under an id no other frame names, so a client drops reasoning still pending when `final` arrives. Display only, not stored, not re-sent on a replay.
 - **`action_response`** — on a turn that carries an `action` only: `user_message_id` and `response` (`"accept"` | `"refuse"`). Sent once, before the first `meta`, and re-sent on an idempotent replay (`reasoning` frames are not persisted and are not re-sent). Clients must tolerate frame types they do not know. A turn that then ends in `error` did not take effect, and history carries no `response` for it.
-- **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, `{social, emotional, outing, indulgence}` each `low` | `mid` | `high`, or `null` when there is no rating (needs exist only with the LLM judge, see [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge)). Sent once, when effects are at work or needs are known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay.
+- **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, her needs and feelings as ten keys, each `low` | `mid` | `high`: the four needs `social`, `emotional`, `outing` and `indulgence`, which rest at `mid` (`indulgence` at `high` for a persona with a habit), and the six feelings `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, which rest at `low`; `null` when her state is not known (it exists only with the LLM judge, from her first judged turn on; see [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge) and [life-events-needs.md](life-events-needs.md)). Sent once, when effects are at work or her state is known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay. With the LLM judge configured, every text turn that reaches the judge carries it, also when no effect is at work and every level is at rest; a turn that ghosts before the judge carries none.
 
 **A failed turn in history.** A turn that ends in `error` did not take effect: affinity did not move, and an action turn's user row carries no `response`. It usually also leaves a `system_error` notice whose `user_message_id` names that user row. It leaves none when a failed reply attempt was already saved before the turn failed: the reply chain ran out with no fallback phrase to serve (none is configured, or the chain is BYOK-only, see [byok.md](byok.md)), or the turn timed out after a hop had already failed. The queue row then settles `done`, and history keeps each failed attempt's assistant row: empty, or the partial text it streamed. An async turn runs the same pipeline but gets up to `CHAT_QUEUE_MAX_ATTEMPTS` attempts: one that fails before any reply attempt was saved is retried, and only its last attempt is settled as above. One that fails after a reply attempt was saved is not retried.
 
@@ -675,10 +675,22 @@ message's rows carry `metadata.tone = "erotic"`.
 **Mean and drowsy replies.** Two more tones apply to a turn without an action. While the
 deployment has [`tones.mean`](model-config.md#tones--chat-tones-chat-task-only) above 0 and the
 pair's [cold war](affinity-model.md#the-cold-war) is on, her reply may be written in the `mean` tone:
-the default reply, kept short, with an edge. While it has `tones.drowsy` above 0, her first text
+the default reply, kept short, with an edge. Outside a cold war the same roll is made while her
+`irritability` is `high` and either her patience with the user already reads low (`patience` in
+`affinity_scope` and under 0.35) or her card sets `art_metadata.moody` to `true`. While it has `tones.drowsy` above 0, her first text
 reply after an `asleep_together` or `having_sex_together` event ended may be written in the
 `drowsy` tone: she just woke beside the user, and answers without the chat history. The rows carry
 `metadata.tone = "mean"` or `"drowsy"`.
+
+**A message while she sleeps.** A persona whose card sets a valid IANA `art_metadata.timezone` sleeps
+six hours of every day on that clock, and [`GET …/effects`](#get-v2compsessionsession_ideffects) says
+whether she is asleep (`sleep`). A 1:1 text message that reaches her asleep wakes her, and the turn runs
+as any other: she replies. The judge is not told, so her sleep adds no way for a turn to go silent. Her
+reply is written knowing the message woke her (现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意), and so
+are her replies to the messages that follow it inside her sleeping hours, each within 30 minutes of the
+one before. With the LLM judge, the first waking of a night raises her `irritability`. This is not the
+`drowsy` tone, and the waking itself does not depend on the judge. A group turn, a voice turn and
+`/open` do not wake her and carry no such line.
 
 **A date.** `date` asks her out. An engine gate runs first: none for `short`,
 bond at tier 2 for `mid`, and never while she is offline or on another date; a
@@ -873,7 +885,7 @@ data: {"type":"image_request","message_id":"01J...","composed_prompt":"5YaZ5a6e.
 - action turn: the same shapes with `action_response` ahead of the first `meta` — `action_response → meta(reply) → delta* → done → final`; never `ghost` or `product_qa`
 - an accepted `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear`, `ask_wear_accessory` or together action with image capability: `action_response → meta(reply_text_image) → delta* → done → image_request → final`
 - an accepted `date`: `action_response → meta(reply) → delta* → done → final`, with `activity` on `final`
-- a turn with lingering effects or known needs: `body_state` sits ahead of the first `meta`, after `action_response` when both are sent — e.g. `action_response → body_state → meta(reply) → delta* → done → final`
+- a turn with lingering effects, and every turn that reaches the LLM judge: `body_state` sits ahead of the first `meta`, after `action_response` when both are sent — e.g. `action_response → body_state → meta(reply) → delta* → done → final`
 - `product_qa`: `meta(action_type=product_qa) → delta* → done → final` — same shape as a normal text reply, streamed by an independent model chain (`[tasks.chat_product_qa]`) instead of `chat_companion`; persisted with `channel='product_qa'` and reported as `product_qa` again on replay.
 
 The engine never draws and no draw-lifecycle frames exist: the consumer
@@ -1412,7 +1424,8 @@ and the persona tells the user in one proactive message — except the offline
 kinds, which make her unreachable and are announced only in part (below). Nothing
 is drawn while she waits for the user's answer to one of her life choices (see
 [the life-choice route](#post-v2compsessionsession_idlife-choiceschoice_id)), nor
-while a [date](activities.md) of hers is not settled yet. While
+while a [date](activities.md) of hers is not settled yet, nor during the hours
+of her night's sleep. While
 an event lasts, the judge and the reply know she is in it (see
 [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge)).
 How the draw works and how events and the persona's needs fit together is in
@@ -1509,7 +1522,7 @@ which runs beside both ([her cycle](life-events-needs.md#her-cycle)).
 | `mid` | `irritable` | 2–4 h | she is irritable |
 | `mid` | `busy` | 1–3 h | she is busy (offline) |
 | `mid` | `in_battle` | 2–4 h | she is in the thick of a hard fight — a business dinner, a negotiation, or a real battle, by her world (offline) |
-| `mid` | `asleep` | 1–4 h | she has fallen asleep (offline) |
+| `mid` | `napping` | 1–4 h | she is taking a nap (offline) |
 | `mid` | `out_shopping` | 2–4 h | she is out shopping (offline for a female persona) |
 | `mid` | `bros_gathering` | 2–4 h | she is at a gathering of brothers (offline) |
 | `mid` | `sis_gathering` | 2–4 h | she is at a gathering of sisters (offline) |
@@ -1654,11 +1667,19 @@ The draw:
   a date until it is settled, past its end, the draw returns the same nulls for
   every session of the persona ([activities.md](activities.md#settlement)). A
   repeat of an `event_key` still returns its event.
+- **During the hours of her sleep, nothing is drawn.** A persona whose card
+  sets a valid IANA `art_metadata.timezone` sleeps six hours of every day on
+  that clock: 01:00 to 07:00, or 04:00 to 10:00 with
+  `art_metadata.chronotype` `"nightowl"`. Inside those hours the draw returns
+  the same nulls, by the clock alone: also while a conversation is keeping
+  her up. A repeat of an `event_key` still returns its event. The request's
+  `user_timezone` does not stand in for the card's: a persona whose card sets
+  no valid `timezone` does not sleep, and the hour never stops her draw.
 - **Cooldowns.** Each kind has a cooldown from when it started. A trip starts
   at most once a week, and a `body` state at most once a fortnight, whichever
   kind. Any offline kind starts at most once every 12 hours, whichever kind.
 - **Her needs weight the pick** within a category, when the deployment runs the
-  LLM judge and the persona has a rating: a high `outing` favours
+  LLM judge and her state is known (from her first judged turn on): a high `outing` favours
   `want_to_go_out` and `want_to_see_sea`, a low one `want_to_go_home`, and a high `indulgence`
   favours `want_to_go_out` and `irritable`, and `drinking`, `smoking` and
   `smoking_weed` more strongly (the full table is in
@@ -1701,7 +1722,7 @@ The draw:
   | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client (`want_quarrel_superior`, `want_quarrel_client`, `scolded_by_superior`, `scolded_by_client`, `hit_superior`, `hit_client`, `got_hit_by_superior`, `got_hit_by_client`) come up a third as often / as they are / three times as often within their categories, and a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` is also career-minded: with [`tones.focused`](model-config.md#tones--chat-tones-chat-task-only) above 0, a turn that may draw a tone, off work and with no incident under way, is answered in the `focused` tone 1 time in 8 ([at work](life-events-needs.md#at-work)) |
   | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | `outdoor`: the outdoor kinds come up three times as often and the indoor kinds a third as often within their categories; `indoor` the reverse. Kinds that can take her offline are neutral and untouched; the place of each kind is listed in [life-events-needs.md](life-events-needs.md#outdoors-or-in). It is also how she takes a together action of the outdoor group, rolled as the taste keys are, `outdoor` as `love` and `indoor` as `dislike`, after the action's own key ([what she loves and dislikes](life-events-needs.md#what-she-loves-and-dislikes)); any other value reads as `neutral` |
   | `moody` | `true` / `false` / absent | the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`) come up three times / a third as often within their categories; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` on, `moody` also scales how often an everyday reply is `emotional` ([`tones`](model-config.md#tones--chat-tones-chat-task-only)) |
-  | `setting` | `"modern"` (default) and eighty-one more, listed in [the character card](eros-character/eros-character-v1.7.3.md#the-worlds), or an array of them, up to five places and eight premises | the world she lives in, or the worlds she lives in at once (below). It says which setting she lives in and nothing finer: no value is a country or a city of today, and a place, a school or a work of fiction is written in the card's `backstory`. Fifty-seven values are places, each in one of five classes (`modern`, `fantasy`, `scifi`, `cyber`, `nature`), which carries the part of the list its worlds share, and each has a list of the thirty-one world-bound kinds it has ([her world](life-events-needs.md#her-world)); twenty-five are premises, which alone read `modern`'s list, but for `ancient` (the `fantasy` class's base and `watching_show`), `nature` (the `nature` class's base), and `uncanny_powers` and `crime_city` (`modern`'s and `fighting_together`). A kind her world lacks is never drawn, whatever `kinds` or `prefer_events` say; she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([above](#post-compchatsession_idmessagestream)). The class follows from `setting` alone and is not on the wire. `"unclothed"` never draws `strip`, `streaking`, `changing_clothes` or `saw_clothes`, dresses her in 什么都没穿 in every picture and reply, and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing before the judge at no cost ([a world without clothes](life-events-needs.md#a-world-without-clothes)). `"battle_maidens"` reads a `neutral` or absent `naturism` as `love`, and while `fighting_together` or `sparring_together` is under way her clothing line in the picture and the reply reads `{line}，在战斗中被撕破了大半` (`衣服在战斗中被撕破了大半` with none) ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). Other worlds carry one rule each ([world rules](life-events-needs.md#world-rules)): `"no_toilets"` has no toilets, so `using_toilet` is never drawn and the user's `toilet_together` is refused before the judge at no cost; `"undersea"` has no weather and no sea to go and see, so `raining`, `snowing`, `thundering` and `want_to_see_sea` are never drawn; `"no_firearms"` refuses a `give` of `gun` the same way, and `"atlantis"` a `give` of `knife` or `gun` and the user's `fight_together`; `"outbreak"` reads an absent `hygienic` as `true`, `"boom_years"` reads `loves_money` as `true` unless the card writes `false`, `"body_cult"` reads a `neutral` or absent `naturism` as `love`, `"drinkers"` reads an absent `alcoholic` as `true` and `"eros_first"` an absent `sex_addict`, and `"crime_city"` reads a `neutral` or absent `risky` as `love` and `loves_stealing` as `true` unless the card writes `false`; `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, unless `"atlantis"` is among her worlds; `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` each give the wardrobe steward a line and refuse an `ask_wear` of a style the rule leaves out; `"always_raining"` weighs `raining` three times and never draws `snowing`, and `"artists"` weighs `flash_of_inspiration` and `creating` three times. A place of the `nature` class (`"steppe"`, `"seaside"`, `"remote_island"`, `"wild_west"`, `"drowned_world"`, `"frozen"`), or the `"nature"` premise over any place, gives the wardrobe steward a line and adds one sentence to her reply prompt. Any other value reads as `modern`. An array names the worlds she lives in at once: the engine drops an unknown word, a value that is not a string and a repeat, and keeps the first five places and the first eight premises, counted apart, in the card's order; one left reads as that string, none left as `modern`. She has a world-bound kind when any place among them has it; a premise adds no kind but the fight of `uncanny_powers` and `crime_city`, and worlds that are all premises have `ancient`'s list when `ancient` is among them, else `nature`'s when `nature` is, else `modern`'s. A prohibition among them (no clothes, no toilets, no weather, no firearms, no weapons, a clothing rule) holds for them all, and each of the key readings, weights and nature effects above holds with its world among them ([several worlds](life-events-needs.md#several-worlds)) |
+  | `setting` | `"modern"` (default) and eighty-one more, listed in [the character card](eros-character/eros-character-v1.7.4.md#the-worlds), or an array of them, up to five places and eight premises | the world she lives in, or the worlds she lives in at once (below). It says which setting she lives in and nothing finer: no value is a country or a city of today, and a place, a school or a work of fiction is written in the card's `backstory`. Fifty-seven values are places, each in one of five classes (`modern`, `fantasy`, `scifi`, `cyber`, `nature`), which carries the part of the list its worlds share, and each has a list of the thirty-one world-bound kinds it has ([her world](life-events-needs.md#her-world)); twenty-five are premises, which alone read `modern`'s list, but for `ancient` (the `fantasy` class's base and `watching_show`), `nature` (the `nature` class's base), and `uncanny_powers` and `crime_city` (`modern`'s and `fighting_together`). A kind her world lacks is never drawn, whatever `kinds` or `prefer_events` say; she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([above](#post-compchatsession_idmessagestream)). The class follows from `setting` alone and is not on the wire. `"unclothed"` never draws `strip`, `streaking`, `changing_clothes` or `saw_clothes`, dresses her in 什么都没穿 in every picture and reply, and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing before the judge at no cost ([a world without clothes](life-events-needs.md#a-world-without-clothes)). `"battle_maidens"` reads a `neutral` or absent `naturism` as `love`, and while `fighting_together` or `sparring_together` is under way her clothing line in the picture and the reply reads `{line}，在战斗中被撕破了大半` (`衣服在战斗中被撕破了大半` with none) ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). Other worlds carry one rule each ([world rules](life-events-needs.md#world-rules)): `"no_toilets"` has no toilets, so `using_toilet` is never drawn and the user's `toilet_together` is refused before the judge at no cost; `"undersea"` has no weather and no sea to go and see, so `raining`, `snowing`, `thundering` and `want_to_see_sea` are never drawn; `"no_firearms"` refuses a `give` of `gun` the same way, and `"atlantis"` a `give` of `knife` or `gun` and the user's `fight_together`; `"outbreak"` reads an absent `hygienic` as `true`, `"boom_years"` reads `loves_money` as `true` unless the card writes `false`, `"body_cult"` reads a `neutral` or absent `naturism` as `love`, `"drinkers"` reads an absent `alcoholic` as `true` and `"eros_first"` an absent `sex_addict`, and `"crime_city"` reads a `neutral` or absent `risky` as `love` and `loves_stealing` as `true` unless the card writes `false`; `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, unless `"atlantis"` is among her worlds; `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` each give the wardrobe steward a line and refuse an `ask_wear` of a style the rule leaves out; `"always_raining"` weighs `raining` three times and never draws `snowing`, and `"artists"` weighs `flash_of_inspiration` and `creating` three times. A place of the `nature` class (`"steppe"`, `"seaside"`, `"remote_island"`, `"wild_west"`, `"drowned_world"`, `"frozen"`), or the `"nature"` premise over any place, gives the wardrobe steward a line and adds one sentence to her reply prompt. Any other value reads as `modern`. An array names the worlds she lives in at once: the engine drops an unknown word, a value that is not a string and a repeat, and keeps the first five places and the first eight premises, counted apart, in the card's order; one left reads as that string, none left as `modern`. She has a world-bound kind when any place among them has it; a premise adds no kind but the fight of `uncanny_powers` and `crime_city`, and worlds that are all premises have `ancient`'s list when `ancient` is among them, else `nature`'s when `nature` is, else `modern`'s. A prohibition among them (no clothes, no toilets, no weather, no firearms, no weapons, a clothing rule) holds for them all, and each of the key readings, weights and nature effects above holds with its world among them ([several worlds](life-events-needs.md#several-worlds)) |
   | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true` / `false` / absent | whether she smokes, drinks, uses weed, drinks coffee, loves good food, has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: the more are `true`, the sooner her `indulgence` comes back to `high` and weighs the pick; a `false` key can make her refuse a `give` of that thing (`sugar`: `dessert`; `ice`: `ice_treat`; `milk_tea`: `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the together action that takes it (`smoking`: `smoke_together`, `drug`: `smoke_weed_together`, `alcoholic`: `drink_together`, `hotpot`: `hotpot_together`, `gluttony`: `treat_meal`, `ask_treat_meal`, `bbq_together` and `seafood_together`, `milk_tea`: `treat_milk_tea` and `ask_treat_milk_tea`, `cooking`: `cook_together`) ([above](#post-compchatsession_idmessagestream)); `smoking`, `alcoholic` and `drug` set to `true` let her draw `smoking`, `drinking` and `smoking_weed`. In `"drinkers"` an absent `alcoholic` reads as `true` |
   | `diet` | `true` / `false` / absent | `true`: she is on a diet, and can refuse a `give` of `food`, `cuisine`, `dessert` or `ice_treat`, and a `hotpot_together`, `treat_meal`, `ask_treat_meal`, `cook_together`, `bbq_together` or `seafood_together` ([above](#post-compchatsession_idmessagestream)); a drink, `milk_tea` included, passes; it is not a habit and does not move `indulgence` |
   | `dance`, `naturism`, `risky` | each `"love"` / `"neutral"` (default) / `"dislike"` | how she takes a dance (`ask_dancing`, `dance_together`), a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a `bet`: `love` accepts two times in three before the judge, `dislike` refuses two times in three ([above](#post-compchatsession_idmessagestream)); `risky` is read the same way on a `sex_together` asked without protection, together with `is_virgin`; in `"crime_city"` a `neutral` or absent `risky` reads as `love`; no life event reads them |
@@ -1770,21 +1791,21 @@ one more serial model call on the route.
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
 
-**Offline kinds.** `away_from_phone`, `busy`, `in_battle`, `asleep`,
+**Offline kinds.** `away_from_phone`, `busy`, `in_battle`, `napping`,
 `bros_gathering`, `sis_gathering`, `having_sex` and, for a female persona, `out_shopping` make
 her unreachable while they last; for any other persona `out_shopping` is an
 ordinary incident (`"offline": false`, told at every rung) and she keeps
 replying. The gatherings exist so that she has a life of her own and does not
 orbit the user. `busy`, `in_battle` and a female persona's `out_shopping` are
 announced in one message at intimacy rung 2 and up. Otherwise, and always for
-`away_from_phone`, `asleep` and the gatherings, nothing is generated: the
+`away_from_phone`, `napping` and the gatherings, nothing is generated: the
 response carries the event with `"message": null` and `"message_id": null`, and
 `started_at` is the moment of the call. `taken_away`, which this route never draws, is
 offline for every persona too: it starts when the user declines her
 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id).
 
 ```json
-{"event": {"kind": "asleep", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
+{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
  "message": null}
 ```
 
@@ -1806,7 +1827,7 @@ leaves them out of `kinds`. A message ghosted this way carries no read receipt
 (no judge read it), and it still carries none after the persona explains. Once
 the event is over, in a session where the user's messages were ghosted, the
 persona's next message — a reply, an `/open` greeting or an event message —
-explains it in the kind's words: she was asleep, busy, in the thick of a hard
+explains it in the kind's words: she had a nap, or she was busy, in the thick of a hard
 fight, shopping, at a gathering of her brothers or sisters, having sex, taken away, or not
 looking at her phone, and only now sees what was sent. The
 announcement of `busy`, `in_battle` or `out_shopping` does not count as the explanation: it was
@@ -1863,13 +1884,17 @@ reply does not count. Her other sessions never carry it.
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-The persona's lingering state from accepted gives, her needs and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is the persona's needs carried to now (the same shape as on the `body_state` frame), or `null` with no rating or without the LLM judge. `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
+The persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is her needs and feelings as they read now (the same ten keys as on the `body_state` frame), or `null` before her first judged turn or without the LLM judge. `sleep` is her night's sleep, `{"asleep", "until"}`, or `null` for a persona who does not sleep (below). `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
 
-`changes_at` is the earliest time at which this response changes with no new turn and no new event: the next time a need steps toward its resting level, the `ends_at` of `event`, `background_event` or `cycle_event`, or the start of her next period, whichever comes first. It is `null` when nothing changes on its own. Lingering effects move only with turns and do not count. `as_of` is the server time the response was computed for: the instant the carried needs and `changes_at` derive from. A client that keeps a copy of the response re-reads it after a turn, after an event draw, and when `changes_at - as_of` has elapsed since it received the response: the duration, not the absolute time, so the device clock does not matter.
+`changes_at` is the earliest time at which this response changes with no new turn and no new event: the next change of a level in `needs`, `sleep.until`, the `ends_at` of `event`, `background_event` or `cycle_event`, or the start of her next period, whichever comes first. The next change of a level is looked for in quarter-hour steps from `as_of`, up to 72 hours ahead. It is `null` when nothing changes on its own. Lingering effects move only with turns and do not count. `as_of` is the server time the response was computed for: the instant the carried needs and `changes_at` derive from. A client that keeps a copy of the response re-reads it after a turn, after an event draw, and when `changes_at - as_of` has elapsed since it received the response: the duration, not the absolute time, so the device clock does not matter.
+
+**Sleep.** A persona whose card sets a valid IANA `art_metadata.timezone` sleeps six hours of every day on that clock: 01:00 to 07:00, or 04:00 to 10:00 with `art_metadata.chronotype` `"nightowl"`. Inside those hours she is asleep once no user message has reached her for 30 minutes, in any of her sessions, and no incident is under way; a background (a trip, an illness) does not keep her up. `asleep` says whether she is asleep now. `until` is when that changes with nothing new happening: when she wakes, if she is asleep; if she is awake, when she falls asleep, which is the end of the quiet half hour or of the incident inside those hours, else the start of her next night. Sleep is not an offline kind and never shows as `event`: a 1:1 text message sent while she is asleep wakes her and is answered. `sleep` does not depend on the LLM judge. It is `null` for a persona whose card sets no valid `timezone` (the request's `user_timezone` does not stand in for it), who does not sleep, and on a BYOC session, whose card this route does not see.
 
 ```json
 {"effects": [{"item": "alcohol", "name": "威士忌", "quantity": 3, "level": 2, "phase": "rising", "step": 2, "steps": 3}],
- "needs": {"social": "high", "emotional": "mid", "outing": "high", "indulgence": "mid"},
+ "needs": {"social": "high", "emotional": "mid", "outing": "high", "indulgence": "mid",
+           "anxiety": "low", "dejection": "low", "irritability": "mid", "fear": "low", "elation": "low", "play": "low"},
+ "sleep": {"asleep": false, "until": "2026-10-16T17:00:00Z"},
  "event": null,
  "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null},
  "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null},
@@ -1911,7 +1936,9 @@ nothing but `break_up` and `bail_out`.
 
 Only judged turns after the session's streak anchor count: her newest ask, its
 answer, and the newest change of status or cold war. She asks nothing while a
-[date](activities.md) of hers is under way or while she is `taken_away`, and a date's own turns are never
+[date](activities.md) of hers is under way or while she is `taken_away`, nor on a turn that reaches her
+woken from her night's sleep (the message that wakes her, and those that follow it inside her sleeping
+hours, each within 30 minutes of the one before), and a date's own turns are never
 judged turns. She has one ask pending at a time, so on a turn where several
 qualify the order is `bail_out`, `break_up`, `confess`, `partner_up`, then `propose` or her
 sleep ask (`propose` first), then `bathe_together`, then `formal_dinner`,
@@ -2440,7 +2467,8 @@ and arc (only once the relationship has an arc, and only when that turn's
 `memory_scope` keeps relationship memory), plus a `[上次通话]` block, the
 previous voice call's last 8 messages rendered as a transcript, plus a
 `[身体状态]` block, the lingering effects of the text session the call reads
-its relationship line from and the persona's needs at the call's start. The
+its relationship line from and the persona's needs at the call's start (her
+feelings are on the `body_state` frame and not in the prompt). The
 call keeps that state and does not advance it. The five parts
 degrade independently and silently — a failed assembly leaves the marker unwritten
 so the next turn retries. Each turn filters the `[关于他]` bullets through the
@@ -2697,7 +2725,7 @@ bearer token and `X-Byoc-Caller-Secret`, which must match the deployment's
 `BYOC_CALLER_SECRET`. Their refusals use the pre-stream body
 `{code, message, user_message}`. The flow, the sealing format and what is
 stored are in [byoc.md](byoc.md); the card format is in
-[eros-character-v1.7.3.md](eros-character/eros-character-v1.7.3.md).
+[eros-character-v1.7.4.md](eros-character/eros-character-v1.7.4.md).
 
 ### `POST /v2/comp/byoc/init`
 
@@ -3801,7 +3829,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-Create a persona genome from an [eros-character](eros-character/eros-character-v1.7.3.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
+Create a persona genome from an [eros-character](eros-character/eros-character-v1.7.4.md) card, for a downstream server that authors personas, so that it need not write `engine.persona_genomes` itself. Requires `x-genome-write-secret: <GENOME_WRITE_SECRET>` (403 when missing or wrong). No user is on the request and the engine checks no ownership: the caller does its own.
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -3809,14 +3837,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.7.3",
+          "spec_version": "1.7.4",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`, `"1.7.1"`, `"1.7.2"` or `"1.7.3"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
+`id` is optional. Without it the engine mints one; with it the genome is created under that id. `card` is the whole document, validated by the same function that opens a BYOC card, so `spec` is `"eros-character"`, `spec_version` is `"1"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`, `"1.7.1"`, `"1.7.2"`, `"1.7.3"` or `"1.7.4"`, and `data` holds only `name`, `system_prompt`, `tip_personality` and `art_metadata`. Serialised, it is at most 64 KiB. Any other field in the body is a `400`.
 
 | Status | Body | When |
 |---|---|---|
@@ -3833,7 +3861,7 @@ Overwrite a persona genome from a card. Requires `x-genome-write-secret: <GENOME
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.3", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.4", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 
@@ -3883,7 +3911,7 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/companion_async.rs` — enqueue-only chat turn (`v2/comp/session/{session_id}/message/async`)
 - `crates/eros-engine-server/src/routes/session_open.rs` — the persona speaking first: birthday and holiday greetings and caller-named occasions (`v2/comp/session/{session_id}/open`)
 - `crates/eros-engine-server/src/routes/session_events.rs` — life events the persona tells: the draw, and the proactive message that tells it (none for an offline kind she does not announce) (`v2/comp/session/{session_id}/events`)
-- `crates/eros-engine-server/src/routes/session_effects.rs` — the persona's lingering state from accepted gives, her needs and the events under way (`v2/comp/session/{session_id}/effects`)
+- `crates/eros-engine-server/src/routes/session_effects.rs` — the persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way (`v2/comp/session/{session_id}/effects`)
 - `crates/eros-engine-server/src/routes/life_choices.rs` — the user's answer to one of her life choices: accept or decline (`v2/comp/session/{session_id}/life-choices/{choice_id}`)
 - `crates/eros-engine-server/src/routes/activities.rs` — ending and settling a date (`v2/comp/session/{session_id}/activities/{activity_id}/end`); `crates/eros-engine-server/src/pipeline/activity.rs` holds who may send during a date and the settlement
 - `crates/eros-engine-server/src/routes/group.rs` — group management and the group send route (`v2/comp/group*`)

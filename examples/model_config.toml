@@ -195,8 +195,9 @@ model_name_display_override = true
 # With `emotional` above 0:
 # - a 1:1 text turn without a user action is `emotional` with this base
 #   probability, times 3 for a persona whose art_metadata.moody is true (a
-#   third when false), times 3 when she is craving or wants to be cared
-#   about, times 2 when the pair is romantically compatible, capped at 1;
+#   third when false), times 3 when she is craving, wants to be cared about,
+#   or is anxious, low or afraid, times 2 when the pair is romantically
+#   compatible, capped at 1;
 # - a reply to french_kiss, tease, hug_from_behind, touch, strip, ask_strip,
 #   shower_together, bath_together, streak_together, skinny_dip_together,
 #   free_dive_together, surf_naked_together, ride_horse_naked_together,
@@ -227,11 +228,13 @@ model_name_display_override = true
 # art_metadata.is_virgin is true is never erotic below chemistry tier 4. An
 # erotic reply is an emotional one that is also told who the user is to her.
 # With `mean` above 0, a 1:1 text turn without a user action is `mean` with
-# that probability while the pair's cold war is on. A mean reply keeps the
+# that probability while the pair's cold war is on, or, with the judge on,
+# while she is on edge (irritability high) and either her patience with the
+# user is low or her art_metadata.moody is true. A mean reply keeps the
 # history and the relationship, is brief (at most one sentence and 40
-# characters), and is told one line by the bond tier: she is cold and has an
-# edge. Her replies are part of what the judge reads, so a cold war may last
-# longer with it on.
+# characters), and is told one line, by the bond tier in a cold war: she is
+# cold and has an edge. Her replies are part of what the judge reads, so a
+# cold war may last longer with it on.
 # With `drowsy` above 0, her first text reply after an asleep_together or a
 # having_sex_together event ended is `drowsy` with that probability, on a
 # turn without a user action, within 12 hours of the end and with no

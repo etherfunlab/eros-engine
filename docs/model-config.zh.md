@@ -589,10 +589,10 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   | 系数 | 取值 |
   |---|---|
   | `moody` | 角色的 `art_metadata.moody`：`true` ×3，`false` ×⅓，不写或不是布尔值 ×1；它也给十三种冲突类生活事件加权（见 [life-events-needs.zh.md](life-events-needs.zh.md#冲突的对象)） |
-  | `needs` | 她很想被在乎（`emotional` 高）或瘾上来了（`indulgence` 高）时 ×3；两项任一即可，不叠加；还没有评级时 ×1 |
+  | `needs` | 她很想被在乎（`emotional` 高）、瘾上来了（`indulgence` 高），或者焦虑、低落、害怕（`anxiety`、`dejection`、`fear` 高）时 ×3；任一项即可，不叠加；没有判官时她没有这份状态，×1（见[她的需求和情绪](#她的需求和情绪)） |
   | `compatible` | 这一轮的 `affinity_scope` 含暧昧感轴时 ×2 |
 
-  `emotional = 0.05` 时，性向相容、又有一项需求成立，是 0.30；角色再是 `moody`，就是 0.90。
+  `emotional = 0.05` 时，性向相容、这五项里又有一项成立，是 0.30；角色再是 `moody`，就是 0.90。
 - **不带用户动作、也没有掷出 `emotional` 的 1:1 文字回合**，按她此刻在做什么，以下面的概率用 `focused`：
 
   | 这一轮 | 概率 |
@@ -621,7 +621,16 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   及以上、并且没有插曲在进行（或进行中的是 `sudden_desire`、`strip`、`streaking`、`just_have_sex`、`masturbating`，
   或天然组、激情组的事件）时，有八分之一的机会用 `erotic`，`erotic` 大于 0 时不管取多少。这一掷排在 `emotional`
   抽签之前。这个键只负责打开那个 1/8，不缩放它。
-- **不带用户动作的 1:1 文字回合**，在会话的[冷战](affinity-model.zh.md#冷战)期间以概率 `mean` 用 `mean`。这一掷排在最前。
+- **不带用户动作的 1:1 文字回合**，有起因时以概率 `mean` 用 `mean`，起因取下面第一条成立的：
+
+  | 起因 | 条件 |
+  |---|---|
+  | 冷战 | 会话的[冷战](affinity-model.zh.md#冷战)正在进行 |
+  | 正烦着，对用户又没什么耐心 | 她的 `irritability` 为 `high`，并且 `patience` 在这一轮的 `affinity_scope` 里、低于 0.35，也就是让 `[mood]` 里出现不耐烦那一条的读数 |
+  | 正烦着，角色又是 `moody` | 她的 `irritability` 为 `high`，并且角色的 `art_metadata.moody` 为 `true` |
+
+  光是她的 `irritability` 高不掷：`mean` 是冲着用户的。读的是这一轮消息之后她的状态，只有配了判官的部署才有
+  （见[她的需求和情绪](#她的需求和情绪)）。这一掷排在最前。
   `mean = 1.0` 让这类回合全都用 `mean`。开启冷战的那一回合不算（冷战在它的回复之后才落），宣布冷战的那条消息也不算。
   约会里的回合读发出邀请的那个会话的冷战，照样掷。她的回复是判官读到的内容之一，所以开着这个语气时冷战可能更久：
   出口是连续三个判定回合的耐心高于最低档，嫌冷战太长的部署把这个键调低即可。
@@ -629,6 +638,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   `asleep_together` 或 `having_sex_together` 事件已经结束、结束不超过 12 小时、她此后在这个会话里还没写过带文字的话、
   并且没有插曲在进行。这一掷排在 `mean` 之后、其余之前。事件结束后她的第一句话不管是什么（对动作的回复、主动消息、
   没掷中的那条回复）都会把这个时刻用掉。被提前结束的事件算作已结束。没有性向条件，也没有 chemistry 门槛。
+  把她从夜里的睡眠中叫醒的消息不掷任何语气（见 [life-events-needs.zh.md](life-events-needs.zh.md#睡眠)）。
 
 不论是固定时刻还是掷出来的，每一条 `erotic` 消息还要同时满足下面几条；有一条不满足就不掷 `erotic`，
 消息和没有这个键时一样：
@@ -646,7 +656,8 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   会话里更早的行一条都不发。
 - system prompt 去掉 `[user_profile]`、亲密度结论（`[relationship]`、`[mood]`、`[feelings]`）、
   判官的 `[inner_state]`、`[emotional_context]`、`[reactions]` 和纪念日那一行，也不掷每轮的 nudge。
-  `[reply_length]` 固定在最低一档（最多 1 句，不超过 40 字）。
+  `[reply_length]` 固定在最低一档（最多 1 句，不超过 40 字）。她的情绪加在 `[mood]` 里的那几行随 `[mood]` 一起去掉
+  （见[她的需求和情绪](#她的需求和情绪)）。
 - 它保留人设各块、prompt traits、`[character_state]`（穿着、身上还带着的、需要）、带她的事件的
   `[now]`、`[quote]`、动作回合的 `[user_action]`，以及按 `reply_mode` 写出的铁律 ①。
   `[world_memories]` 和 `[world_stories]` 只出 digest：这一轮不调 embedding。
@@ -687,15 +698,23 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   `[character_state]`、`[relationship]`、`[mood]`、`[inner_state]`、`[quote]`、`[now]`、各条铁律、按 `reply_mode`
   写出的铁律 ①、`[output]` 和 `[reactions]`。
 
-**`mean` 回复**照 `focused` 回复的方式构造，换一行话：保留历史、画像、记忆和 `[relationship]`（它会写明正在冷战），
-去掉 `[feelings]` 和 `[emotional_context]`，`[reply_length]` 在最低一档，不掷 nudge。`[this_turn]` 只放一行，
-由这一对的 bond 档位决定。两人越亲近，她解释得越少：
+**`mean` 回复**照 `focused` 回复的方式构造，换一行话：保留历史、画像、记忆和 `[relationship]`（冷战时它会写明正在冷战），
+去掉 `[feelings]` 和 `[emotional_context]`，`[reply_length]` 在最低一档，不掷 nudge。`[mood]` 里不放她 `irritability`
+的那一行，因为那一行说的是她的火气不冲着用户。`[this_turn]` 只放一行，由这一轮的起因决定。冷战时看这一对的 bond 档位，
+两人越亲近，她解释得越少：
 
 | bond 档位 | 这一行 |
 |---|---|
 | 档 1–2 | `- 你还在生对方的气：话里带刺，回得冷淡简短，不主动缓和` |
 | 档 3 | `- 你们在冷战，你不想好好说话：挑对方话里的毛病，冷言冷语，一句带过` |
 | 档 4–5 | `- 你心里憋着火：说话刻薄，不留情面，也不解释自己为什么生气` |
+
+不在冷战时，这一行在每个 bond 档位都一样：
+
+| 起因 | 这一行 |
+|---|---|
+| 正烦着，对用户又没什么耐心 | `- 你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短` |
+| 正烦着，角色又是 `moody` | `- 你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短` |
 
 post-process（记忆、insights、亲密度）照常跑；模型、采样、输出 filter 和各帧都和 chat 任务一样。
 
@@ -815,7 +834,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
   - `reply_mode`（选填）：这一轮回复与用户消息的关系——`"listen"` / `"follow"` / `"ask"` / `"judge"`，拿不准就 `null`（由引擎的每轮骰子接管）。会切换 reply prompt 铁律 ① 的文案；`listen` 同时把回复长度上限降一档
   - `clothing`（选填）：角色此刻的穿着，一句话。上下文里有 `[你的衣柜]` 时判官应从中挑选；有 `[指定穿着]` 时 engine 采用指定的穿着并忽略本字段。注入 reply prompt 的 `[character_state]` 区块内的一行，也进画图 composer 的 `[此刻穿着]` 槽；缺省则不注入。开启[服装管家](#taskspde_wardrobe--服装管家opt-in)时不使用本字段：它既不进 reply prompt，也不进 composer，审计行照判官写的原样保留
   - `action_response`（选填）：本轮带用户动作时（上下文里会有 `[用户动作]` 一行）填 `"accept"` 或 `"refuse"`；其他回合或拿不准时填 `null`。`null`、判官调用失败、规则 PDE 一律按接受处理；例外是在判官之前就判为拒绝的动作（见下），不管判官怎么答，回应都是 `refuse`。拒绝会让该动作对应的亲密度线降一档（两条线都对应的动作两条都降，见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），`tip`、社交动作、`date`、`propose`、`break_up`、角色的世界排除掉的一起做的动作，以及因她的经期被拒的一起做的动作除外（见 [affinity-model.zh.md](affinity-model.zh.md)）。`bluff`、`threaten`、`trick` 的回答表示她有没有中招，`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 的回答表示她接不接，`break_up` 的回答表示她同不同意分手，`[用户动作]` 一行会写明两种回答各自的意思，例如 `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`、`[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`、`[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` 或 `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`。被接受的 `propose` 或 `break_up` 会挪动关系状态（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)），被接受的 `break_up` 还让 chemistry 落进第 −1 档（见[分手的代价](affinity-model.zh.md#分手的代价)）。动作回合里 `ghost` 和 `product_qa` 会改判为 `reply_text`，也不掷每轮骰子
-  - `needs`（选填）：角色此刻的四项基本需要 `{social, emotional, outing, indulgence}`，各为 `"low"` | `"mid"` | `"high"`（`high` = 很想找人说话 / 很需要被在乎 / 很想出门 / 对成瘾物的渴求，来根烟、喝一杯、来口大麻、喝杯咖啡或吃顿好的；`low` 的 `outing` 是只想待在屋里），写 `null` 表示沿用上次的判定（被接受的 give 仍会挪动它涉及的那几项需求，见下）。严格的 `response_format` 下，非空对象四个键齐全。有 `social` 和 `emotional`、但缺 `outing` 或 `indulgence` 的对象，缺的那一项沿用判官看到的水平（第一次评定之前为 `mid`）；缺 `social` 或 `emotional`，整个对象解析不了。engine 不评的键，比如旧版判官 prompt 还会给的 `hunger`、`stamina`，一律忽略。判官只评角色自己，不评两人的关系。判定存在本轮的用户消息上。本轮有被接受的 give（或算作给 1 份的 `smoke_together`、`smoke_weed_together`、`drink_together`）时，由引擎写入存下的水平，判官弃权时也照写：give 挪动的那几项取自基线（判官看到的那组水平）再挪一档，其余各项取判官的评定，判官弃权时取基线（见 [life-events-needs.zh.md](life-events-needs.zh.md#give-会改动需求)）。两次判定之间由引擎按时间推算：社交欲每 12 小时升一档，外出每 8 小时向 `mid` 靠一档，情感需求每 12 小时向 `mid` 靠一档。`indulgence` 在 `art_metadata.smoking`、`alcoholic`、`drug`、`coffee`、`gluttony` 都不为 `true` 的角色身上每 8 小时向 `mid` 靠一档，否则按为 `true` 的有一项、两项、三项及以上，分别每 12、8、4 小时向 `high` 升一档（见 [life-events-needs.zh.md](life-events-needs.zh.md#两次评定之间的漂移)）。不在 `mid` 的档位会作为 `[character_state]` 里的一行进入回复；`indulgence` 只在 `high` 时出现，点名一样值为 `true` 的习惯（很想抽根烟 / 很想喝一杯 / 很想抽口大麻 / 很想喝杯咖啡 / 很想吃顿好的），一样都没有时是很想放纵一下。无法解析的值会被忽略，不会让整个裁决失败。
+  - `signal`（选填）：用户这一轮的消息属于哪一种，选一个标签，拿不准时写 `null`：`affectionate`、`playful`、`vulnerable`、`reassuring`、`cold`、`distant`、`conflict`、`hostile`、`struggling`、`fear_separation`、`fear_death`、`fear_concern`、`fear_general` 或 `neutral`。严格的 `response_format` 下这个键必填，值为一个标签或 `null`。判官只给消息归类，不评任何档位：她的需求和情绪是引擎自己的状态，标签是推动它的因素之一（见[她的需求和情绪](#她的需求和情绪)）。名单之外的值、或者缺这个键，都读作 `null`，不会让整个裁决失败；为更早的引擎写的判官 prompt 还会要的 `needs` 对象一律忽略。自己写的 `filter_prompt` 必须要求输出 `signal`，并说明每个标签的意思，照 `examples/model_config.toml` 里的参考 prompt 那样写。不这样写的 prompt 在严格格式下照样会拿到这个键，只是模型没有依据地填；值为 `null` 时，她的状态仍然随消息本身、她接受的东西、她的生活事件和时间变动，只是不再跟着用户说了什么走。
   - `reason`：可选
 - **Fail-open：**任何 LLM 超时或错误都会回退到规则引擎——LLM 判断器绝不会阻塞 chat 响应。
 - **`timeout_secs`**（选填，默认 `15`）：每次尝试的时限，从发起调用到读完为止共用一个截止时间。超时的尝试算失败，调用转向链上的下一个模型。取值范围 1–3600；写 `0` 会拒绝启动（判断器每轮都会超时），超过 3600 同样拒绝启动。只在 `[tasks.pde_decision]` 上读取，其他任务忽略。判断器的最坏耗时是 `timeout_secs × (1 + retry_depth)`；它加上回复的耗时若超过 `CHAT_QUEUE_GEN_TIMEOUT_SECS`（默认 300），这一轮会以 `generation_timeout` 结束，而不是走回退。
@@ -829,7 +848,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
   `reasoning = { enabled = false }` 或 `{ exclude = true }`（非 OpenRouter 端点用供应商对应的参数）可以关闭推理。帧在回复之前发出（见 [api-reference.zh.md](api-reference.zh.md)）。推理 token 计入该任务的 `max_tokens`，所以要和 `timeout_secs` 一起调高。回复要等判断器，首个 token 的延迟会增加判断器思考所花的时间。
 - **硬安全 guardrail**（在 LLM verdict 之后、规则引擎 fallback 之前强制执行）：前 10 条消息绝不 ghost，绝不连续 ghost 第三次（`ghost_streak ≥ 2` 否决；连两次是允许的），ghost cooldown 为一小时。
-- 每次判断器调用都会记录到 `companion_decision_events` 以供审计：`payload` 是模型返回的内容；`inputs`（JSONB，迁移 `0044`）冻结判断器当时看到的引擎计算状态——亲密度档位、耐心档位、`relationship_status` 与 `cold_war`、bond/chemistry 与六个原始轴，`[需求]` 行里给判官看的需求（没有时为 `null`），这段关系的 `goodwill`，goodwill 掷骰作用于这一轮时另有 `goodwill_roll`（见 [goodwill](affinity-model.zh.md#goodwill)），以及带动作的回合上用户的 `fame`（见 [fame](affinity-model.zh.md#fame)）；这三者判官都看不到。fire-and-forget 写入；历史行保持 `NULL`。
+- 每次判断器调用都会记录到 `companion_decision_events` 以供审计：`payload` 是模型返回的内容；`inputs`（JSONB，迁移 `0044`）冻结判断器当时看到的引擎计算状态——亲密度档位、耐心档位、`relationship_status` 与 `cold_war`、bond/chemistry 与六个原始轴，`[需求]` 行背后她的状态，即四项需求和六种情绪的档位（没有时为 `null`），这段关系的 `goodwill`，goodwill 掷骰作用于这一轮时另有 `goodwill_roll`（见 [goodwill](affinity-model.zh.md#goodwill)），以及带动作的回合上用户的 `fame`（见 [fame](affinity-model.zh.md#fame)）；这三者判官都看不到。fire-and-forget 写入；历史行保持 `NULL`。
 
 **图片能力上下文行。** 判断器上下文每轮必带一行——当本轮图片动作可用（请求带有 `image` 块，且 `[tasks.chat_image_prompt_compose]` 已配置——两者缺一不可）时为 `[图片能力] 本轮可发图=是`，否则为 `[图片能力] 本轮可发图=否`。prompt 作者应把 `本轮可发图=否` 当作硬约束（绝不要选 `reply_image` / `reply_text_image`——它们会被 `guard_action` 降级，白费 token 还会污染审计），把 `本轮可发图=是` 当作*允许*发图的开关，再按人格/语境决定要不要发（引擎不会因为"能发"就强制发图）。若下游 overlay 引用了这个 token，请逐字保留 `[图片能力] 本轮可发图=是/否`。
 
@@ -837,16 +856,16 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 **give 时掷的那一次。** 一轮的 `give` 是 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea`，而角色对应的 `art_metadata` 键（`smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`ice`、`milk_tea`）为 `false` 时，或者 `give` 是 `food`、`cuisine`、`dessert` 或 `ice_treat` 而她的 `art_metadata.diet` 为 `true` 时，引擎在判官运行之前掷一次。三次里有一次什么都不变。其余情况 `[用户动作]` 一行末尾加上 `，这次你不会收下`（例如 `[用户动作] 对方递给你 1 支烟，这次你不会收下`），判官就按拒收来写 `inner_state`，而不管它的 `action_response` 怎么填，生效的回应都是 `refuse`；规则引擎的接受同样变成 `refuse`。这一行只陈述结果，不给理由。审计 payload 留的是判官自己的回答。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷。`smoke_together`、`smoke_weed_together` 或 `drink_together` 按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give 来掷，`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按给 1 份 `cuisine`、`treat_milk_tea` 或 `ask_treat_milk_tea` 按给 1 份 `milk_tea` 来掷，`hotpot_together` 在 `hotpot` 为 `false`、`diet` 为 `true` 或 `fear_heat` 为 `true` 时掷，`cook_together` 在 `cooking` 为 `false` 或 `diet` 为 `true` 时掷，`ask_treat_meal` 和 `ask_treat_milk_tea` 在 `loves_money` 为 `true` 时也掷，几条成立都只掷一次，拒绝时这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`。这一轮 `affinity_scope` 性向不相容的 `strip` 也这样处理，只是不掷：这一行末尾加上 `，这次你不会让对方这样做`，生效的回应是 `refuse`。同一条件下的 `sex_together`（除非带 `ignore_orientation: true`）、同一条件下的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（带[激情属性](life-events-needs.zh.md#激情属性)的动作），以及机器角色（`art_metadata.species` 为 `"robot"` 或 `"android"`）收到的 `toilet_together`，也一样，这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你上床，这次你不会答应`；其余一起做的动作都不因这一对的 scope 被拒，天然组的（淋浴、泡澡、裸奔、裸泳、裸体骑马、裸体做瑜伽、裸体爬山、裸体泡温泉、裸舞、脱了衣服互相按摩）也一样。写明了做什么的 `sex_together` 读作 `[用户动作] 对方想和你上床：「{name}」`；不戴套的（`protection: false`）读作 `[用户动作] 对方想和你上床，不戴套`，写明了做什么时是 `对方想和你上床，不戴套：「{name}」`。写入的事件不属于角色那个世界的一起做的动作也一样：世界（`art_metadata.setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），末尾相同（`[用户动作] 对方想和你一起去战斗，这次你不会答应`、`[用户动作] 对方想和你一起骑单车，这次你不会答应`），没有厕所的 `no_toilets` 里的 `toilet_together` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)），这样的拒绝哪条线都不降。世界里不存在的东西也以同样的方式被拒，不付任何代价：`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`（`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`），以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 不让穿的款式的 `ask_wear`（`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`）。她的经期里（见[她的周期](life-events-needs.zh.md#她的周期)），上述规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），也一样，由掷骰决定，三次里有两次，末尾相同（`[用户动作] 对方想和你一起游泳，这次你不会答应`）；这样的拒绝同样哪条线都不降，其余那一次照常交给判官。genome 实例上状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`（BYOC 实例上的 `propose` 照常交给判官），状态不可分手时的 `break_up`，以及 BYOC 实例上的任何 `break_up`（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)）也一样：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方向你求婚，这次你不会答应`，这样的拒绝哪条线都不降，也不挪动状态。[门槛](activities.zh.md#门槛)不通过的 `date`（bond 不到第 2 档的 `mid` 约会，或她离线、正在另一场约会里时的任何约会）同样如此：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`。性向不相容的一对发来的 `ask_strip` 也一样，和 `strip` 相同，这一行以 `，这次你不会答应` 结尾；规则放行的 `ask_strip` 会写明在这一对的 chemistry 档位上答应意味着什么，例如 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）`（见[请她自己脱](life-events-needs.zh.md#请她自己脱)）。这样的一对发来的 `lingerie` 或 `sexy_pajamas` 的 `ask_wear` 也一样，没有办法越过，这一行以 `，这次你不会答应` 结尾；每个 `ask_wear` 都会写明答应意味着什么，例如 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是 `（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。最后，以上规则都没有拒绝时，还有取向的那一掷：动作归角色的 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water` 或 `jewelry` 键管时（一支舞；天然组的一起做的动作或 `towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`；`underwear` 的 `ask_wear`：它读 `underwear`，`underwear` 为 `"neutral"` 时读 `naturism`；`lingerie` 的 `ask_wear`：`underwear` 不是 `"neutral"` 时读它；刺激组的一起做的动作或 `topless` 的 `ask_wear`；`bet`：它读 `bet`，`bet` 为 `"neutral"` 时读 `risky`；`play_mahjong` 或 `play_poker`：它读 `bet`，`bet` 为 `"neutral"` 时什么都不读；`fight_together` 或 `spar_together`：它读 `fighting`，`fighting` 为 `"neutral"` 时读 `risky`；`camp_together`：它读 `camping`；`surf_together`、`windsurf_together` 或 `scuba_dive_together`：它读 `sea_activities`，`sea_activities` 为 `"neutral"` 时读 `risky`；`swim_together`：`water` 不是 `"neutral"` 时读它；递来的 `jewelry`、`necklace` 或 `gem`，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`：`jewelry` 不是 `"neutral"` 时读它），掷一次。`loves_money: true` 把 `tip` 和递来的贵重物品读作 `"love"`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `"neutral"` 时；`fear_cold: true` 让滑雪的取值降一级，`fear_heat: true` 让裸体泡温泉的取值降一级，并把蒸桑拿、泡温泉和晒日光浴读作 `"dislike"`；不管谁管，一个动作只掷一次。键为 `"dislike"` 时三次里有两次拒绝，这一行以 `，这次你不会答应` 结尾；键为 `"love"` 时三次里有两次接受，这一行以 `，这次你会答应` 结尾（例如 `[用户动作] 对方想和你一起跳探戈，这次你会答应`），生效的回应是 `accept`，不管判官怎么答。其余那一次，以及键为 `"neutral"` 或不写时，照常由判官决定（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）。不戴套的 `sex_together` 也掷这一次，用的是 `risky` 和 `is_virgin` 合成的一个取值（`love` 加 `is_virgin: true` 是 neutral；没有 `love` 的 `is_virgin: true` 是 dislike），结尾相同，例如 `[用户动作] 对方想和你上床，不戴套，这次你会答应`（见[激情组](life-events-needs.zh.md#激情组)）。带舞风的舞读作 `[用户动作] 对方想和你一起跳探戈`；自定义的舞把用户起的名字放进引号，`对方想和你一起跳「竹竿舞」`。判官的 `[角色人格]` 块不列这些键。见 [life-events-needs.zh.md](life-events-needs.zh.md#角色设置)。
 
-**需求上下文行。** 每个有判官的回合，上下文里都有一行 `[需求]`，位于 `[身体状态]` 之前：`[需求] 社交欲=低 情感需求=高 外出=中`，即上一次判定推算到本回合的结果；第一次判定之前为 `[需求] 尚未判定`。`外出` 每次都在；只有 `indulgence` 为 `high` 时才在末尾加上 ` 享受=高`（`[需求] 社交欲=低 情感需求=高 外出=中 享受=高`），没有它就读作“不高”，参考 prompt 里也这样告诉判官。严格模式下的判官每个回合仍然要评 `indulgence`，却看不出它原来是 `low` 还是 `mid`，所以连续聊天时它每一轮都在重新猜这一项，按习惯数目的漂移只在两次评定之间起作用。
+**需求上下文行。** 每个有判官的回合，上下文里都有一行 `[需求]`，位于 `[身体状态]` 之前：这一轮开始时、这条消息之前她的状态，由引擎给出。判官只读，不评。三项需求每次都在，各为 低、中 或 高：`[需求] 社交欲=低 情感需求=高 外出=中`（`social`、`emotional`、`outing`）。只有 `indulgence` 为 `high` 时才接上 ` 享受=高`，没有它就读作“不高”。后面再列每一种处在 `mid` 或 `high` 的情绪，写作 中 或 高，顺序是 焦虑（`anxiety`）、低落（`dejection`）、烦躁（`irritability`）、害怕（`fear`）、兴奋（`elation`）、玩心（`play`）；处在 `low` 的情绪不列：`[需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高 害怕=中 兴奋=高 玩心=中`。还没有为她存下状态时，这一行是 `[需求] 尚未判定`。参考 prompt 里告诉了判官怎么读这一行。这份状态是什么、回复从中取什么，见[她的需求和情绪](#她的需求和情绪)。
 
-**事件上下文行。** 通过 [events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)抽到的事件进行期间，判官上下文带一行 `[近期事件]`，位于 `[需求]` 之后、`[身体状态]` 之前。先列背景，再列她的经期或月经推迟（见[她的周期](life-events-needs.zh.md#她的周期)），最后列插曲，用 `；` 连接：`[近期事件] 长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）`。不满 1 小时写作 `不到 1 小时`，不满 48 小时取整小时，满 48 小时取整天。一段离线类事件（`away_from_phone`、`busy`、`in_battle`、`asleep`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的 `out_shopping`）结束之后，在被它 ghost 过消息的会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `{label}（{span}前结束，期间对方的消息你没有回）`。存量的分开（`taking_space`，来自已退役的提出分开）结束之后，在那次选择所在的 session 里、角色在那里写出一条带文字的消息之前，这一行末尾会多出：用户在分开期间发过消息时是 `说好暂时分开（{span}前结束，期间对方的消息你没有回）`，用户守约时是 `说好暂时分开（{span}前结束，对方等到了约定之后）`；回复里 `- 刚才：` 的文字也按同样的方式分两种（见下表 `taking_space` 的两行）。一场虚惊（`period_scare`、`pregnancy_scare`）结束之后，在讲出它的那个会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `{label}（{span}前结束，结果是虚惊一场）`。两者同时存在时，离线类那一项在前。一场[约会](activities.zh.md#回到主聊天)之后，在发出邀约的那个会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `和对方约会（{span}前结束）`，排在上面各项之后。`{label}` 与 `{text}` 按种类列在下面的表里。文字聊天回合的回复在 `[now]` 块里带 `- 正在经历：…`（背景、她的周期和插曲），在这样一段或一场虚惊之后还带一行 `- 刚才：{text}`，有没有 LLM 判官都一样；`/open` 开场白和事件消息带同样的行。两者同时存在时，两段文字共用这一行，离线类在前，用 `；` 连接：`- 刚才：睡着了，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场`。没有可说的内容时这些行不出现。约会自己的回合上，`- 正在经历：` 把约会当作插曲来读（`和对方约会（约 3 小时后结束）`），后面再跟一行 `- 约会：地点「{place}」；安排「{content}」`。事件不直接改任何已存的需求：判官读到这一行，自己评需求。
+**事件上下文行。** 通过 [events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)抽到的事件进行期间，判官上下文带一行 `[近期事件]`，位于 `[需求]` 之后、`[身体状态]` 之前。先列背景，再列她的经期或月经推迟（见[她的周期](life-events-needs.zh.md#她的周期)），最后列插曲，用 `；` 连接：`[近期事件] 长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）`。不满 1 小时写作 `不到 1 小时`，不满 48 小时取整小时，满 48 小时取整天。一段离线类事件（`away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的 `out_shopping`）结束之后，在被它 ghost 过消息的会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `{label}（{span}前结束，期间对方的消息你没有回）`。存量的分开（`taking_space`，来自已退役的提出分开）结束之后，在那次选择所在的 session 里、角色在那里写出一条带文字的消息之前，这一行末尾会多出：用户在分开期间发过消息时是 `说好暂时分开（{span}前结束，期间对方的消息你没有回）`，用户守约时是 `说好暂时分开（{span}前结束，对方等到了约定之后）`；回复里 `- 刚才：` 的文字也按同样的方式分两种（见下表 `taking_space` 的两行）。一场虚惊（`period_scare`、`pregnancy_scare`）结束之后，在讲出它的那个会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `{label}（{span}前结束，结果是虚惊一场）`。两者同时存在时，离线类那一项在前。一场[约会](activities.zh.md#回到主聊天)之后，在发出邀约的那个会话里、角色在那里写出一条带文字的消息之前，这一行末尾会多出 `和对方约会（{span}前结束）`，排在上面各项之后。`{label}` 与 `{text}` 按种类列在下面的表里。文字聊天回合的回复在 `[now]` 块里带 `- 正在经历：…`（背景、她的周期和插曲），在这样一段或一场虚惊之后还带一行 `- 刚才：{text}`，有没有 LLM 判官都一样；`/open` 开场白和事件消息带同样的行。两者同时存在时，两段文字共用这一行，离线类在前，用 `；` 连接：`- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到；以为月经没来，后来来了，是虚惊一场`。没有可说的内容时这些行不出现。约会自己的回合上，`- 正在经历：` 把约会当作插曲来读（`和对方约会（约 3 小时后结束）`），后面再跟一行 `- 约会：地点「{place}」；安排「{content}」`。事件在开始的那一刻按种类挪动一次她的需求和情绪：`want_to_go_out` 抬高 `outing`，`irritable` 抬高 `irritability`，聚会压低 `social`，多数种类什么都不动（见 [life-events-needs.zh.md](life-events-needs.zh.md#需求)）。判官读这一行来做它要做的判断，不评任何档位。
 
 | 种类 | `{label}` | `{text}` |
 |---|---|---|
 | `away_from_phone` | `没看手机` | `有段时间没看手机，对方那时发来的消息你现在才看到` |
 | `busy` | `正在忙` | `一直在忙，对方那时发来的消息你现在才看到` |
 | `in_battle` | `在打一场硬仗` | `在打一场硬仗，对方那时发来的消息你现在才看到` |
-| `asleep` | `睡着了` | `睡着了，对方那时发来的消息你现在才看到` |
+| `napping` | `小睡` | `小睡了一会儿，对方那时发来的消息你现在才看到` |
 | `out_shopping`（女性角色） | `在逛街` | `在逛街，对方那时发来的消息你现在才看到` |
 | `bros_gathering` | `兄弟聚会` | `去了兄弟聚会，对方那时发来的消息你现在才看到` |
 | `sis_gathering` | `姐妹聚会` | `去了姐妹聚会，对方那时发来的消息你现在才看到` |
@@ -922,7 +941,31 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 `[tasks.world_stories_director]`、`[tasks.world_comment]` 也有这个字段，默认值
 相同。
 
-**`ghosting` 字段**（bool，默认 `true`）：面向下游产品的安全开关。设置 `ghosting = false` 可在*整个* PDE 路径上禁用 ghosting——包括 LLM verdict、规则 fallback 和纯规则引擎——从而确保 companion 永不沉默。适用于不希望出现静默轮次的产品。开关关闭时，离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`asleep`、两个聚会、`having_sex`，以及女性角色的 `out_shopping`）也永远不会被抽到，已经在进行的一段（包括存量的分开）也不再让轮次沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)），也没有轮次会因 [goodwill](affinity-model.zh.md#goodwill) 被 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
+**`ghosting` 字段**（bool，默认 `true`）：面向下游产品的安全开关。设置 `ghosting = false` 可在*整个* PDE 路径上禁用 ghosting——包括 LLM verdict、规则 fallback 和纯规则引擎——从而确保 companion 永不沉默。适用于不希望出现静默轮次的产品。开关关闭时，离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`，以及女性角色的 `out_shopping`）也永远不会被抽到，已经在进行的一段（包括存量的分开）也不再让轮次沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)），也没有轮次会因 [goodwill](affinity-model.zh.md#goodwill) 被 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
+
+#### 她的需求和情绪
+
+配了判官时，引擎为每个角色保存一份状态：四项需求 `social`、`emotional`、`outing`、`indulgence`，六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play`，各读作 `low`、`mid` 或 `high`。需求静息在 `mid`（有习惯键为 `true` 的角色，`indulgence` 静息在 `high`），情绪静息在 `low`。这份状态随判官的 `signal`、消息本身、她接受的东西、生活事件开始的那一刻和时间变动（见 [life-events-needs.zh.md](life-events-needs.zh.md#需求)）。每个走到判官的 1:1 文字回合都把它存在这一轮的用户消息上（`metadata.needs`），在写回复之前；判官调用失败或没给 `signal` 时也照存。没有配判官的部署不保存状态，下面几条里只有被叫醒的那一行对它成立。
+
+1:1 文字回合的 reply prompt 读的是这一轮留下的状态，也就是这条消息之后的：
+
+- **她的需求**是 `[character_state]` 里的一行 `- 此刻的需要：…`，顺序是 `social`、`emotional`、`outing`、`indulgence`，用 `；` 连接。一项需求处在 `low` 或 `high` 时才值得说（不想跟人打交道 / 想找人说说话，心里挺满足 / 很想被在乎，只想待在屋里 / 想出门走走）；`indulgence` 只在 `high` 时说，点名她一个值为 `true` 的习惯键，从 `smoking` 的 很想抽根烟 到 `cooking` 的 很想下厨做顿饭，一个都没有时是 很想放纵一下。需求到达这个档位的那一轮一定说，之后每一轮以 0.7 的“在这个档位上已说过的次数”次方的概率再说：0.7，然后 0.49。这一轮没说的需求不在这一行里，一项都没说时这一行不出现。她不用文字回复的回合（ghost、只发图）什么都不说，也不计入已说的次数，所以在那一轮到达的需求由她下一次回复说出来。
+- **她的情绪**从不进这一行。每种处在 `mid` 或 `high` 的情绪往 `[mood]` 里加固定的一行，排在亲密度放进去的那几条之后，档位保持的每一轮都在；两边任一有内容这个块就渲染，她的这几行不看这一轮的 `affinity_scope`：
+
+  | 情绪 | `mid` | `high` |
+  |---|---|---|
+  | `anxiety` | `你心里有点不踏实，话里会多一点确认` | `你心里发慌，定不下神：语气发紧，容易多想` |
+  | `dejection` | `你有点提不起劲，语气淡淡的` | `你心情很低落：没什么兴致，也不强撑着热情` |
+  | `irritability` | `你有点烦，耐心比平时少` | `你心里很烦：语气冲，但不是冲着对方` |
+  | `fear` | `你心里有点怕，想有人陪着说说话` | `你很害怕，没有安全感：话里发紧，想要有人在` |
+  | `elation` | `你心情不错，话里带着轻快` | `你正高兴着，藏不住：语气上扬，爱接话` |
+  | `play` | `你有点想逗人，话里带点玩笑` | `你玩心很重：爱开玩笑、接梗、故意逗对方` |
+
+  四种负面情绪在前，按表里的顺序；其中任何一种处在 `mid` 或 `high` 时，`elation` 和 `play` 的那两行不放。`mean` 回复不放 `irritability` 那一行；`emotional`、`erotic`、`drowsy` 语气的回复没有 `[mood]`，所以一行都没有（见[语气](#tones--聊天语气仅限-chat-任务)）。
+- **回复长度。** `irritability` 或 `dejection` 为 `high` 时，`[reply_length]` 降一档，和判官的 `listen` 一样。两者不叠加，最低一档仍是最低一档。
+- **把她叫醒的消息。** 角色卡写了合法 `timezone` 的角色，每天按这只钟睡六个小时（见 [life-events-needs.zh.md](life-events-needs.zh.md#睡眠)）。消息把她叫醒的那一轮，以及在她睡觉的那几个小时里跟在它后面、属于同一串消息的各轮，`[now]` 里紧接在时间那一行下面带一行 `现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意`。这一行不依赖判官，判官的上下文里也不提她的睡眠。不管回复用哪种语气，都带这一行。
+
+群聊回合、`/open` 开场白和事件消息都没有这几行。语音通话把通话第一轮的四项需求整行渲染，写作 `此刻的需要：…`，放在它的 `[身体状态]` 块里，其余都没有。
 
 ### `[tasks.pde_wardrobe]` — 服装管家（opt-in）
 
@@ -962,7 +1005,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 | 段 | 正文 |
 |---|---|
 | `[人物外观]` | `art_metadata.appearance`，与 composer 收到的相同 |
-| `[穿搭设定]` | `art_metadata.clothing`，她的穿搭设定（见[角色卡](eros-character/eros-character-v1.7.3.md#art_metadata)） |
+| `[穿搭设定]` | `art_metadata.clothing`，她的穿搭设定（见[角色卡](eros-character/eros-character-v1.7.4.md#art_metadata)） |
 | `[幸运色]` | `art_metadata.lucky_color`，她的幸运色，去掉首尾空白。卡片上没有时没有这一段 |
 | `[穿衣倾向]` | `art_metadata.fear_cold: true`（`怕冷`）、`fear_heat: true`（`怕热`）、`decorum`（`"love"` 是 `爱体面`，`"dislike"` 是 `不在乎体面`）和 `underwear`（`"love"` 是 `爱穿好看的内衣`，`"dislike"` 是 `不爱穿内衣`）各一行，按这个顺序；她的世界里有 `no_underwear` 时不写 `underwear` 那一行。几个都不说什么时没有这一段；卡片上没有它们时，载荷和原来一样 |
 | `[世界规则]` | 她的世界给穿着的那几行（见[世界规则](life-events-needs.zh.md#世界规则)）：`no_underwear` 是 `这个世界没有人穿内衣`，`no_outerwear` 是 `这个世界的人只穿内衣、泳装、浴袍、浴巾或性感睡衣，不穿外衣`，`leaf_clothes` 是 `这个世界的衣服只有树叶做的`，nature 大类的地点或前提 `nature` 是 `她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走`。有几行时按卡上的顺序用 `；` 连接，nature 大类的那一行不管卡上写了几个它的成员都只写一次。她的世界都没有这样一行时没有这一段；卡片上没有时，载荷和原来一样 |
@@ -997,7 +1040,7 @@ post-process（记忆、insights、亲密度）照常跑；模型、采样、输
 
 [改图端点](#taskschat_image_edit_compose--图片-edit-合成器可选)既不问服装管家，也不改变带入的穿着：它的文字回复没有穿着一行，改好的图也不记穿着。独立的 compose 端点同样不问它。
 
-**卡片键。** `art_metadata.clothing`（[角色卡 1.7.3](eros-character/eros-character-v1.7.3.md)）只在这里读，作为 `[穿搭设定]`。它不进任何别的提示词——回复、判官、composer 都不进——不开服装管家时它不起任何作用。`art_metadata.lucky_color` 在这里读，作为 `[幸运色]`；1:1 回合、群聊发言人和她主动发的消息的 reply prompt 也读它，接在她的身份那句之后（`你的幸运色是{lucky_color}。`）；语音提示词、判官和 composer 都不读。`art_metadata.fear_cold`、`fear_heat`、`decorum` 和 `underwear` 在这里读，作为 `[穿衣倾向]`；同样那几种 reply prompt 也读它们，各是接在她身份之后的一句（见[特质句](eros-character/eros-character-v1.7.3.md#the-trait-sentences)）；她的世界里有 `no_underwear` 时，两处都不读 `underwear`。不开服装管家时它们不给她定穿着：穿着衣服的图看不出其中任何一个。`fear_cold` 还让 engine 在陆地上把她写成光着身子时，她身上留着一件外套（见[那件外套](life-events-needs.zh.md#那件外套)）；那是 engine 写的那一行，不问服装管家。`art_metadata.setting` 在这里读，用来写 `[世界规则]`：服装管家对她的世界只知道这一段，她的世界没有穿着那一行时不发这一段。存下的穿着和卡片自己的 `clothing` 文字照原样发，不管那一行怎么写。nature 大类的地点或前提 `nature` 还给同样那几种 reply prompt 加一句，排在特质句的最后（`你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`）；语音提示词不带任何特质句。
+**卡片键。** `art_metadata.clothing`（[角色卡 1.7.4](eros-character/eros-character-v1.7.4.md)）只在这里读，作为 `[穿搭设定]`。它不进任何别的提示词——回复、判官、composer 都不进——不开服装管家时它不起任何作用。`art_metadata.lucky_color` 在这里读，作为 `[幸运色]`；1:1 回合、群聊发言人和她主动发的消息的 reply prompt 也读它，接在她的身份那句之后（`你的幸运色是{lucky_color}。`）；语音提示词、判官和 composer 都不读。`art_metadata.fear_cold`、`fear_heat`、`decorum` 和 `underwear` 在这里读，作为 `[穿衣倾向]`；同样那几种 reply prompt 也读它们，各是接在她身份之后的一句（见[特质句](eros-character/eros-character-v1.7.4.md#the-trait-sentences)）；她的世界里有 `no_underwear` 时，两处都不读 `underwear`。不开服装管家时它们不给她定穿着：穿着衣服的图看不出其中任何一个。`fear_cold` 还让 engine 在陆地上把她写成光着身子时，她身上留着一件外套（见[那件外套](life-events-needs.zh.md#那件外套)）；那是 engine 写的那一行，不问服装管家。`art_metadata.setting` 在这里读，用来写 `[世界规则]`：服装管家对她的世界只知道这一段，她的世界没有穿着那一行时不发这一段。存下的穿着和卡片自己的 `clothing` 文字照原样发，不管那一行怎么写。nature 大类的地点或前提 `nature` 还给同样那几种 reply prompt 加一句，排在特质句的最后（`你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`）；语音提示词不带任何特质句。
 
 **审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `pde_wardrobe`。这张图在 `chat_images_events` 里的那一行，以 `inputs.clothing_source` 记下是谁定的穿着（开不开服装管家都记），以 `inputs.wear` 记下被接受的 `ask_wear` 或穿进水里的那一身的款式，以 `inputs.accessory` 记下被接受的 `ask_wear_accessory` 的配饰，以 `inputs.wardrobe` 记下服装管家这次调用，其中 `inputs.wardrobe.asked` 是它的 `[对方想让她换上]`，`inputs.wardrobe.lucky_color` 是它的 `[幸运色]`，`inputs.wardrobe.fear_cold`（`true`）、`inputs.wardrobe.fear_heat`（`true`）、`inputs.wardrobe.decorum` 和 `inputs.wardrobe.underwear`（各为 `"love"` 或 `"dislike"`）是它的 `[穿衣倾向]`，各自只在那一行发出时才有，`inputs.wardrobe.world_rules` 是它的 `[世界规则]`，只在载荷里有这一段时才有，`inputs.wardrobe.reply`（`true`）表示这一轮的回复生成时已经读到服装管家的结论，否则没有这个键（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）；加上这一行的其他输入，服装管家的整个请求都在里面。服装管家失败的尝试并入这张图的 `llm_attempts` / `gateway_errors`，`task = "pde_wardrobe"`。服装管家不写原始提示词日志；带入的那一行是 reply prompt 的一部分，随它一起记录。这个任务名在 engine 已知的任务名之列，所以点名它的 [`[[providers.<name>.body]]`](#providersnamebody--自定义-body-参数) 规则不会触发未知任务名的警告。
 
@@ -1164,7 +1207,7 @@ PDE judge 不再写图片 prompt 种子——它只负责决定动作、`inner_s
 
 **那件外套。** `art_metadata.fear_cold` 为 `true` 的角色，engine 在陆地上的一起做的事里本来写 `什么都没穿` 的地方，改写 `身上只披着一件外套，里面什么都没穿`：天然组种类、被用户的 `fkk` 脱到两人都不穿的种类，或她光着身子的 `having_sex_together`，在水里的种类和晒日光浴除外。这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉外套。1:1 聊天图里带 `remain_clothing: true` 的 `sex_together` 不另外披外套：这一行是她原来穿的，她在这次动作之前披着外套时就是外套那一行，这次动作期间被接受的 `ask_strip` 或 `strip` 把它脱掉。`[此刻状态]` 里事件的标签，连同 `fkk` 的后缀，仍然说她光着（见[那件外套](life-events-needs.zh.md#那件外套)）。内置提示词在管 `什么都没穿` 的那句之后为它加了一句：`When [此刻穿着] says the character has only a coat draped over the shoulders and nothing under it (身上只披着一件外套，里面什么都没穿), draw exactly that: the coat open and draped over the shoulders, the body bare beneath it. This outranks the sentence above and any [此刻状态] that says the character is naked: the coat is the one garment a naked state leaves the character.` 它管 `[此刻状态]` 的那句让状态盖过她的穿着，外套除外。自定义的 `filter_prompt` 需要同样一句；不加的话，状态可能占上风，图里的她就没有外套。审计行的 `inputs.clothing` 记下外套那一行，`clothing_source` 为 `engine`。
 
-**外观里的穿着。** 最终的图片 prompt 由三部分组成：风格预设、原样的卡片 `appearance`、合成器给出的主体（`pipeline/handlers.rs` 里的 `compose_image_prompt`）。内置提示词不让外观里写的穿着进主体：它把外观当作她的脸、头发、身体和体格，穿着只写一次，按 `[此刻穿着]` 和盖过它的那几段来定，只在外观里出现的衣物、腿上穿的和鞋都不写，她什么都没穿（`什么都没穿`）时写成全裸，只有 `[此刻穿着]` 为 `（无）` 时才用外观里的那身穿着。自定义的 `filter_prompt` 应写上同样的规则。这条规则只管主体：卡片 `appearance` 里写了的穿着，每张图都照样送到画图模型那里，不管 `[此刻穿着]` 写的是什么。卡片的 `appearance` 只写脸、头发、身体和体格，她的衣服写进 `clothing` 和 `wardrobe`，由[服装管家](#taskspde_wardrobe--服装管家opt-in)读取（见[角色卡 1.7.3](eros-character/eros-character-v1.7.3.md#art_metadata)）。
+**外观里的穿着。** 最终的图片 prompt 由三部分组成：风格预设、原样的卡片 `appearance`、合成器给出的主体（`pipeline/handlers.rs` 里的 `compose_image_prompt`）。内置提示词不让外观里写的穿着进主体：它把外观当作她的脸、头发、身体和体格，穿着只写一次，按 `[此刻穿着]` 和盖过它的那几段来定，只在外观里出现的衣物、腿上穿的和鞋都不写，她什么都没穿（`什么都没穿`）时写成全裸，只有 `[此刻穿着]` 为 `（无）` 时才用外观里的那身穿着。自定义的 `filter_prompt` 应写上同样的规则。这条规则只管主体：卡片 `appearance` 里写了的穿着，每张图都照样送到画图模型那里，不管 `[此刻穿着]` 写的是什么。卡片的 `appearance` 只写脸、头发、身体和体格，她的衣服写进 `clothing` 和 `wardrobe`，由[服装管家](#taskspde_wardrobe--服装管家opt-in)读取（见[角色卡 1.7.4](eros-character/eros-character-v1.7.4.md#art_metadata)）。
 
 `[此刻状态]` 是有事件进行时她此刻在做什么：依次是背景、她的经期或月经推迟、进行中的插曲的标签（每种事件一个固定的中文名），用 `；` 连接，如 `短途旅游；在坐火车`；`custom_together` 读作 和对方一起：「{用户的话}」，两人都不穿的天体事件，标签末尾带 `（天体，两人都不穿衣服）`（被接受的 `ask_wear` 的图里没有）；让她解开一半的天体事件读作不带后缀的标签，只有 `[此刻穿着]` 说到它，`doing_makeup` 和 `changing_clothes`（在化妆、在换衣服）也一样。被接受的 `ask_wear` 的图上，这一段末尾有一句引擎写的话 `刚换上对方想看的这一身，正在给对方看`，排在各标签之后、用同样的方式连接，没有进行中的事件时这一段就只有这句话；这张图的 `[最近场景]` 是 `（无）`，因为它本来要放的每一行都在换衣服之前。被接受的 `ask_wear_accessory` 的图同样以一句结尾，`刚戴上对方想看的项链，正在给对方看`，用的是这样配饰自己的动词和叫法（口红是 `刚涂上对方想看的口红`，丝袜是 `刚穿上对方想看的丝袜`），天体标签和 `[最近场景]` 照常保留。它排在 `[身体状态]` 之后、`[最近场景]` 之前，出现在聊天流水线画的每一张图里：聊天回合的图（判官选的、强制的，或被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、`ask_wear_accessory`、一起做的动作所出的图）、事件消息自己的图，以及群聊回合的图（写发言人自己的状态）。正在开始的事件即使还没落库也算进行中，所以事件消息的图，以及被接受的一起做的动作的图，画的就是它们开始的那个事件。约会中被接受的一起做的动作不开始事件，它的种类只作为那一张图里她的状态。没有进行中的事件时载荷里没有这一段，被接受的 `ask_wear` 或 `ask_wear_accessory` 的图除外。独立的 compose 端点和改图端点不发这一段。在这些种类之外引擎不改写 `[此刻穿着]`：内置提示词点出这一段，要求图里必须画出它，并说明状态与她的穿着冲突时以状态为准，那件外套除外（见上）。自定义的 `filter_prompt` 应补一句相应的话；不补的话，模型仍会读到这一段，却没人告诉它怎么用。审计行的 `inputs` 以 `current_state` 记录它（[LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。穿着要看这一对时，按请求自己的 scope 读（这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`；没带就按性向不相容读），审计行的 `inputs.clothing` 记下发出去的穿着（[规则](life-events-needs.zh.md#她在水里穿什么)）。
 

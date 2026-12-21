@@ -98,7 +98,7 @@ spawn post_process     tokio::spawn——跟返回響應並行：
 
 **Ghost streak 重置** 由編排器在 spawn post-process 之前處理：Reply 動作會在一個冪等 UPDATE 裡把 streak 清零；Ghost 動作則調 `AffinityRepo::record_ghost`。倉儲方法 `persist_with_event` 自身永遠不碰 streak。
 
-**离线。** 角色的离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`asleep`、两个聚会、`having_sex`、女性角色的 `out_shopping`，以及存量的分开）进行期间，不带用户动作、也不带 `image.force` 的文字轮在 PDE 之前就被 ghost（除非部署关掉了 ghosting，即 `[tasks.pde_decision]` 上 `ghosting = false`）：该行被标记为已 ghost，发出 ghost 帧，判官和 `record_ghost` 都不运行。见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
+**离线。** 角色的离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`、女性角色的 `out_shopping`，以及存量的分开）进行期间，不带用户动作、也不带 `image.force` 的文字轮在 PDE 之前就被 ghost（除非部署关掉了 ghosting，即 `[tasks.pde_decision]` 上 `ghosting = false`）：该行被标记为已 ghost，发出 ghost 帧，判官和 `record_ghost` 都不运行。她夜里的睡眠不是离线类事件：她睡着时发来的消息会把她叫醒，这一轮和别的轮次一样走。见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
 
 **PDE 动作列表。** 判断器（或规则引擎）每轮给出的 action 是以下之一：
 `reply_text` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`。
@@ -199,11 +199,13 @@ crates/
 │       ├── events.rs         # 生活事件的分类、种类与两段抽取
 │       ├── ghost.rs          # 評分公式 + 4 層保護
 │       ├── group.rs          # 群聊导演输出规整、兜底点名、转录角色映射
-│       ├── needs.rs          # 角色的四项需求与习惯（档位 + 按时间推算）
+│       ├── drives.rs         # 她的需求和情绪的动力学：衰减，消息、标签和时间各自的作用，折算
+│       ├── needs.rs          # 她的需求和情绪的档位、她的习惯，give、动作和事件对她状态的作用
 │       ├── pde.rs            # 規則型動作決策
 │       ├── persona.rs        # PersonaGenome + Instance + CompanionPersona
 │       ├── relationship.rs   # 关系状态、冷战的连续规则、组合关系、前任关系
 │       ├── scope.rs          # 逐请求注入范围（InsightMode / MemoryScope）
+│       ├── sleep.rs          # 她什么时候睡：卡上钟表的六个小时、安静半小时、把她叫醒的消息
 │       ├── tone.rs           # 一轮聊天抽到的语气（default / emotional / focused / erotic / mean / drowsy）
 │       └── types.rs          # ActionType / Event / DecisionInput / ConversationSignals
 ├── eros-engine-llm/
@@ -253,7 +255,7 @@ crates/
 - [好感度模型](affinity-model.zh.md)——6 個維度、档位写入管线、時間衰退、關係標籤、关系状态与冷战
 - [Ghost 機制](ghost-mechanics.zh.md)——評分公式 + 保護規則 + 實例計算
 - [群聊](group-chat.zh.md)——一位用户加至多七位角色、导演、发言者接力
-- [生活事件与需求](life-events-needs.zh.md)——角色的需求及其漂移、事件抽取、背景事件、离线类、虚惊、生活选择与冷战
+- [生活事件与需求](life-events-needs.zh.md)——角色的需求和情绪、她的睡眠、事件抽取、背景事件、离线类、虚惊、生活选择与冷战
 - [活动：约会](activities.zh.md)——作为子会话的约会：邀约与门槛、约会回合、暂停的东西、结算、留下的记忆
 - [記憶層](memory-layers.zh.md)——profile vs relationship、Voyage、pgvector 檢索
 - [部署](deploying.zh.md)——Docker、自带 Postgres / IdP
