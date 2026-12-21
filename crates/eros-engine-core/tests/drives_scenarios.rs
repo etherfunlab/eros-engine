@@ -361,8 +361,10 @@ fn a_timing_signal_without_context_does_nothing() {
         Sim::new(vec![plain]).at(10.0),
         Sim::new(vec![signalled]).at(10.0),
     );
-    assert!((a.base.anxiety - b.base.anxiety).abs() <= 0.005);
-    assert!((a.base.social - b.base.social).abs() <= 0.005);
+    for dim in Dim::ALL {
+        let moved = (a.base.get(dim) - b.base.get(dim)).abs();
+        assert!(moved <= 0.005, "{dim:?} moved by {moved}");
+    }
 }
 
 /// The engine's own: banter lifts her into a playful mood, and it passes.
