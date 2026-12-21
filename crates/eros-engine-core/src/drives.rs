@@ -29,6 +29,7 @@
 //! feelings, under the dynamics of Drivesoid v2.0.0. Pure: a state and its
 //! inputs go in, a state comes out; no clock and no randomness.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::needs::NeedLevel;
@@ -167,6 +168,134 @@ pub fn level(dim: Dim, value: f64) -> NeedLevel {
 /// A nominal change to one dimension; see [`apply_deltas`].
 pub type Delta = (Dim, f64);
 
+/// What the judge reads the user's message as (spec §7.1): Drivesoid's
+/// classifier labels, without the two that move only dimensions left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Label {
+    Affectionate,
+    Playful,
+    Vulnerable,
+    Reassuring,
+    Cold,
+    Conflict,
+    Distant,
+    Struggling,
+    Hostile,
+    FearSeparation,
+    FearDeath,
+    FearConcern,
+    FearGeneral,
+    Neutral,
+}
+
+/// A label and the time of the message it was given to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Labelled {
+    pub label: Label,
+    pub at: DateTime<Utc>,
+}
+
+/// How many recent labels are kept (Drivesoid's `RECENT_LABEL_KEEP`).
+const LABELS_KEPT: usize = 8;
+
+/// Her state at the moment of one user message. The time itself is the
+/// message row's, not stored here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    /// The fast value of each dimension: what she feels now.
+    pub base: Values,
+    /// The slow value under it, which `base` returns to.
+    pub mood: Values,
+    /// The most recent labels, newest first.
+    #[serde(default)]
+    pub labels: Vec<Labelled>,
+    /// What `fear_*` labels have added to `fear` in the current run of
+    /// messages.
+    #[serde(default)]
+    pub fear_run: f64,
+    /// Whether the turn ended with her speaking, so that she is now waiting
+    /// on an answer (spec §7.5).
+    #[serde(default = "yes")]
+    pub replied: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl State {
+    /// The state of a persona nothing has happened to: every dimension at
+    /// its temperament.
+    pub fn at_rest(habits: usize) -> State {
+        let mut base = Values {
+            social: 0.0,
+            emotional: 0.0,
+            outing: 0.0,
+            indulgence: 0.0,
+            anxiety: 0.0,
+            dejection: 0.0,
+            irritability: 0.0,
+            fear: 0.0,
+        };
+        for dim in Dim::ALL {
+            base.set(dim, params(dim, habits).temperament);
+        }
+        State {
+            base,
+            mood: base,
+            labels: Vec::new(),
+            fear_run: 0.0,
+            replied: true,
+        }
+    }
+}
+
+/// `value` in `0..=1`; one that is not a number reads as `fallback`.
+fn in_range(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        fallback
+    }
+}
+
+/// `state` as the functions here read it: every value in range, a value
+/// that is not a number at the dimension's temperament (with no habits),
+/// and no more labels than are kept.
+fn sanitized(state: &State) -> State {
+    let mut s = state.clone();
+    for dim in Dim::ALL {
+        let rest = params(dim, 0).temperament;
+        s.base.set(dim, in_range(s.base.get(dim), rest));
+        s.mood.set(dim, in_range(s.mood.get(dim), rest));
+    }
+    s.labels.truncate(LABELS_KEPT);
+    s.fear_run = in_range(s.fear_run, 0.0);
+    s
+}
+
+/// Apply nominal `deltas` to `state.base` (Drivesoid's `applyDeltas`). The
+/// effect depends on where the value is: a rise scales with the headroom
+/// left, a fall with the level, and at 0.5 either equals the nominal delta.
+/// A fall on a feeling stops at its mood: soothing calms the moment, not
+/// what lies under it. Nothing goes under its floor.
+pub fn apply_deltas(state: &mut State, deltas: &[Delta]) {
+    for &(dim, d) in deltas {
+        let x = state.base.get(dim);
+        let eff = if d > 0.0 {
+            d * 2.0 * (1.0 - x)
+        } else {
+            d * 2.0 * x
+        };
+        let mut next = (x + eff).max(params(dim, 0).floor);
+        if d < 0.0 && dim.is_feeling() {
+            next = next.max(x.min(state.mood.get(dim)));
+        }
+        state.base.set(dim, in_range(next, x));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +363,104 @@ mod tests {
             feelings,
             [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear]
         );
+    }
+
+    fn close(got: f64, want: f64) {
+        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
+    }
+
+    /// A state at rest with `dim` at `base` over `mood`.
+    fn with(dim: Dim, base: f64, mood: f64) -> State {
+        let mut s = State::at_rest(0);
+        s.base.set(dim, base);
+        s.mood.set(dim, mood);
+        s
+    }
+
+    fn after(mut s: State, dim: Dim, delta: f64) -> f64 {
+        apply_deltas(&mut s, &[(dim, delta)]);
+        s.base.get(dim)
+    }
+
+    #[test]
+    fn a_rise_scales_with_headroom() {
+        close(after(with(Dim::Emotional, 0.5, 0.5), Dim::Emotional, 0.20), 0.70);
+        close(after(with(Dim::Emotional, 0.8, 0.5), Dim::Emotional, 0.20), 0.88);
+    }
+
+    #[test]
+    fn a_fall_scales_with_the_level() {
+        close(after(with(Dim::Emotional, 0.5, 0.5), Dim::Emotional, -0.20), 0.30);
+        close(after(with(Dim::Emotional, 0.8, 0.5), Dim::Emotional, -0.20), 0.48);
+    }
+
+    #[test]
+    fn relief_on_a_feeling_stops_at_its_mood() {
+        close(after(with(Dim::Anxiety, 0.60, 0.40), Dim::Anxiety, -0.25), 0.40);
+        // With nothing under it, the relief lands in full.
+        close(after(with(Dim::Anxiety, 0.60, 0.10), Dim::Anxiety, -0.25), 0.30);
+        // A mood above the moment leaves nothing to soothe.
+        close(after(with(Dim::Anxiety, 0.60, 0.70), Dim::Anxiety, -0.25), 0.60);
+    }
+
+    #[test]
+    fn relief_on_a_need_ignores_mood() {
+        close(after(with(Dim::Emotional, 0.60, 0.55), Dim::Emotional, -0.25), 0.30);
+    }
+
+    #[test]
+    fn nothing_goes_under_its_floor() {
+        close(after(with(Dim::Social, 0.12, 0.5), Dim::Social, -0.25), 0.10);
+        close(after(with(Dim::Anxiety, 0.03, 0.0), Dim::Anxiety, -0.25), 0.02);
+    }
+
+    fn minute(n: i64) -> DateTime<Utc> {
+        DateTime::<Utc>::from_timestamp(1_800_000_000 + n * 60, 0).unwrap()
+    }
+
+    #[test]
+    fn a_stored_value_out_of_range_is_clamped() {
+        let mut s = State::at_rest(0);
+        s.base.anxiety = f64::NAN;
+        s.base.social = 1.7;
+        s.base.fear = -0.2;
+        s.mood.dejection = f64::INFINITY;
+        s.labels = (0..9)
+            .map(|n| Labelled {
+                label: Label::Neutral,
+                at: minute(-n),
+            })
+            .collect();
+        let s = sanitized(&s);
+        close(s.base.anxiety, 0.20);
+        close(s.base.social, 1.0);
+        close(s.base.fear, 0.0);
+        close(s.mood.dejection, 0.15);
+        assert_eq!(s.labels.len(), 8);
+        assert_eq!(s.labels[0].at, minute(0), "the newest is kept");
+        assert_eq!(s.labels[7].at, minute(-7));
+    }
+
+    #[test]
+    fn state_round_trips_through_json() {
+        let mut s = with(Dim::Fear, 0.31, 0.12);
+        s.labels.push(Labelled {
+            label: Label::FearDeath,
+            at: minute(3),
+        });
+        s.fear_run = 0.2;
+        s.replied = false;
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["labels"][0]["label"], "fear_death");
+        assert_eq!(json["base"]["fear"], 0.31);
+        assert_eq!(serde_json::from_value::<State>(json).unwrap(), s);
+    }
+
+    #[test]
+    fn a_state_without_the_optional_keys_reads() {
+        let rest = State::at_rest(0);
+        let json = serde_json::json!({ "base": rest.base, "mood": rest.mood });
+        assert_eq!(serde_json::from_value::<State>(json).unwrap(), rest);
+        assert!(rest.replied && rest.labels.is_empty() && rest.fear_run == 0.0);
     }
 }
