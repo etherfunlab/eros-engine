@@ -1,7 +1,7 @@
 # Life Choices 2.0 — Design
 
 - **Date:** 2026-12-22
-- **Status:** Draft, awaiting the owner's approval
+- **Status:** Approved
 - **Type:** Engine change, for the release after v3.2.0. No migration, no
   new life-choice kind, no new table. Behaviour changes: when she raises six
   of her asks (§5 to §9). Two rows of the needs tables change (§8.3, §8.4). Wire
