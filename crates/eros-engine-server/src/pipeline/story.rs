@@ -848,7 +848,7 @@ mod tests {
                     now + d(3),
                     Some("我去云南了"),
                 ),
-                life(EventKind::Asleep, now - d(3), now - d(3) + h(6), None),
+                life(EventKind::Napping, now - d(3), now - d(3) + h(6), None),
                 life(
                     EventKind::PregnancyScare,
                     now - d(4),

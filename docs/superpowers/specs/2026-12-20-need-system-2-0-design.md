@@ -668,7 +668,7 @@ The other lines:
 | `mean`, case 2 | 你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短 |
 | `mean`, case 3 | 你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短 |
 | The nap, on waking (§11.5) | 小睡了一会儿，对方那时发来的消息你现在才看到 |
-| The nap, as a recent event | 小睡了一会儿（…前结束，期间对方的消息你没有回） |
+| The nap, under way or as a recent event | 小睡（约…后结束） · 小睡（…前结束，期间对方的消息你没有回） |
 
 ## 10. Wire
 

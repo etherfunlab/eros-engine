@@ -33191,7 +33191,7 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn every_offline_kind_ghosts_the_turn(pool: PgPool) {
-        for kind in ["busy", "in_battle", "asleep"] {
+        for kind in ["busy", "in_battle", "napping"] {
             let t = run_event_turn(
                 &pool,
                 &[],
@@ -33278,7 +33278,7 @@ data: [DONE]\n\n"
         let t = run_event_turn(
             &pool,
             &[],
-            &[ev("asleep", 70, -10)],
+            &[ev("napping", 70, -10)],
             &[30],
             Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
             0,
@@ -33286,8 +33286,9 @@ data: [DONE]\n\n"
         .await;
         let reqs = t.mock.received_requests().await.unwrap();
         assert!(judge_request(&reqs)
-            .contains("[近期事件] 睡着了（不到 1 小时前结束，期间对方的消息你没有回）\\n"));
-        assert!(chat_request_body(&reqs).contains("- 刚才：睡着了，对方那时发来的消息你现在才看到"));
+            .contains("[近期事件] 小睡（不到 1 小时前结束，期间对方的消息你没有回）\\n"));
+        assert!(chat_request_body(&reqs)
+            .contains("- 刚才：小睡了一会儿，对方那时发来的消息你现在才看到"));
     }
 
     /// `out_shopping` takes only a female persona offline; the seeded persona
@@ -33748,7 +33749,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::UserAction::Kiss,
             None,
             &[],
-            &[ev("asleep", 5, 55)],
+            &[ev("napping", 5, 55)],
             None,
             serde_json::json!({"action": "reply_text", "inner_state": ""}),
             200,
@@ -33772,7 +33773,7 @@ data: [DONE]\n\n"
         );
         let reqs = mock.received_requests().await.unwrap();
         assert!(
-            chat_request_body(&reqs).contains("- 正在经历：睡着了（"),
+            chat_request_body(&reqs).contains("- 正在经历：小睡（"),
             "{}",
             chat_request_body(&reqs)
         );
@@ -35820,7 +35821,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::DateDuration::Short,
             "",
             None,
-            &[ev("asleep", 5, 55)],
+            &[ev("napping", 5, 55)],
             "accept",
         )
         .await;

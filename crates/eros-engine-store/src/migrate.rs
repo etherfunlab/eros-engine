@@ -209,7 +209,7 @@ mod tests {
             versions,
             [
                 0, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97,
-                98, 99, 100
+                98, 99, 100, 101
             ],
             "collapsed + increments"
         );
@@ -245,7 +245,7 @@ mod tests {
             versions,
             [
                 0, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97,
-                98, 99, 100
+                98, 99, 100, 101
             ]
         );
         let phrases: i32 = sqlx::query_scalar(
@@ -256,6 +256,44 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(phrases, 10, "fresh installs get the seed from the baseline");
+    }
+
+    /// `0101`: an event stored as `asleep` is a nap from now on; every other
+    /// kind, `asleep_together` among them, is left alone.
+    #[sqlx::test(migrations = false)]
+    async fn the_asleep_kind_is_renamed_napping(pool: PgPool) {
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 101)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        let instance = crate::testutil::seed_persona_instance(&pool, uuid::Uuid::new_v4()).await;
+        for (key, kind) in [("a", "asleep"), ("b", "asleep_together"), ("c", "reading")] {
+            sqlx::query(
+                "INSERT INTO engine.persona_events (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, NULL, $2, $3, now(), now() + interval '1 hour')",
+            )
+            .bind(instance)
+            .bind(key)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        migrate(&pool).await.unwrap();
+        let kinds: Vec<String> = sqlx::query_scalar(
+            "SELECT kind FROM engine.persona_events WHERE instance_id = $1 ORDER BY event_key",
+        )
+        .bind(instance)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(kinds, ["napping", "asleep_together", "reading"]);
     }
 
     #[sqlx::test(migrations = false)]

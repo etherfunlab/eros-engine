@@ -130,7 +130,7 @@ pub enum EventKind {
     Irritable,
     Busy,
     InBattle,
-    Asleep,
+    Napping,
     OutShopping,
     BrosGathering,
     SisGathering,
@@ -477,7 +477,7 @@ impl EventKind {
         EventKind::Irritable,
         EventKind::Busy,
         EventKind::InBattle,
-        EventKind::Asleep,
+        EventKind::Napping,
         EventKind::OutShopping,
         EventKind::BrosGathering,
         EventKind::SisGathering,
@@ -704,7 +704,7 @@ impl EventKind {
             EventKind::Irritable => "irritable",
             EventKind::Busy => "busy",
             EventKind::InBattle => "in_battle",
-            EventKind::Asleep => "asleep",
+            EventKind::Napping => "napping",
             EventKind::OutShopping => "out_shopping",
             EventKind::BrosGathering => "bros_gathering",
             EventKind::SisGathering => "sis_gathering",
@@ -975,7 +975,7 @@ impl EventKind {
             | Irritable
             | Busy
             | InBattle
-            | Asleep
+            | Napping
             | OutShopping
             | BrosGathering
             | SisGathering
@@ -1257,7 +1257,7 @@ impl EventKind {
             AwayFromPhone
                 | Busy
                 | InBattle
-                | Asleep
+                | Napping
                 | OutShopping
                 | BrosGathering
                 | SisGathering
@@ -1382,7 +1382,7 @@ fn rule(kind: EventKind) -> Rule {
         Irritable => (1.0, 24, Lasts::Hours(2, 4)),
         Busy => (2.0, 12, Lasts::Hours(1, 3)),
         InBattle => (1.0, 48, Lasts::Hours(2, 4)),
-        Asleep => (2.0, 24, Lasts::Hours(1, 4)),
+        Napping => (2.0, 24, Lasts::Hours(1, 4)),
         OutShopping => (2.0, 24, Lasts::Hours(2, 4)),
         BrosGathering => (1.0, 72, Lasts::Hours(2, 4)),
         SisGathering => (1.0, 72, Lasts::Hours(2, 4)),
@@ -3790,7 +3790,7 @@ pub fn offline_kinds(persona: &PersonaTraits) -> Vec<EventKind> {
 /// is not offline; `busy` and `in_battle` from rung 2, so she says she will be
 /// away only to someone she is close to, and so does a female persona's
 /// `out_shopping` (spec 2026-10-19-life-events-shopping-gatherings-and-ask-for-
-/// space-design.md §2.1); never `asleep`, `away_from_phone`, a gathering, or
+/// space-design.md §2.1); never `napping`, `away_from_phone`, a gathering, or
 /// the placed kinds (`EventKind::SPECIAL`).
 pub fn is_told(kind: EventKind, rung: u8, persona: &PersonaTraits) -> bool {
     match kind {
@@ -4448,7 +4448,7 @@ mod tests {
         PregnancyScare,
         Busy,
         InBattle,
-        Asleep,
+        Napping,
         GotBumped,
         WantQuarrel,
         WantQuarrelStranger,
@@ -4751,8 +4751,8 @@ mod tests {
                 "{bg:?}"
             );
             assert_eq!(
-                pick(&[past(bg, 1, 72)], &[Asleep], rolls(0.0, 0.0)),
-                Some(Asleep)
+                pick(&[past(bg, 1, 72)], &[Napping], rolls(0.0, 0.0)),
+                Some(Napping)
             );
             assert_eq!(
                 pick(&[past(bg, 1, 72)], &[Busy], rolls(0.0, 0.0)),
@@ -4768,14 +4768,14 @@ mod tests {
     #[test]
     fn offline_kinds_share_a_twelve_hour_cooldown() {
         let asleep_at = |hours_ago: i64| PastEvent {
-            kind: Asleep,
+            kind: Napping,
             started_at: now() - Duration::hours(hours_ago),
             ends_at: now() - Duration::hours(hours_ago) + Duration::hours(1),
         };
         let cooling = [PastEvent {
             started_at: now() - Duration::hours(12) + Duration::seconds(1),
             ends_at: now() - Duration::hours(11),
-            kind: Asleep,
+            kind: Napping,
         }];
         for k in [Busy, InBattle, AwayFromPhone] {
             assert_eq!(pick(&cooling, &[k], rolls(0.0, 0.0)), None, "{k:?}");
@@ -4800,7 +4800,7 @@ mod tests {
                     AwayFromPhone
                         | Busy
                         | InBattle
-                        | Asleep
+                        | Napping
                         | BrosGathering
                         | SisGathering
                         | HavingSex
@@ -4817,7 +4817,7 @@ mod tests {
         assert!(is_told(Busy, 2, &none));
         assert!(!is_told(InBattle, 1, &none));
         assert!(is_told(InBattle, 3, &none));
-        assert!(!is_told(Asleep, 3, &none));
+        assert!(!is_told(Napping, 3, &none));
         assert!(!is_told(AwayFromPhone, 3, &none));
         assert!(is_told(Reading, 1, &none));
         assert!(is_told(PeriodScare, 2, &none));
@@ -4858,8 +4858,8 @@ mod tests {
         assert_eq!(lasts(Busy, 1.0), Duration::hours(3));
         assert_eq!(lasts(InBattle, 0.0), Duration::hours(2));
         assert_eq!(lasts(InBattle, 1.0), Duration::hours(4));
-        assert_eq!(lasts(Asleep, 0.0), Duration::hours(1));
-        assert_eq!(lasts(Asleep, 1.0), Duration::hours(4));
+        assert_eq!(lasts(Napping, 0.0), Duration::hours(1));
+        assert_eq!(lasts(Napping, 1.0), Duration::hours(4));
         for (k, want) in [(GotBumped, Duration::minutes(30))]
             .into_iter()
             .chain(
@@ -5075,7 +5075,7 @@ mod tests {
                 AwayFromPhone,
                 Busy,
                 InBattle,
-                Asleep,
+                Napping,
             ] {
                 assert!(k.is_offline(persona), "{k:?}");
             }
@@ -5093,7 +5093,7 @@ mod tests {
                     AwayFromPhone
                         | Busy
                         | InBattle
-                        | Asleep
+                        | Napping
                         | OutShopping
                         | BrosGathering
                         | SisGathering
@@ -5113,7 +5113,7 @@ mod tests {
                 AwayFromPhone,
                 Busy,
                 InBattle,
-                Asleep,
+                Napping,
                 BrosGathering,
                 SisGathering,
                 TakingSpace,
@@ -5206,7 +5206,7 @@ mod tests {
     fn offline_cooldown_is_persona_aware() {
         let male = PersonaTraits::default();
         let shopping = |started_hours_ago: i64| [past(OutShopping, started_hours_ago, 2)];
-        for k in [Busy, InBattle, Asleep, AwayFromPhone, BrosGathering] {
+        for k in [Busy, InBattle, Napping, AwayFromPhone, BrosGathering] {
             // Her shopping went dark 5 h ago: another offline kind waits.
             assert_eq!(
                 pick_with(&female(), None, 3, &shopping(5), &[k], rolls(0.0, 0.0)),
@@ -5228,7 +5228,7 @@ mod tests {
         }
         // The other way round: an offline kind in the history holds back her
         // shopping only when shopping would take her offline.
-        let asleep = [past(Asleep, 5, 2)];
+        let asleep = [past(Napping, 5, 2)];
         assert_eq!(
             pick_with(&female(), None, 3, &asleep, &[OutShopping], rolls(0.0, 0.0)),
             None
@@ -5875,11 +5875,15 @@ mod tests {
                 None,
                 3,
                 &[past(bg, 1, 48)],
-                &[Asleep],
+                &[Napping],
                 rolls(0.0, 0.0),
             )
         };
-        assert_eq!(at(ShortTrip), Some(Asleep), "alone on a trip she can sleep");
+        assert_eq!(
+            at(ShortTrip),
+            Some(Napping),
+            "alone on a trip she can sleep"
+        );
         assert_eq!(at(TravelingTogether), None);
     }
 
@@ -7968,7 +7972,7 @@ mod tests {
                 Unwell,
                 Sick,
                 Bathing,
-                Asleep,
+                Napping,
                 WantHotSpring,
                 WantSauna,
             ] {
@@ -9369,7 +9373,7 @@ mod tests {
         for k in [Sick, LongTrip, TravelingTogether] {
             assert_eq!(k.slot(), Slot::Background, "{k:?}");
         }
-        for k in [PregnancyScare, Asleep, OnADate] {
+        for k in [PregnancyScare, Napping, OnADate] {
             assert_eq!(k.slot(), Slot::Foreground, "{k:?}");
         }
         // The three slots partition every kind, `ALL` and `SPECIAL` alike.

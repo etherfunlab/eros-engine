@@ -537,7 +537,7 @@ fn plain_kind_cue(
         OutShopping if traits.female => "（你接下来要出门逛街，这段时间顾不上看手机。）".into(),
         OutShopping => "（你正在外面逛街。）".into(),
         AwayFromPhone
-        | Asleep
+        | Napping
         | BrosGathering
         | SisGathering
         | HavingSex

@@ -104,7 +104,7 @@ pub enum EventKindDto {
     Irritable,
     Busy,
     InBattle,
-    Asleep,
+    Napping,
     OutShopping,
     BrosGathering,
     SisGathering,
@@ -283,7 +283,7 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::Irritable => EventKind::Irritable,
             EventKindDto::Busy => EventKind::Busy,
             EventKindDto::InBattle => EventKind::InBattle,
-            EventKindDto::Asleep => EventKind::Asleep,
+            EventKindDto::Napping => EventKind::Napping,
             EventKindDto::OutShopping => EventKind::OutShopping,
             EventKindDto::BrosGathering => EventKind::BrosGathering,
             EventKindDto::SisGathering => EventKind::SisGathering,
@@ -451,7 +451,7 @@ impl From<EventKind> for EventKindDto {
             EventKind::Irritable => EventKindDto::Irritable,
             EventKind::Busy => EventKindDto::Busy,
             EventKind::InBattle => EventKindDto::InBattle,
-            EventKind::Asleep => EventKindDto::Asleep,
+            EventKind::Napping => EventKindDto::Napping,
             EventKind::OutShopping => EventKindDto::OutShopping,
             EventKind::BrosGathering => EventKindDto::BrosGathering,
             EventKind::SisGathering => EventKindDto::SisGathering,
@@ -897,12 +897,12 @@ async fn stored(
 /// after it, and does not keep other incidents from happening. The
 /// persona then tells the user in one proactive message, persisted like any
 /// reply and returned with the event. The offline kinds (`away_from_phone`,
-/// `busy`, `in_battle`, `asleep`, `bros_gathering`, `sis_gathering`,
+/// `busy`, `in_battle`, `napping`, `bros_gathering`, `sis_gathering`,
 /// `having_sex`, and `out_shopping` for a female persona) make her
 /// unreachable while they last.
 /// `busy`, `in_battle` and a female persona's `out_shopping` are announced in
 /// a message at intimacy rung 2 and up; below that, and always for
-/// `away_from_phone`, `asleep`, `having_sex` and the gatherings, the event comes back with
+/// `away_from_phone`, `napping`, `having_sex` and the gatherings, the event comes back with
 /// `message: null`. For any other persona `out_shopping` is not offline and
 /// is announced at every rung. The same `event_key` returns the same event.
 ///
@@ -2827,7 +2827,7 @@ mod tests {
         EventKindDto::AwayFromPhone,
         EventKindDto::Busy,
         EventKindDto::InBattle,
-        EventKindDto::Asleep,
+        EventKindDto::Napping,
     ];
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -2932,13 +2932,13 @@ mod tests {
             &state,
             session_id,
             user_id,
-            req("s1", Some(vec![EventKindDto::Asleep])),
+            req("s1", Some(vec![EventKindDto::Napping])),
             Utc::now(),
             rolls(0.5),
         )
         .await
         .unwrap();
-        let e = out.event.expect("asleep");
+        let e = out.event.expect("napping");
         assert!(e.offline && e.message_id.is_none() && out.message.is_none());
         assert!(calls(&mock).await.is_empty());
     }
@@ -4214,14 +4214,14 @@ mod tests {
             user_id,
             DrawEventRequest {
                 image: Some(EventImageParams::default()),
-                ..req("s1", Some(vec![EventKindDto::Asleep]))
+                ..req("s1", Some(vec![EventKindDto::Napping]))
             },
             Utc::now(),
             rolls(0.5),
         )
         .await
         .unwrap();
-        let e = out.event.expect("asleep");
+        let e = out.event.expect("napping");
         assert!(e.message_id.is_none() && out.message.is_none() && out.image_request.is_none());
         assert!(calls(&mock).await.is_empty());
     }
