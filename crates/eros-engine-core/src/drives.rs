@@ -567,6 +567,206 @@ fn decay(state: &mut State, hours: f64, asleep: bool, habits: usize) {
     }
 }
 
+/// Something that happened to her at a moment between two messages, as the
+/// nominal deltas it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Timed {
+    pub at: DateTime<Utc>,
+    pub deltas: Vec<Delta>,
+}
+
+/// A stretch of time, here one she slept through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Span {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+}
+
+// Time away (Drivesoid's `TIME_PER_HOUR` and `TIME_CAPS`): what an absence
+// adds per awake hour, each capped per absence. The fold looks back this far
+// and no further for them (`CATCHUP_HORIZON_MS`).
+const AWAY_ANXIETY: (f64, f64) = (0.02, 0.18);
+const AWAY_DEJECTION: (f64, f64) = (0.01, 0.08);
+const AWAY_DEJECTION_AFTER_H: f64 = 6.0;
+const AWAY_IRRITABILITY: (f64, f64) = (0.02, 0.10);
+const CATCHUP_HORIZON_DAYS: i64 = 30;
+/// `social` over an absence (spec §7.5): the engine's own, added once at the
+/// read and held, where Drivesoid's `longing` rises and fades.
+const AWAY_SOCIAL: (f64, f64) = (0.017, 0.35);
+
+/// What being left unanswered adds, at minutes after her message
+/// (Drivesoid's `UNANSWERED`), and the most `anxiety` it adds in all
+/// (`ANXIETY_UNANSWERED_CAP`): after an ordinary message, and after one
+/// with more at stake.
+type Milestones = (&'static [(i64, &'static [Delta])], f64);
+const UNANSWERED_NORMAL: Milestones = (
+    &[
+        (60, &[(Dim::Anxiety, 0.04), (Dim::Irritability, 0.03)]),
+        (120, &[(Dim::Anxiety, 0.03)]),
+    ],
+    0.10,
+);
+const UNANSWERED_HIGH: Milestones = (
+    &[
+        (30, &[(Dim::Anxiety, 0.12), (Dim::Irritability, 0.08)]),
+        (60, &[(Dim::Anxiety, 0.10)]),
+        (120, &[(Dim::Anxiety, 0.08)]),
+    ],
+    0.28,
+);
+
+fn hours_between(from: DateTime<Utc>, to: DateTime<Utc>) -> f64 {
+    (to - from).num_milliseconds() as f64 / 3_600_000.0
+}
+
+/// The `spans` that overlap `from..to`, sorted, overlapping ones joined and
+/// empty ones dropped. A span is kept whole: one that runs past `to` still
+/// has her asleep at `to`.
+fn merged(spans: &[Span], from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Span> {
+    let mut kept: Vec<Span> = spans
+        .iter()
+        .copied()
+        .filter(|s| s.from < s.to && s.from < to && s.to > from)
+        .collect();
+    kept.sort_by_key(|s| s.from);
+    let mut out: Vec<Span> = Vec::new();
+    for s in kept {
+        match out.last_mut() {
+            Some(last) if s.from <= last.to => last.to = last.to.max(s.to),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
+/// `amount` more of an accumulation whose total so far is `applied`, held
+/// to `cap`.
+fn accrue(applied: &mut f64, rate: f64, cap: f64, hours: f64) -> f64 {
+    let add = (rate * hours).min(cap - *applied).max(0.0);
+    *applied += add;
+    add
+}
+
+/// `state`, stored at `from`, as it reads at `to` (spec §8.3): decay, what
+/// the absence adds, the milestones of being left unanswered, each of
+/// `inputs` at its time, and sleep over the `asleep` spans.
+///
+/// Call it once, from a stored state to the moment of the read. It does not
+/// compose: folding to a midpoint and on from there is not the same fold,
+/// because an absence is measured from the stored state.
+pub fn advance(
+    state: &State,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    inputs: &[Timed],
+    asleep: &[Span],
+    habits: usize,
+) -> State {
+    let mut s = sanitized(state);
+    if to <= from {
+        return s;
+    }
+    let mut inputs: Vec<&Timed> = inputs.iter().filter(|i| i.at > from && i.at <= to).collect();
+    inputs.sort_by_key(|i| i.at);
+    let asleep = merged(asleep, from, to);
+    let sleeping_at = |t: DateTime<Utc>| asleep.iter().any(|s| s.from <= t && t < s.to);
+
+    // What the absence adds is counted over the last stretch only.
+    let start = from.max(to - chrono::Duration::days(CATCHUP_HORIZON_DAYS));
+
+    // Being left unanswered, when she spoke last.
+    let (milestones, anxiety_cap) = if !s.replied {
+        (&[][..], 0.0)
+    } else if recent_labels(&s.labels, from).any(Label::is_high_stakes) {
+        UNANSWERED_HIGH
+    } else {
+        UNANSWERED_NORMAL
+    };
+    let mut due: Vec<(DateTime<Utc>, &[Delta])> = milestones
+        .iter()
+        .map(|&(minutes, deltas)| ((from + chrono::Duration::minutes(minutes)).max(start), deltas))
+        .collect();
+    let mut milestone_anxiety = 0.0;
+
+    // Every step is wholly awake or wholly asleep, and at most an hour long
+    // once the absence is being counted.
+    let mut bounds: Vec<DateTime<Utc>> = inputs.iter().map(|i| i.at).collect();
+    bounds.extend(asleep.iter().flat_map(|s| [s.from, s.to]));
+    bounds.extend(due.iter().map(|(at, _)| *at));
+    bounds.push(start);
+    let mut t = start + chrono::Duration::hours(1);
+    while t < to {
+        bounds.push(t);
+        t += chrono::Duration::hours(1);
+    }
+    bounds.push(to);
+    bounds.retain(|b| *b > from && *b <= to);
+    bounds.sort();
+    bounds.dedup();
+
+    let (mut anxiety, mut dejection, mut irritability) = (0.0, 0.0, 0.0);
+    let mut inputs = inputs.into_iter().peekable();
+    let mut at = from;
+    for next in bounds {
+        let hours = hours_between(at, next);
+        let slept = sleeping_at(at);
+        decay(&mut s, hours, slept, habits);
+        if !slept && at >= start {
+            let mut add = |dim: Dim, amount: f64| {
+                s.base.set(dim, (s.base.get(dim) + amount).min(1.0));
+            };
+            add(
+                Dim::Anxiety,
+                accrue(&mut anxiety, AWAY_ANXIETY.0, AWAY_ANXIETY.1, hours),
+            );
+            if hours_between(from, at) >= AWAY_DEJECTION_AFTER_H {
+                add(
+                    Dim::Dejection,
+                    accrue(&mut dejection, AWAY_DEJECTION.0, AWAY_DEJECTION.1, hours),
+                );
+            }
+            if s.replied {
+                add(
+                    Dim::Irritability,
+                    accrue(
+                        &mut irritability,
+                        AWAY_IRRITABILITY.0,
+                        AWAY_IRRITABILITY.1,
+                        hours,
+                    ),
+                );
+            }
+        }
+        at = next;
+        while let Some(input) = inputs.next_if(|i| i.at <= at) {
+            apply_deltas(&mut s, &input.deltas);
+        }
+        if !sleeping_at(at) {
+            due.retain(|&(when, deltas)| {
+                if when > at {
+                    return true;
+                }
+                for &(dim, mut d) in deltas {
+                    if dim == Dim::Anxiety {
+                        d = d.min(anxiety_cap - milestone_anxiety).max(0.0);
+                        milestone_anxiety += d;
+                    }
+                    apply_deltas(&mut s, &[(dim, d)]);
+                }
+                false
+            });
+        }
+    }
+
+    let slept_hours: f64 = asleep
+        .iter()
+        .map(|s| hours_between(s.from.max(from), s.to.min(to)))
+        .sum();
+    let awake_hours = hours_between(from, to) - slept_hours;
+    s.base.social = (s.base.social + (AWAY_SOCIAL.0 * awake_hours).min(AWAY_SOCIAL.1)).min(1.0);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,6 +1260,208 @@ mod tests {
         let t = apply_turn(&s, minute(0), &turn(minute(1)));
         assert_eq!(t.labels, s.labels);
         assert!(t.replied);
+    }
+
+    /// `s` as of minute 0, read `minutes` later, awake throughout.
+    fn read(s: &State, minutes: i64) -> State {
+        advance(s, minute(0), minute(minutes), &[], &[], 0)
+    }
+
+    fn span(from: i64, to: i64) -> Span {
+        Span {
+            from: minute(from),
+            to: minute(to),
+        }
+    }
+
+    const HOUR: i64 = 60;
+    const DAY: i64 = 24 * HOUR;
+
+    #[test]
+    fn no_time_changes_nothing() {
+        let s = with(Dim::Anxiety, 0.60, 0.30);
+        assert_eq!(read(&s, 0), s);
+    }
+
+    #[test]
+    fn a_span_that_runs_backwards_changes_nothing() {
+        let s = with(Dim::Anxiety, 0.60, 0.30);
+        assert_eq!(advance(&s, minute(10), minute(0), &[], &[], 0), s);
+    }
+
+    #[test]
+    fn time_away_raises_the_feelings_within_their_caps() {
+        let rest = State::at_rest(0);
+        assert!(read(&rest, 4 * HOUR).base.anxiety > 0.20);
+        close(read(&rest, 4 * HOUR).base.dejection, 0.15);
+        assert!(read(&rest, 12 * HOUR).base.dejection > 0.15);
+        for hours in [1, 2, 4, 8, 12, 24, 48] {
+            let s = read(&rest, hours * HOUR);
+            for dim in [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear] {
+                assert_eq!(level(dim, s.base.get(dim)), Low, "{dim:?} at {hours} h");
+            }
+            assert!(s.base.dejection <= 0.15 + 0.08, "{hours} h");
+            assert!(s.base.irritability <= 0.15 + 0.10 + 0.06, "{hours} h");
+        }
+    }
+
+    #[test]
+    fn time_away_fades_again() {
+        let rest = State::at_rest(0);
+        assert!(read(&rest, 4 * DAY).base.anxiety < read(&rest, 12 * HOUR).base.anxiety);
+    }
+
+    #[test]
+    fn a_ghosted_turn_starts_no_thread() {
+        let waiting = State::at_rest(0);
+        let ghosted = State {
+            replied: false,
+            ..State::at_rest(0)
+        };
+        assert!((read(&ghosted, 12 * HOUR).base.irritability - 0.15).abs() < 0.001);
+        assert!(read(&waiting, 12 * HOUR).base.irritability > 0.16);
+        assert!(read(&ghosted, 3 * HOUR).base.anxiety < read(&waiting, 3 * HOUR).base.anxiety);
+    }
+
+    #[test]
+    fn milestones_step_by_stakes() {
+        let tender = recent(State::at_rest(0), &[Label::Vulnerable]);
+        let step = |s: &State, before: i64, after: i64| {
+            read(s, after).base.anxiety - read(s, before).base.anxiety
+        };
+        assert!(step(&tender, 25, 35) >= 0.10);
+        let plain = State::at_rest(0);
+        assert!(step(&plain, 25, 35) < 0.02);
+        assert!(step(&plain, 55, 65) >= 0.04);
+        // A ghosted turn has none.
+        let ghosted = State {
+            replied: false,
+            ..tender
+        };
+        assert!(step(&ghosted, 25, 35) < 0.02);
+    }
+
+    #[test]
+    fn social_rises_to_its_cap_and_holds() {
+        let rest = State::at_rest(0);
+        assert_eq!(level(Dim::Social, read(&rest, 8 * HOUR).base.social), Mid);
+        assert_eq!(level(Dim::Social, read(&rest, 9 * HOUR + 30).base.social), High);
+        for minutes in [21 * HOUR, 7 * DAY, 60 * DAY] {
+            let social = read(&rest, minutes).base.social;
+            assert!((social - 0.85).abs() < 0.001, "{minutes}: {social}");
+        }
+    }
+
+    #[test]
+    fn sleep_hours_do_not_count_as_away() {
+        let rest = State::at_rest(0);
+        let slept = advance(
+            &rest,
+            minute(0),
+            minute(9 * HOUR + 30),
+            &[],
+            &[span(HOUR, 7 * HOUR)],
+            0,
+        );
+        let awake = read(&rest, 9 * HOUR + 30);
+        assert_eq!(level(Dim::Social, slept.base.social), Mid);
+        close(slept.base.social, 0.50 + 0.017 * 3.5);
+        assert!(slept.base.anxiety < awake.base.anxiety);
+    }
+
+    #[test]
+    fn sleep_speeds_the_mood_back() {
+        let s = with(Dim::Anxiety, 0.50, 0.50);
+        let slept = advance(&s, minute(0), minute(8 * HOUR), &[], &[span(HOUR, 7 * HOUR)], 0);
+        assert!(slept.mood.anxiety < read(&s, 8 * HOUR).mood.anxiety);
+    }
+
+    fn bad_moment(hour: i64) -> Timed {
+        Timed {
+            at: minute(hour * HOUR),
+            deltas: vec![(Dim::Irritability, 0.20)],
+        }
+    }
+
+    #[test]
+    fn a_timed_input_applies_at_its_time() {
+        let rest = State::at_rest(0);
+        let at = |hours: i64, inputs: &[Timed]| {
+            advance(&rest, minute(0), minute(hours * HOUR), inputs, &[], 0)
+                .base
+                .irritability
+        };
+        let event = [bad_moment(1)];
+        assert!(at(2, &event) > at(10, &event), "it fades");
+        assert!(at(2, &event) > at(2, &[]) + 0.10);
+        assert!(at(10, &event) > at(10, &[]));
+    }
+
+    #[test]
+    fn inputs_out_of_order_or_outside_the_span() {
+        let rest = State::at_rest(0);
+        let run = |inputs: &[Timed]| advance(&rest, minute(0), minute(5 * HOUR), inputs, &[], 0);
+        let sad = Timed {
+            at: minute(3 * HOUR),
+            deltas: vec![(Dim::Dejection, 0.20)],
+        };
+        assert_eq!(
+            run(&[bad_moment(1), sad.clone()]),
+            run(&[sad.clone(), bad_moment(1)])
+        );
+        assert_eq!(run(&[bad_moment(0)]), run(&[]), "at the stored state's time");
+        assert_eq!(run(&[bad_moment(6)]), run(&[]), "after the read");
+        assert_ne!(run(&[bad_moment(5)]), run(&[]), "at the read");
+    }
+
+    #[test]
+    fn sleep_spans_are_merged() {
+        let tender = recent(State::at_rest(0), &[Label::Vulnerable]);
+        let read_at = |minutes: i64, spans: &[Span]| {
+            advance(&tender, minute(0), minute(minutes), &[], spans, 0)
+        };
+        assert_eq!(
+            read_at(300, &[span(30, 50), span(55, 55), span(10, 40)]),
+            read_at(300, &[span(10, 50)])
+        );
+        // The 30-minute milestone came due while she slept: it lands when
+        // she wakes.
+        let nap = [span(10, 50)];
+        let before = read_at(49, &nap).base.anxiety;
+        let after = read_at(51, &nap).base.anxiety;
+        assert!(after - before >= 0.10, "{before} -> {after}");
+    }
+
+    #[test]
+    fn a_year_old_state_folds_quickly() {
+        let mut s = State::at_rest(0);
+        for dim in Dim::ALL {
+            s.base.set(dim, 0.9);
+        }
+        let nights: Vec<Span> = (0..400).map(|d| span(d * DAY + HOUR, d * DAY + 7 * HOUR)).collect();
+        let now = advance(&s, minute(0), minute(400 * DAY), &[], &nights, 0);
+        for dim in [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear] {
+            let rest = params(dim, 0).temperament;
+            assert!((now.base.get(dim) - rest).abs() < 0.02, "{dim:?}");
+        }
+        assert!((now.base.social - 0.85).abs() < 0.01, "{}", now.base.social);
+        assert!((now.base.emotional - 0.50).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_same_inputs_give_the_same_state() {
+        let s = recent(with(Dim::Anxiety, 0.70, 0.30), &[Label::Affectionate]);
+        let run = || {
+            advance(
+                &s,
+                minute(0),
+                minute(3 * DAY),
+                &[bad_moment(5)],
+                &[span(HOUR, 7 * HOUR), span(25 * HOUR, 31 * HOUR)],
+                2,
+            )
+        };
+        assert_eq!(run(), run());
     }
 
     #[test]
