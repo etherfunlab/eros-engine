@@ -279,6 +279,14 @@ Both the user's accepted `sex_together` action and the user's yes to her
 `sleep_together` ask place that event, so either leads here. `having_sex`
 and `just_have_sex`, which are hers alone, do not.
 
+**On a vehicle.** While she rides one, an accepted `sex_together` writes a
+`having_sex_together` row that lasts one second and leaves the ride in the
+foreground (`2026-12-21-together-actions-on-a-vehicle-design.md`). That row
+counts as sex together here, with the same window read from its own
+`ends_at`. The conditions below keep her from asking for a bath on the
+ride: her foreground is then the vehicle. Once the ride is over and the
+window still holds, she can ask.
+
 And all of these hold:
 
 - **She has not washed since.** No event of the instance that started at or
