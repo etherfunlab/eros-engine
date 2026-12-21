@@ -187,10 +187,11 @@ pub enum ProtocolFrame {
     },
     /// The persona's state this turn's reply was written with: lingering
     /// effects (spec 2026-10-12-given-item-lingering-effects-design.md §9.1)
-    /// and needs (spec 2026-10-13-persona-needs-design.md §7.1). Sent once,
-    /// when effects are at work or needs are known: after `action_response`
-    /// and before the first `meta` on a text turn, before the first `delta`
-    /// on a voice turn.
+    /// and her needs and feelings (spec 2026-12-20-need-system-2-0-design.md
+    /// §10). Sent once, when effects are at work or her state is known,
+    /// which with a judge is every turn that reaches it: after
+    /// `action_response` and before the first `meta` on a text turn, before
+    /// the first `delta` on a voice turn.
     BodyState {
         user_message_id: Uuid,
         effects: Vec<eros_engine_core::effects::ActiveEffect>,

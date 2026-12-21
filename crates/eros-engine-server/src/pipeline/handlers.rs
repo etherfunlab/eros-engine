@@ -1826,6 +1826,7 @@ pub(crate) async fn build_emotional_system_request(
             shared_memories.as_deref(),
             &input.affinity,
             affinity_scope,
+            facts.own.woken,
         )
     } else {
         crate::prompt::build_emotional_prompt(
@@ -1842,6 +1843,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.needs.as_deref(),
             Some(&event_lines),
             shared_memories.as_deref(),
+            facts.own.woken,
         )
     };
 
