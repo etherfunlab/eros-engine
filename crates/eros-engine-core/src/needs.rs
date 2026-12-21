@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The persona's needs and feelings as levels, read from her state
 //! (`drives::State`), and what a give, a gesture and an event do to that
-//! state (spec 2026-12-20-need-system-2-0-design.md §5.3, §7.3, §7.4, §8.1).
+//! state (spec 2026-12-20-need-system-2-0-design.md §5.3, §7.3, §7.4, §8.1),
+//! and what she wants of the user from it.
 
 use serde::{Deserialize, Serialize};
 
@@ -493,6 +494,52 @@ pub fn accepted_deltas(action: &UserAction) -> &'static [Delta] {
         | UserAction::FrenchKiss
         | UserAction::Pat => COMFORT,
         _ => &[],
+    }
+}
+
+/// What she might want of the user (spec 2026-12-22-life-choices-2-0-design.md
+/// §7, §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Meal,
+    FormalDinner,
+    Trip,
+    Bed,
+    Bath,
+}
+
+/// The four feelings that weigh on her.
+const NEGATIVE_FEELINGS: [Dim; 4] = [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear];
+
+/// Whether she wants it. `returned` is her state as the first message of
+/// the run found her, read for `social` only; `left` is her state as the
+/// turn left her, read for everything else.
+///
+/// Every want but the bath needs her not upset: none of the four negative
+/// feelings `high`. A meal is wanted when `social` was `high` on her
+/// return, or when she has a food habit (`gluttony` or `cooking`) and
+/// `indulgence` is `high`. A formal dinner is wanted when `elation` is
+/// `high`, a trip when `outing` is, and a bed when `play` or `elation` is.
+/// A bath is wanted when `elation` is `mid` or `high` and none of the four
+/// negative feelings is `mid` or `high`.
+pub fn wants(want: Want, returned: &State, left: &State, habits: Habits) -> bool {
+    let level = |state: &State, dim: Dim| drives::level(dim, state.base.get(dim));
+    let high = |state: &State, dim: Dim| level(state, dim) == NeedLevel::High;
+    let upset = NEGATIVE_FEELINGS.iter().any(|&dim| high(left, dim));
+    match want {
+        Want::Meal => {
+            let food_habit = habits.gluttony == Some(true) || habits.cooking == Some(true);
+            !upset && (high(returned, Dim::Social) || (food_habit && high(left, Dim::Indulgence)))
+        }
+        Want::FormalDinner => !upset && high(left, Dim::Elation),
+        Want::Trip => !upset && high(left, Dim::Outing),
+        Want::Bed => !upset && (high(left, Dim::Play) || high(left, Dim::Elation)),
+        Want::Bath => {
+            level(left, Dim::Elation) != NeedLevel::Low
+                && NEGATIVE_FEELINGS
+                    .iter()
+                    .all(|&dim| level(left, dim) == NeedLevel::Low)
+        }
     }
 }
 
@@ -1210,6 +1257,144 @@ mod tests {
             next_level_change(&alone, at(0), at(24 * 30), &[], &[], Habits::default()),
             None
         );
+    }
+
+    mod want {
+        use super::super::*;
+
+        fn at(dims: &[(Dim, f64)]) -> State {
+            let mut s = State::at_rest(0);
+            for &(d, v) in dims {
+                s.base.set(d, v);
+            }
+            s
+        }
+        fn foodie() -> Habits {
+            Habits {
+                gluttony: Some(true),
+                ..Habits::default()
+            }
+        }
+
+        #[test]
+        fn a_meal_is_wanted_after_time_alone_or_by_a_food_habit() {
+            let rest = at(&[]);
+            // `social` is read from the return, not from the turn's end.
+            assert!(wants(
+                Want::Meal,
+                &at(&[(Dim::Social, 0.66)]),
+                &rest,
+                Habits::default()
+            ));
+            assert!(!wants(
+                Want::Meal,
+                &at(&[(Dim::Social, 0.65)]),
+                &rest,
+                Habits::default()
+            ));
+            assert!(!wants(
+                Want::Meal,
+                &rest,
+                &at(&[(Dim::Social, 0.9)]),
+                Habits::default()
+            ));
+            // `indulgence` is read from the turn's end, and only with a food habit.
+            let craving = at(&[(Dim::Indulgence, 0.70)]);
+            assert!(wants(Want::Meal, &rest, &craving, foodie()));
+            assert!(wants(
+                Want::Meal,
+                &rest,
+                &craving,
+                Habits {
+                    cooking: Some(true),
+                    ..Habits::default()
+                }
+            ));
+            assert!(!wants(
+                Want::Meal,
+                &rest,
+                &craving,
+                Habits {
+                    sugar: Some(true),
+                    ..Habits::default()
+                }
+            ));
+            assert!(!wants(Want::Meal, &craving, &rest, foodie()));
+        }
+
+        #[test]
+        fn each_want_reads_its_own_dimension_at_high() {
+            let rest = at(&[]);
+            let h = Habits::default();
+            assert!(wants(
+                Want::FormalDinner,
+                &rest,
+                &at(&[(Dim::Elation, 0.66)]),
+                h
+            ));
+            assert!(!wants(
+                Want::FormalDinner,
+                &rest,
+                &at(&[(Dim::Elation, 0.65)]),
+                h
+            ));
+            assert!(wants(Want::Trip, &rest, &at(&[(Dim::Outing, 0.66)]), h));
+            assert!(!wants(Want::Trip, &at(&[(Dim::Outing, 0.9)]), &rest, h));
+            assert!(wants(Want::Bed, &rest, &at(&[(Dim::Play, 0.66)]), h));
+            assert!(wants(Want::Bed, &rest, &at(&[(Dim::Elation, 0.66)]), h));
+            assert!(!wants(
+                Want::Bed,
+                &rest,
+                &at(&[(Dim::Play, 0.65), (Dim::Elation, 0.65)]),
+                h
+            ));
+        }
+
+        #[test]
+        fn a_negative_feeling_at_high_blocks_every_want_but_the_baths_own_rule() {
+            let h = foodie();
+            for neg in [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear] {
+                let upset = at(&[
+                    (neg, 0.66),
+                    (Dim::Elation, 0.9),
+                    (Dim::Play, 0.9),
+                    (Dim::Outing, 0.9),
+                    (Dim::Indulgence, 0.9),
+                ]);
+                let lonely = at(&[(Dim::Social, 0.9)]);
+                for want in [Want::Meal, Want::FormalDinner, Want::Trip, Want::Bed] {
+                    assert!(
+                        !wants(want, &lonely, &upset, h),
+                        "{want:?} with {neg:?} high"
+                    );
+                }
+                // At `mid` they still ask.
+                let uneasy = at(&[(neg, 0.65), (Dim::Elation, 0.9)]);
+                assert!(wants(Want::FormalDinner, &lonely, &uneasy, h));
+            }
+        }
+
+        #[test]
+        fn a_bath_is_wanted_in_good_spirits_with_nothing_weighing_on_her() {
+            let rest = at(&[]);
+            let h = Habits::default();
+            assert!(wants(Want::Bath, &rest, &at(&[(Dim::Elation, 0.45)]), h));
+            assert!(!wants(Want::Bath, &rest, &at(&[(Dim::Elation, 0.44)]), h));
+            for neg in [Dim::Anxiety, Dim::Dejection, Dim::Irritability, Dim::Fear] {
+                assert!(!wants(
+                    Want::Bath,
+                    &rest,
+                    &at(&[(Dim::Elation, 0.9), (neg, 0.45)]),
+                    h
+                ));
+                assert!(wants(
+                    Want::Bath,
+                    &rest,
+                    &at(&[(Dim::Elation, 0.9), (neg, 0.44)]),
+                    h
+                ));
+            }
+        }
     }
 
     mod tables {
