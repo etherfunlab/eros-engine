@@ -218,7 +218,7 @@ pub async fn run_with(
     // user line — so an action-only turn is never empty to them (spec
     // 2026-10-05 §5.3). It names the plain action, with no `fkk` suffix: they
     // keep what she did with the user, not how undressed the two were.
-    let (user_msg, user_message_id, action_turn) = match &event {
+    let (user_msg, user_message_id, action_turn, button_turn) = match &event {
         Event::UserMessage {
             content,
             message_id,
@@ -228,8 +228,9 @@ pub async fn run_with(
             crate::prompt::user_text_with_action(action.as_ref(), None, content),
             Some(*message_id),
             action.is_some(),
+            button_only(action.as_ref(), content),
         ),
-        _ => (String::new(), None, false),
+        _ => (String::new(), None, false, false),
     };
     let tier_drop = tier_drop_for(
         &event,
@@ -257,6 +258,12 @@ pub async fn run_with(
     let client_id = client_id_from_event(&event);
 
     let fut_insight = async {
+        // A button-only turn's user line is the engine's own marker: it says
+        // nothing of the user that a ledger should keep (spec 2026-12-21-
+        // rebuild-selection-two-calls-and-button-only-turns-design.md §3).
+        if button_turn {
+            return;
+        }
         for m in &produced {
             if !user_msg.is_empty() && !m.full_text.is_empty() {
                 extract_insights(
@@ -1747,6 +1754,13 @@ struct CallAudit {
 /// Writes one human_insights_events row per OpenRouter call that returned a
 /// response. Fail-open: an audit-row or ledger write failure only warns and
 /// never breaks the turn.
+/// A user turn that is a button press and nothing more: it carries an action,
+/// no text of the user's own, and the action holds no words the user typed.
+/// The marker of such a turn is worded whole by the engine.
+fn button_only(action: Option<&eros_engine_core::types::UserAction>, content: &str) -> bool {
+    action.is_some_and(|a| content.trim().is_empty() && !a.carries_user_words())
+}
+
 async fn extract_insights(
     state: &AppState,
     session_id: Uuid,
@@ -7409,6 +7423,98 @@ mod tests {
         chat_turn(reaction_state(&pool, &mock, "0.0"), &s, produced).await;
         assert_eq!(reactor_calls(&mock).await, 0);
         assert_eq!(her_reaction(&pool, &s).await, None);
+    }
+
+    // ── Button-only turns (spec 2026-12-21-rebuild-selection-two-calls-and-
+    //    button-only-turns-design.md §3) ───────────────────────────────────
+
+    #[test]
+    fn button_only_reads_the_turn() {
+        use eros_engine_core::types::UserAction;
+        let custom = UserAction::Custom {
+            text: "摸摸头".into(),
+        };
+        let named: UserAction =
+            serde_json::from_value(serde_json::json!({"type": "sex_together", "name": "慢慢来"}))
+                .unwrap();
+        assert!(!button_only(None, ""));
+        assert!(button_only(Some(&UserAction::Hug), ""));
+        assert!(button_only(Some(&UserAction::Hug), " \n"));
+        assert!(!button_only(Some(&UserAction::Hug), "抱"));
+        assert!(!button_only(Some(&custom), ""));
+        assert!(!button_only(Some(&named), ""));
+    }
+
+    /// A state whose only task is fact extraction, on the model `extractor`.
+    fn extraction_state(pool: &sqlx::PgPool, mock: &wiremock::MockServer) -> AppState {
+        let mut state = secretary_state(pool, mock);
+        state.model_config = std::sync::Arc::new(
+            ModelConfig::from_toml_str(
+                "[tasks.insight_extraction]\nmodel = \"extractor\"\nfilter_prompt = \"p\"\n",
+            )
+            .unwrap(),
+        );
+        state
+    }
+
+    /// A hug turn with `content` through `run_with`; returns how many times
+    /// the extraction model was called and how many `facts` rows were written.
+    async fn extraction_on_a_hug(pool: &sqlx::PgPool, content: &str) -> (usize, i64) {
+        let s = secretary_scene(pool).await;
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"extractor\"",
+            ))
+            .respond_with(secretary_answers("{\"facts\":[]}"))
+            .mount(&mock)
+            .await;
+        let produced = her_replies(pool, &s, &["抱紧你"]).await;
+        let mut turn = user_turn(content, s.umid);
+        if let Event::UserMessage { action, .. } = &mut turn {
+            *action = Some(eros_engine_core::types::UserAction::Hug);
+        }
+        run_with(
+            extraction_state(pool, &mock),
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            turn,
+            reply_plan(),
+            produced,
+            Default::default(),
+            None,
+            None,
+            false,
+        )
+        .await;
+        let calls = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"extractor\""))
+            .count();
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.human_insights_events \
+             WHERE user_id = $1 AND stage = 'facts'",
+        )
+        .bind(s.owner)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        (calls, rows)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_button_only_turn_reaches_no_fact_extraction(pool: sqlx::PgPool) {
+        assert_eq!(extraction_on_a_hug(&pool, "").await, (0, 0));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_action_with_typed_text_is_extracted(pool: sqlx::PgPool) {
+        assert_eq!(extraction_on_a_hug(&pool, "今天好累").await, (1, 1));
     }
 
     /// `run` is the image-edit endpoint's entrance: it carries no reaction turn.
