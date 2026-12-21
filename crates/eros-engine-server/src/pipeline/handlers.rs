@@ -858,6 +858,8 @@ pub(crate) struct Folded {
     pub at: chrono::DateTime<chrono::Utc>,
     /// The events between the two that move her state.
     pub inputs: Vec<eros_engine_core::drives::Timed>,
+    /// How often the reply has said each need at its stored level.
+    pub voiced: eros_engine_core::needs::Voiced,
 }
 
 /// Her state folded to the reader's moment (spec
@@ -880,9 +882,9 @@ pub(crate) async fn load_state(
         return Ok(None);
     };
     let at = r.anchor_at.unwrap_or(now);
-    let stored = match r.stored {
-        Stored::State(state) => state,
-        Stored::Levels(rated) => needs::seeded(&rated, habits),
+    let (stored, voiced) = match r.stored {
+        Stored::State(state, said) => (state, said),
+        Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Voiced::default()),
     };
     let inputs: Vec<eros_engine_core::drives::Timed> =
         (eros_engine_store::events::EventRepo { pool })
@@ -909,6 +911,7 @@ pub(crate) async fn load_state(
         stored_at: r.rated_at,
         at,
         inputs,
+        voiced,
     }))
 }
 
@@ -1457,6 +1460,7 @@ pub(crate) async fn build_reply_request_with(
             Some(&event_lines),
             shared_memories.as_deref(),
             &anniversaries,
+            facts.own,
         )
     } else {
         build_prompt(
@@ -1481,6 +1485,7 @@ pub(crate) async fn build_reply_request_with(
             Some(&event_lines),
             shared_memories.as_deref(),
             &anniversaries,
+            facts.own,
         )
     };
 

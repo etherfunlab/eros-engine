@@ -166,6 +166,8 @@ pub(crate) struct TurnFacts {
     pub body_state: Option<String>,
     /// Her needs, read by the reply.
     pub needs: Option<String>,
+    /// Her feelings and, on a `mean` turn, its cause, read by the reply.
+    pub own: crate::prompt::OwnState,
     /// The partner's gender, read by the composer.
     pub partner_gender: Option<&'static str>,
     /// The picture's passion section.

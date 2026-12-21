@@ -210,11 +210,98 @@ pub fn levels(state: &State) -> Levels {
     }
 }
 
+/// How many times in a row each need has been said in the reply at the
+/// level it is at (spec §9.2). Zero for a need at rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Voiced {
+    #[serde(default)]
+    pub social: u8,
+    #[serde(default)]
+    pub emotional: u8,
+    #[serde(default)]
+    pub outing: u8,
+    #[serde(default)]
+    pub indulgence: u8,
+}
+
+/// Each further turn a need stays at a level, the chance it is said again
+/// is this much of the last.
+const VOICE_FADE: f64 = 0.7;
+
+/// One need for [`voice`]: the level the reply's line reads and the count
+/// to store. `low_counts`: whether `low` is worth saying for this need.
+fn voice_one(
+    was: Option<NeedLevel>,
+    level: NeedLevel,
+    count: u8,
+    roll: f64,
+    low_counts: bool,
+) -> (NeedLevel, u8) {
+    let up = level == NeedLevel::High || (low_counts && level == NeedLevel::Low);
+    if !up {
+        (NeedLevel::Mid, 0)
+    } else if was != Some(level) {
+        (level, 1)
+    } else if roll < VOICE_FADE.powi(i32::from(count)) {
+        (level, count.saturating_add(1))
+    } else {
+        (NeedLevel::Mid, count)
+    }
+}
+
+/// What the reply says of her needs this turn, and the counts to store
+/// (spec §9.2). `now` are her needs this turn, `previous` those of the
+/// state stored before it, `said` its counts, `rolls` four draws in
+/// `[0, 1)`, one per need. A need is worth saying when it is off `mid`
+/// (`indulgence` only at `high`). It is said on the turn it arrives at a
+/// level, then with a chance of 0.7 to the power of the times it has been
+/// said. The needs returned are `now` with every need left unsaid at `mid`,
+/// which is how the reply's line reads them.
+pub fn voice(
+    previous: Option<&Needs>,
+    now: &Needs,
+    said: Voiced,
+    rolls: [f64; 4],
+) -> (Needs, Voiced) {
+    let was = |pick: fn(&Needs) -> NeedLevel| previous.map(pick);
+    let (social, s) = voice_one(was(|p| p.social), now.social, said.social, rolls[0], true);
+    let (emotional, e) = voice_one(
+        was(|p| p.emotional),
+        now.emotional,
+        said.emotional,
+        rolls[1],
+        true,
+    );
+    let (outing, o) = voice_one(was(|p| p.outing), now.outing, said.outing, rolls[2], true);
+    let (indulgence, i) = voice_one(
+        was(|p| p.indulgence),
+        now.indulgence,
+        said.indulgence,
+        rolls[3],
+        false,
+    );
+    (
+        Needs {
+            social,
+            emotional,
+            outing,
+            indulgence,
+        },
+        Voiced {
+            social: s,
+            emotional: e,
+            outing: o,
+            indulgence: i,
+        },
+    )
+}
+
 /// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
-/// stored, or the four levels a judge rated before there was a state.
+/// stored with its counts, or the four levels a judge rated before there
+/// was a state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stored {
-    State(State),
+    State(State, Voiced),
     Levels(Needs),
 }
 
@@ -226,7 +313,12 @@ const SNAPSHOT_VERSION: u64 = 2;
 pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     match json.get("v") {
         Some(v) if v.as_u64() == Some(SNAPSHOT_VERSION) => {
-            serde_json::from_value(json.clone()).ok().map(Stored::State)
+            let state = serde_json::from_value(json.clone()).ok()?;
+            let said = json
+                .get("voiced")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            Some(Stored::State(state, said))
         }
         Some(_) => None,
         None => serde_json::from_value(json.clone())
@@ -235,10 +327,11 @@ pub fn stored(json: &serde_json::Value) -> Option<Stored> {
     }
 }
 
-/// `state` in the form a turn stores.
-pub fn snapshot_json(state: &State) -> serde_json::Value {
+/// `state` and the counts of what the reply said, in the form a turn stores.
+pub fn snapshot_json(state: &State, said: Voiced) -> serde_json::Value {
     let mut json = serde_json::to_value(state).expect("State serializes");
     json["v"] = SNAPSHOT_VERSION.into();
+    json["voiced"] = serde_json::to_value(said).expect("Voiced serializes");
     json
 }
 
@@ -804,9 +897,138 @@ mod tests {
         let mut s = State::at_rest(2);
         s.base.anxiety = 0.61;
         s.replied = false;
-        let json = snapshot_json(&s);
+        let said = Voiced {
+            social: 2,
+            ..Voiced::default()
+        };
+        let json = snapshot_json(&s, said);
         assert_eq!(json["v"], 2);
-        assert_eq!(stored(&json), Some(Stored::State(s)));
+        assert_eq!(json["voiced"]["social"], 2);
+        assert_eq!(stored(&json), Some(Stored::State(s.clone(), said)));
+        // One stored before there was a count reads as nothing said yet.
+        let mut bare = json.clone();
+        bare.as_object_mut().unwrap().remove("voiced");
+        assert_eq!(stored(&bare), Some(Stored::State(s, Voiced::default())));
+    }
+
+    fn four(
+        social: NeedLevel,
+        emotional: NeedLevel,
+        outing: NeedLevel,
+        indulgence: NeedLevel,
+    ) -> Needs {
+        Needs {
+            social,
+            emotional,
+            outing,
+            indulgence,
+        }
+    }
+
+    /// Spec §9.2: a need is said on the turn it arrives at a level, and with
+    /// a falling chance on each turn it stays there.
+    #[test]
+    fn a_need_is_said_when_it_arrives_and_less_and_less_after() {
+        let rest = four(Mid, Mid, Mid, Mid);
+        let lonely = four(High, Mid, Mid, Mid);
+        let never = [0.999; 4];
+        // It arrived: said whatever the roll.
+        let (shown, said) = voice(Some(&rest), &lonely, Voiced::default(), never);
+        assert_eq!(shown, lonely);
+        assert_eq!(said.social, 1);
+        // Still there: 0.7 this time.
+        let (shown, again) = voice(Some(&lonely), &lonely, said, [0.69; 4]);
+        assert_eq!(shown, lonely);
+        assert_eq!(again.social, 2);
+        let (shown, kept) = voice(Some(&lonely), &lonely, said, [0.71; 4]);
+        assert_eq!(shown, rest, "not said this turn");
+        assert_eq!(kept.social, 1, "an unsaid turn does not count");
+        // Then 0.49.
+        let (shown, _) = voice(Some(&lonely), &lonely, again, [0.48; 4]);
+        assert_eq!(shown, lonely);
+        let (shown, _) = voice(Some(&lonely), &lonely, again, [0.50; 4]);
+        assert_eq!(shown, rest);
+    }
+
+    #[test]
+    fn a_need_at_rest_is_not_said_and_forgets_its_count() {
+        let rest = four(Mid, Mid, Mid, Mid);
+        let said = Voiced {
+            social: 3,
+            emotional: 1,
+            outing: 2,
+            indulgence: 4,
+        };
+        let (shown, after) = voice(Some(&four(High, Low, High, High)), &rest, said, [0.0; 4]);
+        assert_eq!(shown, rest);
+        assert_eq!(after, Voiced::default());
+    }
+
+    #[test]
+    fn a_change_of_level_starts_over() {
+        let said = Voiced {
+            outing: 5,
+            ..Voiced::default()
+        };
+        let (shown, after) = voice(
+            Some(&four(Mid, Mid, High, Mid)),
+            &four(Mid, Mid, Low, Mid),
+            said,
+            [0.999; 4],
+        );
+        assert_eq!(shown.outing, Low);
+        assert_eq!(after.outing, 1);
+    }
+
+    #[test]
+    fn low_indulgence_is_never_said() {
+        let (shown, after) = voice(
+            Some(&four(Mid, Mid, Mid, High)),
+            &four(Mid, Mid, Mid, Low),
+            Voiced::default(),
+            [0.0; 4],
+        );
+        assert_eq!(shown.indulgence, Mid);
+        assert_eq!(after.indulgence, 0);
+    }
+
+    #[test]
+    fn with_nothing_stored_before_what_she_wants_is_said() {
+        let now = four(Low, High, Mid, High);
+        let (shown, after) = voice(None, &now, Voiced::default(), [0.999; 4]);
+        assert_eq!(shown, now);
+        assert_eq!(
+            after,
+            Voiced {
+                social: 1,
+                emotional: 1,
+                outing: 0,
+                indulgence: 1
+            }
+        );
+    }
+
+    /// Each need takes its own roll.
+    #[test]
+    fn the_four_rolls_are_independent() {
+        let now = four(High, High, High, High);
+        let said = Voiced {
+            social: 1,
+            emotional: 1,
+            outing: 1,
+            indulgence: 1,
+        };
+        let (shown, after) = voice(Some(&now), &now, said, [0.1, 0.9, 0.1, 0.9]);
+        assert_eq!(shown, four(High, Mid, High, Mid));
+        assert_eq!(
+            after,
+            Voiced {
+                social: 2,
+                emotional: 1,
+                outing: 2,
+                indulgence: 1
+            }
+        );
     }
 
     #[test]
@@ -829,7 +1051,7 @@ mod tests {
 
     #[test]
     fn anything_else_is_no_snapshot() {
-        let mut headless = snapshot_json(&State::at_rest(0));
+        let mut headless = snapshot_json(&State::at_rest(0), Voiced::default());
         headless.as_object_mut().unwrap().remove("mood");
         for json in [
             json!({}),

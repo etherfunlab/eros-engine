@@ -7824,7 +7824,9 @@ mod tests {
         let repo = ChatRepo { pool: &pool };
         let mut state = State::at_rest(0);
         state.base.social = 0.25;
-        repo.set_needs(id, &snapshot_json(&state)).await.unwrap();
+        repo.set_needs(id, &snapshot_json(&state, Default::default()))
+            .await
+            .unwrap();
         let meta: serde_json::Value =
             sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
                 .bind(id)
@@ -7832,9 +7834,11 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(meta["action"], json!({"type": "hug"}));
-        assert_eq!(meta["needs"], snapshot_json(&state));
+        assert_eq!(meta["needs"], snapshot_json(&state, Default::default()));
         state.base.social = 0.75;
-        repo.set_needs(id, &snapshot_json(&state)).await.unwrap();
+        repo.set_needs(id, &snapshot_json(&state, Default::default()))
+            .await
+            .unwrap();
         let social: f64 = sqlx::query_scalar(
             "SELECT (metadata->'needs'->'base'->>'social')::float8 FROM engine.chat_messages WHERE id = $1",
         )
@@ -7860,7 +7864,7 @@ mod tests {
         .unwrap();
         let state = State::at_rest(0);
         ChatRepo { pool: &pool }
-            .set_needs(id, &snapshot_json(&state))
+            .set_needs(id, &snapshot_json(&state, Default::default()))
             .await
             .unwrap();
         let v: i64 = sqlx::query_scalar(
@@ -7877,12 +7881,12 @@ mod tests {
     fn snapshot(social: f64) -> serde_json::Value {
         let mut state = eros_engine_core::drives::State::at_rest(0);
         state.base.social = social;
-        serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state) })
+        serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&state, Default::default()) })
     }
 
     fn social_of(r: &NeedsRating) -> f64 {
         match &r.stored {
-            eros_engine_core::needs::Stored::State(s) => s.base.social,
+            eros_engine_core::needs::Stored::State(s, _) => s.base.social,
             eros_engine_core::needs::Stored::Levels(_) => panic!("a rating, not a state"),
         }
     }

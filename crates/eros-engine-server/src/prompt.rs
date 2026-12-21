@@ -307,12 +307,110 @@ pub(crate) fn erotic_line(chem_tier: u8) -> &'static str {
 /// (spec 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-design.md
 /// §6.2): tiers 1–2 the first, tier 3 the second, tiers 4–5 the third. The
 /// closer the pair, the less she explains.
-pub(crate) fn mean_line(bond_tier: u8) -> &'static str {
-    match bond_tier {
-        0..=2 => "你还在生对方的气：话里带刺，回得冷淡简短，不主动缓和",
-        3 => "你们在冷战，你不想好好说话：挑对方话里的毛病，冷言冷语，一句带过",
-        _ => "你心里憋着火：说话刻薄，不留情面，也不解释自己为什么生气",
+pub(crate) fn mean_line(cause: eros_engine_core::tone::MeanCause, bond_tier: u8) -> &'static str {
+    use eros_engine_core::tone::MeanCause;
+    match (cause, bond_tier) {
+        (MeanCause::ColdWar, 0..=2) => "你还在生对方的气：话里带刺，回得冷淡简短，不主动缓和",
+        (MeanCause::ColdWar, 3) => {
+            "你们在冷战，你不想好好说话：挑对方话里的毛病，冷言冷语，一句带过"
+        }
+        (MeanCause::ColdWar, _) => "你心里憋着火：说话刻薄，不留情面，也不解释自己为什么生气",
+        (MeanCause::Impatient, _) => {
+            "你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短"
+        }
+        (MeanCause::Moody, _) => "你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短",
     }
+}
+
+/// What her own state adds to a reply's prompt (spec
+/// 2026-12-20-need-system-2-0-design.md §9.3–§9.5): her feelings, which put
+/// lines in `[mood]` and may shorten the reply, and, on a `mean` turn, why it
+/// is one. The default adds nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OwnState {
+    pub feelings: Option<eros_engine_core::needs::Feelings>,
+    pub mean: Option<eros_engine_core::tone::MeanCause>,
+}
+
+impl OwnState {
+    /// Her lines for `[mood]`.
+    fn mood_lines(&self) -> Vec<&'static str> {
+        self.feelings
+            .as_ref()
+            .map(|f| feeling_lines(f, self.mean.is_some()))
+            .unwrap_or_default()
+    }
+
+    /// Whether a feeling shortens the reply (§9.4): `irritability` or
+    /// `dejection` at `high`.
+    fn shortens(&self) -> bool {
+        use eros_engine_core::needs::NeedLevel::High;
+        self.feelings
+            .is_some_and(|f| f.irritability == High || f.dejection == High)
+    }
+}
+
+/// The `[mood]` lines of her feelings (spec §9.3, copy §9.6): one for each
+/// at `mid` or `high`, the negative ones first and in a fixed order. While a
+/// negative feeling holds, `elation` and `play` say nothing, so the block
+/// never asks for two opposite things. `mean`: the turn is a `mean` one,
+/// whose own line is aimed at him, so the `irritability` line (which says
+/// the fire is not) is left out. A line says how she sounds, never how long
+/// she writes.
+pub(crate) fn feeling_lines(
+    f: &eros_engine_core::needs::Feelings,
+    mean: bool,
+) -> Vec<&'static str> {
+    use eros_engine_core::needs::NeedLevel;
+    let line = |level: NeedLevel, mid: &'static str, high: &'static str| match level {
+        NeedLevel::Low => None,
+        NeedLevel::Mid => Some(mid),
+        NeedLevel::High => Some(high),
+    };
+    let negative = [
+        line(
+            f.anxiety,
+            "你心里有点不踏实，话里会多一点确认",
+            "你心里发慌，定不下神：语气发紧，容易多想",
+        ),
+        line(
+            f.dejection,
+            "你有点提不起劲，语气淡淡的",
+            "你心情很低落：没什么兴致，也不强撑着热情",
+        ),
+        line(
+            f.irritability,
+            "你有点烦，耐心比平时少",
+            "你心里很烦：语气冲，但不是冲着对方",
+        )
+        .filter(|_| !mean),
+        line(
+            f.fear,
+            "你心里有点怕，想有人陪着说说话",
+            "你很害怕，没有安全感：话里发紧，想要有人在",
+        ),
+    ];
+    let any_negative = [f.anxiety, f.dejection, f.irritability, f.fear]
+        .iter()
+        .any(|l| *l != NeedLevel::Low);
+    if any_negative {
+        return negative.into_iter().flatten().collect();
+    }
+    [
+        line(
+            f.elation,
+            "你心情不错，话里带着轻快",
+            "你正高兴着，藏不住：语气上扬，爱接话",
+        ),
+        line(
+            f.play,
+            "你有点想逗人，话里带点玩笑",
+            "你玩心很重：爱开玩笑、接梗、故意逗对方",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The one `[this_turn]` line of a `drowsy` turn, set by the pair's chemistry
@@ -402,8 +500,36 @@ fn rule_one(reply_mode: Option<ReplyMode>) -> &'static str {
 /// texture (友善/平淡/温暖/有耐心/好奇) moved to the clause; the
 /// intrigue>0.7 "ask questions" directive is left for TurnNudges' die
 /// (#332 — a standing instruction fights the 5% cadence the engine owns).
+#[cfg(test)]
 pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String {
-    let mut directives: Vec<&str> = Vec::new();
+    mood_block(&attitude_directives(a, scope))
+}
+
+/// Whether her patience with him reads low: the reading the impatient
+/// directive below is given on, and one of the causes of a `mean` turn (spec
+/// 2026-12-20-need-system-2-0-design.md §9.5).
+pub(crate) fn impatient(a: &Affinity, scope: AffinityScope) -> bool {
+    scope.patience && a.patience < 0.35
+}
+
+/// The `[mood]` block of `lines`; empty when there are none.
+fn mood_block(lines: &[&str]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n[mood]（绝对不要在回复中提及这些，这是你的内心状态）\n{}",
+        lines
+            .iter()
+            .map(|d| format!("- {d}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// The directives affinity puts in `[mood]`.
+fn attitude_directives(a: &Affinity, scope: AffinityScope) -> Vec<&'static str> {
+    let mut directives: Vec<&'static str> = Vec::new();
 
     // Cold-side bans and behavior unlocks only (spec 2026-09-03 §6.2):
     // deterministic gates the clause cannot be trusted to carry. Warm-side
@@ -437,7 +563,7 @@ pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String
         directives.push("可以引用之前聊过的事情，有默契感，用你们之间的梗");
     }
 
-    if scope.patience && a.patience < 0.35 {
+    if impatient(a, scope) {
         // Tone only — length is [reply_length]'s fact, and low patience
         // already depresses the band through length_score.
         directives.push("你有点不耐烦了，回复可以更敷衍");
@@ -447,17 +573,7 @@ pub fn affinity_to_attitude_prompt(a: &Affinity, scope: AffinityScope) -> String
         directives.push("带点小傲娇，不要太好说话，适度推拉");
     }
 
-    if directives.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n[mood]（绝对不要在回复中提及这些，这是你的内心状态）\n{}",
-        directives
-            .iter()
-            .map(|d| format!("- {d}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    directives
 }
 
 /// How she is with an ex, the one line the `[relationship]` block adds while
@@ -3238,6 +3354,7 @@ fn render_prompt(
     user_profile: bool,
     focused: Option<&'static str>,
     erotic: Option<(&Affinity, AffinityScope, &'static str)>,
+    own: OwnState,
 ) -> String {
     let name = persona.genome.name.as_str();
     let age = meta_i32(persona, "age")
@@ -3335,9 +3452,16 @@ fn render_prompt(
         Some((a, scope, _)) => relationship_ground(Some(a), scope, persona),
         None => relationship_ground(affinity, affinity_scope, persona),
     };
-    let attitude = affinity
-        .map(|a| affinity_to_attitude_prompt(a, affinity_scope))
-        .unwrap_or_default();
+    // `[mood]`: what affinity says of her attitude to him, then what her own
+    // feelings add (spec 2026-12-20-need-system-2-0-design.md §9.3). Either
+    // alone renders the block.
+    let attitude = {
+        let mut lines = affinity
+            .map(|a| attitude_directives(a, affinity_scope))
+            .unwrap_or_default();
+        lines.extend(own.mood_lines());
+        mood_block(&lines)
+    };
     // [feelings] (spec 2026-09-03 §6.1): the session's LLM-written feeling
     // clause, verbatim. Raw axis floats are gone with no fallback — models
     // don't read calibrated numbers, and every tier-shaped rendering
@@ -3614,8 +3738,12 @@ fn render_prompt(
         })
         .collect();
 
+    // A heavy feeling drops the length one tier as `listen` does, and the
+    // two do not stack (spec §9.4): it is read as `listen` for the length.
     let lr = if focused.is_some() {
         length_rule(None, affinity_scope, None)
+    } else if own.shortens() {
+        length_rule(affinity, affinity_scope, Some(ReplyMode::Listen))
     } else {
         length_rule(affinity, affinity_scope, reply_mode)
     };
@@ -3672,6 +3800,7 @@ pub fn build_prompt(
     event: Option<&EventLines>,
     shared_memories: Option<&str>,
     anniversaries: &[String],
+    own: OwnState,
 ) -> String {
     render_prompt(
         persona,
@@ -3698,6 +3827,7 @@ pub fn build_prompt(
         true,
         None,
         None,
+        own,
     )
 }
 
@@ -3866,6 +3996,7 @@ fn emotional_template(
         false,
         None,
         erotic,
+        OwnState::default(),
     )
 }
 
@@ -3895,6 +4026,7 @@ fn focused_template(
     shared_memories: Option<&str>,
     anniversaries: &[String],
     line: &'static str,
+    own: OwnState,
 ) -> String {
     render_prompt(
         persona,
@@ -3921,6 +4053,7 @@ fn focused_template(
         true,
         Some(line),
         None,
+        own,
     )
 }
 
@@ -3950,6 +4083,7 @@ pub fn build_focused_prompt(
     event: Option<&EventLines>,
     shared_memories: Option<&str>,
     anniversaries: &[String],
+    own: OwnState,
 ) -> String {
     focused_template(
         persona,
@@ -3972,6 +4106,7 @@ pub fn build_focused_prompt(
         shared_memories,
         anniversaries,
         FOCUSED_WORK_LINE,
+        own,
     )
 }
 
@@ -4000,6 +4135,7 @@ pub fn build_mean_prompt(
     event: Option<&EventLines>,
     shared_memories: Option<&str>,
     anniversaries: &[String],
+    own: OwnState,
 ) -> String {
     focused_template(
         persona,
@@ -4021,7 +4157,12 @@ pub fn build_mean_prompt(
         event,
         shared_memories,
         anniversaries,
-        mean_line(affinity.map_or(1, |a| a.bond_tier())),
+        mean_line(
+            own.mean
+                .unwrap_or(eros_engine_core::tone::MeanCause::ColdWar),
+            affinity.map_or(1, |a| a.bond_tier()),
+        ),
+        own,
     )
 }
 
@@ -4398,6 +4539,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             !p.contains("[additional_guidance]"),
@@ -4444,6 +4586,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains("[additional_guidance]"),
@@ -4482,6 +4625,7 @@ mod tests {
                 None,
                 None,
                 &[],
+                OwnState::default(),
             );
             assert!(
                 !p.contains("[clothing]"),
@@ -4528,6 +4672,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(p.contains("[quote]"), "section present: {p}");
         assert!(
@@ -4563,6 +4708,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains("用户：我上次说的那个地方"),
@@ -4599,6 +4745,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(p.contains("下面这段对话"), "dialogue intro: {p}");
         assert!(
@@ -4629,6 +4776,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains("下面这句话"),
@@ -4661,6 +4809,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("[quote]"), "no quote ⇒ no section: {p}");
     }
@@ -4707,6 +4856,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -4887,6 +5037,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let pos = |h: &str| s.find(h).unwrap_or_else(|| panic!("missing {h} in:\n{s}"));
         let order = [
@@ -4945,6 +5096,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // head, then the constant guard, then identity.
         assert!(s.starts_with("AUTHORED HEAD\n\n"), "{s}");
@@ -4985,6 +5137,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // No head → starts with the guard, which still precedes identity.
         assert!(
@@ -5022,6 +5175,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // Guard present, sits before identity (stable prefix).
         assert!(s.contains("never an AI, model, bot, or program"), "{s}");
@@ -5066,6 +5220,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // Treat refusal text in context as corrupt data, never self-identify
         // as an AI, and answer photo requests in character.
@@ -5116,6 +5271,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(s.contains("你是 Aria，男性，24 岁，INFP 性格。"), "{s}");
         assert!(s.contains("③ 你是男性，严格遵守自己的性别"), "{s}");
@@ -5147,6 +5303,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             s.contains("你是 Aria，non-binary，24 岁"),
@@ -5183,6 +5340,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(s.contains("你是 Aria，24 岁，INFP 性格。"), "{s}");
         assert!(
@@ -5217,6 +5375,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // blank gender must not produce a double comma or the gender rule
         assert!(s.contains("你是 Aria，24 岁，INFP 性格。"), "{s}");
@@ -5251,6 +5410,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             !s.contains("[recent_conversation]"),
@@ -5282,6 +5442,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let z = s.find("⓪").expect("⓪ rule must render");
         let o = s.find("①").expect("① rule must render");
@@ -5322,6 +5483,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let groups = vec![("基础画像".to_string(), vec!["住在上海".to_string()])];
         let b = build_prompt(
@@ -5346,6 +5508,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let cut = a
             .find("[user_profile]")
@@ -5392,6 +5555,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let b = build_prompt(
             &p,
@@ -5415,6 +5579,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let cut = a
             .find("[additional_guidance]")
@@ -5451,6 +5616,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!s.contains("[avoid_repetition]"), "{s}");
     }
@@ -5479,6 +5645,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!s.contains("[emotional_context]"), "{s}");
     }
@@ -5511,6 +5678,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let block_at = p.find("[world_memories]").expect("block present");
         assert!(p.contains("你最近和 Kenji 闹了别扭"));
@@ -5545,6 +5713,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!without.contains("[world_memories]"));
         // Empty context must also omit the block AND be byte-identical.
@@ -5571,6 +5740,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert_eq!(without, with_empty, "empty world ⇒ byte-identical prompt");
     }
@@ -5603,6 +5773,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let at = p.find("[world_stories]").expect("block present");
         assert!(p[at..].contains("开店倒计时一周"));
@@ -5636,6 +5807,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!without.contains("[world_stories]"));
         let with_empty = build_prompt(
@@ -5660,6 +5832,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert_eq!(without, with_empty, "empty stories ⇒ byte-identical prompt");
     }
@@ -6473,6 +6646,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("你所在时区"), "timezone clause retired: {p}");
         assert!(
@@ -6512,6 +6686,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains("[character_state]"),
@@ -6571,6 +6746,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -6627,6 +6803,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -9478,6 +9655,7 @@ mod tests {
             lines.as_ref(),
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -9511,6 +9689,7 @@ mod tests {
             Some(&lines),
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains(
@@ -9544,6 +9723,7 @@ mod tests {
             Some(&quiet),
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("- 刚才："), "{p}");
     }
@@ -9578,6 +9758,7 @@ mod tests {
             Some(&lines),
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains(
@@ -9622,6 +9803,7 @@ mod tests {
             Some(&lines),
             None,
             &[],
+            OwnState::default(),
         );
         let now = &p[p.find("[now]").expect(&p)..];
         assert!(
@@ -9680,6 +9862,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -9752,6 +9935,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // attitude directives are gated by the same axis set: bond-axis directives
         // present, chemistry-axis directives (trust/intrigue/patience) suppressed.
@@ -9787,6 +9971,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("[feelings]"));
         assert!(!p.contains("[mood]"));
@@ -9818,6 +10003,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(
             p.contains("[feelings]（你此刻对他的真实感觉，这是内心状态，绝对不要复述）"),
@@ -9854,6 +10040,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("[feelings]"), "{p}");
 
@@ -9882,6 +10069,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!p.contains("[feelings]") && !p.contains("[mood]"), "{p}");
     }
@@ -10034,6 +10222,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let block = &s[s.find("[now]").unwrap()..s.find("[iron_rules").unwrap()];
         assert!(
@@ -10068,6 +10257,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(!s.contains("对方那边"), "{s}");
     }
@@ -10096,6 +10286,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         // What survives of the old ⑨: the half that governs what the reply
         // engages with. Its other half ("别开口就自述动作或凝视") was an opener
@@ -10169,6 +10360,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         for gone in [
             "方括号",           // bracket ban — the regex strips \[[^\]]*\]
@@ -10278,6 +10470,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -11727,6 +11920,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -12829,6 +13023,7 @@ mod tests {
                 None,
                 shared,
                 anniversaries,
+                OwnState::default(),
             )
         };
 
@@ -13329,6 +13524,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         let cut = d
             .find("[user_profile]")
@@ -13425,6 +13621,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -13449,6 +13646,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -13591,10 +13789,324 @@ mod tests {
 
     #[test]
     fn the_mean_and_the_drowsy_line_follow_their_tier() {
+        use eros_engine_core::tone::MeanCause;
         for (tier, band) in [(0, 0), (1, 0), (2, 0), (3, 1), (4, 2), (5, 2)] {
-            assert_eq!(mean_line(tier), MEAN_LINES[band], "bond tier {tier}");
+            assert_eq!(
+                mean_line(MeanCause::ColdWar, tier),
+                MEAN_LINES[band],
+                "bond tier {tier}"
+            );
             assert_eq!(drowsy_line(tier), DROWSY_LINES[band], "chem tier {tier}");
         }
+    }
+
+    // ─── Her own state in the reply (spec 2026-12-20-need-system-2-0-design.md §9) ───
+
+    use eros_engine_core::needs::{Feelings, NeedLevel};
+    use eros_engine_core::tone::MeanCause;
+
+    fn feeling(set: impl Fn(&mut Feelings)) -> Feelings {
+        let mut f = Feelings::default();
+        set(&mut f);
+        f
+    }
+
+    fn own(feelings: Feelings) -> OwnState {
+        OwnState {
+            feelings: Some(feelings),
+            mean: None,
+        }
+    }
+
+    /// The default prompt of a persona at the top length tier.
+    fn own_prompt(affinity: Option<&Affinity>, mode: Option<ReplyMode>, own: OwnState) -> String {
+        build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            affinity,
+            &[],
+            mode,
+            None,
+            &[],
+            AffinityScope::full(),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            own,
+        )
+    }
+
+    fn close_affinity() -> Affinity {
+        let mut a = fixture_affinity();
+        a.warmth = 0.5;
+        a.trust = 0.8;
+        a.intrigue = 0.8;
+        a.intimacy = 0.4;
+        a.patience = 0.8;
+        a.tension = 0.4;
+        a
+    }
+
+    /// Spec §9.6: the fixed copy, one line per feeling and level.
+    #[test]
+    fn feeling_lines_are_the_fixed_copy() {
+        use NeedLevel::{High, Mid};
+        type Set = fn(&mut Feelings, NeedLevel);
+        let table: [(Set, &str, &str); 6] = [
+            (
+                |f, l| f.anxiety = l,
+                "你心里有点不踏实，话里会多一点确认",
+                "你心里发慌，定不下神：语气发紧，容易多想",
+            ),
+            (
+                |f, l| f.dejection = l,
+                "你有点提不起劲，语气淡淡的",
+                "你心情很低落：没什么兴致，也不强撑着热情",
+            ),
+            (
+                |f, l| f.irritability = l,
+                "你有点烦，耐心比平时少",
+                "你心里很烦：语气冲，但不是冲着对方",
+            ),
+            (
+                |f, l| f.fear = l,
+                "你心里有点怕，想有人陪着说说话",
+                "你很害怕，没有安全感：话里发紧，想要有人在",
+            ),
+            (
+                |f, l| f.elation = l,
+                "你心情不错，话里带着轻快",
+                "你正高兴着，藏不住：语气上扬，爱接话",
+            ),
+            (
+                |f, l| f.play = l,
+                "你有点想逗人，话里带点玩笑",
+                "你玩心很重：爱开玩笑、接梗、故意逗对方",
+            ),
+        ];
+        for (set, mid, high) in table {
+            assert_eq!(feeling_lines(&feeling(|f| set(f, Mid)), false), [mid]);
+            assert_eq!(feeling_lines(&feeling(|f| set(f, High)), false), [high]);
+        }
+        assert!(feeling_lines(&Feelings::default(), false).is_empty());
+        // No line says how long to write: that is `[reply_length]`'s alone.
+        for (set, _, _) in table {
+            for level in [Mid, High] {
+                for line in feeling_lines(&feeling(|f| set(f, level)), false) {
+                    for word in ["回得", "话少", "话多", "简短", "一句"] {
+                        assert!(!line.contains(word), "{line}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_negative_feeling_silences_the_positive_ones() {
+        use NeedLevel::{High, Mid};
+        let merry = feeling(|f| {
+            f.elation = High;
+            f.play = Mid;
+        });
+        assert_eq!(feeling_lines(&merry, false).len(), 2);
+        let and_uneasy = feeling(|f| {
+            f.elation = High;
+            f.play = Mid;
+            f.anxiety = Mid;
+        });
+        assert_eq!(
+            feeling_lines(&and_uneasy, false),
+            ["你心里有点不踏实，话里会多一点确认"]
+        );
+        // Several negative ones stand together, in a fixed order.
+        let rough = feeling(|f| {
+            f.fear = Mid;
+            f.dejection = High;
+            f.anxiety = Mid;
+        });
+        assert_eq!(
+            feeling_lines(&rough, false),
+            [
+                "你心里有点不踏实，话里会多一点确认",
+                "你心情很低落：没什么兴致，也不强撑着热情",
+                "你心里有点怕，想有人陪着说说话",
+            ]
+        );
+    }
+
+    /// The irritability line says the fire is not aimed at him; a `mean`
+    /// turn's line says it is.
+    #[test]
+    fn a_mean_turn_leaves_out_the_irritability_line() {
+        use NeedLevel::{High, Mid};
+        let f = feeling(|f| {
+            f.irritability = High;
+            f.dejection = Mid;
+            f.play = High;
+        });
+        assert_eq!(feeling_lines(&f, true), ["你有点提不起劲，语气淡淡的"]);
+        // Still a negative feeling: the positive ones stay out.
+        let only = feeling(|f| {
+            f.irritability = High;
+            f.play = High;
+        });
+        assert!(feeling_lines(&only, true).is_empty());
+    }
+
+    #[test]
+    fn her_own_lines_follow_the_affinity_ones_in_mood() {
+        let mut cold = close_affinity();
+        cold.warmth = 0.1;
+        let p = own_prompt(
+            Some(&cold),
+            None,
+            own(feeling(|f| f.anxiety = NeedLevel::Mid)),
+        );
+        let block = p.split("[mood]").nth(1).expect(&p);
+        let theirs = block.find("- 语气冷淡，不主动延伸话题").expect(&p);
+        let hers = block
+            .find("- 你心里有点不踏实，话里会多一点确认")
+            .expect(&p);
+        assert!(theirs < hers, "{p}");
+        assert_eq!(p.matches("[mood]").count(), 1);
+        // At rest nothing of hers is added.
+        let calm = own_prompt(Some(&cold), None, OwnState::default());
+        assert_eq!(
+            calm,
+            own_prompt(Some(&cold), None, own(Feelings::default()))
+        );
+        assert!(!calm.contains("不踏实"));
+    }
+
+    #[test]
+    fn mood_renders_on_her_own_lines_alone() {
+        // Affinity has nothing to say; she is in high spirits.
+        let mut warm = fixture_affinity();
+        for axis in [
+            &mut warm.warmth,
+            &mut warm.trust,
+            &mut warm.intrigue,
+            &mut warm.intimacy,
+            &mut warm.patience,
+            &mut warm.tension,
+        ] {
+            *axis = 0.5;
+        }
+        let none = own_prompt(Some(&warm), None, OwnState::default());
+        assert!(!none.contains("[mood]"), "{none}");
+        let p = own_prompt(
+            Some(&warm),
+            None,
+            own(feeling(|f| f.elation = NeedLevel::High)),
+        );
+        assert!(
+            p.contains(
+                "[mood]（绝对不要在回复中提及这些，这是你的内心状态）\n- 你正高兴着，藏不住：语气上扬，爱接话"
+            ),
+            "{p}"
+        );
+        // Without any affinity too.
+        let p = own_prompt(None, None, own(feeling(|f| f.fear = NeedLevel::Mid)));
+        assert!(p.contains("[mood]"), "{p}");
+        assert!(p.contains("- 你心里有点怕，想有人陪着说说话"), "{p}");
+    }
+
+    #[test]
+    fn a_heavy_feeling_shortens_the_reply_once() {
+        use NeedLevel::{High, Mid};
+        let a = close_affinity();
+        let top = "[reply_length]\n最多 3 句，不超过 120 字";
+        let one_down = "[reply_length]\n最多 2 句，不超过 80 字";
+        assert!(own_prompt(Some(&a), None, OwnState::default()).contains(top));
+        for heavy in [
+            feeling(|f| f.irritability = High),
+            feeling(|f| f.dejection = High),
+        ] {
+            assert!(own_prompt(Some(&a), None, own(heavy)).contains(one_down));
+            // With `listen` too it is still one tier, not two.
+            assert!(own_prompt(Some(&a), Some(ReplyMode::Listen), own(heavy)).contains(one_down));
+        }
+        for light in [
+            feeling(|f| f.irritability = Mid),
+            feeling(|f| f.anxiety = High),
+            feeling(|f| f.fear = High),
+            // Good spirits do not lift the ceiling either.
+            feeling(|f| {
+                f.elation = High;
+                f.play = High;
+            }),
+        ] {
+            assert!(
+                own_prompt(Some(&a), None, own(light)).contains(top),
+                "{light:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mean_line_follows_its_cause() {
+        for tier in 0..=5 {
+            assert_eq!(
+                mean_line(MeanCause::Impatient, tier),
+                "你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短"
+            );
+            assert_eq!(
+                mean_line(MeanCause::Moody, tier),
+                "你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短"
+            );
+        }
+    }
+
+    /// A `mean` turn outside a cold war: its own line in `[this_turn]`, her
+    /// other feelings in `[mood]`, and no line saying the fire is not his.
+    #[test]
+    fn a_mean_prompt_outside_a_cold_war() {
+        let a = close_affinity();
+        let p = build_mean_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            Some(&a),
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::full(),
+            None,
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState {
+                feelings: Some(feeling(|f| {
+                    f.irritability = NeedLevel::High;
+                    f.dejection = NeedLevel::Mid;
+                })),
+                mean: Some(MeanCause::Moody),
+            },
+        );
+        assert!(
+            p.contains("你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短"),
+            "{p}"
+        );
+        assert!(p.contains("- 你有点提不起劲，语气淡淡的"), "{p}");
+        assert!(!p.contains("不是冲着对方"), "{p}");
+        assert!(!MEAN_LINES.iter().any(|l| p.contains(l)), "{p}");
     }
 
     fn mean_prompt_of(a: &Affinity, reply_mode: Option<ReplyMode>) -> String {
@@ -13618,6 +14130,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         )
     }
 
@@ -13666,6 +14179,7 @@ mod tests {
             None,
             None,
             &[],
+            OwnState::default(),
         );
         assert!(m.contains(MEAN_LINES[0]), "{m}");
     }

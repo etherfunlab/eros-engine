@@ -1974,7 +1974,7 @@ pub async fn send_message_stream(
                         .and_then(|m| m.get("needs"))
                         .and_then(needs::stored)
                         .map(|stored| match stored {
-                            Stored::State(state) => needs::levels(&state),
+                            Stored::State(state, _) => needs::levels(&state),
                             Stored::Levels(rated) => needs::Levels {
                                 needs: rated,
                                 feelings: needs::Feelings::default(),
@@ -3588,12 +3588,15 @@ data: [DONE]\n\n";
         chat_repo
             .set_needs(
                 user_msg_id,
-                &eros_engine_core::needs::snapshot_json(&{
-                    let mut state = eros_engine_core::drives::State::at_rest(0);
-                    state.base.social = 0.80;
-                    state.base.irritability = 0.50;
-                    state
-                }),
+                &eros_engine_core::needs::snapshot_json(
+                    &{
+                        let mut state = eros_engine_core::drives::State::at_rest(0);
+                        state.base.social = 0.80;
+                        state.base.irritability = 0.50;
+                        state
+                    },
+                    Default::default(),
+                ),
             )
             .await
             .unwrap();

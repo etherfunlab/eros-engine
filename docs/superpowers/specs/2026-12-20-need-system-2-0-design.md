@@ -639,9 +639,9 @@ she may write stays affinity's to set, and a joke does not lift that bar.
 
   At `tones.mean = 0` the tone stays off. Outside a cold war the message
   carries a line of its own in place of the cold-war line, one for case 2
-  and one for case 3 (§9.6). On a `mean` turn drawn by case 2 or 3 the
-  `irritability` line of `[mood]` is left out: that line says the fire is
-  not aimed at him, and this turn's says it is.
+  and one for case 3 (§9.6); when both hold, case 2's. On a `mean` turn,
+  whatever drew it, the `irritability` line of `[mood]` is left out: that
+  line says the fire is not aimed at him, and this turn's says it is.
 
 The order among the tone draws is unchanged.
 
