@@ -292,8 +292,10 @@ pub struct State {
     pub base: Values,
     /// The slow value under it, which `base` returns to.
     pub mood: Values,
-    /// The most recent labels, newest first.
-    #[serde(default)]
+    /// The most recent labels, newest first. An entry this version cannot
+    /// read (a label added later) is skipped, not an error: the rest of
+    /// the state still reads.
+    #[serde(default, deserialize_with = "known_labels")]
     pub labels: Vec<Labelled>,
     /// What `fear_*` labels have added to `fear` in the current run of
     /// messages.
@@ -307,6 +309,17 @@ pub struct State {
 
 fn yes() -> bool {
     true
+}
+
+fn known_labels<'de, D>(d: D) -> Result<Vec<Labelled>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let entries = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 impl State {
@@ -347,7 +360,7 @@ fn in_range(value: f64, fallback: f64) -> f64 {
 
 /// `state` as the functions here read it: every value in range, a value
 /// that is not a number at the dimension's temperament (with no habits),
-/// and no more labels than are kept.
+/// and the newest labels, newest first, no more than are kept.
 fn sanitized(state: &State) -> State {
     let mut s = state.clone();
     for dim in Dim::ALL {
@@ -355,8 +368,9 @@ fn sanitized(state: &State) -> State {
         s.base.set(dim, in_range(s.base.get(dim), rest));
         s.mood.set(dim, in_range(s.mood.get(dim), rest));
     }
+    s.labels.sort_by_key(|l| std::cmp::Reverse(l.at));
     s.labels.truncate(LABELS_KEPT);
-    s.fear_run = in_range(s.fear_run, 0.0);
+    s.fear_run = in_range(s.fear_run, 0.0).min(FEAR_LABEL_CAP);
     s
 }
 
@@ -633,14 +647,14 @@ fn hours_between(from: DateTime<Utc>, to: DateTime<Utc>) -> f64 {
     (to - from).num_milliseconds() as f64 / 3_600_000.0
 }
 
-/// The `spans` that overlap `from..to`, sorted, overlapping ones joined and
-/// empty ones dropped. A span is kept whole: one that runs past `to` still
-/// has her asleep at `to`.
+/// The `spans` that overlap `from..=to`, sorted, overlapping ones joined and
+/// empty ones dropped. A span is kept whole: one that runs past `to`, or
+/// starts at it, has her asleep at `to`.
 fn merged(spans: &[Span], from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<Span> {
     let mut kept: Vec<Span> = spans
         .iter()
         .copied()
-        .filter(|s| s.from < s.to && s.from < to && s.to > from)
+        .filter(|s| s.from < s.to && s.from <= to && s.to > from)
         .collect();
     kept.sort_by_key(|s| s.from);
     let mut out: Vec<Span> = Vec::new();
@@ -1552,6 +1566,61 @@ mod tests {
                 .irritability
         };
         assert!(irritability(&nap) < irritability(&[]) - 0.02);
+    }
+
+    #[test]
+    fn a_sleep_that_starts_at_the_read_already_ends_the_wait() {
+        // The one-hour milestone is due at the read; so is her sleep.
+        let rest = State::at_rest(0);
+        let read_at_bedtime = advance(&rest, minute(0), minute(60), &[], &[span(60, 540)], 0);
+        let a_minute_into_sleep = advance(&rest, minute(0), minute(60), &[], &[span(59, 540)], 0);
+        assert!(
+            read_at_bedtime.base.anxiety < 0.21,
+            "{}",
+            read_at_bedtime.base.anxiety
+        );
+        assert!((read_at_bedtime.base.anxiety - a_minute_into_sleep.base.anxiety).abs() < 0.001);
+        // Awake at the read, it lands.
+        assert!(read(&rest, 60).base.anxiety > 0.25);
+    }
+
+    #[test]
+    fn stored_labels_in_any_order_keep_the_newest() {
+        let mut s = State::at_rest(0);
+        s.labels = (0..8)
+            .map(|n| Labelled {
+                label: Label::Neutral,
+                at: minute(-200 - n),
+            })
+            .collect();
+        s.labels.push(Labelled {
+            label: Label::Vulnerable,
+            at: minute(-1),
+        });
+        s.fear_run = 0.95;
+        let clean = sanitized(&s);
+        assert_eq!(clean.labels.len(), 8);
+        assert_eq!(clean.labels[0].label, Label::Vulnerable);
+        close(clean.fear_run, 0.60);
+        // So the wait after it is still read as one with more at stake.
+        assert!(read(&s, 35).base.anxiety - read(&s, 25).base.anxiety >= 0.10);
+    }
+
+    #[test]
+    fn a_label_from_a_later_version_is_skipped() {
+        let rest = State::at_rest(0);
+        let json = serde_json::json!({
+            "base": rest.base,
+            "mood": rest.mood,
+            "labels": [
+                { "label": "apologetic", "at": "2026-12-20T03:04:05Z" },
+                { "label": "cold", "at": "2026-12-20T03:00:00Z" },
+                "not even an object",
+            ],
+        });
+        let s: State = serde_json::from_value(json).unwrap();
+        assert_eq!(s.labels.len(), 1);
+        assert_eq!(s.labels[0].label, Label::Cold);
     }
 
     #[test]
