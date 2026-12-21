@@ -86,8 +86,9 @@ impl From<eros_engine_core::needs::NeedLevel> for NeedLevelDto {
 /// The persona's needs and feelings as levels (spec
 /// 2026-12-20-need-system-2-0-design.md §5, §10). Also the `needs` shape of
 /// the `body_state` stream frame. The first four are needs: they rest at
-/// `mid` and mean something at both ends. The other six are feelings: they
-/// rest at `low` and mean something as they rise.
+/// `mid` (`indulgence` at `high` for a persona with a habit) and mean
+/// something at both ends. The other six are feelings: they rest at `low`
+/// and mean something as they rise.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct NeedsView {
     /// `high` wants company, `low` wants to be left alone.

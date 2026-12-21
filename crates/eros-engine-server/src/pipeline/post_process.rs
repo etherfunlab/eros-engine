@@ -662,9 +662,9 @@ pub(crate) async fn run_affinity_turn(
     }
 
     // Last, so the ask's own generation never delays the feeling clause.
-    // Woken in the night she asks for nothing.
-    if committed.is_some() && judged && !woken {
-        super::life_choice::maybe_ask(state, session_id, user_id, instance_id, persona).await;
+    if committed.is_some() && judged {
+        super::life_choice::maybe_ask(state, session_id, user_id, instance_id, persona, woken)
+            .await;
     }
 }
 

@@ -197,6 +197,7 @@ pub(crate) async fn maybe_ask(
     user_id: Uuid,
     instance_id: Uuid,
     persona: &CompanionPersona,
+    woken: bool,
 ) {
     let mut affinity = match load_decayed(state, session_id).await {
         Ok(Some(a)) => a,
@@ -217,6 +218,11 @@ pub(crate) async fn maybe_ask(
             }
         },
         Err(e) => tracing::warn!(%session_id, "cold war check failed: {e}"),
+    }
+    // Woken in the night she asks for nothing (spec
+    // 2026-12-20-need-system-2-0-design.md §11.4).
+    if woken {
+        return;
     }
     let a = &affinity;
     // An ask written by one check is pending, which closes the runway for
@@ -1644,6 +1650,22 @@ mod tests {
         s.turn(&state, SEEN).await;
         assert_eq!(s.cold_war_events().await.len(), 1);
         assert_eq!(companion_calls(&mock).await.len(), 1);
+    }
+
+    /// A turn whose message woke her raises no ask, but it is a turn like
+    /// any other for the cold war: the third lowest one starts it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_that_woke_her_still_starts_a_cold_war(pool: PgPool) {
+        let s = scene_with_lines(&pool, 0.45, 0.45).await;
+        let mock = mock_llm(LOW_PATIENCE, Some(COLD_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+
+        s.turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        s.woken_turn(&state, SEEN).await;
+        assert!(s.cold_war().await);
+        assert_eq!(s.cold_war_events().await, vec![Some("entered".into())]);
+        assert!(s.choices().await.is_empty(), "no choice row");
     }
 
     /// A failed or blank message leaves the cold war on, and she does not try

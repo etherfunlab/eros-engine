@@ -7893,7 +7893,7 @@
       },
       "NeedsView": {
         "type": "object",
-        "description": "The persona's needs and feelings as levels (spec\n2026-12-20-need-system-2-0-design.md §5, §10). Also the `needs` shape of\nthe `body_state` stream frame. The first four are needs: they rest at\n`mid` and mean something at both ends. The other six are feelings: they\nrest at `low` and mean something as they rise.",
+        "description": "The persona's needs and feelings as levels (spec\n2026-12-20-need-system-2-0-design.md §5, §10). Also the `needs` shape of\nthe `body_state` stream frame. The first four are needs: they rest at\n`mid` (`indulgence` at `high` for a persona with a habit) and mean\nsomething at both ends. The other six are feelings: they rest at `low`\nand mean something as they rise.",
         "required": [
           "social",
           "emotional",

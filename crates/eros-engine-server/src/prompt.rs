@@ -3887,6 +3887,7 @@ pub fn build_emotional_prompt(
     needs: Option<&str>,
     event: Option<&EventLines>,
     shared_memories: Option<&str>,
+    woken: bool,
 ) -> String {
     emotional_template(
         persona,
@@ -3903,6 +3904,7 @@ pub fn build_emotional_prompt(
         event,
         shared_memories,
         None,
+        woken,
     )
 }
 
@@ -3927,6 +3929,7 @@ pub fn build_erotic_prompt(
     shared_memories: Option<&str>,
     affinity: &Affinity,
     affinity_scope: AffinityScope,
+    woken: bool,
 ) -> String {
     emotional_template(
         persona,
@@ -3943,6 +3946,7 @@ pub fn build_erotic_prompt(
         event,
         shared_memories,
         Some((affinity, affinity_scope, erotic_line(affinity.chem_tier()))),
+        woken,
     )
 }
 
@@ -3967,6 +3971,7 @@ pub fn build_drowsy_prompt(
     shared_memories: Option<&str>,
     affinity: &Affinity,
     affinity_scope: AffinityScope,
+    woken: bool,
 ) -> String {
     emotional_template(
         persona,
@@ -3983,6 +3988,7 @@ pub fn build_drowsy_prompt(
         event,
         shared_memories,
         Some((affinity, affinity_scope, drowsy_line(affinity.chem_tier()))),
+        woken,
     )
 }
 
@@ -4003,6 +4009,7 @@ fn emotional_template(
     event: Option<&EventLines>,
     shared_memories: Option<&str>,
     erotic: Option<(&Affinity, AffinityScope, &'static str)>,
+    woken: bool,
 ) -> String {
     render_prompt(
         persona,
@@ -4029,7 +4036,12 @@ fn emotional_template(
         false,
         None,
         erotic,
-        OwnState::default(),
+        // Her feelings stay out of this template; that a message woke her
+        // is the hour, not a feeling.
+        OwnState {
+            woken,
+            ..OwnState::default()
+        },
     )
 }
 
@@ -13468,6 +13480,7 @@ mod tests {
             Some("想找人说说话"),
             None,
             shared,
+            false,
         )
     }
 
@@ -13585,6 +13598,7 @@ mod tests {
             None,
             None,
             None,
+            false,
         );
         assert!(p.contains("[quote]") && p.contains("QUOTED-LINE"), "{p}");
     }
@@ -14314,6 +14328,7 @@ mod tests {
             None,
             a,
             scope,
+            false,
         )
     }
 
@@ -14345,6 +14360,36 @@ mod tests {
         "你的心思和身体都在对方身上：说话带着诱惑，不必遮掩",
     ];
 
+    /// Spec 2026-12-20-need-system-2-0-design.md §11.3: a reply on the
+    /// template `emotional`, `erotic` and `drowsy` share is told she was
+    /// woken, as any other reply is.
+    #[test]
+    fn the_emotional_template_carries_the_woken_line() {
+        let prompt = |woken: bool| {
+            emotional_template(
+                &fixture_persona(),
+                None,
+                None,
+                &[],
+                None,
+                None,
+                None,
+                None,
+                &NowContext::default(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                woken,
+            )
+        };
+        let woken = prompt(true);
+        let now = &woken[woken.find("[now]").expect(&woken)..];
+        assert!(now.contains(&format!("\n{WOKEN_LINE}\n")), "{now}");
+        assert!(!prompt(false).contains(WOKEN_LINE));
+    }
+
     /// `emotional`'s fixture with the affinity and the scope an `erotic`
     /// prompt reads its `[relationship]` block and its line from.
     fn erotic(a: &Affinity, scope: AffinityScope, reply_mode: Option<ReplyMode>) -> String {
@@ -14370,6 +14415,7 @@ mod tests {
             None,
             a,
             scope,
+            false,
         )
     }
 
