@@ -296,6 +296,37 @@ pub fn voice(
     )
 }
 
+/// The counts to store after a turn on which she does not speak (a ghost,
+/// a picture alone): nothing was said, so a need still at the level it was
+/// stored at keeps its count, and one that has arrived at a level, or left
+/// it, has none. The next reply then says what arrived.
+pub fn unvoiced(previous: Option<&Needs>, now: &Needs, said: Voiced) -> Voiced {
+    let keep = |was: Option<NeedLevel>, level: NeedLevel, count: u8, low_counts: bool| {
+        let up = level == NeedLevel::High || (low_counts && level == NeedLevel::Low);
+        if up && was == Some(level) {
+            count
+        } else {
+            0
+        }
+    };
+    Voiced {
+        social: keep(previous.map(|p| p.social), now.social, said.social, true),
+        emotional: keep(
+            previous.map(|p| p.emotional),
+            now.emotional,
+            said.emotional,
+            true,
+        ),
+        outing: keep(previous.map(|p| p.outing), now.outing, said.outing, true),
+        indulgence: keep(
+            previous.map(|p| p.indulgence),
+            now.indulgence,
+            said.indulgence,
+            false,
+        ),
+    }
+}
+
 /// What a user row's `metadata.needs` holds (spec §8.1): the state a turn
 /// stored with its counts, or the four levels a judge rated before there
 /// was a state.
@@ -1006,6 +1037,43 @@ mod tests {
                 indulgence: 1
             }
         );
+    }
+
+    /// A turn on which she does not speak says nothing: a need that has
+    /// just arrived is still to be said, and one already said keeps its
+    /// count.
+    #[test]
+    fn a_turn_without_a_reply_says_nothing() {
+        let was = four(High, Mid, Low, High);
+        let now = four(High, High, Mid, High);
+        let said = Voiced {
+            social: 2,
+            emotional: 0,
+            outing: 3,
+            indulgence: 0,
+        };
+        let after = unvoiced(Some(&was), &now, said);
+        assert_eq!(
+            after,
+            Voiced {
+                social: 2,     // unchanged level: the count stands
+                emotional: 0,  // just arrived: not said yet
+                outing: 0,     // back at rest
+                indulgence: 0, // was never said
+            }
+        );
+        // So the next reply says what arrived, whatever the roll.
+        let (shown, _) = voice(Some(&now), &now, after, [0.999; 4]);
+        assert_eq!(shown.emotional, High);
+        assert_eq!(shown.indulgence, High);
+        // A level that changed while she was silent starts over too.
+        let flipped = unvoiced(
+            Some(&four(Low, Mid, Mid, Mid)),
+            &four(High, Mid, Mid, Mid),
+            said,
+        );
+        assert_eq!(flipped.social, 0);
+        assert_eq!(unvoiced(None, &now, said).social, 0);
     }
 
     /// Each need takes its own roll.

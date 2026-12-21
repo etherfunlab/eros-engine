@@ -7319,15 +7319,26 @@ pub(crate) fn run_stream_with(
             );
             // Which of her needs the reply says this turn (spec §9.2): one
             // that has just arrived at a level, or one the roll lets through.
-            let (shown, said) = eros_engine_core::needs::voice(
-                prior
-                    .as_ref()
-                    .map(|f| eros_engine_core::needs::levels(&f.stored).needs)
-                    .as_ref(),
-                &eros_engine_core::needs::levels(&after).needs,
-                prior.as_ref().map(|f| f.voiced).unwrap_or_default(),
-                rand::thread_rng().gen(),
-            );
+            // A turn with no words of hers says none, and counts none as
+            // said.
+            let previous = prior
+                .as_ref()
+                .map(|f| eros_engine_core::needs::levels(&f.stored).needs);
+            let now = eros_engine_core::needs::levels(&after).needs;
+            let counts = prior.as_ref().map(|f| f.voiced).unwrap_or_default();
+            let (shown, said) = if plan.action_type.bears_text() {
+                eros_engine_core::needs::voice(
+                    previous.as_ref(),
+                    &now,
+                    counts,
+                    rand::thread_rng().gen(),
+                )
+            } else {
+                (
+                    now,
+                    eros_engine_core::needs::unvoiced(previous.as_ref(), &now, counts),
+                )
+            };
             if let Err(e) = chat_repo
                 .set_needs(
                     user_msg.user_message_id,
@@ -32732,9 +32743,13 @@ data: [DONE]\n\n"
         // no feeling.
         assert_eq!(chat.matches("不踏实").count(), 1, "{chat}");
         assert_eq!(chat.matches("提不起劲").count(), 1, "{chat}");
+        // Inside the `[mood]` block: after its header and before the next
+        // section.
+        let block = chat.split("[mood]").nth(1).expect("a mood block");
+        let block = block.split("\\n\\n[").next().unwrap();
         assert!(
-            chat.find("[mood]").unwrap() > chat.find("[character_state]").unwrap(),
-            "{chat}"
+            block.contains("不踏实") && block.contains("提不起劲"),
+            "{block}"
         );
     }
 
@@ -32860,6 +32875,33 @@ data: [DONE]\n\n"
             t.frames
         );
         assert!(!stored_state(&pool, t.umid).await.replied);
+    }
+
+    /// A turn she is silent on says none of her needs, so the next reply
+    /// still does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_ghost_turn_counts_no_need_as_said(pool: PgPool) {
+        let mut prior: Vec<(serde_json::Value, i32)> =
+            (0..12).map(|i| (serde_json::json!({}), 60 - i)).collect();
+        prior[0].0 = old_rating("low", "high", "mid");
+        let t = run_needs_turn(
+            &pool,
+            &prior,
+            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
+        )
+        .await;
+        let l = eros_engine_core::needs::levels(&stored_state(&pool, t.umid).await);
+        assert_eq!(
+            l.needs.emotional,
+            eros_engine_core::needs::NeedLevel::High,
+            "she does want something"
+        );
+        let stored = stored_needs(&pool, t.umid).await.expect("a snapshot");
+        assert_eq!(
+            stored["voiced"],
+            serde_json::json!({"social": 0, "emotional": 0, "outing": 0, "indulgence": 0}),
+            "{stored}"
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

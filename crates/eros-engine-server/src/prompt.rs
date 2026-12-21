@@ -14036,6 +14036,37 @@ mod tests {
             // With `listen` too it is still one tier, not two.
             assert!(own_prompt(Some(&a), Some(ReplyMode::Listen), own(heavy)).contains(one_down));
         }
+        // From the middle tier a good mood must not lift it, nor a light
+        // feeling lower it.
+        let mut mid_tier = fixture_affinity();
+        for axis in [
+            &mut mid_tier.warmth,
+            &mut mid_tier.trust,
+            &mut mid_tier.intrigue,
+            &mut mid_tier.intimacy,
+            &mut mid_tier.patience,
+            &mut mid_tier.tension,
+        ] {
+            *axis = 0.4;
+        }
+        assert!(own_prompt(Some(&mid_tier), None, OwnState::default()).contains(one_down));
+        for unmoved in [
+            feeling(|f| {
+                f.elation = High;
+                f.play = High;
+            }),
+            feeling(|f| f.anxiety = High),
+            feeling(|f| f.dejection = Mid),
+        ] {
+            assert!(
+                own_prompt(Some(&mid_tier), None, own(unmoved)).contains(one_down),
+                "{unmoved:?}"
+            );
+        }
+        assert!(
+            own_prompt(Some(&mid_tier), None, own(feeling(|f| f.dejection = High)))
+                .contains("[reply_length]\n最多 1 句，不超过 40 字")
+        );
         for light in [
             feeling(|f| f.irritability = Mid),
             feeling(|f| f.anxiety = High),
