@@ -7,7 +7,7 @@
 //! 2026-11-28-dessert-soup-taste-habits-mean-and-drowsy-tones-design.md §6–§8).
 
 use crate::events::{ActionGroup, Employment, EventKind};
-use crate::needs::{NeedLevel, Needs};
+use crate::needs::{Levels, NeedLevel};
 
 /// How a turn's reply is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -79,18 +79,21 @@ impl Tone {
 /// A persona whose `moody` key is `true` draws `emotional` this many times
 /// as often; `false`, this many times less.
 const MOODY_FACTOR: f64 = 3.0;
-/// Applied once when she is craving or wants to be cared about, whichever
-/// of the two holds.
+/// Applied once when she is craving, wants to be cared about, or is anxious,
+/// low or afraid, whichever of them holds.
 const NEEDS_FACTOR: f64 = 3.0;
 /// Applied when the pair is romantically compatible.
 const COMPATIBLE_FACTOR: f64 = 2.0;
 
 /// The chance that a turn is `emotional`: `base` times the three factors,
-/// capped at 1. No needs rating counts as no need holding.
+/// capped at 1. The needs factor holds on a need at `high` (`emotional`,
+/// `indulgence`) and on a heavy feeling at `high` (`anxiety`, `dejection`,
+/// `fear`; spec 2026-12-20-need-system-2-0-design.md §9.5). No state yet
+/// counts as none of them holding.
 pub fn emotional_probability(
     base: f64,
     moody: Option<bool>,
-    needs: Option<&Needs>,
+    needs: Option<&Levels>,
     compatible: bool,
 ) -> f64 {
     let moody = match moody {
@@ -98,8 +101,16 @@ pub fn emotional_probability(
         Some(false) => 1.0 / MOODY_FACTOR,
         None => 1.0,
     };
-    let in_need =
-        needs.is_some_and(|n| n.emotional == NeedLevel::High || n.indulgence == NeedLevel::High);
+    let in_need = needs.is_some_and(|l| {
+        [
+            l.needs.emotional,
+            l.needs.indulgence,
+            l.feelings.anxiety,
+            l.feelings.dejection,
+            l.feelings.fear,
+        ]
+        .contains(&NeedLevel::High)
+    });
     let needs = if in_need { NEEDS_FACTOR } else { 1.0 };
     let compatible = if compatible { COMPATIBLE_FACTOR } else { 1.0 };
     (base * moody * needs * compatible).min(1.0)
@@ -236,11 +247,44 @@ pub fn everyday_erotic_probability(
     .then_some(STRONG_DESIRE_P)
 }
 
+/// Why a turn may be `mean` (spec 2026-12-20-need-system-2-0-design.md
+/// §9.5). `mean` is aimed at the user, so being on edge alone does not draw
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeanCause {
+    /// The session's cold war is on.
+    ColdWar,
+    /// She is on edge and her patience with him is already low.
+    Impatient,
+    /// She is on edge and a moody persona: she takes it out on him.
+    Moody,
+}
+
+/// The reason this turn may be `mean`, the first that holds; `None` when
+/// none does. `irritable`: her `irritability` is `high`. `impatient`: her
+/// patience with him reads low, as the `[mood]` directive reads it. `moody`:
+/// the card's key.
+pub fn mean_cause(
+    cold_war: bool,
+    irritable: bool,
+    impatient: bool,
+    moody: Option<bool>,
+) -> Option<MeanCause> {
+    if cold_war {
+        Some(MeanCause::ColdWar)
+    } else if irritable && impatient {
+        Some(MeanCause::Impatient)
+    } else if irritable && moody == Some(true) {
+        Some(MeanCause::Moody)
+    } else {
+        None
+    }
+}
+
 /// The chance that a turn is `mean`, or `None` when no roll is made: `key`
-/// (`tones.mean`) while the session's cold war is on. At `0` or below the
-/// tone is off.
-pub fn mean_probability(key: f64, cold_war: bool) -> Option<f64> {
-    (key > 0.0 && cold_war).then_some(key)
+/// (`tones.mean`) when there is a cause. At `0` or below the tone is off.
+pub fn mean_probability(key: f64, cause: Option<MeanCause>) -> Option<f64> {
+    (key > 0.0 && cause.is_some()).then_some(key)
 }
 
 /// How long after an `EventKind::WAKES_FROM` event ended she still counts as
@@ -266,14 +310,18 @@ mod tests {
         BusinessTrip, Busy, Drinking, JoggingTogether, OnADate, Reading, ScoldedByClient,
         ScoldedBySuperior, ShortTrip, TempWork, WantToQuitJob,
     };
+    use crate::needs::{Feelings, Needs};
     use NeedLevel::{High, Low, Mid};
 
-    fn needs(emotional: NeedLevel, indulgence: NeedLevel) -> Needs {
-        Needs {
-            social: Mid,
-            emotional,
-            outing: Mid,
-            indulgence,
+    fn needs(emotional: NeedLevel, indulgence: NeedLevel) -> Levels {
+        Levels {
+            needs: Needs {
+                social: Mid,
+                emotional,
+                outing: Mid,
+                indulgence,
+            },
+            feelings: Feelings::default(),
         }
     }
 
@@ -320,8 +368,8 @@ mod tests {
     #[test]
     fn the_other_levels_and_needs_do_not_count() {
         let mut n = needs(Low, Low);
-        n.social = High;
-        n.outing = Low;
+        n.needs.social = High;
+        n.needs.outing = Low;
         assert!(close(
             emotional_probability(0.1, None, Some(&n), false),
             0.1
@@ -330,6 +378,60 @@ mod tests {
             close(emotional_probability(0.1, None, None, false), 0.1),
             "no rating is ×1"
         );
+    }
+
+    /// Spec 2026-12-20-need-system-2-0-design.md §9.5: three of the negative
+    /// feelings count as a need does; irritability has its own tone, and a
+    /// good mood is no reason to be raw.
+    #[test]
+    fn a_heavy_feeling_counts_like_a_need_and_does_not_stack() {
+        let with = |set: fn(&mut Feelings)| {
+            let mut l = needs(Mid, Mid);
+            set(&mut l.feelings);
+            emotional_probability(0.1, None, Some(&l), false)
+        };
+        assert!(close(with(|f| f.anxiety = High), 0.3));
+        assert!(close(with(|f| f.dejection = High), 0.3));
+        assert!(close(with(|f| f.fear = High), 0.3));
+        assert!(close(
+            with(|f| {
+                f.anxiety = High;
+                f.fear = High;
+            }),
+            0.3
+        ));
+        let mut craving_and_afraid = needs(Mid, High);
+        craving_and_afraid.feelings.fear = High;
+        assert!(close(
+            emotional_probability(0.1, None, Some(&craving_and_afraid), false),
+            0.3
+        ));
+        for other in [
+            (|f: &mut Feelings| f.anxiety = Mid) as fn(&mut Feelings),
+            |f| f.irritability = High,
+            |f| f.elation = High,
+            |f| f.play = High,
+        ] {
+            assert!(close(with(other), 0.1));
+        }
+    }
+
+    #[test]
+    fn what_draws_the_mean_tone() {
+        use MeanCause::{ColdWar, Impatient, Moody};
+        // A cold war draws it whatever else holds.
+        assert_eq!(mean_cause(true, false, false, None), Some(ColdWar));
+        assert_eq!(mean_cause(true, true, true, Some(true)), Some(ColdWar));
+        // On edge and already short with him.
+        assert_eq!(mean_cause(false, true, true, None), Some(Impatient));
+        assert_eq!(mean_cause(false, true, true, Some(true)), Some(Impatient));
+        // On edge, and a moody persona.
+        assert_eq!(mean_cause(false, true, false, Some(true)), Some(Moody));
+        // On edge alone is her own business.
+        assert_eq!(mean_cause(false, true, false, None), None);
+        assert_eq!(mean_cause(false, true, false, Some(false)), None);
+        // Impatient or moody without being on edge draws nothing.
+        assert_eq!(mean_cause(false, false, true, Some(true)), None);
     }
 
     #[test]
@@ -545,12 +647,12 @@ mod tests {
     }
 
     #[test]
-    fn mean_rolls_only_in_a_cold_war() {
-        assert_eq!(mean_probability(0.4, true), Some(0.4));
-        assert_eq!(mean_probability(1.0, true), Some(1.0));
-        assert_eq!(mean_probability(1.0, false), None);
+    fn mean_rolls_only_with_a_cause() {
+        assert_eq!(mean_probability(0.4, Some(MeanCause::ColdWar)), Some(0.4));
+        assert_eq!(mean_probability(1.0, Some(MeanCause::Moody)), Some(1.0));
+        assert_eq!(mean_probability(1.0, None), None);
         for key in [0.0, -0.1] {
-            assert_eq!(mean_probability(key, true), None);
+            assert_eq!(mean_probability(key, Some(MeanCause::ColdWar)), None);
         }
     }
 
