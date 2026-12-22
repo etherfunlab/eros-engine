@@ -445,7 +445,7 @@ async fn load_evidence(
             .await
             .map_err(|e| format!("life choices load failed: {e}"))?,
         friths: RelationRepo { pool }
-            .of(instance, i64::MAX)
+            .of(instance, false, i64::MAX)
             .await
             .map_err(|e| format!("relations load failed: {e}"))?
             .into_iter()
@@ -563,7 +563,7 @@ async fn direct_story(
         task: Some(STORY_TASK.into()),
         ..Default::default()
     };
-    let output = super::world::call_director(
+    let (output, _) = super::world::call_director(
         state,
         STORY_TASK,
         req,

@@ -1070,7 +1070,7 @@ async fn fetch_world_context(
             if group {
                 Vec::new()
             } else {
-                crate::relations::acquaintances(state, instance_id).await
+                crate::relations::acquaintances(state, instance_id, false).await
             }
         },
         fetch_world_memories(state, user_id, instance_id, query_embedding),
@@ -4104,6 +4104,7 @@ mod tests {
                 content: "剧本片段A".into(),
                 embedding: emb.clone(),
             }],
+            &[],
             &[],
             chrono::Utc::now().date_naive(),
             30,

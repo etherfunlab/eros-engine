@@ -52,6 +52,15 @@ const WORLD_DIRECTOR_RULES: &str = "规则：\
 （当期发生的具体事件片段，每条一句、自成一体、适合单独召回）。\
 4) 只使用给出的 instance_id。";
 
+/// Rule 2 of [`WORLD_DIRECTOR_RULES`].
+const WORLD_DIRECTOR_SEED_RULE: &str = "2) seed 描述角色之间的关系图与剧情弧线，供下一轮延续。";
+
+/// Rule 2 for a roster of two or more: what they are to each other has rows
+/// of its own (spec 2026-12-22-persona-relations-frith-and-philia-design.md
+/// §6.1).
+const WORLD_DIRECTOR_SEED_RULE_PAIRS: &str = "2) seed 只描述角色如何相遇与剧情弧线，供下一轮延续；\
+角色之间的关系以 relationships 为准，不写进 seed。";
+
 /// Rule 5 under a custom worldview.
 const WORLD_DIRECTOR_WORLDVIEW_RULE: &str = "\
 5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，\
@@ -135,6 +144,10 @@ struct DirectorOutput {
     personas: Vec<DirectorPersona>,
     #[serde(default)]
     posts: Vec<serde_json::Value>,
+    /// The pairs that met this round, read one at a time by
+    /// `world_pairs::Pairs::settle`.
+    #[serde(default)]
+    pairs: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,13 +267,14 @@ pub(crate) fn retry_request(req: &ChatRequest, served: Option<&str>) -> Option<C
 /// One director's call. A reply that `parse` cannot read, or none within
 /// `limit`, is tried once more on the next fallback model: `execute` walks its
 /// chain only when a call itself fails. Each call that returns is recorded.
+/// Comes back with the generation id of the reply that was read.
 pub(crate) async fn call_director<T>(
     state: &AppState,
     task: &'static str,
     req: ChatRequest,
     limit: std::time::Duration,
     parse: impl Fn(&str) -> Option<T>,
-) -> Result<T, String> {
+) -> Result<(T, Option<String>), String> {
     let mut why = String::new();
     let mut next = Some(req.clone());
     for _ in 0..2 {
@@ -281,7 +295,7 @@ pub(crate) async fn call_director<T>(
                 )
                 .await;
                 if let Some(output) = parse(&raw.reply) {
-                    return Ok(output);
+                    return Ok((output, raw.generation_id));
                 }
                 why = format!("{task} output did not parse");
                 raw.served_hop
@@ -408,6 +422,17 @@ async fn direct_world(
             })
             .collect();
 
+    // What the roster's members are to each other. A round that clears an
+    // earlier world starts them over.
+    let fresh = reset
+        && repo
+            .has_world(owner)
+            .await
+            .map_err(|e| format!("world check failed: {e}"))?;
+    let pairs = super::world_pairs::load(state, owner, &roster, fresh)
+        .await
+        .map_err(|e| format!("relations load failed: {e}"))?;
+
     let payload = director_user_payload(
         &seed,
         &roster,
@@ -416,6 +441,7 @@ async fn direct_world(
         recent_life.as_ref(),
         &backgrounds,
         worldview.as_deref(),
+        pairs.payload(now),
     );
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -436,11 +462,11 @@ async fn direct_world(
         user: Some(WORLD_AUDIT_USER.into()),
         response_format: resolved
             .structured_output
-            .then(|| world_director_response_format(town)),
+            .then(|| world_director_response_format(town, roster.len() >= 2)),
         task: Some(WORLD_TASK.into()),
         ..Default::default()
     };
-    let output = call_director(
+    let (output, generation_id) = call_director(
         state,
         WORLD_TASK,
         req,
@@ -507,6 +533,8 @@ async fn direct_world(
         Vec::new()
     };
 
+    let philias = pairs.settle(&output.pairs, generation_id.as_deref(), chrono::Utc::now());
+
     let script_date = chrono::Utc::now().date_naive();
     repo.persist_round(
         owner,
@@ -514,6 +542,7 @@ async fn direct_world(
         &serde_json::Value::Object(digests),
         &inserts,
         &posts,
+        &philias,
         script_date,
         resolved.retention_days,
         &worldview_hash,
@@ -542,6 +571,7 @@ async fn direct_world(
 /// `backgrounds` holds each persona's background under way, rendered; a
 /// persona in it gains `current_background`, and `WORLD_BACKGROUND_RULES` is
 /// appended when any roster persona is. Empty ⇒ no trace of either.
+#[allow(clippy::too_many_arguments)]
 fn director_user_payload(
     seed: &serde_json::Value,
     roster: &[RosterEntry],
@@ -550,6 +580,7 @@ fn director_user_payload(
     recent_life: Option<&std::collections::HashMap<Uuid, Vec<(String, String)>>>,
     backgrounds: &std::collections::HashMap<Uuid, String>,
     worldview: Option<&str>,
+    relationships: Option<serde_json::Value>,
 ) -> String {
     let is_init = seed.as_object().map(|o| o.is_empty()).unwrap_or(false);
     let mut carries_world = false;
@@ -591,12 +622,24 @@ fn director_user_payload(
     if let Some(worldview) = worldview {
         data["worldview"] = serde_json::Value::String(worldview.to_string());
     }
-    let header = if is_init {
-        "初始化这个世界：根据下列角色设定推演他们之间的初始关系（seed），并生成当期剧本。"
-    } else {
-        "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。"
+    if let Some(relationships) = relationships {
+        data["relationships"] = relationships;
+    }
+    // Relations have rows of their own as soon as there can be one.
+    let pairs = roster.len() >= 2;
+    let header = match (is_init, pairs) {
+        (true, true) => {
+            "初始化这个世界：根据下列角色设定安排他们如何相遇（seed），并生成当期剧本。"
+        }
+        (true, false) => {
+            "初始化这个世界：根据下列角色设定推演他们之间的初始关系（seed），并生成当期剧本。"
+        }
+        (false, _) => "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。",
     };
     let mut rules = WORLD_DIRECTOR_RULES.to_string();
+    if pairs {
+        rules = rules.replacen(WORLD_DIRECTOR_SEED_RULE, WORLD_DIRECTOR_SEED_RULE_PAIRS, 1);
+    }
     rules.push_str(&worldview_sentence(
         worldview,
         carries_world,
@@ -616,6 +659,9 @@ fn director_user_payload(
     {
         rules.push_str(WORLD_BACKGROUND_RULES);
     }
+    if pairs {
+        rules.push_str(super::world_pairs::WORLD_PAIRS_RULES);
+    }
     format!(
         "{header}\n\n{}\n\n{rules}",
         serde_json::to_string_pretty(&data).unwrap_or_default()
@@ -626,7 +672,8 @@ fn director_user_payload(
 /// `seed` is deliberately free-form (the engine stores it opaquely). `town`
 /// attaches the `posts` array (schema + required) only for town-enabled
 /// owners — memories-only owners get no posts key in the schema at all.
-fn world_director_response_format(town: bool) -> serde_json::Value {
+/// `pairs` attaches the optional `pairs` array for a roster of two or more.
+fn world_director_response_format(town: bool, pairs: bool) -> serde_json::Value {
     let mut v = serde_json::json!({
         "type": "json_schema",
         "json_schema": {
@@ -670,6 +717,9 @@ fn world_director_response_format(town: bool) -> serde_json::Value {
             }
         });
         v["json_schema"]["schema"]["required"] = serde_json::json!(["seed", "personas", "posts"]);
+    }
+    if pairs {
+        v["json_schema"]["schema"]["properties"]["pairs"] = super::world_pairs::schema();
     }
     v
 }
@@ -729,6 +779,7 @@ fn validate_director_posts(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::pipeline::world_pairs::WORLD_PAIRS_RULES;
 
     #[test]
     fn world_audit_user_is_distinct_from_dreaming() {
@@ -776,6 +827,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(init.contains("初始化这个世界"));
         assert!(init.contains("\"previous_seed\": null"));
@@ -790,6 +842,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(cont.contains("延续这个世界"));
         assert!(cont.contains("\"arc\": \"opening\""));
@@ -813,6 +866,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(
             !v1.contains("recent_life"),
@@ -830,6 +884,7 @@ pub(super) mod tests {
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(v2.contains("recent_life"));
         assert!(v2.contains("定了开业日期"));
@@ -842,7 +897,7 @@ pub(super) mod tests {
 
     #[test]
     fn world_director_response_format_shape() {
-        let v = world_director_response_format(false);
+        let v = world_director_response_format(false, false);
         assert_eq!(v["type"], "json_schema");
         assert_eq!(v["json_schema"]["strict"], false);
         let required = v["json_schema"]["schema"]["required"].as_array().unwrap();
@@ -888,9 +943,13 @@ pub(super) mod tests {
 
     #[test]
     fn world_director_response_format_town_arm() {
-        let base = world_director_response_format(false);
+        let base = world_director_response_format(false, false);
         assert!(base["json_schema"]["schema"]["properties"]["posts"].is_null());
-        let town = world_director_response_format(true);
+        assert!(base["json_schema"]["schema"]["properties"]["pairs"].is_null());
+        let pairs = &world_director_response_format(false, true)["json_schema"]["schema"];
+        assert_eq!(pairs["properties"]["pairs"]["type"], "array");
+        assert_eq!(pairs["required"], serde_json::json!(["seed", "personas"]));
+        let town = world_director_response_format(true, false);
         assert_eq!(
             town["json_schema"]["schema"]["properties"]["posts"]["type"],
             "array"
@@ -917,6 +976,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(!plain.contains("posts"), "no posts rule for memories-only");
         let town = director_user_payload(
@@ -927,6 +987,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(
             town.contains("posts"),
@@ -961,6 +1022,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("赛博朋克近未来都市"),
+            None,
         );
         assert!(
             p.contains("\"worldview\""),
@@ -978,6 +1040,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(town.contains("6) posts"), "town rule renumbered to 6");
         let mut life = std::collections::HashMap::new();
@@ -993,6 +1056,7 @@ pub(super) mod tests {
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(
             stories.contains("7) 各角色的个人生活"),
@@ -1000,8 +1064,9 @@ pub(super) mod tests {
         );
     }
 
-    /// The director's rules under a custom worldview, as one line.
-    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 用户是场外人：可以被角色们自然提及，但绝不能编造用户做过的事或说过的话。2) seed 描述角色之间的关系图与剧情弧线，供下一轮延续。3) 每个角色输出 digest（该角色视角的世界近况摘要，1-2 句）和 script_fragments（当期发生的具体事件片段，每条一句、自成一体、适合单独召回）。4) 只使用给出的 instance_id。5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。";
+    /// The director's rules under a custom worldview for a roster of two or
+    /// more, as one line; [`WORLD_PAIRS_RULES`] closes them.
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 用户是场外人：可以被角色们自然提及，但绝不能编造用户做过的事或说过的话。2) seed 只描述角色如何相遇与剧情弧线，供下一轮延续；角色之间的关系以 relationships 为准，不写进 seed。3) 每个角色输出 digest（该角色视角的世界近况摘要，1-2 句）和 script_fragments（当期发生的具体事件片段，每条一句、自成一体、适合单独召回）。4) 只使用给出的 instance_id。5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。";
 
     fn entry(name: &str, art: serde_json::Value) -> RosterEntry {
         RosterEntry {
@@ -1021,6 +1086,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             worldview,
+            None,
         )
     }
 
@@ -1031,7 +1097,7 @@ pub(super) mod tests {
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
     /// card-and-four-keys-design.md §3.2: with a custom worldview and no
     /// character carrying a `world`, the payload is what it was, to the
-    /// byte.
+    /// byte, apart from what a roster of two reads about relations.
     #[test]
     fn director_payload_under_a_worldview_and_no_world_is_unchanged() {
         let roster = [
@@ -1062,7 +1128,7 @@ pub(super) mod tests {
         assert_eq!(
             payload_of(&roster, Some("现代都市")),
             format!(
-                "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}",
+                "延续这个世界：在 previous_seed 的基础上推演关系发展，并生成当期剧本。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}{WORLD_PAIRS_RULES}",
                 serde_json::to_string_pretty(&data).unwrap()
             )
         );
@@ -1096,7 +1162,10 @@ pub(super) mod tests {
             "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
             RULES_UNDER_WORLDVIEW.strip_suffix('。').unwrap()
         );
-        assert!(p.ends_with(&format!("\n\n{rules}")), "{p}");
+        assert!(
+            p.ends_with(&format!("\n\n{rules}{WORLD_PAIRS_RULES}")),
+            "{p}"
+        );
         assert!(rules.ends_with(
             "5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，\
              不得引入与其冲突的元素；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。"
@@ -1122,7 +1191,13 @@ pub(super) mod tests {
             let d = data_of(&p);
             assert!(d.get("worldview").is_none(), "{p}");
             assert!(!p.contains("worldview"), "{p}");
-            assert!(p.ends_with(&format!("\n\n{head}{RULE_5}")), "{p}");
+            let rules = if roster.len() >= 2 {
+                format!("{head}{RULE_5}{WORLD_PAIRS_RULES}")
+            } else {
+                let head = head.replace(WORLD_DIRECTOR_SEED_RULE_PAIRS, WORLD_DIRECTOR_SEED_RULE);
+                format!("{head}{RULE_5}")
+            };
+            assert!(p.ends_with(&format!("\n\n{rules}")), "{p}");
             let personas = d["personas"].as_array().unwrap();
             assert!(personas[0].get("world").is_none());
             if let Some(mio) = personas.get(1) {
@@ -1142,6 +1217,7 @@ pub(super) mod tests {
             true,
             None,
             &std::collections::HashMap::new(),
+            None,
             None,
         );
         assert!(town.contains(&format!("{RULE_5}6) posts")), "{town}");
@@ -1179,6 +1255,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
         );
         assert!(!p.contains("current_background"));
         assert!(!p.contains("带 current_background 的角色"));
@@ -1198,6 +1275,7 @@ pub(super) mod tests {
             None,
             &bg,
             Some("现代都市"),
+            None,
         );
         let d: serde_json::Value = serde_json::from_str(p.split("\n\n").nth(1).unwrap()).unwrap();
         let personas = d["personas"].as_array().unwrap();
@@ -1224,6 +1302,7 @@ pub(super) mod tests {
             Some(&life),
             &bg,
             Some("现代都市"),
+            None,
         );
         assert_eq!(p.matches("带 current_background 的角色").count(), 1);
         assert!(
@@ -1862,7 +1941,9 @@ pub(super) mod tests {
             ..Default::default()
         };
         let limit = std::time::Duration::from_millis(200);
-        call_director(&state, WORLD_TASK, req, limit, |r| r.parse().ok()).await
+        call_director(&state, WORLD_TASK, req, limit, |r| r.parse().ok())
+            .await
+            .map(|(n, _)| n)
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1874,6 +1955,106 @@ pub(super) mod tests {
     async fn a_hung_director_call_fails_the_round(pool: sqlx::PgPool) {
         let err = call_with_slow(pool, &["a/m", "b/m"]).await.unwrap_err();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    #[test]
+    fn a_roster_of_two_reads_relations_apart_from_the_seed() {
+        let member = |name: &str| RosterEntry {
+            instance_id: Uuid::new_v4(),
+            name: name.into(),
+            tip_personality: None,
+            art_metadata: serde_json::json!({}),
+        };
+        let text = |seed: &serde_json::Value, roster: &[RosterEntry], relationships| {
+            director_user_payload(
+                seed,
+                roster,
+                &[],
+                false,
+                None,
+                &std::collections::HashMap::new(),
+                None,
+                relationships,
+            )
+        };
+        let (fresh, later) = (serde_json::json!({}), serde_json::json!({"arc": "一"}));
+        let two = [member("云"), member("岚")];
+        let p = text(&fresh, &two, None);
+        assert!(p.starts_with(
+            "初始化这个世界：根据下列角色设定安排他们如何相遇（seed），并生成当期剧本。"
+        ));
+        assert!(p.contains(
+            "2) seed 只描述角色如何相遇与剧情弧线，供下一轮延续；\
+             角色之间的关系以 relationships 为准，不写进 seed。3) "
+        ));
+        assert!(p.contains("9) relationships 里的 frith 是既定事实"));
+        assert!(!p.contains("\"relationships\""), "no relation, no key");
+        let p = text(&later, &two, Some(serde_json::json!([{"frith": "姐妹"}])));
+        let data: serde_json::Value =
+            serde_json::from_str(p.split("\n\n").nth(1).unwrap()).unwrap();
+        assert_eq!(data["relationships"][0]["frith"], "姐妹");
+
+        let p = text(&fresh, &two[..1], None);
+        assert!(p.contains("推演他们之间的初始关系（seed）"));
+        assert!(p.contains(WORLD_DIRECTOR_SEED_RULE));
+        assert!(!p.contains("pairs"));
+    }
+
+    /// A broken entry costs itself alone, and her chemistry toward another
+    /// persona does not rise while she is dating the user.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_round_moves_the_pairs_that_met(pool: sqlx::PgPool) {
+        let (owner, first) = enrolled_persona(&pool).await;
+        let second = crate::routes::companion::testutil::seed_persona_instance(&pool, owner).await;
+        sqlx::query(
+            "INSERT INTO engine.companion_affinity \
+                 (session_id, user_id, instance_id, relationship_status) \
+             SELECT id, user_id, instance_id, 'dating' FROM engine.chat_sessions \
+             WHERE instance_id = $1",
+        )
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let reply = serde_json::json!({
+            "seed": {"arc": "一"},
+            "personas": [{"instance_id": first, "digest": "近况", "script_fragments": []}],
+            "pairs": [
+                {"a": first, "b": "someone", "content": "x"},
+                {"a": first, "b": second, "content": "一起喝茶",
+                 "a_to_b": {"trust": 1, "tension": 2}, "b_to_a": {"trust": 1, "tension": 2}},
+            ],
+        });
+        let (state, _mock) = director_state(
+            &pool,
+            WORLD_TASK,
+            &["b/m"],
+            &[("a/m", "not json"), ("b/m", &reply.to_string())],
+        )
+        .await;
+        assert_eq!(tick(&state, owner).await.0, 1);
+
+        let rows = eros_engine_store::relations::RelationRepo { pool: &pool }
+            .of(first, true, 8)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let philia = rows[0].philia.as_ref().unwrap();
+        assert_eq!(philia.recent[0].1, "一起喝茶");
+        let (hers, others) = if rows[0].a == first {
+            (philia.philia.ab, philia.philia.ba)
+        } else {
+            (philia.philia.ba, philia.philia.ab)
+        };
+        assert!(hers.trust > 0.0 && others.trust > 0.0);
+        assert_eq!(hers.tension, 0.0, "she is dating the user");
+        assert!(others.tension > 0.0, "the other may still fall for her");
+        let generation: String =
+            sqlx::query_scalar("SELECT generation_id FROM engine.persona_philia_events")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(generation, "gen-b/m", "the reply that was read");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! concurrent engine instances claim disjoint owners.
 
 use crate::memory::format_vector;
+use crate::relations::{write_philia, PhiliaWrite};
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -40,6 +41,21 @@ pub struct PostInsert {
 /// the hash its last completed round stored, and the worldview row's
 /// `updated_at`.
 pub type WorldviewState = (Option<String>, Option<String>, Option<DateTime<Utc>>);
+
+/// [`WorldRepo::has_world`] on any executor.
+async fn has_world_on<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    owner_uid: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let has: Option<bool> = sqlx::query_scalar(
+        "SELECT worldview_hash IS NOT NULL OR seed <> '{}'::jsonb \
+         FROM engine.world_states WHERE owner_uid = $1",
+    )
+    .bind(owner_uid)
+    .fetch_optional(executor)
+    .await?;
+    Ok(has.unwrap_or(false))
+}
 
 pub struct WorldRepo<'a> {
     pub pool: &'a PgPool,
@@ -318,6 +334,13 @@ impl<'a> WorldRepo<'a> {
         .await
     }
 
+    /// Whether an earlier round left this owner a world: a hash, or a seed
+    /// from before the hash was recorded. A reset clears it; without one there
+    /// is nothing to clear.
+    pub async fn has_world(&self, owner_uid: Uuid) -> Result<bool, sqlx::Error> {
+        has_world_on(self.pool, owner_uid).await
+    }
+
     /// Persist one director round in a single transaction (spec §2.4):
     /// reset purge (if `reset` and there is a world to clear) + retention delete + fragment inserts +
     /// scheduled-post inserts + state update (seed_version++, last_run_at=
@@ -325,7 +348,8 @@ impl<'a> WorldRepo<'a> {
     /// stamped iff `reset`). All-or-nothing: any failure rolls back and the
     /// caller releases the claim. `posts` (town-enabled owners only; empty
     /// otherwise) ride the same transaction and the same claim-ownership-
-    /// token guard as everything else here.
+    /// token guard as everything else here, and so do `philias`, the pairs of
+    /// personas the round moved.
     ///
     /// `worldview_hash` is stamped onto `world_states` every round (spec
     /// §2). `reset` is true exactly when this round's worldview hash
@@ -377,6 +401,7 @@ impl<'a> WorldRepo<'a> {
         digests: &serde_json::Value,
         fragments: &[FragmentInsert],
         posts: &[PostInsert],
+        philias: &[PhiliaWrite],
         script_date: NaiveDate,
         retention_days: u32,
         worldview_hash: &str,
@@ -411,16 +436,7 @@ impl<'a> WorldRepo<'a> {
             .await?;
             return Err(sqlx::Error::RowNotFound);
         }
-        // A seed with no hash is a round from before the hash was recorded.
-        let purge = reset
-            && sqlx::query_scalar(
-                "SELECT worldview_hash IS NOT NULL OR seed <> '{}'::jsonb \
-                 FROM engine.world_states WHERE owner_uid = $1",
-            )
-            .bind(owner_uid)
-            .fetch_optional(&mut *tx)
-            .await?
-            .unwrap_or(false);
+        let purge = reset && has_world_on(&mut *tx, owner_uid).await?;
         if purge {
             // Worldview changed (spec §2 reset inventory): the fictional
             // world restarts. Old fragments must stop injecting into chat;
@@ -452,6 +468,15 @@ impl<'a> WorldRepo<'a> {
                 .bind(owner_uid)
                 .execute(&mut *tx)
                 .await?;
+            // What her personas grew to be to each other belongs to the old
+            // world; their Frith is the caller's and stays. Events cascade.
+            sqlx::query(
+                "DELETE FROM engine.persona_philias WHERE a_instance_id IN \
+                 (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+            )
+            .bind(owner_uid)
+            .execute(&mut *tx)
+            .await?;
         }
         let retention_cutoff = script_date - chrono::Days::new(u64::from(retention_days));
         sqlx::query("DELETE FROM engine.world_memories WHERE owner_uid = $1 AND script_date < $2")
@@ -485,6 +510,9 @@ impl<'a> WorldRepo<'a> {
             .bind(post.scheduled_at)
             .execute(&mut *tx)
             .await?;
+        }
+        for philia in philias {
+            write_philia(&mut tx, philia).await?;
         }
         let res = sqlx::query(
             "UPDATE engine.world_states \
@@ -1100,6 +1128,7 @@ mod tests {
             &serde_json::json!({}),
             &[],
             &[],
+            &[],
             Utc::now().date_naive(),
             30,
             NO_WORLDVIEW,
@@ -1367,6 +1396,7 @@ mod tests {
             &digests,
             &frags,
             &[],
+            &[],
             today,
             30,
             "h",
@@ -1436,6 +1466,7 @@ mod tests {
                 &serde_json::json!({}),
                 &frags,
                 &[],
+                &[],
                 today,
                 30,
                 "h",
@@ -1490,6 +1521,7 @@ mod tests {
             owner,
             &serde_json::json!({"arc": "a"}),
             &serde_json::json!({}),
+            &[],
             &[],
             &[],
             Utc::now().date_naive(),
@@ -1605,6 +1637,7 @@ mod tests {
             &serde_json::json!({}),
             &frags,
             &[],
+            &[],
             today,
             30,
             "newhash",
@@ -1696,6 +1729,7 @@ mod tests {
             &serde_json::json!({}),
             &[],
             &[],
+            &[],
             today,
             30,
             "h1",
@@ -1758,6 +1792,7 @@ mod tests {
                 &serde_json::json!({}),
                 &[],
                 &[],
+                &[],
                 Utc::now().date_naive(),
                 30,
                 "h",
@@ -1816,6 +1851,7 @@ mod tests {
                 &serde_json::json!({"arc": "stale"}),
                 &serde_json::json!({}),
                 &frags,
+                &[],
                 &[],
                 Utc::now().date_naive(),
                 30,
@@ -1882,6 +1918,7 @@ mod tests {
                     owner,
                     &serde_json::json!({"arc": hash}),
                     &serde_json::json!({}),
+                    &[],
                     &[],
                     &[],
                     today,
@@ -2004,6 +2041,7 @@ mod tests {
             &serde_json::json!({}),
             &[],
             &posts,
+            &[],
             Utc::now().date_naive(),
             30,
             "h",
@@ -2115,6 +2153,7 @@ mod tests {
             &serde_json::json!({}),
             &serde_json::json!({}),
             &frags,
+            &[],
             &[],
             today,
             30,

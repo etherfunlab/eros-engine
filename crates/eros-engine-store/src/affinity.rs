@@ -6,8 +6,8 @@
 
 use chrono::{DateTime, Utc};
 use eros_engine_core::affinity::{
-    grade_turn, grade_weighted, Affinity, AffinityDeltas, AffinityLine, AffinityTuning, AxisGrades,
-    EndpointLevelReads, PendingDeltas, TurnLabelChanges,
+    grade_turn, grade_weighted, scale_positive_line_deltas, Affinity, AffinityDeltas, AffinityLine,
+    AffinityTuning, AxisGrades, EndpointLevelReads, PendingDeltas, TurnLabelChanges,
 };
 use eros_engine_core::relationship::{Relationship, RelationshipStatus};
 use serde::{Deserialize, Serialize};
@@ -270,22 +270,6 @@ impl EventDeltas {
 
 pub struct AffinityRepo<'a> {
     pub pool: &'a PgPool,
-}
-
-/// Multiply each positive delta on the four line axes by `scale`. Negative
-/// deltas pass in full; `warmth` / `patience` are derived endpoints and are
-/// never scaled.
-fn scale_positive_line_deltas(d: &mut AffinityDeltas, scale: f64) {
-    for axis in [
-        &mut d.trust,
-        &mut d.intrigue,
-        &mut d.intimacy,
-        &mut d.tension,
-    ] {
-        if *axis > 0.0 {
-            *axis *= scale;
-        }
-    }
 }
 
 /// The one SELECT behind `AffinityRepo::load` and `load_or_create_on`.

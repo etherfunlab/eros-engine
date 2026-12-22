@@ -53,6 +53,22 @@ pub struct AffinityDeltas {
     pub tension: f64,
 }
 
+/// Multiply each positive delta on the four line axes by `scale`. Negative
+/// deltas pass in full; `warmth` / `patience` are derived endpoints and are
+/// never scaled.
+pub fn scale_positive_line_deltas(d: &mut AffinityDeltas, scale: f64) {
+    for axis in [
+        &mut d.trust,
+        &mut d.intrigue,
+        &mut d.intimacy,
+        &mut d.tension,
+    ] {
+        if *axis > 0.0 {
+            *axis *= scale;
+        }
+    }
+}
+
 impl Affinity {
     /// Apply committed deltas directly, clamping each axis to its range.
     /// Damping lives in `grade_turn`'s tier decay, so a committed delta means
@@ -359,6 +375,12 @@ fn tier_slot(tier: i8) -> usize {
 /// The lowest score of `tier` (1..=5, clamped).
 pub fn tier_floor(tier: u8) -> f64 {
     TIER_BOUNDS[tier_slot(tier.clamp(1, 5) as i8)].0
+}
+
+/// The middle of a signed tier.
+pub fn tier_mid(tier: i8) -> f64 {
+    let (lo, hi) = TIER_BOUNDS[tier_slot(tier)];
+    (lo + hi) / 2.0
 }
 
 /// Keeps a dropped line strictly inside the tier below, clear of float error
