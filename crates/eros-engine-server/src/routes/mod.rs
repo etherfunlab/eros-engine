@@ -36,6 +36,7 @@ pub mod life_choices;
 pub mod persona;
 pub mod persona_items;
 pub mod reaction;
+pub mod relations;
 pub mod session_effects;
 pub mod session_events;
 pub mod session_open;
@@ -67,6 +68,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(world_town::router())
         .merge(persona::router())
         .merge(persona_items::router())
+        .merge(relations::router())
         .merge(insight::router())
         .merge(image_edit::router())
         .merge(video_compose::router())
@@ -126,6 +128,7 @@ pub fn router_for_openapi() -> OpenApiRouter<AppState> {
         .merge(world_town::router())
         .merge(persona::router())
         .merge(persona_items::router())
+        .merge(relations::router())
         .merge(insight::router())
         .merge(image_edit::router())
         .merge(video_compose::router())
