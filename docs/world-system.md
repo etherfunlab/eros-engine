@@ -147,7 +147,9 @@ Semantics:
   world, and neither does a character joining or leaving the roster: the next
   round reads the new `world` fields and continues from the same seed.
 - **The first round** of an owner that has never run is a reset too, and
-  stamps the era start; the town's comment rounds and replies wait for it.
+  stamps the era start; the town's comment rounds and replies wait for it. It
+  deletes nothing: there is no earlier world to clear, and the stories written
+  before it stay.
 - **Chat.** The chat prompt reads neither the worldview nor the `world`
   field: chat inherits them through the digests and the script fragments only.
 
