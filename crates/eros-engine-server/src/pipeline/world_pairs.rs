@@ -143,10 +143,8 @@ struct RawAsk {
 
 #[derive(Debug, Deserialize)]
 struct RawStart {
-    status: Option<String>,
-    #[serde(default)]
+    status: Option<RelationshipStatus>,
     a_to_b: RawTiers,
-    #[serde(default)]
     b_to_a: RawTiers,
 }
 
@@ -357,11 +355,7 @@ impl Pairs {
                     (s.b_to_a, s.a_to_b)
                 };
                 Start {
-                    status: s
-                        .status
-                        .as_deref()
-                        .and_then(RelationshipStatus::parse)
-                        .unwrap_or_default(),
+                    status: s.status.unwrap_or_default(),
                     ab: ab.tiers(),
                     ba: ba.tiers(),
                 }
@@ -438,7 +432,14 @@ fn one_line(text: &str) -> Option<String> {
     let line: String = text
         .trim()
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            let breaks = c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+            if breaks {
+                ' '
+            } else {
+                c
+            }
+        })
         .take(MAX_CONTENT_CHARS)
         .collect();
     (!line.is_empty()).then_some(line)
@@ -567,7 +568,7 @@ mod tests {
     #[test]
     fn a_bad_entry_is_dropped_alone() {
         let p = pairs(vec![], &[]);
-        let good = json!({"a": id(1), "b": id(2), "content": " 一起\n喝茶 ",
+        let good = json!({"a": id(1), "b": id(2), "content": " 一起\n喝\u{2028}茶 ",
                           "a_to_b": {"trust": 9, "patience": 7}, "b_to_a": {"trust": -9}});
         let writes = p.settle(
             &[
@@ -586,7 +587,7 @@ mod tests {
         assert_eq!(writes.len(), 1, "{writes:#?}");
         let w = &writes[0];
         assert_eq!((w.a, w.b, w.before), (id(1), id(2), None));
-        assert_eq!(w.content.as_deref(), Some("一起 喝茶"));
+        assert_eq!(w.content.as_deref(), Some("一起 喝 茶"));
         assert_eq!(w.generation_id.as_deref(), Some("gen"));
         assert_eq!(w.verdict["ab"]["trust"], 4, "clamped");
         assert_eq!(w.verdict["ba"]["trust"], -4);
@@ -637,10 +638,17 @@ mod tests {
         assert_eq!(w.verdict.get("start"), None);
 
         // A start that cannot be read is asked for again; the meeting stands.
-        let bad = json!({"a": id(1), "b": id(2), "start": "sisters", "content": "x"});
-        let w = &pairs(rows(), &[(1, 2)]).settle(&[bad], None, now())[0];
-        assert_eq!(w.verdict.get("start"), None);
-        assert!(w.content.is_some());
+        for start in [
+            json!("sisters"),
+            json!({}),
+            json!({"status": "partner"}),
+            json!({"status": "sisters", "a_to_b": {"bond": 3}}),
+        ] {
+            let bad = json!({"a": id(1), "b": id(2), "start": start, "content": "x"});
+            let w = &pairs(rows(), &[(1, 2)]).settle(&[bad], None, now())[0];
+            assert_eq!(w.verdict.get("start"), None, "{start}");
+            assert!(w.content.is_some());
+        }
     }
 
     #[test]

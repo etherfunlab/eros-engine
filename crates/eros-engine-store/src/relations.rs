@@ -53,8 +53,8 @@ pub struct RelationRow {
 pub struct PairInputs {
     /// The pair has a Frith and was not seated since it was written.
     pub needs_start: bool,
-    /// Each side's patience levels since the status or the cold war last
-    /// changed, newest first, at most [`COLD_WAR_WINDOW`].
+    /// Each side's patience levels since the pair was seated or the status or
+    /// the cold war last changed, newest first, at most [`COLD_WAR_WINDOW`].
     pub patience_ab: Vec<i16>,
     pub patience_ba: Vec<i16>,
 }
@@ -229,7 +229,8 @@ impl RelationRepo<'_> {
              LEFT JOIN LATERAL ( \
                  SELECT max(e.created_at) AS at FROM engine.persona_philia_events e \
                  WHERE e.a_instance_id = k.a AND e.b_instance_id = k.b \
-                   AND (coalesce(e.state_before ->> 'status', 'none') \
+                   AND (e.verdict ? 'start' \
+                        OR coalesce(e.state_before ->> 'status', 'none') \
                             <> e.state_after ->> 'status' \
                         OR (e.state_before ->> 'cold_war_since' IS NULL) \
                             <> (e.state_after ->> 'cold_war_since' IS NULL)) \
@@ -817,6 +818,11 @@ mod tests {
             .unwrap();
         }
         assert_eq!(patience().await.0.len(), COLD_WAR_WINDOW);
+        // A new seat starts the streak over, with the status as it was.
+        let mut seated = write(&ids, Some(peer), peer, (1, 1));
+        seated.verdict["start"] = serde_json::json!({"status": "peer"});
+        round(&pool, owner, &[seated], false, false).await.unwrap();
+        assert_eq!(patience().await, (vec![], vec![]));
     }
 
     #[sqlx::test(migrations = "./migrations")]
