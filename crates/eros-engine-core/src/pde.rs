@@ -337,9 +337,11 @@ pub fn romance_ruled_out(event: &Event, chemistry: f64) -> bool {
 /// `toilet_together` when the persona is a `machine` (spec 2026-11-23-twelve-
 /// together-actions-and-propose-design.md §4.1), and a `sex_together` from a
 /// pair that is not romance-compatible unless it says `ignore_orientation`
-/// (spec 2026-11-27-passion-group-design.md §4, §5.4). No naturism action is
-/// ruled out for compatibility (spec 2026-11-27-together-action-groups-
-/// design.md §5.1). The pair is read through `scope::pair_read` with its
+/// (spec 2026-11-27-passion-group-design.md §4, §5.4). Of the naturism
+/// actions only a `body_wash_together` and a `hot_tub_together` are ruled out
+/// for compatibility, with no bypass (spec 2026-11-27-together-action-groups-
+/// design.md §5.1; spec 2026-12-22-body-wash-and-hot-tub-together-design.md
+/// §3). The pair is read through `scope::pair_read` with its
 /// `chemistry` score, as [`romance_ruled_out`] reads it.
 pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool {
     match event {
@@ -347,6 +349,11 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
             action: Some(UserAction::ToiletTogether),
             ..
         } => machine,
+        Event::UserMessage {
+            action: Some(UserAction::BodyWashTogether | UserAction::HotTubTogether),
+            affinity_scope,
+            ..
+        } => !crate::scope::pair_read(*affinity_scope, chemistry).compatible,
         // The passion group's gate, and its bypass (spec 2026-11-27-passion-
         // group-design.md §4, §5.4).
         Event::UserMessage {
@@ -1467,8 +1474,8 @@ mod tests {
         assert!(!romance_ruled_out(&user_msg("hi"), 0.0));
     }
 
-    /// No naturism action is ruled out before the judge for romance
-    /// compatibility: a shower, a bath and a sauna reach the judge on any
+    /// No naturism action but a body wash and a hot tub is ruled out before
+    /// the judge for romance compatibility: a shower, a bath and a sauna reach the judge on any
     /// scopes (spec 2026-11-27-together-action-groups-design.md §5.1).
     #[test]
     fn a_shower_or_a_bath_together_reaches_the_judge_on_any_scopes() {
@@ -1519,10 +1526,10 @@ mod tests {
         assert!(!together_ruled_out(&user_msg("hi"), false, 0.0));
     }
 
-    /// A machine never goes to the toilet, and no naturism action is refused
-    /// before the judge for romance compatibility (spec 2026-11-27-together-
-    /// action-groups-design.md §5.1); `sex_together`'s gate is tested on its
-    /// own.
+    /// A machine never goes to the toilet, and these naturism actions are not
+    /// refused before the judge for romance compatibility (spec 2026-11-27-
+    /// together-action-groups-design.md §5.1); the gate of `sex_together` and
+    /// that of a body wash and a hot tub are tested on their own.
     #[test]
     fn only_a_machines_toilet_is_ruled_out() {
         use crate::scope::{AffinityScope, MemoryScope};
@@ -2256,8 +2263,8 @@ mod tests {
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §4: `skinny_dip_together` is rolled as
     /// `swim_together` is; its five siblings are neither rolled nor
-    /// world-bound. No naturism action is gated (spec 2026-11-27-together-
-    /// action-groups-design.md §5.1).
+    /// world-bound. Neither it nor the naked ride is gated (spec 2026-11-27-
+    /// together-action-groups-design.md §5.1).
     #[test]
     fn skinny_dip_is_rolled_on_her_period() {
         use crate::events::Setting;
@@ -2333,7 +2340,7 @@ mod tests {
 
     /// Spec 2026-11-27-passion-group-design.md §4, §5.4: `sex_together` is
     /// gated for an incompatible pair unless it ignores orientation; the
-    /// naturism actions stay ungated, and her period still rolls sex.
+    /// shower and the streak are ungated, and her period still rolls sex.
     #[test]
     fn sex_together_is_gated_unless_it_ignores_orientation() {
         use crate::scope::{AffinityScope, MemoryScope};
@@ -2427,6 +2434,8 @@ mod tests {
             SwimTogether,
             SkinnyDipTogether,
             HotSpringNakedTogether,
+            BodyWashTogether,
+            HotTubTogether,
         ] {
             assert!(!period_refuses(&action_msg(a.clone()), true, 0.33), "{a:?}");
             assert!(
@@ -2682,7 +2691,7 @@ mod tests {
         };
         // Each action reads its own key and no other.
         type Keyed = fn(Taste) -> PersonaTraits;
-        let cases: [(UserAction, Keyed); 9] = [
+        let cases: [(UserAction, Keyed); 11] = [
             (UserAction::ask_dancing(), |t| PersonaTraits {
                 dance: t,
                 ..PersonaTraits::default()
@@ -2710,6 +2719,14 @@ mod tests {
                 ..PersonaTraits::default()
             }),
             (UserAction::StreakTogether, |t| PersonaTraits {
+                naturism: t,
+                ..PersonaTraits::default()
+            }),
+            (UserAction::BodyWashTogether, |t| PersonaTraits {
+                naturism: t,
+                ..PersonaTraits::default()
+            }),
+            (UserAction::HotTubTogether, |t| PersonaTraits {
                 naturism: t,
                 ..PersonaTraits::default()
             }),
@@ -3109,6 +3126,70 @@ mod tests {
         assert!(!together_ruled_out(&sex, false, tier5));
         let toilet = action_msg(UserAction::ToiletTogether);
         assert!(together_ruled_out(&toilet, true, 1.0));
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3, §6: a pair
+    /// that is not romance-compatible is refused before the judge below
+    /// chemistry tier 5; a compatible pair never is.
+    #[test]
+    fn a_body_wash_and_a_hot_tub_are_gated_for_a_pair_that_is_not_compatible() {
+        use crate::affinity::tier_floor;
+        use crate::events::{PersonaTraits, Setting};
+        use crate::scope::{AffinityScope, MemoryScope};
+        let scoped = |a: UserAction, compatible: bool| {
+            let mut e = action_msg(a);
+            if let Event::UserMessage {
+                memory_scope,
+                affinity_scope,
+                ..
+            } = &mut e
+            {
+                if compatible {
+                    *memory_scope = MemoryScope::Full;
+                    *affinity_scope = AffinityScope::full();
+                } else {
+                    *memory_scope = MemoryScope::default();
+                    *affinity_scope = AffinityScope::default();
+                }
+            }
+            e
+        };
+        let tier5 = tier_floor(5);
+        for a in [UserAction::BodyWashTogether, UserAction::HotTubTogether] {
+            let bond_only = scoped(a.clone(), false);
+            let compatible = scoped(a.clone(), true);
+            for machine in [false, true] {
+                for chemistry in [0.0, tier_floor(4), tier5 - 1e-9] {
+                    assert!(together_ruled_out(&bond_only, machine, chemistry), "{a:?}");
+                    assert!(
+                        !together_ruled_out(&compatible, machine, chemistry),
+                        "{a:?}"
+                    );
+                }
+                for e in [&bond_only, &compatible] {
+                    assert!(!together_ruled_out(e, machine, tier5), "{a:?}");
+                }
+            }
+            let afraid = PersonaTraits {
+                fear_heat: true,
+                ..Default::default()
+            };
+            assert!(!fears(&a, &afraid), "{a:?}");
+        }
+        // The other naturism actions are not gated.
+        for a in [UserAction::ShowerTogether, UserAction::BathTogether] {
+            assert!(
+                !together_ruled_out(&scoped(a.clone(), false), false, 0.0),
+                "{a:?}"
+            );
+        }
+        let hot_tub = action_msg(UserAction::HotTubTogether);
+        assert!(world_ruled_out(&hot_tub, Setting::Fantasy));
+        assert!(!world_ruled_out(&hot_tub, Setting::Modern));
+        for s in Setting::ALL {
+            let wash = action_msg(UserAction::BodyWashTogether);
+            assert!(!world_ruled_out(&wash, s), "{s:?}");
+        }
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-

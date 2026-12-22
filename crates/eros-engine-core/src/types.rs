@@ -397,6 +397,13 @@ pub enum UserAction {
     CatchFishTogether,
     CatchFishNakedTogether,
     SeafoodTogether,
+    /// The user asks her to wash each other with their bodies, or to soak in a
+    /// tub with water jets (spec 2026-12-22-body-wash-and-hot-tub-together-
+    /// design.md §3): nude actions, each behaving as `shower_together` does,
+    /// but refused before the judge for a pair that is not romance-compatible,
+    /// and a refusal drops chemistry.
+    BodyWashTogether,
+    HotTubTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
     /// `custom_together`. A general action: not emotional, and a refusal
@@ -691,6 +698,8 @@ impl UserAction {
             UserAction::CatchFishTogether => Some(EventKind::CatchingFishTogether),
             UserAction::CatchFishNakedTogether => Some(EventKind::NakedCatchingFishTogether),
             UserAction::SeafoodTogether => Some(EventKind::EatingSeafoodTogether),
+            UserAction::BodyWashTogether => Some(EventKind::BodyWashingTogether),
+            UserAction::HotTubTogether => Some(EventKind::HotTubTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
             _ => None,
         }
@@ -813,6 +822,8 @@ impl UserAction {
             | UserAction::CatchFishTogether
             | UserAction::CatchFishNakedTogether
             | UserAction::SeafoodTogether
+            | UserAction::BodyWashTogether
+            | UserAction::HotTubTogether
             | UserAction::Challenge
             | UserAction::Bet
             | UserAction::PlayMahjong
@@ -933,8 +944,8 @@ impl UserAction {
     /// 2026-11-27-together-action-groups-design.md §5.3). Friendship
     /// (`bond`): handing something over, giving something to keep, a thrill
     /// action, a scuba dive, a surf or a windsurf, a shower, a bath, a hot
-    /// spring or a sauna together (bathing together is a general activity
-    /// with no sexual meaning), or a jog, a hike, a fishing
+    /// spring or a sauna together (a general activity with no sexual meaning,
+    /// which a body wash and a hot tub together are not), or a jog, a hike, a fishing
     /// trip, a bike ride or a horse ride, which she may turn down only for not
     /// caring for the outdoors. Both lines: the naturism counterpart of one
     /// of those outdoor five (a streak, a naked hike, a naked ride, catching
@@ -975,7 +986,7 @@ impl UserAction {
             UserAction::ScubaDiveTogether
             | UserAction::SurfTogether
             | UserAction::WindsurfTogether => &[Bond],
-            // Bathing together is a general activity with no sexual meaning.
+            // These four are a general activity with no sexual meaning.
             UserAction::ShowerTogether
             | UserAction::BathTogether
             | UserAction::HotSpringTogether
@@ -2682,6 +2693,8 @@ mod tests {
             CatchFishTogether,
             CatchFishNakedTogether,
             SeafoodTogether,
+            BodyWashTogether,
+            HotTubTogether,
             CustomTogether { text: "x".into() },
             Challenge,
             Bet,
@@ -2727,7 +2740,9 @@ mod tests {
         );
     }
 
-    const NUDE_ACTIONS: [UserAction; 14] = [
+    const NUDE_ACTIONS: [UserAction; 16] = [
+        UserAction::BodyWashTogether,
+        UserAction::HotTubTogether,
         UserAction::CatchFishNakedTogether,
         UserAction::FreeDiveTogether,
         UserAction::SurfNakedTogether,
@@ -4412,6 +4427,40 @@ mod tests {
             assert_eq!(serde_json::from_value::<UserAction>(json).unwrap(), action);
             assert_eq!(action.together_kind(), Some(kind), "{action:?}");
             assert_eq!(action.consumed(), Some((took, 1)), "{action:?}");
+        }
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3: the four
+    /// bathing actions drop bond, these two chemistry.
+    #[test]
+    fn body_wash_and_hot_tub_are_turned_down_on_chemistry() {
+        use AffinityLine::{Bond, Chemistry};
+        for (a, wire, kind) in [
+            (
+                UserAction::BodyWashTogether,
+                "body_wash_together",
+                EventKind::BodyWashingTogether,
+            ),
+            (
+                UserAction::HotTubTogether,
+                "hot_tub_together",
+                EventKind::HotTubTogether,
+            ),
+        ] {
+            assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
+            assert_eq!(a.group(), Some(ActionGroup::Nude), "{a:?}");
+            assert_eq!(a.together_kind(), Some(kind), "{a:?}");
+            let json = serde_json::json!({ "type": wire });
+            assert_eq!(serde_json::to_value(&a).unwrap(), json);
+            assert_eq!(serde_json::from_value::<UserAction>(json).unwrap(), a);
+        }
+        for a in [
+            UserAction::ShowerTogether,
+            UserAction::BathTogether,
+            UserAction::HotSpringTogether,
+            UserAction::SaunaTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), [Bond], "{a:?}");
         }
     }
 }
