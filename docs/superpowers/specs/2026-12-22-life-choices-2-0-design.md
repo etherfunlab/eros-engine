@@ -397,7 +397,8 @@ follow from it:
   tier, and `propose` both lines.
 - **Refusing the user's drops bond.** A refused `shower_together`,
   `bath_together`, `hot_spring_together` or `sauna_together` drops bond one
-  tier (`UserAction::refusal_lines`), by the drop of any refused action.
+  tier (`UserAction::refusal_lines`), by the drop of any refused action, but
+  not one her period or the vehicle she is on refuses, which drops no line.
   `hot_spring_naked_together` drops chemistry.
 - **A fall in chemistry does not end a shower or a bath.**
   `EventKind::ENDS_ON_CHEMISTRY_DROP` is the passion kind and the naturism

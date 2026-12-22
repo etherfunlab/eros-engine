@@ -1838,8 +1838,8 @@ world rules out, or one her period refuses (below), drops no line. Her own `bath
 `having_sex_together` of an accepted `sex_together` is what raises it, and a kind in water
 started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. The cooldowns of her
 `eat_together` and `formal_dinner` asks do not read them either. Both asks wait while an event one
-of them placed is under way, and `eat_together` also for 4 hours after a meal one of them placed
-started
+of them placed is under way, and `eat_together` also for 4 hours after any meal together started,
+whoever's ask placed it and in any of her sessions
 ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
 During her period ([her cycle](#her-cycle)), a `sex_together`, or a together action whose kind
