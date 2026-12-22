@@ -881,8 +881,6 @@ pub(crate) async fn load_state(
     habits: eros_engine_core::needs::Habits,
     sleeper: Option<crate::prompt::Sleeper>,
 ) -> Result<Option<Folded>, sqlx::Error> {
-    use eros_engine_core::needs::{self, Stored};
-    use eros_engine_core::sleep;
     let Some(r) = (ChatRepo { pool })
         .latest_needs(instance_id, before)
         .await?
@@ -890,6 +888,43 @@ pub(crate) async fn load_state(
         return Ok(None);
     };
     let at = r.anchor_at.unwrap_or(now);
+    fold_rating(pool, instance_id, r, at, habits, sleeper)
+        .await
+        .map(Some)
+}
+
+/// [`load_state`] from the newest snapshot at or before `through` (the
+/// row's own when it carries one), folded to `now`.
+pub(crate) async fn load_state_through(
+    pool: &PgPool,
+    instance_id: Uuid,
+    through: Uuid,
+    now: chrono::DateTime<chrono::Utc>,
+    habits: eros_engine_core::needs::Habits,
+    sleeper: Option<crate::prompt::Sleeper>,
+) -> Result<Option<Folded>, sqlx::Error> {
+    let Some(r) = (ChatRepo { pool })
+        .latest_needs_through(instance_id, through)
+        .await?
+    else {
+        return Ok(None);
+    };
+    fold_rating(pool, instance_id, r, now, habits, sleeper)
+        .await
+        .map(Some)
+}
+
+/// The stored state `r` folded to `at`; see [`load_state`].
+async fn fold_rating(
+    pool: &PgPool,
+    instance_id: Uuid,
+    r: eros_engine_store::chat::NeedsRating,
+    at: chrono::DateTime<chrono::Utc>,
+    habits: eros_engine_core::needs::Habits,
+    sleeper: Option<crate::prompt::Sleeper>,
+) -> Result<Folded, sqlx::Error> {
+    use eros_engine_core::needs::{self, Stored};
+    use eros_engine_core::sleep;
     let (stored, marks) = match r.stored {
         Stored::State(state, marks) => (state, marks),
         Stored::Levels(rated) => (needs::seeded(&rated, habits), needs::Marks::default()),
@@ -941,7 +976,7 @@ pub(crate) async fn load_state(
         &asleep,
         habits.count_true(),
     );
-    Ok(Some(Folded {
+    Ok(Folded {
         state,
         stored,
         stored_at: r.rated_at,
@@ -949,7 +984,7 @@ pub(crate) async fn load_state(
         inputs,
         marks,
         asleep,
-    }))
+    })
 }
 
 /// The levels her state reads as at the reader's moment; see [`load_state`].

@@ -714,29 +714,59 @@ impl<'a> ChatRepo<'a> {
         instance_id: Uuid,
         before: Option<Uuid>,
     ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        self.latest_needs_bounded(instance_id, before, "<").await
+    }
+
+    /// [`Self::latest_needs`] at or before `through`'s `(sent_at, id)`: the
+    /// row's own snapshot when it carries one. `through` bounds the read and
+    /// is no moment to fold to, so `anchor_at` is `None`. `None` for an
+    /// unknown row.
+    pub async fn latest_needs_through(
+        &self,
+        instance_id: Uuid,
+        through: Uuid,
+    ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        Ok(self
+            .latest_needs_bounded(instance_id, Some(through), "<=")
+            .await?
+            .map(|r| NeedsRating {
+                anchor_at: None,
+                ..r
+            }))
+    }
+
+    /// The query of [`Self::latest_needs`], `bound` comparing each row's
+    /// `(sent_at, id)` with `bounding`'s.
+    async fn latest_needs_bounded(
+        &self,
+        instance_id: Uuid,
+        bounding: Option<Uuid>,
+        bound: &'static str,
+    ) -> Result<Option<NeedsRating>, sqlx::Error> {
+        let sql = format!(
+            "SELECT m.needs, m.sent_at, \
+                    (SELECT a.sent_at FROM engine.chat_messages a WHERE a.id = $2) \
+               FROM engine.chat_sessions s \
+               CROSS JOIN LATERAL ( \
+                   SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
+                     FROM engine.chat_messages c \
+                    WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
+                      AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
+                      AND ($2::uuid IS NULL OR (c.sent_at, c.id) {bound} \
+                           (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
+                    ORDER BY c.sent_at DESC, c.id DESC \
+                    LIMIT 1 \
+               ) m \
+              WHERE s.instance_id = $1 \
+              ORDER BY m.sent_at DESC, m.id DESC \
+              LIMIT 1"
+        );
         let row: Option<(serde_json::Value, DateTime<Utc>, Option<DateTime<Utc>>)> =
-            sqlx::query_as(
-                "SELECT m.needs, m.sent_at, \
-                        (SELECT a.sent_at FROM engine.chat_messages a WHERE a.id = $2) \
-                   FROM engine.chat_sessions s \
-                   CROSS JOIN LATERAL ( \
-                       SELECT c.metadata -> 'needs' AS needs, c.sent_at, c.id \
-                         FROM engine.chat_messages c \
-                        WHERE c.session_id = s.id AND c.role = 'user' AND c.metadata ? 'needs' \
-                          AND COALESCE(c.metadata -> 'needs' ->> 'v', '2') = '2' \
-                          AND ($2::uuid IS NULL OR (c.sent_at, c.id) < \
-                               (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
-                        ORDER BY c.sent_at DESC, c.id DESC \
-                        LIMIT 1 \
-                   ) m \
-                  WHERE s.instance_id = $1 \
-                  ORDER BY m.sent_at DESC, m.id DESC \
-                  LIMIT 1",
-            )
-            .bind(instance_id)
-            .bind(before)
-            .fetch_optional(self.pool)
-            .await?;
+            sqlx::query_as(&sql)
+                .bind(instance_id)
+                .bind(bounding)
+                .fetch_optional(self.pool)
+                .await?;
         Ok(row.and_then(|(v, rated_at, anchor_at)| {
             eros_engine_core::needs::stored(&v).map(|stored| NeedsRating {
                 stored,
@@ -793,6 +823,32 @@ impl<'a> ChatRepo<'a> {
     ) -> Result<Vec<DateTime<Utc>>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT u.sent_at \
+               FROM engine.chat_messages m \
+               JOIN engine.chat_sessions own ON own.id = m.session_id \
+               JOIN engine.chat_sessions s ON s.instance_id = own.instance_id \
+               JOIN engine.chat_messages u \
+                 ON u.session_id = s.id AND u.role = 'user' \
+                AND u.sent_at >= $2 \
+                AND (u.sent_at, u.id) < (m.sent_at, m.id) \
+              WHERE m.id = $1 AND m.role = 'user' \
+              ORDER BY u.sent_at DESC, u.id DESC",
+        )
+        .bind(user_message_id)
+        .bind(since)
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// [`Self::user_message_times`] with each row's id: the user's messages to
+    /// this row's persona before it, in any session of hers, from `since` on,
+    /// newest first.
+    pub async fn user_messages_before(
+        &self,
+        user_message_id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<(Uuid, DateTime<Utc>)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT u.id, u.sent_at \
                FROM engine.chat_messages m \
                JOIN engine.chat_sessions own ON own.id = m.session_id \
                JOIN engine.chat_sessions s ON s.instance_id = own.instance_id \
@@ -7998,6 +8054,39 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn latest_needs_through_a_row_reads_at_or_before_it(pool: PgPool) {
+        use serde_json::json;
+        let owner = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, owner).await;
+        let repo = ChatRepo { pool: &pool };
+        let s = repo.create_session(owner, instance).await.unwrap();
+        insert_user_row(&pool, s.id, "2026-10-01T09:00:00Z", snapshot(0.2), None).await;
+        let own = insert_user_row(&pool, s.id, "2026-10-01T10:00:00Z", snapshot(0.8), None).await;
+        let bare = insert_user_row(&pool, s.id, "2026-10-01T10:30:00Z", json!({}), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T11:00:00Z", snapshot(0.5), None).await;
+
+        let got = repo
+            .latest_needs_through(instance, own)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.8, "the row's own snapshot is included");
+        assert_eq!(got.rated_at, at("2026-10-01T10:00:00Z"));
+        assert_eq!(got.anchor_at, None);
+        let got = repo
+            .latest_needs_through(instance, bare)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(social_of(&got), 0.8, "a later snapshot is not");
+        assert!(repo
+            .latest_needs_through(instance, Uuid::new_v4())
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn an_old_rating_is_still_read(pool: PgPool) {
         use eros_engine_core::needs::{NeedLevel, Stored};
         let owner = Uuid::new_v4();
@@ -8191,6 +8280,53 @@ mod tests {
         );
         assert!(repo
             .user_message_times(Uuid::new_v4(), at("2026-10-01T00:00:00Z"))
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn user_messages_before_are_the_earlier_user_rows_with_ids_newest_first(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let other = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        insert_user_row(&pool, s.id, "2026-10-01T00:10:00Z", json!({}), None).await;
+        let first = insert_user_row(&pool, s.id, "2026-10-01T00:50:00Z", json!({}), None).await;
+        insert_row(&pool, s.id, "assistant", "嗯", "2026-10-01T00:50:20Z").await;
+        let second = insert_user_row(&pool, s.id, "2026-10-01T01:05:00Z", json!({}), None).await;
+        insert_user_row(&pool, other.id, "2026-10-01T01:10:00Z", json!({}), None).await;
+        // Another session of the same persona: a message there reached her too.
+        let sibling = repo
+            .create_session(s.user_id, s.instance_id.unwrap())
+            .await
+            .unwrap();
+        let third =
+            insert_user_row(&pool, sibling.id, "2026-10-01T01:15:00Z", json!({}), None).await;
+        let row = insert_user_row(&pool, s.id, "2026-10-01T01:20:00Z", json!({}), None).await;
+        insert_user_row(&pool, s.id, "2026-10-01T01:30:00Z", json!({}), None).await;
+
+        assert_eq!(
+            repo.user_messages_before(row, at("2026-10-01T00:30:00Z"))
+                .await
+                .unwrap(),
+            [
+                (third, at("2026-10-01T01:15:00Z")),
+                (second, at("2026-10-01T01:05:00Z")),
+                (first, at("2026-10-01T00:50:00Z")),
+            ],
+            "her replies, another persona's session, the row itself and later rows are left out"
+        );
+        assert_eq!(
+            repo.user_messages_before(row, at("2026-10-01T00:50:00Z"))
+                .await
+                .unwrap()
+                .len(),
+            3,
+            "`since` is inclusive"
+        );
+        assert!(repo
+            .user_messages_before(Uuid::new_v4(), at("2026-10-01T00:00:00Z"))
             .await
             .unwrap()
             .is_empty());
