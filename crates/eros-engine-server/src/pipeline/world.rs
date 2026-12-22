@@ -231,6 +231,62 @@ async fn run_round(
     Ok(count)
 }
 
+/// The request again, on the fallback model after the one that `served` it
+/// (the first, when that was the primary), alone. `None` when there is none.
+pub(crate) fn retry_request(req: &ChatRequest, served: Option<&str>) -> Option<ChatRequest> {
+    let tried = req
+        .fallback_model
+        .iter()
+        .position(|m| served == Some(m.as_str()))
+        .map_or(0, |i| i + 1);
+    let model = req.fallback_model[tried..].iter().find(|m| !m.is_empty())?;
+    Some(ChatRequest {
+        model: model.clone(),
+        fallback_model: Vec::new(),
+        ..req.clone()
+    })
+}
+
+/// One director's call. A reply that `parse` cannot read is tried once more,
+/// on the next fallback model: `execute` walks its chain only when a call
+/// itself fails. Each call that returns is recorded.
+pub(crate) async fn call_director<T>(
+    state: &AppState,
+    task: &'static str,
+    req: ChatRequest,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<T, String> {
+    let mut retry = Some(req.clone());
+    let mut first = true;
+    while let Some(attempt) = retry.take() {
+        let raw = state
+            .openrouter
+            .execute(attempt)
+            .await
+            .map_err(|e| format!("{task} LLM call failed: {e}"))?;
+        super::record_generation(
+            &state.pool,
+            super::GenerationRecord {
+                task,
+                session_id: None,
+                generation_id: raw.generation_id.as_deref(),
+                model: raw.model.as_deref(),
+                served_model: raw.model.as_deref(),
+                usage: raw.usage.as_ref(),
+            },
+        )
+        .await;
+        if let Some(output) = parse(&raw.reply) {
+            return Ok(output);
+        }
+        tracing::warn!(task, model = ?raw.served_hop, "world: reply did not parse");
+        if std::mem::take(&mut first) {
+            retry = retry_request(&req, raw.served_hop.as_deref());
+        }
+    }
+    Err(format!("{task} output did not parse"))
+}
+
 /// One owner's round (spec §2.3–§2.4). Any Err ⇒ caller releases the claim;
 /// nothing has been written (persist_round is transactional). `token` is the
 /// ownership timestamp from `claim_due`, threaded through to every write so a
@@ -373,26 +429,7 @@ async fn direct_world(
         task: Some(WORLD_TASK.into()),
         ..Default::default()
     };
-    let raw = state
-        .openrouter
-        .execute(req)
-        .await
-        .map_err(|e| format!("world_director LLM call failed: {e}"))?;
-    super::record_generation(
-        &state.pool,
-        super::GenerationRecord {
-            task: WORLD_TASK,
-            session_id: None,
-            generation_id: raw.generation_id.as_deref(),
-            model: raw.model.as_deref(),
-            served_model: raw.model.as_deref(),
-            usage: raw.usage.as_ref(),
-        },
-    )
-    .await;
-
-    let output = parse_director_output(&raw.reply)
-        .ok_or_else(|| "world_director output did not parse".to_string())?;
+    let output = call_director(state, WORLD_TASK, req, parse_director_output).await?;
 
     // Keep only personas that exist in THIS roster; cap fragments per persona.
     let roster_ids: std::collections::HashSet<Uuid> =
@@ -672,7 +709,7 @@ fn validate_director_posts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -1638,6 +1675,165 @@ mod tests {
         assert_eq!(hash, Some(worldview_sha256_hex("")));
         assert!(era_3.unwrap() > era_2, "deleting the text starts a new era");
         assert_eq!(run_round(&state, &resolved).await.unwrap(), 0);
+    }
+
+    /// An owner enrolled in both layers with one persona they chat with.
+    pub(in crate::pipeline) async fn enrolled_persona(pool: &sqlx::PgPool) -> (Uuid, Uuid) {
+        let owner = Uuid::new_v4();
+        let instance: Uuid = sqlx::query_scalar(
+            "WITH g AS (INSERT INTO engine.persona_genomes (name, system_prompt, art_metadata) \
+                        VALUES ('W', 'p', '{}') RETURNING id) \
+             INSERT INTO engine.persona_instances (genome_id, owner_uid) \
+             SELECT id, $1 FROM g RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for sql in [
+            "INSERT INTO engine.world_enrollments (owner_uid, stories_enabled) VALUES ($1, true)",
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) \
+             SELECT owner_uid, id FROM engine.persona_instances WHERE owner_uid = $1",
+        ] {
+            sqlx::query(sql).bind(owner).execute(pool).await.unwrap();
+        }
+        WorldRepo { pool }
+            .ensure_states_for_enrollments()
+            .await
+            .unwrap();
+        (owner, instance)
+    }
+
+    /// A state whose `task` runs `a/m` with `fallbacks` behind it; each of
+    /// `replies` is what that model says, and it must be called exactly once.
+    /// Any other model, and any second call, gets a 404.
+    pub(in crate::pipeline) async fn director_state(
+        pool: &sqlx::PgPool,
+        task: &str,
+        fallbacks: &[&str],
+        replies: &[(&str, &str)],
+    ) -> (AppState, wiremock::MockServer) {
+        use wiremock::matchers::body_partial_json;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        for (model, content) in replies {
+            Mock::given(body_partial_json(serde_json::json!({ "model": model })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": format!("gen-{model}"), "model": model,
+                    "choices": [{"message": {"content": content}}],
+                })))
+                .expect(1)
+                .mount(&mock)
+                .await;
+        }
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.{task}]\nmodel=\"a/m\"\nfallback={fallbacks:?}\n\
+                 filter_prompt=\"direct\"\n",
+            ))
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        (state, mock)
+    }
+
+    /// The models `task` recorded a generation of, by name.
+    pub(in crate::pipeline) async fn generations(pool: &sqlx::PgPool, task: &str) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT model FROM engine.llm_generations WHERE task = $1 ORDER BY model",
+        )
+        .bind(task)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// One tick, and how it left the owner: rounds done, seed, failures in a
+    /// row.
+    async fn tick(state: &AppState, owner: Uuid) -> (usize, serde_json::Value, i32) {
+        let resolved = state.model_config.resolve_world_director().unwrap();
+        let done = run_round(state, &resolved).await.unwrap();
+        let (seed, failed) = sqlx::query_as(
+            "SELECT seed, failed_rounds FROM engine.world_states WHERE owner_uid = $1",
+        )
+        .bind(owner)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        (done, seed, failed)
+    }
+
+    const GOOD_WORLD: &str = r#"{"seed": {"arc": "一"}, "personas": []}"#;
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_reply_that_does_not_parse_goes_to_the_fallback(pool: sqlx::PgPool) {
+        let (owner, _) = enrolled_persona(&pool).await;
+        let (state, _mock) = director_state(
+            &pool,
+            WORLD_TASK,
+            &["b/m", "c/m"],
+            &[("a/m", "not json"), ("b/m", GOOD_WORLD)],
+        )
+        .await;
+        assert_eq!(
+            tick(&state, owner).await,
+            (1, serde_json::json!({"arc": "一"}), 0)
+        );
+        assert_eq!(generations(&pool, WORLD_TASK).await, ["a/m", "b/m"]);
+    }
+
+    /// Two bad replies are the end of the round, and the next tick does not
+    /// call again.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_round_that_fails_twice_waits(pool: sqlx::PgPool) {
+        let (owner, _) = enrolled_persona(&pool).await;
+        let (state, _mock) = director_state(
+            &pool,
+            WORLD_TASK,
+            &["b/m", "c/m"],
+            &[("a/m", "not json"), ("b/m", "not json")],
+        )
+        .await;
+        for _ in 0..2 {
+            assert_eq!(tick(&state, owner).await, (0, serde_json::json!({}), 1));
+        }
+        assert_eq!(generations(&pool, WORLD_TASK).await, ["a/m", "b/m"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_a_fallback_a_bad_reply_costs_one_call(pool: sqlx::PgPool) {
+        let (owner, _) = enrolled_persona(&pool).await;
+        let (state, _mock) = director_state(&pool, WORLD_TASK, &[], &[("a/m", "not json")]).await;
+        assert_eq!(tick(&state, owner).await, (0, serde_json::json!({}), 1));
+        assert_eq!(generations(&pool, WORLD_TASK).await, ["a/m"]);
+    }
+
+    #[test]
+    fn the_retry_takes_the_model_after_the_one_that_served() {
+        let req = ChatRequest {
+            model: "a".into(),
+            fallback_model: vec!["b".into(), "".into(), "c".into()],
+            temperature: 0.5,
+            ..Default::default()
+        };
+        let next = |served: Option<&str>| {
+            retry_request(&req, served).map(|r| {
+                assert!(r.fallback_model.is_empty(), "one call, no chain");
+                assert_eq!(r.temperature, 0.5);
+                r.model
+            })
+        };
+        assert_eq!(next(Some("a")).as_deref(), Some("b"));
+        assert_eq!(next(None).as_deref(), Some("b"));
+        assert_eq!(next(Some("b")).as_deref(), Some("c"));
+        assert_eq!(next(Some("c")), None);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

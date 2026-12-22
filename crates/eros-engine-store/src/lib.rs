@@ -973,7 +973,9 @@ mod migration_tests {
                 "updated_at",
                 "last_comment_round_at",
                 "worldview_hash",
-                "worldview_set_at"
+                "worldview_set_at",
+                "failed_rounds",
+                "retry_after"
             ],
         );
 
