@@ -1,7 +1,7 @@
 # Relations between personas: Frith and Philia — Design
 
 - **Date:** 2026-12-22
-- **Status:** Draft
+- **Status:** Approved
 - **Type:** Engine change. One migration (three tables). Three new routes.
   Prompt change in 1:1 chat, group chat and the World system, each only when
   the pair has a relation. No card version.
@@ -15,8 +15,13 @@
   first round must not delete). #739 and #740 come first as well, since this
   makes the director's reply longer.
 
-Marks: *(owner)* is the owner's ruling. *(proposed)* is this document's call
-and can be overturned.
+Marks: *(owner)* is the owner's ruling. *(proposed)* is this document's call,
+approved with the design.
+
+**Who decides what** *(owner)*: what the engine cannot judge, a model judges;
+what a model cannot compute, the engine computes. Who a persona takes to, and
+how, is judged by the director from her card. Scores, tiers, thresholds and
+transitions are computed by the engine.
 
 ## 1. Intent
 
@@ -198,7 +203,7 @@ more members:
 
 - The header of a first round no longer asks for initial relations in `seed`: 初始化这个世界：根据下列角色设定安排他们如何相遇（seed），并生成当期剧本。
 - Rule 2 becomes: `seed` 只描述角色如何相遇与剧情弧线，供下一轮延续；角色之间的关系以 relationships 为准，不写进 seed。
-- A new rule: relationships 里的 frith 是既定事实，不可改写；没有列出的两人互不相识。本轮有来往的每一对，在 pairs 里输出一条：content 写发生了什么，再分别给出两个方向的评分。没有来往的不要输出。content 只写两人都知道的事，一方没有说出口的心意写进她自己的 script_fragments。告白、结伴、求婚、分手只能取自 open_asks。
+- A new rule: relationships 里的 frith 是既定事实，不可改写；没有列出的两人互不相识。她们怎么来往、会不会动心，由各自的人设决定。本轮有来往的每一对，在 pairs 里输出一条：content 写发生了什么，再分别给出两个方向的评分。没有来往的不要输出。content 只写两人都知道的事，一方没有说出口的心意写进她自己的 script_fragments。告白、结伴、求婚、分手只能取自 open_asks。
 
 Personas with no Frith start as strangers *(proposed)*: this is the world
 where they meet. For a world already running this restarts its relations. A
@@ -327,8 +332,11 @@ own chemistry toward other personas *(owner)*:
 | `dating`, `engaged` | does not rise; can fall | makes none, accepts none |
 | `fwb`, `situationship` | moves, held at tier 4 at most | makes none, accepts none |
 | `ex` | open | open |
-| `none`, `partner`, `peer` | open *(proposed)* | open *(proposed)* |
+| `none`, `partner`, `peer` | open | open |
 
+- Where it is open, the engine sets no limit of its own: how she gets on with
+  others is her character and the director's *(owner)*. The scoring of §7.2 and
+  the thresholds of §7.3 apply as everywhere.
 - Others may still fall for her: only her own direction is bounded. An ask to
   her is not in `open_asks` either, so one the director writes anyway is
   discarded and costs the asker nothing.
