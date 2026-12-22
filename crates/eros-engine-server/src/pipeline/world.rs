@@ -27,10 +27,9 @@ pub(crate) const WORLD_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111112"
 const WORLD_PICK_BATCH: i64 = 5;
 /// Claim considered crashed after this (spec §2.2).
 const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
-/// Roster cap per world (spec §2.3): earliest-created wins, warn on truncation.
-/// `pub(crate)`: also the story sweeper's `ensure_insight_rows` backfill cap
-/// (spec §3: same roster, same cap, same order as the WM roster).
-pub(crate) const WORLD_ROSTER_CAP: usize = 8;
+/// Roster cap per world (spec §2.3): the most recently chatted-with win, warn
+/// on truncation.
+const WORLD_ROSTER_CAP: usize = 8;
 /// Memory-feedback rows per round (spec §2.3).
 const WORLD_FEEDBACK_K: i64 = 15;
 /// Defensive cap on fragments accepted per persona per round.

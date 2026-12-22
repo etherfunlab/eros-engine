@@ -155,22 +155,19 @@ pub struct StoryRepo<'a> {
 
 impl<'a> StoryRepo<'a> {
     /// Backfill a story row for every eligible instance: owner enrolled with
-    /// stories_enabled × active roster (first `roster_cap` by created_at, the
-    /// same cap+order as the WM roster). Returns rows inserted.
-    pub async fn ensure_insight_rows(&self, roster_cap: i64) -> Result<u64, sqlx::Error> {
+    /// stories_enabled × active, with a genome. No cap: a round is one call
+    /// per instance, and the activity gate of [`Self::claim_due`] bounds
+    /// them. Returns rows inserted.
+    pub async fn ensure_insight_rows(&self) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(
             "INSERT INTO engine.persona_story_insights (instance_id, owner_uid) \
-             SELECT ranked.id, ranked.owner_uid FROM ( \
-                 SELECT pi.id, pi.owner_uid, \
-                        row_number() OVER (PARTITION BY pi.owner_uid ORDER BY pi.created_at ASC) AS rn \
-                 FROM engine.persona_instances pi \
-                 JOIN engine.world_enrollments we \
-                   ON we.owner_uid = pi.owner_uid AND we.stories_enabled \
-                 WHERE pi.status = 'active' AND pi.genome_id IS NOT NULL \
-             ) ranked WHERE ranked.rn <= $1 \
+             SELECT pi.id, pi.owner_uid \
+             FROM engine.persona_instances pi \
+             JOIN engine.world_enrollments we \
+               ON we.owner_uid = pi.owner_uid AND we.stories_enabled \
+             WHERE pi.status = 'active' AND pi.genome_id IS NOT NULL \
              ON CONFLICT (instance_id) DO NOTHING",
         )
-        .bind(roster_cap)
         .execute(self.pool)
         .await?;
         Ok(res.rows_affected())
@@ -881,7 +878,7 @@ mod tests {
     const WINDOW: Duration = Duration::from_secs(72 * 3600);
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn ensure_insight_rows_honors_flag_status_and_cap(pool: PgPool) {
+    async fn ensure_insight_rows_honors_flag_and_status(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
         let stories_owner = Uuid::new_v4();
         enroll_stories(&pool, stories_owner).await;
@@ -896,8 +893,8 @@ mod tests {
             .unwrap();
         let _plain = seed_instance(&pool, plain_owner, "P", "active").await;
 
-        assert_eq!(repo.ensure_insight_rows(8).await.unwrap(), 1);
-        assert_eq!(repo.ensure_insight_rows(8).await.unwrap(), 0, "idempotent");
+        assert_eq!(repo.ensure_insight_rows().await.unwrap(), 1);
+        assert_eq!(repo.ensure_insight_rows().await.unwrap(), 0, "idempotent");
         let ids: Vec<Uuid> =
             sqlx::query_scalar("SELECT instance_id FROM engine.persona_story_insights")
                 .fetch_all(&pool)
@@ -911,12 +908,10 @@ mod tests {
         let repo = StoryRepo { pool: &pool };
         let owner = Uuid::new_v4();
         enroll_stories(&pool, owner).await;
-        // Seeded first, so without the filter it would rank first and take the
-        // only roster slot.
         let byoc = crate::testutil::seed_byoc_instance(&pool, owner).await;
         let genome_instance = seed_instance(&pool, owner, "Nova", "active").await;
 
-        assert_eq!(repo.ensure_insight_rows(1).await.unwrap(), 1);
+        assert_eq!(repo.ensure_insight_rows().await.unwrap(), 1);
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT instance_id FROM engine.persona_story_insights WHERE owner_uid = $1",
         )
@@ -928,25 +923,17 @@ mod tests {
         assert!(repo.instance_persona(byoc).await.unwrap().is_none());
     }
 
+    /// The activity gate of `claim_due` bounds the cost, so every eligible
+    /// instance has a row, however many the owner has.
     #[sqlx::test(migrations = "./migrations")]
-    async fn ensure_insight_rows_caps_roster(pool: PgPool) {
+    async fn story_rows_have_no_rank(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
         let owner = Uuid::new_v4();
         enroll_stories(&pool, owner).await;
-        let first = seed_instance(&pool, owner, "1st", "active").await;
-        let second = seed_instance(&pool, owner, "2nd", "active").await;
-        let _third = seed_instance(&pool, owner, "3rd", "active").await;
-        assert_eq!(repo.ensure_insight_rows(2).await.unwrap(), 2);
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT instance_id FROM engine.persona_story_insights ORDER BY updated_at, instance_id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(
-            ids.contains(&first) && ids.contains(&second),
-            "earliest-created win the cap"
-        );
+        for i in 0..10 {
+            seed_instance(&pool, owner, &format!("P{i}"), "active").await;
+        }
+        assert_eq!(repo.ensure_insight_rows().await.unwrap(), 10);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -955,7 +942,7 @@ mod tests {
         let owner = Uuid::new_v4();
         enroll_stories(&pool, owner).await;
         let inst = seed_instance(&pool, owner, "A", "active").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
 
         // No chat activity ⇒ never claimed.
         assert!(repo
@@ -1002,7 +989,7 @@ mod tests {
         .unwrap();
         let inst = seed_instance(&pool, owner, "A", "active").await;
         touch_activity(&pool, owner, inst, "1 hour").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
 
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
         assert_eq!(
@@ -1033,7 +1020,7 @@ mod tests {
         enroll_stories(&pool, owner).await;
         let inst = seed_instance(&pool, owner, "A", "active").await;
         touch_activity(&pool, owner, inst, "1 hour").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
 
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
         let (_i, _o, token) = claimed[0];
@@ -1077,7 +1064,7 @@ mod tests {
         let owner = Uuid::new_v4();
         enroll_stories(&pool, owner).await;
         let inst = seed_instance(&pool, owner, "A", "active").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         sqlx::query(
             "UPDATE engine.persona_story_insights \
              SET occupation = '咖啡店店主', interests = ARRAY['手冲咖啡'], age_min = 25, \
@@ -2257,7 +2244,7 @@ mod tests {
         enroll_stories(&pool, owner).await;
         let inst = seed_instance(&pool, owner, "A", "active").await;
         touch_activity(&pool, owner, inst, "1 hour").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         let (_i, _o, token) = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap()[0];
         let today = Utc::now().date_naive();
 
@@ -2364,7 +2351,7 @@ mod tests {
         enroll_stories(&pool, owner).await;
         let inst = seed_instance(&pool, owner, "A", "active").await;
         touch_activity(&pool, owner, inst, "1 hour").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         let (_i, _o, token) = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap()[0];
         sqlx::query(
             "UPDATE engine.persona_story_insights SET claimed_at = now() + interval '1 second' \
@@ -2467,7 +2454,7 @@ mod tests {
         let b = seed_instance(&pool, owner, "B", "active").await;
         touch_activity(&pool, owner, a, "1 hour").await;
         touch_activity(&pool, owner, b, "1 hour").await;
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
         for (inst, token) in claimed.iter().map(|(i, _o, t)| (*i, *t)) {
             let (near, far) = if inst == a {

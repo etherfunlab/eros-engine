@@ -164,7 +164,7 @@ structured LLM call:
 | Input | Source |
 |-------|--------|
 | Previous world seed | `world_states.seed` (opaque JSONB; the engine never interprets it) |
-| Active roster (cap 8) | `persona_instances` with `status = 'active'` and a genome, earliest-created first — a [BYOC](byoc.md) instance has none and never joins |
+| Active roster (cap 8) | `persona_instances` with `status = 'active'` and a genome, the most recently chatted-with first (by the newest activity of her unarchived one-to-one sessions); those with no session come last, earliest-created first. A character that leaves the eight has no digest from the next round on, and returns with the user's next chat; her own story is untouched. A [BYOC](byoc.md) instance has no genome and never joins |
 | Memory feedback (K=15) | Most recent **extracted** profile-layer `companion_memories` (the relationship scan's memories — never raw chat) |
 
 | Output | Where it goes |
@@ -275,8 +275,9 @@ sends on her own (a [life event](life-events-needs.md#life-events), a greeting,
 her ask of a life choice) counts as activity like a reply does: something happening to
 her keeps her life moving. Turns in a
 [group](group-chat.md) do not count: they leave the member sessions' activity
-untouched. A [BYOC](byoc.md) instance gets no round and no story row, and
-takes no roster slot from an instance that has a genome.
+untouched. The gate is the only bound: the World Memories roster's cap of
+eight does not apply here. A [BYOC](byoc.md) instance gets no round and no
+story row.
 
 | Input | Source |
 |-------|--------|

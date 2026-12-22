@@ -433,8 +433,7 @@ pub(crate) async fn run_stories_scan(
     resolved: &ResolvedWorldStories,
 ) -> Result<usize, sqlx::Error> {
     let repo = StoryRepo { pool: &state.pool };
-    repo.ensure_insight_rows(super::world::WORLD_ROSTER_CAP as i64)
-        .await?;
+    repo.ensure_insight_rows().await?;
     let interval = std::time::Duration::from_secs(u64::from(resolved.interval_hours) * 3600);
     let window = std::time::Duration::from_secs(u64::from(resolved.active_window_hours) * 3600);
     let claimed = repo
@@ -1353,7 +1352,7 @@ mod tests {
 
         let resolved = state.model_config.resolve_world_stories_director().unwrap();
         let repo = StoryRepo { pool: &pool };
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         let claimed = repo
             .claim_due(
                 std::time::Duration::from_secs(8 * 3600),
@@ -1579,7 +1578,7 @@ mod tests {
 
         let resolved = state.model_config.resolve_world_stories_director().unwrap();
         let repo = StoryRepo { pool: &pool };
-        repo.ensure_insight_rows(8).await.unwrap();
+        repo.ensure_insight_rows().await.unwrap();
         let claimed = repo
             .claim_due(
                 std::time::Duration::from_secs(8 * 3600),
