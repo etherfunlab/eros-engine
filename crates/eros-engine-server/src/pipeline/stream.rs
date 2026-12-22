@@ -3228,8 +3228,9 @@ const HOT_CONVERSATION_MESSAGES: i64 = 6;
 
 /// What the action of an accepted turn does to her state on the turn itself
 /// (spec 2026-12-20-need-system-2-0-design.md §7.3): a give, a gift, a
-/// comforting gesture. Nothing on a refusal, on any other turn, or for an
-/// action that starts something together, which its event row carries.
+/// comforting gesture, or sex together without protection. Nothing on a
+/// refusal, on any other turn, or for any other action that starts something
+/// together, which its event row carries.
 fn accepted_now(
     event: &eros_engine_core::types::Event,
     response: Option<eros_engine_core::types::ActionResponse>,
