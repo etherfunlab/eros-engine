@@ -1094,12 +1094,12 @@ fn sex_to_wash_after(
 /// She asks the user to take a bath with her after sex together (spec
 /// 2026-12-22-life-choices-2-0-design.md §8): a romance-compatible pair,
 /// never for a card whose `hygienic` is `false`, in the window of
-/// [`sex_to_wash_after`], while her foreground is that sex event or nothing,
-/// and once `her` is in good spirits (§8.2). Once per sex event, whatever
-/// the answer; not within [`BATHE_COOLDOWN_DAYS`] of the last accept or
-/// ignore, and not while her period is under way (spec
-/// 2026-11-24-period-cycle-design.md §9). It runs after the romantic
-/// trigger, whose pending ask closes the runway.
+/// [`sex_to_wash_after`], while her foreground is that sex event or nothing;
+/// once per sex event, whatever the answer; not within
+/// [`BATHE_COOLDOWN_DAYS`] of the last accept or ignore, nor while her period
+/// is under way (spec 2026-11-24-period-cycle-design.md §9); and, read only
+/// once all of these hold, when `her` is in good spirits (§8.2). It runs
+/// after the romantic trigger, whose pending ask closes the runway.
 async fn try_bathe(
     state: &AppState,
     session_id: Uuid,
@@ -1142,14 +1142,14 @@ async fn try_bathe(
     }
     let choices = LifeChoiceRepo { pool: &state.pool };
     let cooled = now - Duration::days(BATHE_COOLDOWN_DAYS);
-    if !her.wants(Want::Bath).await
-        || choices
-            .asked_since(instance_id, LifeChoiceKind::BatheTogether, sex.started_at)
-            .await?
+    if choices
+        .asked_since(instance_id, LifeChoiceKind::BatheTogether, sex.started_at)
+        .await?
         || choices
             .settled_since(session_id, LifeChoiceKind::BatheTogether, cooled)
             .await?
         || on_period(state, instance_id, persona, now).await?
+        || !her.wants(Want::Bath).await
         || !runway_clear(state, session_id, instance_id, now).await?
     {
         return Ok(());
@@ -3852,8 +3852,8 @@ mod tests {
         let cold_state = with_models(test_state(pool.clone()), &cold.uri());
         let state = |is_warm: bool| if is_warm { &warm_state } else { &cold_state };
 
-        // Not hygienic: the bath, whose bar is lower, never asks. Out of her
-        // meal hours: no meal ask either.
+        // Not hygienic: no bath ask. Out of her meal hours: no meal ask
+        // either.
         let mut s = scene_with_lines(&pool, 0.7, 0.7).await;
         s.set_art(json!({"hygienic": false})).await;
         s.set_zone(&zone_at_local_hour(3)).await;
