@@ -19,7 +19,7 @@
 //!   together and costs nothing; a decline drops chemistry one tier.
 //! - `travel_together`: an accept starts a trip; a decline changes nothing.
 //! - `bathe_together`: an accept starts a 30-minute shower or bath together,
-//!   one or the other at even odds; a decline drops chemistry one tier.
+//!   one or the other at even odds; a decline changes nothing.
 //! - `eat_together`: an accept starts an hour of eating together; a decline
 //!   changes nothing.
 //! - `formal_dinner`: an accept starts two to three hours of a formal dinner
@@ -135,8 +135,8 @@ pub struct LifeChoiceRespondResponse {
     /// first; the answer and its costs stand either way.
     pub message: Option<GreetingDto>,
     /// The relationship after the answer: a decline of `confess`,
-    /// `sleep_together`, `fall_asleep_together` or `bathe_together` drops
-    /// chemistry one tier and a declined `propose` both lines;
+    /// `sleep_together` or `fall_asleep_together` drops chemistry one tier
+    /// and a declined `propose` both lines;
     /// `relationship_status` and `cold_war` carry what a `confess`,
     /// `partner_up`, `propose` or `break_up` answer moved.
     pub affinity: AffinitySnapshot,
@@ -271,8 +271,8 @@ fn invalid_payload(message: String) -> AppError {
 ///
 /// `bathe_together`: an accept starts a `showering_together` or
 /// `bathing_together` incident of 30 minutes now, one or the other at even
-/// odds, costing nothing; an incident under way ends. A decline drops
-/// chemistry one tier.
+/// odds, costing nothing; an incident under way ends. A decline costs
+/// nothing.
 ///
 /// `eat_together`: an accept starts an `eating_together` incident of one hour
 /// now, costing nothing; an incident under way ends. A decline costs nothing.
@@ -612,8 +612,7 @@ async fn resolve_choice(
         (
             LifeChoiceKind::SleepTogether
             | LifeChoiceKind::FallAsleepTogether
-            | LifeChoiceKind::Confess
-            | LifeChoiceKind::BatheTogether,
+            | LifeChoiceKind::Confess,
             LifeChoiceAnswer::Decline,
         ) => Some(&[AffinityLine::Chemistry]),
         (LifeChoiceKind::Propose, LifeChoiceAnswer::Decline) => {
@@ -625,6 +624,7 @@ async fn resolve_choice(
             | LifeChoiceKind::BreakUp
             | LifeChoiceKind::EatTogether
             | LifeChoiceKind::FormalDinner
+            | LifeChoiceKind::BatheTogether
             | LifeChoiceKind::BailOut,
             LifeChoiceAnswer::Decline,
         ) => None,
@@ -1600,8 +1600,8 @@ mod tests {
     }
 
     /// Spec 2026-12-08-card-v1-6 §4: a decline of either costs nothing,
-    /// the formal dinner included, though the other romantic kinds cost
-    /// chemistry.
+    /// the formal dinner included, though a declined bed, falling asleep
+    /// together, confession or proposal costs chemistry.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn declining_a_meal_or_a_formal_dinner_costs_nothing(pool: PgPool) {
         let mock = companion_mock(Some("好吧。")).await;
@@ -1780,14 +1780,16 @@ mod tests {
         );
     }
 
-    /// Turning the bath down costs chemistry one tier, as the bed does.
+    /// Turning the bath down costs nothing: no line moves, no tier falls,
+    /// nothing is placed; her reply reads the same decline cue.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn declining_a_bath_drops_chemistry(pool: PgPool) {
+    async fn declining_a_bath_costs_nothing(pool: PgPool) {
         let mock = companion_mock(Some(HURT)).await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let s = scene(&pool).await;
         let choice = s.ask_kind("bathe_together", recent(30)).await;
-        let (trust, intrigue, _, _) = s.axes().await;
+        let axes = s.axes().await;
+        let tiers = s.tiers().await;
         let now = recent(0);
 
         let out = s
@@ -1798,17 +1800,43 @@ mod tests {
         assert_eq!(out.status, "declined");
         assert!(out.event.is_none());
         assert!(s.events().await.is_empty());
-        let (t, i, _, _) = s.axes().await;
-        assert_eq!((t, i), (trust, intrigue), "the bond axes did not move");
-        assert_eq!(s.tiers().await, (3, 3), "chemistry one tier lower");
+        assert_eq!(s.axes().await, axes, "no line moved");
+        assert_eq!(s.tiers().await, tiers, "no tier fell");
+        assert_eq!(tiers, (3, 4));
         assert_eq!(
-            s.drops().await,
-            vec![json!({"life_choice": "decline", "choice_id": choice})]
+            (out.affinity.bond_tier, out.affinity.chem_tier),
+            (3, 4),
+            "the response shows no fall"
         );
+        assert!(s.drops().await.is_empty());
         assert_eq!(
             last_user_turn(&calls(&mock).await[0]),
             json!("（对方没有答应和你一起洗澡，你有点失落。）")
         );
+    }
+
+    /// A declined bath ends no sex together under way: no tier fell.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_declined_bath_leaves_the_sex_under_way(pool: PgPool) {
+        let mock = companion_mock(Some(HURT)).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let now = recent(0);
+        let sex_ends = now + Duration::minutes(35);
+        s.put("having_sex_together", now - Duration::minutes(25), sex_ends)
+            .await;
+        let choice = s.ask_kind("bathe_together", recent(5)).await;
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Decline, now)
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "declined");
+        assert_eq!(s.tiers().await, (3, 4), "chemistry kept its tier");
+        let stored = s.ends_at("having_sex_together").await;
+        assert_eq!(stored, sex_ends, "the sex goes on");
+        assert!(stored > Utc::now());
     }
 
     /// Declining the invitation costs chemistry one tier and nothing else:
