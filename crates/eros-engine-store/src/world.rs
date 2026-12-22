@@ -249,7 +249,7 @@ impl<'a> WorldRepo<'a> {
                    AND NOT cs.archived \
              ) chat ON true \
              WHERE pi.owner_uid = $1 AND pi.status = 'active' \
-             ORDER BY chat.last_active_at DESC NULLS LAST, pi.created_at ASC \
+             ORDER BY chat.last_active_at DESC NULLS LAST, pi.created_at ASC, pi.id \
              LIMIT $2",
         )
         .bind(owner_uid)
@@ -1076,12 +1076,13 @@ mod tests {
             .unwrap();
             ids.push(id);
         }
-        // The first has an older session beside its newest one; the second's
-        // only session is newer still, but archived.
+        // ids[0] outranks ids[2] by its newest session, not its oldest; the
+        // only session of ids[1] is the newest of all, but archived.
         for (id, hours, archived) in [
             (ids[8], 1, false),
             (ids[0], 90, false),
             (ids[0], 5, false),
+            (ids[2], 10, false),
             (ids[1], 0, true),
         ] {
             sqlx::query(
@@ -1099,8 +1100,8 @@ mod tests {
 
         let roster = repo.list_active_roster(owner, 8).await.unwrap();
         let got: Vec<Uuid> = roster.iter().map(|r| r.instance_id).collect();
-        let mut want = vec![ids[8], ids[0]];
-        want.extend(&ids[1..7]);
+        let mut want = vec![ids[8], ids[0], ids[2], ids[1]];
+        want.extend(&ids[3..7]);
         assert_eq!(
             got, want,
             "ids[7], the last created without a session, is out"
