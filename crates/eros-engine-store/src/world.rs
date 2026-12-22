@@ -288,7 +288,7 @@ impl<'a> WorldRepo<'a> {
     }
 
     /// Persist one director round in a single transaction (spec §2.4):
-    /// reset purge (if `reset`) + retention delete + fragment inserts +
+    /// reset purge (if `reset` and there is a world to clear) + retention delete + fragment inserts +
     /// scheduled-post inserts + state update (seed_version++, last_run_at=
     /// now, claimed_at=NULL, worldview_hash stamped, worldview_set_at
     /// stamped iff `reset`). All-or-nothing: any failure rolls back and the
@@ -302,7 +302,9 @@ impl<'a> WorldRepo<'a> {
     /// caller's job (Task 6); this method just executes the purge + era
     /// stamp for whatever `reset` it is given. When `reset`, the purge below
     /// runs first in the same transaction, and `worldview_set_at` is bumped
-    /// to `now()` to mark the new era's start.
+    /// to `now()` to mark the new era's start. An owner whose rounds have
+    /// left neither a hash nor a seed has no earlier world: the round stamps
+    /// the era and deletes nothing, and the stories written before it stay.
     ///
     /// `claimed_at` is the ownership token from `claim_due`. The final state
     /// update is guarded on it (`AND claimed_at = $N`); if a newer sweeper
@@ -378,7 +380,17 @@ impl<'a> WorldRepo<'a> {
             .await?;
             return Err(sqlx::Error::RowNotFound);
         }
-        if reset {
+        // A seed with no hash is a round from before the hash was recorded.
+        let purge = reset
+            && sqlx::query_scalar(
+                "SELECT worldview_hash IS NOT NULL OR seed <> '{}'::jsonb \
+                 FROM engine.world_states WHERE owner_uid = $1",
+            )
+            .bind(owner_uid)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(false);
+        if purge {
             // Worldview changed (spec §2 reset inventory): the fictional
             // world restarts. Old fragments must stop injecting into chat;
             // scheduled-but-unpublished posts carry stale-era content and
@@ -1423,6 +1435,70 @@ mod tests {
         assert_eq!(n, 0, "fragment insert must roll back too");
     }
 
+    /// The story events left after a reset round of an owner who had one,
+    /// with `sql` run on the state row (`$1` = owner) before the claim.
+    async fn events_after_reset(pool: &PgPool, sql: &str) -> i64 {
+        let repo = WorldRepo { pool };
+        let owner = Uuid::new_v4();
+        enroll_without_worldview(pool, owner).await;
+        repo.ensure_states_for_enrollments().await.unwrap();
+        let inst = seed_instance(pool, owner, "P", "active").await;
+        sqlx::query(
+            "INSERT INTO engine.persona_story_events \
+             (owner_uid, instance_id, category, content, story_date) \
+             VALUES ($1, $2, 'work', '开店', current_date)",
+        )
+        .bind(owner)
+        .bind(inst)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(sql).bind(owner).execute(pool).await.unwrap();
+        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        repo.persist_round(
+            owner,
+            &serde_json::json!({"arc": "a"}),
+            &serde_json::json!({}),
+            &[],
+            &[],
+            Utc::now().date_naive(),
+            30,
+            "h",
+            true,
+            None,
+            token,
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar("SELECT count(*) FROM engine.persona_story_events WHERE owner_uid = $1")
+            .bind(owner)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_story_written_before_the_first_round_survives_it(pool: PgPool) {
+        let sql = "UPDATE engine.world_states SET last_run_at = NULL WHERE owner_uid = $1";
+        assert_eq!(events_after_reset(&pool, sql).await, 1);
+    }
+
+    /// An empty roster stamps the run and leaves no world behind.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_first_round_after_an_empty_roster_run_deletes_nothing(pool: PgPool) {
+        let sql = "UPDATE engine.world_states SET last_run_at = now() - interval '2 days' \
+                   WHERE owner_uid = $1";
+        assert_eq!(events_after_reset(&pool, sql).await, 1);
+    }
+
+    /// A round from before the hash was recorded left a seed and no hash.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_seed_with_no_hash_is_still_purged(pool: PgPool) {
+        let sql = "UPDATE engine.world_states SET seed = '{\"arc\": \"旧\"}' \
+                   WHERE owner_uid = $1";
+        assert_eq!(events_after_reset(&pool, sql).await, 0);
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn persist_round_reset_purges_world_and_story_data_keeps_published_posts(pool: PgPool) {
         let repo = WorldRepo { pool: &pool };
@@ -1483,6 +1559,7 @@ mod tests {
         .bind(owner).bind(inst).bind(old_event).bind(format_vector(&unit_embedding(2)))
         .execute(&pool).await.unwrap();
 
+        ran_with_hash(&pool, owner, "25 hours", Some("oldhash")).await;
         let wv_at = worldview_updated_at(&pool, owner).await;
         let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
         let (_o, token) = claimed[0];
@@ -1629,6 +1706,7 @@ mod tests {
              VALUES ($1, $2, 'work', '必须幸存', current_date)",
         )
         .bind(owner).bind(inst).execute(&pool).await.unwrap();
+        ran_with_hash(&pool, owner, "25 hours", Some("oldhash")).await;
         let wv_at = worldview_updated_at(&pool, owner).await;
         let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
         let (_o, token1) = claimed[0];
