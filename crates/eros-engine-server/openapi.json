@@ -3116,7 +3116,7 @@
             }
           },
           "422": {
-            "description": "`response` is not `accept` or `decline`, or another malformed body field"
+            "description": "`response` is not `accept` or `decline`, an unsupported `image.aspect_ratio`, or another malformed body field"
           },
           "429": {
             "description": "per-user in-flight cap reached"

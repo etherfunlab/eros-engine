@@ -73,7 +73,8 @@ use crate::routes::companion::{
     LlmAuditDto, PromptTraitDto,
 };
 use crate::routes::companion_stream::{
-    resolve_text_turn, validate_tier, AffinityScopeDto, ImageReplyParams, StreamPreErrorBody,
+    resolve_text_turn, validate_image_params, validate_tier, AffinityScopeDto, ImageReplyParams,
+    StreamPreErrorBody,
 };
 use crate::routes::dto::{sse_response, wants_stream, AffinitySnapshot};
 use crate::routes::session_events::{EventImageParams, EventView};
@@ -329,8 +330,8 @@ fn invalid_payload(message: String) -> AppError {
         (status = 403, body = StreamPreErrorBody),
         (status = 404, body = StreamPreErrorBody),
         (status = 409, body = StreamPreErrorBody),
-        (status = 422, description = "`response` is not `accept` or `decline`, or another \
-            malformed body field"),
+        (status = 422, description = "`response` is not `accept` or `decline`, an unsupported \
+            `image.aspect_ratio`, or another malformed body field"),
         (status = 429, description = "per-user in-flight cap reached")
     ),
     security(("bearer" = []))
@@ -462,6 +463,8 @@ async fn resolve_choice(
         .map_err(|e| invalid_payload(e.to_string()))?;
     let audit =
         validate_llm_audit(req.audit.clone()).map_err(|e| invalid_payload(e.to_string()))?;
+    // Whatever the kind or the answer, as the events route does.
+    validate_image_params(req.image.clone().map(ImageReplyParams::from).as_ref())?;
     let (_session, persona, instance_id) =
         resolve_text_turn(state, session_id, user_id, "life choices").await?;
 
@@ -3526,5 +3529,56 @@ mod tests {
             !composer_calls(&mock).await.is_empty(),
             "the composer was asked"
         );
+    }
+
+    /// An unsupported `image.aspect_ratio` is refused as on the events route,
+    /// on an accept and on a decline, before anything is written.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unsupported_aspect_ratio_is_refused_with_nothing_written(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        for response in [LifeChoiceAnswer::Accept, LifeChoiceAnswer::Decline] {
+            let s = scene(&pool).await;
+            let choice = s.ask_kind("bathe_together", recent(30)).await;
+            let axes = s.axes().await;
+            let tiers = s.tiers().await;
+
+            let err = respond_at(
+                &state,
+                s.session_id,
+                choice,
+                s.user_id,
+                LifeChoiceRespondRequest {
+                    image: Some(EventImageParams {
+                        aspect_ratio: Some("2:1".into()),
+                        ..Default::default()
+                    }),
+                    ..answer(response)
+                },
+                recent(0),
+            )
+            .await
+            .expect_err("refused");
+
+            assert!(
+                matches!(
+                    err,
+                    AppError::StreamPre(StreamPreError {
+                        status: StatusCode::UNPROCESSABLE_ENTITY,
+                        code: "unprocessable",
+                        ..
+                    })
+                ),
+                "{response:?}: {err:?}"
+            );
+            assert_eq!(s.row(choice).await, ("pending".into(), None, None));
+            assert!(s.events().await.is_empty(), "{response:?}");
+            assert_eq!(s.axes().await, axes, "{response:?}");
+            assert_eq!(s.tiers().await, tiers, "{response:?}");
+            assert!(s.drops().await.is_empty(), "{response:?}");
+            assert!(s.life_choice_rows().await.is_empty(), "{response:?}");
+        }
+        assert!(calls(&mock).await.is_empty(), "no reply, no composer");
     }
 }
