@@ -3228,6 +3228,52 @@ gate as `GET`.
 The engine trusts the caller on these routes. A caller that sells items keeps
 its clients from reaching `POST` and `DELETE` directly.
 
+### Persona relations
+
+What two of the user's personas are to each other
+([Relations between personas](world-system.md#relations-between-personas)). The
+path is symmetric: either persona can come first. An unknown or archived
+instance on either side is `404`, another user's `403`.
+
+#### `GET /v2/comp/instance/{instance_id}/relations`
+
+Her relations with active personas, the newest update first.
+
+```json
+{"relations": [
+  {"instance_id": "…", "name": "Bo",
+   "frith": {"content": "Ada is Bo's boss", "kin": false, "updated_at": "…"},
+   "philia": {
+     "status": "partner", "cold_war": false,
+     "last_event": {"content": "…", "at": "…"},
+     "to_other": {"bond_label": "close_friend", "chemistry_label": "spark",
+                  "composed_relation": "best_buddy"},
+     "from_other": {"bond_label": "friend", "chemistry_label": "crush",
+                    "composed_relation": "cherished_crush"}}}
+]}
+```
+
+- `instance_id` and `name` are the other persona's.
+- `frith` is the fixed text, or `null`.
+- `philia` is what grew between them in the World system, or `null`: when they
+  never met there, and for a user who is not enrolled. `to_other` is what this
+  persona feels for the other, `from_other` the reverse. The keys are those of
+  the [affinity](affinity-model.md) endpoints; there are no scores.
+  `composed_relation` is `null` when the two tiers add up to no name, and
+  `chemistry_label` between family (`kin`).
+
+#### `PUT /v2/comp/instance/{instance_id}/relations/{other_instance_id}/frith`
+
+Body `{"content": "…", "kin": false}`: creates the pair's Frith or replaces it,
+and returns it. `content` is 1–200 chars after trim, without line-break or
+control characters, and describes both of them, by name where the direction
+matters. `kin` marks family and defaults to `false`. `422` for a bad `content`,
+the same instance twice, or a [BYOC](byoc.md) instance.
+
+#### `DELETE /v2/comp/instance/{instance_id}/relations/{other_instance_id}/frith`
+
+`204`; `404` when the pair has none. No route writes or deletes Philia.
+
 ### `DELETE /comp/instance/{instance_id}/sessions`
 
 Soft-delete every session this user holds with one persona instance. The instance's `owner_uid` MUST match the JWT's user_id; otherwise 403. An unknown instance is 404 — unlike the profile route above, a dormant (`status <> 'active'`) instance is accepted, because a client may clear the conversations of a relationship it has already marked over.
@@ -4001,6 +4047,7 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/voice.rs` — voice-channel turn (`voice/{session_id}/turn/stream`)
 - `crates/eros-engine-server/src/routes/persona.rs` — standalone image-prompt composition (`/persona/{instance_id}/image/compose`)
 - `crates/eros-engine-server/src/routes/byoc.rs` — BYOC key lifecycle (`v2/comp/byoc/init`, `v2/comp/byoc/create`); `crates/eros-engine-server/src/byoc.rs` holds admission, the ticket and card opening
+- `crates/eros-engine-server/src/routes/relations.rs` — what two of the user's personas are to each other (`v2/comp/instance/{instance_id}/relations*`)
 - `crates/eros-engine-server/src/routes/world_roster.rs` — who is in the user's world (`/world/{user_id}/roster`)
 - `crates/eros-engine-server/src/routes/world_town.rs` — World Town feed and comments (`/world/town/*`)
 - `crates/eros-engine-server/src/routes/bff/companion.rs` — BFF `/bff/v1/comp/chat/*`

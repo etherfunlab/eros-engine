@@ -355,6 +355,7 @@ What a deletion does not reach:
 | `human_profile_state` (first: it is the lock that serializes the erase against an in-flight rebuild write), `user_metadata` (the user's [fame](affinity-model.md#fame)), `human_facts`, `human_insights`, `human_insights_snapshot`, `companion_insights_snapshot` | `user_id` |
 | `companion_memories` | `user_id` (profile and relationship layers) |
 | `world_memories`, `world_states`, `world_enrollments`, `world_posts` (comments go with their post), `persona_story_insights`, `persona_story_memories`, `persona_story_events` | `owner_uid` |
+| `persona_philia_events`, `persona_philias`, `persona_friths` ([relations between her personas](world-system.md#relations-between-personas)) | the user's persona instances |
 | `user_insights`, `user_insights_snapshot`, `character_insights`, `character_insights_snapshot`, `chat_scene_state` (her stored place and outfit) | the user's persona instances (`persona_instances.owner_uid`) |
 | `relationship_scan_state` (first of the four: the relationship scan's writes check it under a row lock, so a write in flight lands before the deletes that remove it, and a later one writes nothing), `relationship_episodes`, `relationship_arcs`, `relationship_journal` | the user's persona instances |
 

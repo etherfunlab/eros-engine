@@ -2465,6 +2465,45 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 这几条路由上 engine 信任调用方。如果调用方出售物品，就要拦住 client 直接调用 `POST` 和 `DELETE`。
 
+### 角色关系
+
+同一用户的两个角色是什么关系（见[角色之间的关系](world-system.zh.md#角色之间的关系)）。路径是对称的，哪个角色在前都可以。
+任一侧的实例不存在或已归档时返回 `404`，属于别的用户时返回 `403`。
+
+#### `GET /v2/comp/instance/{instance_id}/relations`
+
+她与各个活跃角色的关系，最近更新的在前。
+
+```json
+{"relations": [
+  {"instance_id": "…", "name": "云",
+   "frith": {"content": "若岚是云的上司", "kin": false, "updated_at": "…"},
+   "philia": {
+     "status": "partner", "cold_war": false,
+     "last_event": {"content": "…", "at": "…"},
+     "to_other": {"bond_label": "close_friend", "chemistry_label": "spark",
+                  "composed_relation": "best_buddy"},
+     "from_other": {"bond_label": "friend", "chemistry_label": "crush",
+                    "composed_relation": "cherished_crush"}}}
+]}
+```
+
+- `instance_id` 和 `name` 是另一个角色的。
+- `frith` 是固定文本，没有时为 `null`。
+- `philia` 是两人在世界系统里长出来的关系；从没在那里来往过、或用户没有注册时为 `null`。`to_other` 是这个角色对
+  对方的感情，`from_other` 相反。键与[好感度](affinity-model.zh.md)端点相同，不含分数。两档组合没有名字时
+  `composed_relation` 为 `null`；家人（`kin`）之间 `chemistry_label` 为 `null`。
+
+#### `PUT /v2/comp/instance/{instance_id}/relations/{other_instance_id}/frith`
+
+请求体 `{"content": "…", "kin": false}`：新建或替换这一对的 Frith，并返回它。`content` 去掉首尾空白后 1–200 字，
+不含换行和控制字符，同时描述两个人，需要分方向时写名字。`kin` 表示家人，默认 `false`。`content` 不合要求、两侧是同一个
+实例、或其中有 [BYOC](byoc.zh.md) 实例时返回 `422`。
+
+#### `DELETE /v2/comp/instance/{instance_id}/relations/{other_instance_id}/frith`
+
+返回 `204`；这一对没有 Frith 时返回 `404`。没有路由能写入或删除 Philia。
+
 ### `DELETE /comp/instance/{instance_id}/sessions`
 
 软删除这个用户与某个 persona instance 之间的全部 session。该 instance 的 `owner_uid` **必须**等于 JWT 的 user_id；否则 403。未知 instance 返回 404 —— 与上面的画像路由不同，已休眠（`status <> 'active'`）的 instance 是接受的：客户端可能先标记关系结束、再来清对话。
@@ -3128,6 +3167,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/voice.rs`——语音频道轮（`voice/{session_id}/turn/stream`）
 - `crates/eros-engine-server/src/routes/persona.rs`——独立图片提示词合成（`/persona/{instance_id}/image/compose`）
 - `crates/eros-engine-server/src/routes/byoc.rs`——BYOC 密钥生命周期（`v2/comp/byoc/init`、`v2/comp/byoc/create`）；`crates/eros-engine-server/src/byoc.rs` 负责准入、ticket 和卡片打开
+- `crates/eros-engine-server/src/routes/relations.rs`——同一用户的两个角色是什么关系（`v2/comp/instance/{instance_id}/relations*`）
 - `crates/eros-engine-server/src/routes/world_roster.rs`——用户的世界里有谁（`/world/{user_id}/roster`）
 - `crates/eros-engine-server/src/routes/world_town.rs`——World Town 信息流与评论（`/world/town/*`）
 - `crates/eros-engine-server/src/routes/bff/companion.rs`——BFF `/bff/v1/comp/chat/*`

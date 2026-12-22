@@ -180,9 +180,12 @@ POST /v2/comp/group/{gid}/message/stream
 [群聊]
 你现在在群聊「{title}」里。          ← 没有标题时是：你现在在一个群聊里。
 在场的还有：
-- {name}：{personality}            ← 没有 personality 时是：- {name}
+- {name}：{personality}；{relation}  ← 各自有才出现；都没有时是：- {name}
 只说你自己的话，不替别人说话，不在开头写名字。
 ```
+
+`{relation}` 是那位成员对发言者来说是什么人，只取发言者自己这一边（见[角色之间的关系](world-system.zh.md#角色之间的关系)）。
+不在群里的角色不会被提到。
 
 群里只有这位发言者时，`在场的还有：` 那一行和后面的列表换成一行 `群里只有你和对方。`
 
@@ -274,6 +277,9 @@ params = { reasoning = { effort = "medium" } }
 [成员]
 - m1：{name}（{personality}）bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档
 - m2：{name} bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档   ← 没有 personality 就没有 （…）
+[成员关系]                                             ← 仅在有两位成员存在关系时
+- m1 与 m2：{frith}。现在是{status}（正在冷战）。m1 眼中：{relation}；m2 眼中：{relation}   ← 每一部分有才出现
+各人的心意只有本人知道，不要写进别人的 inner_state。
 [图片能力] 本轮可发图={是|否}
 [同框] 发图的发言人可用 with 指定一位同框成员（m1/m2），独自一人或不发图时为 null   ← 仅在本轮可发图时；列的是本轮入座的代号
 [最近群聊]
@@ -385,4 +391,4 @@ reaction 也不影响亲密度。`probability = 0.25` 时，七人群平均每�
 - 按好感度加权的必说 / 可说骰子。
 - 转录里的进群 / 退群提示行：名单本身说明了谁在场。
 - 对群 session 做 dreaming。
-- 角色与角色之间的关系状态。
+- 用群聊改变角色之间的关系：发言者和导演会读到它，只有世界导演的回合会改变它。

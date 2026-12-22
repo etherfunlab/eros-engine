@@ -232,9 +232,13 @@ a speaker writes carries `speaker_session_id`.
 [群聊]
 你现在在群聊「{title}」里。          ← 你现在在一个群聊里。 when untitled
 在场的还有：
-- {name}：{personality}            ← - {name} when no personality
+- {name}：{personality}；{relation}  ← each only when there is one; - {name} when neither
 只说你自己的话，不替别人说话，不在开头写名字。
 ```
+
+`{relation}` is what that member is to the speaker, from her own side
+([Relations between personas](world-system.md#relations-between-personas)). A
+persona who is not in the group is not mentioned.
 
 A speaker alone in the group gets `群里只有你和对方。` in place of the
 `在场的还有：` line and its list.
@@ -346,6 +350,9 @@ section is omitted when it has nothing to say.
 [成员]
 - m1：{name}（{personality}）bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档
 - m2：{name} bond={bond_key} chemistry={chem_key} 亲密度=第 {rung} 档   ← no personality ⇒ no （…）
+[成员关系]                                             ← only when two members have a relation
+- m1 与 m2：{frith}。现在是{status}（正在冷战）。m1 眼中：{relation}；m2 眼中：{relation}   ← each part only when it exists
+各人的心意只有本人知道，不要写进别人的 inner_state。
 [图片能力] 本轮可发图={是|否}
 [同框] 发图的发言人可用 with 指定一位同框成员（m1/m2），独自一人或不发图时为 null   ← only when a picture is available; the handles seated this turn
 [最近群聊]
@@ -508,4 +515,4 @@ them, for 1:1 and groups alike.
 - Must-speak / may-speak dice weighted by affinity.
 - Join and leave lines in transcripts: the roster states who is present.
 - Dreaming over group sessions.
-- Persona-to-persona relationship state.
+- A group turn moving what two personas are to each other: speakers and director read it, and only the world director's round changes it.

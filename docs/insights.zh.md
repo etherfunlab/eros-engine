@@ -355,6 +355,7 @@ genome 写入子树创建、覆盖角色 genome，不导出任何东西；本节
 | `human_profile_state`（最先删：它是把抹除与进行中的重建写入串行化的那把锁）、`user_metadata`（该用户的 [fame](affinity-model.zh.md#fame)）、`human_facts`、`human_insights`、`human_insights_snapshot`、`companion_insights_snapshot` | `user_id` |
 | `companion_memories` | `user_id`（画像层与关系层） |
 | `world_memories`、`world_states`、`world_enrollments`、`world_posts`（评论随帖子一起走）、`persona_story_insights`、`persona_story_memories`、`persona_story_events` | `owner_uid` |
+| `persona_philia_events`、`persona_philias`、`persona_friths`（[角色之间的关系](world-system.zh.md#角色之间的关系)） | 该用户的 persona 实例 |
 | `user_insights`、`user_insights_snapshot`、`character_insights`、`character_insights_snapshot`、`chat_scene_state`（她存下的地方和穿着） | 该用户的角色实例（`persona_instances.owner_uid`） |
 | `relationship_scan_state`（四张里最先删：关系扫描的写入会在行锁下检查它，所以进行中的写入先落地、再被后面的删除删掉，之后才到的写入什么都不写）、`relationship_episodes`、`relationship_arcs`、`relationship_journal` | 该用户的角色实例 |
 

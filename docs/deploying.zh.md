@@ -264,6 +264,12 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
 | `WORLD_STORIES_DISABLED=true` | 仅故事：不跑生活轮、不注入 `[world_stories]`；记忆照常运行 |
 | `WORLD_STORIES_PROMPT_DISABLED=true` | 生活照常模拟，但不动聊天 prompt（灰度阀门） |
 
+[角色之间的关系](world-system.zh.md#角色之间的关系)是唯一不需要这些的部分：每个聊天回合都会小读一次客户端写下的
+文本，有内容时 prompt 才会变。角色之间长出来的关系跟随上面的开关。migration `0102` 与 `0103` 存放回合的等待时间和
+三张关系表，先跑 `migrate` 再启动带它们的镜像。没有这些表和列时：回复读不到关系并记一条警告，导演回合与故事回合失败，
+关系路由返回 `500`，擦除路由在提交墓碑之后失败（表建好后再调用一次即可完成擦除）。见
+[v3.2.1 迁移指南](migrating/v3-2-1-persona-relations-and-world-rounds.md)。
+
 成本形状：每个注册 owner 每 `interval_hours` 一次导演调用，不管有没有自定义世界观，
 外加（仅小镇）按活动触发的每小时评论轮和按 owner 限额的回复，外加（仅
 故事）按各自节奏跑的按实例生活轮。没人互动的世界恰好只花导演那一次调用，
