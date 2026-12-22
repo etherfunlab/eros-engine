@@ -256,15 +256,15 @@ While the pair's Frith has `kin = true`, both chemistry lines read as 0 and
 romantic statuses read without their romance: `dating`, `engaged` and `ex` as
 `none`, `fwb` as `partner`, `situationship` as `peer`. Settlement works from
 these readings and stores them; `intimacy` and `tension` grades are ignored
-and only `partner_up` and `break_up` can be asked. This is the one closed
-gate in the design.
+and only `partner_up` and `break_up` can be asked.
 
 ### 7.2 One settlement
 
 For each direction, from its position before the round:
 
 1. Grades go through `grade_turn` with the deployment's affinity tuning, no
-   rule deltas, no pending balance (threshold 0), boost 1.0.
+   rule deltas, no pending balance (threshold 0), boost 1.0. §7.5 then bounds
+   what chemistry may gain.
 2. While a cold war is on, positive line deltas are halved.
 3. `cap_line_shift` holds each line to one tier per round.
 4. The status ask, if any, is settled (§7.3), and its cost applied.
@@ -284,7 +284,7 @@ write.
 `confess`, `partner_up`, `propose` and `break_up`, on the transition table of
 `relationship::settle`. An ask is open from one side when
 `StatusAsk::asked_from` allows it and, on that side's own direction before
-the round:
+the round (§7.5 can close `confess` and `propose`):
 
 | ask | needs |
 |---|---|
@@ -319,14 +319,24 @@ it on.
 
 ### 7.5 When she is with the user
 
-*(Open for the owner; proposed as follows.)* While a persona's status with
-the user is `dating`, `fwb`, `situationship` or `engaged`:
+Her status with the user, read at the round from her 1:1 session, bounds her
+own chemistry toward other personas *(owner)*:
 
-- her chemistry toward other personas does not rise (it can fall);
-- she makes and accepts no `confess` or `propose` with another persona.
+| her status with the user | her chemistry toward another persona | `confess`, `propose` |
+|---|---|---|
+| `dating`, `engaged` | does not rise; can fall | makes none, accepts none |
+| `fwb`, `situationship` | moves, held at tier 4 at most | makes none, accepts none |
+| `ex` | open | open |
+| `none`, `partner`, `peer` | open *(proposed)* | open *(proposed)* |
 
-Others may still fall for her. Bond is unaffected. The status is read at the
-round, from her 1:1 session.
+- Others may still fall for her: only her own direction is bounded. An ask to
+  her is not in `open_asks` either, so one the director writes anyway is
+  discarded and costs the asker nothing.
+- Bond is never affected.
+- Nothing is undone. Chemistry already above the cap stays where it is and
+  does not rise, and a status two personas already have stands *(proposed)*.
+- A `start` is exempt: it reads the Frith, which is the caller's own word
+  *(proposed)*.
 
 ### 7.6 Writing
 
@@ -397,7 +407,8 @@ it does nothing. Philia follows the World system's own. An operator's
 
 ## 11. Order of work
 
-After #738–#742, one pull request at a time:
+After life choices 2.0 is finished and #738–#742 are in `dev`, one pull request
+at a time:
 
 1. Tables, erasure, Frith routes, and Frith's readers in chat, groups and the
    stories director.
