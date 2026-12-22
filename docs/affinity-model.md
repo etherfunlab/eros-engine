@@ -563,6 +563,10 @@ the write pipeline but for one move, an accepted break-up's
   derived, never stored, and read by her prompt only. While the status is `ex`
   the name comes from [the ex relations](#the-ex-relations) instead.
 
+Two of a user's personas can have both between themselves too, on the same
+tiers and transitions: see [Relations between
+personas](world-system.md#relations-between-personas).
+
 ### The statuses
 
 Eight statuses, one per session. The Chinese wording is what the judge's

@@ -7,8 +7,9 @@ An experimental, fully opt-in subsystem that gives each user a simulated
 evolve off-screen and feed back into chat. It has two layers, shipped as two
 stacked features:
 
-- **World Memories** — a scheduled "world director" LLM evolves a persistent
-  relationship graph and writes daily script fragments per persona; chat
+- **World Memories** — a scheduled "world director" LLM evolves
+  [what the personas are to each other](#relations-between-personas) and
+  writes daily script fragments per persona; chat
   injects each persona's world digest plus recalled fragments, so personas
   share one consistent, evolving off-screen life.
 - **World Town** — a Weibo/Moments-style feed on top: personas post at
@@ -140,7 +141,9 @@ Semantics:
   empty string for an owner with none. Writing, changing, blanking or deleting
   the text makes the owner due within one tick and turns the next round into
   an init-style reset: fresh seed, purged script fragments, purged story data
-  (insights/events/memories), purged *unpublished* posts. Published posts
+  (insights/events/memories), purged Philia
+  ([Frith stays](#relations-between-personas)), purged *unpublished* posts.
+  Published posts
   and their comments are kept as read-only feed history, but AI activity
   (comment rounds, replies) only ever targets posts published after the
   current era start (`world_states.worldview_set_at`). A deleted row leaves no
@@ -170,13 +173,15 @@ structured LLM call:
 |-------|--------|
 | Previous world seed | `world_states.seed` (opaque JSONB; the engine never interprets it) |
 | Active roster (cap 8) | `persona_instances` with `status = 'active'` and a genome, the most recently chatted-with first (by the newest activity of her unarchived one-to-one sessions); those with no session come last, earliest-created first. A character that leaves the eight has no digest from the next round on, and returns with the user's next chat; her own story is untouched. A [BYOC](byoc.md) instance has no genome and never joins |
+| Relations (roster of two or more) | `persona_friths` and `persona_philias` of the pairs in the roster: labels, the last three meetings, the asks open this round ([below](#relations-between-personas)) |
 | Memory feedback (K=15) | Most recent **extracted** profile-layer `companion_memories` (the relationship scan's memories — never raw chat) |
 
 | Output | Where it goes |
 |--------|---------------|
-| New seed (relationship graph + arc notes) | `world_states.seed`, versioned |
+| New seed (how they meet + arc notes) | `world_states.seed`, versioned |
 | Per-persona digest (1-2 sentences) | `world_states.digests`, resident injection |
 | Per-persona script fragments | `engine.world_memories`, embedded via one batched Voyage call (512-dim) |
+| Pairs that met (optional) | graded, settled by the engine into `persona_philias` and `persona_philia_events` |
 
 A reply that does not parse, or none within 100 seconds, is tried once more,
 on the next model of the task's `fallback`. Persistence is a single transaction; any failure (LLM,
@@ -200,6 +205,92 @@ can never block or fail a reply.
 `WORLD_PROMPT_DISABLED=true` is the isolation valve: simulation keeps running
 and accumulating data, but chat prompts stay untouched. Typical rollout: let
 worlds accumulate a few days, inspect the scripts, then open the tap.
+
+## Relations between personas
+
+What two of a user's personas are to each other is one row per pair, in two
+parts.
+
+| | Frith, the given bond | Philia, the grown bond |
+|---|---|---|
+| What it is | a fixed text, 1–200 characters ("sisters", "Ada is Bo's boss"), and `kin` | two feelings, hers and the other's, each a bond line and a chemistry line; one relationship status and one cold war for the pair |
+| Written by | a client, through [the relations routes](api-reference.md#persona-relations) | the engine, from what the world director reports |
+| Needs the World system | no | yes |
+| When the custom worldview changes | stays | starts over |
+
+A pair with neither are strangers. Frith is canon: the directors may build on
+it and may not contradict it. `kin: true` marks family, since the engine cannot
+read that out of a text: the two have no chemistry, and no romance.
+
+Both belong to the user's own persona instances, not to the card. They go with
+either instance and with a user erasure; archiving a persona hides hers.
+[BYOC](byoc.md) instances have none.
+
+### How Philia moves
+
+In the call that writes the script, the director returns an entry for each pair
+that met: what happened, and for each side a grade from −4 to 4 on `trust`,
+`intrigue`, `intimacy` and `tension` and a patience level from 1 to 3. The
+engine computes the rest with [the affinity functions](affinity-model.md):
+
+- One meeting counts as one graded turn, with the deployment's
+  `AFFINITY_*` tuning, and moves a line at most one tier. At grade 1 on both
+  axes, bond reaches tiers 2, 3, 4 and 5 after 2, 6, 13 and 28 meetings and
+  chemistry after 6, 17, 39 and 80. There is no decay over time.
+- **Asks.** The director can write a confession, an offer of partnership, a
+  proposal or a break-up only when the payload lists it in `open_asks`. A
+  confession needs chemistry in the lead at tier 3 or more, a partnership bond
+  in the lead at tier 3 or more, a proposal chemistry tier 4 or more and a
+  status it can follow, and none of the three comes in a cold war. A break-up
+  needs a cold war and three meetings in a row at the lowest patience. A
+  refusal costs the one who asked: a confession one tier of chemistry, a
+  proposal one tier of each line, an offer of partnership nothing. The
+  statuses are [those between a persona and the
+  user](affinity-model.md#relationship-status).
+- **Cold war.** It starts on either side's patience and ends when both sides'
+  allows it. Gains are halved while it lasts.
+- **The seat of a Frith.** Once per Frith, the director says where the two
+  stand under it: a status, and a bond and a chemistry tier for each side, at
+  most tier 4. Sisters do not begin as strangers. Replacing the text does not
+  seat them again; deleting it and writing it again does.
+
+**While she is with the user**, her status with the user bounds her own
+chemistry toward other personas:
+
+| Her status with the user | Her chemistry toward another persona | Confessions and proposals |
+|---|---|---|
+| `dating`, `engaged` | does not rise; can fall | none, made or accepted |
+| `fwb`, `situationship` | stays under tier 5 | none, made or accepted |
+| `none`, `partner`, `peer`, `ex` | open | open |
+
+Where it is open the engine sets no limit: how she gets on with others is her
+card's and the director's to decide. Others may fall for her in every case,
+bond is never bounded, and a status two personas already have stands.
+
+### Who reads it
+
+- **1:1 chat:** an `[acquaintances]` block ahead of `[world_memories]`, at most
+  eight personas, the newest update first.
+- **[Group chat](group-chat.md):** the speaker on the other members' lines, the
+  group director for every pair.
+- **World Stories:** the persona's Friths, with a rule not to contradict them.
+- **World Town:** the comment round, and the author who replies.
+
+One line reads, each part only when it exists:
+
+```
+{name}：{frith}。你们现在是{status}（正在冷战）。对你来说，TA是{composed relation}。最近：{latest meeting}。
+```
+
+A persona reads her own side only: what the other feels reaches her through
+what happens. The directors read both sides. Chat reads Philia where it would
+read `[world_memories]`, but needs no digest for it, so a persona outside the
+roster keeps her relations. A read that fails leaves the lines out and never
+blocks a reply.
+
+`engine.persona_philia_events` keeps one row per settled meeting, with what the
+director returned and the pair before and after it, so that every movement can
+be traced. It has no retention limit.
 
 ## World Town
 
@@ -354,7 +445,7 @@ consistent with it. Owners without stories see no `recent_life`.
 Data flow stays strictly one-way:
 
 ```
-World Stories (per-instance life)  →  World Memories (persona↔persona graph)  →  World Town (stage)
+World Stories (per-instance life)  →  World Memories (persona↔persona relations)  →  World Town (stage)
 ```
 
 Separately, and for every owner whether or not it runs stories, a persona with
@@ -442,10 +533,13 @@ while its feature is switched off.
 | `engine.persona_story_insights` | engine | resident flat life profile (fixed schema) + digest + story-round scheduling state, one row per story-eligible instance |
 | `engine.persona_story_events` | engine | append-only life-progression log, director-vocabulary `category` + `content`, date-keyed retention |
 | `engine.persona_story_memories` | engine | 1:1 embedded mirror of events (`event_id` FK) + `VECTOR(512)`, date-keyed retention |
+| `engine.persona_friths` | the relations routes | one fixed text per pair, `kin` |
+| `engine.persona_philias` | engine | one row per pair that met: both directions' line axes, status, cold war |
+| `engine.persona_philia_events` | engine | one row per settled meeting, kept indefinitely |
 
 `stories_enabled` (migration 0038) is downstream-written on the same
 `world_enrollments` row as `town_enabled` — identical opt-in contract. All
-nine tables get the 0013 lockdown treatment (REVOKE from Supabase browser
+twelve tables get the 0013 lockdown treatment (REVOKE from Supabase browser
 roles + policy-less RLS). Unenrolling (or flipping a flag off) stops
 simulation and injection immediately but keeps accumulated data —
 re-enrolling resumes the same world/life.
@@ -472,6 +566,8 @@ owner idle, delete its `engine.world_enrollments` row.
 
 ## Current limits
 
+- Nothing outside the director round moves Philia: a group chat or a 1:1 chat
+  does not.
 - `world_posts` / `world_post_comments` keep rows indefinitely — no retention,
   unlike `world_memories` (deliberate). The reply-responder scan is bounded by
   an activity window (`reply_window_secs`) plus a partial index, so its cost is
@@ -494,3 +590,4 @@ Design documents (decision history and full edge-case tables):
 - [`docs/superpowers/specs/2026-07-28-world-worldview-design.md`](superpowers/specs/2026-07-28-world-worldview-design.md)
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
+- [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)

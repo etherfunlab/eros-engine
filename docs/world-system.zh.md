@@ -6,8 +6,8 @@
 拥有的角色组成，角色之间的关系与日常生活在屏幕外持续演化，并回流到聊天中。
 它分两层，作为两个叠加的特性交付：
 
-- **World Memories（世界记忆）**——一个定时运行的「世界导演」LLM 演化持久的
-  关系图谱，并为每个角色写下当期剧本片段；聊天时注入该角色的世界摘要与召回的
+- **World Memories（世界记忆）**——一个定时运行的「世界导演」LLM 演化
+  [角色之间的关系](#角色之间的关系)，并为每个角色写下当期剧本片段；聊天时注入该角色的世界摘要与召回的
   剧本片段，让所有角色共享一条连贯、持续演化的屏幕外生活线。
 - **World Town（小镇动态）**——在其上叠加的朋友圈式贴文流：角色按剧本安排的
   时间发贴、互相评论；用户留言时，贴文作者会回复。
@@ -107,7 +107,7 @@ World Town 额外需要**全部**满足：
 - **注册就是开关。** 已注册的 owner，不管有没有自定义世界观，都会有 World Memories 导演回合、故事回合，以及小镇的评论和回复扫描。
 - **自定义文本变更 = 重置。** 引擎每轮记录自定义文本的 SHA-256（`world_states.worldview_hash`），没有自定义文本的 owner 记的是空字符串的。
   写入、修改、清空或删除这段文本，都会让该 owner 在一个 tick 内到期，并把下一轮变成 init 式重置：seed 重新推演，剧本片段、
-  故事数据（insights/events/memories）、**未发布**贴文全部清除。已发布贴文及其评论保留为只读历史，但 AI 活动（评论轮、回复）
+  故事数据（insights/events/memories）、Philia、**未发布**贴文全部清除（[Frith 保留](#角色之间的关系)）。已发布贴文及其评论保留为只读历史，但 AI 活动（评论轮、回复）
   只会作用于当前纪元起点（`world_states.worldview_set_at`）之后发布的贴文。删掉这一行之后没有时间戳可比，所以靠记下的哈希发现，
   前提是该 owner 有活跃的角色。
 - **角色卡不触发重置。** 卡上的 `setting` 改了不会重置世界，角色加入或离开名单也不会：下一轮读到新的 `world` 字段，从同一份 seed 接着往下演。
@@ -127,13 +127,15 @@ LOCKED` 加 30 分钟过期回收，并以认领所有权 token 守卫，卡死�
 |------|------|
 | 上一轮世界种子 | `world_states.seed`（不透明 JSONB；引擎从不解读） |
 | 活跃角色名单（上限 8） | `persona_instances` 中 `status = 'active'` 且有 genome 的实例，最近聊过的优先（看她未归档的一对一会话里最新的活跃时间）；没有会话的排在最后，按创建先后。掉出前八的角色从下一轮起没有 digest，用户再和她聊就会回来；她自己的故事不受影响。[BYOC](byoc.zh.md) 实例没有 genome，从不入选 |
+| 关系（名单至少两人） | 名单内各对的 `persona_friths` 与 `persona_philias`：标签、最近三次来往、本轮开放的请求（[见下](#角色之间的关系)） |
 | 记忆回流（K=15） | 最近的**抽取版**画像层 `companion_memories`（关系扫描写下的画像记忆——绝非原始聊天） |
 
 | 输出 | 去向 |
 |------|------|
-| 新种子（关系图谱 + 剧情弧线） | `world_states.seed`，带版本号 |
+| 新种子（如何相遇 + 剧情弧线） | `world_states.seed`，带版本号 |
 | 每角色摘要（1-2 句） | `world_states.digests`，常驻注入 |
 | 每角色剧本片段 | `engine.world_memories`，经一次批量 Voyage 调用嵌入（512 维） |
+| 本轮有来往的各对（可选） | 导演打分，引擎结算后写入 `persona_philias` 与 `persona_philia_events` |
 
 解析不了、或 100 秒内没有回来的回复会换任务 `fallback` 里的下一个模型再试一次。持久化是单个事务；任何失败
 （LLM、解析、嵌入、DB）完整回滚并释放认领，该 owner 要等一段时间才再试：连续第一次失败后等
@@ -150,6 +152,68 @@ Voyage 调用。enrollment 检查搭同一条查询，注入永远不会阻塞�
 
 `WORLD_PROMPT_DISABLED=true` 是隔离阀：模拟照常运行、数据照常积累，但聊天
 prompt 不受影响。典型上线节奏：先让世界积累几天，检查剧本，再打开阀门。
+
+## 角色之间的关系
+
+同一个用户的两个角色是什么关系，每一对记一行，分两部分。
+
+| | Frith，既定的关系 | Philia，长出来的关系 |
+|---|---|---|
+| 内容 | 一段固定文本，1–200 字（「姐妹」「若岚是云的上司」），外加 `kin` | 两个方向的感情，各有一条 bond 线和一条 chemistry 线；整对共有一个关系状态和一个冷战标记 |
+| 谁写 | 客户端，经[关系路由](api-reference.zh.md#角色关系) | 引擎，依据世界导演报告的来往 |
+| 是否需要世界系统 | 不需要 | 需要 |
+| 自定义世界观变更时 | 保留 | 从头开始 |
+
+两者都没有的一对互不相识。Frith 是既定事实：导演可以拿来展开，不可违背。`kin: true` 表示家人，因为引擎
+无法从文本里读出这一点：这一对没有 chemistry，也没有恋爱。
+
+两者都属于用户自己的角色实例，不属于角色卡。任一实例删除、或用户被擦除时一起删除；归档一个角色时，她的关系只是不再显示。
+[BYOC](byoc.zh.md) 实例没有关系。
+
+### Philia 怎么变
+
+导演在写剧本的同一次调用里，为本轮有来往的每一对返回一条：发生了什么，以及每一方在 `trust`、`intrigue`、
+`intimacy`、`tension` 上 −4 到 4 的评分和 1 到 3 的耐心档。其余由引擎用[好感度的函数](affinity-model.zh.md)计算：
+
+- 一次来往算一个评过分的回合，用部署的 `AFFINITY_*` 参数，每条线一轮最多动一档。两轴都是 1 分时，
+  bond 在第 2、6、13、28 次来往到达 2、3、4、5 档，chemistry 在第 6、17、39、80 次。没有随时间的衰减。
+- **请求。** 告白、结伴、求婚、分手，只有 payload 的 `open_asks` 列出来时导演才能写。告白要 chemistry 领先且
+  不低于 3 档，结伴要 bond 领先且不低于 3 档，求婚要 chemistry 不低于 4 档且关系状态接得上，三者都不会出现在冷战里。
+  分手要正在冷战，且连续三次来往都是最低耐心。被拒绝的代价由提出的一方承担：告白掉一档 chemistry，
+  求婚两条线各掉一档，结伴不掉。状态与[角色和用户之间的状态](affinity-model.zh.md#关系状态)相同。
+- **冷战。** 任一方的耐心触发，两边都缓和才结束。期间涨幅减半。
+- **Frith 的入座。** 每段 Frith 一次，导演说出两人在这段关系下处在什么位置：一个状态，以及每一方的 bond 档和
+  chemistry 档，最高 4 档。姐妹不会从陌生人开始。改写文本不会重新入座，删掉再写会。
+
+**她和用户在一起时**，她与用户的关系状态限制她自己对其他角色的 chemistry：
+
+| 她与用户的状态 | 她对其他角色的 chemistry | 告白与求婚 |
+|---|---|---|
+| `dating`、`engaged` | 不涨，可以掉 | 不提，也不接受 |
+| `fwb`、`situationship` | 不到 5 档 | 不提，也不接受 |
+| `none`、`partner`、`peer`、`ex` | 放开 | 放开 |
+
+放开时引擎不设限制：她怎么和别人来往，由她的人设和导演决定。无论哪种情况，别人都可以喜欢上她，bond 从不受限，
+两个角色之间已有的状态也不会被取消。
+
+### 谁会读到
+
+- **1:1 聊天：**`[world_memories]` 之前的 `[acquaintances]` 块，最多八人，最近更新的在前。
+- **[群聊](group-chat.zh.md)：**发言者在其他成员那一行读到，群聊导演读到每一对。
+- **World Stories：**该角色的 Frith，以及一条不得违背的规则。
+- **World Town：**评论轮，以及回复留言的作者。
+
+一行是这样，每一部分有内容才出现：
+
+```
+{name}：{frith}。你们现在是{status}（正在冷战）。对你来说，TA是{composed relation}。最近：{latest meeting}。
+```
+
+角色只读到自己这一边：对方的心意要通过发生的事传到她那里。导演读两边。聊天在会读 `[world_memories]` 的地方读
+Philia，但不要求有 digest，所以掉出名单的角色仍保有她的关系。读取失败时省略这些行，从不阻塞回复。
+
+`engine.persona_philia_events` 为每次结算的来往记一行，含导演返回的内容和这一对前后的状态，每次变化都可以追溯。
+它没有保留期限。
 
 ## World Town
 
@@ -280,7 +344,7 @@ Voyage 调用。该层一旦启用，注入**默认开启**；`WORLD_STORIES_PRO
 `recent_life`。数据流严格单向：
 
 ```
-World Stories（角色个人生活）  →  World Memories（角色↔角色关系图谱）  →  World Town（舞台）
+World Stories（角色个人生活）  →  World Memories（角色↔角色关系）  →  World Town（舞台）
 ```
 
 另外，不论 owner 开没开 stories，导演回合时有背景生活事件在进行（出差、生病、住院；她的经期不算）的角色，
@@ -362,9 +426,12 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 | `engine.persona_story_insights` | 引擎 | 常驻扁平人生画像（固定 schema）+ digest + 故事回合调度状态，每个 story-eligible instance 一行 |
 | `engine.persona_story_events` | 引擎 | 只追加的人生进展日志，导演词汇的 `category` + `content`，按日期保留 |
 | `engine.persona_story_memories` | 引擎 | 事件的 1:1 嵌入镜像（`event_id` 外键）+ `VECTOR(512)`，按日期保留 |
+| `engine.persona_friths` | 关系路由 | 每一对一段固定文本，`kin` |
+| `engine.persona_philias` | 引擎 | 每一对来往过的角色一行：两个方向的四条轴、状态、冷战 |
+| `engine.persona_philia_events` | 引擎 | 每次结算的来往一行，永久保留 |
 
 `stories_enabled`（migration 0038）与 `town_enabled` 写在同一张
-`world_enrollments` 行上，下游写入，同一套开关约定。九张表都套用 0013 锁定
+`world_enrollments` 行上，下游写入，同一套开关约定。十二张表都套用 0013 锁定
 （对 Supabase 浏览器角色 REVOKE + 无策略 RLS）。取消注册（或关掉某个开关）
 立即停止模拟与注入，但保留已积累的数据——重新注册会续上同一个世界/人生。
 
@@ -387,6 +454,7 @@ instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依�
 
 ## 当前限制
 
+- 只有导演回合会改变 Philia：群聊和 1:1 聊天都不会。
 - `world_posts` / `world_post_comments` 的行永久保留——不做 retention（不同于
   `world_memories`），这是刻意的。回复响应扫描由活跃窗口（`reply_window_secs`）
   加一个 partial index 限定，成本与贴文总数无关；未来若要磁盘 retention 旋钮，
@@ -406,3 +474,4 @@ instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依�
 - [`docs/superpowers/specs/2026-07-28-world-worldview-design.md`](superpowers/specs/2026-07-28-world-worldview-design.md)
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
+- [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)

@@ -271,6 +271,17 @@ Operational switches, all optional:
 | `WORLD_STORIES_DISABLED=true` | Stories only: no life rounds, no `[world_stories]` injection; memories keep running |
 | `WORLD_STORIES_PROMPT_DISABLED=true` | Keep simulating lives, but don't touch chat prompts (staged-rollout valve) |
 
+[Relations between personas](world-system.md#relations-between-personas) are
+the one part that needs none of this: every chat turn makes one small read for
+the texts a client wrote, and the prompt changes only when there is one. What
+grew between the personas follows the switches above. Migrations `0102` and
+`0103` hold the round's wait and the three relation tables; run `migrate`
+before starting the image that carries them. Without them a reply reads no
+relations and logs a warning, director and story rounds fail, the relations
+routes answer `500`, and the erase route fails after committing its tombstone
+(a repeat call once the tables exist completes the erasure). See the [v3.2.1
+migration guide](migrating/v3-2-1-persona-relations-and-world-rounds.md).
+
 Cost shape: one director call per enrolled owner per `interval_hours`, with
 or without a custom worldview, plus (town only) activity-gated hourly comment
 rounds and per-owner-capped replies, plus (stories only) per-instance life
