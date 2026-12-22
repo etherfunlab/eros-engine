@@ -3384,7 +3384,7 @@ mod tests {
 
     /// Spec 2026-11-23-hot-spring-fight-challenge-bet-design.md §4: a fight a
     /// modern persona's world rules out costs nothing; the judge's refusal of
-    /// one a fantasy persona could have still drops chemistry.
+    /// one a fantasy persona could have still drops bond.
     #[test]
     fn a_fight_the_world_rules_out_drops_nothing() {
         use eros_engine_core::affinity::AffinityLine;
@@ -3434,7 +3434,7 @@ mod tests {
                 &refused,
                 Setting::Modern
             ),
-            [AffinityLine::Chemistry]
+            [AffinityLine::Bond]
         );
         // The three social actions of spec
         // 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
@@ -6798,15 +6798,15 @@ mod tests {
         both_lines_at_tier_three(&pool, owner, instance, session).await;
         let sent = minutes_ago(2);
         let umid = user_message_at(&pool, session, sent).await;
-        let shower = place_event(
+        let dip = place_event(
             &pool,
             instance,
             session,
-            "showering_together",
+            "skinny_dipping_together",
             sent + chrono::Duration::seconds(1),
         )
         .await;
-        let ends = event_ends(&pool, shower).await;
+        let ends = event_ends(&pool, dip).await;
 
         judged_turn(
             &pool,
@@ -6822,7 +6822,7 @@ mod tests {
             2,
             "the judge carried chemistry down a tier"
         );
-        assert_eq!(event_ends(&pool, shower).await, ends);
+        assert_eq!(event_ends(&pool, dip).await, ends);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -6830,8 +6830,15 @@ mod tests {
         use eros_engine_core::affinity::AffinityLine;
         let (owner, instance, session) = text_relationship(&pool).await;
         both_lines_at_tier_three(&pool, owner, instance, session).await;
-        let bath = place_event(&pool, instance, session, "bathing_together", minutes_ago(5)).await;
-        let ends = event_ends(&pool, bath).await;
+        let dip = place_event(
+            &pool,
+            instance,
+            session,
+            "skinny_dipping_together",
+            minutes_ago(5),
+        )
+        .await;
+        let ends = event_ends(&pool, dip).await;
         let umid = user_message_at(&pool, session, minutes_ago(1)).await;
 
         judged_turn(
@@ -6844,7 +6851,7 @@ mod tests {
         .await;
 
         assert_eq!(stored_tiers(&pool, session).await, (2, 3));
-        assert_eq!(event_ends(&pool, bath).await, ends);
+        assert_eq!(event_ends(&pool, dip).await, ends);
     }
 
     // ─── The scene secretary (spec 2026-12-03-scene-director-and-secretary-

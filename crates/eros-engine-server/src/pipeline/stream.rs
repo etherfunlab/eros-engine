@@ -17793,10 +17793,11 @@ data: [DONE]\n\n";
         assert_eq!(ends - started, chrono::Duration::minutes(30));
     }
 
-    /// The judge's refusal drops chemistry like any physical gesture, shows
-    /// no picture, and places nothing: the incident under way runs on.
+    /// The judge's refusal drops bond, as bathing together carries no sexual
+    /// meaning, shows no picture, and places nothing: the incident under way
+    /// runs on.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_refused_bath_drops_chemistry_and_places_nothing(pool: PgPool) {
+    async fn a_refused_bath_drops_bond_and_places_nothing(pool: PgPool) {
         let (frames, _, umid) = run_together_turn(
             &pool,
             eros_engine_core::types::UserAction::BathTogether,
@@ -17813,7 +17814,7 @@ data: [DONE]\n\n";
         let (_, _, start, end) = events_of_kind(&pool, "working_out").await[0].clone();
         assert_eq!(end - start, chrono::Duration::minutes(60));
         let (context, _) = turn_affinity_row(&pool, umid).await;
-        assert_eq!(context["tier_drop"], "chemistry", "{context}");
+        assert_eq!(context["tier_drop"], "bond", "{context}");
     }
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.3: a refused
@@ -37520,7 +37521,7 @@ data: [DONE]\n\n"
     }
 
     /// [`run_status_turn`] with both chemistry axes at `chemistry` when
-    /// given, and, when `showering`, a `showering_together` of hers under
+    /// given, and, when `dipping`, a `skinny_dipping_together` of hers under
     /// way since ten minutes before the turn.
     #[allow(clippy::too_many_arguments)]
     async fn run_status_turn_at(
@@ -37531,7 +37532,7 @@ data: [DONE]\n\n"
         byoc: bool,
         response: &str,
         chemistry: Option<f64>,
-        showering: bool,
+        dipping: bool,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
@@ -37616,11 +37617,11 @@ data: [DONE]\n\n"
             .await
             .unwrap();
         }
-        if showering {
+        if dipping {
             sqlx::query(
                 "INSERT INTO engine.persona_events \
                    (instance_id, session_id, event_key, kind, started_at, ends_at) \
-                 VALUES ($1, $2, 'showering_together', 'showering_together', \
+                 VALUES ($1, $2, 'skinny_dipping_together', 'skinny_dipping_together', \
                          now() - interval '10 minutes', now() + interval '1 hour')",
             )
             .bind(instance_id)
@@ -37857,11 +37858,11 @@ data: [DONE]\n\n"
         .unwrap()
     }
 
-    /// Whether the session's `showering_together` has ended.
-    async fn shower_ended(pool: &PgPool, session: Uuid) -> bool {
+    /// Whether the session's `skinny_dipping_together` has ended.
+    async fn dip_ended(pool: &PgPool, session: Uuid) -> bool {
         sqlx::query_scalar(
             "SELECT ends_at <= now() FROM engine.persona_events \
-              WHERE session_id = $1 AND kind = 'showering_together'",
+              WHERE session_id = $1 AND kind = 'skinny_dipping_together'",
         )
         .bind(session)
         .fetch_one(pool)
@@ -37950,7 +37951,7 @@ data: [DONE]\n\n"
             .await;
             assert_eq!(action_response_of(&frames), "accept");
             assert_eq!(status_row(&pool, session).await, ("ex".into(), false));
-            assert_eq!(shower_ended(&pool, session).await, ended, "{chemistry}");
+            assert_eq!(dip_ended(&pool, session).await, ended, "{chemistry}");
         }
     }
 
@@ -37975,7 +37976,7 @@ data: [DONE]\n\n"
             relationship_event_state(&pool, session).await,
             (None, None, None, None)
         );
-        assert!(!shower_ended(&pool, session).await);
+        assert!(!dip_ended(&pool, session).await);
         judged_turn_context(&pool, umid).await;
         let chem_tier: i16 = sqlx::query_scalar(
             "SELECT chem_tier FROM engine.companion_affinity WHERE session_id = $1",
@@ -38006,7 +38007,7 @@ data: [DONE]\n\n"
         assert_eq!(action_response_of(&frames), "refuse");
         assert_eq!(status_row(&pool, session).await, ("dating".into(), false));
         assert!(relationship_events(&pool, session).await.is_empty());
-        assert!(!shower_ended(&pool, session).await);
+        assert!(!dip_ended(&pool, session).await);
         judged_turn_context(&pool, umid).await;
         let chem_tier: i16 = sqlx::query_scalar(
             "SELECT chem_tier FROM engine.companion_affinity WHERE session_id = $1",

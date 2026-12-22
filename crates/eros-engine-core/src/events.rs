@@ -607,14 +607,13 @@ impl EventKind {
     ];
 
     /// The kinds a chemistry drop ends while they are under way: the naturism
-    /// kinds and the passion kind, whoever asked, so a row her accepted `bathe_together` or
-    /// `sleep_together` ask placed ends too (spec 2026-11-26-more-together-
-    /// actions-bath-outfit-chemistry-drop-and-custom-together-design.md §6;
-    /// spec 2026-11-27-together-action-groups-design.md §5.1). A test pins it
-    /// to `together_group`.
-    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 15] = [
-        EventKind::ShoweringTogether,
-        EventKind::BathingTogether,
+    /// kinds other than a shower and a bath, which carry no sexual meaning
+    /// (a hot spring and a sauna are not in it either), and the passion kind,
+    /// whoever asked, so a row her accepted `sleep_together` ask placed ends
+    /// too (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-
+    /// and-custom-together-design.md §6; spec 2026-11-27-together-action-
+    /// groups-design.md §5.1). A test pins it to `together_group`.
+    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 13] = [
         EventKind::HavingSexTogether,
         EventKind::StreakingTogether,
         EventKind::SkinnyDippingTogether,
@@ -7538,8 +7537,6 @@ mod tests {
         assert_eq!(
             EventKind::ENDS_ON_CHEMISTRY_DROP,
             [
-                ShoweringTogether,
-                BathingTogether,
                 HavingSexTogether,
                 StreakingTogether,
                 SkinnyDippingTogether,
@@ -7574,7 +7571,8 @@ mod tests {
             ]
         );
         // Both are what the group and water properties derive (spec
-        // 2026-11-27-together-action-groups-design.md §5.1, §5.2).
+        // 2026-11-27-together-action-groups-design.md §5.1, §5.2): the
+        // naturism kinds but a shower and a bath, and the passion kind.
         let set = |mut v: Vec<EventKind>| {
             v.sort_by_key(|k| k.as_str());
             v
@@ -7587,7 +7585,7 @@ mod tests {
                     matches!(
                         k.together_group(),
                         Some(ActionGroup::Nude | ActionGroup::Sex)
-                    )
+                    ) && !matches!(k, ShoweringTogether | BathingTogether)
                 })
                 .collect())
         );

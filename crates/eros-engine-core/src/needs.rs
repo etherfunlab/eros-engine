@@ -563,6 +563,12 @@ fn shared_item(kind: EventKind) -> Option<GivenItem> {
     })
 }
 
+/// Whether an event of `kind` is the two of them eating together: a together
+/// kind that stands for a shared dish.
+pub fn is_shared_meal(kind: EventKind) -> bool {
+    shared_item(kind) == Some(GivenItem::Cuisine)
+}
+
 /// What an event of `kind` does to her state when it starts (§7.4). A kind
 /// takes the first row it matches; most kinds move nothing.
 pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
@@ -1578,6 +1584,30 @@ mod tests {
             // A quarrel is only a story, and most kinds move nothing.
             for kind in [QuarrelingTogether, Reading, Busy, BusinessTrip, Period] {
                 assert!(event_deltas(kind).is_empty(), "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn shared_meals_are_the_shared_dishes() {
+            use EventKind::*;
+            for kind in [
+                EatingTogether,
+                FormalDinnerTogether,
+                EatingHotpotTogether,
+                BarbecuingTogether,
+                EatingSeafoodTogether,
+                CookingTogether,
+            ] {
+                assert!(is_shared_meal(kind), "{kind:?}");
+            }
+            for kind in [
+                DrinkingMilkTeaTogether,
+                DrinkingTogether,
+                SmokingTogether,
+                HavingSexTogether,
+                Reading,
+            ] {
+                assert!(!is_shared_meal(kind), "{kind:?}");
             }
         }
     }

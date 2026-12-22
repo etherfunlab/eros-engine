@@ -13,11 +13,12 @@
 //! found it, read at most once per pass, when a trigger first asks for a
 //! want. A deployment with no PDE judge has no state, and every such
 //! condition is met; with the judge, a read that finds no state meets none.
-//! Her two meal asks read the clock on her card alone, and her ask to fall
-//! asleep together comes only within an hour of her bedtime. She asks to
-//! bathe together only after sex together in the session: from 20 minutes
-//! after it started to 2 hours after it ended, once per time, while she has
-//! not washed since and her foreground is that sex or nothing.
+//! Her two meal asks read the clock on her card alone; she asks to eat only
+//! when no meal the two of them shared started in the last 4 hours. Her ask
+//! to fall asleep together comes only within an hour of her bedtime. She
+//! asks to bathe together only after sex together in the session: from 20
+//! minutes after it started to 2 hours after it ended, once per time, while
+//! she has not washed since and her foreground is that sex or nothing.
 //!
 //! Spec: docs/superpowers/specs/2026-11-23-affinity-50-design.md §6.3 (the
 //! cold war and its growth scale), §7.1–§7.3 (her status asks and her sleep
@@ -81,11 +82,6 @@ const PROPOSE_COOLDOWN_DAYS: i64 = 14;
 const TRAVEL_MIN_BOND_TIER: u8 = 3;
 /// `travel_together`: days after an accept or an ignore before she asks again.
 const TRAVEL_COOLDOWN_DAYS: i64 = 14;
-/// `eat_together`: how many of the newest judged turns it looks at.
-const BATHE_WINDOW: i64 = 7;
-/// `eat_together`: the turns in the window whose warmth must reach
-/// [`EAT_WARMTH`].
-const BATHE_HITS: usize = 3;
 /// Minutes into the sex event before she can ask for a bath.
 const BATHE_AFTER_SEX_MINUTES: i64 = 20;
 /// Hours after the sex event's end she can still ask.
@@ -98,6 +94,12 @@ const PROPOSE_WINDOW: i64 = 8;
 /// `eat_together`: the bond tier it needs (spec 2026-12-08-card-v1-6-cooking-
 /// treats-and-meal-invitations-design.md §4).
 const EAT_MIN_BOND_TIER: u8 = 2;
+/// `eat_together`: how many of the newest judged turns it looks at for its
+/// warm turns.
+const EAT_WINDOW: i64 = 7;
+/// `eat_together`: how many turns in [`EAT_WINDOW`] must reach
+/// [`EAT_WARMTH`].
+const EAT_HITS: usize = 3;
 /// `eat_together`: the warmth a turn in the window must reach: stored warmth
 /// is the judge's level scaled by chemistry, and at chemistry 0 the top
 /// level reads about 0.487, so a pair whose chemistry never moved still
@@ -105,6 +107,9 @@ const EAT_MIN_BOND_TIER: u8 = 2;
 const EAT_WARMTH: f64 = 0.45;
 /// `eat_together`: days after any answer before she asks again (§4).
 const EAT_COOLDOWN_DAYS: i64 = 3;
+/// `eat_together`: hours after the start of a meal the two of them shared
+/// (`needs::is_shared_meal`, in any of her sessions) before she asks.
+const EAT_AFTER_MEAL_HOURS: i64 = 4;
 /// `formal_dinner`: the chemistry tier it needs (§4).
 const FORMAL_DINNER_MIN_CHEM_TIER: u8 = 3;
 /// `formal_dinner`: days after any answer before she asks again (§4).
@@ -1248,11 +1253,11 @@ async fn try_travel(
 }
 
 /// Whether the pair qualifies for a meal together: bond tier
-/// [`EAT_MIN_BOND_TIER`] or more, and [`BATHE_HITS`] of `endpoints` (the
-/// newest judged turns, at most [`BATHE_WINDOW`]) at [`EAT_WARMTH`] or more.
+/// [`EAT_MIN_BOND_TIER`] or more, and [`EAT_HITS`] of `endpoints` (the
+/// newest judged turns, at most [`EAT_WINDOW`]) at [`EAT_WARMTH`] or more.
 fn eat_together_qualifies(bond_tier: u8, endpoints: &[JudgedEndpoints]) -> bool {
     bond_tier >= EAT_MIN_BOND_TIER
-        && endpoints.iter().filter(|e| e.warmth >= EAT_WARMTH).count() >= BATHE_HITS
+        && endpoints.iter().filter(|e| e.warmth >= EAT_WARMTH).count() >= EAT_HITS
 }
 
 /// Whether the pair qualifies for a formal dinner: chemistry tier
@@ -1297,15 +1302,31 @@ async fn meal_held_back(
             .is_some_and(|e| e.kind != EventKind::TravelingTogether))
 }
 
+/// Whether the two of them shared a meal ([`needs::is_shared_meal`]) that
+/// started within [`EAT_AFTER_MEAL_HOURS`] before `now`, in any of her
+/// sessions, whoever placed it.
+async fn ate_together_lately(
+    state: &AppState,
+    instance_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, AppError> {
+    Ok((EventRepo { pool: &state.pool })
+        .recent(instance_id, now - Duration::hours(EAT_AFTER_MEAL_HOURS))
+        .await?
+        .iter()
+        .any(|e| needs::is_shared_meal(e.kind) && e.started_at <= now))
+}
+
 /// Her meal invitations (spec 2026-12-08-card-v1-6-cooking-treats-and-meal-
 /// invitations-design.md §4): `formal_dinner` for a romance-compatible pair
 /// at chemistry tier [`FORMAL_DINNER_MIN_CHEM_TIER`] after a warm streak,
 /// `eat_together` for any pair at bond tier [`EAT_MIN_BOND_TIER`] after
-/// [`BATHE_HITS`] of [`BATHE_WINDOW`] turns at [`EAT_WARMTH`]. Only in her
+/// [`EAT_HITS`] of [`EAT_WINDOW`] turns at [`EAT_WARMTH`]. Only in her
 /// meal hours ([`meal_hours_open`]) on her card's clock, never for a card
 /// with no valid `timezone`; not within the kind's cooldown of its last
-/// answer of any sort, not in a cold war, not while [`meal_held_back`], and
-/// only once `her` wants the meal, or the formal dinner (spec
+/// answer of any sort, not in a cold war, not while [`meal_held_back`];
+/// `eat_together` not while [`ate_together_lately`]; and only once `her`
+/// wants the meal, or the formal dinner (spec
 /// 2026-12-22-life-choices-2-0-design.md §7.1, §7.2). Her period holds back
 /// neither. The formal dinner runs before the travel trigger, the meal after
 /// it; a pending ask closes the runway for every later trigger.
@@ -1340,7 +1361,7 @@ async fn try_meal(
     let window = if formal {
         WARM_STREAK as i64
     } else {
-        BATHE_WINDOW
+        EAT_WINDOW
     };
     let judged = (AffinityRepo { pool: &state.pool })
         .last_judged_endpoints(session_id, since, window)
@@ -1364,6 +1385,7 @@ async fn try_meal(
             .await?
         || !card_hour(persona, now).is_some_and(|hour| meal_hours_open(kind, hour))
         || meal_held_back(state, instance_id, now).await?
+        || (!formal && ate_together_lately(state, instance_id, now).await?)
         || !her.wants(want).await
         || !runway_clear(state, session_id, instance_id, now).await?
     {
@@ -3602,6 +3624,96 @@ mod tests {
         }
     }
 
+    /// The sex row itself lifts her `elation` into the bath ask: the turn's
+    /// own row carries no snapshot, so the state it left is the snapshot a
+    /// minute before the sex, folded to now with the sex row's deltas.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_sex_itself_lifts_her_into_asking_for_a_bath(pool: PgPool) {
+        // `elation` at rest is 0.20 (base and mood). The sex row's +0.20
+        // lands a minute after the snapshot: 0.20 + 0.20·2·(1 − 0.20) = 0.52.
+        // Then `advance` decays it (tau 3 h; its mood follows with gain
+        // 4·|0.52 − 0.20| = 1.28 over 12 h and returns to 0.20 over 72 h):
+        // after 25 minutes mood ≈ 0.2138 and elation ≈ 0.4803, `mid`
+        // (≥ 0.45); after 55 minutes mood ≈ 0.2294 and elation ≈ 0.4435,
+        // `low`.
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        for (snapshot_ago, sex_ago, asked) in [
+            (26, 25, vec!["bathe_together".to_string()]),
+            (56, 55, vec![]),
+        ] {
+            let s = bath_scene(&pool).await;
+            // In the first case the snapshot below joins the turn's run, so this row is the
+            // snapshot before the run that `returned` needs; in the second that is the one below.
+            s.seed_state(an_hour(), &her(&[])).await;
+            s.seed_state(Duration::minutes(snapshot_ago), &her(&[]))
+                .await;
+            s.sex_ago(sex_ago).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.pending_kinds().await, asked, "sex {sex_ago} minutes ago");
+        }
+    }
+
+    /// Her accepted invitation to bed places sex together in this session,
+    /// and that sex leads to her bath ask on the next judged turn.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_sleep_ask_leads_to_her_bath_ask(pool: PgPool) {
+        use crate::routes::life_choices::{respond_at, LifeChoiceAnswer, LifeChoiceRespondRequest};
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.seed_romantic(
+            LifeChoiceKind::SleepTogether,
+            "pending",
+            Duration::minutes(40),
+        )
+        .await;
+        let choice: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.life_choices WHERE session_id = $1 AND kind = 'sleep_together'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let answered_at = Utc::now() - Duration::minutes(30);
+
+        let out = respond_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            LifeChoiceRespondRequest {
+                response: LifeChoiceAnswer::Accept,
+                user_timezone: None,
+                user_country: None,
+                user_region: None,
+                tier: None,
+                prompt_traits: None,
+                memory_scope: None,
+                affinity_scope: None,
+                audit: None,
+                image: None,
+                stream: false,
+            },
+            answered_at,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.status, "accepted");
+        let events = s.instance_events().await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        let (kind, _, session_id, started_at, _, _) = &events[0];
+        assert_eq!(kind, "having_sex_together");
+        assert_eq!(*session_id, Some(s.session_id));
+        assert!(
+            (*started_at - answered_at).num_milliseconds().abs() < 1,
+            "{started_at}"
+        );
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, vec!["bathe_together".to_string()]);
+    }
+
     /// Once per time: an ask declined is not raised again for the same sex.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_bath_ask_is_raised_once_per_time(pool: PgPool) {
@@ -5497,6 +5609,87 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("eat_together")], "her period");
     }
 
+    impl Scene {
+        /// An hour of `kind` in `session_id`, started `minutes_ago`.
+        async fn hour_of_ago(&self, session_id: Uuid, kind: EventKind, minutes_ago: i64) {
+            let started_at = Utc::now() - Duration::minutes(minutes_ago);
+            self.event_in(
+                session_id,
+                kind,
+                started_at,
+                started_at + Duration::hours(1),
+            )
+            .await;
+        }
+    }
+
+    /// A meal the two of them shared that started within the last 4 hours,
+    /// and has ended, holds her meal ask back; one 5 hours ago does not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_meal_ask_soon_after_eating_together(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (kind, minutes_ago, asks) in [
+            (EventKind::EatingTogether, 120, false),
+            (EventKind::EatingTogether, 300, true),
+            (EventKind::FormalDinnerTogether, 120, false),
+            (EventKind::EatingHotpotTogether, 120, false),
+        ] {
+            let s = eat_scene(&pool, 12).await;
+            s.hour_of_ago(s.session_id, kind, minutes_ago).await;
+            for _ in 0..3 {
+                s.turn(&state, SEEN).await;
+            }
+            let expected = if asks {
+                vec![pending("eat_together")]
+            } else {
+                vec![]
+            };
+            assert_eq!(s.kinds().await, expected, "{kind:?} {minutes_ago} min ago");
+        }
+    }
+
+    /// She has one life: a meal in another of her sessions counts.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_meal_in_another_session_also_counts(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = eat_scene(&pool, 12).await;
+        let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
+        s.hour_of_ago(sibling, EventKind::EatingTogether, 120).await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert!(s.kinds().await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_shared_drink_does_not_hold_the_meal_ask_back(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(EAT_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = eat_scene(&pool, 12).await;
+        s.hour_of_ago(s.session_id, EventKind::DrinkingMilkTeaTogether, 120)
+            .await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(s.kinds().await, vec![pending("eat_together")]);
+    }
+
+    /// A meal shared 2 hours ago holds back no formal dinner.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_formal_dinner_is_asked_soon_after_eating_together(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(DINNER_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = dinner_scene(&pool, true, 18).await;
+        s.hour_of_ago(s.session_id, EventKind::EatingTogether, 120)
+            .await;
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(s.pending_kinds().await, vec!["formal_dinner".to_string()]);
+    }
+
     // ---- Her state, her wants and her bedtime (spec 2026-12-22-life-
     // choices-2-0-design.md §6, §7) ----
 
@@ -5826,6 +6019,34 @@ mod tests {
                 asks,
                 "{chronotype:?} at {hour:?}"
             );
+        }
+    }
+
+    /// Spec §7.5 with §6: near her bedtime she asks to fall asleep together
+    /// only once the state the turn left wants bed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn falling_asleep_together_waits_for_play_or_high_spirits(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        for (left, asked) in [
+            (her(&[]), vec![]),
+            (
+                her(&[(Dim::Play, 0.70)]),
+                vec![pending("fall_asleep_together")],
+            ),
+        ] {
+            // The pair of `she_asks_to_fall_asleep_only_near_her_bedtime`,
+            // inside her bedtime window.
+            let mut s = scene_with_lines(&pool, 0.55, 0.5).await;
+            s.set_zone(&zone_at_local_hour(0)).await;
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+            s.set_status("partner", false).await;
+            s.seed_state(an_hour(), &her(&[])).await;
+            for _ in 0..3 {
+                s.turn_leaving(&state, SEEN, &left).await;
+            }
+            assert_eq!(s.tiers().await, (3, 3));
+            assert_eq!(s.kinds().await, asked);
         }
     }
 

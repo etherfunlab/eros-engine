@@ -1130,7 +1130,13 @@ async fn store(
         ) => Some(her_picture(state, &g, prep, content, Some(*kind), image).await),
         // The answer's event is already stored, so nothing counts as
         // starting. A failed composition sends her words without a picture
-        // (spec 2026-12-22-life-choices-2-0-design.md §10).
+        // (spec 2026-12-22-life-choices-2-0-design.md §10). What the attempt
+        // wrote stays: the composer's `chat_images_events` row (`exhausted`,
+        // with its failed attempts), which no message points at; the answered
+        // calls in `llm_generations` (the composer's unusable replies, and the
+        // wardrobe steward's when it was asked);
+        // and the outfit the picture would have shown, on her scene state,
+        // when it is one to keep (`build_delegated_image_prompt_for`).
         (_, Some(image)) => Some(her_picture(state, &g, prep, content, None, image).await)
             .filter(|img| img.compose_model.is_some()),
         _ => None,
