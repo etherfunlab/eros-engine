@@ -58,7 +58,7 @@ A picture comes only when all hold: the kind is `bathe_together`, the answer is 
 
 ### Rolling back
 
-Start the previous image. Nothing is stored, so nothing needs undoing. On the previous image the old triggers return (the meal clock falls back to the user's zone, `bathe_together` reads the chemistry tier and warm turns again), the two needs rows revert for every later fold (a state already stored keeps what was applied to it), and the answer route ignores `image`.
+Start the previous image. There is no migration to reverse and no stored format changed, so nothing needs undoing. On the previous image the old triggers return (the meal clock falls back to the user's zone, `bathe_together` reads the chemistry tier and warm turns again), the two needs rows revert for every later fold (a state already stored keeps what was applied to it), and the answer route ignores `image`.
 
 ## Crate users
 
