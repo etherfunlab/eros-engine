@@ -100,7 +100,9 @@ settled (§6).
 **When it is read.** Philia is World system content. The chat side reads it
 only where it would read `[world_memories]`: `[tasks.world_director]`
 configured, `WORLD_DISABLED` and `WORLD_PROMPT_DISABLED` unset, and the owner
-enrolled. Otherwise only Frith is read. Leaving the World system keeps the
+enrolled. Unlike that block it does not need her to have a digest, so a
+persona who has left the roster keeps her relations. Otherwise only Frith is
+read. Leaving the World system keeps the
 rows, frozen, and enrolling again continues from them.
 
 **When it is deleted.** With either instance (`CASCADE`), on user erasure,
@@ -118,6 +120,7 @@ CREATE TABLE engine.persona_friths (
     b_instance_id uuid NOT NULL REFERENCES engine.persona_instances (id) ON DELETE CASCADE,
     content       text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 200),
     kin           boolean NOT NULL DEFAULT false,
+    created_at    timestamptz NOT NULL DEFAULT now(),  -- kept by a replace
     updated_at    timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (a_instance_id, b_instance_id),
     CHECK (a_instance_id < b_instance_id)
@@ -188,16 +191,20 @@ has a Frith or a Philia. The key is absent when no pair has one.
 - `recent` holds the newest three events with content.
 - `open_asks` lists the asks §7.3 allows this round, so the director does not
   write a confession the engine will discard.
-- `needs_start` is true for a pair with a Frith and no Philia.
+- `needs_start` is §6.3's condition.
 
-The rules change in two places, for every owner whose roster has two or more
-members:
+The wording changes in three places, for every owner whose roster has two or
+more members:
 
+- The header of a first round no longer asks for initial relations in `seed`: 初始化这个世界：根据下列角色设定安排他们如何相遇（seed），并生成当期剧本。
 - Rule 2 becomes: `seed` 只描述角色如何相遇与剧情弧线，供下一轮延续；角色之间的关系以 relationships 为准，不写进 seed。
-- A new rule: relationships 里的 frith 是既定事实，不可改写；没有列出的两人互不相识。本轮有来往的每一对，在 pairs 里输出一条：content 写发生了什么，再分别给出两个方向的评分。没有来往的不要输出。告白、结伴、求婚、分手只能取自 open_asks。
+- A new rule: relationships 里的 frith 是既定事实，不可改写；没有列出的两人互不相识。本轮有来往的每一对，在 pairs 里输出一条：content 写发生了什么，再分别给出两个方向的评分。没有来往的不要输出。content 只写两人都知道的事，一方没有说出口的心意写进她自己的 script_fragments。告白、结伴、求婚、分手只能取自 open_asks。
 
-A `seed` written before this change may still describe relations. The rule
-above makes `relationships` win; no migration of seeds.
+Personas with no Frith start as strangers *(proposed)*: this is the world
+where they meet. For a world already running this restarts its relations. A
+`seed` written before this change may still describe them; the rule above
+makes `relationships` win, seeds are not migrated, and the migration guide
+says so.
 
 ### 6.2 What it returns
 
@@ -226,18 +233,20 @@ A new optional array, `pairs`:
 
 ### 6.3 Start
 
-A pair with a Frith and no Philia is seated once from `start`: "sisters"
-should not begin as strangers. The director picks tiers and the engine seats
+A pair with a Frith is seated once from `start`: "sisters" should not begin as
+strangers. The condition is a Frith with no event carrying a `start` since
+the Frith's `created_at`. So a Frith written after the two have already met
+seats them too, replacing the position they had *(proposed)*. The director picks tiers and the engine seats
 each line at the middle of its tier, both axes equal.
 
 Bond is one of −2, 1, 2, 3, 4 and chemistry one of 1, 2, 3, 4; anything else
 is clamped to the nearest. Tier 5 has to be earned *(proposed)*. `status` is
-any relationship status, default `none`. A `start` for a pair with no Frith,
-or with a Philia already, is ignored. A pair the director skipped is asked
+any relationship status, default `none`. A `start` outside that condition is ignored. A pair the director skipped is asked
 for again next round. When the same entry also has grades, the start applies
 first.
 
-Editing or deleting a Frith later does not reseat Philia.
+Replacing a Frith's text or deleting it does not reseat Philia. Deleting it
+and writing it again does.
 
 ## 7. How Philia moves
 
@@ -282,10 +291,13 @@ the round:
 | `confess` | chemistry leads, tier ≥ 3, no cold war |
 | `partner_up` | bond leads, tier ≥ 3, no cold war |
 | `propose` | chemistry tier ≥ 4, no cold war |
-| `break_up` | a cold war is on |
+| `break_up` | a cold war is on, and the asker's side meets `wants_break_up` since the anchor of §7.4 |
 
-*(The first two are the engine's thresholds for her asks to the user; the
-last two are proposed.)*
+*(`propose` is proposed; the others are the engine's own thresholds for her
+asks to the user.)*
+
+`open_asks` looks at one pair at a time. The director sees every pair's status
+and decides whether a persona has more than one partner.
 
 An ask that is not open is discarded; the entry's grades still count. The
 cost of a refusal falls on the asker's direction: `confess` one tier of
@@ -298,11 +310,12 @@ both cards *(proposed)*.
 
 ### 7.4 Cold war
 
-Each direction's patience levels are read from the pair's newest events,
-since the status last changed. A cold war starts when either direction meets
-`cold_war_starts`, or on a refused `break_up`. It ends when both directions
-meet `cold_war_ends`, each by its own card's `avoidant`, or on an accepted
-`break_up`.
+Each direction's patience levels are read from the pair's events since the
+anchor: the newest event that changed the status or started or ended a cold
+war, as for her and the user. A cold war starts when either direction meets
+`cold_war_starts`. It ends when both directions meet `cold_war_ends`, each by
+its own card's `avoidant`, or on an accepted `break_up`; a refused one leaves
+it on.
 
 ### 7.5 When she is with the user
 
@@ -325,7 +338,9 @@ loses its claim writes nothing.
 
 Every reader takes Frith and Philia for the personas concerned in one query.
 A failed read omits the lines with a warning and never blocks a reply. With
-no relation, every prompt is byte-identical to today's.
+no relation, the chat, group and stories prompts are byte-identical to
+today's; the world director's and the town's change as §6.1 and this section
+say.
 
 **A speaker reads only her own direction.** The other's feeling for her
 reaches her through what happens, not through a label.
@@ -345,7 +360,8 @@ One line, used in chat and groups. Each part appears only if it exists:
   personas not in the group are left out.
 - **Group chat, the director.** A `[成员关系]` section after `[成员]`: one line
   per related pair, by handle, with Frith, status, cold war and both
-  directions' composed relation. The director casts, so it sees both sides.
+  directions' composed relation. The director casts, so it sees both sides;
+  the section closes with 各人的心意只有本人知道，不要写进别人的 inner_state。
 - **Stories director.** `persona.friths`: name and text for each Frith, so
   that a life does not contradict it. Not Philia.
 - **Town.** The comment round's payload gains the same `relationships` as
@@ -401,8 +417,8 @@ Between 1 and 2 the World director does not read Frith.
   Philia; a worldview change clears Philia and keeps Frith; the first round
   clears neither; erasure clears all three.
 - Server: a bad `pairs` entry is dropped and the round persists; `start`
-  only with a Frith and no Philia; every prompt byte-identical with no
-  relation; Philia absent when unenrolled or `WORLD_PROMPT_DISABLED`; a
+  only under §6.3's condition, a late Frith included; chat, group and stories
+  prompts byte-identical with no relation; Philia absent when unenrolled or `WORLD_PROMPT_DISABLED`; a
   speaker's prompt never holds the other direction.
 
 How the relations read in scripts and replies is for the owner to judge.
