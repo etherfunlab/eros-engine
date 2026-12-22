@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The life choices on the pipeline side: when a judged turn starts or ends a
 //! cold war, or makes her ask to break up, to confess, to become partners,
-//! to marry, to sleep together or fall asleep together, to bathe or to go
-//! away together, or to be bailed out after an arrest; her generated words;
-//! and the growth scale of a cold war.
+//! to marry, to sleep together or fall asleep together, to bathe, to step
+//! that bath up to a body wash or a hot tub, to go away together, or to be
+//! bailed out after an arrest; her generated words; and the growth scale of a
+//! cold war.
 //! The answer, its costs and the ignore path live in the resolution route and
 //! the turn entry.
 //!
@@ -19,6 +20,10 @@
 //! asks to bathe together only after sex together in the session: from 20
 //! minutes after it started to 2 hours after it ended, once per time, while
 //! she has not washed since and her foreground is that sex or nothing.
+//! During the shower or the bath the user's yes to that ask placed, she may
+//! offer once to step it up, a shower to a body wash and a bath to a hot tub:
+//! her goodwill toward the user is the chance of it, drawn once per bath, and
+//! her state is not read.
 //!
 //! Spec: docs/superpowers/specs/2026-11-23-affinity-50-design.md §6.3 (the
 //! cold war and its growth scale), §7.1–§7.3 (her status asks and her sleep
@@ -28,7 +33,10 @@
 //! §4.3 (triggers), §4.4 (the ask); the arrest:
 //! docs/superpowers/specs/2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
 //! §10.2; her state, her wants, her card's clock, her bedtime and her bath
-//! ask: docs/superpowers/specs/2026-12-22-life-choices-2-0-design.md §6–§8.
+//! ask: docs/superpowers/specs/2026-12-22-life-choices-2-0-design.md §6–§8;
+//! the step up from her bath:
+//! docs/superpowers/specs/2026-12-22-body-wash-and-hot-tub-together-design.md
+//! §4.1.
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use sqlx::PgPool;
@@ -358,7 +366,8 @@ async fn separated(
 /// 2026-11-23-affinity-50 §7.2). That is §7.2's order although `propose`
 /// runs inside [`try_romance`], after `confess` and `partner_up`: its
 /// `asked_from` set is disjoint from theirs, so no status lets it and either
-/// of them be asked. The affinity is loaded once for every check, and again
+/// of them be asked. Her offer to step a bath up ([`try_step_up`]) comes right
+/// after her bath ask. The affinity is loaded once for every check, and again
 /// only when the cold war moved. Her state ([`Her`], at `user_message_id`,
 /// the turn's user row, or at the newest snapshot without one) is read at
 /// most once, when the first trigger that reads it has passed its own
@@ -419,6 +428,9 @@ pub(crate) async fn maybe_ask(
     }
     if let Err(e) = try_bathe(state, session_id, user_id, instance_id, persona, a, her).await {
         tracing::warn!(%session_id, "bath choice failed: {e}");
+    }
+    if let Err(e) = try_step_up(state, session_id, user_id, instance_id, persona, a).await {
+        tracing::warn!(%session_id, "bath step-up failed: {e}");
     }
     // The formal dinner before the trip: every pair that meets its bar meets
     // the trip's, so after the trip it would never be asked. It asks only in
@@ -1176,6 +1188,104 @@ async fn try_bathe(
     .await?
     {
         tracing::info!(%session_id, "she asked for a bath together");
+    }
+    Ok(())
+}
+
+/// The step up from the event her bath ask placed: a body wash from a
+/// shower, a hot tub from a bath; `None` for any other kind.
+fn step_up_of(kind: EventKind) -> Option<LifeChoiceKind> {
+    match kind {
+        EventKind::ShoweringTogether => Some(LifeChoiceKind::BodyWashTogether),
+        EventKind::BathingTogether => Some(LifeChoiceKind::HotTubTogether),
+        _ => None,
+    }
+}
+
+/// One draw per bath, uniform in [0, 1) and fixed by the bath event's id, so
+/// every turn of that bath reads the same draw.
+fn step_up_draw(bath_event: Uuid) -> f64 {
+    (bath_event.as_u128() % 10_000) as f64 / 10_000.0
+}
+
+/// She offers to step up the shower or the bath under way (spec
+/// 2026-12-22-body-wash-and-hot-tub-together-design.md §4.1), to the kind
+/// [`step_up_of`] names. Not in a cold war; only in a world that has the
+/// kind; when [`step_up_draw`] is under her goodwill, so never at 0 or below
+/// and always at 1; only for an event the user's yes to her `bathe_together`
+/// ask placed, in this session; for a romance-compatible pair; once per bath,
+/// whatever the answer. It reads nothing of her state.
+async fn try_step_up(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+    affinity: &Affinity,
+) -> Result<(), AppError> {
+    let now = Utc::now();
+    if affinity.relationship.cold_war() {
+        return Ok(());
+    }
+    let Some(bath) = (EventRepo { pool: &state.pool })
+        .current(instance_id, None, now, None)
+        .await?
+        .foreground
+    else {
+        return Ok(());
+    };
+    let Some(kind) = step_up_of(bath.kind) else {
+        return Ok(());
+    };
+    // The event a yes would place.
+    let places = if kind == LifeChoiceKind::HotTubTogether {
+        EventKind::HotTubTogether
+    } else {
+        EventKind::BodyWashingTogether
+    };
+    if !places.fits(crate::prompt::persona_traits(persona).setting)
+        || step_up_draw(bath.id) >= affinity.goodwill
+    {
+        return Ok(());
+    }
+
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    if choices.accepted_kind_that_placed(bath.id).await?
+        != Some((LifeChoiceKind::BatheTogether, session_id))
+    {
+        return Ok(());
+    }
+    match (ChatRepo { pool: &state.pool })
+        .latest_scopes(session_id)
+        .await?
+    {
+        Some((_, scope)) if romance_compatible(scope) => {}
+        _ => return Ok(()),
+    }
+    if choices
+        .asked_since(instance_id, kind, bath.started_at)
+        .await?
+        || !runway_clear(state, session_id, instance_id, now).await?
+    {
+        return Ok(());
+    }
+
+    let cue = LifeChoiceCue::Ask {
+        kind,
+        anchor_seen: choices.streak_anchor(session_id).await?,
+    };
+    if speak(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        now,
+        Occasion::LifeChoice(cue),
+    )
+    .await?
+    {
+        tracing::info!(%session_id, kind = kind.as_str(), "she offered to step the bath up");
     }
     Ok(())
 }
@@ -3902,6 +4012,304 @@ mod tests {
                 .unwrap(),
             "the sleep ask waits; nothing is settled"
         );
+    }
+
+    // ---- Her offer to step the bath up (spec 2026-12-22-body-wash-and-hot-
+    // tub-together-design.md §4.1) ----
+
+    const BODY_WASH_CUE: &str = "（你们正一起淋浴。你想更进一步，用自己的身体帮对方打上泡沫、慢慢搓洗。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）";
+    const HOT_TUB_CUE: &str = "（你们正一起泡澡。你想换到按摩浴缸里，和对方一起泡在水流里。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）";
+    const STEP_UP_TEXT: &str = "要不要换个洗法？";
+    /// The id of a bath whose draw is 0.25.
+    const QUARTER: u128 = 2_500;
+
+    #[test]
+    fn the_step_up_from_a_shower_is_a_body_wash_and_from_a_bath_a_hot_tub() {
+        assert_eq!(
+            step_up_of(EventKind::ShoweringTogether),
+            Some(LifeChoiceKind::BodyWashTogether)
+        );
+        assert_eq!(
+            step_up_of(EventKind::BathingTogether),
+            Some(LifeChoiceKind::HotTubTogether)
+        );
+        assert_eq!(step_up_of(EventKind::HotSpringTogether), None);
+        assert_eq!(step_up_of(EventKind::HavingSexTogether), None);
+    }
+
+    #[test]
+    fn the_draw_is_fixed_by_the_bath_and_lies_in_the_unit_interval() {
+        for n in [0u128, 1, 9_999, 10_000, 123_456_789, u128::MAX] {
+            let id = Uuid::from_u128(n);
+            let d = step_up_draw(id);
+            assert!((0.0..1.0).contains(&d), "{n}");
+            assert_eq!(d, step_up_draw(id));
+        }
+        assert_eq!(step_up_draw(Uuid::from_u128(QUARTER)), 0.25);
+    }
+
+    impl Scene {
+        /// Her goodwill toward the user, written directly. The turns here are
+        /// judged [`PATIENT`], which moves it by nothing.
+        async fn set_goodwill(&self, goodwill: f64) {
+            sqlx::query("UPDATE engine.companion_affinity SET goodwill = $2 WHERE session_id = $1")
+                .bind(self.session_id)
+                .bind(goodwill)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+
+        /// A `kind` with `id` under way in the scene's session: begun 10
+        /// minutes ago, 20 to go. No choice placed it.
+        async fn bath_under_way(&self, kind: EventKind, id: u128) {
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                     (id, instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5, now() - interval '10 minutes', \
+                         now() + interval '20 minutes')",
+            )
+            .bind(Uuid::from_u128(id))
+            .bind(self.instance_id)
+            .bind(self.session_id)
+            .bind(format!("bath-{id}"))
+            .bind(kind.as_str())
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        /// Her `bathe_together` ask in `session_id`, accepted when the event
+        /// `id` began, which it placed.
+        async fn her_ask_placed(&self, session_id: Uuid, id: u128) {
+            sqlx::query(
+                "INSERT INTO engine.life_choices \
+                     (session_id, kind, status, asked_at, resolved_at, event_id) \
+                 VALUES ($1, 'bathe_together', 'accepted', now() - interval '12 minutes', \
+                         now() - interval '10 minutes', $2)",
+            )
+            .bind(session_id)
+            .bind(Uuid::from_u128(id))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// A compatible pair ([`bath_scene`]) in the shower or the bath (`kind`,
+    /// with `id`) the user's yes to her ask placed, at `goodwill`.
+    async fn her_bath_scene(pool: &PgPool, kind: EventKind, id: u128, goodwill: f64) -> Scene {
+        let s = bath_scene(pool).await;
+        s.set_goodwill(goodwill).await;
+        s.bath_under_way(kind, id).await;
+        s.her_ask_placed(s.session_id, id).await;
+        s
+    }
+
+    async fn offer_env(pool: &PgPool) -> (AppState, MockServer) {
+        let mock = mock_llm(PATIENT, Some(STEP_UP_TEXT)).await;
+        (with_models(test_state(pool.clone()), &mock.uri()), mock)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_offers_a_body_wash_during_the_shower_her_ask_started(pool: PgPool) {
+        let (state, mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 0.30).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+        assert_eq!(s.ask_rows().await[0].1, STEP_UP_TEXT);
+        assert_eq!(only_cue(&mock).await, json!(BODY_WASH_CUE));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_offers_a_hot_tub_during_the_bath_her_ask_started(pool: PgPool) {
+        let (state, mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::BathingTogether, QUARTER, 0.30).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["hot_tub_together"]);
+        assert_eq!(s.ask_rows().await[0].1, STEP_UP_TEXT);
+        assert_eq!(only_cue(&mock).await, json!(HOT_TUB_CUE));
+    }
+
+    /// The draw must be under her goodwill, and is the same on every turn of
+    /// the bath.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_offer_when_the_draw_is_not_under_her_goodwill(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 0.25).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "goodwill 0.25");
+        s.set_goodwill(0.20).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "goodwill 0.20");
+
+        s.set_goodwill(0.30).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn goodwill_at_zero_or_below_never_offers_and_at_one_always(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        // The lowest draw and the highest.
+        for (id, draw) in [(10_000, 0.0), (9_999, 0.9999)] {
+            assert_eq!(step_up_draw(Uuid::from_u128(id)), draw);
+            let s = her_bath_scene(&pool, EventKind::ShoweringTogether, id, 0.0).await;
+            s.turn(&state, SEEN).await;
+            assert!(s.pending_kinds().await.is_empty(), "draw {draw} at 0");
+            s.set_goodwill(-0.5).await;
+            s.turn(&state, SEEN).await;
+            assert!(s.pending_kinds().await.is_empty(), "draw {draw} at -0.5");
+            s.set_goodwill(1.0).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.pending_kinds().await, ["body_wash_together"], "{draw}");
+        }
+    }
+
+    /// The same shower offers once an accepted ask of hers is what placed it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_offer_for_a_shower_the_users_own_action_started(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let s = bath_scene(&pool).await;
+        s.set_goodwill(1.0).await;
+        s.bath_under_way(EventKind::ShoweringTogether, QUARTER)
+            .await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty());
+
+        s.her_ask_placed(s.session_id, QUARTER).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// Her accepted ask and its shower belong to a second session of the
+    /// instance: a turn in the first offers nothing until both are its own.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_offer_in_another_session(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 1.0).await;
+        let move_to = |session: Uuid| {
+            let pool = pool.clone();
+            async move {
+                for sql in [
+                    "UPDATE engine.persona_events SET session_id = $2 WHERE id = $1",
+                    "UPDATE engine.life_choices SET session_id = $2 WHERE event_id = $1",
+                ] {
+                    sqlx::query(sql)
+                        .bind(Uuid::from_u128(QUARTER))
+                        .bind(session)
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        move_to(seed_session(&pool, s.user_id, s.instance_id).await).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "another session's");
+
+        move_to(s.session_id).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// An offer declined is not raised again in the same bath; one raised
+    /// before the bath began does not count.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_offer_is_raised_once_per_bath(pool: PgPool) {
+        let (state, mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 1.0).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+        sqlx::query(
+            "UPDATE engine.life_choices SET status = 'declined', resolved_at = now() \
+              WHERE session_id = $1 AND kind = 'body_wash_together'",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty());
+        assert_eq!(s.kinds().await.len(), 2, "her bath ask and one offer");
+        assert_eq!(companion_calls(&mock).await.len(), 1);
+
+        sqlx::query(
+            "UPDATE engine.life_choices SET asked_at = now() - interval '1 hour' \
+              WHERE session_id = $1 AND kind = 'body_wash_together'",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// Each scene is asked once the cold war, or the scope, is out of the way.
+    /// One turn above the lowest patience does not end a cold war.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_offer_in_a_cold_war_or_for_a_pair_that_is_not_compatible(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 1.0).await;
+        s.set_status("dating", true).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.cold_war().await);
+        assert!(s.pending_kinds().await.is_empty(), "in a cold war");
+        s.set_status("dating", false).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+
+        let id = QUARTER + 10_000;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, id, 1.0).await;
+        s.record_bond_only().await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "not compatible");
+        s.record_scopes("full", AffinityScope::chemistry()).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// A fantasy world has no hot tub, and has a body wash.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_does_not_offer_a_hot_tub_outside_a_modern_world(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let mut s = her_bath_scene(&pool, EventKind::BathingTogether, QUARTER, 1.0).await;
+        s.set_art(json!({"setting": "fantasy"})).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "a bath, fantasy");
+        s.set_art(json!({"setting": "modern"})).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["hot_tub_together"]);
+
+        let id = QUARTER + 10_000;
+        let mut s = her_bath_scene(&pool, EventKind::ShoweringTogether, id, 1.0).await;
+        s.set_art(json!({"setting": "fantasy"})).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// An ask pending in another session of the instance closes the runway.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_pending_ask_holds_the_offer_back(pool: PgPool) {
+        let (state, mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 1.0).await;
+        let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
+        let waiting = s.pending_in(sibling, recent(5)).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty());
+        assert!(companion_calls(&mock).await.is_empty());
+
+        sqlx::query(
+            "UPDATE engine.life_choices SET status = 'declined', resolved_at = now() \
+              WHERE id = $1",
+        )
+        .bind(waiting)
+        .execute(&pool)
+        .await
+        .unwrap();
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
     }
 
     /// Lines at 0.5 (tiers 3/3), where a level-3 verdict reads about 0.74 on

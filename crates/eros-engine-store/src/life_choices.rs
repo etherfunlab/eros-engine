@@ -38,6 +38,13 @@ pub enum LifeChoiceKind {
     TravelTogether,
     /// She asks the user to take a bath with her.
     BatheTogether,
+    /// She offers to wash the user with her own body, during the shower her
+    /// `bathe_together` ask started (spec 2026-12-22-body-wash-and-hot-tub-
+    /// together-design.md §4).
+    BodyWashTogether,
+    /// She offers to move to a tub with water jets, during the bath her
+    /// `bathe_together` ask started (§4).
+    HotTubTogether,
     /// She invites the user to a meal (spec 2026-12-08-card-v1-6-cooking-
     /// treats-and-meal-invitations-design.md §4).
     EatTogether,
@@ -63,6 +70,8 @@ impl LifeChoiceKind {
             Self::BreakUp => "break_up",
             Self::TravelTogether => "travel_together",
             Self::BatheTogether => "bathe_together",
+            Self::BodyWashTogether => "body_wash_together",
+            Self::HotTubTogether => "hot_tub_together",
             Self::EatTogether => "eat_together",
             Self::FormalDinner => "formal_dinner",
             Self::BailOut => "bail_out",
@@ -80,6 +89,8 @@ impl LifeChoiceKind {
             "break_up" => Some(Self::BreakUp),
             "travel_together" => Some(Self::TravelTogether),
             "bathe_together" => Some(Self::BatheTogether),
+            "body_wash_together" => Some(Self::BodyWashTogether),
+            "hot_tub_together" => Some(Self::HotTubTogether),
             "eat_together" => Some(Self::EatTogether),
             "formal_dinner" => Some(Self::FormalDinner),
             "bail_out" => Some(Self::BailOut),
@@ -91,7 +102,9 @@ impl LifeChoiceKind {
     /// other way round (spec 2026-11-23-twelve-together-actions-and-propose-
     /// design.md §6, §7): `sex_together` for `sleep_together`, `propose` for
     /// `propose`, `fall_asleep_together` for `fall_asleep_together`. `None`
-    /// for every other kind.
+    /// for every other kind: `body_wash_together` and `hot_tub_together` name
+    /// a user's action too, but one accept settles neither offer of hers,
+    /// which each bath can raise again.
     pub fn user_ask(self) -> Option<&'static str> {
         match self {
             Self::SleepTogether => Some("sex_together"),
@@ -116,7 +129,8 @@ impl LifeChoiceKind {
 
     /// The kinds put only to a romantically compatible pair:
     /// `sleep_together`, `fall_asleep_together`, `propose`, `confess`,
-    /// `bathe_together` or `formal_dinner`.
+    /// `bathe_together`, `body_wash_together`, `hot_tub_together` or
+    /// `formal_dinner`.
     pub fn is_romantic(self) -> bool {
         matches!(
             self,
@@ -125,6 +139,8 @@ impl LifeChoiceKind {
                 | Self::Propose
                 | Self::Confess
                 | Self::BatheTogether
+                | Self::BodyWashTogether
+                | Self::HotTubTogether
                 | Self::FormalDinner
         )
     }
@@ -442,6 +458,23 @@ impl LifeChoiceRepo<'_> {
         .await
     }
 
+    /// The kind and the session of the accepted choice whose `event_id` is
+    /// `event_id`: the ask of hers that placed the event. `None` for an event
+    /// no accepted choice placed.
+    pub async fn accepted_kind_that_placed(
+        &self,
+        event_id: Uuid,
+    ) -> Result<Option<(LifeChoiceKind, Uuid)>, sqlx::Error> {
+        let row: Option<(String, Uuid)> = sqlx::query_as(
+            "SELECT kind, session_id FROM engine.life_choices \
+              WHERE event_id = $1 AND status = 'accepted'",
+        )
+        .bind(event_id)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(row.and_then(|(kind, session)| Some((LifeChoiceKind::parse(&kind)?, session))))
+    }
+
     /// Whether `kind` was answered in the session after `since`, with any of
     /// `accepted`, `declined` or `ignored`. A pending ask is not an answer.
     pub async fn answered_since(
@@ -630,6 +663,8 @@ mod tests {
             LifeChoiceKind::AskForSpace,
             LifeChoiceKind::TravelTogether,
             LifeChoiceKind::BatheTogether,
+            LifeChoiceKind::BodyWashTogether,
+            LifeChoiceKind::HotTubTogether,
             LifeChoiceKind::Confess,
             LifeChoiceKind::PartnerUp,
             LifeChoiceKind::BreakUp,
@@ -655,6 +690,8 @@ mod tests {
             (LifeChoiceKind::FallAsleepTogether, None),
             (LifeChoiceKind::TravelTogether, None),
             (LifeChoiceKind::BatheTogether, None),
+            (LifeChoiceKind::BodyWashTogether, None),
+            (LifeChoiceKind::HotTubTogether, None),
             (LifeChoiceKind::EatTogether, None),
             (LifeChoiceKind::FormalDinner, None),
             (LifeChoiceKind::BailOut, None),
@@ -671,6 +708,8 @@ mod tests {
             (LifeChoiceKind::Propose, "propose", true),
             (LifeChoiceKind::TravelTogether, "travel_together", false),
             (LifeChoiceKind::BatheTogether, "bathe_together", true),
+            (LifeChoiceKind::BodyWashTogether, "body_wash_together", true),
+            (LifeChoiceKind::HotTubTogether, "hot_tub_together", true),
             (LifeChoiceKind::Confess, "confess", true),
             (LifeChoiceKind::PartnerUp, "partner_up", false),
             (LifeChoiceKind::BreakUp, "break_up", false),
@@ -811,6 +850,65 @@ mod tests {
             );
             assert!(!repo.asked_since(other, bail, at).await.unwrap());
         }
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §4.1: an event
+    /// names the accepted ask that placed it, and that ask's session.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn accepted_kind_that_placed_reads_the_accepted_choice_of_an_event(pool: PgPool) {
+        let (_, instance, session) = instance_and_session(&pool).await;
+        let repo = LifeChoiceRepo { pool: &pool };
+        let bathe = LifeChoiceKind::BatheTogether;
+        let shower = |key: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.persona_events \
+                         (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                     VALUES ($1, $2, $3, 'showering_together', now(), \
+                             now() + interval '30 minutes') \
+                     RETURNING id",
+                )
+                .bind(instance)
+                .bind(session)
+                .bind(key)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        for (key, status, want) in [
+            ("accepted", "accepted", Some((bathe, session))),
+            ("pending", "pending", None),
+            ("declined", "declined", None),
+        ] {
+            let event = shower(key).await;
+            seed_choice(&pool, session, bathe, status).await;
+            sqlx::query(
+                "UPDATE engine.life_choices SET event_id = $3 \
+                  WHERE session_id = $1 AND status = $2",
+            )
+            .bind(session)
+            .bind(status)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                repo.accepted_kind_that_placed(event).await.unwrap(),
+                want,
+                "{status}"
+            );
+        }
+        let unasked = shower("unasked").await;
+        assert_eq!(repo.accepted_kind_that_placed(unasked).await.unwrap(), None);
+        assert_eq!(
+            repo.accepted_kind_that_placed(Uuid::new_v4())
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     /// A trip does not hold the streak back: only a separation owns the time

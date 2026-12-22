@@ -625,6 +625,8 @@ async fn resolve_choice(
             | LifeChoiceKind::EatTogether
             | LifeChoiceKind::FormalDinner
             | LifeChoiceKind::BatheTogether
+            | LifeChoiceKind::BodyWashTogether
+            | LifeChoiceKind::HotTubTogether
             | LifeChoiceKind::BailOut,
             LifeChoiceAnswer::Decline,
         ) => None,
