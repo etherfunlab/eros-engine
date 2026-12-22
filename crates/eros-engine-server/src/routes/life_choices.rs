@@ -69,6 +69,7 @@ use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, StreamPreError};
 use crate::holiday::{self, UserLocale};
 use crate::pipeline::handlers::recall_query_text;
+use crate::pipeline::life_choice::step_up_of;
 use crate::pipeline::proactive::{greet, greet_stream, Greeting, LifeChoiceCue, Occasion};
 use crate::pipeline::stream::{ProtocolFrame, StreamErrorCode};
 use crate::prompt::NowContext;
@@ -287,7 +288,7 @@ fn invalid_payload(message: String) -> AppError {
 /// shower or the bath a `bathe_together` accept started: an accept starts a
 /// `body_washing_together` or a `hot_tub_together` incident of 30 minutes now,
 /// costing nothing; an incident under way, the shower or the bath included,
-/// ends. A decline costs nothing, and the shower or the bath goes on.
+/// ends. A decline costs nothing and leaves what is under way as it is.
 ///
 /// `eat_together`: an accept starts an `eating_together` incident of one hour
 /// now, costing nothing; an incident under way ends. A decline costs nothing.
@@ -312,8 +313,8 @@ fn invalid_payload(message: String) -> AppError {
 /// configured, her reply to an accepted `bathe_together`,
 /// `body_wash_together` or `hot_tub_together` carries her picture, composed
 /// from what she says and the incident the answer started: `image_request` on
-/// the response. A composition that fails leaves her words
-/// without a picture. `image` on any other answer is accepted and unused.
+/// the response. A composition that fails leaves her words without a picture.
+/// `image` on any other answer is accepted and unused.
 ///
 /// `409` when the choice is no longer pending: answered already (an ordinary
 /// message from the user counts, and the first writer wins), or lapsed 24
@@ -541,12 +542,6 @@ async fn resolve_choice(
             };
             Some((washing, events::lasts(washing, rand::random())))
         }
-        (
-            LifeChoiceKind::BodyWashTogether | LifeChoiceKind::HotTubTogether,
-            LifeChoiceAnswer::Accept,
-        ) => kind
-            .step_up_event()
-            .map(|e| (e, events::lasts(e, rand::random()))),
         (LifeChoiceKind::SleepTogether, LifeChoiceAnswer::Accept) => Some((
             EventKind::HavingSexTogether,
             events::lasts(EventKind::HavingSexTogether, rand::random()),
@@ -567,7 +562,10 @@ async fn resolve_choice(
             EventKind::TakenAway,
             events::lasts(EventKind::TakenAway, rand::random()),
         )),
-        _ => None,
+        (kind, LifeChoiceAnswer::Accept) => kind
+            .step_up_event()
+            .map(|e| (e, events::lasts(e, rand::random()))),
+        (_, LifeChoiceAnswer::Decline) => None,
     };
     let started = match placed {
         Some((event_kind, lasts)) => {
@@ -713,6 +711,13 @@ async fn resolve_choice(
         (LifeChoiceKind::BatheTogether, Some((e, _))) if e.kind == EventKind::ShoweringTogether => {
             LifeChoiceCue::ShowerAgreed
         }
+        (kind, _)
+            if !accepted
+                && kind.step_up_event().is_some()
+                && !steps_up_from_what_she_does(state, instance_id, kind, now).await =>
+        {
+            LifeChoiceCue::StepUpDeclinedLate
+        }
         (kind, _) => LifeChoiceCue::Answered { kind, accepted },
     };
     // Her picture on an accepted bath or step up from it, for a caller that
@@ -758,6 +763,28 @@ async fn resolve_choice(
         event: started.map(|(e, _)| EventView::new(&e, &traits)),
         greeting,
     })
+}
+
+/// Whether the persona's foreground at `now` is the shower or the bath `kind`
+/// steps up from. A failed read is `false`: the answer is already committed.
+async fn steps_up_from_what_she_does(
+    state: &AppState,
+    instance_id: Uuid,
+    kind: LifeChoiceKind,
+    now: DateTime<Utc>,
+) -> bool {
+    match (EventRepo { pool: &state.pool })
+        .current(instance_id, None, now, None)
+        .await
+    {
+        Ok(current) => current
+            .foreground
+            .is_some_and(|e| step_up_of(e.kind) == Some(kind)),
+        Err(e) => {
+            tracing::warn!(%instance_id, "reading what she is doing failed: {e}");
+            false
+        }
+    }
 }
 
 /// What she says about the answer, ready to generate. Its insert yields to a
@@ -1988,6 +2015,72 @@ mod tests {
                 json!(step.no)
             );
         }
+    }
+
+    /// A no once the shower or bath her offer steps up from is not what she
+    /// is doing: it ended, something else is under way, or the other of the
+    /// two is. Her cue does not say it goes on, and nothing else changes.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_no_after_the_bath_is_over_does_not_say_it_goes_on(pool: PgPool) {
+        let mock = companion_mock(Some("好吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (step, other_bath) in [
+            (BODY_WASH, HOT_TUB.under_way),
+            (HOT_TUB, BODY_WASH.under_way),
+        ] {
+            for since in [None, Some("eating_hotpot_together"), Some(other_bath)] {
+                let s = scene(&pool).await;
+                let ended = recent(10);
+                s.put(step.under_way, ended - Duration::minutes(30), ended)
+                    .await;
+                if let Some(kind) = since {
+                    s.put(kind, recent(5), recent(-25)).await;
+                }
+                let choice = s.ask_kind(step.offer, recent(20)).await;
+                let axes = s.axes().await;
+                let events = s.events().await;
+
+                let out = s
+                    .respond(&state, choice, LifeChoiceAnswer::Decline, recent(0))
+                    .await
+                    .unwrap();
+
+                let case = format!("{} during {since:?}", step.offer);
+                assert_eq!(out.status, "declined", "{case}");
+                assert!(out.event.is_none(), "{case}");
+                assert_eq!(
+                    last_user_turn(calls(&mock).await.last().unwrap()),
+                    json!("（对方没有答应。）"),
+                    "{case}"
+                );
+                assert_eq!(s.events().await, events, "{case}");
+                assert_eq!(s.axes().await, axes, "{case}");
+                assert_eq!(s.tiers().await, (3, 4), "{case}");
+                assert!(s.drops().await.is_empty(), "{case}");
+            }
+        }
+    }
+
+    /// The answer is committed before what she is doing is read for the cue:
+    /// a failed read leaves it standing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_no_stands_when_what_she_is_doing_cannot_be_read(pool: PgPool) {
+        let mock = companion_mock(Some("好吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.offer(&BODY_WASH).await;
+        sqlx::query("ALTER TABLE engine.persona_events RENAME TO persona_events_gone")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Decline, recent(0))
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "declined");
+        assert_eq!(s.row(choice).await.0, "declined");
     }
 
     /// The offer outlives the shower or bath it was made in: a yes still
@@ -3716,6 +3809,23 @@ mod tests {
         assert!(composer_calls(&mock).await.is_empty());
     }
 
+    /// The one picture composed was given `doing` as what she is doing.
+    async fn assert_composed_with(mock: &MockServer, doing: &str) {
+        let composer = composer_calls(mock).await;
+        assert_eq!(composer.len(), 1, "{doing}");
+        let payload = composer[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        let state_block = payload
+            .split_once("[此刻状态]\n")
+            .unwrap_or_else(|| panic!("no state: {payload}"))
+            .1
+            .split("\n[")
+            .next()
+            .unwrap();
+        assert!(state_block.contains(doing), "{doing}: {payload}");
+    }
+
     /// An accepted offer's picture reads the step-up as what she is doing, in
     /// the JSON answer and on the stream; without `image`, or on a decline,
     /// there is none.
@@ -3748,20 +3858,7 @@ mod tests {
             let request = out.image_request.expect("her picture");
             assert_eq!(request.message_id, message.message_id);
             assert!(s.life_choice_rows().await[0].2.get("image").is_some());
-            let composer = composer_calls(&mock).await;
-            assert_eq!(composer.len(), 1, "{}", step.offer);
-            let payload = composer[0]["messages"].as_array().unwrap().last().unwrap()["content"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            let state_block = payload
-                .split_once("[此刻状态]\n")
-                .unwrap_or_else(|| panic!("no state: {payload}"))
-                .1
-                .split("\n[")
-                .next()
-                .unwrap();
-            assert!(state_block.contains(step.doing), "{payload}");
+            assert_composed_with(&mock, step.doing).await;
 
             let mock = MockServer::start().await;
             Mock::given(wm_path("/api/v1/chat/completions"))
@@ -3790,6 +3887,7 @@ mod tests {
                 ["done", "image_request", "final"],
                 "{frames:?}"
             );
+            assert_composed_with(&mock, step.doing).await;
         }
     }
 

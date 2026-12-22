@@ -1194,7 +1194,7 @@ async fn try_bathe(
 
 /// The step up from the event her bath ask placed: a body wash from a
 /// shower, a hot tub from a bath; `None` for any other kind.
-fn step_up_of(kind: EventKind) -> Option<LifeChoiceKind> {
+pub(crate) fn step_up_of(kind: EventKind) -> Option<LifeChoiceKind> {
     match kind {
         EventKind::ShoweringTogether => Some(LifeChoiceKind::BodyWashTogether),
         EventKind::BathingTogether => Some(LifeChoiceKind::HotTubTogether),

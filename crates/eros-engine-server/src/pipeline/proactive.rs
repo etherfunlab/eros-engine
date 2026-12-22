@@ -139,6 +139,10 @@ pub(crate) enum LifeChoiceCue {
     /// `bathe_together` accepted, and it turned out a shower; a bath is
     /// `Answered`.
     ShowerAgreed,
+    /// `body_wash_together` or `hot_tub_together` declined once the shower or
+    /// the bath it steps up from is no longer under way; before that it is
+    /// `Answered`.
+    StepUpDeclinedLate,
     /// Any other answer: every kind but a retired `ask_for_space`, which is
     /// never answered.
     Answered {
@@ -218,6 +222,7 @@ impl LifeChoiceCue {
             Self::ShowerAgreed => {
                 "（对方答应了和你一起洗澡，你们现在一起站在花洒下。）".into()
             }
+            Self::StepUpDeclinedLate => "（对方没有答应。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::SleepTogether,
                 accepted: true,
@@ -1301,6 +1306,7 @@ async fn store(
         Occasion::LifeChoice(
             LifeChoiceCue::TravelAgreed { .. }
             | LifeChoiceCue::ShowerAgreed
+            | LifeChoiceCue::StepUpDeclinedLate
             | LifeChoiceCue::Answered { .. },
         )
         | Occasion::ColdWar => {
@@ -2365,6 +2371,7 @@ mod tests {
             assert_eq!(cue(answered(true)), yes, "{kind:?}");
             assert_eq!(cue(answered(false)), no, "{kind:?}");
         }
+        assert_eq!(cue(LifeChoiceCue::StepUpDeclinedLate), "（对方没有答应。）");
     }
 
     /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
