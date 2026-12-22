@@ -228,9 +228,11 @@ impl<'a> WorldRepo<'a> {
         Ok((custom, hash, updated_at))
     }
 
-    /// The owner's active persona roster (earliest-created first) joined to
-    /// genome display data. Caller passes cap+1 and truncates so it can log
-    /// the spec's roster-cap warning.
+    /// The owner's active persona roster joined to genome display data, the
+    /// most recently chatted-with first (the newest `last_active_at` of her
+    /// sessions with the owner that are not archived); a persona with no such
+    /// session comes after those, earliest-created first. Caller passes cap+1
+    /// and truncates so it can log the spec's roster-cap warning.
     pub async fn list_active_roster(
         &self,
         owner_uid: Uuid,
@@ -240,8 +242,14 @@ impl<'a> WorldRepo<'a> {
             "SELECT pi.id AS instance_id, pg.name, pg.tip_personality, pg.art_metadata \
              FROM engine.persona_instances pi \
              JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
+             LEFT JOIN LATERAL ( \
+                 SELECT max(cs.last_active_at) AS last_active_at \
+                 FROM engine.chat_sessions cs \
+                 WHERE cs.user_id = pi.owner_uid AND cs.instance_id = pi.id \
+                   AND NOT cs.archived \
+             ) chat ON true \
              WHERE pi.owner_uid = $1 AND pi.status = 'active' \
-             ORDER BY pi.created_at ASC \
+             ORDER BY chat.last_active_at DESC NULLS LAST, pi.created_at ASC, pi.id \
              LIMIT $2",
         )
         .bind(owner_uid)
@@ -1046,6 +1054,58 @@ mod tests {
         assert_eq!(ids, vec![first, second]);
         assert_eq!(roster[0].name, "First");
         assert_eq!(roster[0].art_metadata["backstory"], "bs");
+    }
+
+    /// The most recently chatted-with come first; a persona with no session
+    /// sorts after every one that has one, earliest-created first.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn roster_takes_the_most_recently_active(pool: PgPool) {
+        let repo = WorldRepo { pool: &pool };
+        let owner = Uuid::new_v4();
+        let mut ids = Vec::new();
+        for i in 0..9 {
+            let id = seed_instance(&pool, owner, &format!("P{i}"), "active").await;
+            sqlx::query(
+                "UPDATE engine.persona_instances \
+                 SET created_at = now() - make_interval(days => $2) WHERE id = $1",
+            )
+            .bind(id)
+            .bind(30 - i)
+            .execute(&pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        // ids[0] outranks ids[2] by its newest session, not its oldest; the
+        // only session of ids[1] is the newest of all, but archived.
+        for (id, hours, archived) in [
+            (ids[8], 1, false),
+            (ids[0], 90, false),
+            (ids[0], 5, false),
+            (ids[2], 10, false),
+            (ids[1], 0, true),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.chat_sessions (user_id, instance_id, last_active_at, archived) \
+                 VALUES ($1, $2, now() - make_interval(hours => $3), $4)",
+            )
+            .bind(owner)
+            .bind(id)
+            .bind(hours)
+            .bind(archived)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let roster = repo.list_active_roster(owner, 8).await.unwrap();
+        let got: Vec<Uuid> = roster.iter().map(|r| r.instance_id).collect();
+        let mut want = vec![ids[8], ids[0], ids[2], ids[1]];
+        want.extend(&ids[3..7]);
+        assert_eq!(
+            got, want,
+            "ids[7], the last created without a session, is out"
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]

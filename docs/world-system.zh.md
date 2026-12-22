@@ -124,7 +124,7 @@ LOCKED` 加 30 分钟过期回收，并以认领所有权 token 守卫，卡死�
 | 输入 | 来源 |
 |------|------|
 | 上一轮世界种子 | `world_states.seed`（不透明 JSONB；引擎从不解读） |
-| 活跃角色名单（上限 8） | `persona_instances` 中 `status = 'active'` 且有 genome 的实例，最早创建优先——[BYOC](byoc.zh.md) 实例没有 genome，从不入选 |
+| 活跃角色名单（上限 8） | `persona_instances` 中 `status = 'active'` 且有 genome 的实例，最近聊过的优先（看她未归档的一对一会话里最新的活跃时间）；没有会话的排在最后，按创建先后。掉出前八的角色从下一轮起没有 digest，用户再和她聊就会回来；她自己的故事不受影响。[BYOC](byoc.zh.md) 实例没有 genome，从不入选 |
 | 记忆回流（K=15） | 最近的**抽取版**画像层 `companion_memories`（关系扫描写下的画像记忆——绝非原始聊天） |
 
 | 输出 | 去向 |
@@ -219,8 +219,8 @@ Stories 需要**全部条件**同时成立——且按构造骑在 World Memorie
 会推进。安静的角色人生会暂停，一旦聊天重新活跃就自动续上——不做补跑。角色主动发的消息
 （[生活事件](life-events-needs.zh.md#生活事件)、问候、提出生活选择）和回复一样算活跃：她身上发生了事，
 她的人生就继续往前走。[群聊](group-chat.zh.md)
-里的回合不算：它们不会动成员 session 的活跃时间。[BYOC](byoc.zh.md) 实例不会有一轮，也不会有 story 行，
-也不会占走有 genome 的实例的名单位置。
+里的回合不算：它们不会动成员 session 的活跃时间。唯一的限制就是这道闸门：World Memories 名单的
+八人上限不适用于这里。[BYOC](byoc.zh.md) 实例不会有一轮，也不会有 story 行。
 
 | 输入 | 来源 |
 |------|------|
