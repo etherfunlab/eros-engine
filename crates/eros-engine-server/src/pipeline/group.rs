@@ -413,7 +413,7 @@ pub(crate) fn run_group_turn(
         // frith-and-philia-design.md §8), read by the director and by each
         // speaker about her own side.
         let instances: Vec<Uuid> = seats.iter().map(|s| s.instance_id).collect();
-        let relations = crate::relations::among(&state, &instances).await;
+        let relations = crate::relations::among(&state, turn.user_id, &instances).await;
         let image_available = image_capability_available(turn.image.is_some(), &state.model_config);
 
         // ── director (or the rule fallback) ──

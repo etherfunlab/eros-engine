@@ -1070,7 +1070,8 @@ async fn fetch_world_context(
             if group {
                 Vec::new()
             } else {
-                crate::relations::acquaintances(state, instance_id, false).await
+                let philia = crate::relations::philia_readable(state, user_id).await;
+                crate::relations::acquaintances(state, instance_id, philia).await
             }
         },
         fetch_world_memories(state, user_id, instance_id, query_embedding),
@@ -7512,6 +7513,60 @@ mod tests {
             assert_eq!(p.matches("：旧识").count(), 8, "{p}");
             assert!(p.contains("：旧识8。") && !p.contains("旧识0"), "{p}");
         }
+    }
+
+    /// What grew between them is World system content: it needs the flags and
+    /// the enrollment `[world_memories]` needs, and no digest. Frith needs
+    /// neither.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_philia_reaches_chat_where_world_memories_would(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let me = seed_persona_instance(&pool, owner).await;
+        let other = seed_persona_instance(&pool, owner).await;
+        eros_engine_store::relations::RelationRepo { pool: &pool }
+            .put_frith(me, other, "旧识", false)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_philias (a_instance_id, b_instance_id, status) \
+             VALUES ($1, $2, 'partner')",
+        )
+        .bind(me.min(other))
+        .bind(me.max(other))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut on = crate::routes::companion::test_state(pool.clone());
+        on.world_configured = true;
+        let lines = |state: AppState| async move {
+            let ctx = fetch_world_context(&state, owner, me, None, false).await;
+            let ctx = ctx.expect("Frith is there in every case");
+            assert!(ctx.digest.is_empty() && ctx.fragments.is_empty());
+            assert!(ctx.acquaintances[0].contains("：旧识。"));
+            ctx.acquaintances[0].contains("你们现在是伙伴。")
+        };
+        assert!(!lines(on.clone()).await, "not enrolled");
+        sqlx::query("INSERT INTO engine.world_enrollments (owner_uid) VALUES ($1)")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(lines(on.clone()).await, "no digest needed");
+        let mut muted = on.clone();
+        muted.config.world.prompt_disabled = true;
+        let mut off = on.clone();
+        off.config.world.disabled = true;
+        let mut unconfigured = on.clone();
+        unconfigured.world_configured = false;
+        for state in [muted, off, unconfigured] {
+            assert!(!lines(state).await);
+        }
+        assert!(
+            fetch_world_context(&on, owner, me, None, true)
+                .await
+                .is_none(),
+            "a group speaker reads the member lines"
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

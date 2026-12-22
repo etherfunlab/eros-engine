@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use eros_engine_core::philia::Side;
 use eros_engine_store::persona::{InstanceGate, PersonaRepo};
-use eros_engine_store::relations::{FrithRow, RelationRepo};
+use eros_engine_store::relations::{FrithRow, RelationRepo, RelationRow};
+use eros_engine_store::world::WorldRepo;
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
@@ -48,6 +50,73 @@ pub struct RelationView {
     pub instance_id: Uuid,
     pub name: String,
     pub frith: Option<FrithView>,
+    /// `null` when they never met in the World system, or the user is not
+    /// enrolled in it.
+    pub philia: Option<PhiliaView>,
+}
+
+/// What the two grew to be to each other in the World system. Labels only.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PhiliaView {
+    /// The relationship status: `none`, `dating`, `partner`, `peer`, `fwb`,
+    /// `situationship`, `engaged` or `ex`.
+    pub status: &'static str,
+    pub cold_war: bool,
+    /// The last time they met.
+    pub last_event: Option<PhiliaEventView>,
+    /// What this persona feels for the other.
+    pub to_other: PhiliaSideView,
+    /// What the other feels for this one.
+    pub from_other: PhiliaSideView,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PhiliaEventView {
+    pub content: String,
+    pub at: DateTime<Utc>,
+}
+
+/// One side, by the keys the affinity endpoints use.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PhiliaSideView {
+    pub bond_label: &'static str,
+    /// `null` between family.
+    pub chemistry_label: Option<&'static str>,
+    /// `null` while the two add up to nothing with a name.
+    pub composed_relation: Option<&'static str>,
+}
+
+impl PhiliaView {
+    /// The pair from `reader`'s side.
+    fn of(row: &RelationRow, reader: Uuid) -> Option<Self> {
+        let p = row.philia.as_ref()?;
+        let kin = row.frith.as_ref().is_some_and(|f| f.kin);
+        let pair = p.philia.read(kin);
+        let status = pair.relationship.status;
+        let side = |s: Side| {
+            let d = pair.of(s);
+            PhiliaSideView {
+                bond_label: d.bond_label().as_key(),
+                chemistry_label: (!kin).then(|| d.chemistry_label().as_key()),
+                composed_relation: d.relation(status).map(|r| r.key),
+            }
+        };
+        let (own, other) = if reader == row.a {
+            (Side::A, Side::B)
+        } else {
+            (Side::B, Side::A)
+        };
+        Some(Self {
+            status: status.as_str(),
+            cold_war: pair.relationship.cold_war(),
+            last_event: p.recent.first().map(|(at, content)| PhiliaEventView {
+                content: content.clone(),
+                at: *at,
+            }),
+            to_other: side(own),
+            from_other: side(other),
+        })
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -122,8 +191,9 @@ async fn list_relations(
     Extension(AuthUser(jwt_user)): Extension<AuthUser>,
 ) -> Result<Json<RelationsResponse>, AppError> {
     owned_instance(&state, instance_id, jwt_user).await?;
+    let enrolled = WorldRepo { pool: &state.pool }.enrolled(jwt_user).await?;
     let relations = RelationRepo { pool: &state.pool }
-        .of(instance_id, false, i64::MAX)
+        .of(instance_id, enrolled, i64::MAX)
         .await?
         .into_iter()
         .map(|r| {
@@ -131,6 +201,7 @@ async fn list_relations(
             RelationView {
                 instance_id: other,
                 name: name.to_owned(),
+                philia: PhiliaView::of(&r, instance_id),
                 frith: r.frith.map(Into::into),
             }
         })
@@ -297,6 +368,74 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (_, body) = call(&pool, "GET", format!("{yun}/relations"), owner, None).await;
         assert_eq!(body, json!({ "relations": [] }));
+    }
+
+    /// Both directions by label, from her side; nothing that is a score.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_philia_reads_from_her_side_while_enrolled(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let x = named(&pool, owner, "云").await;
+        let y = named(&pool, owner, "若岚").await;
+        let (a, b) = (x.min(y), x.max(y));
+        sqlx::query(
+            "INSERT INTO engine.persona_philias \
+                 (a_instance_id, b_instance_id, ab_trust, ab_intrigue, ba_intimacy, ba_tension, \
+                  status, cold_war_since) \
+             VALUES ($1, $2, 0.5, 0.5, 0.5, 0.5, 'partner', now())",
+        )
+        .bind(a)
+        .bind(b)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_philia_events \
+                 (a_instance_id, b_instance_id, content, verdict, state_after) \
+             VALUES ($1, $2, '一起喝茶', '{}', '{}')",
+        )
+        .bind(a)
+        .bind(b)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let get = |id: Uuid| call(&pool, "GET", format!("{id}/relations"), owner, None);
+
+        let (_, body) = get(a).await;
+        assert_eq!(body, json!({ "relations": [] }), "not enrolled");
+        put(&pool, owner, a, b, json!({"content": "同事"})).await;
+        assert_eq!(get(a).await.1["relations"][0]["philia"], json!(null));
+
+        sqlx::query("INSERT INTO engine.world_enrollments (owner_uid) VALUES ($1)")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let friend = json!({"bond_label": "close_friend", "chemistry_label": "spark",
+                            "composed_relation": "best_buddy"});
+        let smitten = json!({"bond_label": "acquaintance", "chemistry_label": "crush",
+                             "composed_relation": "heady_stranger"});
+        for (id, mine, theirs) in [(a, &friend, &smitten), (b, &smitten, &friend)] {
+            let mut p = get(id).await.1["relations"][0]["philia"].clone();
+            assert!(p["last_event"]["at"].is_string());
+            p["last_event"].as_object_mut().unwrap().remove("at");
+            assert_eq!(
+                p,
+                json!({"status": "partner", "cold_war": true,
+                       "last_event": {"content": "一起喝茶"},
+                       "to_other": mine, "from_other": theirs})
+            );
+        }
+
+        put(&pool, owner, a, b, json!({"content": "姐妹", "kin": true})).await;
+        let p = &get(b).await.1["relations"][0]["philia"];
+        assert_eq!(p["to_other"]["chemistry_label"], json!(null), "family");
+        assert_eq!(p["to_other"]["composed_relation"], json!(null));
+    }
+
+    async fn put(pool: &PgPool, owner: Uuid, x: Uuid, y: Uuid, body: serde_json::Value) {
+        let path = format!("{x}/relations/{y}/frith");
+        let (s, _) = call(pool, "PUT", path, owner, Some(body)).await;
+        assert_eq!(s, StatusCode::OK);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

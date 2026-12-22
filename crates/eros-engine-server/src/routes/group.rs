@@ -1918,7 +1918,10 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_reads_the_members_relations(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null},{"member":"m2","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
-        let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
+        let mut f = fixture_with(pool, Some(director_sse(verdict)), 200, None, "", |state| {
+            state.world_configured = true
+        })
+        .await;
         let mut ids: Vec<Uuid> = Vec::new();
         for session in [f.a, f.b] {
             ids.push(
@@ -1933,6 +1936,33 @@ mod tests {
             .put_frith(ids[0], ids[1], "小美是阿哲的老板", false)
             .await
             .unwrap();
+        // m1 is close to m2; m2 is taken with m1.
+        sqlx::query("INSERT INTO engine.world_enrollments (owner_uid) VALUES ($1)")
+            .bind(f.user)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let (close, taken) = ([0.5, 0.0], [0.0, 0.5]);
+        let (ab, ba) = if ids[0] < ids[1] {
+            (close, taken)
+        } else {
+            (taken, close)
+        };
+        sqlx::query(
+            "INSERT INTO engine.persona_philias \
+                 (a_instance_id, b_instance_id, ab_trust, ab_intrigue, ab_intimacy, ab_tension, \
+                  ba_trust, ba_intrigue, ba_intimacy, ba_tension) \
+             VALUES ($1, $2, $3, $3, $4, $4, $5, $5, $6, $6)",
+        )
+        .bind(ids[0].min(ids[1]))
+        .bind(ids[0].max(ids[1]))
+        .bind(ab[0])
+        .bind(ab[1])
+        .bind(ba[0])
+        .bind(ba[1])
+        .execute(&f.pool)
+        .await
+        .unwrap();
         let (s, body) = send(
             &mut f,
             json!({"content":"嗨","client_msg_id":"01JRRRRRRRRRRRRRRRRRRRRRRG"}),
@@ -1961,14 +1991,16 @@ mod tests {
             "the director and both speakers: {prompts:#?}"
         );
         for (p, want) in prompts.iter().zip([
-            "[成员关系]\n- m1 与 m2：小美是阿哲的老板。\n",
-            "小美是阿哲的老板。\n只说你自己的话",
-            "小美是阿哲的老板。\n只说你自己的话",
+            "[成员关系]\n- m1 与 m2：小美是阿哲的老板。m1 眼中：死党；m2 眼中：让你上头的陌生人\n",
+            "小美是阿哲的老板。对你来说，TA是死党。\n只说你自己的话",
+            "小美是阿哲的老板。对你来说，TA是让你上头的陌生人。\n只说你自己的话",
         ]) {
             assert!(p.contains(want), "{p}");
             assert!(!p.contains("[acquaintances]"), "{p}");
             assert_eq!(p.matches("小美是阿哲的老板").count(), 1, "{p}");
         }
+        assert!(!prompts[1].contains("让你上头的陌生人"), "not m2's side");
+        assert!(!prompts[2].contains("死党"), "not m1's side");
         assert!(prompts[1].contains("- 阿哲"), "m1 reads m2's line");
         assert!(prompts[2].contains("- 小美"), "m2 reads m1's line");
     }
