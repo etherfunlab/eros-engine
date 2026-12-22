@@ -3624,6 +3624,95 @@ mod tests {
         }
     }
 
+    /// The sex row itself lifts her `elation` into the bath ask: the turn's
+    /// own row carries no snapshot, so the state it left is the snapshot a
+    /// minute before the sex, folded to now with the sex row's deltas.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_sex_itself_lifts_her_into_asking_for_a_bath(pool: PgPool) {
+        // `elation` at rest is 0.20 (base and mood). The sex row's +0.20
+        // lands a minute after the snapshot: 0.20 + 0.20·2·(1 − 0.20) = 0.52.
+        // Then `advance` decays it (tau 3 h; its mood follows with gain
+        // 4·|0.52 − 0.20| = 1.28 over 12 h and returns to 0.20 over 72 h):
+        // after 25 minutes mood ≈ 0.2138 and elation ≈ 0.4803, `mid`
+        // (≥ 0.45); after 55 minutes mood ≈ 0.2294 and elation ≈ 0.4435,
+        // `low`.
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        for (snapshot_ago, sex_ago, asked) in [
+            (26, 25, vec!["bathe_together".to_string()]),
+            (56, 55, vec![]),
+        ] {
+            let s = bath_scene(&pool).await;
+            // Before the run, for `returned`.
+            s.seed_state(an_hour(), &her(&[])).await;
+            s.seed_state(Duration::minutes(snapshot_ago), &her(&[]))
+                .await;
+            s.sex_ago(sex_ago).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.pending_kinds().await, asked, "sex {sex_ago} minutes ago");
+        }
+    }
+
+    /// Her accepted invitation to bed places sex together in this session,
+    /// and that sex leads to her bath ask on the next judged turn.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_sleep_ask_leads_to_her_bath_ask(pool: PgPool) {
+        use crate::routes::life_choices::{respond_at, LifeChoiceAnswer, LifeChoiceRespondRequest};
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.seed_romantic(
+            LifeChoiceKind::SleepTogether,
+            "pending",
+            Duration::minutes(40),
+        )
+        .await;
+        let choice: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.life_choices WHERE session_id = $1 AND kind = 'sleep_together'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let answered_at = Utc::now() - Duration::minutes(30);
+
+        let out = respond_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            LifeChoiceRespondRequest {
+                response: LifeChoiceAnswer::Accept,
+                user_timezone: None,
+                user_country: None,
+                user_region: None,
+                tier: None,
+                prompt_traits: None,
+                memory_scope: None,
+                affinity_scope: None,
+                audit: None,
+                image: None,
+                stream: false,
+            },
+            answered_at,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.status, "accepted");
+        let events = s.instance_events().await;
+        assert_eq!(events.len(), 1, "{events:?}");
+        let (kind, _, session_id, started_at, _, _) = &events[0];
+        assert_eq!(kind, "having_sex_together");
+        assert_eq!(*session_id, Some(s.session_id));
+        assert!(
+            (*started_at - answered_at).num_milliseconds().abs() < 1,
+            "{started_at}"
+        );
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, vec!["bathe_together".to_string()]);
+    }
+
     /// Once per time: an ask declined is not raised again for the same sex.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_bath_ask_is_raised_once_per_time(pool: PgPool) {
@@ -5929,6 +6018,34 @@ mod tests {
                 asks,
                 "{chronotype:?} at {hour:?}"
             );
+        }
+    }
+
+    /// Spec §7.5 with §6: near her bedtime she asks to fall asleep together
+    /// only once the state the turn left wants bed.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn falling_asleep_together_waits_for_play_or_high_spirits(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        for (left, asked) in [
+            (her(&[]), vec![]),
+            (
+                her(&[(Dim::Play, 0.70)]),
+                vec![pending("fall_asleep_together")],
+            ),
+        ] {
+            // The pair of `she_asks_to_fall_asleep_only_near_her_bedtime`,
+            // inside her bedtime window.
+            let mut s = scene_with_lines(&pool, 0.55, 0.5).await;
+            s.set_zone(&zone_at_local_hour(0)).await;
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+            s.set_status("partner", false).await;
+            s.seed_state(an_hour(), &her(&[])).await;
+            for _ in 0..3 {
+                s.turn_leaving(&state, SEEN, &left).await;
+            }
+            assert_eq!(s.tiers().await, (3, 3));
+            assert_eq!(s.kinds().await, asked);
         }
     }
 
