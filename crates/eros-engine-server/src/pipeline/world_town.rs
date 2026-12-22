@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use eros_engine_llm::model_config::{ResolvedWorldComment, ResolvedWorldReply};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
+use eros_engine_store::relations::{RelationRepo, RelationRow};
 use eros_engine_store::world::WorldRepo;
 use eros_engine_store::world_town::{FeedComment, FeedPost, ReplyCandidate, WorldTownRepo};
 
@@ -32,7 +33,7 @@ const TOWN_ROUND_COMMENTS_CAP: usize = 12;
 
 const WORLD_COMMENT_RULES: &str = "规则：\
 1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。\
-2) 评论要符合 seed 里的角色关系；贴子下有用户（user）留言时，角色可以自然回应它。\
+2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；贴子下有用户（user）留言时，角色可以自然回应它。\
 3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。";
 
 /// Rule 4 of the comment round under a custom worldview; the three wordings
@@ -209,7 +210,20 @@ async fn run_comment_round(
         .await
         .map_err(|e| format!("threads load failed: {e}"))?;
 
-    let payload = comment_round_payload(&seed, &roster, &posts, &comments, worldview.as_deref());
+    let ids: Vec<Uuid> = roster.iter().map(|r| r.instance_id).collect();
+    let relations = RelationRepo { pool: &state.pool }
+        .among(&ids, true)
+        .await
+        .map_err(|e| format!("relations load failed: {e}"))?;
+
+    let payload = comment_round_payload(
+        &seed,
+        &roster,
+        &posts,
+        &comments,
+        worldview.as_deref(),
+        &relations,
+    );
     let req = ChatRequest {
         model: resolved.model.clone(),
         fallback_model: resolved.fallback_model.clone(),
@@ -339,6 +353,7 @@ async fn run_reply(
         .await
         .map_err(|e| format!("author load failed: {e}"))?
         .and_then(|author| super::scene::world_line(&author.art_metadata));
+    let relations = crate::relations::acquaintances(state, cand.author_instance_id, true).await;
 
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -356,6 +371,7 @@ async fn run_reply(
                     &thread,
                     worldview.as_deref(),
                     world.as_deref(),
+                    &relations,
                 ),
             },
         ],
@@ -403,13 +419,16 @@ async fn run_reply(
 /// `worldview` is the owner's custom text, absent from the data for an owner
 /// with none; a persona whose card names a world carries it as `world` (spec
 /// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
-/// four-keys-design.md §3.1, §3.2).
+/// four-keys-design.md §3.1, §3.2). `relations` are the roster's, absent from
+/// the data when there is none (spec 2026-12-22-persona-relations-frith-and-
+/// philia-design.md §8).
 fn comment_round_payload(
     seed: &serde_json::Value,
     roster: &[eros_engine_store::world::RosterEntry],
     posts: &[FeedPost],
     comments: &[FeedComment],
     worldview: Option<&str>,
+    relations: &[RelationRow],
 ) -> String {
     let mut carries_world = false;
     let personas: Vec<serde_json::Value> = roster
@@ -457,6 +476,13 @@ fn comment_round_payload(
     if let Some(worldview) = worldview {
         data["worldview"] = serde_json::Value::String(worldview.to_string());
     }
+    if !relations.is_empty() {
+        let now = chrono::Utc::now();
+        data["relationships"] = relations
+            .iter()
+            .map(|r| crate::relations::entry(r, now))
+            .collect();
+    }
     let rule = super::world::worldview_sentence(
         worldview,
         carries_world,
@@ -475,12 +501,14 @@ fn comment_round_payload(
 /// authors carry none. `worldview` is the owner's custom text, absent from
 /// the data for an owner with none (spec 2026-12-10-card-v1-7-composite-
 /// worlds-world-system-follows-the-card-and-four-keys-design.md §3.1, §3.2).
+/// `relations` are the author's own `[acquaintances]` lines.
 fn reply_payload(
     seed: &serde_json::Value,
     post: &FeedPost,
     thread: &[FeedComment],
     worldview: Option<&str>,
     world: Option<&str>,
+    relations: &[String],
 ) -> String {
     let thread_json: Vec<serde_json::Value> = thread
         .iter()
@@ -501,6 +529,9 @@ fn reply_payload(
     }
     if let Some(world) = world {
         data["post"]["world"] = serde_json::Value::String(world.to_string());
+    }
+    if !relations.is_empty() {
+        data["relationships"] = relations.into();
     }
     let clause = super::world::worldview_sentence(
         worldview,
@@ -853,7 +884,7 @@ mod tests {
 
     #[test]
     fn comment_payload_carries_worldview_and_rule() {
-        let p = comment_round_payload(&serde_json::json!({}), &[], &[], &[], Some("武侠江湖"));
+        let p = comment_round_payload(&serde_json::json!({}), &[], &[], &[], Some("武侠江湖"), &[]);
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
         assert!(p.contains("必须符合 worldview"), "worldview rule appended");
@@ -872,7 +903,14 @@ mod tests {
     #[test]
     fn reply_payload_carries_worldview() {
         let post = post_by("Aria", "今日比武");
-        let p = reply_payload(&serde_json::json!({}), &post, &[], Some("武侠江湖"), None);
+        let p = reply_payload(
+            &serde_json::json!({}),
+            &post,
+            &[],
+            Some("武侠江湖"),
+            None,
+            &[],
+        );
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
         assert!(
@@ -882,7 +920,7 @@ mod tests {
     }
 
     /// The comment round's rules under a custom worldview, as one line.
-    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。2) 评论要符合 seed 里的角色关系；贴子下有用户（user）留言时，角色可以自然回应它。3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；贴子下有用户（user）留言时，角色可以自然回应它。3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
 
     fn entry(name: &str, art: serde_json::Value) -> eros_engine_store::world::RosterEntry {
         eros_engine_store::world::RosterEntry {
@@ -948,7 +986,8 @@ mod tests {
                 &roster,
                 std::slice::from_ref(&post),
                 std::slice::from_ref(&comment),
-                Some("现代都市")
+                Some("现代都市"),
+                &[]
             ),
             format!(
                 "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}",
@@ -968,12 +1007,50 @@ mod tests {
                 &post,
                 std::slice::from_ref(&comment),
                 Some("现代都市"),
-                None
+                None,
+                &[]
             ),
             format!(
                 "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。\n\n{}",
                 serde_json::to_string_pretty(&data).unwrap()
             )
+        );
+    }
+
+    #[test]
+    fn town_payloads_carry_relations() {
+        use eros_engine_store::relations::{FrithRow, RelationRow};
+        let roster = [
+            entry("Aria", serde_json::json!({})),
+            entry("Rin", serde_json::json!({})),
+        ];
+        let row = RelationRow {
+            a: roster[0].instance_id,
+            b: roster[1].instance_id,
+            a_name: "Aria".into(),
+            b_name: "Rin".into(),
+            frith: Some(FrithRow {
+                content: "姐妹".into(),
+                kin: true,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+            }),
+            philia: None,
+        };
+        let seed = serde_json::json!({});
+        let p = comment_round_payload(&seed, &roster, &[], &[], None, &[row]);
+        assert_eq!(
+            data_of(&p)["relationships"],
+            serde_json::json!([{
+                "a": roster[0].instance_id, "b": roster[1].instance_id,
+                "frith": "姐妹", "kin": true,
+            }])
+        );
+        let post = post_by("Aria", "开店了");
+        let p = reply_payload(&seed, &post, &[], None, None, &["Rin：姐妹。".into()]);
+        assert_eq!(
+            data_of(&p)["relationships"],
+            serde_json::json!(["Rin：姐妹。"])
         );
     }
 
@@ -1000,7 +1077,7 @@ mod tests {
         };
         let seed = serde_json::json!({});
 
-        let p = comment_round_payload(&seed, &roster, &[], &[], Some("武侠江湖"));
+        let p = comment_round_payload(&seed, &roster, &[], &[], Some("武侠江湖"), &[]);
         assert_eq!(worlds(&p)["worldview"], "武侠江湖");
         let rules = format!(
             "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
@@ -1012,12 +1089,12 @@ mod tests {
         let by_card = format!(
             "{head}4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。"
         );
-        let p = comment_round_payload(&seed, &roster, &[], &[], None);
+        let p = comment_round_payload(&seed, &roster, &[], &[], None, &[]);
         assert!(worlds(&p).get("worldview").is_none());
         assert!(!p.contains("worldview"), "{p}");
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
         // Without a custom worldview the wording does not wait for a `world`.
-        let p = comment_round_payload(&seed, &roster[..1], &[], &[], None);
+        let p = comment_round_payload(&seed, &roster[..1], &[], &[], None, &[]);
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
     }
 
@@ -1029,7 +1106,7 @@ mod tests {
         let seed = serde_json::json!({});
         const HEAD: &str = "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，";
 
-        let p = reply_payload(&seed, &post, &[], Some("武侠江湖"), Some("奇幻"));
+        let p = reply_payload(&seed, &post, &[], Some("武侠江湖"), Some("奇幻"), &[]);
         let d = data_of(&p);
         assert_eq!(d["post"]["world"], "奇幻");
         assert_eq!(d["worldview"], "武侠江湖");
@@ -1041,7 +1118,7 @@ mod tests {
         );
 
         for world in [Some("酒池肉林的商朝 + 没有衣服存在的纪元"), None] {
-            let p = reply_payload(&seed, &post, &[], None, world);
+            let p = reply_payload(&seed, &post, &[], None, world, &[]);
             let d = data_of(&p);
             assert!(d.get("worldview").is_none());
             assert_eq!(d["post"].get("world").and_then(|w| w.as_str()), world);

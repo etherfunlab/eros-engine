@@ -1070,7 +1070,7 @@ async fn fetch_world_context(
             if group {
                 Vec::new()
             } else {
-                crate::relations::acquaintances(state, instance_id).await
+                crate::relations::acquaintances(state, instance_id, false).await
             }
         },
         fetch_world_memories(state, user_id, instance_id, query_embedding),
