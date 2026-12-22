@@ -2152,7 +2152,7 @@ ones. No thrill or passion kind does.
 |---|---|---|---|---|---|
 | refused before the judge for an incompatible pair | no | no | no | no | yes, unless `ignore_orientation` or [chemistry tier 5](#a-pair-at-chemistry-tier-5) |
 | her reply `emotional` (when the tone is on) | no, but `quarrel_together` | yes | no | no | yes |
-| ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes, but `showering_together` and `bathing_together` | no | no | yes |
+| ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes, except for `showering_together` and `bathing_together` | no | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | yes | no |
 | her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | the judge's, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
 | `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
@@ -2196,8 +2196,8 @@ drops none:
 | any other, `hot_spring_naked_together`, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `bbq_together` and `seafood_together`, and every other `ask_wear` included | chemistry |
 
 A line in tier 1 drops into tier −1, and one in its bottom tier (bond −3, chemistry −2) to its
-floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
-period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
+floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world, her
+period or the vehicle she is riding ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
 `chemistry`, or `both` for a two-line drop.
 
 Every refusal of an action other than `tip` and `break_up`, whoever made it and whether or not it
@@ -4146,8 +4146,8 @@ settled and no cooldown starts.
 
 **The waits.** An answer of any kind, an accept, a decline or an ignore, holds the next ask of
 that kind back in the session; a lapse is no answer, so she may ask again on the next turn that
-qualifies. Neither wait reads the user's own actions: a `treat_meal` accepted yesterday does not
-hold back her `eat_together` today; one accepted in the last 4 hours does, as a meal together
+qualifies. Neither cooldown reads the user's own actions: a `treat_meal` accepted more than 4 hours ago does not
+hold back her `eat_together`; one accepted in the last 4 hours does, as a meal together
 (above).
 
 **Her ask.** It is delivered as every ask is: her words first, then the choice row beside them,

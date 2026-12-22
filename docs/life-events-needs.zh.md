@@ -1590,7 +1590,7 @@ composer 自己定。她穿什么：
 | `quarrel_together` | 不降 |
 | 其余所有，包括 `hot_spring_naked_together`、`custom_together`、习惯动作 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 和 `seafood_together`，以及其余的 `ask_wear` | chemistry |
 
-第 1 档的线降进第 −1 档，已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）降到下限。`sex_together` 在门槛上被拒，代价和被判官拒绝一样。她的世界或经期判的拒绝什么都不降。affinity 事件行的 `context.tier_drop` 是 `bond`、`chemistry`，两条线都降时是 `both`。
+第 1 档的线降进第 −1 档，已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）降到下限。`sex_together` 在门槛上被拒，代价和被判官拒绝一样。她的世界、经期或她所乘的交通工具判的拒绝什么都不降。affinity 事件行的 `context.tier_drop` 是 `bond`、`chemistry`，两条线都降时是 `both`。
 
 除 `tip` 和 `break_up` 之外，每一次拒绝，不管是谁拒的、降没降线，都另扣用户 `0.01` 的 [fame](affinity-model.zh.md#fame)，没有什么能减免它：goodwill 和 bond 减掉的只是线上的降幅。
 
@@ -2979,7 +2979,7 @@ chemistry 放大后的值，chemistry 为 0 时，判官的最高档读出来约
 `eating_seafood_together` 或 `cooking_together`，角色的任何 session 都算，不论是谁提的。`formal_dinner` 不看这些饭。被压住时，请求只是等着：什么都不记为已定，冷却也不开始。
 
 **冷却。** 任何一种回答，接受、拒绝或不理会，都让这个 session 里同一种请求等上表的天数；过期不算回答，所以下一个满足条件的回合就可能再提。
-两种冷却都不读用户自己的动作：昨天被接受的 `treat_meal`，不会压住她今天的 `eat_together`；最近 4 小时内被接受的会，它算一起吃过饭（见上）。
+两种冷却都不读用户自己的动作：4 小时以前被接受的 `treat_meal`，不会压住她的 `eat_together`；最近 4 小时内被接受的会，它算一起吃过饭（见上）。
 
 **她的请求。** 交付方式和每种请求一样：先是她的话，再在旁边写入选择这一行，没有档位差距，窗口同样是 24 小时，affinity delta 上同样带 `life_choice` 字段。
 约吃饭的提示是

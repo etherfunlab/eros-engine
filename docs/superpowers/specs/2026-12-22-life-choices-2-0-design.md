@@ -286,7 +286,7 @@ no `timezone` gets neither.
 ## 8. The bath
 
 `bathe_together` keeps its name, its answer and the event an accept places
-(a shower or a bath at even odds). Its trigger is replaced, and declining it
+(a shower or a bath at even odds). Its trigger is sex together (§8.1), and declining it
 costs nothing (§8.6).
 
 ### 8.1 After sex together
@@ -395,8 +395,8 @@ follow from it:
   event ends, the `having_sex_together` it follows included. Declining
   `sleep_together`, `fall_asleep_together` or `confess` drops chemistry one
   tier, and `propose` both lines.
-- **Refusing the user's drops bond.** A refused `shower_together`,
-  `bath_together`, `hot_spring_together` or `sauna_together` drops bond one
+- **Refusing the user's bathing request drops bond.** A refused `shower_together`,
+  `bath_together`, `hot_spring_together` or `sauna_together` drops bond by up to one
   tier (`UserAction::refusal_lines`), by the drop of any refused action, but
   not one her period or the vehicle she is on refuses, which drops no line.
   `hot_spring_naked_together` drops chemistry.
