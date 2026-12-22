@@ -98,7 +98,7 @@ spirits minutes before)*.
 | | |
 |---|---|
 | accept | the step-up event starts now for 30 minutes and takes the shower's or the bath's place; no cost |
-| decline | nothing: no line drops, and the shower or bath goes on |
+| decline | nothing: no line drops, and what is under way stays as it is |
 | a typed answer | `ignored`, as for every ask; nothing else |
 | lapse | after 24 hours, as for every ask |
 
