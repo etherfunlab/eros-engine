@@ -565,16 +565,17 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// without protection (`protection: false`); her `risky` and `is_virgin` keys
 /// are then rolled before the judge. During her period a
 /// `sex_together`, or a together action that happens in water
-/// (`swim_together`, `hot_spring_together`, `sauna_together`,
+/// (`swim_together`, `scuba_dive_together`, `surf_together`,
+/// `windsurf_together`, `hot_spring_together`, `sauna_together`,
 /// `shower_together`, `bath_together`, `body_wash_together`,
-/// `hot_tub_together`, `skinny_dip_together`,
-/// `hot_spring_naked_together`), is refused two times in three before the
-/// judge, and that refusal costs nothing. `custom_together` asks her to do
-/// something with the user in the user's own `text` (required): accepted, it
-/// starts a `custom_together` event (one hour), and nothing rules it out
-/// before the judge; refused, it costs chemistry. The `message_id` of the
-/// event an accepted together action starts is the user's message that asked,
-/// not hers.
+/// `hot_tub_together`, `skinny_dip_together`, `free_dive_together`,
+/// `surf_naked_together`, `hot_spring_naked_together`), is refused two times
+/// in three before the judge, and that refusal costs nothing.
+/// `custom_together` asks her to do something with the user in the user's own
+/// `text` (required): accepted, it starts a `custom_together` event (one
+/// hour), and nothing rules it out before the judge; refused, it costs
+/// chemistry. The `message_id` of the event an accepted together action starts
+/// is the user's message that asked, not hers.
 /// `propose` asks her to marry the user and starts no event: it
 /// is refused unless the pair is `dating`, `fwb` or `situationship`, and
 /// accepted, the pair is `engaged`. `break_up` ends the relationship and

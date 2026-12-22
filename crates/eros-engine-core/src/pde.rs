@@ -1475,8 +1475,9 @@ mod tests {
     }
 
     /// No naturism action but a body wash and a hot tub is ruled out before
-    /// the judge for romance compatibility: a shower, a bath and a sauna reach the judge on any
-    /// scopes (spec 2026-11-27-together-action-groups-design.md §5.1).
+    /// the judge for romance compatibility: a shower, a bath and a sauna reach
+    /// the judge on any scopes (spec 2026-11-27-together-action-groups-
+    /// design.md §5.1).
     #[test]
     fn a_shower_or_a_bath_together_reaches_the_judge_on_any_scopes() {
         use crate::scope::{AffinityScope, MemoryScope};

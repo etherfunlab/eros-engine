@@ -413,12 +413,15 @@ pub enum EventKind {
     CatchingFishTogether,
     NakedCatchingFishTogether,
     EatingSeafoodTogether,
-    /// She and the user wash each other with their bodies, or soak in a tub
-    /// with water jets: written when she accepts the user's
-    /// `body_wash_together` or `hot_tub_together` (spec 2026-12-22-body-wash-
-    /// and-hot-tub-together-design.md §3). The tub only in a world that has a
-    /// disco (§6).
+    /// She and the user wash each other with their bodies: written when she
+    /// accepts the user's `body_wash_together` (spec 2026-12-22-body-wash-and-
+    /// hot-tub-together-design.md §3). A naturism kind in water, which a
+    /// chemistry drop ends.
     BodyWashingTogether,
+    /// She and the user soak in a tub with water jets: written when she
+    /// accepts the user's `hot_tub_together` (spec 2026-12-22-body-wash-and-
+    /// hot-tub-together-design.md §3, §6). As `BodyWashingTogether`, and only
+    /// in a world that has a disco.
     HotTubTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
@@ -616,13 +619,14 @@ impl EventKind {
     ];
 
     /// The kinds a chemistry drop ends while they are under way: the naturism
-    /// kinds other than a shower and a bath, which carry no sexual meaning
-    /// (a hot spring and a sauna are not in it either; a body wash and a hot
-    /// tub, which do, are), and the passion kind,
-    /// whoever asked, so a row her accepted `sleep_together` ask placed ends
-    /// too (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-
-    /// and-custom-together-design.md §6; spec 2026-11-27-together-action-
-    /// groups-design.md §5.1). A test pins it to `together_group`.
+    /// kinds other than a shower and a bath, and the passion kind, whoever
+    /// asked, so a row her accepted `sleep_together` ask placed ends too. A
+    /// shower and a bath carry no sexual meaning and are not in the list; a
+    /// body wash and a hot tub carry one and are. A hot spring and a sauna are
+    /// not in it either (spec 2026-11-26-more-together-actions-bath-outfit-
+    /// chemistry-drop-and-custom-together-design.md §6; spec 2026-11-27-
+    /// together-action-groups-design.md §5.1). A test pins it to
+    /// `together_group`.
     pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 15] = [
         EventKind::HavingSexTogether,
         EventKind::StreakingTogether,
@@ -2412,9 +2416,9 @@ impl WorldClass {
     /// (§2.2): the list of its namesake world, and `car_buying_together` in
     /// every class but fantasy (§4.3). The nature class has `modern`'s
     /// without the disco, the high-speed rail, the gallery, the house viewing
-    /// and the hot tub, and with the road on foot and the carriage (spec 2026-12-10-
-    /// one-pass-over-the-worlds-the-nature-class-world-rules-four-give-items-
-    /// and-two-life-events-design.md §4.1).
+    /// and the hot tub, and with the road on foot and the carriage (spec
+    /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+    /// give-items-and-two-life-events-design.md §4.1).
     fn base(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {

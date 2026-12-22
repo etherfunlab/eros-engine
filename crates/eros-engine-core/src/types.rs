@@ -397,12 +397,18 @@ pub enum UserAction {
     CatchFishTogether,
     CatchFishNakedTogether,
     SeafoodTogether,
-    /// The user asks her to wash each other with their bodies, or to soak in a
-    /// tub with water jets (spec 2026-12-22-body-wash-and-hot-tub-together-
-    /// design.md §3): nude actions, each behaving as `shower_together` does,
-    /// but refused before the judge for a pair that is not romance-compatible,
-    /// and a refusal drops chemistry.
+    /// The user asks her to wash each other with their bodies (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a nude action
+    /// that behaves as `shower_together` does, placing `body_washing_together`,
+    /// with three differences. A pair that is not romance-compatible is
+    /// refused before the judge (a pair at chemistry tier 5 reads as
+    /// compatible); a refusal drops chemistry; and a chemistry drop ends the
+    /// event while it is under way.
     BodyWashTogether,
+    /// The user asks her to soak with them in a tub with water jets (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3, §6): as
+    /// `BodyWashTogether`, placing `hot_tub_together`, and only in the worlds
+    /// a disco fits.
     HotTubTogether,
     /// The user asks her to do something with them, in their own words (spec
     /// 2026-11-26 §8): behaves as `jog_together` does, placing
@@ -945,11 +951,11 @@ impl UserAction {
     /// (`bond`): handing something over, giving something to keep, a thrill
     /// action, a scuba dive, a surf or a windsurf, a shower, a bath, a hot
     /// spring or a sauna together (a general activity with no sexual meaning,
-    /// which a body wash and a hot tub together are not), or a jog, a hike, a fishing
-    /// trip, a bike ride or a horse ride, which she may turn down only for not
-    /// caring for the outdoors. Both lines: the naturism counterpart of one
-    /// of those outdoor five (a streak, a naked hike, a naked ride, catching
-    /// fish naked), and a `sex_together` that names its act (spec
+    /// which a body wash and a hot tub together are not), or a jog, a hike, a
+    /// fishing trip, a bike ride or a horse ride, which she may turn down only
+    /// for not caring for the outdoors. Both lines: the naturism counterpart
+    /// of one of those outdoor five (a streak, a naked hike, a naked ride,
+    /// catching fish naked), and a `sex_together` that names its act (spec
     /// 2026-11-27-passion-group-design.md §6). An `ask_wear` is turned down
     /// on the line of its group: bond in the thrill group (`topless`),
     /// chemistry otherwise (spec 2026-12-01-ask-wear-design.md §5). Romance
