@@ -64,3 +64,16 @@ CREATE TABLE engine.persona_philia_events (
 CREATE INDEX idx_persona_philia_events_pair
     ON engine.persona_philia_events (a_instance_id, b_instance_id, created_at DESC);
 ALTER TABLE engine.persona_philia_events ENABLE ROW LEVEL SECURITY;
+
+-- Supabase lockdown, as on every table of the schema.
+DO $lockdown$
+DECLARE r text;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            EXECUTE format('REVOKE ALL ON engine.persona_friths, engine.persona_philias, '
+                           'engine.persona_philia_events FROM %I', r);
+        END IF;
+    END LOOP;
+END
+$lockdown$;
