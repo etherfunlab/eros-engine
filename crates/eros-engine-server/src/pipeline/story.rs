@@ -511,26 +511,7 @@ async fn direct_story(
         task: Some(STORY_TASK.into()),
         ..Default::default()
     };
-    let raw = state
-        .openrouter
-        .execute(req)
-        .await
-        .map_err(|e| format!("world_stories_director LLM call failed: {e}"))?;
-    super::record_generation(
-        &state.pool,
-        super::GenerationRecord {
-            task: STORY_TASK,
-            session_id: None,
-            generation_id: raw.generation_id.as_deref(),
-            model: raw.model.as_deref(),
-            served_model: raw.model.as_deref(),
-            usage: raw.usage.as_ref(),
-        },
-    )
-    .await;
-
-    let output = parse_story_output(&raw.reply)
-        .ok_or_else(|| "world_stories_director output did not parse".to_string())?;
+    let output = super::world::call_director(state, STORY_TASK, req, parse_story_output).await?;
     let events = cap_events(output.events, instance);
 
     let texts: Vec<&str> = events.iter().map(|e| e.content.as_str()).collect();
@@ -1496,6 +1477,60 @@ mod tests {
         .unwrap();
         assert_eq!(occ.as_deref(), Some("游吟诗人"));
         assert_eq!(digest, "在集市上卖唱");
+    }
+
+    /// Rounds done, digest, failures in a row and generations after two ticks
+    /// on `replies`.
+    async fn two_ticks(
+        pool: &sqlx::PgPool,
+        fallbacks: &[&str],
+        replies: &[(&str, &str)],
+    ) -> (usize, String, i32, Vec<String>) {
+        use crate::pipeline::world::tests::{director_state, enrolled_persona, generations};
+        let (_, inst) = enrolled_persona(pool).await;
+        let (state, _mock) = director_state(pool, STORY_TASK, fallbacks, replies).await;
+        let resolved = state.model_config.resolve_world_stories_director().unwrap();
+        let mut done = 0;
+        for _ in 0..2 {
+            done += run_stories_scan(&state, &resolved).await.unwrap();
+        }
+        let (digest, failed) = sqlx::query_as(
+            "SELECT digest, failed_rounds FROM engine.persona_story_insights \
+             WHERE instance_id = $1",
+        )
+        .bind(inst)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        (done, digest, failed, generations(pool, STORY_TASK).await)
+    }
+
+    const GOOD_STORY: &str = r#"{"insight": {}, "digest": "近况", "events": []}"#;
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_story_reply_that_does_not_parse_goes_to_the_fallback(pool: sqlx::PgPool) {
+        let replies = [("a/m", "not json"), ("b/m", GOOD_STORY)];
+        assert_eq!(
+            two_ticks(&pool, &["b/m"], &replies).await,
+            (1, "近况".into(), 0, vec!["a/m".into(), "b/m".into()])
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_story_round_that_fails_twice_waits(pool: sqlx::PgPool) {
+        let replies = [("a/m", "not json"), ("b/m", "not json")];
+        assert_eq!(
+            two_ticks(&pool, &["b/m"], &replies).await,
+            (0, String::new(), 1, vec!["a/m".into(), "b/m".into()])
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_story_without_a_fallback_costs_one_call(pool: sqlx::PgPool) {
+        assert_eq!(
+            two_ticks(&pool, &[], &[("a/m", "not json")]).await,
+            (0, String::new(), 1, vec!["a/m".into()])
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

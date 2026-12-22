@@ -174,7 +174,7 @@ impl<'a> StoryRepo<'a> {
     }
 
     /// Claim up to `batch` due instances. Due = past `interval`, not freshly
-    /// claimed, owner still stories-enabled, instance still active, AND the
+    /// claimed, not waiting after a failed round, owner still stories-enabled, instance still active, AND the
     /// activity gate: the pair chatted within `active_window`. The owner
     /// needs no worldview row (spec 2026-12-10-card-v1-7-composite-worlds-
     /// world-system-follows-the-card-and-four-keys-design.md §3.3). Returns (instance_id, owner_uid,
@@ -200,6 +200,7 @@ impl<'a> StoryRepo<'a> {
                    ON pi.id = psi.instance_id AND pi.status = 'active' \
                  WHERE (psi.last_run_at IS NULL OR psi.last_run_at < $1) \
                    AND (psi.claimed_at IS NULL OR psi.claimed_at < $2) \
+                   AND (psi.retry_after IS NULL OR psi.retry_after <= now()) \
                    AND EXISTS ( \
                        SELECT 1 FROM engine.chat_sessions cs \
                        WHERE cs.user_id = psi.owner_uid \
@@ -220,14 +221,19 @@ impl<'a> StoryRepo<'a> {
         .await
     }
 
-    /// Token-guarded claim release — see `WorldRepo::release_claim`.
+    /// Token-guarded claim release after a failed round, with the same wait —
+    /// see `WorldRepo::release_claim`.
     pub async fn release_claim(
         &self,
         instance_id: Uuid,
         claimed_at: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE engine.persona_story_insights SET claimed_at = NULL \
+            "UPDATE engine.persona_story_insights \
+             SET claimed_at = NULL, failed_rounds = failed_rounds + 1, \
+                 retry_after = now() + least( \
+                     interval '15 minutes' * power(2, least(failed_rounds, 10)), \
+                     interval '6 hours') \
              WHERE instance_id = $1 AND claimed_at = $2",
         )
         .bind(instance_id)
@@ -245,7 +251,8 @@ impl<'a> StoryRepo<'a> {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE engine.persona_story_insights \
-             SET last_run_at = now(), claimed_at = NULL, updated_at = now() \
+             SET last_run_at = now(), claimed_at = NULL, updated_at = now(), \
+                 failed_rounds = 0, retry_after = NULL \
              WHERE instance_id = $1 AND claimed_at = $2",
         )
         .bind(instance_id)
@@ -284,7 +291,8 @@ impl<'a> StoryRepo<'a> {
             Option<DateTime<Utc>>,
         )> = sqlx::query_as(
             "SELECT to_jsonb(psi.*) - 'instance_id' - 'owner_uid' - 'digest' \
-                        - 'insight_version' - 'last_run_at' - 'claimed_at' - 'updated_at', \
+                        - 'insight_version' - 'last_run_at' - 'claimed_at' - 'updated_at' \
+                        - 'failed_rounds' - 'retry_after', \
                         digest, insight_version, last_run_at \
                  FROM engine.persona_story_insights psi WHERE instance_id = $1",
         )
@@ -681,7 +689,8 @@ impl<'a> StoryRepo<'a> {
                  age_max = $21, deal_breakers = $22, work_history = $23, \
                  romance_history = $24, family_of_origin = $25, user_relationship = $26, \
                  digest = $27, insight_version = insight_version + 1, \
-                 last_run_at = now(), claimed_at = NULL, updated_at = now() \
+                 last_run_at = now(), claimed_at = NULL, updated_at = now(), \
+                 failed_rounds = 0, retry_after = NULL \
              WHERE instance_id = $1 AND claimed_at = $28",
         )
         .bind(instance_id)
@@ -999,6 +1008,7 @@ mod tests {
         );
         let (_, _, token) = claimed[0];
         repo.release_claim(inst, token).await.unwrap();
+        end_wait(&pool, inst).await;
 
         sqlx::query("INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, ' ')")
             .bind(owner)
@@ -1010,6 +1020,85 @@ mod tests {
             claimed.iter().map(|(i, o, _)| (*i, *o)).collect::<Vec<_>>(),
             vec![(inst, owner)],
             "blank worldview ⇒ still claimed"
+        );
+    }
+
+    /// `failed_rounds`, minutes until `retry_after`, and whether the instance
+    /// has ever run.
+    async fn wait_state(pool: &PgPool, inst: Uuid) -> (i32, Option<i32>, bool) {
+        sqlx::query_as(
+            "SELECT failed_rounds, \
+                    round(extract(epoch FROM retry_after - now()) / 60)::int, \
+                    last_run_at IS NOT NULL \
+             FROM engine.persona_story_insights WHERE instance_id = $1",
+        )
+        .bind(inst)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn end_wait(pool: &PgPool, inst: Uuid) {
+        sqlx::query(
+            "UPDATE engine.persona_story_insights \
+             SET retry_after = now() - interval '1 second' WHERE instance_id = $1",
+        )
+        .bind(inst)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_failed_story_round_waits_and_a_success_clears_it(pool: PgPool) {
+        let repo = StoryRepo { pool: &pool };
+        let owner = Uuid::new_v4();
+        enroll_stories(&pool, owner).await;
+        let inst = seed_instance(&pool, owner, "A", "active").await;
+        touch_activity(&pool, owner, inst, "1 hour").await;
+        repo.ensure_insight_rows().await.unwrap();
+        let claim = || async { repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap() };
+
+        for (n, minutes) in [15, 30, 60, 120, 240, 360, 360].into_iter().enumerate() {
+            repo.release_claim(inst, claim().await[0].2).await.unwrap();
+            assert_eq!(
+                wait_state(&pool, inst).await,
+                (n as i32 + 1, Some(minutes), false),
+                "a failed first round leaves the next one a first round"
+            );
+            assert!(claim().await.is_empty());
+            end_wait(&pool, inst).await;
+        }
+        let row = repo.load_insight_row(inst).await.unwrap().expect("row");
+        assert!(row.last_run_at.is_none());
+
+        repo.mark_ran(inst, claim().await[0].2).await.unwrap();
+        assert_eq!(wait_state(&pool, inst).await, (0, None, true), "mark_ran");
+
+        sqlx::query(
+            "UPDATE engine.persona_story_insights \
+             SET last_run_at = NULL, failed_rounds = 3 WHERE instance_id = $1",
+        )
+        .bind(inst)
+        .execute(&pool)
+        .await
+        .unwrap();
+        repo.persist_round(
+            inst,
+            owner,
+            &StoryInsight::default(),
+            "d",
+            &[],
+            Utc::now().date_naive(),
+            30,
+            claim().await[0].2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            wait_state(&pool, inst).await,
+            (0, None, true),
+            "persist_round"
         );
     }
 
@@ -1025,12 +1114,13 @@ mod tests {
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
         let (_i, _o, token) = claimed[0];
         repo.release_claim(inst, token).await.unwrap();
+        end_wait(&pool, inst).await;
         // NOTE: `claim_due` both reads AND claims (mutates `claimed_at`), so
         // this call is the re-claim itself — its result supplies `token2`
         // below rather than a fresh, separate `claim_due` call (which would
         // find nothing due, since this call already claimed the row).
         let claimed = repo.claim_due(EIGHT_H, STALE, WINDOW, 8).await.unwrap();
-        assert_eq!(claimed.len(), 1, "released claim re-claimable");
+        assert_eq!(claimed.len(), 1, "re-claimable once the wait is over");
 
         // mark_ran advances last_run_at ⇒ no longer due.
         let (_i, _o, token2) = claimed[0];

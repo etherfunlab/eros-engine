@@ -133,8 +133,11 @@ LOCKED` 加 30 分钟过期回收，并以认领所有权 token 守卫，卡死�
 | 每角色摘要（1-2 句） | `world_states.digests`，常驻注入 |
 | 每角色剧本片段 | `engine.world_memories`，经一次批量 Voyage 调用嵌入（512 维） |
 
-持久化是单个事务；任何失败（LLM、解析、嵌入、DB）完整回滚并释放认领——该
-owner 在下一次到期扫描时自然重试。早于 `retention_days`（默认 30）的片段在同
+解析不了的回复会换任务 `fallback` 里的下一个模型再试一次。持久化是单个事务；任何失败
+（LLM、解析、嵌入、DB）完整回滚并释放认领，该 owner 要等一段时间才再试：连续第一次失败后等
+15 分钟，之后每次翻倍，最多 6 小时（`world_states` 上的 `failed_rounds` 和 `retry_after`；
+清空 `retry_after` 就会在下一个 tick 再试）。成功的一轮把两者都归位。运行途中世界观被改动的
+一轮不算失败：这一轮作废，该 owner 在下一个 tick 重跑。早于 `retention_days`（默认 30）的片段在同
 一事务中清理。
 
 ### 聊天时注入
@@ -256,8 +259,9 @@ digest 不必提它，提到时写成有终点的事——回复在 `[now]` 下�
 故事导演和 World Memories 导演都不写事件，也不改角色的事件设定。
 
 持久化与 World Memories 相同：单个事务，`persona_story_events` 与
-`persona_story_memories` 都按 `retention_days`（默认 30）清理；任何失败
-（LLM、解析、嵌入、DB）都会释放认领，等下一次到期扫描重试。
+`persona_story_memories` 都按 `retention_days`（默认 30）清理。解析不了的回复同样会再试一次，
+失败的一轮同样按上面的规则越等越久，记在该实例自己的 `persona_story_insights` 行上。首轮失败时
+`last_run_at` 仍为空，下一轮依旧是首轮。
 
 ### 聊天时注入
 

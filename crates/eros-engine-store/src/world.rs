@@ -63,7 +63,8 @@ impl<'a> WorldRepo<'a> {
     /// Atomically claim up to `batch` due owners: enrolled AND (past their
     /// interval OR the worldview was touched since the last run OR the
     /// worldview row is gone since a round that read one) AND not freshly
-    /// claimed. An owner needs no worldview row to be claimed (spec
+    /// claimed AND not waiting after a failed round ([`Self::release_claim`]).
+    /// An owner needs no worldview row to be claimed (spec
     /// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-
     /// and-four-keys-design.md §3.3). A deleted row leaves no timestamp to
     /// compare, so an owner without a row is due when its stored hash is not
@@ -109,6 +110,7 @@ impl<'a> WorldRepo<'a> {
                                 WHERE pi.owner_uid = ws.owner_uid \
                                   AND pi.status = 'active'))) \
                    AND (ws.claimed_at IS NULL OR ws.claimed_at < $2) \
+                   AND (ws.retry_after IS NULL OR ws.retry_after <= now()) \
                  ORDER BY ws.last_run_at ASC NULLS FIRST \
                  LIMIT $3 \
                  FOR UPDATE OF ws SKIP LOCKED \
@@ -123,8 +125,10 @@ impl<'a> WorldRepo<'a> {
         .await
     }
 
-    /// Reset the claim after a failed round so the owner retries at the next
-    /// due scan instead of waiting out the stale window. Guarded on the
+    /// Give back the claim of a failed round and make the owner wait before
+    /// the next try: 15 minutes after the first failure in a row, twice as
+    /// long after each further one, at most 6 hours. `last_run_at` stays, so
+    /// a failed first round is followed by a first round. Guarded on the
     /// ownership token: if a newer sweeper has since reclaimed this owner
     /// (past `WORLD_CLAIM_STALE`), `claimed_at` no longer matches and this is
     /// a no-op — we must not clear a claim we no longer hold.
@@ -134,7 +138,11 @@ impl<'a> WorldRepo<'a> {
         claimed_at: DateTime<Utc>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "UPDATE engine.world_states SET claimed_at = NULL \
+            "UPDATE engine.world_states \
+             SET claimed_at = NULL, failed_rounds = failed_rounds + 1, \
+                 retry_after = now() + least( \
+                     interval '15 minutes' * power(2, least(failed_rounds, 10)), \
+                     interval '6 hours') \
              WHERE owner_uid = $1 AND claimed_at = $2",
         )
         .bind(owner_uid)
@@ -154,7 +162,8 @@ impl<'a> WorldRepo<'a> {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE engine.world_states \
-             SET last_run_at = now(), claimed_at = NULL, updated_at = now() \
+             SET last_run_at = now(), claimed_at = NULL, updated_at = now(), \
+                 failed_rounds = 0, retry_after = NULL \
              WHERE owner_uid = $1 AND claimed_at = $2",
         )
         .bind(owner_uid)
@@ -353,9 +362,20 @@ impl<'a> WorldRepo<'a> {
         if current != worldview_updated_at {
             // The worldview changed, vanished or was written between the
             // caller's `worldview_state` read and now: this round's output
-            // is stale. Drop `tx` uncommitted — see the doc comment above
-            // for why aborting here (rather than committing) is what keeps
-            // touch-dueness correct.
+            // is stale. Roll back — see the doc comment above for why
+            // aborting here (rather than committing) is what keeps
+            // touch-dueness correct. Nothing failed, so the claim goes back
+            // here, without the wait of `release_claim`: the owner is due at
+            // the next scan.
+            tx.rollback().await?;
+            sqlx::query(
+                "UPDATE engine.world_states SET claimed_at = NULL \
+                 WHERE owner_uid = $1 AND claimed_at = $2",
+            )
+            .bind(owner_uid)
+            .bind(claimed_at)
+            .execute(self.pool)
+            .await?;
             return Err(sqlx::Error::RowNotFound);
         }
         if reset {
@@ -427,6 +447,7 @@ impl<'a> WorldRepo<'a> {
             "UPDATE engine.world_states \
              SET seed = $2, digests = $3, seed_version = seed_version + 1, \
                  last_run_at = now(), claimed_at = NULL, updated_at = now(), \
+                 failed_rounds = 0, retry_after = NULL, \
                  worldview_hash = $5, \
                  worldview_set_at = CASE WHEN $6 THEN now() ELSE worldview_set_at END \
              WHERE owner_uid = $1 AND claimed_at = $4",
@@ -957,22 +978,98 @@ mod tests {
         );
     }
 
+    /// `failed_rounds`, minutes until `retry_after`, and whether the owner
+    /// has ever run.
+    async fn wait_state(pool: &PgPool, owner: Uuid) -> (i32, Option<i32>, bool) {
+        sqlx::query_as(
+            "SELECT failed_rounds, \
+                    round(extract(epoch FROM retry_after - now()) / 60)::int, \
+                    last_run_at IS NOT NULL \
+             FROM engine.world_states WHERE owner_uid = $1",
+        )
+        .bind(owner)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn end_wait(pool: &PgPool, owner: Uuid) {
+        sqlx::query(
+            "UPDATE engine.world_states SET retry_after = now() - interval '1 second' \
+             WHERE owner_uid = $1",
+        )
+        .bind(owner)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     #[sqlx::test(migrations = "./migrations")]
-    async fn release_claim_makes_owner_due_again(pool: PgPool) {
+    async fn a_failed_round_waits_longer_each_time(pool: PgPool) {
         let repo = WorldRepo { pool: &pool };
         let owner = Uuid::new_v4();
         enroll(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
 
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
-        let (o, token) = claimed[0];
-        assert_eq!(o, owner);
-        repo.release_claim(owner, token).await.unwrap();
-        let reclaimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        for (n, minutes) in [15, 30, 60, 120, 240, 360, 360].into_iter().enumerate() {
+            let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+            repo.release_claim(owner, token).await.unwrap();
+            assert_eq!(
+                wait_state(&pool, owner).await,
+                (n as i32 + 1, Some(minutes), false),
+                "a failed round never counts as run"
+            );
+            assert!(
+                claimed_owners(&repo).await.is_empty(),
+                "nothing to claim until the wait is over"
+            );
+            end_wait(&pool, owner).await;
+        }
+        assert_eq!(claimed_owners(&repo).await, vec![owner]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_success_clears_the_wait(pool: PgPool) {
+        let repo = WorldRepo { pool: &pool };
+        let owner = Uuid::new_v4();
+        enroll_without_worldview(&pool, owner).await;
+        repo.ensure_states_for_enrollments().await.unwrap();
+        let fail = || async {
+            let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+            repo.release_claim(owner, token).await.unwrap();
+            end_wait(&pool, owner).await;
+            repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0].1
+        };
+
+        let token = fail().await;
+        repo.mark_ran(owner, token).await.unwrap();
+        assert_eq!(wait_state(&pool, owner).await, (0, None, true), "mark_ran");
+
+        sqlx::query("UPDATE engine.world_states SET last_run_at = NULL WHERE owner_uid = $1")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let token = fail().await;
+        repo.persist_round(
+            owner,
+            &serde_json::json!({"arc": "a"}),
+            &serde_json::json!({}),
+            &[],
+            &[],
+            Utc::now().date_naive(),
+            30,
+            NO_WORLDVIEW,
+            true,
+            None,
+            token,
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            reclaimed.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
-            vec![owner],
-            "released claim must be immediately re-claimable"
+            wait_state(&pool, owner).await,
+            (0, None, true),
+            "persist_round"
         );
     }
 
