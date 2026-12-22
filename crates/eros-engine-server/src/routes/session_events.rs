@@ -1335,6 +1335,7 @@ async fn plan_event(
             audit,
             metadata,
             message_id: Some(message_id),
+            image: None,
         }),
     };
     Ok((plan, traits))
@@ -1355,8 +1356,8 @@ mod tests {
 
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{
-        frame_types, read_sse, seed_byoc_session, seed_genome, seed_instance, seed_session,
-        session_footprint, upstream_sse,
+        frame_types, mount_composer, read_sse, seed_byoc_session, seed_genome, seed_instance,
+        seed_session, session_footprint, upstream_sse,
     };
 
     fn with_companion(mut state: AppState, mock_uri: &str) -> AppState {
@@ -1398,19 +1399,6 @@ mod tests {
             .unwrap(),
         );
         state
-    }
-
-    async fn mount_composer(mock: &MockServer, prompt: &str, caption: &str) {
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("COMPOSE"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "id": "gen-compose",
-                "model": "served/composer",
-                "choices": [{"message": {"content":
-                    json!({"prompt": prompt, "caption": caption}).to_string()}}],
-            })))
-            .mount(mock)
-            .await;
     }
 
     fn selfie_req(key: &str, image: bool) -> DrawEventRequest {

@@ -69,13 +69,14 @@ use crate::pipeline::proactive::{greet, greet_stream, Greeting, LifeChoiceCue, O
 use crate::pipeline::stream::{ProtocolFrame, StreamErrorCode};
 use crate::prompt::NowContext;
 use crate::routes::companion::{
-    validate_llm_audit, validate_prompt_traits, LlmAuditDto, PromptTraitDto,
+    image_request_payload, validate_llm_audit, validate_prompt_traits, ImageRequestPayloadResponse,
+    LlmAuditDto, PromptTraitDto,
 };
 use crate::routes::companion_stream::{
-    resolve_text_turn, validate_tier, AffinityScopeDto, StreamPreErrorBody,
+    resolve_text_turn, validate_tier, AffinityScopeDto, ImageReplyParams, StreamPreErrorBody,
 };
 use crate::routes::dto::{sse_response, wants_stream, AffinitySnapshot};
-use crate::routes::session_events::EventView;
+use crate::routes::session_events::{EventImageParams, EventView};
 use crate::routes::session_open::GreetingDto;
 use crate::state::AppState;
 
@@ -113,6 +114,11 @@ pub struct LifeChoiceRespondRequest {
     pub affinity_scope: Option<AffinityScopeDto>,
     #[serde(default)]
     pub audit: Option<LlmAuditDto>,
+    /// The caller handles images: an accepted `bathe_together` then carries
+    /// her picture, when the deployment configures
+    /// `[tasks.chat_image_prompt_compose]`. Absent: words only.
+    #[serde(default)]
+    pub image: Option<EventImageParams>,
     /// Answer as a server-sent event stream instead of JSON; an
     /// `Accept: text/event-stream` header asks for the same.
     #[serde(default)]
@@ -143,6 +149,11 @@ pub struct LifeChoiceRespondResponse {
     /// accept, and for every `confess`, `partner_up`, `propose` or `break_up`
     /// answer.
     pub event: Option<EventView>,
+    /// Her picture on the message, the restore route's payload: on an
+    /// accepted `bathe_together` whose request carries `image`. Absent when
+    /// the message carries none, or its composed prompt was never recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_request: Option<ImageRequestPayloadResponse>,
 }
 
 /// The choice a proactive row asked and how it stands (spec 2026-10-30 §3),
@@ -281,6 +292,12 @@ fn invalid_payload(message: String) -> AppError {
 /// `fall_asleep_together`, `eat_together` or `formal_dinner` accept and a
 /// `bail_out` decline.
 ///
+/// With `image` in the request and `[tasks.chat_image_prompt_compose]`
+/// configured, her reply to an accepted `bathe_together` carries her picture,
+/// composed from what she says and the shower or bath the answer started:
+/// `image_request` on the response. A composition that fails leaves her words
+/// without a picture. `image` on any other answer is accepted and unused.
+///
 /// `409` when the choice is no longer pending: answered already (an ordinary
 /// message from the user counts, and the first writer wins), or lapsed 24
 /// hours after she asked; when the status has moved to one the kind is not
@@ -301,7 +318,7 @@ fn invalid_payload(message: String) -> AppError {
             or `Accept: text/event-stream`, a server-sent event stream instead: a `resolved` \
             frame first (`{type, status, affinity, event?}`, sent once the answer is \
             committed), then the chat stream's frames for her reply: `meta` → `delta`… → \
-            `done` → `final`, or `final` alone when she says nothing. An `error` frame after \
+            `done` → `image_request`? → `final`, or `final` alone when she says nothing. An `error` frame after \
             `resolved` leaves the answer in place and is never retryable.",
             content(
                 (LifeChoiceRespondResponse = "application/json"),
@@ -361,7 +378,7 @@ pub(crate) async fn respond_at(
     // nothing.
     let message = match r.greeting {
         Some(g) => match greet(state, g).await {
-            Ok(m) => m.map(GreetingDto::from),
+            Ok(m) => m,
             Err(e) => {
                 tracing::warn!(%session_id, choice_id = %r.choice_id, "life-choice reply failed: {e}");
                 None
@@ -369,11 +386,24 @@ pub(crate) async fn respond_at(
         },
         None => None,
     };
+    // Her picture, rebuilt from the stored row; a row without one has none.
+    let image_request = match &message {
+        Some(m) => match image_request_payload(state, session_id, m).await {
+            Ok(p) => Some(p),
+            Err(AppError::NotFound(_)) => None,
+            Err(e) => {
+                tracing::warn!(%session_id, choice_id = %r.choice_id, "life-choice picture read failed: {e}");
+                None
+            }
+        },
+        None => None,
+    };
     Ok(LifeChoiceRespondResponse {
         status: r.status.into(),
-        message,
+        message: message.map(GreetingDto::from),
         affinity: r.affinity,
         event: r.event,
+        image_request,
     })
 }
 
@@ -655,6 +685,18 @@ async fn resolve_choice(
         }
         (kind, _) => LifeChoiceCue::Answered { kind, accepted },
     };
+    // Her picture on an accepted bath, for a caller that handles images, when
+    // the deployment configures the composer (spec
+    // 2026-12-22-life-choices-2-0-design.md §10).
+    let image = req
+        .image
+        .clone()
+        .filter(|_| {
+            kind == LifeChoiceKind::BatheTogether
+                && accepted
+                && crate::pipeline::stream::image_capability_available(true, &state.model_config)
+        })
+        .map(ImageReplyParams::from);
     let greeting = match say(
         state,
         session_id,
@@ -666,6 +708,7 @@ async fn resolve_choice(
         now,
         prompt_traits,
         audit,
+        image,
     )
     .await
     {
@@ -701,6 +744,7 @@ async fn say(
     now: DateTime<Utc>,
     prompt_traits: Vec<eros_engine_core::types::PromptTrait>,
     audit: Option<eros_engine_core::types::LlmAudit>,
+    image: Option<ImageReplyParams>,
 ) -> Result<Greeting, AppError> {
     let locale = UserLocale::resolve(
         req.user_timezone.as_deref(),
@@ -740,6 +784,7 @@ async fn say(
         audit,
         metadata,
         message_id: None,
+        image,
     })
 }
 
@@ -760,8 +805,8 @@ mod tests {
 
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{
-        frame_types, read_sse, seed_byoc_session, seed_genome, seed_group_session, seed_instance,
-        seed_session, session_footprint, upstream_sse,
+        frame_types, mount_composer, read_sse, seed_byoc_session, seed_genome, seed_group_session,
+        seed_instance, seed_session, session_footprint, upstream_sse,
     };
     use crate::routes::session_open::GreetingOccasion;
 
@@ -834,6 +879,7 @@ mod tests {
             memory_scope: None,
             affinity_scope: None,
             audit: None,
+            image: None,
             stream: false,
         }
     }
@@ -3220,5 +3266,265 @@ mod tests {
         );
         assert_erotic(&last_system(&mock).await, EROTIC_LINES[1]);
         assert_eq!(s.reply_tone().await.as_deref(), Some("erotic"));
+    }
+
+    // ── Her picture on an accepted bath (spec 2026-12-22-life-choices-2-0-design.md §10) ──
+
+    /// The companion plus the image composer (its prompt is "COMPOSE").
+    fn with_composer(state: AppState, mock_uri: &str) -> AppState {
+        let mut state = with_companion(state, mock_uri);
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\nfilter_prompt = \"COMPOSE\"\n",
+            )
+            .unwrap(),
+        );
+        state
+    }
+
+    /// An answer from a caller that handles images.
+    fn answer_with_image(response: LifeChoiceAnswer) -> LifeChoiceRespondRequest {
+        LifeChoiceRespondRequest {
+            image: Some(EventImageParams {
+                aspect_ratio: Some("3:4".into()),
+                ..Default::default()
+            }),
+            ..answer(response)
+        }
+    }
+
+    /// The composer requests the mock received.
+    async fn composer_calls(mock: &MockServer) -> Vec<serde_json::Value> {
+        calls(mock)
+            .await
+            .into_iter()
+            .filter(|c| c["model"] == json!("composer"))
+            .collect()
+    }
+
+    impl Scene {
+        async fn respond_with(
+            &self,
+            state: &AppState,
+            choice: Uuid,
+            req: LifeChoiceRespondRequest,
+        ) -> LifeChoiceRespondResponse {
+            respond_at(state, self.session_id, choice, self.user_id, req, recent(0))
+                .await
+                .unwrap()
+        }
+    }
+
+    /// The composer reads the shower or bath the answer placed as what she is
+    /// doing; her message row carries the marker, the response the payload,
+    /// and the compose audit row is an event picture's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_bath_carries_her_picture(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Accept))
+            .await;
+
+        assert_eq!(out.status, "accepted");
+        let kind = s.events().await[0].1.clone();
+        assert_eq!(
+            serde_json::to_value(out.event.as_ref().unwrap()).unwrap()["kind"],
+            json!(kind)
+        );
+        let doing = match kind.as_str() {
+            "bathing_together" => "和对方一起洗澡",
+            "showering_together" => "和对方一起淋浴",
+            other => panic!("a bath accept placed {other}"),
+        };
+        let message = out.message.expect("her words");
+        let request = out.image_request.expect("her picture");
+        assert_eq!(request.message_id, message.message_id);
+        assert_eq!(request.aspect_ratio.as_deref(), Some("3:4"));
+        let rows = s.life_choice_rows().await;
+        assert_eq!(rows.len(), 1);
+        let marker = rows[0].2["image"].clone();
+        assert_eq!(marker["image_ref"], json!("face"), "{marker}");
+        let composer = composer_calls(&mock).await;
+        assert_eq!(composer.len(), 1);
+        let payload = composer[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(payload.contains("[此刻状态]\n"), "{payload}");
+        assert!(payload.contains(doing), "{kind}: {payload}");
+        assert!(
+            payload.contains("AI: 来吧。"),
+            "her words end the scene: {payload}"
+        );
+        let compose_id: Uuid = marker["compose_event_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (source, status): (String, String) =
+            sqlx::query_as("SELECT source, status FROM engine.chat_images_events WHERE id = $1")
+                .bind(compose_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((source.as_str(), status.as_str()), ("event", "ok"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_bath_streams_its_picture_after_done(pool: PgPool) {
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("you are a companion"))
+            .respond_with(upstream_sse(&["来", "吧。"]))
+            .mount(&mock)
+            .await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let resp = respond_stream_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            answer_with_image(LifeChoiceAnswer::Accept),
+            recent(0),
+        )
+        .await
+        .unwrap();
+        let frames = read_sse(resp).await;
+        let types = frame_types(&frames);
+        assert_eq!(types.first(), Some(&"resolved"), "{frames:?}");
+        assert_eq!(
+            &types[types.len() - 3..],
+            ["done", "image_request", "final"],
+            "{frames:?}"
+        );
+        let rows = s.life_choice_rows().await;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].2.get("image").is_some(), "{:?}", rows[0].2);
+        assert_eq!(composer_calls(&mock).await.len(), 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_picture_without_image_on_the_request(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer(LifeChoiceAnswer::Accept))
+            .await;
+
+        assert_eq!(out.status, "accepted");
+        assert!(out.message.is_some());
+        assert!(out.image_request.is_none());
+        assert!(
+            serde_json::to_value(&out)
+                .unwrap()
+                .get("image_request")
+                .is_none(),
+            "absent, not null"
+        );
+        assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+        assert!(composer_calls(&mock).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_picture_on_a_declined_bath(pool: PgPool) {
+        let mock = companion_mock(Some(HURT)).await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Decline))
+            .await;
+
+        assert_eq!(out.status, "declined");
+        assert!(out.message.is_some());
+        assert!(out.image_request.is_none());
+        assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+        assert!(composer_calls(&mock).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_picture_on_another_kinds_accept(pool: PgPool) {
+        let mock = companion_mock(Some("好呀。")).await;
+        mount_composer(&mock, "she smiles", "好呀").await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("sleep_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Accept))
+            .await;
+
+        assert_eq!(out.status, "accepted");
+        assert!(out.message.is_some());
+        assert!(out.image_request.is_none());
+        assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+        assert!(composer_calls(&mock).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn image_without_a_composer_leaves_the_answer_standing(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Accept))
+            .await;
+
+        assert_eq!(out.status, "accepted");
+        assert_eq!(s.row(choice).await.0, "accepted");
+        assert!(out.event.is_some());
+        assert_eq!(out.message.expect("her words").content, "来吧。");
+        assert!(out.image_request.is_none());
+        assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+        assert!(composer_calls(&mock).await.is_empty());
+    }
+
+    /// The composer was asked and failed: her words go without a picture,
+    /// not with a stand-in portrait.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_composition_leaves_her_words(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("COMPOSE"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock)
+            .await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("bathe_together", recent(30)).await;
+
+        let out = s
+            .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Accept))
+            .await;
+
+        assert_eq!(out.status, "accepted");
+        assert_eq!(s.row(choice).await.0, "accepted");
+        assert!(out.event.is_some());
+        assert_eq!(out.message.expect("her words").content, "来吧。");
+        assert!(out.image_request.is_none());
+        assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+        assert!(
+            !composer_calls(&mock).await.is_empty(),
+            "the composer was asked"
+        );
     }
 }

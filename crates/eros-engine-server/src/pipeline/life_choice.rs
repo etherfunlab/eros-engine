@@ -1458,6 +1458,7 @@ async fn speak(
             audit: None,
             metadata,
             message_id: None,
+            image: None,
         },
     )
     .await?;

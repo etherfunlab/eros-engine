@@ -433,6 +433,7 @@ async fn plan_open(
             audit,
             metadata,
             message_id: None,
+            image: None,
         },
     })
 }
