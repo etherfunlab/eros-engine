@@ -27,6 +27,10 @@ pub(crate) const WORLD_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111112"
 const WORLD_PICK_BATCH: i64 = 5;
 /// Claim considered crashed after this (spec §2.2).
 const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
+/// Limit on one try at a director's call. Generous, since nobody waits for
+/// the reply and a slow model can take a minute; and short enough that a full
+/// batch of stories, two tries each, ends inside the stale-claim window.
+pub(crate) const DIRECTOR_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(100);
 /// Roster cap per world (spec §2.3): the most recently chatted-with win, warn
 /// on truncation.
 const WORLD_ROSTER_CAP: usize = 8;
@@ -247,44 +251,51 @@ pub(crate) fn retry_request(req: &ChatRequest, served: Option<&str>) -> Option<C
     })
 }
 
-/// One director's call. A reply that `parse` cannot read is tried once more,
-/// on the next fallback model: `execute` walks its chain only when a call
-/// itself fails. Each call that returns is recorded.
+/// One director's call. A reply that `parse` cannot read, or none within
+/// `limit`, is tried once more on the next fallback model: `execute` walks its
+/// chain only when a call itself fails. Each call that returns is recorded.
 pub(crate) async fn call_director<T>(
     state: &AppState,
     task: &'static str,
     req: ChatRequest,
+    limit: std::time::Duration,
     parse: impl Fn(&str) -> Option<T>,
 ) -> Result<T, String> {
-    let mut retry = Some(req.clone());
-    let mut first = true;
-    while let Some(attempt) = retry.take() {
-        let raw = state
-            .openrouter
-            .execute(attempt)
-            .await
-            .map_err(|e| format!("{task} LLM call failed: {e}"))?;
-        super::record_generation(
-            &state.pool,
-            super::GenerationRecord {
-                task,
-                session_id: None,
-                generation_id: raw.generation_id.as_deref(),
-                model: raw.model.as_deref(),
-                served_model: raw.model.as_deref(),
-                usage: raw.usage.as_ref(),
-            },
-        )
-        .await;
-        if let Some(output) = parse(&raw.reply) {
-            return Ok(output);
-        }
-        tracing::warn!(task, model = ?raw.served_hop, "world: reply did not parse");
-        if std::mem::take(&mut first) {
-            retry = retry_request(&req, raw.served_hop.as_deref());
-        }
+    let mut why = String::new();
+    let mut next = Some(req.clone());
+    for _ in 0..2 {
+        let Some(attempt) = next else { break };
+        let call = state.openrouter.execute(attempt);
+        let served = match tokio::time::timeout(limit, call).await {
+            Ok(Ok(raw)) => {
+                super::record_generation(
+                    &state.pool,
+                    super::GenerationRecord {
+                        task,
+                        session_id: None,
+                        generation_id: raw.generation_id.as_deref(),
+                        model: raw.model.as_deref(),
+                        served_model: raw.model.as_deref(),
+                        usage: raw.usage.as_ref(),
+                    },
+                )
+                .await;
+                if let Some(output) = parse(&raw.reply) {
+                    return Ok(output);
+                }
+                why = format!("{task} output did not parse");
+                raw.served_hop
+            }
+            Ok(Err(e)) => return Err(format!("{task} LLM call failed: {e}")),
+            Err(_) => {
+                why = format!("{task} LLM call timed out after {limit:?}");
+                None
+            }
+        };
+        tracing::warn!(?served, "world: {why}");
+        next = retry_request(&req, served.as_deref());
     }
-    Err(format!("{task} output did not parse"))
+    Err(why)
 }
 
 /// One owner's round (spec §2.3–§2.4). Any Err ⇒ caller releases the claim;
@@ -429,7 +440,14 @@ async fn direct_world(
         task: Some(WORLD_TASK.into()),
         ..Default::default()
     };
-    let output = call_director(state, WORLD_TASK, req, parse_director_output).await?;
+    let output = call_director(
+        state,
+        WORLD_TASK,
+        req,
+        DIRECTOR_CALL_TIMEOUT,
+        parse_director_output,
+    )
+    .await?;
 
     // Keep only personas that exist in THIS roster; cap fragments per persona.
     let roster_ids: std::collections::HashSet<Uuid> =
@@ -1813,6 +1831,49 @@ pub(super) mod tests {
         let (state, _mock) = director_state(&pool, WORLD_TASK, &[], &[("a/m", "not json")]).await;
         assert_eq!(tick(&state, owner).await, (0, serde_json::json!({}), 1));
         assert_eq!(generations(&pool, WORLD_TASK).await, ["a/m"]);
+    }
+
+    /// What a call for a number comes to when each model of `slow` answers
+    /// after 5 seconds, `b/m` at once unless it is slow too, and the limit is
+    /// 200 ms.
+    async fn call_with_slow(pool: sqlx::PgPool, slow: &[&str]) -> Result<i32, String> {
+        use wiremock::matchers::body_partial_json;
+        use wiremock::{Mock, ResponseTemplate};
+
+        let (state, mock) = director_state(&pool, WORLD_TASK, &["b/m"], &[]).await;
+        for model in ["a/m", "b/m"] {
+            let delay = if slow.contains(&model) { 5 } else { 0 };
+            Mock::given(body_partial_json(serde_json::json!({ "model": model })))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_delay(std::time::Duration::from_secs(delay))
+                        .set_body_json(serde_json::json!({
+                            "id": "gen", "model": model,
+                            "choices": [{"message": {"content": "7"}}],
+                        })),
+                )
+                .expect(1)
+                .mount(&mock)
+                .await;
+        }
+        let req = ChatRequest {
+            model: "a/m".into(),
+            fallback_model: vec!["b/m".into()],
+            ..Default::default()
+        };
+        let limit = std::time::Duration::from_millis(200);
+        call_director(&state, WORLD_TASK, req, limit, |r| r.parse().ok()).await
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_hung_director_call_goes_to_the_fallback(pool: sqlx::PgPool) {
+        assert_eq!(call_with_slow(pool, &["a/m"]).await, Ok(7));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_hung_director_call_fails_the_round(pool: sqlx::PgPool) {
+        let err = call_with_slow(pool, &["a/m", "b/m"]).await.unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
     }
 
     #[test]

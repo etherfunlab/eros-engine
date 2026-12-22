@@ -173,8 +173,8 @@ structured LLM call:
 | Per-persona digest (1-2 sentences) | `world_states.digests`, resident injection |
 | Per-persona script fragments | `engine.world_memories`, embedded via one batched Voyage call (512-dim) |
 
-A reply that does not parse is tried once more, on the next model of the
-task's `fallback`. Persistence is a single transaction; any failure (LLM,
+A reply that does not parse, or none within 100 seconds, is tried once more,
+on the next model of the task's `fallback`. Persistence is a single transaction; any failure (LLM,
 parse, embed, DB) rolls back completely, the claim is released, and the owner
 waits before the next try: 15 minutes after the first failure in a row, twice
 as long after each further one, at most 6 hours (`failed_rounds` and
@@ -326,7 +326,7 @@ settings.
 
 Persistence mirrors World Memories: single transaction, both
 `persona_story_events` and `persona_story_memories` pruned by
-`retention_days` (default 30). A reply that does not parse gets the same second
+`retention_days` (default 30). A reply that does not parse or does not come gets the same second
 try, and a failed round the same growing wait, kept on the instance's own
 `persona_story_insights` row. A failed first round leaves `last_run_at` empty,
 so the next one is a first round again.

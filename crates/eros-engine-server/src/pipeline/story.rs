@@ -25,6 +25,10 @@ const STORY_TASK: &str = "world_stories_director";
 pub(crate) const STORY_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111113";
 const STORY_PICK_BATCH: i64 = 8;
 const STORY_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
+const _: () = assert!(
+    STORY_PICK_BATCH as u64 * 2 * super::world::DIRECTOR_CALL_TIMEOUT.as_secs()
+        < STORY_CLAIM_STALE.as_secs()
+);
 /// Defensive cap on events accepted per round.
 const STORY_EVENTS_CAP: usize = 6;
 /// Recent events fed back for continuity + repetition guard.
@@ -511,7 +515,14 @@ async fn direct_story(
         task: Some(STORY_TASK.into()),
         ..Default::default()
     };
-    let output = super::world::call_director(state, STORY_TASK, req, parse_story_output).await?;
+    let output = super::world::call_director(
+        state,
+        STORY_TASK,
+        req,
+        super::world::DIRECTOR_CALL_TIMEOUT,
+        parse_story_output,
+    )
+    .await?;
     let events = cap_events(output.events, instance);
 
     let texts: Vec<&str> = events.iter().map(|e| e.content.as_str()).collect();
