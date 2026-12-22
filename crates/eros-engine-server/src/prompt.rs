@@ -44,10 +44,13 @@ use rand::Rng;
 /// move.
 pub use eros_engine_core::types::TurnNudges;
 
-/// World-memories injection payload: the persona's resident digest plus
-/// recalled script fragments (spec §3.3).
+/// The other personas she knows, and the world-memories payload: her resident
+/// digest plus recalled script fragments (spec §3.3).
 #[derive(Debug, Clone, Default)]
 pub struct WorldContext {
+    /// Whole `[acquaintances]` lines (spec 2026-12-22-persona-relations-frith-
+    /// and-philia-design.md §8). They need no World system.
+    pub acquaintances: Vec<String>,
     pub digest: String,
     pub fragments: Vec<String>,
 }
@@ -3541,8 +3544,15 @@ fn render_prompt(
     // World-memories injection (spec §3.3): the persona's resident digest plus
     // recalled script fragments from the shared "world" the companion lives in.
     // `None` or an empty digest+fragments ⇒ omitted, prompt byte-identical to
-    // the pre-world layout.
-    let world_section = match world {
+    // the pre-world layout. Whom she knows comes before it.
+    let mut world_section = match world {
+        Some(w) if !w.acquaintances.is_empty() => format!(
+            "\n\n[acquaintances]\n（你认识的人和你们的关系；聊到时自然带出，不必特意提起）\n- {}",
+            w.acquaintances.join("\n- ")
+        ),
+        _ => String::new(),
+    };
+    world_section.push_str(&match world {
         Some(w) if !w.digest.trim().is_empty() || !w.fragments.is_empty() => {
             let mut s = String::from(
                 "\n\n[world_memories]\n（你所在小圈子的近况，可自然提及；\
@@ -3560,7 +3570,7 @@ fn render_prompt(
             s
         }
         _ => String::new(),
-    };
+    });
 
     // World-stories injection (stories spec §5.4): the persona's OWN life.
     // Resident digest = load-bearing current state; recalled episodes = past
@@ -5754,6 +5764,7 @@ mod tests {
     #[test]
     fn build_prompt_renders_world_memories_block() {
         let world = WorldContext {
+            acquaintances: vec![],
             digest: "你最近和 Kenji 闹了别扭".into(),
             fragments: vec!["昨天你把咖啡机弄坏了".into(), "Aria 帮你圆了场".into()],
         };
@@ -5788,6 +5799,54 @@ mod tests {
         // Placement: after [shared_memories], before [now] (spec §3.3).
         assert!(p.find("[shared_memories]").unwrap() < block_at);
         assert!(block_at < p.find("[now]").unwrap());
+    }
+
+    #[test]
+    fn acquaintances_come_before_world_memories() {
+        let section = |acquaintances: &[&str], digest: &str| {
+            let world = WorldContext {
+                acquaintances: acquaintances.iter().map(|l| l.to_string()).collect(),
+                digest: digest.into(),
+                fragments: vec![],
+            };
+            let p = build_prompt(
+                &fixture_persona(),
+                &[],
+                &[],
+                None,
+                &[],
+                None,
+                None,
+                &[],
+                AffinityScope::default(),
+                &[],
+                Some(&world),
+                None,
+                None,
+                None,
+                TurnNudges::default(),
+                &NowContext::default(),
+                None,
+                None,
+                None,
+                None,
+                &[],
+                OwnState::default(),
+            );
+            let from = p.find("\n\n[acquaintances]").unwrap_or(p.len());
+            p[from..p.find("\n[reply_length]").unwrap().max(from)].to_string()
+        };
+        let block = "\n\n[acquaintances]\n\
+                     （你认识的人和你们的关系；聊到时自然带出，不必特意提起）\n\
+                     - 云：若岚是云的姐姐。\n- 小美：同事。";
+        let lines = ["云：若岚是云的姐姐。", "小美：同事。"];
+        assert_eq!(section(&lines, ""), block);
+        let both = section(&lines, "近况");
+        assert!(
+            both.starts_with(&format!("{block}\n\n[world_memories]\n")),
+            "{both}"
+        );
+        assert_eq!(section(&[], "近况"), "", "no line, no block");
     }
 
     #[test]
@@ -13576,6 +13635,7 @@ mod tests {
             Some("白衬衫"),
             &emotional_traits(),
             Some(&WorldContext {
+                acquaintances: vec![],
                 digest: "WORLD-DIGEST".into(),
                 fragments: vec![],
             }),
@@ -14422,6 +14482,7 @@ mod tests {
             Some("白衬衫"),
             &emotional_traits(),
             Some(&WorldContext {
+                acquaintances: vec![],
                 digest: "WORLD-DIGEST".into(),
                 fragments: vec![],
             }),
@@ -14509,6 +14570,7 @@ mod tests {
             Some("白衬衫"),
             &emotional_traits(),
             Some(&WorldContext {
+                acquaintances: vec![],
                 digest: "WORLD-DIGEST".into(),
                 fragments: vec![],
             }),

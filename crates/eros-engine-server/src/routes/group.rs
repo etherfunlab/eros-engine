@@ -1913,6 +1913,66 @@ mod tests {
         assert!(!body.contains(&f.a.to_string()), "{body}");
     }
 
+    /// Members read a relation on the member line and nowhere else; the
+    /// director reads the pair once, by handle.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_reads_the_members_relations(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null},{"member":"m2","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
+        let mut ids: Vec<Uuid> = Vec::new();
+        for session in [f.a, f.b] {
+            ids.push(
+                sqlx::query_scalar("SELECT instance_id FROM engine.chat_sessions WHERE id = $1")
+                    .bind(session)
+                    .fetch_one(&f.pool)
+                    .await
+                    .unwrap(),
+            );
+        }
+        eros_engine_store::relations::RelationRepo { pool: &f.pool }
+            .put_frith(ids[0], ids[1], "小美是阿哲的老板", false)
+            .await
+            .unwrap();
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"嗨","client_msg_id":"01JRRRRRRRRRRRRRRRRRRRRRRG"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let prompts: Vec<String> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.body_json::<Value>().unwrap())
+            .filter_map(|b| {
+                b["messages"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|m| m["content"].as_str())
+                    .find(|c| c.contains("小美是阿哲的老板"))
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(
+            prompts.len(),
+            3,
+            "the director and both speakers: {prompts:#?}"
+        );
+        for (p, want) in prompts.iter().zip([
+            "[成员关系]\n- m1 与 m2：小美是阿哲的老板。\n",
+            "小美是阿哲的老板。\n只说你自己的话",
+            "小美是阿哲的老板。\n只说你自己的话",
+        ]) {
+            assert!(p.contains(want), "{p}");
+            assert!(!p.contains("[acquaintances]"), "{p}");
+            assert_eq!(p.matches("小美是阿哲的老板").count(), 1, "{p}");
+        }
+        assert!(prompts[1].contains("- 阿哲"), "m1 reads m2's line");
+        assert!(prompts[2].contains("- 小美"), "m2 reads m1's line");
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn director_reads_the_members_1to1_affinity(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;

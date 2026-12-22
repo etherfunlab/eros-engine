@@ -1048,9 +1048,12 @@ async fn load_human_insight_bullets(
     }
 }
 
-/// World-memories chat-time fetch (spec §3.2). Returns `None` — and the
-/// prompt stays byte-identical — when the subsystem or injection is
-/// disabled, the owner isn't enrolled, or this persona has no digest yet.
+/// Whom she knows, whatever the World flags say, and the world-memories
+/// chat-time fetch (spec §3.2). Returns `None` — and the prompt stays
+/// byte-identical — when both are empty. World memories are when the subsystem
+/// or injection is disabled, the owner isn't enrolled, or this persona has no
+/// digest yet. A `group` speaker reads her relations on the member lines
+/// instead (spec 2026-12-22-persona-relations-frith-and-philia-design.md §8).
 /// Fragment recall REUSES the query embedding computed by the standard
 /// memory recall; when that path was skipped, world degrades to digest-only
 /// rather than paying a second Voyage call. Any DB error degrades to `None`
@@ -1060,7 +1063,36 @@ async fn fetch_world_context(
     user_id: Uuid,
     instance_id: Uuid,
     query_embedding: Option<&[f32]>,
+    group: bool,
 ) -> Option<crate::prompt::WorldContext> {
+    let (acquaintances, memories) = tokio::join!(
+        async {
+            if group {
+                Vec::new()
+            } else {
+                crate::relations::acquaintances(state, instance_id).await
+            }
+        },
+        fetch_world_memories(state, user_id, instance_id, query_embedding),
+    );
+    if acquaintances.is_empty() && memories.is_none() {
+        return None;
+    }
+    let (digest, fragments) = memories.unwrap_or_default();
+    Some(crate::prompt::WorldContext {
+        acquaintances,
+        digest,
+        fragments,
+    })
+}
+
+/// The digest and the recalled fragments of [`fetch_world_context`].
+async fn fetch_world_memories(
+    state: &AppState,
+    user_id: Uuid,
+    instance_id: Uuid,
+    query_embedding: Option<&[f32]>,
+) -> Option<(String, Vec<String>)> {
     if state.config.world.disabled || state.config.world.prompt_disabled || !state.world_configured
     {
         return None;
@@ -1084,7 +1116,7 @@ async fn fetch_world_context(
             }),
         None => vec![],
     };
-    Some(crate::prompt::WorldContext { digest, fragments })
+    Some((digest, fragments))
 }
 
 /// World-stories chat-time fetch (stories spec §5.3). Same degradation
@@ -1435,7 +1467,14 @@ pub(crate) async fn build_reply_request_with(
     let (profile_groups, relationship_facts) =
         crate::memory_hygiene::prune_recalled(profile_groups, relationship_facts);
 
-    let world = fetch_world_context(state, user_id, instance_id, query_embedding.as_deref()).await;
+    let world = fetch_world_context(
+        state,
+        user_id,
+        instance_id,
+        query_embedding.as_deref(),
+        group.is_some(),
+    )
+    .await;
     let stories =
         fetch_stories_context(state, user_id, instance_id, query_embedding.as_deref()).await;
 
@@ -1799,7 +1838,7 @@ pub(crate) async fn build_emotional_system_request(
 
     // Digest only: fragment and episode recall ride on a query embedding,
     // and this turn has none.
-    let world = fetch_world_context(state, user_id, instance_id, None).await;
+    let world = fetch_world_context(state, user_id, instance_id, None, false).await;
     let stories = fetch_stories_context(state, user_id, instance_id, None).await;
 
     // The insight lines follow CHAT_NOISE_CANCELLATION_DISABLED and the scene
@@ -3942,7 +3981,7 @@ mod tests {
         state.world_configured = true;
 
         // No enrollment, no state ⇒ None.
-        assert!(fetch_world_context(&state, owner, instance, None)
+        assert!(fetch_world_context(&state, owner, instance, None, false)
             .await
             .is_none());
 
@@ -3961,7 +4000,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let ctx = fetch_world_context(&state, owner, instance, None)
+        let ctx = fetch_world_context(&state, owner, instance, None, false)
             .await
             .expect("enrolled with digest ⇒ Some");
         assert_eq!(ctx.digest, "小圈子近况");
@@ -3971,21 +4010,23 @@ mod tests {
         // even when enrolled+digest present — the unconfigured-deployment gate.
         let mut unconfigured = state.clone();
         unconfigured.world_configured = false;
-        assert!(fetch_world_context(&unconfigured, owner, instance, None)
-            .await
-            .is_none());
+        assert!(
+            fetch_world_context(&unconfigured, owner, instance, None, false)
+                .await
+                .is_none()
+        );
 
         // WORLD_PROMPT_DISABLED ⇒ None even when data exists.
         let mut muted = state.clone();
         muted.config.world.prompt_disabled = true;
-        assert!(fetch_world_context(&muted, owner, instance, None)
+        assert!(fetch_world_context(&muted, owner, instance, None, false)
             .await
             .is_none());
 
         // WORLD_DISABLED ⇒ None.
         let mut off = state.clone();
         off.config.world.disabled = true;
-        assert!(fetch_world_context(&off, owner, instance, None)
+        assert!(fetch_world_context(&off, owner, instance, None, false)
             .await
             .is_none());
     }
@@ -4076,7 +4117,7 @@ mod tests {
 
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.world_configured = true;
-        let ctx = fetch_world_context(&state, owner, instance, Some(&emb))
+        let ctx = fetch_world_context(&state, owner, instance, Some(&emb), false)
             .await
             .expect("Some");
         assert_eq!(ctx.fragments, vec!["剧本片段A".to_string()]);
@@ -7400,6 +7441,76 @@ mod tests {
         assert!(system.contains("[user_action]\n"), "{system}");
         assert!(system.contains(EROTIC_TIER_4_LINE), "{system}");
         assert!(system.contains("[relationship]"), "{system}");
+    }
+
+    /// Frith needs no World system: it is off in `test_state`, on every
+    /// template.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_frith_reaches_chat_with_the_world_system_off(pool: PgPool) {
+        use eros_engine_core::tone::Tone;
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "想你了", 0.0, None).await;
+        let state = crate::routes::companion::test_state(pool.clone());
+        let mut input = erotic_input(session_id, owner, instance_id, driving, "想你了", None);
+        if let Event::UserMessage { memory_scope, .. } = &mut input.event {
+            *memory_scope = MemoryScope::None;
+        }
+        let plan = erotic_plan(None);
+        let now = crate::prompt::NowContext::default();
+        let facts = TurnFacts::default();
+        let prompts = || async {
+            let (chat, _) = build_reply_request(
+                &state,
+                &input,
+                &plan,
+                session_id,
+                owner,
+                instance_id,
+                driving,
+                &now,
+                false,
+                &facts,
+            )
+            .await
+            .unwrap();
+            let mut all = vec![chat.messages[0].content.clone()];
+            for tone in [Tone::Emotional, Tone::Erotic, Tone::Drowsy] {
+                let (req, _) = build_emotional_system_request(
+                    &state,
+                    &input,
+                    &plan,
+                    owner,
+                    instance_id,
+                    &now,
+                    &facts,
+                    tone,
+                )
+                .await
+                .unwrap();
+                all.push(req.messages[0].content.clone());
+            }
+            all
+        };
+        for p in prompts().await {
+            assert!(!p.contains("[acquaintances]"), "{p}");
+        }
+
+        // Nine relations: the eight newest are read.
+        let relations = eros_engine_store::relations::RelationRepo { pool: &pool };
+        for i in 0..9 {
+            let other = seed_persona_instance(&pool, owner).await;
+            relations
+                .put_frith(instance_id, other, &format!("旧识{i}"), false)
+                .await
+                .unwrap();
+        }
+        for p in prompts().await {
+            assert!(p.contains("\n\n[acquaintances]\n"), "{p}");
+            assert_eq!(p.matches("：旧识").count(), 8, "{p}");
+            assert!(p.contains("：旧识8。") && !p.contains("旧识0"), "{p}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

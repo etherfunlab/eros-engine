@@ -12,6 +12,7 @@ use uuid::Uuid;
 use eros_engine_llm::model_config::ResolvedWorldStories;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::life_choices::LifeChoiceKind;
+use eros_engine_store::relations::RelationRepo;
 use eros_engine_store::story::{
     StoryAffinity, StoryEventInsert, StoryInsight, StoryInsightRow, StoryLifeChoice,
     StoryLifeEvent, StoryPersona, StoryRepo,
@@ -80,6 +81,11 @@ current_background 是角色此刻所处的状态，会按 when 结束：digest 
 dating=交往中，partner=伙伴，peer=同事，fwb=伙伴也是情人，situationship=同事私下交往，engaged=已订婚，ex=前任），\
 affinity_reference.cold_war=true 表示两人正在冷战：user_relationship 不得与之矛盾。";
 
+/// The last rule, for a persona with `friths` alone (spec 2026-12-22-persona-
+/// relations-frith-and-philia-design.md §8).
+const STORY_FRITHS_RULE: &str = "\
+10) persona.friths 是该角色与其他角色的既定关系：不得改写或违背，可以作为 events 与 insight 的素材展开。";
+
 /// Persona-side life-base schema: flat profile-style fields (city, hometown,
 /// occupation, interests, ...) written to describe the persona, plus the four
 /// story-exclusive columns. The field LIST is the engine's contract — the
@@ -139,6 +145,8 @@ pub(crate) struct StoryEvidence {
     pub chat: Vec<(String, String)>,
     pub life_events: Vec<StoryLifeEvent>,
     pub life_choices: Vec<StoryLifeChoice>,
+    /// Her fixed relations with other personas: name and text.
+    pub friths: Vec<(String, String)>,
 }
 
 /// One `life_events` entry (spec 2026-10-23-life-events-world-wiring-design.md
@@ -322,8 +330,17 @@ fn story_user_payload(
     if let Some(world) = world {
         data["persona"]["world"] = serde_json::Value::String(world);
     }
+    let mut friths_rule = "";
+    if !evidence.friths.is_empty() {
+        data["persona"]["friths"] = evidence
+            .friths
+            .iter()
+            .map(|(name, content)| serde_json::json!({"name": name, "content": content}))
+            .collect();
+        friths_rule = STORY_FRITHS_RULE;
+    }
     format!(
-        "{header}\n\n{}\n\n{PERSONA_STORY_INSIGHTS_SCHEMA}\n{STORY_DIRECTOR_RULES}{rule}{STORY_DIRECTOR_RULES_TAIL}",
+        "{header}\n\n{}\n\n{PERSONA_STORY_INSIGHTS_SCHEMA}\n{STORY_DIRECTOR_RULES}{rule}{STORY_DIRECTOR_RULES_TAIL}{friths_rule}",
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
 }
@@ -427,6 +444,16 @@ async fn load_evidence(
             .life_choices(owner, instance, since, STORY_LIFE_CHOICES_CAP)
             .await
             .map_err(|e| format!("life choices load failed: {e}"))?,
+        friths: RelationRepo { pool }
+            .of(instance, i64::MAX)
+            .await
+            .map_err(|e| format!("relations load failed: {e}"))?
+            .into_iter()
+            .filter_map(|r| {
+                let name = r.other(instance).1.to_owned();
+                r.frith.map(|f| (name, f.content))
+            })
+            .collect(),
     })
 }
 
@@ -906,6 +933,21 @@ mod tests {
             p.contains("life_events 与 life_choices 是引擎记录的"),
             "rule 8"
         );
+    }
+
+    #[test]
+    fn the_story_payload_carries_friths() {
+        let without = payload_with(&StoryEvidence::default());
+        assert!(!without.contains("friths"), "{without}");
+        let p = payload_with(&StoryEvidence {
+            friths: vec![("云\"儿".into(), "若岚是云的姐姐".into())],
+            ..Default::default()
+        });
+        assert_eq!(
+            data(&p)["persona"]["friths"],
+            serde_json::json!([{"name": "云\"儿", "content": "若岚是云的姐姐"}])
+        );
+        assert!(p.contains("10) persona.friths "), "{p}");
     }
 
     #[test]
