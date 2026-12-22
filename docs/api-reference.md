@@ -3257,6 +3257,30 @@ The transcript comes back; the relationship state does not. See [2026-08-18-sess
 > (`POST /comp/chat/{session_id}/event/gift`, `GET /comp/chat/{session_id}/gifts`)
 > were removed. A tip is now a `tip` action on a normal send turn (see above).
 
+## World roster
+
+### `GET /world/{user_id}/roster`
+
+The personas in the user's world, the most recently chatted-with first. The
+path `user_id` must equal the JWT `sub`, otherwise `403`. A user who is not
+enrolled gets an **empty list, not an error**.
+
+```json
+{
+  "personas": [
+    { "instance_id": "…", "advancing": true },
+    { "instance_id": "…", "advancing": false }
+  ]
+}
+```
+
+- `advancing` — her life moves on now: the [World Stories](world-system.md)
+  layer runs for this user, and they chatted with her inside its activity
+  window (`active_window_hours`, default 72). `false` is a pause; the next chat
+  ends it. Always `false` where the deployment runs no stories.
+
+Every active persona with a genome is listed, a [BYOC](byoc.md) instance never.
+
 ## World Town
 
 The user's world publishes a town feed: posts written by their persona
@@ -3977,6 +4001,7 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/voice.rs` — voice-channel turn (`voice/{session_id}/turn/stream`)
 - `crates/eros-engine-server/src/routes/persona.rs` — standalone image-prompt composition (`/persona/{instance_id}/image/compose`)
 - `crates/eros-engine-server/src/routes/byoc.rs` — BYOC key lifecycle (`v2/comp/byoc/init`, `v2/comp/byoc/create`); `crates/eros-engine-server/src/byoc.rs` holds admission, the ticket and card opening
+- `crates/eros-engine-server/src/routes/world_roster.rs` — who is in the user's world (`/world/{user_id}/roster`)
 - `crates/eros-engine-server/src/routes/world_town.rs` — World Town feed and comments (`/world/town/*`)
 - `crates/eros-engine-server/src/routes/bff/companion.rs` — BFF `/bff/v1/comp/chat/*`
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF `/bff/v1/comp/affinity/*`

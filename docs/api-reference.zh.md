@@ -2494,6 +2494,28 @@ UPDATE engine.chat_sessions SET archived = false WHERE id = '<session-uuid>';
 > （`POST /comp/chat/{session_id}/event/gift`、`GET /comp/chat/{session_id}/gifts`）
 > 已移除。打赏现在是普通发送轮上的 `tip` 动作（见上文）。
 
+## 世界名单
+
+### `GET /world/{user_id}/roster`
+
+用户世界里的角色，最近聊过的在前。路径上的 `user_id` 必须等于 JWT 的 `sub`，否则
+`403`。没有注册的用户得到**空列表，而不是报错**。
+
+```json
+{
+  "personas": [
+    { "instance_id": "…", "advancing": true },
+    { "instance_id": "…", "advancing": false }
+  ]
+}
+```
+
+- `advancing`——她的人生此刻在往前走：[World Stories](world-system.zh.md) 层对这位用户在跑，
+  而且用户在活跃窗口（`active_window_hours`，默认 72）内和她聊过。`false` 是暂停，下一次聊天就会
+  恢复。部署没有跑故事层时一律是 `false`。
+
+列出每个有 genome 的活跃角色，[BYOC](byoc.zh.md) 实例从不出现。
+
 ## World Town（世界小镇）
 
 用户的世界会发布一条小镇信息流：由他自己的 persona instance 写的贴文，每条带
@@ -3106,6 +3128,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/voice.rs`——语音频道轮（`voice/{session_id}/turn/stream`）
 - `crates/eros-engine-server/src/routes/persona.rs`——独立图片提示词合成（`/persona/{instance_id}/image/compose`）
 - `crates/eros-engine-server/src/routes/byoc.rs`——BYOC 密钥生命周期（`v2/comp/byoc/init`、`v2/comp/byoc/create`）；`crates/eros-engine-server/src/byoc.rs` 负责准入、ticket 和卡片打开
+- `crates/eros-engine-server/src/routes/world_roster.rs`——用户的世界里有谁（`/world/{user_id}/roster`）
 - `crates/eros-engine-server/src/routes/world_town.rs`——World Town 信息流与评论（`/world/town/*`）
 - `crates/eros-engine-server/src/routes/bff/companion.rs`——BFF `/bff/v1/comp/chat/*`
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`——BFF `/bff/v1/comp/affinity/*`

@@ -61,6 +61,9 @@ World Town additionally needs **all** of:
    individually optional — a missing section disables just that path).
 6. `WORLD_TOWN_DISABLED` is not set.
 
+A client reads who is in a user's world, and whose life is advancing, from
+[`GET /world/{user_id}/roster`](api-reference.md#world-roster).
+
 ## Worldview
 
 Every world runs inside a frame of two parts: the world each character's card

@@ -4246,6 +4246,50 @@
           }
         ]
       }
+    },
+    "/world/{user_id}/roster": {
+      "get": {
+        "tags": [
+          "world_roster"
+        ],
+        "summary": "The personas in the user's world and whether each one's life is advancing.\nUnenrolled users get an empty list, not an error.",
+        "operationId": "get_roster",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldRosterResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -9760,6 +9804,38 @@
               "null"
             ],
             "description": "How much long-term memory this turn may use — same field name, enum,\nwire values, and default (`neutral_and_relationship`) as the chat\nstream. The first successfully-assembling turn's resolved insight\ntier is frozen into the bootstrap snapshot and never changes for the\nrest of the call."
+          }
+        }
+      },
+      "WorldPersonaDto": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "advancing"
+        ],
+        "properties": {
+          "advancing": {
+            "type": "boolean",
+            "description": "Her life moves on now: the stories layer is on and the user chatted\nwith her inside its activity window. `false` is a pause, which the\nnext chat ends."
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "WorldRosterResponse": {
+        "type": "object",
+        "required": [
+          "personas"
+        ],
+        "properties": {
+          "personas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorldPersonaDto"
+            },
+            "description": "The most recently chatted-with first."
           }
         }
       }
