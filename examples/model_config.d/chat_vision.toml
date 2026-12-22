@@ -64,8 +64,9 @@
 # appears on a turn that starts a together event and gets no `after` from the
 # director: the place it has is from before the action.
 # While the state is one of these, the engine writes [此刻穿着] itself: a
-# naturism kind (a shower, a bath, a streak, a skinny dip, the naked ride,
-# yoga, hike, hot spring, dance or massage), 什么都没穿; a swim or a hot
+# naturism kind (a shower, a bath, a body wash, a hot tub, a streak, a skinny
+# dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance or
+# massage, or catching fish naked), 什么都没穿; a swim or a hot
 # spring, a swimsuit from a fixed ladder by the persona's gender, romance
 # compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
 # a hot spring for a persona whose gender is neither female nor male, a

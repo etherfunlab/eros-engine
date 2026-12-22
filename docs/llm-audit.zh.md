@@ -686,7 +686,7 @@ prompt、独立端点 `POST /persona/{instance_id}/image/compose` 的任一种
 | 列 | 类型 | 含义 |
 |---|---|---|
 | `id` | `UUID` | 行 id——见下面的关联关系。 |
-| `source` | `TEXT` | `chat_reply_text_image` \| `chat_reply_image` \| `compose_endpoint` \| `compose_endpoint_stream` \| `image_edit`（见下文）\| `event`（生活事件的图，`POST …/events`；以及 `bathe_together` 被接受时她的图，`POST …/life-choices/{choice_id}`）。 |
+| `source` | `TEXT` | `chat_reply_text_image` \| `chat_reply_image` \| `compose_endpoint` \| `compose_endpoint_stream` \| `image_edit`（见下文）\| `event`（生活事件的图，`POST …/events`；以及 `bathe_together`、`body_wash_together` 或 `hot_tub_together` 被接受时她的图，`POST …/life-choices/{choice_id}`）。 |
 | `user_id` | `UUID` | |
 | `instance_id` | `UUID?` | 角色实例；caller 没有实例上下文时为 NULL。 |
 | `session_id` | `UUID?` | 聊天 session；独立端点没有 session，恒为 NULL。 |

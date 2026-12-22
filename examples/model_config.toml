@@ -199,8 +199,8 @@ model_name_display_override = true
 #   or is anxious, low or afraid, times 2 when the pair is romantically
 #   compatible, capped at 1;
 # - a reply to french_kiss, tease, hug_from_behind, touch, strip, ask_strip,
-#   shower_together, bath_together, streak_together, skinny_dip_together,
-#   free_dive_together, surf_naked_together, ride_horse_naked_together,
+#   shower_together, bath_together, body_wash_together, hot_tub_together,
+#   streak_together, skinny_dip_together, free_dive_together, surf_naked_together, ride_horse_naked_together,
 #   yoga_naked_together, hike_naked_together, ski_naked_together,
 #   hot_spring_naked_together, dance_naked_together, massage_naked_together,
 #   catch_fish_naked_together, sex_together, quarrel_together, an ask_wear of
@@ -467,8 +467,9 @@ model_name_display_override = true
 # appears on a turn that starts a together event and gets no `after` from the
 # director: the place it has is from before the action.
 # While the state is one of these, the engine writes [此刻穿着] itself: a
-# naturism kind (a shower, a bath, a streak, a skinny dip, the naked ride,
-# yoga, hike, hot spring, dance or massage), 什么都没穿; a swim or a hot
+# naturism kind (a shower, a bath, a body wash, a hot tub, a streak, a skinny
+# dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance or
+# massage, or catching fish naked), 什么都没穿; a swim or a hot
 # spring, a swimsuit from a fixed ladder by the persona's gender, romance
 # compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
 # a hot spring for a persona whose gender is neither female nor male, a

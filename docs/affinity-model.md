@@ -318,6 +318,7 @@ roll can refuse whatever the judge says
   refused whatever the judge says, and drops Chemistry like any refused
   physical action. So is a `sex_together` from such a pair, unless it says
   `ignore_orientation`, and it drops the lines a refused `sex_together` drops; so is a
+  `body_wash_together` or a `hot_tub_together` from such a pair, a
   `french_kiss`, `tease`, `lick`, `touch` or `ask_massage` from such a pair
   ([the passion attribute](life-events-needs.md#the-passion-attribute)), an `ask_strip` from such a
   pair, and an `ask_wear` of `lingerie` or `sexy_pajamas` from such a pair
@@ -325,7 +326,7 @@ roll can refuse whatever the judge says
   `toilet_together` to a machine persona. None of the refusals for the pair's scope is made when
   its Chemistry is at tier 5
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
-  `fight_together`, `cycle_together`, `disco_together`, `view_house_together`,
+  `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`,
   `high_speed_rail_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
@@ -333,13 +334,13 @@ roll can refuse whatever the judge says
   `toilet_together`, in `no_firearms` a `give` of `gun`, in `atlantis` a `give` of `knife` or `gun`,
   and in `no_underwear`, `no_outerwear` or `leaf_clothes` an `ask_wear` of a style the world rules
   out ([world rules](life-events-needs.md#world-rules)). The other together actions,
-  the naturism ones included, have no such rule. A `smoke_together`,
+  the other naturism ones included, have no such rule. A `smoke_together`,
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
   `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
-  `bath_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above did
+  `bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above did
   not refuse is refused before the judge two times in three by a roll
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
@@ -349,7 +350,7 @@ roll can refuse whatever the judge says
   (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
-  `having_sex_together`;
+  `body_washing_together`, `hot_tub_together`, `having_sex_together`;
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
   A move between tier 1 and tier −1 is no fall; a fall into tier −2 is.
 - **Proposal and break-up:** a refused `propose` or `break_up` drops no line; the turn is
@@ -382,6 +383,7 @@ a chat turn: no judge runs.
   | `sleep_together` | no drop | chemistry |
   | `fall_asleep_together` | no drop | chemistry |
   | `bathe_together` | no drop | no drop |
+  | `body_wash_together`, `hot_tub_together` | no drop | no drop |
   | `travel_together` | no drop | no drop |
   | `formal_dinner` | no drop | no drop |
   | `eat_together` | no drop | no drop |
@@ -679,7 +681,7 @@ status underneath unchanged.
   positive committed delta on the four line axes is halved
   ([above](#life-choice-drops-and-the-cold-war-halving)). She asks nothing warm
   (`confess`, `partner_up`, `propose`, her sleep ask, `bathe_together`,
-  `travel_together`, `formal_dinner`, `eat_together`), and from a breakable status she can ask to break up.
+  `body_wash_together`, `hot_tub_together`, `travel_together`, `formal_dinner`, `eat_together`), and from a breakable status she can ask to break up.
 - **She says so** when a streak starts it, in one proactive message generated
   under the engine's default scopes, with no choice row,
   `metadata.proactive = 'cold_war'`. The flag is committed first: a
@@ -852,7 +854,8 @@ independent of every other roll, on the goodwill read at the start of the turn
 (`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) moves the
 action roll. They run on 1:1 chat turns only: not in a
 group, not on voice, not on a message she sends on her own, and not on her life
-choices.
+choices, whose one use of goodwill, her offer to step a bath up, is a draw of its
+own (below).
 
 | | when | chance | then |
 |---|---|---|---|
@@ -906,6 +909,12 @@ choices.
   (`ghost_streak`, `total_ghosts`, `last_ghost_at`), so the hard-safety
   protections bind it and the PDE's later ghosts alike
   ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
+- **Her offer to step a bath up.** During a shower or a bath the user's yes to her
+  `bathe_together` placed, she may offer a `body_wash_together` or a
+  `hot_tub_together`. `g`, where it is above `0`, is the chance that the bath's
+  draw allows it; at `0` or below it never does. This is not one of the four
+  rolls: it is one draw per bath, fixed by the bath event's id and checked after
+  each judged turn while the bath is under way, on the goodwill that turn left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
 
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
@@ -1090,7 +1099,8 @@ live in `eros-engine-core/src/fame.rs` and are not knobs.
   ([world-system.md](world-system.md#the-story-round)).
 - The goodwill rolls — goodwill as read at the start of a 1:1 turn decides
   some actions before the judge, lets some offline text turns through and
-  ghosts some text turns, and takes part of a refused action's drop off
+  ghosts some text turns, and takes part of a refused action's drop off. It is also
+  the chance that a bath's draw allows her offer to step it up
   ([goodwill](#goodwill)). No prompt reads it.
 - The fame roll — the user's fame, read at the start of a 1:1 turn that carries
   an action, joins goodwill in the roll before the judge on an action that is
