@@ -7,14 +7,17 @@
 //! The answer, its costs and the ignore path live in the resolution route and
 //! the turn entry.
 //!
-//! Her asks to eat, to a formal dinner, to travel, to bed and to fall asleep
-//! together wait until her state says she wants the thing: the state the
-//! judged turn left, `social` as the user's return found it, read at most
-//! once per pass, when a trigger first asks for a want. A deployment with no
-//! PDE judge has no state, and every such condition is met; with the judge,
-//! a read that finds no state meets none.
+//! Her asks to eat, to a formal dinner, to travel, to bed, to fall asleep
+//! together and to bathe together wait until her state says she wants the
+//! thing: the state the judged turn left, `social` as the user's return
+//! found it, read at most once per pass, when a trigger first asks for a
+//! want. A deployment with no PDE judge has no state, and every such
+//! condition is met; with the judge, a read that finds no state meets none.
 //! Her two meal asks read the clock on her card alone, and her ask to fall
-//! asleep together comes only within an hour of her bedtime.
+//! asleep together comes only within an hour of her bedtime. She asks to
+//! bathe together only after sex together in the session: from 20 minutes
+//! after it started to 2 hours after it ended, once per time, while she has
+//! not washed since and nothing else has begun.
 //!
 //! Spec: docs/superpowers/specs/2026-11-23-affinity-50-design.md §6.3 (the
 //! cold war and its growth scale), §7.1–§7.3 (her status asks and her sleep
@@ -23,8 +26,8 @@
 //! docs/superpowers/specs/2026-10-30-give-needs-romantic-choices-and-answer-receipts-design.md
 //! §4.3 (triggers), §4.4 (the ask); the arrest:
 //! docs/superpowers/specs/2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
-//! §10.2; her state, her wants, her card's clock and her bedtime:
-//! docs/superpowers/specs/2026-12-22-life-choices-2-0-design.md §6, §7.
+//! §10.2; her state, her wants, her card's clock, her bedtime and her bath
+//! ask: docs/superpowers/specs/2026-12-22-life-choices-2-0-design.md §6–§8.
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use sqlx::PgPool;
@@ -44,7 +47,7 @@ use eros_engine_core::sleep;
 use eros_engine_store::activity::ActivityRepo;
 use eros_engine_store::affinity::{AffinityRepo, JudgedEndpoints};
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::events::EventRepo;
+use eros_engine_store::events::{EventRecord, EventRepo};
 use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo};
 
 use crate::byoc::LoadedInstance;
@@ -78,13 +81,15 @@ const PROPOSE_COOLDOWN_DAYS: i64 = 14;
 const TRAVEL_MIN_BOND_TIER: u8 = 3;
 /// `travel_together`: days after an accept or an ignore before she asks again.
 const TRAVEL_COOLDOWN_DAYS: i64 = 14;
-/// `bathe_together`: how many of the newest judged turns it looks at.
+/// `eat_together`: how many of the newest judged turns it looks at.
 const BATHE_WINDOW: i64 = 7;
-/// `bathe_together`: the turns in the window whose warmth must reach
-/// [`BATHE_WARMTH`].
+/// `eat_together`: the turns in the window whose warmth must reach
+/// [`EAT_WARMTH`].
 const BATHE_HITS: usize = 3;
-/// `bathe_together`: a rule threshold of the engine, not a judge band.
-const BATHE_WARMTH: f64 = 0.5;
+/// Minutes into the sex event before she can ask for a bath.
+const BATHE_AFTER_SEX_MINUTES: i64 = 20;
+/// Hours after the sex event's end she can still ask.
+const BATHE_WINDOW_HOURS: i64 = 2;
 /// `bathe_together`: days after an accept or an ignore before she asks again.
 const BATHE_COOLDOWN_DAYS: i64 = 7;
 /// `propose`: how many of the newest judged turns it looks at (spec
@@ -93,10 +98,10 @@ const PROPOSE_WINDOW: i64 = 8;
 /// `eat_together`: the bond tier it needs (spec 2026-12-08-card-v1-6-cooking-
 /// treats-and-meal-invitations-design.md §4).
 const EAT_MIN_BOND_TIER: u8 = 2;
-/// `eat_together`: the warmth a turn in the window must reach, below the
-/// bath's [`BATHE_WARMTH`]: stored warmth is the judge's level scaled by
-/// chemistry, and at chemistry 0 the top level reads about 0.487, so a pair
-/// whose chemistry never moved still counts its warmest turns (§4).
+/// `eat_together`: the warmth a turn in the window must reach: stored warmth
+/// is the judge's level scaled by chemistry, and at chemistry 0 the top
+/// level reads about 0.487, so a pair whose chemistry never moved still
+/// counts its warmest turns (§4).
 const EAT_WARMTH: f64 = 0.45;
 /// `eat_together`: days after any answer before she asks again (§4).
 const EAT_COOLDOWN_DAYS: i64 = 3;
@@ -407,7 +412,7 @@ pub(crate) async fn maybe_ask(
     if let Err(e) = try_romance(state, session_id, user_id, instance_id, persona, a, her).await {
         tracing::warn!(%session_id, "romantic choice failed: {e}");
     }
-    if let Err(e) = try_bathe(state, session_id, user_id, instance_id, persona, a).await {
+    if let Err(e) = try_bathe(state, session_id, user_id, instance_id, persona, a, her).await {
         tracing::warn!(%session_id, "bath choice failed: {e}");
     }
     // The formal dinner before the trip: every pair that meets its bar meets
@@ -1060,32 +1065,41 @@ fn newest_n(
         .is_some_and(|newest| newest.iter().all(pred))
 }
 
-/// Whether the pair qualifies for a bath together: chemistry tier 2 or more
-/// for a hygienic persona, 3 or more for one with no `hygienic`, never for
-/// one who is not hygienic; and [`BATHE_HITS`] of `endpoints` (the newest
-/// judged turns, at most [`BATHE_WINDOW`]) at [`BATHE_WARMTH`] or more.
-fn bathe_qualifies(chem_tier: u8, hygienic: Option<bool>, endpoints: &[JudgedEndpoints]) -> bool {
-    let floor = match hygienic {
-        Some(true) => 2,
-        None => 3,
-        Some(false) => return false,
-    };
-    chem_tier >= floor
-        && endpoints
-            .iter()
-            .filter(|e| e.warmth >= BATHE_WARMTH)
-            .count()
-            >= BATHE_HITS
+/// The sex this session's bath ask follows (spec
+/// 2026-12-22-life-choices-2-0-design.md §8.1): the newest
+/// `having_sex_together` among `events` (newest first, the instance's), when
+/// it was placed in `session_id`, started at least
+/// [`BATHE_AFTER_SEX_MINUTES`] before `now`, ended (`ends_at` as stored) no
+/// more than [`BATHE_WINDOW_HOURS`] before it, and no event that started at
+/// or after it is a wash (`showering`, `bathing`, a wet together kind).
+fn sex_to_wash_after(
+    events: &[EventRecord],
+    session_id: Uuid,
+    now: DateTime<Utc>,
+) -> Option<&EventRecord> {
+    let sex = events
+        .iter()
+        .find(|e| e.kind == EventKind::HavingSexTogether)?;
+    let washed = events.iter().any(|e| {
+        e.started_at >= sex.started_at
+            && (matches!(e.kind, EventKind::Showering | EventKind::Bathing) || e.kind.is_wet())
+    });
+    (sex.session_id == Some(session_id)
+        && sex.started_at <= now - Duration::minutes(BATHE_AFTER_SEX_MINUTES)
+        && sex.ends_at >= now - Duration::hours(BATHE_WINDOW_HOURS)
+        && !washed)
+        .then_some(sex)
 }
 
-/// She asks the user to take a bath with her: a romance-compatible pair that
-/// [`bathe_qualifies`], not within [`BATHE_COOLDOWN_DAYS`] of the last
-/// accept or ignore, not while her period is under way (spec
-/// 2026-11-24-period-cycle-design.md §9), and not while the pair is in the
-/// water or in bed (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-
-/// drop-and-custom-together-design.md §7, [`intimate_now`]). Its own trigger,
-/// independent of the bed: it runs after the romantic trigger, whose pending
-/// ask closes the runway.
+/// She asks the user to take a bath with her after sex together (spec
+/// 2026-12-22-life-choices-2-0-design.md §8): a romance-compatible pair,
+/// never for a card whose `hygienic` is `false`, in the window of
+/// [`sex_to_wash_after`], while her foreground is that sex event or nothing,
+/// and once `her` is in good spirits (§8.2). Once per sex event, whatever
+/// the answer; not within [`BATHE_COOLDOWN_DAYS`] of the last accept or
+/// ignore, and not while her period is under way (spec
+/// 2026-11-24-period-cycle-design.md §9). It runs after the romantic
+/// trigger, whose pending ask closes the runway.
 async fn try_bathe(
     state: &AppState,
     session_id: Uuid,
@@ -1093,6 +1107,7 @@ async fn try_bathe(
     instance_id: Uuid,
     persona: &CompanionPersona,
     affinity: &Affinity,
+    her: &Her<'_>,
 ) -> Result<(), AppError> {
     let now = Utc::now();
     if affinity.relationship.cold_war() {
@@ -1106,22 +1121,35 @@ async fn try_bathe(
         Some((_, scope)) if romance_compatible(scope) => {}
         _ => return Ok(()),
     }
-
-    let choices = LifeChoiceRepo { pool: &state.pool };
-    let since = choices.streak_anchor(session_id).await?;
-    let judged = (AffinityRepo { pool: &state.pool })
-        .last_judged_endpoints(session_id, since, BATHE_WINDOW)
-        .await?;
-    let hygienic = crate::prompt::persona_traits(persona).hygienic;
-    if !bathe_qualifies(affinity.chem_tier(), hygienic, &judged) {
+    if crate::prompt::persona_traits(persona).hygienic == Some(false) {
         return Ok(());
     }
-    let cooled = now - Duration::days(BATHE_COOLDOWN_DAYS);
-    if choices
-        .settled_since(session_id, LifeChoiceKind::BatheTogether, cooled)
+
+    // A `having_sex_together` lasts an hour at most: one that ended within
+    // the window started within the last three.
+    let events = EventRepo { pool: &state.pool };
+    let recent = events.recent(instance_id, now - Duration::hours(4)).await?;
+    let Some(sex) = sex_to_wash_after(&recent, session_id, now) else {
+        return Ok(());
+    };
+    if events
+        .current(instance_id, None, now, None)
         .await?
+        .foreground
+        .is_some_and(|e| e.id != sex.id)
+    {
+        return Ok(());
+    }
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    let cooled = now - Duration::days(BATHE_COOLDOWN_DAYS);
+    if !her.wants(Want::Bath).await
+        || choices
+            .asked_since(instance_id, LifeChoiceKind::BatheTogether, sex.started_at)
+            .await?
+        || choices
+            .settled_since(session_id, LifeChoiceKind::BatheTogether, cooled)
+            .await?
         || on_period(state, instance_id, persona, now).await?
-        || intimate_now(state, instance_id, now).await?
         || !runway_clear(state, session_id, instance_id, now).await?
     {
         return Ok(());
@@ -1129,7 +1157,7 @@ async fn try_bathe(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::BatheTogether,
-        anchor_seen: since,
+        anchor_seen: choices.streak_anchor(session_id).await?,
     };
     if speak(
         state,
@@ -1999,6 +2027,9 @@ mod tests {
             s.set_zone(&zone_at_local_hour(18)).await;
             s.record_scopes("full", AffinityScope::chemistry()).await;
             s.set_status("dating", false).await;
+            if kind == LifeChoiceKind::BatheTogether {
+                s.sex_ago(30).await;
+            }
             let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
             s.pending_in(sibling, Utc::now() - Duration::minutes(1))
                 .await;
@@ -2028,7 +2059,8 @@ mod tests {
                                 .await
                         }
                         LifeChoiceKind::BatheTogether => {
-                            try_bathe(state, session_id, user_id, instance_id, &persona, a).await
+                            try_bathe(state, session_id, user_id, instance_id, &persona, a, her)
+                                .await
                         }
                         LifeChoiceKind::TravelTogether => {
                             try_travel(state, session_id, user_id, instance_id, &persona, a, her)
@@ -3309,97 +3341,382 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_bath_rule() {
-        let e = |warmth| JudgedEndpoints {
-            warmth,
-            patience: 0.1,
-            patience_grade: 2,
-        };
-        // Newest first; three of five reach 0.5.
-        let three = [e(0.5), e(0.2), e(0.6), e(0.1), e(0.9)];
-        let two = [e(0.5), e(0.49), e(0.6), e(0.1)];
-        assert!(bathe_qualifies(2, Some(true), &three), "hygienic at 2");
-        assert!(!bathe_qualifies(1, Some(true), &three), "hygienic at 1");
-        assert!(!bathe_qualifies(2, None, &three), "neutral at 2");
-        assert!(bathe_qualifies(3, None, &three), "neutral at 3");
-        assert!(
-            !bathe_qualifies(5, Some(false), &three),
-            "never if not hygienic"
-        );
-        assert!(!bathe_qualifies(5, Some(true), &two), "two warm turns");
+    // ---- Her bath ask (spec 2026-12-22-life-choices-2-0-design.md §8) ----
+
+    /// A fixed moment for the window's edges.
+    fn t0() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 22, 20, 0, 0).unwrap()
     }
 
-    /// A hygienic persona at chemistry tier 2: her third warm-enough judged
-    /// turn asks for a bath, where the bed (tier 3) and a trip (warmth above
-    /// 0.7) cannot.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_hygienic_persona_asks_for_a_bath_at_chemistry_2(pool: PgPool) {
-        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-        s.set_art(json!({"hygienic": true})).await;
+    /// An event of `kind` in `session_id`, from `started_at` to `ends_at`.
+    fn event(
+        kind: EventKind,
+        session_id: Option<Uuid>,
+        started_at: DateTime<Utc>,
+        ends_at: DateTime<Utc>,
+    ) -> EventRecord {
+        EventRecord {
+            id: Uuid::new_v4(),
+            kind,
+            session_id,
+            started_at,
+            ends_at,
+            message_id: None,
+            text: None,
+            fkk: false,
+        }
+    }
+
+    /// A `having_sex_together` of an hour in `session_id`, started
+    /// `minutes_ago` before [`t0`].
+    fn sex_at(session_id: Uuid, minutes_ago: i64) -> EventRecord {
+        let started_at = t0() - Duration::minutes(minutes_ago);
+        event(
+            EventKind::HavingSexTogether,
+            Some(session_id),
+            started_at,
+            started_at + Duration::hours(1),
+        )
+    }
+
+    #[test]
+    fn the_bath_waits_20_minutes_into_the_sex() {
+        let session = Uuid::new_v4();
+        assert!(sex_to_wash_after(&[sex_at(session, 19)], session, t0()).is_none());
+        let sex = sex_at(session, 21);
+        assert_eq!(sex.ends_at, t0() + Duration::minutes(39));
+        let events = [sex];
+        assert_eq!(
+            sex_to_wash_after(&events, session, t0()).map(|e| e.id),
+            Some(events[0].id)
+        );
+    }
+
+    #[test]
+    fn the_bath_window_closes_2_hours_after_the_sex_ended() {
+        let session = Uuid::new_v4();
+        // Started 3 hours ago: ended exactly 2 hours ago.
+        assert!(sex_to_wash_after(&[sex_at(session, 180)], session, t0()).is_some());
+        assert!(sex_to_wash_after(&[sex_at(session, 181)], session, t0()).is_none());
+    }
+
+    /// `ends_at` as stored: a sex event that ended early counts from then.
+    #[test]
+    fn an_early_end_counts_from_its_stored_end() {
+        let session = Uuid::new_v4();
+        let start = t0();
+        let early = [event(
+            EventKind::HavingSexTogether,
+            Some(session),
+            start,
+            start + Duration::minutes(30),
+        )];
+        let at = |minutes| start + Duration::minutes(minutes);
+        assert!(sex_to_wash_after(&early, session, at(149)).is_some());
+        assert!(sex_to_wash_after(&early, session, at(151)).is_none());
+    }
+
+    #[test]
+    fn the_bath_follows_sex_in_its_own_session_only() {
+        let session = Uuid::new_v4();
+        let other = sex_at(Uuid::new_v4(), 30);
+        assert!(sex_to_wash_after(&[other], session, t0()).is_none());
+        let mut none = sex_at(session, 30);
+        none.session_id = None;
+        assert!(sex_to_wash_after(&[none], session, t0()).is_none());
+    }
+
+    #[test]
+    fn a_wash_since_the_sex_drops_the_bath() {
+        let session = Uuid::new_v4();
+        let sex = sex_at(session, 60);
+        let wash = |kind, minutes_ago| {
+            let started_at = t0() - Duration::minutes(minutes_ago);
+            event(
+                kind,
+                Some(session),
+                started_at,
+                started_at + Duration::minutes(10),
+            )
+        };
+        for kind in [
+            EventKind::Showering,
+            EventKind::Bathing,
+            EventKind::BathingTogether,
+            EventKind::HotSpringTogether,
+            EventKind::SwimmingTogether,
+        ] {
+            // Newest first.
+            let events = [wash(kind, 10), sex.clone()];
+            assert!(
+                sex_to_wash_after(&events, session, t0()).is_none(),
+                "{kind:?} after"
+            );
+            let events = [sex.clone(), wash(kind, 60)];
+            assert!(
+                sex_to_wash_after(&events, session, t0()).is_none(),
+                "{kind:?} at its start"
+            );
+        }
+        let events = [sex.clone(), wash(EventKind::Showering, 90)];
+        assert!(
+            sex_to_wash_after(&events, session, t0()).is_some(),
+            "a shower before it"
+        );
+    }
+
+    #[test]
+    fn the_newest_sex_decides() {
+        let session = Uuid::new_v4();
+        let events = [sex_at(session, 5), sex_at(session, 40)];
+        assert!(sex_to_wash_after(&events, session, t0()).is_none());
+    }
+
+    impl Scene {
+        /// A `having_sex_together` row of the instance in `session_id`, from
+        /// `started_at` to `ends_at`; returns its id.
+        async fn sex_in(
+            &self,
+            session_id: Uuid,
+            started_at: DateTime<Utc>,
+            ends_at: DateTime<Utc>,
+        ) -> Uuid {
+            self.event_in(
+                session_id,
+                EventKind::HavingSexTogether,
+                started_at,
+                ends_at,
+            )
+            .await
+        }
+
+        /// An hour of sex in the scene's own session, started `minutes_ago`.
+        async fn sex_ago(&self, minutes_ago: i64) -> Uuid {
+            let started_at = Utc::now() - Duration::minutes(minutes_ago);
+            self.sex_in(self.session_id, started_at, started_at + Duration::hours(1))
+                .await
+        }
+
+        /// A row of `kind` in `session_id`, from `started_at` to `ends_at`;
+        /// returns its id.
+        async fn event_in(
+            &self,
+            session_id: Uuid,
+            kind: EventKind,
+            started_at: DateTime<Utc>,
+            ends_at: DateTime<Utc>,
+        ) -> Uuid {
+            sqlx::query_scalar(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            )
+            .bind(self.instance_id)
+            .bind(session_id)
+            .bind(Uuid::new_v4().to_string())
+            .bind(kind.as_str())
+            .bind(started_at)
+            .bind(ends_at)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// The event `id` ended a minute ago.
+        async fn end_event(&self, id: Uuid) {
+            sqlx::query(
+                "UPDATE engine.persona_events SET ends_at = now() - interval '1 minute' \
+                  WHERE id = $1",
+            )
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// A romance-compatible pair at tiers 1/1, no zone on her card: no
+    /// trigger but the bath reaches it.
+    async fn bath_scene(pool: &PgPool) -> Scene {
+        let s = scene_with_lines(pool, 0.0, 0.0).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
-        s.set_status("dating", false).await;
+        s
+    }
+
+    /// Half an hour after sex together began, one turn asks for a bath, at
+    /// chemistry tier 1 and with no `hygienic` on the card.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn she_asks_for_a_bath_after_sex_together(pool: PgPool) {
         let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.sex_ago(30).await;
 
         s.turn(&state, SEEN).await;
-        s.turn(&state, SEEN).await;
-        assert!(s.kinds().await.is_empty(), "two turns are not three");
-
-        s.turn(&state, SEEN).await;
-        assert_eq!(s.tiers().await.1, 2, "chemistry tier 2");
+        assert_eq!(s.tiers().await.1, 1, "chemistry tier 1");
         assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
         assert_eq!(s.ask_rows().await[0].1, BATHE_TEXT);
         assert_eq!(only_cue(&mock).await, json!(BATHE_CUE));
     }
 
-    /// In `outbreak` a card with no `hygienic` reads as hygienic (spec
-    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-
-    /// v1-6-2-worlds-design.md §6.2): the same streak asks at chemistry
-    /// tier 2. A card that writes `false` keeps it, and is never asked.
+    /// Warm turns at a high chemistry tier, on a hygienic card, ask for no
+    /// bath without sex together.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_outbreak_persona_asks_for_a_bath_at_chemistry_2(pool: PgPool) {
+    async fn no_bath_ask_without_sex_together(pool: PgPool) {
         let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-
-        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-        s.set_art(json!({"setting": "outbreak"})).await;
+        // Bond tier 1 and dating: no confession, partnership, proposal, bed,
+        // trip or meal either.
+        let mut s = scene(&pool).await;
+        s.set_art(json!({"hygienic": true})).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status("dating", false).await;
-        s.turn(&state, SEEN).await;
-        s.turn(&state, SEEN).await;
-        assert!(s.kinds().await.is_empty(), "two turns are not three");
-        s.turn(&state, SEEN).await;
-        assert_eq!(s.tiers().await.1, 2, "chemistry tier 2");
-        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
-
-        let mut no = scene_with_lines(&pool, 0.5, 0.25).await;
-        no.set_art(json!({"setting": "outbreak", "hygienic": false}))
-            .await;
-        no.set_zone(&zone_at_local_hour(3)).await;
-        no.record_scopes("full", AffinityScope::chemistry()).await;
-        no.set_status("dating", false).await;
-        for _ in 0..4 {
-            no.turn(&state, SEEN).await;
-        }
-        assert!(no.kinds().await.is_empty());
-    }
-
-    /// The same streak at tier 2 asks nothing of a persona with no
-    /// `hygienic`.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_neutral_persona_waits_for_chemistry_3(pool: PgPool) {
-        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-        s.set_zone(&zone_at_local_hour(3)).await;
-        s.record_scopes("full", AffinityScope::chemistry()).await;
-        s.set_status("dating", false).await;
-        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
-        let state = with_models(test_state(pool.clone()), &mock.uri());
-        for _ in 0..4 {
+        for _ in 0..7 {
             s.turn(&state, SEEN).await;
         }
+        assert_eq!(s.tiers().await.1, 4, "chemistry tier 4");
         assert!(s.kinds().await.is_empty());
         assert!(companion_calls(&mock).await.is_empty());
+    }
+
+    /// Spec §8.2: `elation` at `mid` or more and no negative feeling at `mid`
+    /// or more, in the state the turn left.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_bath_ask_reads_her_spirits(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_judge(test_state(pool.clone()), &mock.uri());
+        for (left, asked) in [
+            (her(&[]), vec![]),
+            (her(&[(Dim::Elation, 0.50), (Dim::Anxiety, 0.50)]), vec![]),
+            (
+                her(&[(Dim::Elation, 0.50)]),
+                vec!["bathe_together".to_string()],
+            ),
+        ] {
+            let s = bath_scene(&pool).await;
+            s.seed_state(an_hour(), &her(&[])).await;
+            s.sex_ago(30).await;
+            s.turn_leaving(&state, SEEN, &left).await;
+            assert_eq!(s.pending_kinds().await, asked);
+        }
+    }
+
+    /// Once per time: an ask declined is not raised again for the same sex.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_bath_ask_is_raised_once_per_time(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.sex_ago(30).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+        sqlx::query(
+            "UPDATE engine.life_choices SET status = 'declined', resolved_at = now() \
+              WHERE session_id = $1",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.choices().await.len(), 1);
+        assert_eq!(companion_calls(&mock).await.len(), 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_driven_twice_asks_for_one_bath(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.sex_ago(30).await;
+        let umid = s.user_row(s.session_id, SEEN).await;
+        s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+        s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+        assert_eq!(s.choices().await.len(), 1);
+        assert_eq!(companion_calls(&mock).await.len(), 1);
+    }
+
+    /// Her foreground is the sex event or nothing: a meal begun since holds
+    /// the ask back until it is over.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_bath_ask_once_something_else_has_begun(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        let now = Utc::now();
+        s.sex_in(
+            s.session_id,
+            now - Duration::minutes(70),
+            now - Duration::minutes(10),
+        )
+        .await;
+        let meal = s
+            .event_in(
+                s.session_id,
+                EventKind::EatingTogether,
+                now - Duration::minutes(5),
+                now + Duration::hours(1),
+            )
+            .await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.foreground_kind().await, Some(EventKind::EatingTogether));
+        assert!(s.kinds().await.is_empty(), "at the meal");
+
+        s.end_event(meal).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+    }
+
+    /// Spec §8.1 "On a vehicle": the one-second sex row of a ride counts,
+    /// and the ride in the foreground holds the ask back until it is over.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_bath_ask_on_her_ride_and_one_after_it(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        let now = Utc::now();
+        let ride = s
+            .event_in(
+                s.session_id,
+                EventKind::OnATrain,
+                now - Duration::hours(2),
+                now + Duration::hours(1),
+            )
+            .await;
+        let sex = now - Duration::minutes(30);
+        s.sex_in(s.session_id, sex, sex + Duration::seconds(1))
+            .await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.foreground_kind().await, Some(EventKind::OnATrain));
+        assert!(s.kinds().await.is_empty(), "on the ride");
+
+        s.end_event(ride).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_bath_ask_for_sex_in_another_session(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        let elsewhere = seed_session(&pool, s.user_id, s.instance_id).await;
+        let started_at = Utc::now() - Duration::minutes(30);
+        let sex = s
+            .sex_in(elsewhere, started_at, started_at + Duration::hours(1))
+            .await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "sex in another session");
+
+        sqlx::query("UPDATE engine.persona_events SET session_id = $2 WHERE id = $1")
+            .bind(sex)
+            .bind(s.session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
     }
 
     /// An accepted or ignored bath holds the next ask back for 7 days.
@@ -3407,26 +3724,64 @@ mod tests {
     async fn a_bath_cools_down_for_7_days(pool: PgPool) {
         let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-        for (days, asks) in [(6, false), (8, true)] {
-            let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-            s.set_art(json!({"hygienic": true})).await;
-            s.record_scopes("full", AffinityScope::chemistry()).await;
-            s.set_status("dating", false).await;
-            s.seed_romantic(
-                LifeChoiceKind::BatheTogether,
-                "ignored",
-                Duration::days(days),
-            )
-            .await;
-            for _ in 0..3 {
+        for status in ["accepted", "ignored"] {
+            for (days, asks) in [(6, false), (8, true)] {
+                let s = bath_scene(&pool).await;
+                s.seed_romantic(LifeChoiceKind::BatheTogether, status, Duration::days(days))
+                    .await;
+                s.sex_ago(30).await;
                 s.turn(&state, SEEN).await;
+                assert_eq!(
+                    s.kinds().await.contains(&pending("bathe_together")),
+                    asks,
+                    "{status} {days} days ago"
+                );
             }
-            assert_eq!(
-                s.kinds().await.contains(&pending("bathe_together")),
-                asks,
-                "{days} days"
-            );
         }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_card_that_is_not_hygienic_never_asks(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let mut s = bath_scene(&pool).await;
+        s.set_art(json!({"hygienic": false})).await;
+        s.sex_ago(30).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty());
+        assert!(companion_calls(&mock).await.is_empty());
+    }
+
+    /// Sex together under way holds her sleep ask back (it is one of
+    /// [`EventKind::HOLDS_BACK_INTIMATE_ASKS`]) and raises her bath ask.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn sex_in_the_foreground_holds_back_her_sleep_ask_and_not_her_bath(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        // A compatible couple at tiers 3/3: the third warm turn qualifies
+        // for the bed. No zone on her card, so no meal.
+        let s = scene_with_lines(&pool, 0.5, 0.5).await;
+        s.record_scopes("full", AffinityScope::chemistry()).await;
+        s.set_status("dating", false).await;
+        s.turn(&state, SEEN).await;
+        s.turn(&state, SEEN).await;
+        assert!(s.kinds().await.is_empty(), "two warm turns are not three");
+
+        s.sex_ago(30).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.tiers().await, (3, 3));
+        assert_eq!(
+            s.foreground_kind().await,
+            Some(EventKind::HavingSexTogether)
+        );
+        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+        assert!(
+            !(LifeChoiceRepo { pool: &pool })
+                .settled(s.session_id, LifeChoiceKind::SleepTogether)
+                .await
+                .unwrap(),
+            "the sleep ask waits; nothing is settled"
+        );
     }
 
     /// Lines at 0.5 (tiers 3/3), where a level-3 verdict reads about 0.74 on
@@ -4596,6 +4951,7 @@ mod tests {
             s.record_scopes("full", AffinityScope::chemistry()).await;
             s.set_status("dating", false).await;
             s.period_row(ago).await;
+            s.sex_ago(30).await;
             assert_eq!(s.on_her_period().await, on_period);
 
             for _ in 0..3 {
@@ -4680,33 +5036,6 @@ mod tests {
         }
     }
 
-    /// She does not ask for a bath while the pair is in a hot spring, and
-    /// asks on the same pair once it is over.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn no_bath_ask_during_a_hot_spring_together(pool: PgPool) {
-        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
-        let state = with_models(test_state(pool.clone()), &mock.uri());
-        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-        s.set_art(json!({"hygienic": true})).await;
-        s.record_scopes("full", AffinityScope::chemistry()).await;
-        s.set_status("dating", false).await;
-        s.event_under_way(EventKind::HotSpringTogether).await;
-
-        for _ in 0..3 {
-            s.turn(&state, SEEN).await;
-        }
-        assert_eq!(
-            s.foreground_kind().await,
-            Some(EventKind::HotSpringTogether)
-        );
-        assert!(s.kinds().await.is_empty(), "in the hot spring");
-        assert!(companion_calls(&mock).await.is_empty());
-
-        s.end_events().await;
-        s.turn(&state, SEEN).await;
-        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
-    }
-
     /// While the pair is in the bath she does not ask them to bed, and the
     /// kind stays unsettled so the ask only waits; a proposal is asked as on
     /// any other day.
@@ -4758,13 +5087,12 @@ mod tests {
     }
 
     /// An event outside the five holds nothing back: a walk together does
-    /// not stop her bath ask.
+    /// not stop her sleep ask.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_walk_holds_back_nothing(pool: PgPool) {
-        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-        let mut s = scene_with_lines(&pool, 0.5, 0.25).await;
-        s.set_art(json!({"hygienic": true})).await;
+        let s = scene_with_lines(&pool, 0.5, 0.5).await;
         s.record_scopes("full", AffinityScope::chemistry()).await;
         s.set_status("dating", false).await;
         s.event_under_way(EventKind::WalkingTogether).await;
@@ -4773,7 +5101,7 @@ mod tests {
             s.turn(&state, SEEN).await;
         }
         assert_eq!(s.foreground_kind().await, Some(EventKind::WalkingTogether));
-        assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
+        assert_eq!(s.kinds().await, vec![pending("sleep_together")]);
     }
 
     // ---- Her meal invitations (spec 2026-12-08-card-v1-6-cooking-treats-
@@ -4959,7 +5287,7 @@ mod tests {
 
     /// A bond-only pair whose chemistry starts at 0 is asked to eat on its
     /// third turn the judge read at the top warmth level: the first of them
-    /// is stored at about 0.487, under the bath's 0.5.
+    /// is stored at about 0.487, under 0.5.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_bond_2_pair_without_chemistry_is_asked_to_eat(pool: PgPool) {
         let s = eat_scene(&pool, 12).await;
