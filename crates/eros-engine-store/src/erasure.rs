@@ -46,6 +46,10 @@ const BY_OWNER: &str = "owner_uid = $1";
 const BY_INSTANCE: &str = "instance_id IN (SELECT id FROM engine.persona_instances \
                            WHERE owner_uid = $1)";
 
+/// Both sides of a pair belong to one owner, so one side finds it.
+const BY_PAIR: &str = "a_instance_id IN (SELECT id FROM engine.persona_instances \
+                       WHERE owner_uid = $1)";
+
 /// A video-prompt job hangs off the picture's message and carries no id of
 /// its own that leads to the user.
 const BY_MESSAGE: &str = "message_id IN (SELECT m.id FROM engine.chat_messages m \
@@ -80,6 +84,11 @@ const DERIVED: &[(&str, &str)] = &[
     // Memories cascade from their event.
     ("persona_story_memories", BY_OWNER),
     ("persona_story_events", BY_OWNER),
+    // After `world_states`: that delete waits for a director round in flight,
+    // and these then remove what it wrote.
+    ("persona_philia_events", BY_PAIR),
+    ("persona_philias", BY_PAIR),
+    ("persona_friths", BY_PAIR),
     ("user_insights", BY_INSTANCE),
     ("user_insights_snapshot", BY_INSTANCE),
     // The persona's side of the same relationship, extracted from the same
@@ -313,6 +322,18 @@ mod tests {
         ("persona_story_events", "owner_uid = $1"),
         ("persona_story_memories", "owner_uid = $1"),
         (
+            "persona_philia_events",
+            "a_instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+        ),
+        (
+            "persona_philias",
+            "a_instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+        ),
+        (
+            "persona_friths",
+            "a_instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
+        ),
+        (
             "user_insights",
             "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
         ),
@@ -434,6 +455,19 @@ mod tests {
              (owner_uid, instance_id, event_id, content, embedding, story_date) \
          SELECT p.u, p.i, (SELECT id FROM engine.persona_story_events WHERE instance_id = p.i), \
                 'story', array_fill(0::real, ARRAY[512])::vector(512), current_date",
+        "WITH g AS (INSERT INTO engine.persona_genomes (name, system_prompt) \
+                    VALUES ('other', 'p') RETURNING id), \
+              o AS (INSERT INTO engine.persona_instances (genome_id, owner_uid) \
+                    SELECT id, $1 FROM g RETURNING id) \
+         INSERT INTO engine.persona_friths (a_instance_id, b_instance_id, content) \
+         SELECT least(p.i, (SELECT id FROM o)), greatest(p.i, (SELECT id FROM o)), 'sisters'",
+        "WITH f AS (SELECT * FROM engine.persona_friths WHERE $2 IN (a_instance_id, b_instance_id)) \
+         INSERT INTO engine.persona_philias (a_instance_id, b_instance_id) \
+         SELECT (SELECT a_instance_id FROM f), (SELECT b_instance_id FROM f)",
+        "WITH f AS (SELECT * FROM engine.persona_friths WHERE $2 IN (a_instance_id, b_instance_id)) \
+         INSERT INTO engine.persona_philia_events \
+             (a_instance_id, b_instance_id, content, verdict, state_after) \
+         SELECT (SELECT a_instance_id FROM f), (SELECT b_instance_id FROM f), 'tea', '{}', '{}'",
         "INSERT INTO engine.user_insights (instance_id, location) SELECT p.i, 'Lisbon'",
         "INSERT INTO engine.character_insights (instance_id, location) SELECT p.i, 'Porto'",
         "INSERT INTO engine.character_insights_snapshot (instance_id, snapshot, captured_at) \

@@ -48,12 +48,16 @@ pub(crate) const MAX_ITEM_NAME_CHARS: usize = 64;
 /// Validate an item name or an outfit: trimmed, `1..=64` chars, no line-break
 /// or control characters. `Err` carries the reason for the 422, naming `field`.
 pub(crate) fn item_name(raw: &str, field: &str) -> Result<String, String> {
+    plain_text(raw, field, MAX_ITEM_NAME_CHARS)
+}
+
+/// One line of text a caller wrote: trimmed, `1..=max` chars, no line-break or
+/// control characters. `Err` carries the reason for the 422, naming `field`.
+pub(crate) fn plain_text(raw: &str, field: &str, max: usize) -> Result<String, String> {
     let t = raw.trim();
     let n = t.chars().count();
-    if n == 0 || n > MAX_ITEM_NAME_CHARS {
-        return Err(format!(
-            "{field} must be 1..={MAX_ITEM_NAME_CHARS} chars after trim"
-        ));
+    if n == 0 || n > max {
+        return Err(format!("{field} must be 1..={max} chars after trim"));
     }
     if t.chars()
         .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')

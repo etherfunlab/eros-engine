@@ -105,8 +105,11 @@ pub(crate) fn speaker_view(
 }
 
 /// The speaker's `[群聊]` block. `others` are the other seated members'
-/// names and one-line personalities.
-pub(crate) fn group_block(title: Option<&str>, others: &[(String, Option<String>)]) -> String {
+/// names, one-line personalities, and what each is to the speaker.
+pub(crate) fn group_block(
+    title: Option<&str>,
+    others: &[(String, Option<String>, Option<String>)],
+) -> String {
     let mut s = String::from("\n\n[群聊]\n");
     match title {
         Some(t) => s.push_str(&format!("你现在在群聊「{t}」里。\n")),
@@ -116,14 +119,15 @@ pub(crate) fn group_block(title: Option<&str>, others: &[(String, Option<String>
         s.push_str("群里只有你和对方。\n");
     } else {
         s.push_str("在场的还有：\n");
-        for (name, personality) in others {
-            match personality
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-            {
-                Some(p) => s.push_str(&format!("- {name}：{p}\n")),
-                None => s.push_str(&format!("- {name}\n")),
+        for (name, personality, relation) in others {
+            let about: Vec<&str> = [personality, relation]
+                .into_iter()
+                .filter_map(|p| p.as_deref().map(str::trim).filter(|p| !p.is_empty()))
+                .collect();
+            if about.is_empty() {
+                s.push_str(&format!("- {name}\n"));
+            } else {
+                s.push_str(&format!("- {name}：{}\n", about.join("；")));
             }
         }
     }
@@ -405,6 +409,11 @@ pub(crate) fn run_group_turn(
             .cloned()
             .collect();
         let transcript = transcript_text(&before_now, &names);
+        // What the members are to each other (spec 2026-12-22-persona-relations-
+        // frith-and-philia-design.md §8), read by the director and by each
+        // speaker about her own side.
+        let instances: Vec<Uuid> = seats.iter().map(|s| s.instance_id).collect();
+        let relations = crate::relations::among(&state, &instances).await;
         let image_available = image_capability_available(turn.image.is_some(), &state.model_config);
 
         // ── director (or the rule fallback) ──
@@ -433,6 +442,7 @@ pub(crate) fn run_group_turn(
                     image_available,
                     &transcript,
                     &mention_names,
+                    &crate::relations::director_lines(&relations, &instances),
                     &turn.content,
                 );
                 let inputs = serde_json::json!({
@@ -792,13 +802,15 @@ pub(crate) fn run_group_turn(
                 AbortOnDrop(None)
             };
 
-            let others: Vec<(String, Option<String>)> = seats
+            let others: Vec<(String, Option<String>, Option<String>)> = seats
                 .iter()
                 .filter(|s| s.member_session_id != seat.member_session_id)
                 .map(|s| {
                     (
                         s.persona.genome.name.clone(),
                         s.persona.genome.tip_personality.clone(),
+                        crate::relations::between(&relations, seat.instance_id, s.instance_id)
+                            .and_then(|r| crate::relations::body(r, seat.instance_id)),
                     )
                 })
                 .collect();
@@ -1271,11 +1283,25 @@ mod tests {
     fn group_block_is_byte_exact() {
         let b = group_block(
             Some("周末爬山"),
-            &[("小美".into(), Some("活泼".into())), ("阿哲".into(), None)],
+            &[
+                ("小美".into(), Some("活泼".into()), None),
+                ("阿哲".into(), None, None),
+            ],
         );
         assert_eq!(
             b,
             "\n\n[群聊]\n你现在在群聊「周末爬山」里。\n在场的还有：\n- 小美：活泼\n- 阿哲\n只说你自己的话，不替别人说话，不在开头写名字。"
+        );
+        let known = group_block(
+            None,
+            &[
+                ("小美".into(), Some("活泼".into()), Some("姐妹。".into())),
+                ("阿哲".into(), None, Some("同事。".into())),
+            ],
+        );
+        assert!(
+            known.contains("在场的还有：\n- 小美：活泼；姐妹。\n- 阿哲：同事。\n只说"),
+            "{known}"
         );
         let alone = group_block(None, &[]);
         assert_eq!(

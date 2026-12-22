@@ -2729,6 +2729,171 @@
         ]
       }
     },
+    "/v2/comp/instance/{instance_id}/relations": {
+      "get": {
+        "tags": [
+          "persona"
+        ],
+        "operationId": "list_relations",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "description": "Persona instance id owned by the JWT user",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelationsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "instance is not owned by the JWT user"
+          },
+          "404": {
+            "description": "no such active instance"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v2/comp/instance/{instance_id}/relations/{other_instance_id}/frith": {
+      "put": {
+        "tags": [
+          "persona"
+        ],
+        "operationId": "put_frith",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "description": "Persona instance id owned by the JWT user",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "other_instance_id",
+            "in": "path",
+            "description": "Another one, in either order",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutFrithRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "created or replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrithView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "an instance is not owned by the JWT user"
+          },
+          "404": {
+            "description": "no such active instance, on either side"
+          },
+          "422": {
+            "description": "the same instance twice, a BYOC instance, or a content out of bounds or with control characters"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "persona"
+        ],
+        "operationId": "delete_frith",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "description": "Persona instance id owned by the JWT user",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "other_instance_id",
+            "in": "path",
+            "description": "Another one, in either order",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "deleted"
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "an instance is not owned by the JWT user"
+          },
+          "404": {
+            "description": "no such active instance on either side, or no Frith"
+          },
+          "422": {
+            "description": "the same instance twice, or a BYOC instance"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v2/comp/reactions": {
       "get": {
         "tags": [
@@ -6692,6 +6857,28 @@
           }
         }
       },
+      "FrithView": {
+        "type": "object",
+        "description": "The fixed relation of two personas.",
+        "required": [
+          "content",
+          "kin",
+          "updated_at"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "kin": {
+            "type": "boolean",
+            "description": "Family: no romance grows between the two."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "GenomeIdResponse": {
         "type": "object",
         "required": [
@@ -8650,6 +8837,23 @@
           }
         }
       },
+      "PutFrithRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Describes both, by name where the direction matters. 1–200 chars after\ntrim, no line-break or control characters.",
+            "maxLength": 200
+          },
+          "kin": {
+            "type": "boolean",
+            "description": "Family: no romance grows between the two."
+          }
+        }
+      },
       "ReactionAllowlistResponse": {
         "type": "object",
         "properties": {
@@ -8713,6 +8917,49 @@
           "reacted_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "RelationView": {
+        "type": "object",
+        "description": "One persona this one has a relation with.",
+        "required": [
+          "instance_id",
+          "name"
+        ],
+        "properties": {
+          "frith": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FrithView"
+              }
+            ]
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The other persona."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "RelationsResponse": {
+        "type": "object",
+        "required": [
+          "relations"
+        ],
+        "properties": {
+          "relations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelationView"
+            },
+            "description": "The newest update first. Archived personas are left out."
           }
         }
       },

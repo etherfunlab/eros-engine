@@ -26,12 +26,14 @@ pub(crate) struct DirectorSeat<'a> {
 }
 
 /// The engine-owned user message (spec §5.3). Byte layout pinned by test.
+/// `relations` holds one line per pair of members who have a relation.
 pub(crate) fn director_context(
     title: Option<&str>,
     seats: &[DirectorSeat<'_>],
     image_available: bool,
     transcript: &str,
     mention_names: &[String],
+    relations: &[String],
     latest: &str,
 ) -> String {
     let mut s = String::new();
@@ -51,6 +53,12 @@ pub(crate) fn director_context(
             seat.bond.as_key(),
             seat.chemistry.as_key(),
             seat.rung
+        ));
+    }
+    if !relations.is_empty() {
+        s.push_str(&format!(
+            "[成员关系]\n{}\n各人的心意只有本人知道，不要写进别人的 inner_state。\n",
+            relations.join("\n")
         ));
     }
     s.push_str(&format!(
@@ -240,6 +248,7 @@ mod tests {
             true,
             "用户：早\n小美：早呀",
             &["阿哲".into()],
+            &[],
             "去哪爬？",
         );
         let want = "[群聊] 周末爬山\n\
@@ -258,6 +267,35 @@ mod tests {
     }
 
     #[test]
+    fn the_director_reads_each_pair_after_the_members() {
+        let seat = |name| DirectorSeat {
+            name,
+            personality: None,
+            bond: BondLabel::Friend,
+            chemistry: ChemistryLabel::Spark,
+            rung: 1,
+        };
+        let got = director_context(
+            None,
+            &[seat("甲"), seat("乙")],
+            false,
+            "",
+            &[],
+            &["- m1 与 m2：姐妹。".into()],
+            "嗨",
+        );
+        assert!(
+            got.contains(
+                "- m2：乙 bond=friend chemistry=spark 亲密度=第 1 档\n\
+                 [成员关系]\n- m1 与 m2：姐妹。\n\
+                 各人的心意只有本人知道，不要写进别人的 inner_state。\n\
+                 [图片能力]"
+            ),
+            "{got}"
+        );
+    }
+
+    #[test]
     fn director_context_names_seven_handles() {
         let seats: Vec<DirectorSeat<'_>> = (0..7)
             .map(|_| DirectorSeat {
@@ -268,7 +306,7 @@ mod tests {
                 rung: 1,
             })
             .collect();
-        let got = director_context(None, &seats, true, "", &[], "嗨");
+        let got = director_context(None, &seats, true, "", &[], &[], "嗨");
         assert!(
             got.contains("指定一位同框成员（m1/m2/m3/m4/m5/m6/m7），"),
             "{got}"
@@ -284,7 +322,8 @@ mod tests {
             chemistry: ChemistryLabel::Spark,
             rung: 1,
         }];
-        let got = director_context(None, &seats, false, "", &[], "嗨");
+        let got = director_context(None, &seats, false, "", &[], &[], "嗨");
+        assert!(!got.contains("[成员关系]"));
         assert!(!got.contains("[群聊]"));
         assert!(!got.contains("[用户点名]"));
         assert!(got.contains("[图片能力] 本轮可发图=否\n"));
