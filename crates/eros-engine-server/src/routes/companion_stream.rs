@@ -495,16 +495,21 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// persona accepts or does not; a refusal costs the relationship one tier on
 /// each line the action touches (`give`, `gift`, the thrill actions
 /// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
-/// `fight_together`, `toilet_together`, `smoke_weed_together` and
-/// `ski_together`, the water actions `scuba_dive_together`, `surf_together`
-/// and `windsurf_together`, the bathing actions `shower_together`,
+/// `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`,
+/// `disco_together`, `rock_climb_together`, `mushroom_together`,
+/// `spar_together`, `hunt_together` and an `ask_wear` of style `topless`, the
+/// water actions `scuba_dive_together`, `surf_together` and
+/// `windsurf_together`, the bathing actions `shower_together`,
 /// `bath_together`, `hot_spring_together` and `sauna_together`, and
-/// `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
-/// `ride_horse_together` → bond; `streak_together`, `hike_naked_together`,
-/// `ski_naked_together`, `ride_horse_naked_together` and a `sex_together`
-/// with a `name` → bond and chemistry; every other physical or custom action
-/// → chemistry); a refused `tip`, `bluff`, `threaten`, `trick`, `propose`, `break_up`,
-/// `challenge` or `bet` costs nothing.
+/// `jog_together`, `hike_together`, `fish_together`, `cycle_together`,
+/// `ride_horse_together`, `camp_together`, `farm_together` and
+/// `catch_fish_together` → bond; `streak_together`, `hike_naked_together`,
+/// `ski_naked_together`, `ride_horse_naked_together`,
+/// `catch_fish_naked_together` and a `sex_together` with a `name` → bond and
+/// chemistry; every other physical or custom action → chemistry); a refused
+/// `tip`, `bluff`, `threaten`, `trick`, `date`, `propose`, `break_up`,
+/// `challenge`, `bet`, `play_mahjong`, `play_poker`, `challenge_cooking` or
+/// `quarrel_together` costs nothing.
 /// An accepted `gift` joins the persona's items or wardrobe. A `date` asks her
 /// out; accepted, it runs in a session of its own for its `duration`, and
 /// nothing else is sent to the persona's text sessions meanwhile. An accepted

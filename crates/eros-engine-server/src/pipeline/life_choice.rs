@@ -3643,9 +3643,8 @@ mod tests {
             (56, 55, vec![]),
         ] {
             let s = bath_scene(&pool).await;
-            // Without this row the snapshot below and the turn are one run of
-            // messages (under 30 minutes apart): no snapshot before the run,
-            // so `returned` is missing and her state is not read.
+            // In the first case the snapshot below joins the turn's run, so this row is the
+            // snapshot before the run that `returned` needs; in the second that is the one below.
             s.seed_state(an_hour(), &her(&[])).await;
             s.seed_state(Duration::minutes(snapshot_ago), &her(&[]))
                 .await;

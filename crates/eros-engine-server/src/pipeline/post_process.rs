@@ -3384,7 +3384,7 @@ mod tests {
 
     /// Spec 2026-11-23-hot-spring-fight-challenge-bet-design.md §4: a fight a
     /// modern persona's world rules out costs nothing; the judge's refusal of
-    /// one a fantasy persona could have still drops chemistry.
+    /// one a fantasy persona could have still drops bond.
     #[test]
     fn a_fight_the_world_rules_out_drops_nothing() {
         use eros_engine_core::affinity::AffinityLine;

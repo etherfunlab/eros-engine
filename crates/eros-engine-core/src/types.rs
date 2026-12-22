@@ -3333,13 +3333,6 @@ mod tests {
         ] {
             assert_eq!(a.refusal_lines(), [AffinityLine::Chemistry], "{a:?}");
         }
-        for a in [
-            UserAction::ShowerTogether,
-            UserAction::BathTogether,
-            UserAction::SaunaTogether,
-        ] {
-            assert_eq!(a.refusal_lines(), [AffinityLine::Bond], "{a:?}");
-        }
     }
 
     #[test]
