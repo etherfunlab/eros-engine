@@ -72,7 +72,8 @@ pub struct LifeChoiceDto {
     pub id: Uuid,
     /// `confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,
     /// `fall_asleep_together`, `travel_together`, `bathe_together`,
-    /// `eat_together` or `formal_dinner`; on older rows, the retired
+    /// `body_wash_together`, `hot_tub_together`, `eat_together`,
+    /// `formal_dinner` or `bail_out`; on older rows, the retired
     /// `ask_for_space`.
     pub kind: String,
     /// The answers the resolution endpoint takes: `["accept", "decline"]`.

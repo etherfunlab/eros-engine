@@ -139,6 +139,10 @@ pub(crate) enum LifeChoiceCue {
     /// `bathe_together` accepted, and it turned out a shower; a bath is
     /// `Answered`.
     ShowerAgreed,
+    /// `body_wash_together` or `hot_tub_together` declined once the shower or
+    /// the bath it steps up from is no longer under way; before that it is
+    /// `Answered`.
+    StepUpDeclinedLate,
     /// Any other answer: every kind but a retired `ask_for_space`, which is
     /// never answered.
     Answered {
@@ -167,6 +171,15 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::BatheTogether,
                 ..
             } => "（你们最近越来越亲密，你很想和对方一起洗个澡。你决定主动开口，问对方愿不愿意和你一起洗，希望对方给你一个答复。）".into(),
+            // Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6.
+            Self::Ask {
+                kind: LifeChoiceKind::BodyWashTogether,
+                ..
+            } => "（你们正一起淋浴。你想更进一步，用自己的身体帮对方打上泡沫、慢慢搓洗。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）".into(),
+            Self::Ask {
+                kind: LifeChoiceKind::HotTubTogether,
+                ..
+            } => "（你们正一起泡澡。你想换到按摩浴缸里，和对方一起泡在水流里。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）".into(),
             Self::Ask {
                 kind: LifeChoiceKind::TravelTogether,
                 ..
@@ -209,6 +222,7 @@ impl LifeChoiceCue {
             Self::ShowerAgreed => {
                 "（对方答应了和你一起洗澡，你们现在一起站在花洒下。）".into()
             }
+            Self::StepUpDeclinedLate => "（对方没有答应。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::SleepTogether,
                 accepted: true,
@@ -233,6 +247,22 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::BatheTogether,
                 accepted: false,
             } => "（对方没有答应和你一起洗澡，你有点失落。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::BodyWashTogether,
+                accepted: true,
+            } => "（对方答应了，你现在用自己的身体帮对方打泡沫、搓洗。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::BodyWashTogether,
+                accepted: false,
+            } => "（对方没有答应，你们继续一起淋浴。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::HotTubTogether,
+                accepted: true,
+            } => "（对方答应了，你们现在一起泡在按摩浴缸的水流里。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::HotTubTogether,
+                accepted: false,
+            } => "（对方没有答应，你们继续一起泡澡。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::TravelTogether,
                 accepted: true,
@@ -308,19 +338,20 @@ impl LifeChoiceCue {
 impl Occasion {
     /// Whether this message is one of the `erotic` tone's fixed moments
     /// (spec 2026-11-27-erotic-tone-design.md §4): the `sudden_desire`
-    /// message, or her reply to an accepted `sleep_together` or
-    /// `bathe_together` ask (a bath that turned out a shower included).
+    /// message, or her reply to an accepted `sleep_together`,
+    /// `bathe_together` (a bath that turned out a shower included),
+    /// `body_wash_together` or `hot_tub_together` ask.
     fn erotic_moment(&self) -> bool {
         match self {
             Self::Event { kind, .. } => *kind == EventKind::SuddenDesire,
-            Self::LifeChoice(cue) => matches!(
-                cue,
-                LifeChoiceCue::ShowerAgreed
-                    | LifeChoiceCue::Answered {
-                        kind: LifeChoiceKind::SleepTogether | LifeChoiceKind::BatheTogether,
-                        accepted: true,
-                    }
-            ),
+            Self::LifeChoice(cue) => match cue {
+                LifeChoiceCue::ShowerAgreed => true,
+                LifeChoiceCue::Answered {
+                    kind,
+                    accepted: true,
+                } => *kind == LifeChoiceKind::SleepTogether || kind.is_bath(),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -1275,6 +1306,7 @@ async fn store(
         Occasion::LifeChoice(
             LifeChoiceCue::TravelAgreed { .. }
             | LifeChoiceCue::ShowerAgreed
+            | LifeChoiceCue::StepUpDeclinedLate
             | LifeChoiceCue::Answered { .. },
         )
         | Occasion::ColdWar => {
@@ -2310,6 +2342,36 @@ mod tests {
             cue(ask(LifeChoiceKind::FormalDinner)),
             "（你们最近越来越亲密，你很想和对方好好吃一顿正式的大餐。你决定主动开口，约对方一起去，希望对方给你一个答复。）"
         );
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6.
+    #[test]
+    fn the_step_up_cues_are_exact() {
+        let cue = |c| Occasion::LifeChoice(c).cue(1, &PersonaTraits::default(), None);
+        for (kind, asked, yes, no) in [
+            (
+                LifeChoiceKind::BodyWashTogether,
+                "（你们正一起淋浴。你想更进一步，用自己的身体帮对方打上泡沫、慢慢搓洗。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）",
+                "（对方答应了，你现在用自己的身体帮对方打泡沫、搓洗。）",
+                "（对方没有答应，你们继续一起淋浴。）",
+            ),
+            (
+                LifeChoiceKind::HotTubTogether,
+                "（你们正一起泡澡。你想换到按摩浴缸里，和对方一起泡在水流里。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）",
+                "（对方答应了，你们现在一起泡在按摩浴缸的水流里。）",
+                "（对方没有答应，你们继续一起泡澡。）",
+            ),
+        ] {
+            let ask = LifeChoiceCue::Ask {
+                kind,
+                anchor_seen: None,
+            };
+            let answered = |accepted| LifeChoiceCue::Answered { kind, accepted };
+            assert_eq!(cue(ask), asked, "{kind:?}");
+            assert_eq!(cue(answered(true)), yes, "{kind:?}");
+            assert_eq!(cue(answered(false)), no, "{kind:?}");
+        }
+        assert_eq!(cue(LifeChoiceCue::StepUpDeclinedLate), "（对方没有答应。）");
     }
 
     /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-

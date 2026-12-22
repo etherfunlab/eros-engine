@@ -133,8 +133,9 @@ pub enum GreetingOccasion {
     /// What she says about a life choice, of any kind (`confess`,
     /// `partner_up`, `propose`, `break_up`, `sleep_together`,
     /// `fall_asleep_together`, `travel_together`, `bathe_together`,
-    /// `eat_together`, `formal_dinner`, and the retired `ask_for_space` on
-    /// older rows): her ask, and her reply after the answer
+    /// `body_wash_together`, `hot_tub_together`, `eat_together`,
+    /// `formal_dinner`, `bail_out`, and the retired `ask_for_space` on older
+    /// rows): her ask, and her reply after the answer
     /// (`POST …/life-choices/{id}`).
     LifeChoice,
     /// A cold war just started: she says she does not want to talk nicely

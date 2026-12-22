@@ -142,6 +142,9 @@ Each can be overturned without touching the rest.
   | The user said yes | （对方答应了，你现在用自己的身体帮对方打泡沫、搓洗。） | （对方答应了，你们现在一起泡在按摩浴缸的水流里。） |
   | The user said no | （对方没有答应，你们继续一起淋浴。） | （对方没有答应，你们继续一起泡澡。） |
 
+  When the shower or bath is already over at the answer, the line is
+  「（对方没有答应。）」.
+
   泡泡浴 alone can read as a foam bath; the clause after it says what the
   two do.
 
