@@ -388,6 +388,9 @@ pub(crate) async fn respond_at(
         None => None,
     };
     // Her picture, rebuilt from the stored row; a row without one has none.
+    // The answer is already committed, so a failed read of the picture
+    // request is logged and not turned into an error response; the events
+    // route has committed nothing it could lose, and returns the error.
     let image_request = match &message {
         Some(m) => match image_request_payload(state, session_id, m).await {
             Ok(p) => Some(p),

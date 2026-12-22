@@ -17,7 +17,7 @@
 //! asleep together comes only within an hour of her bedtime. She asks to
 //! bathe together only after sex together in the session: from 20 minutes
 //! after it started to 2 hours after it ended, once per time, while she has
-//! not washed since and nothing else has begun.
+//! not washed since and her foreground is that sex or nothing.
 //!
 //! Spec: docs/superpowers/specs/2026-11-23-affinity-50-design.md §6.3 (the
 //! cold war and its growth scale), §7.1–§7.3 (her status asks and her sleep
@@ -3745,12 +3745,19 @@ mod tests {
     async fn a_card_that_is_not_hygienic_never_asks(pool: PgPool) {
         let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-        let mut s = bath_scene(&pool).await;
-        s.set_art(json!({"hygienic": false})).await;
-        s.sex_ago(30).await;
-        s.turn(&state, SEEN).await;
-        assert!(s.kinds().await.is_empty());
-        assert!(companion_calls(&mock).await.is_empty());
+        // In `outbreak` an absent `hygienic` reads `true`; a `false` on the
+        // card still wins.
+        for art in [
+            json!({"hygienic": false}),
+            json!({"setting": "outbreak", "hygienic": false}),
+        ] {
+            let mut s = bath_scene(&pool).await;
+            s.set_art(art.clone()).await;
+            s.sex_ago(30).await;
+            s.turn(&state, SEEN).await;
+            assert!(s.kinds().await.is_empty(), "{art}");
+            assert!(companion_calls(&mock).await.is_empty(), "{art}");
+        }
     }
 
     /// Sex together under way holds her sleep ask back (it is one of
@@ -5087,8 +5094,8 @@ mod tests {
         assert_eq!(s.kinds().await, vec![pending("propose")]);
     }
 
-    /// An event outside the five holds nothing back: a walk together does
-    /// not stop her sleep ask.
+    /// An event outside [`EventKind::HOLDS_BACK_INTIMATE_ASKS`] holds nothing
+    /// back: a walk together does not stop her sleep ask.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_walk_holds_back_nothing(pool: PgPool) {
         let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
