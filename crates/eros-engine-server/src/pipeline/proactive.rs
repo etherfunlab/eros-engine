@@ -47,7 +47,8 @@ use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
     build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
     recent_scene, split_failures, split_failures_typed, state_for_picture, ulid_string,
-    FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
+    DelegatedImagePrompt, FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT,
+    STREAM_TOTAL_TIMEOUT,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
 use crate::prompt::NowContext;
@@ -758,6 +759,9 @@ pub(crate) struct Greeting {
     /// already told the client (`/events`); `greet_stream` mints one
     /// otherwise, and `greet` always does.
     pub message_id: Option<Uuid>,
+    /// Her message carries her picture, composed with these, for an occasion
+    /// that does not carry one itself.
+    pub image: Option<ImageReplyParams>,
 }
 
 /// The request for her message, ready to send.
@@ -792,7 +796,7 @@ struct Prepared {
 /// to an answer or the cold-war message, to a message that landed first.
 struct Stored {
     row: Option<ChatMessage>,
-    /// Her picture's composed prompt and aspect ratio, on an event that
+    /// Her picture's composed prompt and aspect ratio, on a message that
     /// carries one.
     picture: Option<(String, Option<String>)>,
 }
@@ -1009,8 +1013,100 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     })
 }
 
+/// Her picture, composed from what she just said (spec 2026-10-26-event-
+/// message-image-design.md §4): the recent scene ends with her message, and
+/// no user message asked for it. `starting` is the event her message starts,
+/// not stored yet, which counts as live; the stored events are read at the
+/// request's moment. Fail-open, as on a chat turn: a failed composition is the
+/// generic portrait, with no `compose_model`.
+async fn her_picture(
+    state: &AppState,
+    g: &Greeting,
+    prep: &Prepared,
+    content: &str,
+    starting: Option<EventKind>,
+    image: &ImageReplyParams,
+) -> DelegatedImagePrompt {
+    let effects = load_effects(&state.pool, g.session_id, None)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(session_id = %g.session_id, "proactive message: lingering effects read failed: {e}");
+            Vec::new()
+        });
+    let body_state = crate::prompt::body_state(&effects);
+    let earlier = recent_scene(
+        &ChatRepo { pool: &state.pool },
+        g.session_id,
+        eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
+    )
+    .await;
+    let her_line = format!("AI: {content}");
+    let scene = if earlier.is_empty() {
+        her_line
+    } else {
+        format!("{earlier}\n{her_line}")
+    };
+    // The events at the instant the reply prompt read them, with `starting`.
+    // What she wears in the water or naked reads the request's scopes and
+    // the chemistry her message was written with (spec 2026-11-26-more-
+    // together-actions-bath-outfit-chemistry-drop-and-custom-together-
+    // design.md §5; spec 2026-11-27-swim-outfit-ladder-and-fish-together-
+    // design.md §4).
+    let shown = state_for_picture(
+        &state.pool,
+        g.instance_id,
+        None,
+        g.now.now,
+        starting,
+        crate::prompt::persona_traits(&g.persona).cycle_health(),
+        crate::prompt::WaterWear::of(
+            &g.persona,
+            eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry),
+        ),
+    )
+    .await;
+    // In a world without clothes she wears nothing (spec 2026-12-09-
+    // unclothed-world-battle-maidens-and-four-wear-styles-design.md §2.2).
+    let shown = match crate::prompt::world_clothing(&g.persona) {
+        Some(_) => shown.clothes_free(),
+        None => shown,
+    };
+    build_delegated_image_prompt_for(
+        state,
+        &g.persona,
+        &prep.plan,
+        Some(image),
+        &scene,
+        g.user_id,
+        g.session_id,
+        None,
+        "event",
+        // No user message asked for it: the steward counts back from
+        // the request's moment (spec 2026-11-28-wardrobe-steward-
+        // design.md §5.3). The place her text carries is her picture's
+        // `[刚才所在]` (spec 2026-12-04-turn-facts-and-scene-state-
+        // design.md §4.6).
+        &crate::pipeline::turn::TurnFacts {
+            now: g.now.clone(),
+            before: prep.before.clone(),
+            last_scene: prep.last_scene.clone(),
+            doing: shown.state,
+            engine_clothing: shown.clothing_override,
+            inherited: shown.wear,
+            undress: shown.undress,
+            torn: crate::pipeline::turn::torn_in_fight(
+                crate::prompt::persona_traits(&g.persona).setting,
+                shown.foreground,
+            ),
+            body_state,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
 /// Persist `content` as her message under `id`, with everything that goes
-/// with it: an event's picture and its event row, the ask's choice row. An
+/// with it: her picture, an event's row, the ask's choice row. An
 /// event is stamped with one instant taken here, after generation: its
 /// message's `sent_at`, its `started_at` and the start of its `ends_at` span.
 async fn store(
@@ -1023,94 +1119,25 @@ async fn store(
     failures: &[AttemptFailure],
 ) -> Result<Stored, AppError> {
     let (llm_attempts, gateway_errors) = split_failures(failures);
+    let shot = match (&g.occasion, &g.image) {
+        (
+            Occasion::Event {
+                kind,
+                image: Some(image),
+                ..
+            },
+            _,
+        ) => Some(her_picture(state, &g, prep, content, Some(*kind), image).await),
+        // The answer's event is already stored, so nothing counts as
+        // starting. A failed composition sends her words without a picture
+        // (spec 2026-12-22-life-choices-2-0-design.md §10).
+        (_, Some(image)) => Some(her_picture(state, &g, prep, content, None, image).await)
+            .filter(|img| img.compose_model.is_some()),
+        _ => None,
+    };
     let mut picture = None;
     let mut metadata = g.metadata;
-    // Her picture is composed from what she just said (spec 2026-10-26-event-
-    // message-image-design.md §4): the recent scene ends with her message, and
-    // no user message asked for it. Fail-open, as on a chat turn.
-    if let Occasion::Event {
-        kind,
-        image: Some(image),
-        ..
-    } = &g.occasion
-    {
-        let effects = load_effects(&state.pool, g.session_id, None)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(session_id = %g.session_id, "proactive message: lingering effects read failed: {e}");
-                Vec::new()
-            });
-        let body_state = crate::prompt::body_state(&effects);
-        let earlier = recent_scene(
-            &ChatRepo { pool: &state.pool },
-            g.session_id,
-            eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry).compatible,
-        )
-        .await;
-        let her_line = format!("AI: {content}");
-        let scene = if earlier.is_empty() {
-            her_line
-        } else {
-            format!("{earlier}\n{her_line}")
-        };
-        // The events at the instant the reply prompt read them; the event
-        // itself is not stored yet, so the kind it starts counts as live.
-        // What she wears in the water or naked reads the request's scopes and
-        // the chemistry her message was written with (spec 2026-11-26-more-
-        // together-actions-bath-outfit-chemistry-drop-and-custom-together-
-        // design.md §5; spec 2026-11-27-swim-outfit-ladder-and-fish-together-
-        // design.md §4).
-        let shown = state_for_picture(
-            &state.pool,
-            g.instance_id,
-            None,
-            g.now.now,
-            Some(*kind),
-            crate::prompt::persona_traits(&g.persona).cycle_health(),
-            crate::prompt::WaterWear::of(
-                &g.persona,
-                eros_engine_core::scope::pair_read(g.affinity_scope, prep.chemistry),
-            ),
-        )
-        .await;
-        // In a world without clothes she wears nothing (spec 2026-12-09-
-        // unclothed-world-battle-maidens-and-four-wear-styles-design.md §2.2).
-        let shown = match crate::prompt::world_clothing(&g.persona) {
-            Some(_) => shown.clothes_free(),
-            None => shown,
-        };
-        let img = build_delegated_image_prompt_for(
-            state,
-            &g.persona,
-            &prep.plan,
-            Some(image),
-            &scene,
-            g.user_id,
-            g.session_id,
-            None,
-            "event",
-            // No user message asked for it: the steward counts back from
-            // the request's moment (spec 2026-11-28-wardrobe-steward-
-            // design.md §5.3). The place her text carries is her picture's
-            // `[刚才所在]` (spec 2026-12-04-turn-facts-and-scene-state-
-            // design.md §4.6).
-            &crate::pipeline::turn::TurnFacts {
-                now: g.now.clone(),
-                before: prep.before.clone(),
-                last_scene: prep.last_scene.clone(),
-                doing: shown.state,
-                engine_clothing: shown.clothing_override,
-                inherited: shown.wear,
-                undress: shown.undress,
-                torn: crate::pipeline::turn::torn_in_fight(
-                    crate::prompt::persona_traits(&g.persona).setting,
-                    shown.foreground,
-                ),
-                body_state,
-                ..Default::default()
-            },
-        )
-        .await;
+    if let Some(img) = shot {
         metadata.insert(
             "image".into(),
             build_delegated_image_marker(
@@ -2842,6 +2869,7 @@ mod stream_tests {
             audit: None,
             metadata: serde_json::Map::new(),
             message_id: None,
+            image: None,
         }
     }
 

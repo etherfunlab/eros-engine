@@ -630,8 +630,8 @@ impl EventKind {
         EventKind::NakedCatchingFishTogether,
     ];
 
-    /// The kinds under which she holds back her `bathe_together` and
-    /// `sleep_together` asks (spec 2026-11-26 §7): the wet kinds and
+    /// The kinds under which she holds back her `sleep_together` ask (spec
+    /// 2026-11-26 §7): the wet kinds and
     /// `having_sex_together` (spec 2026-11-27-together-action-groups-
     /// design.md §5.2). A test pins it to `is_wet`.
     pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 13] = [

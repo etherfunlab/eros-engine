@@ -477,15 +477,20 @@ pub fn give_deltas(item: GivenItem) -> &'static [Delta] {
     }
 }
 
-/// What `action`, accepted, does on its own turn (§7.3): a give, a gift or a
-/// comforting gesture. Nothing for an action that starts something the two
-/// do together: its event row carries that ([`event_deltas`]), so it is
-/// counted once.
+/// Sex together asked without protection, accepted: she is taken to want it.
+/// `protection` is on the action, not on the event, so the row is here.
+const UNPROTECTED_SEX: &[Delta] = &[(Dim::Play, 0.20)];
+
+/// What `action`, accepted, does on its own turn (§7.3): a give, a gift, a
+/// comforting gesture, or sex together without protection. Nothing for any
+/// other action that starts something the two do together: its event row
+/// carries that ([`event_deltas`]), so it is counted once.
 pub fn accepted_deltas(action: &UserAction) -> &'static [Delta] {
-    if action.together_kind().is_some() {
-        return &[];
-    }
     match action {
+        UserAction::SexTogether {
+            protection: false, ..
+        } => UNPROTECTED_SEX,
+        _ if action.together_kind().is_some() => &[],
         UserAction::Give { item, .. } => give_deltas(*item),
         UserAction::Gift { .. } => GIFT,
         UserAction::Hug
@@ -587,7 +592,8 @@ pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
             (Emotional, -0.10),
             (Elation, 0.20),
         ],
-        HavingSexTogether | AsleepTogether => &[(Emotional, -0.15), (Anxiety, -0.10)],
+        HavingSexTogether => &[(Emotional, -0.15), (Anxiety, -0.10), (Elation, 0.20)],
+        AsleepTogether => &[(Emotional, -0.15), (Anxiety, -0.10)],
         // A quarrel the two play out is a story, not a mood.
         QuarrelingTogether => &[],
         k if k.together_group() == Some(ActionGroup::Outdoor) => {
@@ -1468,6 +1474,31 @@ mod tests {
         }
 
         #[test]
+        fn sex_together_lifts_her_spirits_and_falling_asleep_together_does_not() {
+            assert_eq!(
+                event_deltas(EventKind::HavingSexTogether),
+                [(Emotional, -0.15), (Anxiety, -0.10), (Elation, 0.20)]
+            );
+            assert_eq!(
+                event_deltas(EventKind::AsleepTogether),
+                [(Emotional, -0.15), (Anxiety, -0.10)]
+            );
+        }
+
+        #[test]
+        fn accepted_sex_without_protection_is_playful() {
+            let sex = |protection| UserAction::SexTogether {
+                name: None,
+                active: None,
+                remain_clothing: Default::default(),
+                ignore_orientation: false,
+                protection,
+            };
+            assert_eq!(accepted_deltas(&sex(false)), [(Play, 0.20)]);
+            assert!(accepted_deltas(&sex(true)).is_empty());
+        }
+
+        #[test]
         fn events_move_by_kind() {
             use EventKind::*;
             let quarrel = vec![(Irritability, 0.20), (Dejection, 0.10)];
@@ -1511,9 +1542,10 @@ mod tests {
                     ]
                 );
             }
-            for kind in [HavingSexTogether, AsleepTogether] {
-                assert_eq!(event_deltas(kind), [(Emotional, -0.15), (Anxiety, -0.10)]);
-            }
+            assert_eq!(
+                event_deltas(AsleepTogether),
+                [(Emotional, -0.15), (Anxiety, -0.10)]
+            );
         }
 
         #[test]

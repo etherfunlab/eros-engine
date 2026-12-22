@@ -1387,6 +1387,21 @@ pub(crate) mod testutil {
         wiremock::ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
     }
 
+    /// The image composer on `mock`, answering `prompt` and `caption` to a
+    /// request whose prompt is "COMPOSE".
+    pub(crate) async fn mount_composer(mock: &wiremock::MockServer, prompt: &str, caption: &str) {
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains("COMPOSE"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-compose",
+                "model": "served/composer",
+                "choices": [{"message": {"content":
+                    json!({"prompt": prompt, "caption": caption}).to_string()}}],
+            })))
+            .mount(mock)
+            .await;
+    }
+
     /// The `type` of each frame.
     pub(crate) fn frame_types(frames: &[Value]) -> Vec<&str> {
         frames
