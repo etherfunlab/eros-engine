@@ -3,7 +3,7 @@
 **Applies to:**
 - downstreams that author character cards, above all cards with no `timezone`;
 - clients that answer her life choices on `POST /v2/comp/session/{session_id}/life-choices/{choice_id}` and can show a picture;
-- deployments with or without the PDE judge (`[tasks.pde_decision]`): both change, in different ways.
+- deployments with or without the opt-in LLM judge (`[tasks.pde_decision].filter_prompt` set): both change, in different ways.
 
 No migration, no config key, no card version. One optional request field and one optional response field are added to the life-choice answer route; nothing is removed or renamed.
 
@@ -16,7 +16,7 @@ The rules are in:
 
 ## What changes for a deployment nobody touches
 
-- **Six asks wait for her state.** `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` keep their affinity conditions, cooldowns, decline costs and words, and also wait until she wants the thing:
+- **Six asks wait for her state.** `eat_together`, `formal_dinner`, `travel_together`, `sleep_together` and `fall_asleep_together` keep their affinity conditions, cooldowns, decline costs and words; `bathe_together` keeps its cooldown, decline cost and words, and its trigger is replaced (below). All six also wait until she wants the thing:
 
   | Kind | She wants it when |
   |---|---|
@@ -27,8 +27,8 @@ The rules are in:
   | `bathe_together` | `elation` reads `mid` or `high`, and no negative feeling reads `mid` or `high` |
 
   None of the first five comes while `anxiety`, `dejection`, `irritability` or `fear` reads `high`. Expect fewer of these asks, each after something that explains it. `confess`, `partner_up`, `propose`, `break_up`, the cold war and `bail_out` are unchanged.
-- **With the PDE judge, a turn with no stored state asks none of the six.** A persona's first run of messages (each user message less than 30 minutes after the one before) has no state before it, so none of the six comes in it. The other kinds are asked as before.
-- **Without the PDE judge, every condition on her state counts as met.** The six asks stay, under the clock, bedtime and sex-together rules below.
+- **With the judge, a turn with no stored state asks none of the six.** A persona's first run of messages (each user message less than 30 minutes after the one before) has no state before it, so none of the six comes in it. The other kinds are asked as before.
+- **Without the judge, every condition on her state counts as met.** The six asks stay, under the clock, bedtime and sex-together rules below.
 - **Cards with no `timezone` lose three asks.** `eat_together` and `formal_dinner` read the hour on the card's `timezone` alone; the fallback to the request's `user_timezone` and then to `Asia/Singapore` is gone for them. `fall_asleep_together` is asked only from an hour before the start of her sleep window to an hour after it, on the card's clock (00:00 to 02:00, or 03:00 to 05:00 for a `nightowl`). A card with no valid IANA `timezone` raises none of the three; a pair whose status calls for `fall_asleep_together` then gets no sleep ask at all. The meal hours themselves do not change and do not follow `chronotype`.
 - **`bathe_together` comes only after sex together.** She asks it when the persona's newest `having_sex_together` was placed in this session, started at least 20 minutes ago and ended no more than 2 hours ago, she has not showered, bathed or been in the water since, her foreground is that event or nothing, she has not asked for a bath since it started, and she is in good spirits. The chemistry tier floor and the warm-turn count are gone, so `hygienic: true` and an absent `hygienic` read the same; `hygienic: false` still never asks. Sex in the foreground now raises the bath ask instead of holding it back; it still holds `sleep_together` back.
 - **Two rows of the needs tables.** `having_sex_together` adds `elation` +0.20 when it starts (with `emotional` −0.15 and `anxiety` −0.10 as before; `asleep_together` keeps those two alone). An accepted `sex_together` with `protection: false` adds `play` +0.20 on its own turn; with protection, or refused, it adds nothing. In a deployment with the judge, her `[mood]` can carry the `elation` line after sex together, and the `play` line after accepted sex without protection. Without the judge there is no state, and nothing shows.

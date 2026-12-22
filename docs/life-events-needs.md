@@ -1958,7 +1958,8 @@ in water, so only it is rolled during her period.
 no field and behaves as `surf_together` does: an outdoor-group action of an hour that fits every world, and
 a refusal drops bond; it happens in water, so it is rolled during her period, she is dressed by
 the swim-outfit ladder ([what she wears in the water](#what-she-wears-in-the-water)) and keeps an
-outfit she changed into, and her bath and sleep asks wait while it lasts. It rolls on
+outfit she changed into; her sleep ask waits while it lasts, and, as a kind in water, it is a
+wash: begun after sex together, it ends her bath ask for that sex ([a bath together](#a-bath-together)). It rolls on
 `sea_activities` when that key is `love` or `dislike`, on `outdoorsy` otherwise and on `risky`
 when `outdoorsy` is `neutral` too, as `surf_together` and `scuba_dive_together` do ([what she loves and dislikes](#what-she-loves-and-dislikes)). It has no
 naturism counterpart, so `fkk` puts both of them naked for any pair, where `surf_together`, which
@@ -1977,7 +1978,8 @@ with the user. Disco and mushrooms behave as `adventure_together` does and rock 
 `ski_together` does: thrill actions of two to three hours, so a refusal drops bond. Sunbathing
 is in the outdoor group as `swim_together` is, and is dressed as a swim
 ([what she wears in the water](#what-she-wears-in-the-water)), but it is not in water: her period
-rolls nothing for it, and she still asks for a bath or for bed while it lasts. Viewing a house
+rolls nothing for it, and it does not hold her sleep ask back. Her bath ask, which needs the sex
+event or nothing in her foreground, waits until it ends ([a bath together](#a-bath-together)). Viewing a house
 and riding the train are general actions whose refusal drops chemistry and that no taste key
 reads; the house takes an hour, the train two to three.
 Hot pot behaves as `drink_together` does, a habit action (below). The disco, the house and the
@@ -3866,8 +3868,9 @@ while a negative feeling is at `high` ([what she wants](#when-she-asks)). `fall_
 comes only within an hour of her bedtime on her card's clock: from an hour before the start of her
 [sleep](#sleep) window, included, to an hour after it, excluded, so 00:00 to 02:00, or 03:00 to
 05:00 for a `nightowl`. A card with no valid `timezone` is never asked it, and a pair whose status
-calls for it then gets neither sleep ask. A turn that woke her raises no ask, so after her bedtime
-she asks only in a chat that has kept her up. `propose` reads neither.
+calls for it then gets neither sleep ask. No ask is raised on a turn that woke her, nor on the
+later turns of the run of messages it began ([sleep](#sleep)), so after her bedtime she asks only
+in a chat that has kept her up. `propose` reads neither.
 
 The four status kinds can be asked again whenever their status, wait and streak allow, so after a
 break-up the pair can go round again, once chemistry has made the climb: an accepted break-up
@@ -4037,8 +4040,9 @@ counts as met.
 Held back, the ask only waits: nothing is settled and no cooldown starts, so the next judged turn
 that qualifies may ask.
 
-An accepted or ignored `bathe_together` holds the next ask back for 7 days from its answer;
-after a decline or a lapse no wait starts, and she can ask again after the next sex together.
+An accepted or ignored `bathe_together` holds the next ask in the same session back for 7 days
+from its answer; the once-per-sex rule above counts every session of the persona. After a decline
+or a lapse no wait starts, and she can ask again after the next sex together.
 
 `having_sex_together` in the foreground does not hold this ask back: it is what raises it. It
 still holds `sleep_together` back ([the romantic choices](#the-romantic-choices)). While she
@@ -4114,8 +4118,10 @@ feeling is at `high` ([what she wants](#when-she-asks)). `eat_together` comes wh
 `high` as the run of messages began (she has gone without company), or, for a card whose
 `gluttony` or `cooking` is `true`, when `indulgence` reads `high`. Such a persona rests with
 `indulgence` at `high` ([time between turns](#time-between-turns)), so her meal ask is held by
-the hours and the wait, and stops for some hours after she has eaten with the user or been given
-something she is hooked on. `formal_dinner` comes when `elation` reads `high`.
+the hours and the wait. After she has eaten with the user, or accepted a give that eases a craving
+([gives move needs](#gives-move-needs)), this half of the want is off until the craving is back:
+about 26, 17 and 8.5 hours with one, two, and three or more habit keys `true`. A persona whose only
+habit is `gluttony` or `cooking` is off it for about a day; `social` can still bring her to ask. `formal_dinner` comes when `elation` reads `high`.
 
 **Her clock.** The card's `timezone` alone, read when the trigger runs. A card with no valid IANA
 `timezone` is asked neither, whatever the request's `user_timezone`. The hours do not follow

@@ -205,9 +205,11 @@ Added:
   and do not follow `chronotype`.
 
 What this gives: a persona with a food habit rests with `indulgence` at
-`high`, so her meal ask is held by the hours and the three-day wait, and
-stops for some hours after she has eaten with the user or been given
-something. A persona with none asks when the user comes back after about
+`high`, so her meal ask is held by the hours and the three-day wait. After
+she has eaten with the user or accepted a give that eases a craving, that
+half of the want is off until the craving is back: about a day for a persona
+whose only habit is `gluttony` or `cooking`, about 17 and 8.5 hours with two,
+and three or more, habit keys set. A persona with none asks when the user comes back after about
 half a day, on a turn that falls in her meal hours.
 
 ### 7.2 `formal_dinner`
