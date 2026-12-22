@@ -26,6 +26,7 @@ pub(crate) mod video;
 pub mod voice;
 pub mod wardrobe;
 pub mod world;
+pub(crate) mod world_pairs;
 pub mod world_town;
 
 use uuid::Uuid;

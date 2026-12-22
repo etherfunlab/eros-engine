@@ -2,9 +2,11 @@
 //! What a persona's relations read as in a prompt (spec 2026-12-22-persona-
 //! relations-frith-and-philia-design.md §8).
 
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use eros_engine_core::group::handle;
+use eros_engine_core::relationship::RelationshipStatus;
 use eros_engine_store::relations::{RelationRepo, RelationRow};
 
 use crate::state::AppState;
@@ -44,6 +46,43 @@ pub(crate) fn director_lines(rows: &[RelationRow], members: &[Uuid]) -> Vec<Stri
         .into_iter()
         .map(|(x, y, text)| format!("- {} 与 {}：{text}", handle(x), handle(y)))
         .collect()
+}
+
+/// One pair as the World system's directors read it (spec §6.1): labels, never
+/// numbers. A family has no chemistry.
+pub(crate) fn entry(row: &RelationRow, now: DateTime<Utc>) -> serde_json::Value {
+    let mut v = serde_json::json!({ "a": row.a, "b": row.b });
+    let kin = row.frith.as_ref().is_some_and(|f| f.kin);
+    if let Some(f) = &row.frith {
+        v["frith"] = f.content.as_str().into();
+        v["kin"] = f.kin.into();
+    }
+    if let Some(p) = &row.philia {
+        let pair = p.philia.read(kin);
+        let status = pair.relationship.status;
+        if status != RelationshipStatus::None {
+            v["status"] = status.zh().into();
+        }
+        v["cold_war"] = pair.relationship.cold_war().into();
+        for (key, d) in [("a_to_b", &pair.ab), ("b_to_a", &pair.ba)] {
+            v[key]["bond"] = d.bond_label().zh().into();
+            if !kin {
+                v[key]["chemistry"] = d.chemistry_label().zh().into();
+            }
+            if let Some(r) = d.relation(status) {
+                v[key]["relation"] = r.zh.into();
+            }
+        }
+        v["recent"] = p
+            .recent
+            .iter()
+            .map(|(at, text)| {
+                let when = format!("{}前", crate::prompt::span_text(now - *at));
+                serde_json::json!({ "when": when, "content": text })
+            })
+            .collect();
+    }
+    v
 }
 
 /// A caller's text, closed as a sentence.

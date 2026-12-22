@@ -563,7 +563,7 @@ async fn direct_story(
         task: Some(STORY_TASK.into()),
         ..Default::default()
     };
-    let output = super::world::call_director(
+    let (output, _) = super::world::call_director(
         state,
         STORY_TASK,
         req,
