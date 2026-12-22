@@ -4105,6 +4105,7 @@ mod tests {
                 embedding: emb.clone(),
             }],
             &[],
+            &[],
             chrono::Utc::now().date_naive(),
             30,
             "h",

@@ -514,6 +514,7 @@ async fn direct_world(
         &serde_json::Value::Object(digests),
         &inserts,
         &posts,
+        &[],
         script_date,
         resolved.retention_days,
         &worldview_hash,

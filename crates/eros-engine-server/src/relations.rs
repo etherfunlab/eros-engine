@@ -59,7 +59,7 @@ pub(crate) fn sentence(text: &str) -> String {
 /// The `[acquaintances]` lines of a 1:1 chat. A failed read leaves them out.
 pub(crate) async fn acquaintances(state: &AppState, instance_id: Uuid) -> Vec<String> {
     match (RelationRepo { pool: &state.pool })
-        .of(instance_id, ACQUAINTANCES_CAP)
+        .of(instance_id, false, ACQUAINTANCES_CAP)
         .await
     {
         Ok(rows) => rows.iter().filter_map(|r| line(r, instance_id)).collect(),
@@ -73,7 +73,7 @@ pub(crate) async fn acquaintances(state: &AppState, instance_id: Uuid) -> Vec<St
 /// The relations among a group's members. A failed read leaves them out.
 pub(crate) async fn among(state: &AppState, ids: &[Uuid]) -> Vec<RelationRow> {
     RelationRepo { pool: &state.pool }
-        .among(ids)
+        .among(ids, false)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("relations read failed, the group reads none: {e}");

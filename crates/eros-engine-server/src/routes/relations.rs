@@ -123,7 +123,7 @@ async fn list_relations(
 ) -> Result<Json<RelationsResponse>, AppError> {
     owned_instance(&state, instance_id, jwt_user).await?;
     let relations = RelationRepo { pool: &state.pool }
-        .of(instance_id, i64::MAX)
+        .of(instance_id, false, i64::MAX)
         .await?
         .into_iter()
         .map(|r| {
