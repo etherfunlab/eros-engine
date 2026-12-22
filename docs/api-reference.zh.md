@@ -550,13 +550,13 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **用用户自己的话一起做。** `custom_together` 带一个 `text`，请她和用户一起做这件事。判官之前没有任何规则把它判掉，被拒时降 chemistry。被接受时写入一个 `custom_together` 事件，它的 `message_id` 是发出请求的那条用户消息，而她讲出来的事件的 `message_id` 是她自己的消息。用户的一起做的动作写下的每个事件同样如此，不论哪个种类；`dancing_together` 和 `naked_dancing_together` 的 `text` 是舞风的措辞（没有舞风的舞是 `null`）。用户的话从那条消息（`metadata.action.text`）里读，别处不存：事件视图以 `text` 带出（见下），她的状态块和图的 `[此刻状态]` 把它写成 和对方一起：「{text}」。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。按事件的 `message_id` 取消息或取 image request 的客户端，要跳过每个 `message_id` 是用户消息的种类（见[事件](#post-v2compsessionsession_idevents)）。
 
-**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
+**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。不戴套而被接受时，在她有状态的部署里，它在自己那一回合抬高她的 `play`（见 [give 会改动需求](life-events-needs.zh.md#give-会改动需求)）。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
 
 **亲密的事件可以提前结束。** 每个天然组种类（`showering_together`、`bathing_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合、用户拒绝了她的请求，或被接受的分手（见下）。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
 **她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件，以及她自己的 `doing_makeup` 或 `changing_clothes` 除外：这两种不论哪一对都把她的穿着解开一半，只是 `art_metadata.decorum` 为 `love` 的角色化妆时照常穿着（见上、[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾七种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。在 `unclothed` 里这些行都不写：她在每张图、每条回复里都是 什么都没穿，不披外套（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。
 
-**上床与求婚。** `sex_together`、`fall_asleep_together` 和 `propose` 是请她上床、一起躺下睡觉、向她求婚：她自己提出的 `sleep_together`、`fall_asleep_together` 和 `propose`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）由用户反过来提。她在一个 session 或它的约会里答应过用户的 `sex_together` 之后，在这个 session 里不会再自己提出 `sleep_together`，答应过用户的 `fall_asleep_together` 之后不会再自己提出 `fall_asleep_together`；被拒的不算，她已经提出、还在等回答的请求保持原样。这一对在水里或在床上时（`swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together` 或 `having_sex_together` 正在进行），她既不提 `sleep_together` 也不提 `bathe_together`：什么都不记为已定，冷却也不开始，事件结束后的下一个被判官评过的回合可以提。约会之外被接受的 `sex_together` 写入 `having_sex_together`，在抽取看来结束她的处女身份（见[事件](#post-v2compsessionsession_idevents)）。这几种用户都可以再提，每次都由判官决定。
+**上床与求婚。** `sex_together`、`fall_asleep_together` 和 `propose` 是请她上床、一起躺下睡觉、向她求婚：她自己提出的 `sleep_together`、`fall_asleep_together` 和 `propose`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）由用户反过来提。她在一个 session 或它的约会里答应过用户的 `sex_together` 之后，在这个 session 里不会再自己提出 `sleep_together`，答应过用户的 `fall_asleep_together` 之后不会再自己提出 `fall_asleep_together`；被拒的不算，她已经提出、还在等回答的请求保持原样。这一对在水里或在床上时（`swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together` 或 `having_sex_together` 正在进行），她不提 `sleep_together`：什么都不记为已定，冷却也不开始，事件结束后的下一个被判官评过的回合可以提。她自己的 `bathe_together` 只在一起上床之后提出，被接受的 `sex_together` 写下的 `having_sex_together` 也算（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）。约会之外被接受的 `sex_together` 写入 `having_sex_together`，在抽取看来结束她的处女身份（见[事件](#post-v2compsessionsession_idevents)）。这几种用户都可以再提，每次都由判官决定。
 
 **关系状态。** `propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)。两者都不是一起做的动作：不写事件，本身也不是出图回合（判官选了出图时照常出图），被拒时哪条线都不降。在判官之前，状态不是 `dating`、`fwb` 或 `situationship` 时 `propose` 被拒，状态不可分手（可分手的是 `dating`、`partner`、`fwb`、`situationship`、`engaged`）时 `break_up` 被拒：不管判官怎么答、有没有 LLM 判官，回应都是 `refuse`，什么都不变。其余由判官决定。`propose` 被接受，这一对变为 `engaged`。`break_up` 的回应表示她同不同意分手，即 同意分手 或 不同意分手：接受时这一对变为 `ex`，冷战结束，chemistry 线落进第 −1 档（chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；已经在 `0` 以下的保持原样，bond 不动；见[分手的代价](affinity-model.zh.md#分手的代价)）；拒绝时状态不变，没有冷战就开始冷战。状态在保存回答时挪动，落在这个 session 上，约会里落在发出邀约的那个 session 上，之后各个快照路由都会报告它。BYOC 实例上什么状态都不挪动：`propose` 在任何状态下都交给判官、什么都不挪动，`break_up` 一律被拒。
 
@@ -982,7 +982,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 |---|---|
 | `/open` | `meta` → `delta`… → `done` → `final`。她不先开口时只有 `final`。 |
 | `/events` | `event` → `meta` → `delta`… → `done` → `image_request`? → `final`。什么都没抽到，或抽到的是她不讲的事件：`event` → `final`。 |
-| `/life-choices/{choice_id}` | `resolved` → `meta` → `delta`… → `done` → `final`。她什么都没说时：`resolved` → `final`。 |
+| `/life-choices/{choice_id}` | `resolved` → `meta` → `delta`… → `done` → `image_request`? → `final`。她什么都没说时：`resolved` → `final`。 |
 
 任何一种都可能提前以终止帧 `error` 结束。她的模型返回推理时，这些帧之前或之间会出现带这条消息 `message_id` 的 `reasoning` 帧；它们可能排在 `meta` 之前，因为 `meta` 要等第一段可见文字。
 
@@ -1010,8 +1010,8 @@ data: {"type":"final","filtered":false,"prompt_injected":[],"tier":null,"retries
   可以拿来和 history 或变更推送里的同一行对上。它在她的第一段文字就绪时才发，所以空回复没有 `meta`。
 - **`done`**：行落库之后才发。除聊天流的字段外，还带 `sent_at`（行的）和 `occasion`
   （与 JSON 里 `greeting` / `message` 对象的相同）。`truncated` 恒为 `false`。
-- **`image_request`**：事件带她的照片时，在 `done` 之后，与聊天轮相同。
-- **`final`**：与聊天轮相同；`retries_chat` 是实际出字的那个模型在链上的序号。`llm_attempts` / `gateway_errors` 只带她回复的失败尝试：事件图的合成器和服装管家失败的尝试记在这张图的审计行上（[LLM audit](llm-audit.zh.md#enginechat_images_events)）。
+- **`image_request`**：事件带她的照片时，以及她对被接受的 `bathe_together` 的回应带她的照片时，在 `done` 之后，与聊天轮相同。
+- **`final`**：与聊天轮相同；`retries_chat` 是实际出字的那个模型在链上的序号。`llm_attempts` / `gateway_errors` 只带她回复的失败尝试：图的合成器和服装管家失败的尝试记在这张图的审计行上（[LLM audit](llm-audit.zh.md#enginechat_images_events)）。
 - **`error`**：聊天流的帧，另加一个专属的 code `superseded`（永不可重试）：她正说着，别的东西先落了库
   （一条更新的消息、另一个事件、同一个 key 的并发调用），她这条消息没有保存。
 
@@ -1288,7 +1288,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   | `homesick` | `true` / `false` / 不写 | 出行往哪去：`true` 偏向 `hometown_visit`、压低游玩的两种；`false` 压低 `hometown_visit`；`business_trip` 不动 |
   | `is_virgin` | `true` / `false`（默认） | 第一次 `having_sex`、`just_have_sex` 或 `having_sex_together` 事件之前，`having_sex` 与 `just_have_sex` 的概率是五分之一；之后这个键对它们不再起作用。为 `true` 时，chemistry 在档 4 以下她也不会用 `erotic` 语气；不戴套的 `sex_together`，她三次里两次在判官之前就拒绝，除非 `risky` 是 `love`（见[激情组](#post-compchatsession_idmessagestream)）。这两条都不随第一次而失效，只读卡上的值 |
   | `sex_addict` | `true` / `false` / 不写 | `sudden_desire`、`strip`、`streaking` 与 `just_have_sex` 在 `short` 内被抽到的概率是原来的三倍 / 三分之一；门槛照旧。只有 `true` 才会抽到 `having_sex` 和 `masturbating`。`tones.erotic` 打开时，`true` 还让她的日常回合从 chemistry 档 3 起有八分之一的机会用 `erotic` 语气。在 `"eros_first"` 里不写的键读作 `true` |
-  | `hygienic` | `true` / `false` / 不写 | `showering`、`bathing`、`want_hot_spring` 与 `want_sauna` 在 `short` 内被抽到的概率是原来的三倍 / 三分之一；也决定她什么时候提出一起洗澡（见[下文](#post-v2compsessionsession_idlife-choiceschoice_id)）。在 `"outbreak"` 里不写这个键读作 `true` |
+  | `hygienic` | `true` / `false` / 不写 | `showering`、`bathing`、`want_hot_spring` 与 `want_sauna` 在 `short` 内被抽到的概率是原来的三倍 / 三分之一；为 `false` 时她也从不提出一起洗澡（见[下文](#post-v2compsessionsession_idlife-choiceschoice_id)）。在 `"outbreak"` 里不写这个键读作 `true` |
   | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率分别是原来的三分之一 / 一倍 / 三倍，`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示有事业心：[`tones.focused`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气回复（见[上班时](life-events-needs.zh.md#上班时)） |
   | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | `outdoor`：户外种类在各自类别内被抽到的概率是原来的 3 倍，室内种类是三分之一；`indoor` 反过来。可能让她离线的种类算中性，不受影响；每种的场所见 [life-events-needs.zh.md](life-events-needs.zh.md#户外还是室内)。它也是她怎么对待户外组的一起做的动作，和喜好键一样掷：`outdoor` 读作 `love`，`indoor` 读作 `dislike`，排在动作自己的键后面（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）；其他值按 `neutral` 读 |
   | `moody` | `true` / `false` / 不写 | 十三种冲突类种类（`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率是原来的三倍 / 三分之一；`got_bumped` 是意外，不受影响；不是布尔值的按不写读。`tones.emotional` 打开时，`moody` 还决定日常回复用 `emotional` 语气的频率（见 [`tones`](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
@@ -1427,16 +1427,23 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 | `partner_up` | 提出和用户结成伙伴 | 状态是 `none`、`ex` 或 `peer`，bond 领先且在第 3 档或以上，且最新的 3 个被判官评过的回合 patience 都高于 0.7（按 `avoidant` 为 5 或 2 个，和 `confess` 一样）。不读这一对的 scope |
 | `propose` | 向用户求婚 | 这一对在浪漫上相容，状态是 `dating`、`fwb` 或 `situationship`，chemistry 和 bond 都在第 4 档或以上，且最新的 8 个被判官评过的回合里至少 5 个 warmth 和 patience 都高于 0.7（按 `avoidant` 为 7 或 3 个，和 `confess` 一样） |
 | `break_up` | 提出分手 | 正在冷战，状态可分手（`dating`、`partner`、`fwb`、`situationship`、`engaged`），且最新的 3 个被判官评过的回合都在判官的最低耐心档。不读这一对的 scope |
-| `sleep_together` | 问用户愿不愿意和她上床 | 这一对在浪漫上相容，状态是 `dating`、`engaged`、`fwb` 或 `situationship`，或 chemistry 在第 4 档或以上的 `partner`，chemistry 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，她不在经期里，且没有 `bathing_together`、`showering_together`、`hot_spring_together`、`sauna_together` 或 `having_sex_together` 正在进行 |
-| `fall_asleep_together` | 问用户愿不愿意和她躺在一起睡觉 | 同 `sleep_together`，状态是 `none`、`peer` 或 `ex`，或 chemistry 在第 3 档的 `partner`，经期里、在水里或在床上时也照样提出 |
-| `travel_together` | 提议一起去旅行 | bond 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，且没有背景事件在进行（她的经期不算）。不读这一对的 scope |
-| `bathe_together` | 问用户愿不愿意和她一起洗澡 | 这一对在浪漫上相容；chemistry 在第 2 档或以上（`hygienic` 为 `true` 的角色）或第 3 档或以上（不写 `hygienic` 的角色），`hygienic` 为 `false` 时从不提出；最新的 7 个被判官评过的回合里至少 3 个 warmth 达到 0.5，她不在经期里，且这五种都没有正在进行。不读 patience |
-| `formal_dinner` | 约用户一起吃正式大餐 | 这一对在浪漫上相容，chemistry 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，她那边的时间在 17:00 到 21:00 之间，没有一起做的事作为插曲正在进行，且除 `traveling_together` 外没有背景事件在进行（她的经期不算） |
-| `eat_together` | 约用户一起吃饭 | bond 在第 2 档或以上，最新的 7 个被判官评过的回合里至少 3 个 warmth 达到 0.45，她那边的时间在 11:00 到 14:00 或 17:00 到 21:00 之间，挡住她的事件同 `formal_dinner`。不读这一对的 scope |
+| `sleep_together` | 问用户愿不愿意和她上床 | 这一对在浪漫上相容，状态是 `dating`、`engaged`、`fwb` 或 `situationship`，或 chemistry 在第 4 档或以上的 `partner`，chemistry 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，她不在经期里，没有在水里的种类和 `having_sex_together` 正在进行（见[上床与求婚](#post-compchatsession_idmessagestream)），且 `play` 或 `elation` 为 `high` |
+| `fall_asleep_together` | 问用户愿不愿意和她躺在一起睡觉 | 同 `sleep_together`，状态是 `none`、`peer` 或 `ex`，或 chemistry 在第 3 档的 `partner`，经期里、在水里或在床上时也照样提出；并且只在她卡上时钟的睡眠时段开始前一小时到开始后一小时之间：00:00 到 02:00，`art_metadata.chronotype` 为 `nightowl` 时 03:00 到 05:00。卡上没有合法的 `art_metadata.timezone` 时从不提出 |
+| `travel_together` | 提议一起去旅行 | bond 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，没有背景事件在进行（她的经期不算），且 `outing` 为 `high`。不读这一对的 scope |
+| `bathe_together` | 问用户愿不愿意和她一起洗澡 | 一起上床之后：这一对在浪漫上相容，`art_metadata.hygienic` 不为 `false`，角色最新的 `having_sex_together` 写在这个 session 里，开始于至少 20 分钟之前，按存下的 `ends_at` 结束不超过 2 小时，它开始以来没有开始过 `showering`、`bathing` 或在水里的种类，她的前景是这个事件或什么都没有，它开始以来她在角色的任何 session 里都没提过 `bathe_together`，她不在经期里，且 `elation` 为 `mid` 或 `high`、负面情绪都不在 `mid` 或 `high`。不读档位，也不读被判官评过的回合 |
+| `formal_dinner` | 约用户一起吃正式大餐 | 这一对在浪漫上相容，chemistry 在第 3 档或以上，最新的 3 个被判官评过的回合 warmth 和 patience 都高于 0.7，她卡上的时钟在 17:00 到 21:00 之间（卡上没有合法的 `art_metadata.timezone` 时从不提出），没有一起做的事作为插曲正在进行，除 `traveling_together` 外没有背景事件在进行（她的经期不算），且 `elation` 为 `high` |
+| `eat_together` | 约用户一起吃饭 | bond 在第 2 档或以上，最新的 7 个被判官评过的回合里至少 3 个 warmth 达到 0.45，她卡上的时钟在 11:00 到 14:00 或 17:00 到 21:00 之间（同 `formal_dinner`），挡住她的事件同 `formal_dinner`，且 `social` 为 `high`，或 `art_metadata.gluttony` 或 `cooking` 为 `true` 且 `indulgence` 为 `high`。不读这一对的 scope |
 | `bail_out` | 问用户愿不愿意保释她 | 她的 `art_metadata.loves_stealing` 读作 `true`（在 `crime_city` 里是除 `false` 外的任何取值），角色最新的一次 `police_encounter` 开始于一小时以内，那次事件属于以被捕收场的三分之一（由事件的 id 定死），那次事件开始之后她在角色的任何一个 session 里都还没提过，没有一起做的事件作为正在进行的插曲，背景也不是 `traveling_together`，而且部署开着 ghosting（`[tasks.pde_decision].ghosting`）：拒绝意味着十二个小时的沉默。它不要求档位、scope，也不要求被判官评过的回合数，冷战期间也会提 |
 
 `confess`、`partner_up`、`propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)，每个好感度快照都以 `relationship_status` 报告它。
 领先的线是档位较高的那条；档位相同时看分数。冷战期间她除了 `break_up` 和 `bail_out` 什么都不提。
+
+**她想要什么。** 有六种还读她的需求和情绪，也就是 `body_state` 帧上 `needs` 的那些水平：`eat_together`、`formal_dinner`、
+`travel_together`、`sleep_together`、`fall_asleep_together` 和 `bathe_together`，条件见上表。`anxiety`、`dejection`、`irritability`
+或 `fear` 为 `high` 时，前五种都不提。`social` 读的是这一串消息（用户发给她的消息，每条距上一条不到 30 分钟）第一条到来时她的样子，
+其余每一项读的是这一回合留下的状态。没有 LLM 判官就没有状态，这些条件都算满足；时钟、她的就寝时间和一起上床照样适用。
+有判官时，读不到存下的状态的回合这六种都不提，所以角色最初的那一串消息里一种都不会提。她卡上的时钟只读 `art_metadata.timezone`：
+请求的 `user_timezone` 不能顶替它。规则见[她想要什么](life-events-needs.zh.md#她什么时候提出)。
 
 只有该 session 连续起算点之后的、被判官评过的回合才计数：她最新的请求、它的回答，以及最近一次状态或冷战的变化。她的[约会](activities.zh.md)进行期间、以及 `taken_away` 期间，她什么都不提；夜里被消息叫醒的回合（把她叫醒的那条，以及在她睡觉的那几个小时里跟在它后面、每条与前一条相隔不到 30 分钟的那些）也什么都不提，
 约会自己的回合也从来不是被判官评过的回合。她同一时间只有一个请求待回答，所以一轮里有几种同时满足时，顺序是 `bail_out`、`break_up`、`confess`、`partner_up`，
@@ -1448,7 +1455,8 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 - 在一个 session 里被用户接受或不理会过的 `sleep_together` 或 `fall_asleep_together`，在那里不会再次提出；她在那里或它的约会里答应过用户自己的
   `sex_together`（对应 `sleep_together`）或 `fall_asleep_together`（对应 `fall_asleep_together`）之后也不会（见[上床与求婚](#post-compchatsession_idmessagestream)）；
   被拒绝或过期的，等出现新的连续后会再次提出。
-- `travel_together` 在被接受或不理会之后 14 天内不再提出，`bathe_together` 7 天内不再提出；被拒绝或过期的，等出现新的连续后会再次提出。
+- `travel_together` 在被接受或不理会之后 14 天内不再提出；被拒绝或过期的，等出现新的连续后会再次提出。
+- `bathe_together` 在被接受或不理会之后 7 天内不再提出，同一个 `having_sex_together` 也从不提第二次，角色的所有 session 合起来算，不管那次请求后来怎样。
 - `formal_dinner` 在任何一种回答（接受、拒绝或不理会）之后 14 天内不再提出，`eat_together` 3 天内不再提出；过期的，等出现新的连续后会再次提出。
 - 已经为某次 `police_encounter` 提过 `bail_out`，就不再为它提，她的所有 session 合起来算，不管那次请求后来怎样。
 
@@ -1482,6 +1490,7 @@ engine 不接收也不保存用户的性别或性取向。
 |---|---|
 | `response` | 必填：`"accept"` 或 `"decline"`；其他取值返回 `422` |
 | `user_timezone`、`user_country`、`user_region`、`tier`、`prompt_traits`、`memory_scope`、`affinity_scope`、`audit` | 与 `/open` 相同，用于生成她的回应。她那条请求本身用的是这一对的回复记录下来的 scope（没有记录时按浪漫相容处理）。engine 在两次调用之间不保存任何东西 |
+| `image` | 选填：事件路由的 `{"style", "aspect_ratio", "prompt_variant"}`（见[事件](#post-v2compsessionsession_idevents)）。表示调用方能处理图：部署配了 `[tasks.chat_image_prompt_compose]` 时，她对被接受的 `bathe_together` 的回应会带上她的图（见下）。不论哪一种、哪种回答，都在写入任何东西之前校验：不支持的 `aspect_ratio` 返回 `422`。不带，或没有 composer：只有文字。其他种类和拒绝都不用它 |
 
 只服务 1:1 文字 session。一个事务里完成回答并付清代价：接受让选择变为 `accepted`，拒绝变为 `declined`。回答带来什么，取决于 `kind`：
 
@@ -1517,6 +1526,22 @@ engine 不接收也不保存用户的性别或性取向。
 `fall_asleep_together` 接受时开始的 `asleep_together`，`eat_together`、`formal_dinner` 接受时开始的那顿饭，或 `bail_out` 被拒绝时开始的 `taken_away`（`"offline": true`）；其余任何拒绝、`bail_out` 的接受，以及 `confess`、`partner_up`、`propose`、`break_up` 的所有回答都为 `null`。
 她的生成失败、回复为空，或用户有更新的消息先落库时，`message` 为 `null`：回答和它做的一切照样生效。
 
+**被接受的一起洗澡带她的图。** 请求带 `image`、部署配了 `[tasks.chat_image_prompt_compose]` 时，她对被接受的 `bathe_together` 的回应
+带一张委托出去的图，和事件消息一样（见[事件](#post-v2compsessionsession_idevents)）：composer 把她刚说的话当作最近场景的最后一行来读，
+以接受时开始的淋浴或泡澡为她的状态。响应多出 `image_request`，内容与
+[`GET …/image-request`](#get-compchatsession_idmessagesmessage_idimage-request) 相同（base64 的 `composed_prompt`、
+`image_ref: "face"`、`aspect_ratio`），按聊天回合的 `image_request` 帧去渲染。没有图时响应里没有这个字段：拒绝、其他种类、不带 `image`、
+没有 composer、合成失败（这时她的话不带图，回答照旧成立），或合成 prompt 没有记录下来。这张图的审计行 `source = "event"`
+（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
+
+```json
+{"status": "accepted",
+ "message": {"message_id": "…", "content": "那快过来，水我放好了", "sent_at": "2026-12-22T23:40:00Z", "occasion": "life_choice"},
+ "affinity": {"…": "…"},
+ "event": {"kind": "bathing_together", "category": "short", "offline": false, "started_at": "2026-12-22T23:40:00Z", "ends_at": "2026-12-23T00:10:00Z", "message_id": null, "text": null},
+ "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
+```
+
 用户不调用这个路由时，还有两件事会让选择结算：
 
 - **不理会。** 选择待回答期间到达的第一条普通用户文字消息（不带 `action` 的轮次）会转换它：状态变为 `ignored`，不论哪种都没有代价、没有事件，
@@ -1541,7 +1566,7 @@ engine 不接收也不保存用户的性别或性取向。
 | 409 | `wrong_channel` | 语音或群 session，或约会的子会话 |
 | 409 | `life_choice_closed` | 选择已经结算（被这个路由，或被用户的消息），或已过期；状态已经变成这种请求不会从中提出的状态，什么都不写；或者这是一条存量的 `ask_for_space`，已退役的种类从不回答 |
 
-`response` 不是 `accept` 或 `decline`、或其他字段格式不对返回 `422`；达到单用户并发上限返回 `429`，这一步发生在写入任何东西之前，所以选择仍然开着。
+`response` 不是 `accept` 或 `decline`、`image.aspect_ratio` 不受支持（流前错误的响应体，code 为 `unprocessable`，不论哪一种、哪种回答，什么都不写），或其他字段格式不对返回 `422`；达到单用户并发上限返回 `429`，这一步发生在写入任何东西之前，所以选择仍然开着。
 
 流式：先给已提交的回答，再边生成边给她的回话。见
 [`/open`、`/events`、`/life-choices` 的流式响应](#openeventslife-choices-的流式响应)。

@@ -88,7 +88,7 @@ with one label; the engine moves the state:
 |---|---|---|
 | the judge's label for the user's message | on the turn | [The judge's label](#the-judges-label) |
 | the message itself and its timing | on the turn | [The message itself](#the-message-itself) |
-| a give, a gift or a comforting gesture she accepts | on the turn | [Gives move needs](#gives-move-needs) |
+| a give, a gift, a comforting gesture or sex together without protection she accepts | on the turn | [Gives move needs](#gives-move-needs) |
 | being woken from her night's sleep | on the turn | [Sleep](#sleep) |
 | a life event | when it starts | [Events move her state](#2-events-move-her-state) |
 | the return to rest, time away, an unanswered message, a night's sleep | between turns | [Time between turns](#time-between-turns) |
@@ -178,11 +178,14 @@ On a 1:1 text turn whose action she accepts, the action moves her state once:
 | a `give` of `medicine`, `coffee` | `social` −0.15, `indulgence` −0.15 |
 | a `give` of any other item, `food`, `soup` and `milk_tea` included, and a `gift` | `emotional` −0.08, `elation` +0.12 |
 | `hug`, `hug_from_behind`, `kiss`, `french_kiss`, `pat` | `anxiety` −0.15, `dejection` −0.10, `emotional` −0.15 |
+| `sex_together` with `protection: false` | `play` +0.20 |
 | any other action | none on the turn |
 
 Something she is hooked on eases the craving and loosens her up; medicine and coffee do the
 opposite of loosening her up; anything else given to her is being cared about. The quantity is
-ignored: one give moves her state once.
+ignored: one give moves her state once. Sex without protection that she accepts is taken as her
+wanting it: her worry about it shows only as a refusal
+([the passion group](#the-passion-group)).
 
 *Accepted* means the turn's effective response is accept. A refusal moves nothing, whether the
 judge's, a rule's or a roll's ([the habit roll](model-config.md#taskspde_decision--opt-in-llm-pde-judge)).
@@ -194,8 +197,12 @@ places moves her state when it starts ([Events move her state](#2-events-move-he
 is counted once. That holds for the together actions that stand for a give of an item:
 `smoke_together`, `smoke_weed_together`, `drink_together`, `hotpot_together`, `treat_meal`,
 `ask_treat_meal`, `cook_together`, `bbq_together`, `seafood_together`, `treat_milk_tea` and
-`ask_treat_milk_tea` ([together actions](#showering-bathing-and-the-sauna-together)). A together
-action accepted on a date places no event, so it moves nothing.
+`ask_treat_milk_tea` ([together actions](#showering-bathing-and-the-sauna-together)). The one
+together action with a row of its own is `sex_together` without protection: `protection` is on
+the action, not on the event, so its `play` comes on the accepting turn, beside what its
+`having_sex_together` does when it starts. With protection it adds nothing here. A together
+action accepted on a date places no event, so the event adds nothing; the `play` of a
+`sex_together` without protection still applies.
 
 Voice and group turns move nothing, give or not.
 
@@ -437,7 +444,9 @@ of one to four hours, drawn like any other, during which she does not answer and
 explains. Her night's sleep is no event: it has no row, and a message ends it and is answered
 as at any other hour.
 `asleep_together` is the event the two fall asleep in
-([together actions](#showering-bathing-and-the-sauna-together)).
+([together actions](#showering-bathing-and-the-sauna-together)). Her bedtime also sets when she
+asks the user to fall asleep together: only from an hour before the start of her window to an hour
+after it ([the romantic choices](#the-romantic-choices)).
 
 ## Life events
 
@@ -652,14 +661,14 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `homesick` | `true`, `false`, absent (default) | within `trip`: `true` weighs `hometown_visit` 3 times and `short_trip` / `long_trip` a third; `false` weighs `hometown_visit` a third; `business_trip` is work and untouched either way |
 | `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)), and she turns down a `sex_together` asked without protection two times in three before the judge, unless `risky` is `love` ([the passion group](#the-passion-group)) |
 | `sex_addict` | `true`, `false`, absent (default) | within `short`: `true` weighs `sudden_desire`, `strip`, `streaking` and `just_have_sex` 3 times, `false` a third; their gates hold either way. Only `true` lets her draw `having_sex` and `masturbating`. `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone ([when she wants you](#when-she-wants-you)). In `eros_first` an absent key reads as `true` ([world rules](#world-rules)) |
-| `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; it also sets the chemistry tier [a bath together](#a-bath-together) needs. In `outbreak` an absent key reads as `true` ([world rules](#world-rules)) |
+| `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; `false` also keeps her from asking for [a bath together](#a-bath-together). In `outbreak` an absent key reads as `true` ([world rules](#world-rules)) |
 | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)). With `outdoor` or `indoor` it is the key every together action of the outdoor group rolls on before the judge, after the action's own key ([what she loves and dislikes](#what-she-loves-and-dislikes)); any other value reads as `neutral` |
 | `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and with `tones.mean` above 0 a `true` lets a high `irritability` alone make a turn `mean` ([in a cold war, or on edge](#in-a-cold-war-or-on-edge)) |
 | `setting` | `"modern"` (default) and eighty-one more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"` and `"artists"` weigh kinds, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
-| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`. In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
+| `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`; `gluttony` or `cooking` set to `true` lets a high `indulgence` make her want to eat with the user ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)). In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, a `seafood_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
 | `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.4.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
@@ -681,7 +690,7 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `water` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `want_to_play_water` and `want_to_swim` 3 times, `dislike` a third. With `love` or `dislike` it is the key a `swim_together` rolls on before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
 | `tv`, `radio` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `watching_tv` (`tv`) or `listening_to_radio` (`radio`) 3 times, `dislike` a third ([television, radio and the paper](#television-radio-and-the-paper)). `love` and `dislike` each add a sentence to her reply prompt |
 | `jewelry` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads it. With `love` or `dislike` it is the key a `give` of `jewelry`, `necklace` or `gem` rolls on before the judge, ahead of `loves_money`, and the key of an `ask_wear_accessory` of `necklace` or `earrings` ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
-| `chronotype` | `"nightowl"`; absent (default) or any other word is the ordinary pattern | which six hours of the card's clock she sleeps: 01:00 to 07:00, or 04:00 to 10:00 for a night owl. It does nothing without a valid `timezone` on the card, which is what makes her sleep at all ([Sleep](#sleep)). No event's draw reads it and it reaches no prompt |
+| `chronotype` | `"nightowl"`; absent (default) or any other word is the ordinary pattern | which six hours of the card's clock she sleeps: 01:00 to 07:00, or 04:00 to 10:00 for a night owl, and with them the hours she asks to fall asleep together ([the romantic choices](#the-romantic-choices)). It does nothing without a valid `timezone` on the card, which is what makes her sleep at all ([Sleep](#sleep)). No event's draw reads it and it reaches no prompt |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
 flight attendant with both `true` travels often, works her trips as before, and spends her
@@ -1824,9 +1833,10 @@ pair's naturism action included. `smoke_together`, `smoke_weed_together`, `drink
 `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
 `cook_together`, `bbq_together` and `seafood_together` take the habit roll (below). A refusal places nothing and drops the lines
 [its group gives](#what-a-refusal-costs), but for a `quarrel_together`, whose refusal drops none; an action her
-world rules out, or one her period refuses (below), drops no line; her own
-`bathe_together` ask ([a bath together](#a-bath-together)) and its cooldown neither read these
-actions nor are read by them. Her `eat_together` and `formal_dinner` asks and their cooldowns do
+world rules out, or one her period refuses (below), drops no line. Her own `bathe_together` ask
+([a bath together](#a-bath-together)) reads the events these actions place: the
+`having_sex_together` of an accepted `sex_together` is what raises it, and a kind in water
+started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. Her `eat_together` and `formal_dinner` asks and their cooldowns do
 not read them either; they only wait while an event one of them placed is under way
 ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
@@ -2159,8 +2169,10 @@ stargazing, sunbathing, a barbecue, a workout and yoga (below).
 
 Water decides the rest. Her period rolls `sex_together` and every together action in water
 ([above](#showering-bathing-and-the-sauna-together)). While the foreground is a kind in water or
-`having_sex_together`, she does not ask `bathe_together` or `sleep_together`
-([a bath together](#a-bath-together), [the romantic choices](#the-romantic-choices)).
+`having_sex_together`, she does not ask `sleep_together`
+([the romantic choices](#the-romantic-choices)). Her `bathe_together` follows sex together: she
+asks it while that `having_sex_together`, or nothing, is her foreground, and not after a kind in
+water has started since ([a bath together](#a-bath-together)).
 
 #### What a refusal costs
 
@@ -3254,8 +3266,7 @@ item in both worlds. `no_toilets` is the only world without toilets: `paleolithi
 | `crime_city` | `loves_stealing` | everyone steals: reads as `true` unless the card writes `false` |
 
 Each holds wherever the key is read. In `outbreak` a card without `hygienic` weighs
-`showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times and asks for
-[a bath together](#a-bath-together) from chemistry tier 2. In `boom_years` a card without
+`showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times. In `boom_years` a card without
 `loves_money` has 你很爱钱。 in her reply prompt, takes a `tip` or a give of a valuable two times in
 three before the judge, and turns down the user's `ask_treat_meal` and `ask_treat_milk_tea` two
 times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). In `drinkers` a card
@@ -3523,7 +3534,8 @@ folds in every event of the instance that started after the stored state, each a
 | `bros_gathering`, `sis_gathering` | `social` −0.20, `elation` +0.10 |
 | `flash_of_inspiration` | `elation` +0.20 |
 | `on_a_date`, `traveling_together` | `outing` −0.25, `social` −0.15, `emotional` −0.10, `elation` +0.20 |
-| `having_sex_together`, `asleep_together` | `emotional` −0.15, `anxiety` −0.10 |
+| `having_sex_together` | `emotional` −0.15, `anxiety` −0.10, `elation` +0.20 |
+| `asleep_together` | `emotional` −0.15, `anxiety` −0.10 |
 | `quarreling_together` | none: a quarrel the two play out is a story |
 | a together kind of the outdoor group ([together-action groups](#together-action-groups)), `barbecuing_together` included | `outing` −0.25, `social` −0.10, `elation` +0.10 |
 | a together kind that stands for a give of an item: `smoking_together`, `smoking_weed_together`, `drinking_together`, `eating_hotpot_together`, `eating_together`, `cooking_together`, `eating_seafood_together`, `formal_dinner_together`, `drinking_milk_tea_together` | the give's row ([Gives move needs](#gives-move-needs)), and `social` −0.10 |
@@ -3597,7 +3609,40 @@ the committed, time-decayed state, and every kind also needs:
   delivers or resolves a choice, and a group session writes no affinity at all. A BYOC session
   never triggers one, because the resolution endpoint refuses BYOC.
 
-The triggers are engine math over committed state; no judge takes part.
+The triggers are engine math over committed state; no judge is asked whether she should ask.
+
+**What she wants.** Six kinds also wait for her state ([needs](#needs)): she asks for the thing
+when she wants it. Each condition is checked after the kind's other conditions and before the
+runway:
+
+| kind | she wants it when |
+|---|---|
+| `eat_together` | `social` reads `high`, or the card sets `gluttony` or `cooking` to `true` and `indulgence` reads `high` |
+| `formal_dinner` | `elation` reads `high` |
+| `travel_together` | `outing` reads `high` |
+| `sleep_together`, `fall_asleep_together` | `play` or `elation` reads `high` |
+| `bathe_together` | `elation` reads `mid` or `high`, and none of `anxiety`, `dejection`, `irritability`, `fear` reads `mid` or `high` |
+
+The first five are not asked while `anxiety`, `dejection`, `irritability` or `fear` reads `high`.
+`bail_out`, `break_up`, `confess`, `partner_up` and `propose` read no state.
+
+- **Which state.** Every level but `social` is read from the state the turn left: the newest stored
+  state at or before the turn's own user row, folded to the moment of the check, so what the turn
+  did counts (a give of food she accepted on it has already eased `indulgence`). `social` is read
+  as the first message of the run found her: the newest stored state strictly before the first
+  message of the run the turn's message belongs to (the user's messages to her, in any session of
+  hers, each less than 30 minutes after the one before, looked for over the 12 hours before it),
+  folded to that message's `sent_at`. A message is itself the company that brings `social` down,
+  so the state the turn left has already lost the want it answered.
+- **When it is read.** Once per check, when the first trigger that has passed its other conditions
+  asks for it, and kept for the later triggers of the same check. A check in which no trigger gets
+  that far reads nothing.
+- **Without the PDE judge** there is no state: every condition on her state counts as met. Her
+  clock, her bedtime and the bath's conditions on sex together apply all the same, so such a
+  deployment keeps all six kinds.
+- **With the PDE judge and no state** (no stored state at or before the turn's row, none before the
+  run's first message, or a read that failed): no condition on her state is met, and none of the
+  six kinds is asked on that turn. So in a persona's very first run of messages none of them is.
 
 On a woken turn ([Sleep](#sleep)) a cold war still starts or ends as on any other turn, and no
 kind is checked: she raises no ask.
@@ -3816,6 +3861,14 @@ or in bed, a foreground kind in water ([together-action groups](#together-action
 `having_sex_together` under way: she does not ask `sleep_together`, and the ask waits for a
 judged turn after the event ends.
 
+Either sleep ask also waits until she wants it, `play` or `elation` at `high`, and neither comes
+while a negative feeling is at `high` ([what she wants](#when-she-asks)). `fall_asleep_together`
+comes only within an hour of her bedtime on her card's clock: from an hour before the start of her
+[sleep](#sleep) window, included, to an hour after it, excluded, so 00:00 to 02:00, or 03:00 to
+05:00 for a `nightowl`. A card with no valid `timezone` is never asked it, and a pair whose status
+calls for it then gets neither sleep ask. A turn that woke her raises no ask, so after her bedtime
+she asks only in a chat that has kept her up. `propose` reads neither.
+
 The four status kinds can be asked again whenever their status, wait and streak allow, so after a
 break-up the pair can go round again, once chemistry has made the climb: an accepted break-up
 lands it in tier −1, and her `confess` needs it leading at tier 3 or more. Her sleep ask is once only, each kind on its own: a kind the
@@ -3881,8 +3934,8 @@ drops. The arithmetic and the event row are in
 [affinity-model.md](affinity-model.md#what-a-break-up-costs).
 
 Tier −1 reads as tier 1, so after a break-up every chemistry gate reads the bottom rung: her
-`confess` waits for chemistry to lead at tier 3 or more again, and her sleep and bath asks for
-their own tiers. While the pair is `ex`, her reply prompt names it from
+`confess` waits for chemistry to lead at tier 3 or more again, and her sleep ask for its own
+tier. While the pair is `ex`, her reply prompt names it from
 [the ex relations](affinity-model.md#the-ex-relations) and carries one line on how she is with an
 ex ([`[relationship]`](affinity-model.md#relationship)).
 
@@ -3907,12 +3960,15 @@ war. A BYOC session has no status ask and no cold war, so there the key is its s
 `travel_together`: she suggests that the two of them go away together. It is warm like the
 romantic choices, but it does not read the pair's scopes, so a pair they never reach can be asked.
 
-**When she asks.** The check runs after the romantic ones and the bath's, and before her meal
-invitations ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)), after every
+**When she asks.** The check runs after the romantic ones, the bath's and the formal dinner's, and
+before the everyday meal's ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)), after every
 judged 1:1 text turn, over the same committed, time-decayed state and the same clear runway and
 right session, and never while a cold war is on. It needs bond tier 3 or more and the 3 newest
 judged turns warm, and no background may be under way; her period is no background
-([her cycle](#her-cycle)). An accepted or ignored `travel_together`
+([her cycle](#her-cycle)). It also waits until she wants out: `outing` reads `high`, and no
+negative feeling does ([what she wants](#when-she-asks)). `want_to_go_out` raises `outing`
+([events move her state](#2-events-move-her-state)), and the trip a yes places brings it down.
+An accepted or ignored `travel_together`
 holds the next ask back for 14 days from its answer; after a decline or a lapse she asks again
 once the session has a fresh streak. When an earlier kind qualifies on the same turn it goes
 first, and its pending ask closes the runway.
@@ -3947,30 +4003,49 @@ ask can come while they are away.
 it only of a romantically compatible pair, a reply typed in words settles it at no cost, and only
 a decline costs anything.
 
-**When she asks.** The check runs after the romantic ones and before the trip's, after every
-judged 1:1 text turn, over the same committed, time-decayed state and the same clear runway and
-right session, and never while a cold war is on. It needs all of:
+**When she asks.** Only after sex together. The check runs after the romantic ones and before the
+formal dinner's, after every judged 1:1 text turn, over the same clear runway and right session,
+and never while a cold war is on. It needs all of:
 
-- a romantically compatible pair, read as for the romantic choices;
-- chemistry tier 2 or more for a persona whose `hygienic` is `true`, tier 3 or more when the key
-  is absent; a persona whose `hygienic` is `false` never asks;
-- at least 3 of the newest 7 judged turns with `warmth` 0.5 or more, read from the turn's
-  `state_after`. Patience is not read, and 0.5 is a rule threshold the engine owns, not a judge
-  band. As for every choice, only judged turns after the session's streak anchor count;
+- a romantically compatible pair, read as for the romantic choices; a persona whose `hygienic` is
+  `false` never asks;
+- sex together in this session: the persona's newest `having_sex_together` was placed in this
+  session, started at least 20 minutes before the check, and ended no more than 2 hours before
+  it, by its `ends_at` as stored (so one that a fall in chemistry ended early counts from that
+  moment). The user's accepted `sex_together` and the user's yes to her `sleep_together` both place
+  it; her own `having_sex` and `just_have_sex` do not;
+- she has not washed since: no `showering`, `bathing` or kind in water (`swimming_together`,
+  `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`,
+  `sauna_together`, `showering_together`, `bathing_together`, `skinny_dipping_together`,
+  `free_diving_together`, `naked_surfing_together`, `naked_hot_spring_together`) of the persona
+  started at or after the sex event started;
+- her foreground is that sex event or nothing;
+- no `bathe_together` was asked in any session of the persona since the sex event started,
+  whatever became of the ask;
 - her period not under way ([her cycle](#her-cycle));
-- no kind in water (`swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `sauna_together`,
-  `showering_together`, `bathing_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
-  `naked_hot_spring_together`) and no `having_sex_together` under way as the foreground.
+- she is in good spirits: `elation` reads `mid` or `high`, and none of `anxiety`, `dejection`,
+  `irritability`, `fear` reads `mid` or `high` ([what she wants](#when-she-asks)). These are the
+  levels at which her `[mood]` carries the `elation` line ([where the state shows
+  up](#where-the-state-shows-up)).
 
-Held back for either reason, the ask only waits: nothing is settled and no cooldown starts, so
-the next judged turn that qualifies may ask. An ask already pending when the event starts stands.
+No tier and no count of judged turns is read. The window is an outer bound: from rest, the sex
+event's own `elation` +0.20 ([events move her state](#2-events-move-her-state)) keeps `elation`
+at `mid` for about 49 minutes after the event started, so later in the window she asks only where
+the chat has kept her glad. Without the PDE judge there is no state, and the condition on her spirits
+counts as met.
+
+Held back, the ask only waits: nothing is settled and no cooldown starts, so the next judged turn
+that qualifies may ask.
 
 An accepted or ignored `bathe_together` holds the next ask back for 7 days from its answer;
-after a decline or a lapse she asks again on the next turn that qualifies.
+after a decline or a lapse no wait starts, and she can ask again after the next sex together.
 
-It is a trigger of its own, not a step on the way to the bed: some people go to bed together
-easily but not into a bath, and a couple can wash apart and still sleep together. Neither ask
-waits for the other to settle, and a trip under way does not hold the bath back. She has one ask
+`having_sex_together` in the foreground does not hold this ask back: it is what raises it. It
+still holds `sleep_together` back ([the romantic choices](#the-romantic-choices)). While she
+rides a vehicle, an accepted `sex_together` writes a `having_sex_together` of one second beside
+the ride ([on the move](#on-the-move)); it counts as sex together, its window read from its own
+`ends_at`. The ride is then her foreground, so she does not ask on it; once the ride is over she
+can, while the window holds. A trip under way does not hold the bath back. She has one ask
 pending at a time, so when a romantic kind qualifies on the same turn it goes first and its
 pending ask closes the runway.
 
@@ -3996,7 +4071,17 @@ category, lasting 30 minutes from the accept. Starting it ends an incident under
 background under way goes on. She does not tell it as an event, since her reply to the yes
 already does, and she is with the user: it is not offline. While it lasts it is the incident
 under way, so no other incident is drawn, and `正在经历` and the judge read it like any incident.
-It is instance-scoped like every event. No picture comes with the accept.
+It is instance-scoped like every event.
+
+**Her picture.** When the answer's request carries `image` and the deployment configures
+`[tasks.chat_image_prompt_compose]`, her reply to an accepted `bathe_together` carries her
+picture, as an event message does: composed from what she just said, with the shower or bath the
+accept started as her state, after her words. The response carries `image_request`, and a stream
+sends the `image_request` frame after `done`
+([API reference](api-reference.md#post-v2compsessionsession_idlife-choiceschoice_id)). A
+composition that fails sends her words without a picture, and the answer stands. The picture's
+audit row in `engine.chat_images_events` has `source = 'event'`. A decline, and every other kind's
+answer, carries no picture.
 
 The bath stays out of her world story: the story director's events leave out every
 `showering_together` and `bathing_together`, so, as with her sleep ask, its outcome lives in the
@@ -4019,16 +4104,25 @@ and the same clear runway and right session, and never while a cold war is on:
 | `eat_together` | any; the scopes are not read | bond tier 2 or more | at least 3 of the newest 7 with `warmth` 0.45 or more | 11:00 to 14:00 and 17:00 to 21:00 | 3 days from its last answer of any kind |
 
 A *warm* turn is the romantic choices' (`warmth` and `patience` both above 0.7). `eat_together`
-reads warmth alone, and its 0.45 sits below the bath's 0.5: stored warmth is the judge's level
-scaled by the pair's chemistry, and at chemistry 0 the judge's top level reads about 0.487, so a
-pair whose chemistry never moved still counts its warmest turns. As for every choice, only judged
-turns after the session's streak anchor count.
+reads warmth alone, at 0.45: stored warmth is the judge's level scaled by the pair's chemistry,
+and at chemistry 0 the judge's top level reads about 0.487, so a pair whose chemistry never moved
+still counts its warmest turns. As for every choice, only judged turns after the session's streak
+anchor count.
 
-**Her clock.** Her `timezone`, else the `user_timezone` the session's newest user message
-carried, else `Asia/Singapore`, read when the trigger runs. A window includes its first hour and
-excludes its last: 11:00 to 13:59, 17:00 to 20:59. Outside them the trigger does nothing, and the
-ask waits for a qualifying turn inside them. The hours gate the ask, not the answer: an invitation
-made at 20:30 and accepted at 02:00 starts the meal at 02:00.
+**What she wants.** Each also waits until she wants it, and neither comes while a negative
+feeling is at `high` ([what she wants](#when-she-asks)). `eat_together` comes when `social` reads
+`high` as the run of messages began (she has gone without company), or, for a card whose
+`gluttony` or `cooking` is `true`, when `indulgence` reads `high`. Such a persona rests with
+`indulgence` at `high` ([time between turns](#time-between-turns)), so her meal ask is held by
+the hours and the wait, and stops for some hours after she has eaten with the user or been given
+something she is hooked on. `formal_dinner` comes when `elation` reads `high`.
+
+**Her clock.** The card's `timezone` alone, read when the trigger runs. A card with no valid IANA
+`timezone` is asked neither, whatever the request's `user_timezone`. The hours do not follow
+`chronotype`. A window includes its first hour and excludes its last: 11:00 to 13:59, 17:00 to
+20:59. Outside them the trigger does nothing, and the ask waits for a qualifying turn inside
+them. The hours gate the ask, not the answer: an invitation made at 20:30 and accepted at 02:00
+starts the meal at 02:00.
 
 **What holds her back.** Neither is asked while a together event is the foreground (the pair is
 already doing something), nor while a background other than `traveling_together` is under way
@@ -4170,7 +4264,7 @@ choice's session with the two wordings in
 | `正在经历` and `刚才` | reach replies, `/open` greetings and event messages |
 | `[近期事件]` | not rendered: there is no judge to read it |
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
-| The life choices and the cold war | unchanged: the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
+| The life choices and the cold war | the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. With no state, every condition on what she wants counts as met: `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` are asked on their other conditions, the card's clock, her bedtime and sex together included ([what she wants](#when-she-asks)). The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
 | Together actions | the rules before the judge still refuse (the passion gate, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's naturism action included |
 | Goodwill | its rolls run before the judge, so they act as with it: an action, an offline text turn and a text turn that may go unanswered are rolled as usual ([goodwill](affinity-model.md#goodwill)) |
 | Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
@@ -4186,9 +4280,11 @@ choice's session with the two wordings in
   constants of habituation, the timing signals, the mood, time away and the unanswered wait.
 - `crates/eros-engine-core/src/needs.rs`: `Habits`, `levels`, `voice` and `unvoiced` (the rhythm
   of the needs line), `give_deltas`, `accepted_deltas` and `event_deltas` (the tables), `stored`
-  and `snapshot_json` (the stored form), `next_level_change`.
+  and `snapshot_json` (the stored form), `next_level_change`; `Want` and `wants`, what her asks
+  wait for.
 - `crates/eros-engine-core/src/sleep.rs`: `Chronotype`, `windows` and `window_at`,
-  `asleep_spans`, `run_start` and `arrival` (what a message finds in her window), `status`.
+  `asleep_spans`, `run_start` and `arrival` (what a message finds in her window), `status`;
+  `near_bedtime`, the hours of her `fall_asleep_together` ask.
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
   the passion gate and a machine's toilet; `world_ruled_out`, what her world refuses, and
@@ -4232,10 +4328,12 @@ choice's session with the two wordings in
 - `crates/eros-engine-server/src/routes/life_choices.rs`: the resolution endpoint.
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`: the `life_choice` field on the delta.
 - `crates/eros-engine-server/src/pipeline/proactive.rs`: the event message and the choice's
-  messages, their cues and their write (`kind_cue`, `find_cue`, `carsick_cue`).
+  messages, their cues and their write (`kind_cue`, `find_cue`, `carsick_cue`); `her_picture`,
+  her picture on an event message and on an accepted bath.
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`: the cold war, the triggers and her
   ask (`try_bail` and `arrested` for the arrest), the ignore conversion, the growth scale of a
-  cold war.
+  cold war; `her_state` and `Her`, her state as the asks read it; `card_hour`, the meal asks'
+  clock; `sex_to_wash_after`, the bath's trigger.
 - `crates/eros-engine-core/src/relationship.rs`: the statuses, `settle`, `leading_line`, the
   cold-war streak rules and `sleep_ask_is_sex`; `status_ask_streak`, `propose_hits` and
   `cold_war_end_streak`, the counts `avoidant` sets.
@@ -4263,7 +4361,8 @@ choice's session with the two wordings in
   (`build_pde_ctx`), the offline branch ahead of the judge, the give roll's refusal
   (`apply_forced_refusal`), `body_state_frame`.
 - `crates/eros-engine-server/src/pipeline/handlers.rs::load_state`: the fold of the newest stored
-  state to the reader's moment, with the events and the nights since.
+  state to the reader's moment, with the events and the nights since; `load_state_through`, the
+  same from the newest stored state at or before a given row.
 - `crates/eros-engine-server/src/prompt.rs`: `needs_line`, `feeling_lines` and `OwnState` (her
   feelings in `[mood]`, the shorter reply, the line of a woken turn), `mean_line`,
   `persona_sleeper` (who sleeps, and which hours), `events_judge_text`,
@@ -4293,7 +4392,8 @@ choice's session with the two wordings in
   `last_judged_endpoints`, `latest_status_change`, `write_relationship_in_tx`, `set_cold_war`.
 - `crates/eros-engine-store/src/chat.rs::ChatRepo`: `set_needs` and `latest_needs`;
   `turn_timing`, `user_message_times` and `last_user_message_at`, the times the timing signals
-  and her sleep read; `latest_scopes`,
+  and her sleep read; `latest_needs_through` and `user_messages_before`, the reads of her state
+  for the asks; `latest_scopes`,
   the scopes the romantic choices judge a pair by.
 - `crates/eros-engine-store/migrations/0000_baseline.sql`: the events and choices
   tables, the needs index, the cycle's index, and the widened affinity

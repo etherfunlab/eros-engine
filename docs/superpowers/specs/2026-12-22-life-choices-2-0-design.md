@@ -150,9 +150,13 @@ four characters, which the affinity evaluator skips, so no ask is
 considered on it, while its contact has already been taken off `social` by
 the time the next message is read.
 
-Both states are read back in `maybe_ask`, once for all checks. *(Author's
-call: read back, not passed down from the turn; the ask runs after the
-reply and off its path.)*
+Both states are read back in `maybe_ask`, lazily: on the first want a
+trigger asks for, once that trigger's other conditions have passed, and
+reused for the rest of the pass; a pass in which no trigger gets that far
+reads nothing. `left` is the newest snapshot at or before the turn's own user
+row, folded to the moment of the check, so a later turn's snapshot is not
+read. *(Author's call: read back, not passed down from the turn; the ask runs
+after the reply and off its path.)*
 
 ### 6.2 With no state
 
@@ -392,8 +396,12 @@ said and the event the answer placed, text first.
   route's response carries; absent when there is no picture.
 - When the composition fails, her reply goes without a picture and the
   answer stands.
-- `image` on a decline, or on any other kind's answer, is accepted and
-  unused.
+- `image` is validated as on the events route before the answer is
+  committed, for every kind and answer: an unsupported `aspect_ratio` is a
+  `422`, and nothing is written. On a decline, or on any other kind's answer,
+  a valid `image` is unused.
+- The picture's audit row in `chat_images_events` has `source = 'event'`, as
+  an event message's does.
 
 The cue her reply is generated from is unchanged; no new copy.
 
@@ -416,8 +424,8 @@ One pull request at a time into `dev`:
 2. **The bath.** §8 (with the two needs rows) and §10.
 3. **Docs.** `docs/life-events-needs.md` (her asks; the two needs rows),
    `docs/api-reference.md` (the route's `image` and `image_request`), their `zh`
-   versions, and a migration guide under `docs/migrating/` named at
-   release.
+   versions, and the migration guide
+   `docs/migrating/v3-2-1-life-choices-2-0.md`.
 
 The downstream client's side (sending `image` on the answer route and
 reading `image_request`; cards that should keep meal asks need a
@@ -474,4 +482,5 @@ Each can be overturned without touching the rest.
 - Accepted sex without protection gives `play` +0.20, a `playful` label's
   amount, on the action's own turn (§8.4).
 - The meal hours do not follow `chronotype`.
-- The states are read back in `maybe_ask`, not passed down from the turn.
+- The states are read back in `maybe_ask`, not passed down from the turn:
+  lazily, on the first want a trigger asks for, and once per pass.
