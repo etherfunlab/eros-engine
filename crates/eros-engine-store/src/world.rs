@@ -267,6 +267,37 @@ impl<'a> WorldRepo<'a> {
         .await
     }
 
+    /// Every persona in the owner's world, in the order of
+    /// [`Self::list_active_roster`] and with no cap, and whether her story is
+    /// advancing: the owner's stories layer is on and she was chatted with
+    /// inside `window`, the activity gate of `StoryRepo::claim_due`. With no
+    /// `window` nobody advances. Empty for an owner who is not enrolled.
+    pub async fn roster_activity(
+        &self,
+        owner_uid: Uuid,
+        window: Option<Duration>,
+    ) -> Result<Vec<(Uuid, bool)>, sqlx::Error> {
+        let cutoff = window.map(|w| Utc::now() - chrono::Duration::from_std(w).unwrap_or_default());
+        sqlx::query_as(
+            "SELECT pi.id, \
+                    coalesce(we.stories_enabled AND chat.last_active_at > $2, false) \
+             FROM engine.persona_instances pi \
+             JOIN engine.world_enrollments we ON we.owner_uid = pi.owner_uid \
+             LEFT JOIN LATERAL ( \
+                 SELECT max(cs.last_active_at) AS last_active_at \
+                 FROM engine.chat_sessions cs \
+                 WHERE cs.user_id = pi.owner_uid AND cs.instance_id = pi.id \
+                   AND NOT cs.archived \
+             ) chat ON true \
+             WHERE pi.owner_uid = $1 AND pi.status = 'active' AND pi.genome_id IS NOT NULL \
+             ORDER BY chat.last_active_at DESC NULLS LAST, pi.created_at ASC, pi.id",
+        )
+        .bind(owner_uid)
+        .bind(cutoff)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Memory feedback for the director: the owner's most recent extracted
     /// profile-layer rows (the dreaming scan's output; `category IS NOT NULL`).
     /// Relationship-layer rows are raw user lines and are deliberately

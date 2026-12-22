@@ -430,6 +430,23 @@ async fn load_evidence(
     })
 }
 
+/// How long after a chat a persona's life goes on.
+fn active_window(resolved: &ResolvedWorldStories) -> std::time::Duration {
+    std::time::Duration::from_secs(u64::from(resolved.active_window_hours) * 3600)
+}
+
+/// [`active_window`] where the sweeper runs story rounds at all; `None` where
+/// a switch or a missing task block keeps it from running any.
+pub(crate) fn running_window(state: &AppState) -> Option<std::time::Duration> {
+    let world = &state.config.world;
+    if world.disabled || world.stories_disabled || world.tick.is_zero() {
+        return None;
+    }
+    state.model_config.resolve_world_director()?;
+    let resolved = state.model_config.resolve_world_stories_director()?;
+    Some(active_window(&resolved))
+}
+
 /// One tick's story phase: backfill + claim + per-instance rounds.
 /// Per-instance failures release that claim and continue.
 pub(crate) async fn run_stories_scan(
@@ -439,9 +456,13 @@ pub(crate) async fn run_stories_scan(
     let repo = StoryRepo { pool: &state.pool };
     repo.ensure_insight_rows().await?;
     let interval = std::time::Duration::from_secs(u64::from(resolved.interval_hours) * 3600);
-    let window = std::time::Duration::from_secs(u64::from(resolved.active_window_hours) * 3600);
     let claimed = repo
-        .claim_due(interval, STORY_CLAIM_STALE, window, STORY_PICK_BATCH)
+        .claim_due(
+            interval,
+            STORY_CLAIM_STALE,
+            active_window(resolved),
+            STORY_PICK_BATCH,
+        )
         .await?;
     let mut count = 0;
     for (instance, owner, token) in claimed {

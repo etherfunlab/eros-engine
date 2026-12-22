@@ -44,6 +44,7 @@ pub mod svc;
 pub mod user_rows;
 pub mod video_compose;
 pub mod voice;
+pub mod world_roster;
 pub mod world_town;
 
 /// Compose the full app router with auth layers attached.
@@ -62,6 +63,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(speech::router())
         .merge(bff::router())
         .merge(byoc::router())
+        .merge(world_roster::router())
         .merge(world_town::router())
         .merge(persona::router())
         .merge(persona_items::router())
@@ -120,6 +122,7 @@ pub fn router_for_openapi() -> OpenApiRouter<AppState> {
         .merge(speech::router())
         .merge(bff::router())
         .merge(byoc::router())
+        .merge(world_roster::router())
         .merge(world_town::router())
         .merge(persona::router())
         .merge(persona_items::router())

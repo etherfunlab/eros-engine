@@ -49,6 +49,8 @@ World Town 额外需要**全部**满足：
    独立可选——缺哪个 section 就只关哪条路径）。
 6. 未设置 `WORLD_TOWN_DISABLED`。
 
+客户端用 [`GET /world/{user_id}/roster`](api-reference.zh.md#世界名单) 读到用户的世界里有谁、谁的人生在往前走。
+
 ## 世界观（Worldview）
 
 每个世界都运行在由两部分组成的框架里：每个角色的卡写的世界，以及叠在它们之上的一份可选的 per-owner **世界观**——一段自由文本的背景设定
