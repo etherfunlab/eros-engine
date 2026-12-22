@@ -3115,6 +3115,45 @@ mod tests {
         assert_eq!(ends_of(&pool, trip.id).await, trip.ends_at);
     }
 
+    /// A shower together carries no sexual meaning: a chemistry drop ends a
+    /// skinny dip under way beside it and leaves the shower running.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_chemistry_end_leaves_a_shower_together(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        let mut ids = Vec::new();
+        for (key, kind) in [
+            ("shower", ShoweringTogether),
+            ("dip", SkinnyDippingTogether),
+        ] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+            )
+            .bind(i)
+            .bind(s)
+            .bind(key)
+            .bind(kind.as_str())
+            .bind(t("2026-10-01T10:00:00Z"))
+            .bind(t("2026-10-01T11:00:00Z"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        let at = t("2026-10-01T10:30:00Z");
+
+        assert_eq!(
+            EventRepo { pool: &pool }
+                .end_intimate_after(i, t("2026-10-01T10:20:00Z"), at)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(ends_of(&pool, ids[0]).await, t("2026-10-01T11:00:00Z"));
+        assert_eq!(ends_of(&pool, ids[1]).await, at);
+    }
+
     /// (events of the instance, rows of the message id).
     async fn counts(pool: &PgPool, instance: Uuid, message_id: Uuid) -> (i64, i64) {
         let events =

@@ -1302,14 +1302,14 @@ mod tests {
     /// A decline whose drop carries chemistry down a tier ends the intimate
     /// event under way since before the answer, after the answer commits.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn declining_her_ask_during_a_shower_together_ends_it(pool: PgPool) {
+    async fn declining_her_ask_during_a_skinny_dip_ends_it(pool: PgPool) {
         let mock = companion_mock(Some(HURT)).await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let s = scene(&pool).await;
         let choice = s.ask_kind("sleep_together", recent(30)).await;
         let now = recent(0);
         s.put(
-            "showering_together",
+            "skinny_dipping_together",
             now - Duration::minutes(10),
             now + Duration::minutes(20),
         )
@@ -1320,7 +1320,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(s.tiers().await, (3, 3), "chemistry fell a tier");
-        let ends = s.ends_at("showering_together").await;
+        let ends = s.ends_at("skinny_dipping_together").await;
         assert!(ends >= now && ends <= Utc::now(), "{ends}");
     }
 
@@ -2247,12 +2247,12 @@ mod tests {
             s.set_chemistry(chemistry).await;
             let choice = s.ask_kind("break_up", recent(30)).await;
             let now = recent(0);
-            let (shower_ends, reading_ends) =
+            let (dip_ends, reading_ends) =
                 (now + Duration::minutes(20), now + Duration::minutes(100));
             s.put(
-                "showering_together",
+                "skinny_dipping_together",
                 now - Duration::minutes(10),
-                shower_ends,
+                dip_ends,
             )
             .await;
             s.put("reading", now - Duration::minutes(20), reading_ends)
@@ -2262,11 +2262,11 @@ mod tests {
                 .await
                 .unwrap();
 
-            let ends = s.ends_at("showering_together").await;
+            let ends = s.ends_at("skinny_dipping_together").await;
             if ended {
                 assert!(ends >= now && ends <= Utc::now(), "{chemistry}: {ends}");
             } else {
-                assert_eq!(ends, shower_ends, "{chemistry}");
+                assert_eq!(ends, dip_ends, "{chemistry}");
             }
             assert_eq!(s.ends_at("reading").await, reading_ends, "{chemistry}");
         }

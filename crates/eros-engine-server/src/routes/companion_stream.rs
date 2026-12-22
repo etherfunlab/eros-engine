@@ -497,7 +497,9 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
 /// `fight_together`, `toilet_together`, `smoke_weed_together` and
 /// `ski_together`, the water actions `scuba_dive_together`, `surf_together`
-/// and `windsurf_together`, and `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
+/// and `windsurf_together`, the bathing actions `shower_together`,
+/// `bath_together`, `hot_spring_together` and `sauna_together`, and
+/// `jog_together`, `hike_together`, `fish_together`, `cycle_together` and
 /// `ride_horse_together` → bond; `streak_together`, `hike_naked_together`,
 /// `ski_naked_together`, `ride_horse_naked_together` and a `sex_together`
 /// with a `name` → bond and chemistry; every other physical or custom action

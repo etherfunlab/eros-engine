@@ -932,7 +932,9 @@ impl UserAction {
     /// The lines a refusal of this action drops, each one tier (spec
     /// 2026-11-27-together-action-groups-design.md §5.3). Friendship
     /// (`bond`): handing something over, giving something to keep, a thrill
-    /// action, a scuba dive, a surf or a windsurf, or a jog, a hike, a fishing
+    /// action, a scuba dive, a surf or a windsurf, a shower, a bath, a hot
+    /// spring or a sauna together (bathing together is a general activity
+    /// with no sexual meaning), or a jog, a hike, a fishing
     /// trip, a bike ride or a horse ride, which she may turn down only for not
     /// caring for the outdoors. Both lines: the naturism counterpart of one
     /// of those outdoor five (a streak, a naked hike, a naked ride, catching
@@ -973,6 +975,11 @@ impl UserAction {
             UserAction::ScubaDiveTogether
             | UserAction::SurfTogether
             | UserAction::WindsurfTogether => &[Bond],
+            // Bathing together is a general activity with no sexual meaning.
+            UserAction::ShowerTogether
+            | UserAction::BathTogether
+            | UserAction::HotSpringTogether
+            | UserAction::SaunaTogether => &[Bond],
             a if a.group() == Some(ActionGroup::Thrill) => &[Bond],
             a if BOND_ON_REFUSAL.contains(a) => &[Bond],
             a => match a.together_kind() {
@@ -1992,6 +1999,10 @@ mod tests {
                 UserAction::ToiletTogether | UserAction::SmokeWeedTogether => &[AffinityLine::Bond],
                 // Spec 2026-11-27-together-action-groups-design.md §5.3.
                 UserAction::StreakTogether => &[AffinityLine::Bond, AffinityLine::Chemistry],
+                // Bathing together carries no sexual meaning.
+                UserAction::ShowerTogether
+                | UserAction::BathTogether
+                | UserAction::SaunaTogether => &[AffinityLine::Bond],
                 _ => &[AffinityLine::Chemistry],
             };
             assert_eq!(a.refusal_lines(), lines, "{a:?}");
@@ -2081,13 +2092,9 @@ mod tests {
             assert_eq!(serde_json::to_value(&a).unwrap(), v);
             assert_eq!(serde_json::from_value::<UserAction>(v).unwrap(), a);
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
-            // A fight is a thrill action (spec 2026-11-27-together-action-groups-design.md §5.3).
-            let line = if a == UserAction::FightTogether {
-                AffinityLine::Bond
-            } else {
-                AffinityLine::Chemistry
-            };
-            assert_eq!(a.refusal_lines(), [line], "{a:?}");
+            // A fight is a thrill action (spec 2026-11-27-together-action-groups-design.md §5.3),
+            // and bathing together carries no sexual meaning: both drop bond.
+            assert_eq!(a.refusal_lines(), [AffinityLine::Bond], "{a:?}");
             assert!(!a.speaks_emotionally(), "{a:?}");
         }
     }
@@ -2256,8 +2263,9 @@ mod tests {
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.3: thrill drops
     /// bond, and so do the scuba dive, the surf and the windsurf of the water
-    /// group, where a swim drops chemistry; a nude counterpart of a
-    /// bond-dropping outdoor action drops both.
+    /// group, where a swim drops chemistry, and a shower, a bath, a hot spring
+    /// and a sauna together; a nude counterpart of a bond-dropping outdoor
+    /// action drops both, and the naked hot spring chemistry alone.
     #[test]
     fn refusal_lines_by_group_and_counterpart() {
         use AffinityLine::{Bond, Chemistry};
@@ -2291,6 +2299,10 @@ mod tests {
                     UserAction::ScubaDiveTogether
                         | UserAction::SurfTogether
                         | UserAction::WindsurfTogether
+                        | UserAction::ShowerTogether
+                        | UserAction::BathTogether
+                        | UserAction::HotSpringTogether
+                        | UserAction::SaunaTogether
                 )
             {
                 &[Bond]
@@ -2303,8 +2315,26 @@ mod tests {
             UserAction::SkinnyDipTogether,
             UserAction::YogaNakedTogether,
             UserAction::HotSpringNakedTogether,
+            UserAction::sex_together(),
+        ] {
+            assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
+        }
+    }
+
+    #[test]
+    fn bathing_together_is_turned_down_on_bond() {
+        use AffinityLine::{Bond, Chemistry};
+        for a in [
             UserAction::ShowerTogether,
             UserAction::BathTogether,
+            UserAction::HotSpringTogether,
+            UserAction::SaunaTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), [Bond], "{a:?}");
+        }
+        for a in [
+            UserAction::HotSpringNakedTogether,
+            UserAction::SkinnyDipTogether,
             UserAction::sex_together(),
         ] {
             assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
@@ -2673,7 +2703,8 @@ mod tests {
     }
 
     /// The kinds a chemistry drop ends are exactly the kinds the nude
-    /// actions place (spec 2026-11-27-together-action-groups-design.md §5.1).
+    /// actions other than a shower and a bath place (spec
+    /// 2026-11-27-together-action-groups-design.md §5.1).
     #[test]
     fn nude_actions_place_the_kinds_a_chemistry_drop_ends() {
         let sorted = |mut kinds: Vec<EventKind>| {
@@ -2686,7 +2717,7 @@ mod tests {
                 matches!(
                     a.together_group(),
                     Some(ActionGroup::Nude | ActionGroup::Sex)
-                )
+                ) && !matches!(a, UserAction::ShowerTogether | UserAction::BathTogether)
             })
             .filter_map(|a| a.together_kind())
             .collect();
@@ -3298,12 +3329,16 @@ mod tests {
             UserAction::ask_dancing(),
             UserAction::Photo,
             UserAction::Strip,
-            UserAction::ShowerTogether,
-            UserAction::BathTogether,
-            UserAction::SaunaTogether,
             UserAction::Custom { text: "x".into() },
         ] {
             assert_eq!(a.refusal_lines(), [AffinityLine::Chemistry], "{a:?}");
+        }
+        for a in [
+            UserAction::ShowerTogether,
+            UserAction::BathTogether,
+            UserAction::SaunaTogether,
+        ] {
+            assert_eq!(a.refusal_lines(), [AffinityLine::Bond], "{a:?}");
         }
     }
 
