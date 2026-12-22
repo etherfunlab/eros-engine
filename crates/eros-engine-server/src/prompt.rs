@@ -1065,6 +1065,8 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
             format!("想让你{}{}", accessory.verb(), accessory.zh())
         }
         UserAction::ShowerTogether => "想和你一起淋浴".into(),
+        UserAction::BodyWashTogether => "想和你一起洗泡泡浴，用身体帮彼此搓洗".into(),
+        UserAction::HotTubTogether => "想和你一起泡按摩浴缸".into(),
         UserAction::BathTogether => "想和你一起泡澡".into(),
         UserAction::SaunaTogether => "想和你一起蒸桑拿".into(),
         UserAction::ToiletTogether => "想和你一起去上厕所".into(),
@@ -1631,6 +1633,8 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         WantToSwim => "想去游泳",
         Snowing => "外面在下雪",
         ShoweringTogether => "和对方一起淋浴",
+        BodyWashingTogether => "和对方一起洗泡泡浴，用身体帮彼此搓洗",
+        HotTubTogether => "和对方一起泡按摩浴缸",
         SaunaTogether => "和对方一起蒸桑拿",
         UsingToiletTogether => "和对方一起上厕所",
         SmokingTogether => "和对方一起抽烟",
@@ -8440,7 +8444,7 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 12);
+        assert_eq!(wet.len(), 14);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
@@ -14678,6 +14682,31 @@ mod tests {
             (EventKind::WantToSwim, "想去游泳"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
+        }
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6: the words
+    /// the judge, the reply and the composer read.
+    #[test]
+    fn the_two_bathing_actions_have_their_words() {
+        use eros_engine_core::events::EventKind;
+        for (a, kind, words, label) in [
+            (
+                UserAction::BodyWashTogether,
+                EventKind::BodyWashingTogether,
+                "想和你一起洗泡泡浴，用身体帮彼此搓洗",
+                "和对方一起洗泡泡浴，用身体帮彼此搓洗",
+            ),
+            (
+                UserAction::HotTubTogether,
+                EventKind::HotTubTogether,
+                "想和你一起泡按摩浴缸",
+                "和对方一起泡按摩浴缸",
+            ),
+        ] {
+            assert_eq!(action_phrase(&a), words, "{a:?}");
+            assert_eq!(event_label(kind), label, "{kind:?}");
+            assert_eq!(a.together_kind(), Some(kind), "{a:?}");
         }
     }
 

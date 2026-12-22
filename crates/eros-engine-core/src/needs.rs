@@ -1578,7 +1578,13 @@ mod tests {
             tea.push((Social, -0.10));
             assert_eq!(event_deltas(DrinkingMilkTeaTogether), tea);
             // Any other: company.
-            for kind in [SingingTogether, CustomTogether, UsingToiletTogether] {
+            for kind in [
+                SingingTogether,
+                CustomTogether,
+                UsingToiletTogether,
+                BodyWashingTogether,
+                HotTubTogether,
+            ] {
                 assert_eq!(event_deltas(kind), [(Social, -0.10)], "{kind:?}");
             }
             // A quarrel is only a story, and most kinds move nothing.

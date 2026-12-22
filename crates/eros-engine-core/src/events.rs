@@ -413,6 +413,16 @@ pub enum EventKind {
     CatchingFishTogether,
     NakedCatchingFishTogether,
     EatingSeafoodTogether,
+    /// She and the user wash each other with their bodies: written when she
+    /// accepts the user's `body_wash_together` (spec 2026-12-22-body-wash-and-
+    /// hot-tub-together-design.md §3). A naturism kind in water, which a
+    /// chemistry drop ends.
+    BodyWashingTogether,
+    /// She and the user soak in a tub with water jets: written when she
+    /// accepts the user's `hot_tub_together` (spec 2026-12-22-body-wash-and-
+    /// hot-tub-together-design.md §3, §6). As `BodyWashingTogether`, and only
+    /// in a world that has a disco.
+    HotTubTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
     /// `message_id` is the user's message, which holds the text.
@@ -534,7 +544,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 69] = [
+    pub const SPECIAL: [EventKind; 71] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TakenAway,
@@ -603,17 +613,21 @@ impl EventKind {
         EventKind::CatchingFishTogether,
         EventKind::NakedCatchingFishTogether,
         EventKind::EatingSeafoodTogether,
+        EventKind::BodyWashingTogether,
+        EventKind::HotTubTogether,
         EventKind::CustomTogether,
     ];
 
     /// The kinds a chemistry drop ends while they are under way: the naturism
-    /// kinds other than a shower and a bath, which carry no sexual meaning
-    /// (a hot spring and a sauna are not in it either), and the passion kind,
-    /// whoever asked, so a row her accepted `sleep_together` ask placed ends
-    /// too (spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-
-    /// and-custom-together-design.md §6; spec 2026-11-27-together-action-
-    /// groups-design.md §5.1). A test pins it to `together_group`.
-    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 13] = [
+    /// kinds other than a shower and a bath, and the passion kind, whoever
+    /// asked, so a row her accepted `sleep_together` ask placed ends too. A
+    /// shower and a bath carry no sexual meaning and are not in the list; a
+    /// body wash and a hot tub carry one and are. A hot spring and a sauna are
+    /// not in it either (spec 2026-11-26-more-together-actions-bath-outfit-
+    /// chemistry-drop-and-custom-together-design.md §6; spec 2026-11-27-
+    /// together-action-groups-design.md §5.1). A test pins it to
+    /// `together_group`.
+    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 15] = [
         EventKind::HavingSexTogether,
         EventKind::StreakingTogether,
         EventKind::SkinnyDippingTogether,
@@ -627,13 +641,15 @@ impl EventKind {
         EventKind::NakedDancingTogether,
         EventKind::NakedMassagingTogether,
         EventKind::NakedCatchingFishTogether,
+        EventKind::BodyWashingTogether,
+        EventKind::HotTubTogether,
     ];
 
     /// The kinds under which she holds back her `sleep_together` ask (spec
-    /// 2026-11-26 §7): the wet kinds and
-    /// `having_sex_together` (spec 2026-11-27-together-action-groups-
+    /// 2026-11-26 §7): the wet kinds, a body wash and a hot tub among them,
+    /// and `having_sex_together` (spec 2026-11-27-together-action-groups-
     /// design.md §5.2). A test pins it to `is_wet`.
-    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 13] = [
+    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 15] = [
         EventKind::BathingTogether,
         EventKind::ShoweringTogether,
         EventKind::HotSpringTogether,
@@ -647,6 +663,8 @@ impl EventKind {
         EventKind::FreeDivingTogether,
         EventKind::NakedSurfingTogether,
         EventKind::NakedHotSpringTogether,
+        EventKind::BodyWashingTogether,
+        EventKind::HotTubTogether,
     ];
 
     /// The kinds that are sex: any row of one, ever, ends her virginity
@@ -851,6 +869,8 @@ impl EventKind {
             EventKind::CatchingFishTogether => "catching_fish_together",
             EventKind::NakedCatchingFishTogether => "naked_catching_fish_together",
             EventKind::EatingSeafoodTogether => "eating_seafood_together",
+            EventKind::BodyWashingTogether => "body_washing_together",
+            EventKind::HotTubTogether => "hot_tub_together",
         }
     }
 
@@ -963,6 +983,8 @@ impl EventKind {
             | CarBuyingTogether
             | BarbecuingTogether
             | EatingSeafoodTogether
+            | BodyWashingTogether
+            | HotTubTogether
             | CustomTogether => EventCategory::Short,
             AsleepTogether
             | FightingTogether
@@ -1108,7 +1130,10 @@ impl EventKind {
     /// group holds swim, scuba dive, surf and windsurf and fourteen kinds done
     /// on land (spec 2026-12-14-outdoor-group-design.md §2). The naturism
     /// counterparts of thrill and outdoor kinds (skinny dip, free diving,
-    /// naked surf, naked ski and the rest) stay in the naturism group. `None` for every kind no together action places.
+    /// naked surf, naked ski and the rest) stay in the naturism group, which
+    /// also holds a shower, a bath, a body wash and a hot tub (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3). `None` for
+    /// every kind no together action places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {
@@ -1126,7 +1151,9 @@ impl EventKind {
             | NakedHotSpringTogether
             | NakedDancingTogether
             | NakedMassagingTogether
-            | NakedCatchingFishTogether => Some(ActionGroup::Nude),
+            | NakedCatchingFishTogether
+            | BodyWashingTogether
+            | HotTubTogether => Some(ActionGroup::Nude),
             AdventuringTogether
             | CommittingCrimeTogether
             | PlayingWithFireTogether
@@ -1185,6 +1212,8 @@ impl EventKind {
                 | FreeDivingTogether
                 | NakedSurfingTogether
                 | NakedHotSpringTogether
+                | BodyWashingTogether
+                | HotTubTogether
         )
     }
 
@@ -1298,6 +1327,8 @@ impl EventKind {
     /// `on_high_speed_rail_together` (spec 2026-12-06-together-actions-dances-
     /// items-habits-and-lucky-color-design.md §2.1) and `on_a_taxi` (spec
     /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5);
+    /// `hot_tub_together` fits the worlds `disco_together` does (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §6);
     /// `on_the_road` fits only `fantasy`, where the vehicles do not exist
     /// (spec 2026-11-19-vehicles-actions-species-design.md §3), and so do
     /// `on_a_carriage` (spec 2026-12-08-card-v1-5-persona-keys-weather-rides-
@@ -1307,7 +1338,7 @@ impl EventKind {
     /// `communist_utopia`, `drowned_world` and `last_train`, and no fantasy
     /// world (spec 2026-12-09-world-classes-six-together-actions-
     /// leaf-makeup-thunder-design.md §4.3). The other worlds each have or
-    /// lack each of those twenty-eight kinds (spec 2026-12-09-card-v1-6-1-
+    /// lack each kind of [`WORLD_BOUND`] (spec 2026-12-09-card-v1-6-1-
     /// design.md §7.3; spec 2026-12-10-break-up-chemistry-ex-relations-
     /// seven-actions-and-card-v1-6-2-worlds-design.md §6.1), written as their
     /// class's base and each world's difference (§2 of the world-classes
@@ -1527,6 +1558,8 @@ fn rule(kind: EventKind) -> Rule {
         CatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
         NakedCatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
         EatingSeafoodTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        BodyWashingTogether => (0.0, 0, Lasts::Minutes(30)),
+        HotTubTogether => (0.0, 0, Lasts::Minutes(30)),
     };
     Rule {
         weight,
@@ -1579,7 +1612,7 @@ impl Health {
 
 /// The kinds bound to a world: each fits only the worlds that have it
 /// (`Setting::has_bound`). Every other kind fits every world.
-const WORLD_BOUND: [EventKind; 31] = {
+const WORLD_BOUND: [EventKind; 32] = {
     use EventKind::*;
     [
         PoliceEncounter,
@@ -1604,6 +1637,7 @@ const WORLD_BOUND: [EventKind; 31] = {
         AdmiringArt,
         CyclingTogether,
         DiscoTogether,
+        HotTubTogether,
         HouseViewingTogether,
         OnHighSpeedRailTogether,
         OnTheRoad,
@@ -2179,6 +2213,7 @@ impl Setting {
                 OnAPlane,
                 Driving,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
                 WatchingTv,
@@ -2202,6 +2237,7 @@ impl Setting {
                 OnAPlane,
                 Driving,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 WatchingTv,
                 ListeningToRadio,
@@ -2213,6 +2249,7 @@ impl Setting {
                 TakingSelfie,
                 Gaming,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 WatchingTv,
             ],
@@ -2378,10 +2415,10 @@ impl WorldClass {
     /// The bound kinds every world of the class has unless it removes them
     /// (§2.2): the list of its namesake world, and `car_buying_together` in
     /// every class but fantasy (§4.3). The nature class has `modern`'s
-    /// without the disco, the high-speed rail, the gallery and the house
-    /// viewing, and with the road on foot and the carriage (spec 2026-12-10-
-    /// one-pass-over-the-worlds-the-nature-class-world-rules-four-give-items-
-    /// and-two-life-events-design.md §4.1).
+    /// without the disco, the high-speed rail, the gallery, the house viewing
+    /// and the hot tub, and with the road on foot and the carriage (spec
+    /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
+    /// give-items-and-two-life-events-design.md §4.1).
     fn base(self) -> &'static [EventKind] {
         use EventKind::*;
         match self {
@@ -2408,6 +2445,7 @@ impl WorldClass {
                 AdmiringArt,
                 CyclingTogether,
                 DiscoTogether,
+                HotTubTogether,
                 HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 CarBuyingTogether,
@@ -2459,6 +2497,7 @@ impl WorldClass {
                 AdmiringArt,
                 CyclingTogether,
                 DiscoTogether,
+                HotTubTogether,
                 HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
@@ -4945,7 +4984,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 92);
-        assert_eq!(EventKind::SPECIAL.len(), 69);
+        assert_eq!(EventKind::SPECIAL.len(), 71);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -7244,6 +7283,7 @@ mod tests {
                         | WatchingTv
                         | ListeningToRadio
                         | ReadingNewspaper
+                        | HotTubTogether
                 )
             {
                 continue;
@@ -7550,6 +7590,8 @@ mod tests {
                 NakedDancingTogether,
                 NakedMassagingTogether,
                 NakedCatchingFishTogether,
+                BodyWashingTogether,
+                HotTubTogether,
             ]
         );
         assert_eq!(
@@ -7567,7 +7609,9 @@ mod tests {
                 SkinnyDippingTogether,
                 FreeDivingTogether,
                 NakedSurfingTogether,
-                NakedHotSpringTogether
+                NakedHotSpringTogether,
+                BodyWashingTogether,
+                HotTubTogether,
             ]
         );
         // Both are what the group and water properties derive (spec
@@ -7616,7 +7660,9 @@ mod tests {
                 SkinnyDippingTogether,
                 FreeDivingTogether,
                 NakedSurfingTogether,
-                NakedHotSpringTogether
+                NakedHotSpringTogether,
+                BodyWashingTogether,
+                HotTubTogether,
             ]
         );
         let pairs = [
@@ -7783,7 +7829,7 @@ mod tests {
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
     /// design.md §5.
-    const MODERN_ONLY: [EventKind; 28] = [
+    const MODERN_ONLY: [EventKind; 29] = [
         OnATaxi,
         OnACruise,
         OnABus,
@@ -7812,6 +7858,7 @@ mod tests {
         WatchingTv,
         ListeningToRadio,
         ReadingNewspaper,
+        HotTubTogether,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
@@ -11019,7 +11066,7 @@ mod tests {
         assert_eq!(TakenAway.as_str(), "taken_away");
         assert_eq!(EventKind::parse("taken_away"), Some(TakenAway));
         assert!(EventKind::SPECIAL.contains(&TakenAway) && !EventKind::ALL.contains(&TakenAway));
-        assert_eq!(EventKind::SPECIAL.len(), 69);
+        assert_eq!(EventKind::SPECIAL.len(), 71);
         assert_eq!(TakenAway.category(), EventCategory::Mid);
         assert_eq!(TakenAway.slot(), Slot::Foreground);
         assert_eq!(TakenAway.place(), Place::Neutral);
@@ -11195,7 +11242,7 @@ mod tests {
                 assert_eq!(kind.fits(Worlds::of(&[s])), want, "{kind:?} in [{s:?}]");
             }
         }
-        assert_eq!(WORLD_BOUND.len(), 31);
+        assert_eq!(WORLD_BOUND.len(), 32);
         // Television is wherever video games are, and in `atompunk`.
         for s in S::ALL {
             assert_eq!(
@@ -11252,5 +11299,54 @@ mod tests {
         assert_eq!(at(&[], 0.6), Some(Creating));
         assert_eq!(at(&idea, 0.2), Some(PonderingLife));
         assert_eq!(at(&idea, 0.3), Some(Creating));
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3, §6.
+    #[test]
+    fn body_wash_and_hot_tub_are_naturism_kinds_in_water() {
+        for k in [BodyWashingTogether, HotTubTogether] {
+            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
+            assert!(k.is_wet(), "{k:?}");
+            assert!(EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&k), "{k:?}");
+            assert!(EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&k), "{k:?}");
+            assert!(
+                EventKind::SPECIAL.contains(&k) && !EventKind::ALL.contains(&k),
+                "{k:?}"
+            );
+            assert_eq!(EventKind::parse(k.as_str()), Some(k), "{k:?}");
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str(), "{k:?}");
+            assert_eq!(k.category(), EventCategory::Short, "{k:?}");
+            assert_eq!(k.place(), Place::Neutral, "{k:?}");
+            let r = rule(k);
+            assert_eq!((r.weight, r.cooldown_hours), (0.0, 0), "{k:?}");
+            for roll in [0.0, 0.5, 0.99] {
+                assert_eq!(lasts(k, roll), Duration::minutes(30), "{k:?}");
+            }
+            for rung in 0..=5 {
+                assert!(!is_told(k, rung, &PersonaTraits::default()), "rung {rung}");
+            }
+        }
+        assert_eq!(BodyWashingTogether.as_str(), "body_washing_together");
+        assert_eq!(HotTubTogether.as_str(), "hot_tub_together");
+        // A shower and a bath stay out of the list a chemistry drop ends.
+        assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&ShoweringTogether));
+        assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&BathingTogether));
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6: the hot
+    /// tub is bound to the worlds a disco is, the body wash to none.
+    #[test]
+    fn a_hot_tub_needs_a_modern_world_and_a_body_wash_does_not() {
+        assert!(HotTubTogether.fits(Setting::Modern));
+        assert!(!HotTubTogether.fits(Setting::Fantasy));
+        assert!(WORLD_BOUND.contains(&HotTubTogether));
+        for s in Setting::ALL {
+            assert_eq!(HotTubTogether.fits(s), DiscoTogether.fits(s), "{s:?}");
+            assert_eq!(
+                BodyWashingTogether.fits(s),
+                BathingTogether.fits(s),
+                "{s:?}"
+            );
+        }
     }
 }

@@ -172,6 +172,8 @@ pub enum UserActionKind {
     AskWear,
     AskWearAccessory,
     ShowerTogether,
+    BodyWashTogether,
+    HotTubTogether,
     BathTogether,
     SaunaTogether,
     ToiletTogether,
@@ -506,7 +508,8 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `catch_fish_together` → bond; `streak_together`, `hike_naked_together`,
 /// `ski_naked_together`, `ride_horse_naked_together`,
 /// `catch_fish_naked_together` and a `sex_together` with a `name` → bond and
-/// chemistry; every other physical or custom action → chemistry); a refused
+/// chemistry; every other physical or custom action, `body_wash_together` and
+/// `hot_tub_together` among them → chemistry); a refused
 /// `tip`, `bluff`, `threaten`, `trick`, `date`, `propose`, `break_up`,
 /// `challenge`, `bet`, `play_mahjong`, `play_poker`, `challenge_cooking` or
 /// `quarrel_together` costs nothing.
@@ -516,7 +519,11 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `shower_together`, `bath_together` or `sauna_together` starts a
 /// `showering_together` (30 minutes), `bathing_together` (30 minutes) or
 /// `sauna_together` (one hour) event, ending the incident under way; on a
-/// date it starts none. Twelve more together actions do the same:
+/// date it starts none. An accepted `body_wash_together` or
+/// `hot_tub_together` starts a `body_washing_together` or `hot_tub_together`
+/// event (30 minutes each) the same way; a `hot_tub_together` to a persona
+/// whose world has no hot tub, as `fantasy` has none, is refused and costs
+/// nothing. Twelve more together actions do the same:
 /// `toilet_together` → `using_toilet_together`, `smoke_together` →
 /// `smoking_together`, `smoke_weed_together` → `smoking_weed_together` and
 /// `streak_together` → `streaking_together` (30 minutes each);
@@ -548,23 +555,27 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `naked_hot_spring_together` (one hour each) and `hike_naked_together` →
 /// `naked_hiking_together` (two to three hours). A `sex_together` from a
 /// pair whose scopes are not romance-compatible is refused before the judge
-/// unless it says `ignore_orientation`; no other together action is refused
-/// for the pair's scopes. A `sex_together` may name the
+/// unless it says `ignore_orientation`; so is a `body_wash_together` or a
+/// `hot_tub_together`, whatever it says, and no other together action is
+/// refused for the pair's scopes. A pair at chemistry tier 5 counts as
+/// compatible. A `sex_together` may name the
 /// act (`name` or `name_base64`), say who leads (`active`) and what each side
 /// wears (`remain_clothing`); these shape her picture, and a read returns the
 /// act and custom clothing as base64. A `sex_together` may also say it is
 /// without protection (`protection: false`); her `risky` and `is_virgin` keys
 /// are then rolled before the judge. During her period a
 /// `sex_together`, or a together action that happens in water
-/// (`swim_together`, `hot_spring_together`, `sauna_together`,
-/// `shower_together`, `bath_together`, `skinny_dip_together`,
-/// `hot_spring_naked_together`), is refused two times in three before the
-/// judge, and that refusal costs nothing. `custom_together` asks her to do
-/// something with the user in the user's own `text` (required): accepted, it
-/// starts a `custom_together` event (one hour), and nothing rules it out
-/// before the judge; refused, it costs chemistry. The `message_id` of the
-/// event an accepted together action starts is the user's message that asked,
-/// not hers.
+/// (`swim_together`, `scuba_dive_together`, `surf_together`,
+/// `windsurf_together`, `hot_spring_together`, `sauna_together`,
+/// `shower_together`, `bath_together`, `body_wash_together`,
+/// `hot_tub_together`, `skinny_dip_together`, `free_dive_together`,
+/// `surf_naked_together`, `hot_spring_naked_together`), is refused two times
+/// in three before the judge, and that refusal costs nothing.
+/// `custom_together` asks her to do something with the user in the user's own
+/// `text` (required): accepted, it starts a `custom_together` event (one
+/// hour), and nothing rules it out before the judge; refused, it costs
+/// chemistry. The `message_id` of the event an accepted together action starts
+/// is the user's message that asked, not hers.
 /// `propose` asks her to marry the user and starts no event: it
 /// is refused unless the pair is `dating`, `fwb` or `situationship`, and
 /// accepted, the pair is `engaged`. `break_up` ends the relationship and
@@ -874,6 +885,8 @@ impl UserActionDto {
                 }
             }
             UserActionKind::ShowerTogether => UserAction::ShowerTogether,
+            UserActionKind::BodyWashTogether => UserAction::BodyWashTogether,
+            UserActionKind::HotTubTogether => UserAction::HotTubTogether,
             UserActionKind::BathTogether => UserAction::BathTogether,
             UserActionKind::SaunaTogether => UserAction::SaunaTogether,
             UserActionKind::ToiletTogether => UserAction::ToiletTogether,
@@ -6141,6 +6154,17 @@ mod validate_payload_tests {
                 "shower_together",
                 UserActionKind::ShowerTogether,
                 UserAction::ShowerTogether,
+            ),
+            // Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3.
+            (
+                "body_wash_together",
+                UserActionKind::BodyWashTogether,
+                UserAction::BodyWashTogether,
+            ),
+            (
+                "hot_tub_together",
+                UserActionKind::HotTubTogether,
+                UserAction::HotTubTogether,
             ),
             (
                 "bath_together",
