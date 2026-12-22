@@ -1237,11 +1237,8 @@ async fn try_step_up(
     let Some(kind) = step_up_of(bath.kind) else {
         return Ok(());
     };
-    // The event a yes would place.
-    let places = if kind == LifeChoiceKind::HotTubTogether {
-        EventKind::HotTubTogether
-    } else {
-        EventKind::BodyWashingTogether
+    let Some(places) = kind.step_up_event() else {
+        return Ok(());
     };
     if !places.fits(crate::prompt::persona_traits(persona).setting)
         || step_up_draw(bath.id) >= affinity.goodwill
@@ -4079,6 +4076,16 @@ mod tests {
             .unwrap();
         }
 
+        /// Change the kind of the accepted ask that placed the event `id`.
+        async fn placed_by(&self, id: u128, kind: &str) {
+            sqlx::query("UPDATE engine.life_choices SET kind = $2 WHERE event_id = $1")
+                .bind(Uuid::from_u128(id))
+                .bind(kind)
+                .execute(&self.pool)
+                .await
+                .unwrap();
+        }
+
         /// Her `bathe_together` ask in `session_id`, accepted when the event
         /// `id` began, which it placed.
         async fn her_ask_placed(&self, session_id: Uuid, id: u128) {
@@ -4178,6 +4185,21 @@ mod tests {
         assert!(s.kinds().await.is_empty());
 
         s.her_ask_placed(s.session_id, QUARTER).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
+    }
+
+    /// A shower an accepted ask of another kind placed offers nothing; the
+    /// same row as a `bathe_together` does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_offer_for_a_shower_another_kind_of_ask_placed(pool: PgPool) {
+        let (state, _mock) = offer_env(&pool).await;
+        let s = her_bath_scene(&pool, EventKind::ShoweringTogether, QUARTER, 1.0).await;
+        s.placed_by(QUARTER, "sleep_together").await;
+        s.turn(&state, SEEN).await;
+        assert!(s.pending_kinds().await.is_empty(), "sleep_together's");
+
+        s.placed_by(QUARTER, "bathe_together").await;
         s.turn(&state, SEEN).await;
         assert_eq!(s.pending_kinds().await, ["body_wash_together"]);
     }

@@ -20,6 +20,10 @@
 //! - `travel_together`: an accept starts a trip; a decline changes nothing.
 //! - `bathe_together`: an accept starts a 30-minute shower or bath together,
 //!   one or the other at even odds; a decline changes nothing.
+//! - `body_wash_together`, `hot_tub_together`: an accept starts 30 minutes of
+//!   washing each other or of a hot tub together, in place of the shower or
+//!   the bath under way; a decline changes nothing (spec
+//!   2026-12-22-body-wash-and-hot-tub-together-design.md §4.2).
 //! - `eat_together`: an accept starts an hour of eating together; a decline
 //!   changes nothing.
 //! - `formal_dinner`: an accept starts two to three hours of a formal dinner
@@ -115,9 +119,10 @@ pub struct LifeChoiceRespondRequest {
     pub affinity_scope: Option<AffinityScopeDto>,
     #[serde(default)]
     pub audit: Option<LlmAuditDto>,
-    /// The caller handles images: an accepted `bathe_together` then carries
-    /// her picture, when the deployment configures
-    /// `[tasks.chat_image_prompt_compose]`. Absent: words only.
+    /// The caller handles images: an accepted `bathe_together`,
+    /// `body_wash_together` or `hot_tub_together` then carries her picture,
+    /// when the deployment configures `[tasks.chat_image_prompt_compose]`.
+    /// Absent: words only.
     #[serde(default)]
     pub image: Option<EventImageParams>,
     /// Answer as a server-sent event stream instead of JSON; an
@@ -141,7 +146,9 @@ pub struct LifeChoiceRespondResponse {
     /// `partner_up`, `propose` or `break_up` answer moved.
     pub affinity: AffinitySnapshot,
     /// The trip a `travel_together` accept started, the shower or bath a
-    /// `bathe_together` accept started, the `having_sex_together` a
+    /// `bathe_together` accept started, the `body_washing_together` a
+    /// `body_wash_together` accept started, the `hot_tub_together` a
+    /// `hot_tub_together` accept started, the `having_sex_together` a
     /// `sleep_together` accept started, the `asleep_together` a
     /// `fall_asleep_together` accept started, the `eating_together` an
     /// `eat_together` accept started, or the `formal_dinner_together` a
@@ -151,8 +158,9 @@ pub struct LifeChoiceRespondResponse {
     /// answer.
     pub event: Option<EventView>,
     /// Her picture on the message, the restore route's payload: on an
-    /// accepted `bathe_together` whose request carries `image`. Absent when
-    /// the message carries none, or its composed prompt was never recorded.
+    /// accepted `bathe_together`, `body_wash_together` or `hot_tub_together`
+    /// whose request carries `image`. Absent when the message carries none, or
+    /// its composed prompt was never recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_request: Option<ImageRequestPayloadResponse>,
 }
@@ -165,8 +173,9 @@ pub struct LifeChoiceReceiptDto {
     pub id: Uuid,
     /// `confess`, `partner_up`, `propose`, `break_up`, `sleep_together`,
     /// `fall_asleep_together`, `travel_together`, `bathe_together`,
-    /// `eat_together`, `formal_dinner` or `bail_out`; on older rows, the
-    /// retired `ask_for_space`.
+    /// `body_wash_together`, `hot_tub_together`, `eat_together`,
+    /// `formal_dinner` or `bail_out`; on older rows, the retired
+    /// `ask_for_space`.
     pub kind: String,
     /// `pending`, `accepted`, `declined`, `ignored`, or `expired` for a
     /// `pending` choice past its 24 hours.
@@ -274,6 +283,12 @@ fn invalid_payload(message: String) -> AppError {
 /// odds, costing nothing; an incident under way ends. A decline costs
 /// nothing.
 ///
+/// `body_wash_together` and `hot_tub_together`, which she asks during the
+/// shower or the bath a `bathe_together` accept started: an accept starts a
+/// `body_washing_together` or a `hot_tub_together` incident of 30 minutes now,
+/// costing nothing; an incident under way, the shower or the bath included,
+/// ends. A decline costs nothing, and the shower or the bath goes on.
+///
 /// `eat_together`: an accept starts an `eating_together` incident of one hour
 /// now, costing nothing; an incident under way ends. A decline costs nothing.
 ///
@@ -289,14 +304,15 @@ fn invalid_payload(message: String) -> AppError {
 /// Either way she then answers in one proactive message, persisted like any
 /// reply and returned; if that generation fails the call still succeeds with
 /// `message: null`. `event` is `null` for every answer but a
-/// `travel_together`, `bathe_together`, `sleep_together`,
-/// `fall_asleep_together`, `eat_together` or `formal_dinner` accept and a
-/// `bail_out` decline.
+/// `travel_together`, `bathe_together`, `body_wash_together`,
+/// `hot_tub_together`, `sleep_together`, `fall_asleep_together`,
+/// `eat_together` or `formal_dinner` accept and a `bail_out` decline.
 ///
 /// With `image` in the request and `[tasks.chat_image_prompt_compose]`
-/// configured, her reply to an accepted `bathe_together` carries her picture,
-/// composed from what she says and the shower or bath the answer started:
-/// `image_request` on the response. A composition that fails leaves her words
+/// configured, her reply to an accepted `bathe_together`,
+/// `body_wash_together` or `hot_tub_together` carries her picture, composed
+/// from what she says and the incident the answer started: `image_request` on
+/// the response. A composition that fails leaves her words
 /// without a picture. `image` on any other answer is accepted and unused.
 ///
 /// `409` when the choice is no longer pending: answered already (an ordinary
@@ -507,10 +523,10 @@ async fn resolve_choice(
     let Some(choice) = LifeChoiceRepo::resolve_in_tx(&mut tx, choice_id, status, now).await? else {
         return Err(closed());
     };
-    // The event an accept starts: a trip, a shower or a bath, sex, falling
-    // asleep together, a meal or a formal dinner; and the one a decline
-    // starts: twelve hours taken away, when she is not bailed out. A running
-    // incident ends; a background keeps going.
+    // The event an accept starts: a trip, a shower or a bath, a step up from
+    // it, sex, falling asleep together, a meal or a formal dinner; and the one
+    // a decline starts: twelve hours taken away, when she is not bailed out. A
+    // running incident ends; a background keeps going.
     let placed = match (kind, req.response) {
         (LifeChoiceKind::TravelTogether, LifeChoiceAnswer::Accept) => Some((
             EventKind::TravelingTogether,
@@ -525,6 +541,12 @@ async fn resolve_choice(
             };
             Some((washing, events::lasts(washing, rand::random())))
         }
+        (
+            LifeChoiceKind::BodyWashTogether | LifeChoiceKind::HotTubTogether,
+            LifeChoiceAnswer::Accept,
+        ) => kind
+            .step_up_event()
+            .map(|e| (e, events::lasts(e, rand::random()))),
         (LifeChoiceKind::SleepTogether, LifeChoiceAnswer::Accept) => Some((
             EventKind::HavingSexTogether,
             events::lasts(EventKind::HavingSexTogether, rand::random()),
@@ -693,14 +715,14 @@ async fn resolve_choice(
         }
         (kind, _) => LifeChoiceCue::Answered { kind, accepted },
     };
-    // Her picture on an accepted bath, for a caller that handles images, when
-    // the deployment configures the composer (spec
+    // Her picture on an accepted bath or step up from it, for a caller that
+    // handles images, when the deployment configures the composer (spec
     // 2026-12-22-life-choices-2-0-design.md §10).
     let image = req
         .image
         .clone()
         .filter(|_| {
-            kind == LifeChoiceKind::BatheTogether
+            kind.is_bath()
                 && accepted
                 && crate::pipeline::stream::image_capability_available(true, &state.model_config)
         })
@@ -1839,6 +1861,166 @@ mod tests {
         let stored = s.ends_at("having_sex_together").await;
         assert_eq!(stored, sex_ends, "the sex goes on");
         assert!(stored > Utc::now());
+    }
+
+    /// Her offer to step the bath under way up (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §4).
+    struct StepUp {
+        offer: &'static str,
+        /// The kind under way when she asks, and the one an accept places.
+        under_way: &'static str,
+        placed: &'static str,
+        /// What she is doing once it is placed.
+        doing: &'static str,
+        yes: &'static str,
+        no: &'static str,
+    }
+
+    const BODY_WASH: StepUp = StepUp {
+        offer: "body_wash_together",
+        under_way: "showering_together",
+        placed: "body_washing_together",
+        doing: "和对方一起洗泡泡浴，用身体帮彼此搓洗",
+        yes: "（对方答应了，你现在用自己的身体帮对方打泡沫、搓洗。）",
+        no: "（对方没有答应，你们继续一起淋浴。）",
+    };
+    const HOT_TUB: StepUp = StepUp {
+        offer: "hot_tub_together",
+        under_way: "bathing_together",
+        placed: "hot_tub_together",
+        doing: "和对方一起泡按摩浴缸",
+        yes: "（对方答应了，你们现在一起泡在按摩浴缸的水流里。）",
+        no: "（对方没有答应，你们继续一起泡澡。）",
+    };
+
+    impl Scene {
+        /// The shower or bath 12 minutes in, with her offer 5 minutes old;
+        /// returns the choice.
+        async fn offer(&self, step: &StepUp) -> Uuid {
+            let started = recent(12);
+            self.put(step.under_way, started, started + Duration::minutes(30))
+                .await;
+            self.ask_kind(step.offer, recent(5)).await
+        }
+    }
+
+    /// An accepted offer starts the step-up now for 30 minutes and ends what
+    /// was under way, at no cost; her reply reads the yes.
+    async fn accept_steps_up(pool: &PgPool, step: StepUp) {
+        let mock = companion_mock(Some("来吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(pool).await;
+        let choice = s.offer(&step).await;
+        let axes = s.axes().await;
+        let now = recent(0);
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        assert_eq!(out.status, "accepted");
+        let event = serde_json::to_value(out.event.expect("the step-up")).unwrap();
+        assert_eq!(event["kind"], json!(step.placed));
+        assert_eq!(event["offline"], json!(false));
+        let events = s.events().await;
+        assert_eq!(events.len(), 2, "{events:?}");
+        let (id, kind, key, _, started_at, ends_at, _) = events[1].clone();
+        assert_eq!(kind, step.placed);
+        assert_eq!(key, format!("life_choice:{choice}:{kind}"));
+        assert_eq!(started_at, now);
+        assert_eq!(ends_at - started_at, Duration::minutes(30));
+        assert_eq!(s.ends_at(step.under_way).await, now, "it ends");
+        assert_eq!(
+            s.row(choice).await,
+            ("accepted".into(), Some(now), Some(id))
+        );
+        assert_eq!(s.axes().await, axes);
+        assert_eq!(s.tiers().await, (3, 4));
+        assert!(s.drops().await.is_empty());
+        let c = calls(&mock).await;
+        assert_eq!(c.len(), 1);
+        assert_eq!(last_user_turn(&c[0]), json!(step.yes));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_her_body_wash_offer_replaces_the_shower(pool: PgPool) {
+        accept_steps_up(&pool, BODY_WASH).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepting_her_hot_tub_offer_replaces_the_bath(pool: PgPool) {
+        accept_steps_up(&pool, HOT_TUB).await;
+    }
+
+    /// A no moves no line and places nothing, and the shower or bath keeps its
+    /// stored end.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn declining_her_offer_costs_nothing_and_the_bath_goes_on(pool: PgPool) {
+        let mock = companion_mock(Some("好吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for step in [BODY_WASH, HOT_TUB] {
+            let s = scene(&pool).await;
+            let choice = s.offer(&step).await;
+            let axes = s.axes().await;
+            let events = s.events().await;
+            let now = recent(0);
+
+            let out = s
+                .respond(&state, choice, LifeChoiceAnswer::Decline, now)
+                .await
+                .unwrap();
+
+            assert_eq!(out.status, "declined", "{}", step.offer);
+            assert!(out.event.is_none(), "{}", step.offer);
+            assert_eq!(s.events().await, events, "{}", step.offer);
+            assert_eq!(
+                s.row(choice).await,
+                ("declined".into(), Some(now), None),
+                "{}",
+                step.offer
+            );
+            assert_eq!(s.axes().await, axes, "{}", step.offer);
+            assert_eq!(s.tiers().await, (3, 4), "{}", step.offer);
+            assert!(s.drops().await.is_empty(), "{}", step.offer);
+            assert_eq!(
+                last_user_turn(calls(&mock).await.last().unwrap()),
+                json!(step.no)
+            );
+        }
+    }
+
+    /// The offer outlives the shower or bath it was made in: a yes still
+    /// starts the step-up, and a no changes nothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_offer_answered_after_the_bath_ended_still_starts_the_step_up(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for step in [BODY_WASH, HOT_TUB] {
+            for response in [LifeChoiceAnswer::Accept, LifeChoiceAnswer::Decline] {
+                let s = scene(&pool).await;
+                let ended = recent(10);
+                s.put(step.under_way, ended - Duration::minutes(30), ended)
+                    .await;
+                let choice = s.ask_kind(step.offer, recent(20)).await;
+                let now = recent(0);
+
+                let out = s.respond(&state, choice, response, now).await.unwrap();
+
+                let events = s.events().await;
+                if response == LifeChoiceAnswer::Accept {
+                    assert!(out.event.is_some(), "{}", step.offer);
+                    assert_eq!(events.len(), 2, "{events:?}");
+                    assert_eq!(events[1].1, step.placed);
+                    assert_eq!(events[1].4, now);
+                    assert_eq!(events[1].5, now + Duration::minutes(30));
+                } else {
+                    assert!(out.event.is_none(), "{}", step.offer);
+                    assert_eq!(events.len(), 1, "{events:?}");
+                }
+                assert_eq!(s.ends_at(step.under_way).await, ended, "{}", step.offer);
+            }
+        }
     }
 
     /// Declining the invitation costs chemistry one tier and nothing else:
@@ -3178,6 +3360,25 @@ mod tests {
         assert_eq!(seen.len(), 2, "both a shower and a bath: {seen:?}");
     }
 
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_offer_is_an_erotic_moment(pool: PgPool) {
+        let mock = companion_mock(Some("来吧。")).await;
+        let state = with_tones(
+            with_companion(test_state(pool.clone()), &mock.uri()),
+            "{ erotic = 1.0 }",
+        );
+        for step in [BODY_WASH, HOT_TUB] {
+            let s = scene(&pool).await;
+            let choice = s.offer(&step).await;
+            s.respond_scoped(&state, choice, LifeChoiceAnswer::Accept)
+                .await;
+            let system = last_system(&mock).await;
+            assert_erotic(&system, EROTIC_LINES[1]);
+            assert!(system.contains(step.doing), "{}: {system}", step.offer);
+            assert_eq!(s.reply_tone().await.as_deref(), Some("erotic"));
+        }
+    }
+
     /// A fixed moment has no chemistry floor for a persona who is not a
     /// virgin: a bath accepted at tier 2 reads the tier-3 line.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -3238,6 +3439,8 @@ mod tests {
         for (kind, response) in [
             ("sleep_together", LifeChoiceAnswer::Decline),
             ("bathe_together", LifeChoiceAnswer::Decline),
+            ("body_wash_together", LifeChoiceAnswer::Decline),
+            ("hot_tub_together", LifeChoiceAnswer::Decline),
             ("fall_asleep_together", LifeChoiceAnswer::Accept),
         ] {
             let s = scene(&pool).await;
@@ -3511,6 +3714,83 @@ mod tests {
         assert!(out.image_request.is_none());
         assert!(s.life_choice_rows().await[0].2.get("image").is_none());
         assert!(composer_calls(&mock).await.is_empty());
+    }
+
+    /// An accepted offer's picture reads the step-up as what she is doing, in
+    /// the JSON answer and on the stream; without `image`, or on a decline,
+    /// there is none.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_offer_carries_her_picture(pool: PgPool) {
+        for step in [BODY_WASH, HOT_TUB] {
+            let mock = companion_mock(Some("来吧。")).await;
+            mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+            let state = with_composer(test_state(pool.clone()), &mock.uri());
+
+            for req in [
+                answer(LifeChoiceAnswer::Accept),
+                answer_with_image(LifeChoiceAnswer::Decline),
+            ] {
+                let s = scene(&pool).await;
+                let choice = s.offer(&step).await;
+                let out = s.respond_with(&state, choice, req).await;
+                assert!(out.message.is_some(), "{}", step.offer);
+                assert!(out.image_request.is_none(), "{}", step.offer);
+                assert!(s.life_choice_rows().await[0].2.get("image").is_none());
+                assert!(composer_calls(&mock).await.is_empty(), "{}", step.offer);
+            }
+
+            let s = scene(&pool).await;
+            let choice = s.offer(&step).await;
+            let out = s
+                .respond_with(&state, choice, answer_with_image(LifeChoiceAnswer::Accept))
+                .await;
+            let message = out.message.expect("her words");
+            let request = out.image_request.expect("her picture");
+            assert_eq!(request.message_id, message.message_id);
+            assert!(s.life_choice_rows().await[0].2.get("image").is_some());
+            let composer = composer_calls(&mock).await;
+            assert_eq!(composer.len(), 1, "{}", step.offer);
+            let payload = composer[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let state_block = payload
+                .split_once("[此刻状态]\n")
+                .unwrap_or_else(|| panic!("no state: {payload}"))
+                .1
+                .split("\n[")
+                .next()
+                .unwrap();
+            assert!(state_block.contains(step.doing), "{payload}");
+
+            let mock = MockServer::start().await;
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains("you are a companion"))
+                .respond_with(upstream_sse(&["来", "吧。"]))
+                .mount(&mock)
+                .await;
+            mount_composer(&mock, "she smiles in the steam", "一起洗").await;
+            let state = with_composer(test_state(pool.clone()), &mock.uri());
+            let s = scene(&pool).await;
+            let choice = s.offer(&step).await;
+            let resp = respond_stream_at(
+                &state,
+                s.session_id,
+                choice,
+                s.user_id,
+                answer_with_image(LifeChoiceAnswer::Accept),
+                recent(0),
+            )
+            .await
+            .unwrap();
+            let frames = read_sse(resp).await;
+            let types = frame_types(&frames);
+            assert_eq!(
+                &types[types.len() - 3..],
+                ["done", "image_request", "final"],
+                "{frames:?}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

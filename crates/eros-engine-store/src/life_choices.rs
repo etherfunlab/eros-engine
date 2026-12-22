@@ -7,6 +7,7 @@ use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use eros_engine_core::events::EventKind;
 use eros_engine_core::relationship::StatusAsk;
 
 use crate::chat::ProactiveInsert;
@@ -125,6 +126,28 @@ impl LifeChoiceKind {
             Self::BreakUp => Some(StatusAsk::BreakUp),
             _ => None,
         }
+    }
+
+    /// The event an accepted offer to step up her bath starts (spec
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §4.2):
+    /// `body_washing_together` for `body_wash_together`, `hot_tub_together`
+    /// for `hot_tub_together`. `None` for every kind that is no such offer.
+    pub fn step_up_event(self) -> Option<EventKind> {
+        match self {
+            Self::BodyWashTogether => Some(EventKind::BodyWashingTogether),
+            Self::HotTubTogether => Some(EventKind::HotTubTogether),
+            _ => None,
+        }
+    }
+
+    /// The kinds that ask the user to bathe with her: `bathe_together`,
+    /// `body_wash_together` or `hot_tub_together`. Her reply to an accept can
+    /// carry her picture and is an `erotic` moment.
+    pub fn is_bath(self) -> bool {
+        matches!(
+            self,
+            Self::BatheTogether | Self::BodyWashTogether | Self::HotTubTogether
+        )
     }
 
     /// The kinds put only to a romantically compatible pair:
@@ -697,6 +720,39 @@ mod tests {
             (LifeChoiceKind::BailOut, None),
         ] {
             assert_eq!(kind.status_ask(), ask, "{kind:?}");
+        }
+    }
+
+    /// The two offers each name their event; her bath ask is a bath but no
+    /// step-up, and no other kind is either.
+    #[test]
+    fn step_up_event_and_is_bath_cover_the_bathing_kinds() {
+        for (kind, event, bath) in [
+            (
+                LifeChoiceKind::BodyWashTogether,
+                Some(EventKind::BodyWashingTogether),
+                true,
+            ),
+            (
+                LifeChoiceKind::HotTubTogether,
+                Some(EventKind::HotTubTogether),
+                true,
+            ),
+            (LifeChoiceKind::BatheTogether, None, true),
+            (LifeChoiceKind::AskForSpace, None, false),
+            (LifeChoiceKind::SleepTogether, None, false),
+            (LifeChoiceKind::FallAsleepTogether, None, false),
+            (LifeChoiceKind::Propose, None, false),
+            (LifeChoiceKind::Confess, None, false),
+            (LifeChoiceKind::PartnerUp, None, false),
+            (LifeChoiceKind::BreakUp, None, false),
+            (LifeChoiceKind::TravelTogether, None, false),
+            (LifeChoiceKind::EatTogether, None, false),
+            (LifeChoiceKind::FormalDinner, None, false),
+            (LifeChoiceKind::BailOut, None, false),
+        ] {
+            assert_eq!(kind.step_up_event(), event, "{kind:?}");
+            assert_eq!(kind.is_bath(), bath, "{kind:?}");
         }
     }
 

@@ -221,8 +221,8 @@ model_name_display_override = true
 # a romantically compatible pair outside a cold war: her reply to an accepted
 # sex_together, her reply to an accepted french_kiss, tease, lick, touch or
 # ask_massage (the gestures with the passion attribute), her reply to an
-# accepted sleep_together or bathe_together ask, and the start message of
-# sudden_desire. A persona whose
+# accepted sleep_together, bathe_together, body_wash_together or
+# hot_tub_together ask, and the start message of sudden_desire. A persona whose
 # art_metadata.sex_addict is true also draws it 1 time in 8 on an everyday
 # 1:1 text turn from chemistry tier 3, whatever the value. A persona whose
 # art_metadata.is_virgin is true is never erotic below chemistry tier 4. An

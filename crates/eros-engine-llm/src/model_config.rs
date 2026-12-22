@@ -836,11 +836,11 @@ pub struct Tones {
     pub focused: f64,
     /// Probability that one of the three fixed moments is written in the
     /// `erotic` tone: her reply to an accepted `sex_together`, her reply to an
-    /// accepted `sleep_together` or `bathe_together` ask, the `sudden_desire`
-    /// message. In everyday chat a `sex_addict = true` persona draws it at a
-    /// fixed 1/8 once this key is above `0.0` (spec
-    /// 2026-11-27-erotic-tone-design.md §4, §5). Legal range `[0.0, 1.0]`,
-    /// enforced by `validate_tones`; `0.0` is off.
+    /// accepted `sleep_together`, `bathe_together`, `body_wash_together` or
+    /// `hot_tub_together` ask, the `sudden_desire` message. In everyday chat a
+    /// `sex_addict = true` persona draws it at a fixed 1/8 once this key is
+    /// above `0.0` (spec 2026-11-27-erotic-tone-design.md §4, §5). Legal range
+    /// `[0.0, 1.0]`, enforced by `validate_tones`; `0.0` is off.
     #[serde(default)]
     pub erotic: f64,
     /// Probability that a 1:1 text turn without a user action is written in

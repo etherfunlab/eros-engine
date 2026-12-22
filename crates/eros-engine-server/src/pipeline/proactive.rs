@@ -333,19 +333,20 @@ impl LifeChoiceCue {
 impl Occasion {
     /// Whether this message is one of the `erotic` tone's fixed moments
     /// (spec 2026-11-27-erotic-tone-design.md §4): the `sudden_desire`
-    /// message, or her reply to an accepted `sleep_together` or
-    /// `bathe_together` ask (a bath that turned out a shower included).
+    /// message, or her reply to an accepted `sleep_together`,
+    /// `bathe_together` (a bath that turned out a shower included),
+    /// `body_wash_together` or `hot_tub_together` ask.
     fn erotic_moment(&self) -> bool {
         match self {
             Self::Event { kind, .. } => *kind == EventKind::SuddenDesire,
-            Self::LifeChoice(cue) => matches!(
-                cue,
-                LifeChoiceCue::ShowerAgreed
-                    | LifeChoiceCue::Answered {
-                        kind: LifeChoiceKind::SleepTogether | LifeChoiceKind::BatheTogether,
-                        accepted: true,
-                    }
-            ),
+            Self::LifeChoice(cue) => match cue {
+                LifeChoiceCue::ShowerAgreed => true,
+                LifeChoiceCue::Answered {
+                    kind,
+                    accepted: true,
+                } => *kind == LifeChoiceKind::SleepTogether || kind.is_bath(),
+                _ => false,
+            },
             _ => false,
         }
     }

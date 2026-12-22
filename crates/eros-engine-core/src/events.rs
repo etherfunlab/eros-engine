@@ -414,14 +414,16 @@ pub enum EventKind {
     NakedCatchingFishTogether,
     EatingSeafoodTogether,
     /// She and the user wash each other with their bodies: written when she
-    /// accepts the user's `body_wash_together` (spec 2026-12-22-body-wash-and-
-    /// hot-tub-together-design.md §3). A naturism kind in water, which a
-    /// chemistry drop ends.
+    /// accepts the user's `body_wash_together`, or the user accepts her offer
+    /// of the same name (spec 2026-12-22-body-wash-and-hot-tub-together-
+    /// design.md §3, §4). A naturism kind in water, which a chemistry drop
+    /// ends.
     BodyWashingTogether,
     /// She and the user soak in a tub with water jets: written when she
-    /// accepts the user's `hot_tub_together` (spec 2026-12-22-body-wash-and-
-    /// hot-tub-together-design.md §3, §6). As `BodyWashingTogether`, and only
-    /// in a world that has a disco.
+    /// accepts the user's `hot_tub_together`, or the user accepts her offer of
+    /// the same name (spec 2026-12-22-body-wash-and-hot-tub-together-design.md
+    /// §3, §4, §6). As `BodyWashingTogether`, and only in a world that has a
+    /// disco.
     HotTubTogether,
     /// She and the user do the thing the user named: written when she
     /// accepts the user's `custom_together` (spec 2026-11-26 §8). The row's
