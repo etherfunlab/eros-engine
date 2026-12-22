@@ -4,7 +4,8 @@
 - **Status:** Approved
 - **Type:** Engine change, for the release after v3.2.0. No migration, no
   new life-choice kind, no new table. Behaviour changes: when she raises six
-  of her asks (§5 to §9). Two rows of the needs tables change (§8.3, §8.4). Wire
+  of her asks (§5 to §9), and what bathing together costs and what ends it
+  (§8.6). Two rows of the needs tables change (§8.3, §8.4). Wire
   changes, additive: the life-choice answer route takes `image` on the
   request and carries a picture request on an accepted `bathe_together`
   (§10).
@@ -57,7 +58,12 @@ places, so her ask becomes a need said out loud with an answer attached.
 - An accepted `bathe_together` ask has her send a picture with her reply.
   The other asks keep sending none.
 - `eat_together` gains a want and reads her card's clock only: a persona
-  whose card has no `timezone` does not ask, as she does not sleep.
+  whose card has no `timezone` does not ask, as she does not sleep. Nor does
+  she ask when the two have started a meal together in the last 4 hours.
+- Bathing together is an everyday activity with no sexual meaning. Her bath
+  ask follows sex and is not a new intimate request, so declining it costs
+  nothing. Her refusal of the user's shower, bath, hot spring or sauna drops
+  bond, and a fall in chemistry does not end a shower or a bath (§8.6).
 - `sleep_together` and `fall_asleep_together` gain the want "`play` or
   `elation` at `high`".
 - `fall_asleep_together` is asked only within one hour of her bedtime,
@@ -112,18 +118,18 @@ replaces the recent-turn conditions. The owner picked the first.
 | The cold war (no ask, a flag and a message) | None |
 | `bail_out` | None: it already follows an event *(author's call)* |
 | `ask_for_space` | Retired; none |
-| `eat_together` | A want, the card's clock (§7.1) |
+| `eat_together` | A want, the card's clock, no meal together just before (§7.1) |
 | `formal_dinner` | A want, the card's clock (§7.2) |
 | `travel_together` | A want (§7.3) |
 | `sleep_together` | A want (§7.4) |
 | `fall_asleep_together` | A want, her bedtime (§7.5) |
-| `bathe_together` | A new trigger, after sex together (§8); a picture on the yes (§10) |
+| `bathe_together` | A new trigger, after sex together (§8); a decline that costs nothing (§8.6); a picture on the yes (§10) |
 
 Everything not named in §6 to §10 stays: the order of the checks in
 `maybe_ask`, one pending ask per persona, no ask while apart or on a date
 or on a turn that woke her, the cold war holding the warm asks back, every
-cooldown and its length, the costs of a decline, the events an accept
-places, the ask's own words.
+cooldown and its length, the costs of a decline but the bath's, the events
+an accept places, the ask's own words.
 
 ## 6. Reading her state for an ask
 
@@ -164,9 +170,9 @@ after the reply and off its path.)*
 there, every condition that reads her state counts as met. That is the
 wants of §7, the block of §6.3 and the bath's §8.2. The conditions that do
 not read her state apply as everywhere: the card's clock for the two meals,
-her bedtime for `fall_asleep_together`, and the bath's trigger of §8.1.
-Such a deployment keeps all six asks, each under the new rules less the
-state.
+the meal together just before for `eat_together`, her bedtime for
+`fall_asleep_together`, and the bath's trigger of §8.1. Such a deployment
+keeps all six asks, each under the new rules less the state.
 
 **A deployment with the PDE judge** where a read finds no snapshot, or
 fails: no condition that reads her state is met, and none of the six kinds
@@ -203,6 +209,16 @@ Added:
   ruling)*; the fallback to the user's zone and then to SGT is removed for
   this kind and for `formal_dinner`. The hours themselves do not change,
   and do not follow `chronotype`.
+- **No meal together just before** *(owner's ruling; 4 hours is an initial
+  value)*. She does not ask when an event that is a meal together started in
+  the last 4 hours: `eating_together`, `formal_dinner_together`,
+  `eating_hotpot_together`, `barbecuing_together`, `eating_seafood_together`
+  or `cooking_together` (the together kinds need 2.0 treats as a shared
+  dish, `needs::is_shared_meal`). The instance's events are read, so any
+  session counts and so does either side's ask. The three days after an
+  answer are per session and do not see a meal the user asked for. The rule
+  reads no state, so it holds with no PDE judge too (§6.2). `formal_dinner`
+  is not held back by it.
 
 What this gives: a persona with a food habit rests with `indulgence` at
 `high`, so her meal ask is held by the hours and the three-day wait. After
@@ -269,8 +285,9 @@ no `timezone` gets neither.
 
 ## 8. The bath
 
-`bathe_together` keeps its name, its answer, its costs and the event an
-accept places (a shower or a bath at even odds). Its trigger is replaced.
+`bathe_together` keeps its name, its answer and the event an accept places
+(a shower or a bath at even odds). Its trigger is sex together (§8.1), and declining it
+costs nothing (§8.6).
 
 ### 8.1 After sex together
 
@@ -366,7 +383,35 @@ back; it is what raises it. It still holds `sleep_together` back.
 for the bath: §8.1's two conditions cover the water.
 
 An accept ends the sex event if it is still under way, as an accept ends
-any incident today.
+any incident today. A decline ends nothing (§8.6).
+
+### 8.6 Bathing together has no sexual meaning
+
+*(Owner's ruling.)* Bathing together is an everyday activity. Three rules
+follow from it:
+
+- **Declining her bath ask costs nothing.** The ask follows sex and is not a
+  new intimate request: declining it declines a bath. With no tier drop, no
+  event ends, the `having_sex_together` it follows included. Declining
+  `sleep_together`, `fall_asleep_together` or `confess` drops chemistry one
+  tier, and `propose` both lines.
+- **Refusing the user's bathing request drops bond.** A refused `shower_together`,
+  `bath_together`, `hot_spring_together` or `sauna_together` drops bond by up to one
+  tier (`UserAction::refusal_lines`), by the drop of any refused action, but
+  not one her period or the vehicle she is on refuses, which drops no line.
+  `hot_spring_naked_together` drops chemistry.
+- **A fall in chemistry does not end a shower or a bath.**
+  `EventKind::ENDS_ON_CHEMISTRY_DROP` is the passion kind and the naturism
+  kinds other than `showering_together` and `bathing_together`. A hot spring
+  and a sauna are general kinds and are not in it either.
+
+Both kinds stay in the naturism group: the `naturism` roll before the judge,
+her `emotional` reply, nothing worn in a picture, and out of the story
+director's events. They stay kinds in water: a wash (§8.1), rolled during
+her period, holding `sleep_together` back.
+
+Her own ask keeps its romance-compatible condition (§8.5) and stays an
+`erotic` moment when accepted: it comes after sex.
 
 ## 9. What a deployment will see
 
@@ -377,7 +422,11 @@ any incident today.
 - A deployment with no PDE judge: the six asks under the new clocks and the
   new bath trigger, with no condition on her state (§6.2).
 - `bathe_together` only after sex together, at most once per time and once
-  in seven days after a yes or an ignore.
+  in seven days after a yes or an ignore. A no costs nothing and ends
+  nothing.
+- No `eat_together` within 4 hours of the start of a meal together.
+- Her refusal of a shower, a bath, a hot spring or a sauna together lowers
+  bond, and a shower or a bath runs on when chemistry falls (§8.6).
 - After sex together her `[mood]` can carry the line for `elation` at `mid`,
   and after accepted sex without protection the line for `play`.
 
@@ -428,6 +477,8 @@ One pull request at a time into `dev`:
    `docs/api-reference.md` (the route's `image` and `image_request`), their `zh`
    versions, and the migration guide
    `docs/migrating/v3-2-1-life-choices-2-0.md`.
+4. **Bathing and meals.** §8.6 and the meal together of §7.1.
+5. **Docs** for 4, in the same files.
 
 The downstream client's side (sending `image` on the answer route and
 reading `image_request`; cards that should keep meal asks need a
@@ -456,6 +507,13 @@ Left to the builder, with these the design depends on:
   the window, no ask.
 - The accepted bath's `image_request` on both response forms; none without
   `image` on the request; none on a decline.
+- `eat_together`: no ask 2 hours after the start of a meal together, in this
+  session or another; an ask at 5 hours, and 2 hours after a shared drink.
+  `formal_dinner`: an ask 2 hours after a meal together.
+- A declined bath: no line moves and the sex event keeps its end.
+- The four bathing actions refused: bond; `hot_spring_naked_together`:
+  chemistry. A chemistry drop with a shower and a skinny dip under way: the
+  dip ends, the shower does not.
 - `sex_together` accepted with and without protection, and refused: `play`
   moves only on the accept without.
 
@@ -484,5 +542,9 @@ Each can be overturned without touching the rest.
 - Accepted sex without protection gives `play` +0.20, a `playful` label's
   amount, on the action's own turn (§8.4).
 - The meal hours do not follow `chronotype`.
+- What counts as a meal together (§7.1): the kinds that stand for a shared
+  dish, cooking together among them and a shared drink not; counted from the
+  event's start; across the persona's sessions, whoever asked.
+  `formal_dinner` is left out: the owner named only the everyday meal.
 - The states are read back in `maybe_ask`, not passed down from the turn:
   lazily, on the first want a trigger asks for, and once per pass.

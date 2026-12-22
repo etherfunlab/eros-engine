@@ -283,7 +283,8 @@ roll can refuse whatever the judge says
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`,
   `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`), the outdoor group's
-  `scuba_dive_together`, `surf_together` and `windsurf_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
+  `scuba_dive_together`, `surf_together` and `windsurf_together`, the bathing actions `shower_together`, `bath_together`,
+  `hot_spring_together` and `sauna_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
   `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
   `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
@@ -343,8 +344,9 @@ roll can refuse whatever the judge says
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
-  it started, a refused action's drop and an accepted break-up's cost included, ends a naturism or passion event at once
-  (`showering_together`, `bathing_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
+  it started, a refused action's drop and an accepted break-up's cost included, ends a naturism event other than
+  a shower or a bath, or a passion event, at once
+  (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
   `having_sex_together`;
@@ -379,7 +381,7 @@ a chat turn: no judge runs.
   | `break_up` | no drop of this kind: chemistry lands in tier −1 on the status write ([what a break-up costs](#what-a-break-up-costs)) | no drop |
   | `sleep_together` | no drop | chemistry |
   | `fall_asleep_together` | no drop | chemistry |
-  | `bathe_together` | no drop | chemistry |
+  | `bathe_together` | no drop | no drop |
   | `travel_together` | no drop | no drop |
   | `formal_dinner` | no drop | no drop |
   | `eat_together` | no drop | no drop |

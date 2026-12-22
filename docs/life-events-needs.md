@@ -1532,7 +1532,7 @@ action is rolled once, never twice.
 | `hotpot_together` | one more reason for its habit roll, beside `hotpot: false` and `diet: true` ([persona settings](#persona-settings)), rolled once however many apply |
 
 So she turns these down two times in three before the judge, and a refusal costs what a refusal of
-that action costs: bond for a ski, bond and chemistry for a naked ski, chemistry for the rest
+that action costs: bond for a ski, a sauna and a hot spring, bond and chemistry for a naked ski, chemistry for the rest
 ([what a refusal costs](#what-a-refusal-costs)). A persona who fears the cold and loves risk skis
 as a neutral one does: the judge decides. `fear_heat` also weighs `want_hot_spring` and `want_sauna`
 a third ([persona settings](#persona-settings)), so she seldom asks for what she then turns down;
@@ -1832,12 +1832,14 @@ the LLM judge, or when its call fails, the rule engine accepts such an action, a
 pair's naturism action included. `smoke_together`, `smoke_weed_together`, `drink_together`,
 `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
 `cook_together`, `bbq_together` and `seafood_together` take the habit roll (below). A refusal places nothing and drops the lines
-[its group gives](#what-a-refusal-costs), but for a `quarrel_together`, whose refusal drops none; an action her
+[the table below gives](#what-a-refusal-costs), but for a `quarrel_together`, whose refusal drops none; an action her
 world rules out, or one her period refuses (below), drops no line. Her own `bathe_together` ask
 ([a bath together](#a-bath-together)) reads the events these actions place: the
 `having_sex_together` of an accepted `sex_together` is what raises it, and a kind in water
-started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. Her `eat_together` and `formal_dinner` asks and their cooldowns do
-not read them either; they only wait while an event one of them placed is under way
+started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. The cooldowns of her
+`eat_together` and `formal_dinner` asks do not read them either. Both asks wait while an event one
+of them placed is under way, and `eat_together` also for 4 hours after any meal together started,
+whoever's ask placed it and in any of her sessions
 ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
 During her period ([her cycle](#her-cycle)), a `sex_together`, or a together action whose kind
@@ -2150,7 +2152,7 @@ ones. No thrill or passion kind does.
 |---|---|---|---|---|---|
 | refused before the judge for an incompatible pair | no | no | no | no | yes, unless `ignore_orientation` or [chemistry tier 5](#a-pair-at-chemistry-tier-5) |
 | her reply `emotional` (when the tone is on) | no, but `quarrel_together` | yes | no | no | yes |
-| ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes | no | no | yes |
+| ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes, except for `showering_together` and `bathing_together` | no | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | yes | no |
 | her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | the judge's, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
 | `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
@@ -2187,14 +2189,15 @@ drops none:
 |---|---|
 | `jog_together`, `hike_together`, `ski_together`, `fish_together`, `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together`, `catch_fish_together` | bond: she may simply not care for the outdoors |
 | a thrill action, an `ask_wear` of `topless` included, and `scuba_dive_together`, `surf_together` and `windsurf_together` of the outdoor group | bond |
+| `shower_together`, `bath_together`, `hot_spring_together`, `sauna_together` | bond: bathing together is an everyday activity with no sexual meaning |
 | `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together`, `catch_fish_naked_together`: the naturism counterparts of five of those outdoor nine | bond and chemistry |
 | a `sex_together` that names its act | bond and chemistry |
 | `quarrel_together` | none |
-| any other, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `bbq_together` and `seafood_together`, and every other `ask_wear` included | chemistry |
+| any other, `hot_spring_naked_together`, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `bbq_together` and `seafood_together`, and every other `ask_wear` included | chemistry |
 
 A line in tier 1 drops into tier −1, and one in its bottom tier (bond −3, chemistry −2) to its
-floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world or her
-period ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
+floor. The gate's refusal of a `sex_together` costs what the judge's would. A refusal her world, her
+period or the vehicle she is riding ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
 `chemistry`, or `both` for a two-line drop.
 
 Every refusal of an action other than `tip` and `break_up`, whoever made it and whether or not it
@@ -2599,12 +2602,13 @@ has her naked on dry land. Where the engine's line would be 什么都没穿, it 
 
 ### When chemistry falls, the intimate event ends
 
-The naturism kinds and the passion kind (`showering_together`, `bathing_together`,
-`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`,
+The naturism kinds but a shower and a bath, and the passion kind (`streaking_together`,
+`skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`,
 `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`,
 `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together` and `having_sex_together`) end when the pair's chemistry tier falls from something the user did
 after the event started. The rule reads the kind, not who asked: a row her own accepted
-`bathe_together` or `sleep_together` ask placed ends the same way.
+`sleep_together` ask placed ends the same way. `showering_together` and `bathing_together` have no
+sexual meaning and are not ended this way, whoever asked for them.
 
 - **What counts.** A chat turn's affinity write, when the turn's user message was sent after the
   event started: a refused action's tier drop is the common case, and a graded turn that carries
@@ -2615,8 +2619,8 @@ after the event started. The rule reads the kind, not who asked: a row her own a
 - **What does not.** A tier that time decay alone carried down; the turn that placed the event,
   and an earlier turn whose write lands late; a turn inside a date and a date's settlement; a drop on the bond line
   alone; a move between chemistry tier 1 and tier −1, which share a label (a fall on into tier −2
-  counts); a refusal her world or her period ruled, which drops nothing. A general, thrill or outdoor
-  together event, a song, a ski or a swim, is not ended this way.
+  counts); a refusal her world or her period ruled, which drops nothing. A shower, a bath, or a
+  general, thrill or outdoor together event, a hot spring, a ski or a swim, is not ended this way.
 - **The effect.** The foreground event of one of these kinds under way ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is
   told and no message is written; from the next turn on her state block and her pictures no
@@ -4003,8 +4007,9 @@ ask can come while they are away.
 ### A bath together
 
 `bathe_together`: she asks the user to take a bath with her. Like the romantic choices, she asks
-it only of a romantically compatible pair, a reply typed in words settles it at no cost, and only
-a decline costs anything.
+it only of a romantically compatible pair, and a reply typed in words settles it at no cost. No
+answer costs anything: bathing together is an everyday activity with no sexual meaning, and
+declining her ask declines a bath.
 
 **When she asks.** Only after sex together. The check runs after the romantic ones and before the
 formal dinner's, after every judged 1:1 text turn, over the same clear runway and right session,
@@ -4064,7 +4069,7 @@ her replies at resolution use the resolution request's own scopes.
 | path | choice status | cost | what happens | her words |
 |---|---|---|---|---|
 | accept | `accepted` | none | a `showering_together` or `bathing_together` event starts now, one or the other at even odds, returned as `event` | a generated reply on `（对方答应了和你一起洗澡，你们现在一起站在花洒下。）` for a shower, `（对方答应了和你一起洗澡，你们现在一起泡在浴缸里。）` for a bath |
-| decline | `declined` | chemistry drops one tier, as for `sleep_together` | nothing | a generated reply on `（对方没有答应和你一起洗澡，你有点失落。）` |
+| decline | `declined` | none | nothing: an incident under way goes on, a `having_sex_together` included | a generated reply on `（对方没有答应和你一起洗澡，你有点失落。）` |
 | ignore | `ignored` | none | nothing | none of its own: the turn runs as any other |
 | lapse | stays `pending`, reads as expired | none | nothing | none |
 
@@ -4132,13 +4137,18 @@ starts the meal at 02:00.
 
 **What holds her back.** Neither is asked while a together event is the foreground (the pair is
 already doing something), nor while a background other than `traveling_together` is under way
-(she is away, ill or apart). Her period holds back neither, and nor does a trip together. Held
-back, the ask only waits: nothing is settled and no cooldown starts.
+(she is away, ill or apart). Her period holds back neither, and nor does a trip together.
+`eat_together` is also not asked when the two of them started a meal together in the last 4 hours:
+an `eating_together`, `formal_dinner_together`, `eating_hotpot_together`, `barbecuing_together`,
+`eating_seafood_together` or `cooking_together`, in any session of the persona, whoever's ask
+placed it. `formal_dinner` does not read those meals. Held back, the ask only waits: nothing is
+settled and no cooldown starts.
 
 **The waits.** An answer of any kind, an accept, a decline or an ignore, holds the next ask of
 that kind back in the session; a lapse is no answer, so she may ask again on the next turn that
-qualifies. Neither reads the user's own actions: a `treat_meal` accepted yesterday does not hold
-back her `eat_together` today.
+qualifies. Neither cooldown reads the user's own actions: a `treat_meal` accepted more than 4 hours ago does not
+hold back her `eat_together`; one accepted in the last 4 hours does, as a meal together
+(above).
 
 **Her ask.** It is delivered as every ask is: her words first, then the choice row beside them,
 no tier gap, the same 24-hour window and the same `life_choice` field on the affinity delta. Her
@@ -4285,7 +4295,8 @@ choice's session with the two wordings in
   nominal deltas), `apply_turn` (what a turn's message does) and `advance` (the fold), with the
   constants of habituation, the timing signals, the mood, time away and the unanswered wait.
 - `crates/eros-engine-core/src/needs.rs`: `Habits`, `levels`, `voice` and `unvoiced` (the rhythm
-  of the needs line), `give_deltas`, `accepted_deltas` and `event_deltas` (the tables), `stored`
+  of the needs line), `give_deltas`, `accepted_deltas` and `event_deltas` (the tables),
+  `is_shared_meal` (the kinds that are a meal together), `stored`
   and `snapshot_json` (the stored form), `next_level_change`; `Want` and `wants`, what her asks
   wait for.
 - `crates/eros-engine-core/src/sleep.rs`: `Chronotype`, `windows` and `window_at`,
@@ -4317,7 +4328,8 @@ choice's session with the two wordings in
   together-action properties `together_group`, `is_wet`, `clothed_counterpart` and
   `undressed_by_fkk`, `dressing_undress` (the half undress of `doing_makeup` and
   `changing_clothes`), and the
-  lists `ENDS_ON_CHEMISTRY_DROP` and `HOLDS_BACK_INTIMATE_ASKS` derived from them.
+  lists derived from them: `ENDS_ON_CHEMISTRY_DROP`, less a shower and a bath, and
+  `HOLDS_BACK_INTIMATE_ASKS`.
 - `crates/eros-engine-core/src/types.rs`: `UserAction::together_kind`, `together_group`,
   `group`, `is_passion`, `refusal_lines` and `speaks_emotionally`; `stored_action`, the action
   with its `fkk` as the user row stores it; `WearStyle` and `wear_words`,
@@ -4339,7 +4351,7 @@ choice's session with the two wordings in
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`: the cold war, the triggers and her
   ask (`try_bail` and `arrested` for the arrest), the ignore conversion, the growth scale of a
   cold war; `her_state` and `Her`, her state as the asks read it; `card_hour`, the meal asks'
-  clock; `sex_to_wash_after`, the bath's trigger.
+  clock; `ate_together_lately`, the recent meal that holds `eat_together` back; `sex_to_wash_after`, the bath's trigger.
 - `crates/eros-engine-core/src/relationship.rs`: the statuses, `settle`, `leading_line`, the
   cold-war streak rules and `sleep_ask_is_sex`; `status_ask_streak`, `propose_hits` and
   `cold_war_end_streak`, the counts `avoidant` sets.
