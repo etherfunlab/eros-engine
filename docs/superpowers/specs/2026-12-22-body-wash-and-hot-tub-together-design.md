@@ -122,7 +122,7 @@ Each can be overturned without touching the rest.
 
 - **Length:** 30 minutes each, as a shower and a bath.
 - **Her world:** `hot_tub_together` needs a tub with water jets, so it fits
-  the worlds the existing modern-only together kinds fit; elsewhere she
+  the worlds a disco fits; elsewhere she
   refuses the user's action before the judge at no cost, as she does those,
   and never offers it. `body_wash_together` fits wherever `bath_together`
   does.
@@ -198,7 +198,7 @@ Left to the builder, with these the design depends on:
   a hot spring or a sauna still drops bond alone.
 - A chemistry drop ends each of the two under way, and does not end a shower
   or a bath.
-- `hot_tub_together` in a world that is not modern is refused at no cost,
+- `hot_tub_together` in a world it does not fit is refused at no cost,
   and never offered.
 - Her offer: raised during a shower or bath her own ask placed, with a draw
   under her goodwill; not with a draw over it; not at goodwill 0 or below;

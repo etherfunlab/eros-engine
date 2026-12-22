@@ -417,7 +417,7 @@ pub enum EventKind {
     /// with water jets: written when she accepts the user's
     /// `body_wash_together` or `hot_tub_together` (spec 2026-12-22-body-wash-
     /// and-hot-tub-together-design.md §3). The tub only in a world that has a
-    /// house viewing (§6).
+    /// disco (§6).
     BodyWashingTogether,
     HotTubTogether,
     /// She and the user do the thing the user named: written when she
@@ -1323,7 +1323,7 @@ impl EventKind {
     /// `on_high_speed_rail_together` (spec 2026-12-06-together-actions-dances-
     /// items-habits-and-lucky-color-design.md §2.1) and `on_a_taxi` (spec
     /// 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-design.md §5);
-    /// `hot_tub_together` fits the worlds `house_viewing_together` does (spec
+    /// `hot_tub_together` fits the worlds `disco_together` does (spec
     /// 2026-12-22-body-wash-and-hot-tub-together-design.md §6);
     /// `on_the_road` fits only `fantasy`, where the vehicles do not exist
     /// (spec 2026-11-19-vehicles-actions-species-design.md §3), and so do
@@ -1633,8 +1633,8 @@ const WORLD_BOUND: [EventKind; 32] = {
         AdmiringArt,
         CyclingTogether,
         DiscoTogether,
-        HouseViewingTogether,
         HotTubTogether,
+        HouseViewingTogether,
         OnHighSpeedRailTogether,
         OnTheRoad,
         OnACarriage,
@@ -2148,7 +2148,6 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            HotTubTogether,
         ];
         const CLASSICAL: &[EventKind] = &[
             WatchingShow,
@@ -2160,7 +2159,6 @@ impl Setting {
             OutShopping,
             AdmiringArt,
             HouseViewingTogether,
-            HotTubTogether,
             Showering,
         ];
         match self {
@@ -2211,6 +2209,7 @@ impl Setting {
                 OnAPlane,
                 Driving,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
                 WatchingTv,
@@ -2234,6 +2233,7 @@ impl Setting {
                 OnAPlane,
                 Driving,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 WatchingTv,
                 ListeningToRadio,
@@ -2245,6 +2245,7 @@ impl Setting {
                 TakingSelfie,
                 Gaming,
                 DiscoTogether,
+                HotTubTogether,
                 OnHighSpeedRailTogether,
                 WatchingTv,
             ],
@@ -2255,7 +2256,6 @@ impl Setting {
                 SawClothes,
                 OutShopping,
                 HouseViewingTogether,
-                HotTubTogether,
                 WantToQuitJob,
                 CarBuyingTogether,
             ],
@@ -2298,7 +2298,6 @@ impl Setting {
                 OutShopping,
                 AdmiringArt,
                 HouseViewingTogether,
-                HotTubTogether,
                 OnACarriage,
             ],
             // Every kind of the nature base but cycling, driving, the road on
@@ -2367,7 +2366,6 @@ impl Setting {
                 AdmiringArt,
                 CyclingTogether,
                 HouseViewingTogether,
-                HotTubTogether,
                 OnACarriage,
                 CarBuyingTogether,
             ],
@@ -2384,7 +2382,6 @@ impl Setting {
                 AdmiringArt,
                 CyclingTogether,
                 HouseViewingTogether,
-                HotTubTogether,
             ],
             _ => &[],
         }
@@ -2444,8 +2441,8 @@ impl WorldClass {
                 AdmiringArt,
                 CyclingTogether,
                 DiscoTogether,
-                HouseViewingTogether,
                 HotTubTogether,
+                HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 CarBuyingTogether,
                 WatchingTv,
@@ -2470,7 +2467,6 @@ impl WorldClass {
                 AdmiringArt,
                 CyclingTogether,
                 HouseViewingTogether,
-                HotTubTogether,
                 OnACarriage,
                 CarBuyingTogether,
             ],
@@ -2497,8 +2493,8 @@ impl WorldClass {
                 AdmiringArt,
                 CyclingTogether,
                 DiscoTogether,
-                HouseViewingTogether,
                 HotTubTogether,
+                HouseViewingTogether,
                 OnHighSpeedRailTogether,
                 FightingTogether,
                 CarBuyingTogether,
@@ -11334,18 +11330,14 @@ mod tests {
     }
 
     /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6: the hot
-    /// tub is bound to the worlds a house viewing is, the body wash to none.
+    /// tub is bound to the worlds a disco is, the body wash to none.
     #[test]
     fn a_hot_tub_needs_a_modern_world_and_a_body_wash_does_not() {
         assert!(HotTubTogether.fits(Setting::Modern));
         assert!(!HotTubTogether.fits(Setting::Fantasy));
         assert!(WORLD_BOUND.contains(&HotTubTogether));
         for s in Setting::ALL {
-            assert_eq!(
-                HotTubTogether.fits(s),
-                HouseViewingTogether.fits(s),
-                "{s:?}"
-            );
+            assert_eq!(HotTubTogether.fits(s), DiscoTogether.fits(s), "{s:?}");
             assert_eq!(
                 BodyWashingTogether.fits(s),
                 BathingTogether.fits(s),
