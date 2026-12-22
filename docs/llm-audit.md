@@ -812,7 +812,7 @@ delegated image prompt, the standalone `POST
 | Column | Type | Meaning |
 |---|---|---|
 | `id` | `UUID` | Row id — see linkage below. |
-| `source` | `TEXT` | `chat_reply_text_image` \| `chat_reply_image` \| `compose_endpoint` \| `compose_endpoint_stream` \| `image_edit` (see below) \| `event` (a life event's picture, `POST …/events`). |
+| `source` | `TEXT` | `chat_reply_text_image` \| `chat_reply_image` \| `compose_endpoint` \| `compose_endpoint_stream` \| `image_edit` (see below) \| `event` (a life event's picture, `POST …/events`, and her picture on an accepted `bathe_together`, `POST …/life-choices/{choice_id}`). |
 | `user_id` | `UUID` | |
 | `instance_id` | `UUID?` | Persona instance; NULL when the caller has none in scope. |
 | `session_id` | `UUID?` | Chat session; NULL on the standalone endpoint (no session). |
