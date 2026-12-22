@@ -539,7 +539,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - **被拒的代价。** 为正的 goodwill 最多减掉被拒动作一半的降幅（见[被拒绝的动作](#被拒绝的动作)）。
 - **离线。** 跳过离线 ghost 的那一轮照常经过判官、生成回复，回复本身也可能是 ghost。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
 - **ghost。** 她欠回复的轮次从不掷：在回答她待答请求的一轮，要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的一轮，以及 goodwill 刚让它越过离线 ghost 的一轮。这次 ghost 是她自己的选择，所以和 PDE 的 ghost 一样处理：用户那一行标记为已 ghost 并带回执，`record_ghost` 计入它（`ghost_streak`、`total_ghosts`、`last_ghost_at`），硬安全保护对它和之后 PDE 自己的 ghost 都生效（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
-- **她提议更进一步。** 用户答应她的 `bathe_together` 写下的淋浴或泡澡期间，`g` 高于 `0` 时，她以 `g` 的概率提出 `body_wash_together` 或 `hot_tub_together`；在 `0` 及以下从不提。这不是上面四种掷骰之一：每次洗澡只有一掷，由那次洗澡事件的 id 定下，在被判官评过的回合之后检查，读的是这一回合留下的 goodwill（见[她提议更进一步](life-events-needs.zh.md#她提议更进一步)）。
+- **她提议更进一步。** 用户答应她的 `bathe_together` 写下的淋浴或泡澡期间，她可能提出 `body_wash_together` 或 `hot_tub_together`。`g` 高于 `0` 时，它就是那次洗澡的一掷允许提议的概率；在 `0` 及以下从不允许。这不是上面四种掷骰之一：每次洗澡只有一掷，由那次洗澡事件的 id 定下，在洗澡进行期间每个被判官评过的回合之后检查，读的是这一回合留下的 goodwill（见[她提议更进一步](life-events-needs.zh.md#她提议更进一步)）。
 
 判官从来看不到 goodwill，只知道某次掷骰定下的结果。决策审计会记下它（`companion_decision_events.inputs.goodwill`；有掷骰作用于这一轮时另有 `goodwill_roll`：`accept`、`refuse` 或 `offline_reply`；动作掷骰带加成的回合另有 `accept_chance`，即它接受的概率；喜好掷骰被软化的回合另有 `refuse_chance`，即它拒绝的概率）。八个常量在 `eros-engine-core/src/goodwill.rs` 里，不是旋钮。
 
@@ -644,7 +644,7 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
   ghost 过一次后升为 `0.85`。
 - 故事导演：六轴和两个档位标签之外，还读关系状态和冷战标记，作为引擎记录的事实，它写的 `user_relationship` 不得与之矛盾
   （见 [world-system.zh.md](world-system.zh.md#world-stories人生故事)）。
-- goodwill 掷骰：1:1 回合开始时读到的 goodwill，决定一些动作在判官之前的结果，放行一些离线时的文字轮次，让一些文字轮次被 ghost，也从被拒动作的降幅里减掉一部分；在被判官评过的回合之后，它还是她提议让一起洗的澡更进一步的概率（见 [goodwill](#goodwill)）。没有提示词读它。
+- goodwill 掷骰：1:1 回合开始时读到的 goodwill，决定一些动作在判官之前的结果，放行一些离线时的文字轮次，让一些文字轮次被 ghost，也从被拒动作的降幅里减掉一部分；它还是一次洗澡的那一掷允许她提议更进一步的概率（见 [goodwill](#goodwill)）。没有提示词读它。
 - fame 那一掷：带动作的 1:1 回合开始时读到的用户 fame，在既不是加成的回合、也不是 `sex_together` 的动作上，和 goodwill 一起参与判官之前的那一掷（见 [fame](#fame)）。没有提示词读它。
 
 ## `affinity.rs` 与 `scope.rs`

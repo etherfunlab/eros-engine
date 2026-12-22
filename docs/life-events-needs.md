@@ -501,8 +501,8 @@ it writes when she accepts the user's other together actions, all `short` but th
 `naked_catching_fish_together` (`having_sex_together` and
 `asleep_together` are also written when the user accepts her `sleep_together` or `fall_asleep_together`,
 [the romantic choices](#the-romantic-choices), `eating_together` when the user accepts her
-`eat_together`, and `body_washing_together` and `hot_tub_together` when the user accepts her offer
-of the same name, [her offer to step the bath up](#her-offer-to-step-the-bath-up)), `formal_dinner_together` a `mid` incident of 2 to 3 hours it writes only when the
+`eat_together`, and `body_washing_together` and `hot_tub_together` when the user accepts her
+`body_wash_together` or `hot_tub_together`, [her offer to step the bath up](#her-offer-to-step-the-bath-up)), `formal_dinner_together` a `mid` incident of 2 to 3 hours it writes only when the
 user accepts her `formal_dinner` ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)),
 `custom_together` a 1-hour `short` incident it
 writes when she accepts the user's `custom_together`, `on_a_date` a `short`
@@ -1811,10 +1811,11 @@ see. Her clothing in the message is 刚把衣服脱了, or 刚把「{outfit}」�
 ### Showering, bathing and the sauna together
 
 The user can ask to take a shower, a bath or a sauna with her: the `shower_together`,
-`bath_together` and `sauna_together` actions, none of which carries a field
+`bath_together` and `sauna_together` actions, none of which carries a field of its own
 ([the send route](api-reference.md#post-compchatsession_idmessagestream)). Sixty-three more
 together actions ask her to do something else with the user (the table below); none carries a
-field but `sex_together`, whose fields are optional ([the passion group](#the-passion-group)).
+field of its own but `sex_together` ([the passion group](#the-passion-group)) and the two dances,
+`dance_together` and `dance_naked_together` ([dance styles](#dance-styles)), whose fields are all optional.
 `custom_together` asks her to do something the user puts in words
 ([below](#together-in-the-users-own-words)). Every together action belongs to a group, and what
 the engine does with it follows from its group and from whether it happens in water
@@ -3632,7 +3633,8 @@ runs the PDE judge), after the commit. It first starts or ends a [cold war](#the
 checks the kinds in this order: `bail_out`, `break_up`, `confess`, `partner_up`, then `propose` or her sleep
 ask, then `bathe_together`, then her offer to step that bath up (`body_wash_together` or
 `hot_tub_together`), then `formal_dinner`, then `travel_together`, then `eat_together`. Each kind has a trigger of its own, read from
-the committed, time-decayed state, and every kind also needs:
+the committed, time-decayed state, and every kind also needs the
+following, the streak with the exceptions it names:
 
 - **A fresh streak.** Only judged turns after the session's *streak anchor* count. The anchor is
   the latest of its newest choice's `asked_at` and `resolved_at` (for a stored accepted
@@ -3641,7 +3643,11 @@ the committed, time-decayed state, and every kind also needs:
   answer that came belongs to that episode and counts for nothing; a lapsed ask anchors at
   `asked_at`, so action turns during its wait do count. The turn that converts an ignored ask is
   the first of the new streak. Asking consumes the streak: the next ask needs fresh judged turns.
-  `bail_out` counts no turns: its trigger is a police event ([the arrest](#the-arrest)).
+  Four kinds count no judged turns: `bail_out`, whose trigger is a police event
+  ([the arrest](#the-arrest)), `bathe_together`, whose trigger is sex together
+  ([a bath together](#a-bath-together)), and `body_wash_together` and `hot_tub_together`, whose
+  trigger is the shower or the bath under way ([her offer to step the bath
+  up](#her-offer-to-step-the-bath-up)).
 - **A clear runway.** No session of the persona has a pending choice, and the persona has no
   [date](activities.md), no stored separation (`taking_space`) and no `taken_away` under way. She has one life, so at most one ask is pending at a time: once
   one kind has asked, the later checks of the same turn find the runway closed. A date's own turns
@@ -4154,8 +4160,9 @@ same clear runway and right session, and never while a cold war is on. It needs 
   disco the hot tub ([her world](#her-world));
 - the draw is under her [goodwill](affinity-model.md#goodwill) toward the user. There is one draw per
   bath, uniform in `[0, 1)` and fixed by the bath event's id, so every turn of that bath reads the
-  same one. The chance that a bath of hers is followed by the offer is therefore her goodwill: always
-  at `1`, for half of her baths at `0.5`, never at `0` or below;
+  same one. Her goodwill is therefore the chance that a bath's draw allows the offer: always at `1`, for half
+  of her baths at `0.5`, never at `0` or below. The offer itself is made after a judged turn while
+  the shower or the bath is still under way, so a bath with no such turn has none;
 - she has not made the offer since that bath started, in any session of the persona, whatever
   became of it.
 

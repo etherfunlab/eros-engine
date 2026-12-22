@@ -173,11 +173,11 @@ which is how goodwill is used everywhere else.
   change from them; a caller must know the two life-choice kinds to show her
   offer, as it must any kind.
 - No migration. A rollback to the previous image reads a stored row of
-  either event kind as an unknown kind and skips it; a stored life choice of
-  either kind is a row that image cannot parse, so before a rollback delete
-  the pending ones (`DELETE FROM engine.life_choices WHERE kind IN
-  ('body_wash_together', 'hot_tub_together')`), as the guide for the romantic
-  kinds says of its own.
+  either event kind as an unknown kind and skips it; it reads a stored
+  life choice of either kind, and only answering one fails. So before a
+  rollback delete the pending ones (`DELETE FROM engine.life_choices WHERE
+  kind IN ('body_wash_together', 'hot_tub_together') AND status =
+  'pending'`); answered rows stay.
 
 ## 9. Delivery
 

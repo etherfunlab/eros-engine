@@ -910,11 +910,11 @@ own (below).
   protections bind it and the PDE's later ghosts alike
   ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
 - **Her offer to step a bath up.** During a shower or a bath the user's yes to her
-  `bathe_together` placed, she offers a `body_wash_together` or a
-  `hot_tub_together` with a chance of `g` where it is above `0`, and never at `0`
-  or below. This is not one of the four rolls: it is one draw per bath, fixed by
-  the bath event's id and checked after a judged turn, on the goodwill that turn
-  left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
+  `bathe_together` placed, she may offer a `body_wash_together` or a
+  `hot_tub_together`. `g`, where it is above `0`, is the chance that the bath's
+  draw allows it; at `0` or below it never does. This is not one of the four
+  rolls: it is one draw per bath, fixed by the bath event's id and checked after
+  each judged turn while the bath is under way, on the goodwill that turn left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
 
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
@@ -1099,8 +1099,8 @@ live in `eros-engine-core/src/fame.rs` and are not knobs.
   ([world-system.md](world-system.md#the-story-round)).
 - The goodwill rolls — goodwill as read at the start of a 1:1 turn decides
   some actions before the judge, lets some offline text turns through and
-  ghosts some text turns, and takes part of a refused action's drop off. After a
-  judged turn it is the chance of her offer to step a bath up
+  ghosts some text turns, and takes part of a refused action's drop off. It is also
+  the chance that a bath's draw allows her offer to step it up
   ([goodwill](#goodwill)). No prompt reads it.
 - The fame roll — the user's fame, read at the start of a 1:1 turn that carries
   an action, joins goodwill in the roll before the judge on an action that is

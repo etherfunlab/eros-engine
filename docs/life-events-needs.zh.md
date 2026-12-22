@@ -385,7 +385,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 `traveling_together` 是 `trip` 类的背景，用户接受她的提议时由 engine 写入（见[一起去旅行](#一起去旅行)）；
 `showering_together` 和 `bathing_together` 是 30 分钟的 `short` 插曲，用户答应和她一起洗澡时由 engine 写入其中之一，两者机会均等（见[一起洗澡](#一起洗澡)），她答应用户的 `shower_together` 或 `bath_together` 时也会写入；
 `sauna_together` 是 1 小时的 `short` 插曲，她答应用户的 `sauna_together` 时由 engine 写入（见[一起淋浴、泡澡和蒸桑拿](#一起淋浴泡澡和蒸桑拿)）；
-其余六十一种是她答应用户其余一起做的动作时由 engine 写入的插曲，除 `asleep_together`、`fighting_together`、`hiking_together`、`skiing_together`、`adventuring_together`、`fishing_together` 、`naked_hiking_together`、`naked_skiing_together`、`disco_together`、`rock_climbing_together`、`eating_mushrooms_together`、`on_high_speed_rail_together`、`camping_together`、`hunting_together`、`farming_together`、`catching_fish_together` 和 `naked_catching_fish_together` 是 `mid` 外都是 `short`（`having_sex_together` 和 `asleep_together` 在用户答应她的 `sleep_together` 或 `fall_asleep_together` 时也会写入，见[浪漫选择](#浪漫选择)；`eating_together` 在用户答应她的 `eat_together` 时也会写入；`body_washing_together` 和 `hot_tub_together` 在用户答应她同名的提议时也会写入，见[她提议更进一步](#她提议更进一步)）；
+其余六十一种是她答应用户其余一起做的动作时由 engine 写入的插曲，除 `asleep_together`、`fighting_together`、`hiking_together`、`skiing_together`、`adventuring_together`、`fishing_together` 、`naked_hiking_together`、`naked_skiing_together`、`disco_together`、`rock_climbing_together`、`eating_mushrooms_together`、`on_high_speed_rail_together`、`camping_together`、`hunting_together`、`farming_together`、`catching_fish_together` 和 `naked_catching_fish_together` 是 `mid` 外都是 `short`（`having_sex_together` 和 `asleep_together` 在用户答应她的 `sleep_together` 或 `fall_asleep_together` 时也会写入，见[浪漫选择](#浪漫选择)；`eating_together` 在用户答应她的 `eat_together` 时也会写入；`body_washing_together` 和 `hot_tub_together` 在用户答应她的 `body_wash_together` 或 `hot_tub_together` 时也会写入，见[她提议更进一步](#她提议更进一步)）；
 `formal_dinner_together` 是 2 到 3 小时的 `mid` 插曲，只在用户答应她的 `formal_dinner` 时由 engine 写入（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）；
 `custom_together` 是 1 小时的 `short` 插曲，她答应用户的 `custom_together` 时由 engine 写入；
 `on_a_date` 是 1 或 4 小时的 `short` 插曲，她答应用户的约会邀约时由 engine 写入（见 [activities.zh.md](activities.zh.md#事件)）；
@@ -1347,8 +1347,8 @@ composer 自己定。她穿什么：
 
 ### 一起淋浴、泡澡和蒸桑拿
 
-用户可以请她一起淋浴、泡澡或蒸桑拿：`shower_together`、`bath_together`、`sauna_together` 三种动作，都不带字段
-（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有六十三种一起做的动作，请她和用户一起做别的事（见下表）；除了字段全部可选的 `sex_together`（见[激情组](#激情组)），都不带字段。
+用户可以请她一起淋浴、泡澡或蒸桑拿：`shower_together`、`bath_together`、`sauna_together` 三种动作，都不带自己的字段
+（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有六十三种一起做的动作，请她和用户一起做别的事（见下表）；除了 `sex_together`（见[激情组](#激情组)）和两种跳舞 `dance_together`、`dance_naked_together`（见[舞风](#舞风)），都不带自己的字段；这三种的字段全部可选。
 `custom_together` 请她做用户用话说出来的事（见[用用户自己的话一起做](#用用户自己的话一起做)）。每个一起做的动作都属于一个组，engine 怎么处理它，由它所在的组和它是不是在水里做来决定（见[一起做的动作的分组](#一起做的动作的分组)）。
 和任何动作一样，由判官决定。在判官之前，
 性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`，或这一对的 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)：不管判官怎么答，也不管有没有 LLM 判官，她都拒绝。
@@ -2632,13 +2632,14 @@ chemistry 第 3 档的性向相容的一对来读：
 engine 在每一轮 affinity 评估已经落库的 1:1 文字回合结束时检查（即*被判官评过的回合*：affinity 评估器跑过、verdict 落了库，
 不管部署有没有配置 PDE 判官），时间在落库之后。它先让[冷战](#冷战)开始或结束，再按这个顺序检查各种类：`bail_out`、`break_up`、`confess`、`partner_up`，
 然后是 `propose` 或她的同睡请求，然后 `bathe_together`，然后是她提议更进一步（`body_wash_together` 或 `hot_tub_together`），然后 `formal_dinner`，然后 `travel_together`，最后 `eat_together`。每种都有自己的触发条件，读的是已落库、做过时间衰减的状态；
-每种还都要满足：
+每种还都要满足下面几条，“新的连续”那条另有例外：
 
 - **新的连续。** 只有该 session *连续起算点*之后的、被判官评过的回合才计数。起算点取它最新一次选择的 `asked_at` 和 `resolved_at`
   （已存的、被接受的 `ask_for_space` 取它那段分开的结束时刻）以及它最新一行 `relationship` 事件中最晚的那个；状态或冷战每变一次都会写这样一行。
   她等到了回答的那段等待期间发生的、被判官评过的动作回合属于那段经过，不计数；过期的请求以 `asked_at` 为锚，所以它等待期间的动作回合照样计数。
   转换了不理会的请求的那一轮，是新连续的第一轮。提出一次就用掉这段连续：下一次要新的被判官评过的回合。
-  `bail_out` 不数回合：它的触发是一次警察事件（见[被捕](#被捕)）。
+  有四种不数被判官评过的回合：`bail_out`，触发是一次警察事件（见[被捕](#被捕)）；`bathe_together`，触发是一起上床（见[一起洗澡](#一起洗澡)）；
+  `body_wash_together` 和 `hot_tub_together`，触发是正在进行的淋浴或泡澡（见[她提议更进一步](#她提议更进一步)）。
 - **跑道清空。** 角色的所有 session 都没有待回答的选择，角色也没有正在进行的[约会](activities.zh.md)、存量的分开（`taking_space`）和 `taken_away`。她只有一段人生，所以同一时间最多只有一个请求待回答：
   一种请求提出之后，同一轮后面的检查都会发现跑道已经占住。约会自己的回合从来不是被判官评过的回合，所以从不触发选择。
 - **合适的 session。** 角色是 genome 角色的 1:1 文字 session。语音 session 不会触发、送达或结算选择，群聊根本不写好感度，
@@ -2973,7 +2974,8 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 - 这一对在浪漫上相容，判法与浪漫选择相同；
 - 她的世界有她要提的那一种：泡泡浴每个世界都有，按摩浴缸只在能蹦迪的世界里有（见[她的世界](#她的世界)）；
 - 那一掷低于她对用户的 [goodwill](affinity-model.zh.md#goodwill)。每次洗澡只有一掷，是 `[0, 1)` 的均匀数，由那次洗澡事件的 id 定下，所以那次洗澡期间的每个回合读到的都是同一个数。
-  于是她的一次洗澡会引出提议的概率就是她的 goodwill：为 `1` 时每次都提，为 `0.5` 时一半的洗澡会提，在 `0` 及以下从不提；
+  于是她的 goodwill 就是一次洗澡的那一掷允许提议的概率：为 `1` 时总是允许，为 `0.5` 时允许一半，在 `0` 及以下从不允许。
+  提议本身要在那次淋浴或泡澡还在进行时、一个被判官评过的回合之后才提，期间没有这样的回合就不会提；
 - 那次洗澡开始以来，角色的任何 session 里都没提过这一种，不管那次的结果如何。
 
 它不读她的状态，不读档位，也不数被判官评过的回合，也没有自己的冷却：每次洗澡只提一次，加上 `bathe_together` 的 7 天，就是它的上限。和每种请求一样，吵醒她的回合不提。
