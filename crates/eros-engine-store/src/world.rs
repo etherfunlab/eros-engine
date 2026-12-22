@@ -200,6 +200,16 @@ impl<'a> WorldRepo<'a> {
             .await
     }
 
+    /// Whether this owner is in the World system at all.
+    pub async fn enrolled(&self, owner_uid: Uuid) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.world_enrollments WHERE owner_uid = $1)",
+        )
+        .bind(owner_uid)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Whether this owner has opted into the town feed. Unenrolled ⇒ false.
     pub async fn town_enabled(&self, owner_uid: Uuid) -> Result<bool, sqlx::Error> {
         let v: Option<bool> = sqlx::query_scalar(

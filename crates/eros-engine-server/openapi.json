@@ -8679,6 +8679,86 @@
           }
         }
       },
+      "PhiliaEventView": {
+        "type": "object",
+        "required": [
+          "content",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "PhiliaSideView": {
+        "type": "object",
+        "description": "One side, by the keys the affinity endpoints use.",
+        "required": [
+          "bond_label"
+        ],
+        "properties": {
+          "bond_label": {
+            "type": "string"
+          },
+          "chemistry_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` between family."
+          },
+          "composed_relation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` while the two add up to nothing with a name."
+          }
+        }
+      },
+      "PhiliaView": {
+        "type": "object",
+        "description": "What the two grew to be to each other in the World system. Labels only.",
+        "required": [
+          "status",
+          "cold_war",
+          "to_other",
+          "from_other"
+        ],
+        "properties": {
+          "cold_war": {
+            "type": "boolean"
+          },
+          "from_other": {
+            "$ref": "#/components/schemas/PhiliaSideView",
+            "description": "What the other feels for this one."
+          },
+          "last_event": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PhiliaEventView",
+                "description": "The last time they met."
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "The relationship status: `none`, `dating`, `partner`, `peer`, `fwb`,\n`situationship`, `engaged` or `ex`."
+          },
+          "to_other": {
+            "$ref": "#/components/schemas/PhiliaSideView",
+            "description": "What this persona feels for the other."
+          }
+        }
+      },
       "ProfileResponse": {
         "type": "object",
         "required": [
@@ -8945,6 +9025,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "philia": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PhiliaView",
+                "description": "`null` when they never met in the World system, or the user is not\nenrolled in it."
+              }
+            ]
           }
         }
       },

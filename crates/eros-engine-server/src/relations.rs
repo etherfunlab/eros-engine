@@ -9,6 +9,7 @@ use eros_engine_core::group::handle;
 use eros_engine_core::philia::Side;
 use eros_engine_core::relationship::{Relationship, RelationshipStatus};
 use eros_engine_store::relations::{RelationRepo, RelationRow};
+use eros_engine_store::world::WorldRepo;
 
 use crate::state::AppState;
 
@@ -68,7 +69,27 @@ pub(crate) fn director_lines(rows: &[RelationRow], members: &[Uuid]) -> Vec<Stri
         .iter()
         .filter_map(|r| {
             let (x, y) = (at(r.a)?, at(r.b)?);
-            Some((x.min(y), x.max(y), sentence(&r.frith.as_ref()?.content)))
+            let kin = r.frith.as_ref().is_some_and(|f| f.kin);
+            let mut text = r
+                .frith
+                .as_ref()
+                .map(|f| sentence(&f.content))
+                .unwrap_or_default();
+            if let Some(p) = &r.philia {
+                let pair = p.philia.read(kin);
+                text.push_str(&standing("", &pair.relationship));
+                let mut eyes = [(x, Side::A), (y, Side::B)];
+                eyes.sort_by_key(|(seat, _)| *seat);
+                let eyes: Vec<String> = eyes
+                    .into_iter()
+                    .filter_map(|(seat, side)| {
+                        let r = pair.of(side).relation(pair.relationship.status)?;
+                        Some(format!("{} 眼中：{}", handle(seat), r.zh))
+                    })
+                    .collect();
+                text.push_str(&eyes.join("；"));
+            }
+            (!text.is_empty()).then_some((x.min(y), x.max(y), text))
         })
         .collect();
     lines.sort();
@@ -144,10 +165,27 @@ pub(crate) async fn acquaintances(
     }
 }
 
+/// Whether a chat prompt reads what grew between the owner's personas: where
+/// it would read `[world_memories]`, a digest apart. A failed read is a no.
+pub(crate) async fn philia_readable(state: &AppState, owner: Uuid) -> bool {
+    if state.config.world.disabled || state.config.world.prompt_disabled || !state.world_configured
+    {
+        return false;
+    }
+    WorldRepo { pool: &state.pool }
+        .enrolled(owner)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("enrollment read failed, relations read without Philia: {e}");
+            false
+        })
+}
+
 /// The relations among a group's members. A failed read leaves them out.
-pub(crate) async fn among(state: &AppState, ids: &[Uuid]) -> Vec<RelationRow> {
+pub(crate) async fn among(state: &AppState, owner: Uuid, ids: &[Uuid]) -> Vec<RelationRow> {
+    let philia = philia_readable(state, owner).await;
     RelationRepo { pool: &state.pool }
-        .among(ids, false)
+        .among(ids, philia)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!("relations read failed, the group reads none: {e}");
@@ -228,5 +266,32 @@ mod tests {
         let mut strangers = row(None, S::None, false);
         strangers.philia = None;
         assert_eq!(line(&strangers, a), None);
+    }
+
+    /// By handle, in seat order, with both sides: the director casts, so she
+    /// reads what no speaker does. Members of one name stay apart.
+    #[test]
+    fn the_directors_lines_read_both_sides() {
+        use RelationshipStatus as S;
+        let ids: Vec<Uuid> = (1..=3).map(Uuid::from_u128).collect();
+        let mut later = row(None, S::None, true);
+        (later.a, later.b) = (ids[1], ids[2]);
+        (later.a_name, later.b_name) = ("云".into(), "云".into());
+        let rows = [later, row(Some(("同事", false)), S::Partner, false)];
+        assert_eq!(
+            director_lines(&rows, &ids),
+            [
+                "- m1 与 m2：同事。现在是伙伴。m1 眼中：死党；m2 眼中：让你上头的陌生人",
+                "- m2 与 m3：正在冷战。m2 眼中：死党；m3 眼中：让你上头的陌生人",
+            ]
+        );
+        // Seated the other way round, each side keeps her own reading.
+        assert_eq!(
+            director_lines(&rows[1..], &[ids[1], ids[0]]),
+            ["- m1 与 m2：同事。现在是伙伴。m1 眼中：让你上头的陌生人；m2 眼中：死党"]
+        );
+        let mut strangers = row(None, S::None, false);
+        strangers.philia = None;
+        assert!(director_lines(&[strangers], &ids).is_empty());
     }
 }
