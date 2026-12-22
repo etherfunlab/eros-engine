@@ -50,7 +50,8 @@ const CONCURRENT_STREAMS_PER_USER: u32 = 3;
 const MAX_EVENT_KEY_CHARS: usize = 128;
 
 /// A kind of life event. `taking_space`, `fell_out`, `taken_away`, `traveling_together`,
-/// `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`
+/// `bathing_together`, `on_a_date`, `showering_together`,
+/// `body_washing_together`, `hot_tub_together`, `sauna_together`,
 /// the twelve kinds from `using_toilet_together` to `drinking_together`,
 /// `hot_spring_together`, `fighting_together`, `working_out_together`,
 /// `swimming_together`, `cycling_together`, `hiking_together`,
@@ -165,6 +166,8 @@ pub enum EventKindDto {
     WantToPlayWater,
     WantToSwim,
     ShoweringTogether,
+    BodyWashingTogether,
+    HotTubTogether,
     SaunaTogether,
     UsingToiletTogether,
     SmokingTogether,
@@ -347,6 +350,8 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::WantToSwim => EventKind::WantToSwim,
             EventKindDto::Snowing => EventKind::Snowing,
             EventKindDto::ShoweringTogether => EventKind::ShoweringTogether,
+            EventKindDto::BodyWashingTogether => EventKind::BodyWashingTogether,
+            EventKindDto::HotTubTogether => EventKind::HotTubTogether,
             EventKindDto::SaunaTogether => EventKind::SaunaTogether,
             EventKindDto::UsingToiletTogether => EventKind::UsingToiletTogether,
             EventKindDto::SmokingTogether => EventKind::SmokingTogether,
@@ -515,6 +520,8 @@ impl From<EventKind> for EventKindDto {
             EventKind::WantToSwim => EventKindDto::WantToSwim,
             EventKind::Snowing => EventKindDto::Snowing,
             EventKind::ShoweringTogether => EventKindDto::ShoweringTogether,
+            EventKind::BodyWashingTogether => EventKindDto::BodyWashingTogether,
+            EventKind::HotTubTogether => EventKindDto::HotTubTogether,
             EventKind::SaunaTogether => EventKindDto::SaunaTogether,
             EventKind::UsingToiletTogether => EventKindDto::UsingToiletTogether,
             EventKind::SmokingTogether => EventKindDto::SmokingTogether,
@@ -3528,6 +3535,8 @@ mod tests {
             json!({"allow": ["sauna_together"]}),
             json!(["asleep_together"]),
             json!({"allow": ["having_sex_together"]}),
+            json!(["body_washing_together"]),
+            json!({"allow": ["hot_tub_together"]}),
         ] {
             assert!(
                 serde_json::from_value::<DrawEventRequest>(
@@ -3548,6 +3557,8 @@ mod tests {
         );
         for (kind, wire) in [
             (EventKind::ShoweringTogether, "showering_together"),
+            (EventKind::BodyWashingTogether, "body_washing_together"),
+            (EventKind::HotTubTogether, "hot_tub_together"),
             (EventKind::SaunaTogether, "sauna_together"),
             (EventKind::UsingToiletTogether, "using_toilet_together"),
             (EventKind::SmokingTogether, "smoking_together"),

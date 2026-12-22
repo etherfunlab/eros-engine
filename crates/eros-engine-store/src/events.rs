@@ -3154,6 +3154,49 @@ mod tests {
         assert_eq!(ends_of(&pool, ids[1]).await, at);
     }
 
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3: a
+    /// chemistry drop ends a body wash and a hot tub under way, and leaves a
+    /// shower and a bath running.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_chemistry_drop_ends_a_body_wash_and_not_a_shower(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        let ends = t("2026-10-01T10:30:00Z");
+        let mut rows = Vec::new();
+        for (kind, ended) in [
+            (BodyWashingTogether, true),
+            (HotTubTogether, true),
+            (ShoweringTogether, false),
+            (BathingTogether, false),
+        ] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $3, $4, $5) RETURNING id",
+            )
+            .bind(i)
+            .bind(s)
+            .bind(kind.as_str())
+            .bind(t("2026-10-01T10:00:00Z"))
+            .bind(ends)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            rows.push((kind, id, ended));
+        }
+        let at = t("2026-10-01T10:20:00Z");
+        assert_eq!(
+            EventRepo { pool: &pool }
+                .end_intimate_after(i, t("2026-10-01T10:10:00Z"), at)
+                .await
+                .unwrap(),
+            2
+        );
+        for (kind, id, ended) in rows {
+            let want = if ended { at } else { ends };
+            assert_eq!(ends_of(&pool, id).await, want, "{kind:?}");
+        }
+    }
+
     /// (events of the instance, rows of the message id).
     async fn counts(pool: &PgPool, instance: Uuid, message_id: Uuid) -> (i64, i64) {
         let events =

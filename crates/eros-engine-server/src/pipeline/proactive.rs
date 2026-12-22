@@ -549,6 +549,8 @@ fn plain_kind_cue(
         | BathingTogether
         | OnADate
         | ShoweringTogether
+        | BodyWashingTogether
+        | HotTubTogether
         | SaunaTogether
         | UsingToiletTogether
         | SmokingTogether

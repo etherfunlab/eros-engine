@@ -123,9 +123,9 @@ Each can be overturned without touching the rest.
 - **Length:** 30 minutes each, as a shower and a bath.
 - **Her world:** `hot_tub_together` needs a tub with water jets, so it fits
   the worlds a disco fits; elsewhere she
-  refuses the user's action before the judge at no cost, as she does those,
-  and never offers it. `body_wash_together` fits wherever `bath_together`
-  does.
+  refuses the user's action before the judge at no cost, as she does any kind
+  her world lacks, and never offers it. `body_wash_together` fits wherever
+  `bath_together` does.
 - **`fear_heat`** does not read either kind: it reads a sauna, a hot spring
   and sunbathing, and not a bath.
 - **Her state:** the default row of a together kind (`social` −0.10). No row

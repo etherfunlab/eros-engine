@@ -3379,8 +3379,9 @@ fn build_pde_ctx(
 /// design.md §2.1; a machine's toilet together, spec 2026-11-23-twelve-
 /// together-actions-and-propose-design.md §4.1, §5; a sex_together from an
 /// incompatible pair that does not ignore orientation, spec 2026-11-27-
-/// passion-group-design.md §4 — no naturism action is ruled out for
-/// compatibility; an `ask_wear` of `lingerie` or `sexy_pajamas` from an
+/// passion-group-design.md §4, and a body wash or a hot tub together from an
+/// incompatible pair, the only naturism actions ruled out for compatibility,
+/// spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3; an `ask_wear` of `lingerie` or `sexy_pajamas` from an
 /// incompatible pair, spec
 /// 2026-12-01-ask-wear-design.md §5; sex or water her period's roll refused,
 /// spec 2026-11-24-period-cycle-design.md §8; a date the gate turns down, spec
@@ -6915,7 +6916,9 @@ pub(crate) fn run_stream_with(
         // (spec 2026-11-23-twelve-together-actions-and-propose-design.md
         // §4.1), and a sex_together from a pair that is not romance-compatible
         // unless it ignores orientation (spec 2026-11-27-passion-group-
-        // design.md §4); no naturism action is.
+        // design.md §4), and a body wash or a hot tub together from such a
+        // pair, the only naturism actions gated (spec 2026-12-22-body-wash-
+        // and-hot-tub-together-design.md §3).
         let together_refused = pde::together_ruled_out(
             &input.event,
             traits.machine,
@@ -17854,6 +17857,225 @@ data: [DONE]\n\n";
         assert_eq!(events_of_kind(&pool, "showering_together").await.len(), 1);
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
+    // ── A body wash and a hot tub together (spec 2026-12-22-body-wash-and-
+    //    hot-tub-together-design.md) ──────────────────────────────────────
+
+    /// Each action with the kind it places and that kind's label.
+    const BODY_WASH_AND_HOT_TUB: [(eros_engine_core::types::UserAction, &str, &str); 2] = [
+        (
+            eros_engine_core::types::UserAction::BodyWashTogether,
+            "body_washing_together",
+            "和对方一起洗泡泡浴，用身体帮彼此搓洗",
+        ),
+        (
+            eros_engine_core::types::UserAction::HotTubTogether,
+            "hot_tub_together",
+            "和对方一起泡按摩浴缸",
+        ),
+    ];
+
+    /// `(bond, chemistry)` tiers the turn's affinity event moved from and to.
+    async fn turn_tiers(pool: &PgPool, umid: Uuid) -> ((i64, i64), (i64, i64)) {
+        let _ = turn_affinity_row(pool, umid).await;
+        let (before, after): (serde_json::Value, serde_json::Value) = sqlx::query_as(
+            "SELECT state_before, state_after FROM engine.companion_affinity_events \
+              WHERE user_message_id = $1 AND event_type = 'message'",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let tiers = |s: &serde_json::Value| {
+            (
+                s["bond_tier"].as_i64().unwrap(),
+                s["chem_tier"].as_i64().unwrap(),
+            )
+        };
+        (tiers(&before), tiers(&after))
+    }
+
+    /// One accepted turn of [`BODY_WASH_AND_HOT_TUB`]'s action `i` for a
+    /// compatible pair with pictures on: the event is placed for half an hour
+    /// and ends the incident under way, the reply and the composer read its
+    /// label, and she wears nothing over a named outfit.
+    async fn accepted_soak(pool: &PgPool, i: usize) {
+        let (action, kind, label) = BODY_WASH_AND_HOT_TUB[i].clone();
+        let (frames, mock, umid) = run_together_turn_tweaked(
+            pool,
+            action,
+            Some("accept"),
+            "reply_text",
+            true,
+            &[ev("working_out", 10, 50)],
+            true,
+            None,
+            None,
+            |m| m.outfit = Some("红色旗袍".into()),
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        assert_eq!(meta_action_type(&frames), FrameActionType::ReplyTextImage);
+        assert_eq!(image_requests(&frames), 1);
+
+        let placed = events_of_kind(pool, kind).await;
+        assert_eq!(placed.len(), 1, "{placed:?}");
+        let (key, session, started, ends) = placed[0].clone();
+        assert_eq!(key, format!("action:{umid}:{kind}"));
+        assert_eq!(session, Some(session_of(pool, umid).await));
+        assert_eq!(ends - started, chrono::Duration::minutes(30));
+        assert_eq!(events_of_kind(pool, "working_out").await[0].3, started);
+
+        let reply = &system_sent_to(&mock, "deepseek/x").await[0];
+        assert!(
+            reply.contains(&format!("- 正在经历：{label}（刚开始）")),
+            "{reply}"
+        );
+        let composer = &payloads_to(&mock, "composer").await[0];
+        assert!(
+            composer.contains(&format!("[此刻状态]\n{label}\n")),
+            "{composer}"
+        );
+        assert!(composer.contains("[此刻穿着]\n什么都没穿\n"), "{composer}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_body_wash_places_its_event_and_she_wears_nothing(pool: PgPool) {
+        accepted_soak(&pool, 0).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_hot_tub_places_its_event_and_she_wears_nothing(pool: PgPool) {
+        accepted_soak(&pool, 1).await;
+    }
+
+    /// §3: on bond-only scopes at chemistry tier 4 the ask is refused over a
+    /// judge that accepts, told the outcome, and costs chemistry one tier and
+    /// bond none. At tier 5 the same pair reads as compatible, and the
+    /// judge's accept stands.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_body_wash_from_a_pair_that_is_not_compatible_is_refused_and_costs_chemistry(
+        pool: PgPool,
+    ) {
+        for (action, kind, _) in BODY_WASH_AND_HOT_TUB {
+            for (chemistry, tier) in [(0.75, 4), (0.97, 5)] {
+                let what = format!("{action:?} at tier {tier}");
+                let (frames, mock, umid) = run_together_turn_tweaked(
+                    &pool,
+                    action.clone(),
+                    Some("accept"),
+                    "reply_text",
+                    false,
+                    &[],
+                    false,
+                    None,
+                    Some(chemistry),
+                    |_| {},
+                )
+                .await;
+                let gated = tier == 4;
+                assert_eq!(
+                    action_response_of(&frames),
+                    if gated { "refuse" } else { "accept" },
+                    "{what}"
+                );
+                let judge = judge_request(&mock.received_requests().await.unwrap());
+                assert_eq!(judge.contains("这次你不会答应"), gated, "{what}: {judge}");
+                let key = format!("action:{umid}:{kind}");
+                let placed = events_of_kind(&pool, kind).await;
+                assert_eq!(placed.iter().any(|(k, ..)| *k == key), !gated, "{what}");
+                let (before, after) = turn_tiers(&pool, umid).await;
+                assert_eq!(before.1, tier, "{what}");
+                assert_eq!(
+                    after,
+                    (before.0, tier - i64::from(gated)),
+                    "{what}: {before:?}"
+                );
+            }
+        }
+    }
+
+    /// §3: in water, so her period's roll refuses either some of the time,
+    /// and on a vehicle either is always refused, over a judge that accepts.
+    /// Neither refusal moves a tier.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_body_wash_on_her_period_or_on_a_vehicle_is_refused_at_no_cost(pool: PgPool) {
+        let day = 24 * 60;
+        let period = [ev("period", 28 * day + 60, -(25 * day + 60))];
+        let plane = [ev("on_a_plane", 1, 120)];
+        for (action, kind, _) in BODY_WASH_AND_HOT_TUB {
+            for (events, always) in [(&period, false), (&plane, true)] {
+                let what = format!("{action:?}, {}", events[0].kind);
+                let mut refused = false;
+                for _ in 0..40 {
+                    let (frames, _, umid) = run_together_turn_tweaked(
+                        &pool,
+                        action.clone(),
+                        Some("accept"),
+                        "reply_text",
+                        true,
+                        events,
+                        false,
+                        Some(serde_json::json!({"gender": "female"})),
+                        Some(0.75),
+                        |_| {},
+                    )
+                    .await;
+                    refused = action_response_of(&frames) == "refuse";
+                    if refused {
+                        let key = format!("action:{umid}:{kind}");
+                        let placed = events_of_kind(&pool, kind).await;
+                        assert!(placed.iter().all(|(k, ..)| *k != key), "{what}");
+                        let (before, after) = turn_tiers(&pool, umid).await;
+                        assert_eq!(before.1, 4, "{what}");
+                        assert_eq!(after, before, "{what}");
+                    }
+                    if refused || always {
+                        break;
+                    }
+                }
+                assert!(refused, "{what}");
+            }
+        }
+    }
+
+    /// §6: a fantasy world has no hot tub, so that ask is refused over a
+    /// judge that accepts, at no cost; a body wash there is the judge's to
+    /// decide.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_hot_tub_outside_a_modern_world_is_refused_at_no_cost(pool: PgPool) {
+        for (action, kind, _) in BODY_WASH_AND_HOT_TUB {
+            let refused = kind == "hot_tub_together";
+            let (frames, mock, umid) = run_together_turn_tweaked(
+                &pool,
+                action,
+                Some("accept"),
+                "reply_text",
+                true,
+                &[],
+                false,
+                Some(serde_json::json!({"setting": "fantasy"})),
+                Some(0.75),
+                |_| {},
+            )
+            .await;
+            assert_eq!(
+                action_response_of(&frames),
+                if refused { "refuse" } else { "accept" },
+                "{kind}"
+            );
+            let judge = judge_request(&mock.received_requests().await.unwrap());
+            assert_eq!(judge.contains("这次你不会答应"), refused, "{kind}: {judge}");
+            assert_eq!(
+                events_of_kind(&pool, kind).await.len(),
+                usize::from(!refused),
+                "{kind}"
+            );
+            let (before, after) = turn_tiers(&pool, umid).await;
+            assert_eq!(before.1, 4, "{kind}");
+            assert_eq!(after, before, "{kind}");
+        }
     }
 
     /// Spec 2026-11-27-passion-group-design.md §4: an incompatible pair's
