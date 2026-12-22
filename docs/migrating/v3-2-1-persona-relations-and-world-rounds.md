@@ -10,6 +10,8 @@ A deployment that uses none of these sees no change: with no relation, the chat,
 
 **Two migrations**, `0102` and `0103`. Run them before the new image starts. Without them the new image still replies, without relations and with a warning in the log, but its director and story rounds fail, the relations routes answer `500`, and the erase route fails after committing its tombstone. The old image runs unchanged on the migrated schema.
 
+The other notes for this release: [her asks, the bath after sex together, body wash and hot tub](v3-2-1-life-choices-2-0.md).
+
 **Design:** [`2026-12-22-persona-relations-frith-and-philia-design.md`](../superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md). The rules are in [Relations between personas](../world-system.md#relations-between-personas).
 
 ## Relations between personas

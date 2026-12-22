@@ -7,7 +7,9 @@
 - clients that tell the user what a refusal or a declined ask costs, or that schedule on when a shower or a bath together ends;
 - deployments with or without the opt-in LLM judge (`[tasks.pde_decision].filter_prompt` set): both change, in different ways.
 
-No migration, no config key, no card version. Two user actions, two event kinds and two life-choice kinds are added, and one optional request field and one optional response field on the life-choice answer route; nothing is removed or renamed.
+No migration of its own, no config key, no card version. Two user actions, two event kinds and two life-choice kinds are added, and one optional request field and one optional response field on the life-choice answer route; nothing is removed or renamed.
+
+The other notes for this release: [relations between personas, and how World system rounds run](v3-2-1-persona-relations-and-world-rounds.md).
 
 **Design:** [`2026-12-22-life-choices-2-0-design.md`](../superpowers/specs/2026-12-22-life-choices-2-0-design.md), [`2026-12-22-body-wash-and-hot-tub-together-design.md`](../superpowers/specs/2026-12-22-body-wash-and-hot-tub-together-design.md)
 
