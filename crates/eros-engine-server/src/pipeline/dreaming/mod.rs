@@ -47,19 +47,24 @@ pub(crate) struct MemoryCandidate {
     /// Everything else the extraction prompt emitted per memory (domain /
     /// evidence_type / temporality / persistence / confidence, plus whatever
     /// future prompts add). Captured opaquely — the engine never validates
-    /// the vocabulary; it lands verbatim in companion_memories.metadata.
+    /// the vocabulary; all of it but `BASIS_KEY` lands verbatim in
+    /// companion_memories.metadata.
     #[serde(flatten)]
     pub(crate) metadata: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Flattened remainder → the JSONB value to persist. Empty map ⇒ `None`
-/// ⇒ NULL column (old-prompt deployments keep writing NULL, not `{}`).
+/// The key under which a scan prompt may ask a memory to cite its user rows
+/// (`["#3", "#7"]`). The numbers are positions in one scan's transcript and
+/// name nothing outside it, so the key is never stored.
+const BASIS_KEY: &str = "basis";
+
+/// Flattened remainder, without `BASIS_KEY` → the JSONB value to persist.
+/// Nothing left ⇒ `None` ⇒ NULL column (old-prompt deployments keep writing
+/// NULL, not `{}`).
 fn candidate_metadata(cand: &MemoryCandidate) -> Option<serde_json::Value> {
-    if cand.metadata.is_empty() {
-        None
-    } else {
-        Some(serde_json::Value::Object(cand.metadata.clone()))
-    }
+    let mut metadata = cand.metadata.clone();
+    metadata.remove(BASIS_KEY);
+    (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata))
 }
 
 /// Count one 1:1 user turn toward its relationship's scan. Reads the user
@@ -499,6 +504,42 @@ mod tests {
             candidate_metadata(&cands[0]).is_none(),
             "no extra keys ⇒ None ⇒ NULL column"
         );
+    }
+
+    #[test]
+    fn candidate_metadata_drops_basis_and_keeps_the_rest() {
+        let cands = memories(
+            r##"{"memories":[{"basis":["#3","#7"],"content":"养了一只猫","category":"fact",
+                "domain":"lifestyle","novel_key":["#3"]}]}"##,
+        );
+        assert_eq!(
+            candidate_metadata(&cands[0]),
+            Some(serde_json::json!({"domain": "lifestyle", "novel_key": ["#3"]}))
+        );
+    }
+
+    #[test]
+    fn candidate_metadata_is_none_when_basis_is_the_only_extra_key() {
+        let cands = memories(
+            r##"{"memories":[{"basis":["#3"],"content":"养了一只猫","category":"fact"}]}"##,
+        );
+        assert_eq!(cands.len(), 1);
+        assert_eq!(candidate_metadata(&cands[0]), None);
+    }
+
+    #[test]
+    fn a_basis_of_the_wrong_shape_is_dropped_and_the_memory_kept() {
+        for basis in [r##""#3""##, "3", "null", r#"{"rows":[3]}"#] {
+            let cands = memories(&format!(
+                r#"{{"memories":[{{"basis":{basis},"content":"养了一只猫","category":"fact","domain":"lifestyle"}}]}}"#
+            ));
+            assert_eq!(cands.len(), 1, "{basis}");
+            assert_eq!(
+                candidate_metadata(&cands[0]),
+                Some(serde_json::json!({"domain": "lifestyle"})),
+                "{basis}"
+            );
+        }
     }
 
     #[test]
