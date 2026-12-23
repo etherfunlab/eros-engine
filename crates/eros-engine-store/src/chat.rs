@@ -227,6 +227,16 @@ const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
      metadata->>'proactive' AS proactive, \
      user_message_id, speaker_session_id";
 
+/// A user message that carries an action, as the count of presses reads it
+/// (spec 2026-12-23-action-press-counts-design.md §4). `metadata` holds the
+/// `action` with its decided `response`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct StoredPress {
+    pub session_id: Uuid,
+    pub sent_at: DateTime<Utc>,
+    pub metadata: serde_json::Value,
+}
+
 /// A row's reaction as the next reply turn renders it: the user's on an
 /// assistant row (spec 2026-10-05-message-reactions-design.md §6), hers on a
 /// user row (spec 2026-12-05-chat-reaction-design.md §9).
@@ -423,6 +433,28 @@ impl<'a> ChatRepo<'a> {
         .await?;
         rows.reverse();
         Ok(rows)
+    }
+
+    /// The user's messages that carry an action, sent at `since` or later,
+    /// oldest first: every session of theirs, a date's and an archived one's
+    /// included.
+    pub async fn action_presses(
+        &self,
+        user_id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<StoredPress>, sqlx::Error> {
+        sqlx::query_as::<_, StoredPress>(
+            "SELECT m.session_id, m.sent_at, m.metadata \
+               FROM engine.chat_messages m \
+               JOIN engine.chat_sessions s ON s.id = m.session_id \
+              WHERE s.user_id = $1 AND m.sent_at >= $2 \
+                AND m.role = 'user' AND m.metadata ? 'action' \
+              ORDER BY m.sent_at, m.id",
+        )
+        .bind(user_id)
+        .bind(since)
+        .fetch_all(self.pool)
+        .await
     }
 
     /// Chat history in chronological (ascending) order, ending at the anchor
@@ -2594,6 +2626,78 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn action_presses_reads_every_session_of_one_user(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let since: DateTime<Utc> = "2026-12-01T00:00:00Z".parse().unwrap();
+        let put = |owner: Uuid,
+                   channel: Option<&'static str>,
+                   archived: bool,
+                   role: &'static str,
+                   metadata: serde_json::Value,
+                   at: DateTime<Utc>| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "WITH s AS (INSERT INTO engine.chat_sessions (user_id, channel, archived) \
+                                VALUES ($1, COALESCE($2, 'text'), $3) RETURNING id) \
+                     INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                     SELECT id, $4, 'x', $5, $6 FROM s",
+                )
+                .bind(owner)
+                .bind(channel)
+                .bind(archived)
+                .bind(role)
+                .bind(metadata)
+                .bind(at)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        let hour = chrono::Duration::hours(1);
+        let action = |k: &str| serde_json::json!({ "action": { "type": k } });
+        put(user, None, true, "user", action("archived"), since + hour).await;
+        put(
+            user,
+            Some("activity"),
+            false,
+            "user",
+            action("at_the_edge"),
+            since,
+        )
+        .await;
+        put(user, None, false, "user", action("too_old"), since - hour).await;
+        put(
+            user,
+            None,
+            false,
+            "user",
+            serde_json::json!({}),
+            since + hour,
+        )
+        .await;
+        put(user, None, false, "assistant", action("hers"), since + hour).await;
+        put(
+            other,
+            None,
+            false,
+            "user",
+            action("not_theirs"),
+            since + hour,
+        )
+        .await;
+
+        let kinds: Vec<String> = ChatRepo { pool: &pool }
+            .action_presses(user, since)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|p| p.metadata["action"]["type"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["at_the_edge", "archived"]);
     }
 
     #[sqlx::test(migrations = "./migrations")]

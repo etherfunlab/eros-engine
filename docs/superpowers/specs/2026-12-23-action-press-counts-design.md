@@ -1,14 +1,14 @@
 # Counting Action Presses for the Kinks Call — Design
 
 - **Date:** 2026-12-23
-- **Status:** Draft, waiting for the owner's approval.
+- **Status:** Approved.
 - **Type:** Pipeline change for v3.2.2. No table, no migration, no HTTP
   surface change, no model-config key.
 - **Owner:** enriquephl (sole dev)
-- **Target:** `crates/eros-engine-server/src/pipeline/profile_rebuild.rs`,
-  `crates/eros-engine-server/src/prompt.rs`, `crates/eros-engine-store`
-  (one read), `crates/eros-engine-core/src/types.rs` (one predicate),
-  `docs/insights*.md`.
+- **Target:** `crates/eros-engine-server/src/pipeline/press_habits.rs` (new),
+  `crates/eros-engine-server/src/pipeline/profile_rebuild.rs`,
+  `crates/eros-engine-server/src/prompt.rs`,
+  `crates/eros-engine-store/src/chat.rs` (one read), `docs/insights*.md`.
 - **Issue:** #753.
 - **Builds on:** `2026-12-21-rebuild-selection-two-calls-and-button-only-turns-design.md`
   (the two calls; a button-only turn is not extracted).
@@ -123,7 +123,7 @@ And one more filling rule, present only with the block:
 
 ## 5. Tests
 
-- The counted set, over every action variant.
+- The counted set, and a sample of what stays out.
 - The line: 4 presses, 5 presses on one day, 5 on two days, a press older
   than 60 days; refused, asked again in the same session and in another one;
   protection; order.

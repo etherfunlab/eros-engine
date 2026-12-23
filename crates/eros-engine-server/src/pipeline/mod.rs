@@ -12,6 +12,7 @@ pub mod group_director;
 pub mod handlers;
 pub mod life_choice;
 pub mod post_process;
+pub(crate) mod press_habits;
 pub mod proactive;
 pub mod profile_rebuild;
 pub(crate) mod reaction;

@@ -21,12 +21,14 @@ use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
+use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::human_fact::{FactGroup, HumanFactRepo, HumanFactRow, Recurrence};
 use eros_engine_store::human_insight::{project_profile, HumanInsightRepo, ProjectedColumns};
 use eros_engine_store::insight::{InsightEventInsert, InsightEventRepo};
 use eros_engine_store::parse_error_payload;
 use eros_engine_store::profile_state::{ClaimToken, ProfileStateRepo};
 
+use super::press_habits;
 use crate::state::AppState;
 
 /// Cap on the reality call's rendered input, in characters.
@@ -314,11 +316,12 @@ fn reality_input(groups: &[FactGroup], budget: usize) -> Option<Selection> {
     (owed && !selection.text.is_empty()).then_some(selection)
 }
 
-/// The kinks call's two blocks (stated, roleplay), or `None` when the call is
-/// not made: no usable row among its groups, or nothing that fits either
-/// budget.
+/// The kinks call's two blocks of facts (stated, roleplay), or `None` when the
+/// call is not made: no usable row among its groups, or nothing that fits
+/// either budget, and no counted habit (`press_habits::habit_lines`) either.
 fn kinks_input(
     groups: &[FactGroup],
+    habits: &str,
     stated_budget: usize,
     roleplay_budget: usize,
 ) -> Option<(Selection, Selection)> {
@@ -328,7 +331,8 @@ fn kinks_input(
         .any(|g| g.facts.iter().any(usable));
     let stated = select_stated(groups, stated_budget);
     let roleplay = select_roleplay(groups, roleplay_budget);
-    (owed && !(stated.text.is_empty() && roleplay.text.is_empty())).then_some((stated, roleplay))
+    let facts = owed && !(stated.text.is_empty() && roleplay.text.is_empty());
+    (facts || !habits.is_empty()).then_some((stated, roleplay))
 }
 
 // ── The rebuild ─────────────────────────────────────────────────────────
@@ -570,11 +574,22 @@ async fn rebuild(state: &AppState, user_id: Uuid, token: ClaimToken) -> Option<R
     if rows.is_empty() {
         return clear(state, user_id, token).await;
     }
+    let presses = match (ChatRepo { pool: &state.pool })
+        .action_presses(user_id, press_habits::since(chrono::Utc::now()))
+        .await
+    {
+        Ok(presses) => presses,
+        Err(e) => {
+            tracing::warn!(%user_id, "profile rebuild: reading action presses failed: {e}");
+            return Some(RebuildOutcome::Failed);
+        }
+    };
+    let habits = press_habits::habit_lines(&presses);
     let groups = FactGroup::fold(rows);
     let reality_in = reality_input(&groups, REALITY_BUDGET_CHARS);
-    let kinks_in = kinks_input(&groups, STATED_BUDGET_CHARS, ROLEPLAY_BUDGET_CHARS);
+    let kinks_in = kinks_input(&groups, &habits, STATED_BUDGET_CHARS, ROLEPLAY_BUDGET_CHARS);
     // Neither call is owed (a ledger of nothing but transient facts that
-    // never recurred across sessions): the correct replies are always `{}`,
+    // never recurred across sessions, and no habit): the replies are always `{}`,
     // so no model call is spent and the profile is cleared.
     if reality_in.is_none() && kinks_in.is_none() {
         return clear(state, user_id, token).await;
@@ -596,6 +611,7 @@ async fn rebuild(state: &AppState, user_id: Uuid, token: ClaimToken) -> Option<R
                     let prompt = crate::prompt::kinks_rebuild_prompt(
                         &stated.text,
                         &roleplay.text,
+                        &habits,
                         stated.complete && roleplay.complete,
                     );
                     Some(ask(state, user_id, prompt).await)
@@ -1133,7 +1149,7 @@ mod tests {
         let owes = |groups: &[FactGroup]| {
             (
                 reality_input(groups, REALITY_BUDGET_CHARS).is_some(),
-                kinks_input(groups, STATED_BUDGET_CHARS, ROLEPLAY_BUDGET_CHARS).is_some(),
+                kinks_input(groups, "", STATED_BUDGET_CHARS, ROLEPLAY_BUDGET_CHARS).is_some(),
             )
         };
         assert_eq!(owes(std::slice::from_ref(&job)), (true, false));
@@ -1147,11 +1163,13 @@ mod tests {
 
         // Nothing fits: the call is not made rather than put an empty prompt.
         assert!(reality_input(&[job], 3).is_none());
-        assert!(kinks_input(&[play.clone(), said.clone()], 3, 3).is_none());
+        assert!(kinks_input(&[play.clone(), said.clone()], "", 3, 3).is_none());
         // One block empty, the other not: the call is still made.
-        let (stated, played) = kinks_input(&[play, said], 3, ROLEPLAY_BUDGET_CHARS).unwrap();
+        let (stated, played) = kinks_input(&[play, said], "", 3, ROLEPLAY_BUDGET_CHARS).unwrap();
         assert!(stated.text.is_empty() && !stated.complete);
         assert!(!played.text.is_empty() && played.complete);
+        // A habit alone is enough.
+        assert!(kinks_input(&[], "- x", 3, 3).is_some());
     }
 
     async fn seed_fact_as(
@@ -2136,6 +2154,69 @@ mod tests {
             (vec![pair("kinks", "ok"), pair("reality", "ok")], 1),
             "one row per reply, one run id for the rebuild"
         );
+    }
+
+    /// Six accepted asks over two days, `days_ago` and the day before.
+    async fn seed_presses(pool: &PgPool, user: Uuid, days_ago: i32) {
+        sqlx::query(
+            "WITH s AS (INSERT INTO engine.chat_sessions (user_id) VALUES ($1) RETURNING id) \
+             INSERT INTO engine.chat_messages (session_id, role, content, sent_at, metadata) \
+             SELECT s.id, 'user', '', now() - make_interval(days => $2 + n % 2), \
+                    '{\"action\": {\"type\": \"ask_massage\", \"response\": \"accept\"}}' \
+               FROM s, generate_series(1, 6) n",
+        )
+        .bind(user)
+        .bind(days_ago)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A habit makes the kinks call on its own, and the reality call never
+    /// reads it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_habit_reaches_the_kinks_call_alone(pool: PgPool) {
+        let user = Uuid::new_v4();
+        seed_fact(&pool, user, "是后端工程师", "career").await;
+        seed_presses(&pool, user, 3).await;
+        let token = seed_claim(&pool, user).await;
+        let (state, mock) = state_replying_apart(
+            pool.clone(),
+            replying(r#"{"occupation":"后端工程师"}"#),
+            replying(r#"{"kinks":["常主动要对方按摩"]}"#),
+        )
+        .await;
+        assert_eq!(rebuild_user(&state, user, token).await, RebuildOutcome::Ok);
+        let (reality, kinks) = prompts_sent(&mock).await;
+        let kinks = kinks.expect("kinks call");
+        assert!(
+            kinks.contains("让 AI 按摩：提出 6 次，分 2 天；AI 答应 6 次；最近 "),
+            "{kinks}"
+        );
+        assert!(!reality.expect("reality call").contains("按摩"));
+        assert_eq!(halves_now(&pool, user).await.2, ["常主动要对方按摩"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn presses_past_the_window_or_of_an_empty_ledger_make_no_call(pool: PgPool) {
+        let (old, bare) = (Uuid::new_v4(), Uuid::new_v4());
+        seed_fact(&pool, old, "是后端工程师", "career").await;
+        seed_presses(&pool, old, 61).await;
+        seed_presses(&pool, bare, 3).await;
+        seed_profile(&pool, bare).await;
+        let (state, mock) =
+            state_replying_apart(pool.clone(), replying("{}"), replying("{}")).await;
+        for user in [old, bare] {
+            let token = seed_claim(&pool, user).await;
+            assert_eq!(
+                rebuild_user(&state, user, token).await,
+                RebuildOutcome::Empty
+            );
+        }
+        let (reality, kinks) = prompts_sent(&mock).await;
+        assert!(reality.is_some() && kinks.is_none());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+        assert!(halves_now(&pool, bare).await.2.is_empty(), "cleared");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
