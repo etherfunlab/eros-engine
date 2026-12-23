@@ -72,26 +72,30 @@ impl RawLines {
         }
     }
 
-    /// Whether `row` adds something; a row that does is remembered. A raw row
+    /// Why `row` adds nothing, `None` when it does. A raw row
     /// carries no message id, so *in the window* reads its session and time:
     /// its writer runs after the reply, hence after its message was sent. A row
     /// written late can be skipped by mistake.
-    pub(crate) fn admit(&mut self, row: &MemoryRow) -> Result<(), Skip> {
+    pub(crate) fn skips(&self, row: &MemoryRow) -> Option<Skip> {
         if self
             .window
             .get(&row.session_id)
             .is_some_and(|since| row.created_at >= *since)
         {
-            return Err(Skip::InWindow);
+            return Some(Skip::InWindow);
         }
         let words = words_of(&row.content);
         if line_chars(words) < MIN_LINE_CHARS {
-            return Err(Skip::Short);
+            return Some(Skip::Short);
         }
-        if !self.seen.insert(line_key(words)) {
-            return Err(Skip::SameLine);
-        }
-        Ok(())
+        self.seen
+            .contains(&line_key(words))
+            .then_some(Skip::SameLine)
+    }
+
+    /// Remember a row the prompt takes.
+    pub(crate) fn take(&mut self, row: &MemoryRow) {
+        self.seen.insert(line_key(words_of(&row.content)));
     }
 }
 
@@ -181,19 +185,19 @@ mod tests {
     fn a_row_of_the_window_is_skipped_by_its_own_session() {
         let (a, b, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let since = |t| DateTime::from_timestamp(t, 0).unwrap();
-        let mut lines = RawLines::new("", HashMap::from([(a, since(100)), (b, since(500))]));
-        let mut admit = |s, content, at| lines.admit(&raw_row(s, content, at));
-        assert_eq!(admit(a, "用户：第一句话", 100), Err(Skip::InWindow));
-        assert_eq!(admit(a, "用户：第二句话", 99), Ok(()));
-        assert_eq!(admit(b, "用户：第三句话", 499), Ok(()));
-        assert_eq!(admit(b, "用户：第四句话", 501), Err(Skip::InWindow));
-        assert_eq!(admit(other, "用户：第五句话", 900), Ok(()));
+        let lines = RawLines::new("", HashMap::from([(a, since(100)), (b, since(500))]));
+        let skip = |s, content, at| lines.skips(&raw_row(s, content, at));
+        assert_eq!(skip(a, "用户：第一句话", 100), Some(Skip::InWindow));
+        assert_eq!(skip(a, "用户：第二句话", 99), None);
+        assert_eq!(skip(b, "用户：第三句话", 499), None);
+        assert_eq!(skip(b, "用户：第四句话", 501), Some(Skip::InWindow));
+        assert_eq!(skip(other, "用户：第五句话", 900), None);
     }
 
     #[test]
     fn short_counts_letters_and_digits_of_the_users_words() {
-        let mut lines = RawLines::new("", HashMap::new());
-        let mut admit = |content| lines.admit(&raw_row(Uuid::nil(), content, 0));
+        let lines = RawLines::new("", HashMap::new());
+        let skip = |content| lines.skips(&raw_row(Uuid::nil(), content, 0));
         for short in [
             "用户：好呀～",
             "（群聊）用户：嗯嗯，好！",
@@ -201,21 +205,26 @@ mod tests {
             "用户：😊😊😊😊",
             "",
         ] {
-            assert_eq!(admit(short), Err(Skip::Short), "{short}");
+            assert_eq!(skip(short), Some(Skip::Short), "{short}");
         }
         for kept in ["用户：我分手了", "（群聊）用户：我升职了", "a1b2"] {
-            assert_eq!(admit(kept), Ok(()), "{kept}");
+            assert_eq!(skip(kept), None, "{kept}");
         }
     }
 
     #[test]
     fn the_same_line_reads_letters_and_digits_with_case_folded() {
         let mut lines = RawLines::new("今天好累啊……", HashMap::new());
-        let mut admit = |content| lines.admit(&raw_row(Uuid::nil(), content, 0));
-        assert_eq!(admit("用户：今天，好累啊！"), Err(Skip::SameLine));
-        assert_eq!(admit("用户：今天好累"), Ok(()));
-        assert_eq!(admit("Let's Go 2"), Ok(()));
-        assert_eq!(admit("（群聊）用户：lets go 2!"), Err(Skip::SameLine));
+        let row = |content| raw_row(Uuid::nil(), content, 0);
+        assert_eq!(
+            lines.skips(&row("用户：今天，好累啊！")),
+            Some(Skip::SameLine)
+        );
+        assert_eq!(lines.skips(&row("用户：今天好累")), None);
+        let again = row("（群聊）用户：lets go 2!");
+        assert_eq!(lines.skips(&again), None);
+        lines.take(&row("Let's Go 2"));
+        assert_eq!(lines.skips(&again), Some(Skip::SameLine));
     }
 
     #[test]

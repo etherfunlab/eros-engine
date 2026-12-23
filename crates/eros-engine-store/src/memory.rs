@@ -238,7 +238,8 @@ impl<'a> MemoryRepo<'a> {
             "WITH owned AS MATERIALIZED ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
                         created_at, embedding <=> $2::vector AS distance, \
-                        COALESCE(lower(btrim(metadata ->> 'domain')) = ANY($3), false) AS withheld \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3), \
+                                 false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
              ) \

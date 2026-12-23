@@ -518,9 +518,9 @@ impl Tally {
 
     /// Whether `row` reaches the floor, counting it when it does not.
     fn reaches(&mut self, row: &MemoryRow, floor: Option<f64>) -> bool {
-        let below = floor.is_some_and(|f| row.similarity < f);
-        self.below_floor += usize::from(below);
-        !below
+        let reaches = floor.is_none_or(|f| row.similarity >= f);
+        self.below_floor += usize::from(!reaches);
+        reaches
     }
 }
 
@@ -538,12 +538,15 @@ fn keep_raw(
         if kept.len() >= k as usize {
             break;
         }
-        match lines.admit(&row) {
-            Err(Skip::InWindow) => tally.in_window += 1,
-            Err(Skip::Short) => tally.short += 1,
-            Err(Skip::SameLine) => tally.same_line += 1,
-            Ok(()) if tally.reaches(&row, floor) => kept.push(row),
-            Ok(()) => {}
+        match lines.skips(&row) {
+            Some(Skip::InWindow) => tally.in_window += 1,
+            Some(Skip::Short) => tally.short += 1,
+            Some(Skip::SameLine) => tally.same_line += 1,
+            None if tally.reaches(&row, floor) => {
+                lines.take(&row);
+                kept.push(row);
+            }
+            None => {}
         }
     }
     tally.kept = kept.len();
@@ -3136,7 +3139,7 @@ mod tests {
                     "withheld",
                     0.99,
                     Some("preference"),
-                    Some(" Sexuality "),
+                    Some("\tSexuality "),
                 )
             })
             .collect();
@@ -3181,6 +3184,19 @@ mod tests {
             out.profile_groups,
             vec![group("近况", &["raw line above", "raw line below"])]
         );
+
+        // A raw line dropped by its own floor does not stand in the way of the
+        // same line in the other layer.
+        let out = recall(
+            vec![
+                (Profile, "同一句话在两层", 0.58, None, None),
+                (Relationship, "用户：同一句话在两层", 0.72, None, None),
+            ],
+            Some(FLOORS),
+        )
+        .await;
+        assert!(out.profile_groups.is_empty(), "{out:?}");
+        assert_eq!(out.relationship, ["用户：同一句话在两层"]);
 
         // Categorised rows that all fall below are not replaced by raw ones.
         let out = recall(
@@ -6311,6 +6327,8 @@ mod tests {
         /// read as part of the injected history. Otherwise they are an hour
         /// older than it.
         raw_in_window: bool,
+        /// File those rows under the group session, as a group turn does.
+        raw_of_group: bool,
         /// Configure recall floors. Only the first raw row is near the query.
         floors: bool,
         /// Seed a `first_meet` journal row one month before the request's
@@ -6409,7 +6427,9 @@ mod tests {
                 MemoryRepo { pool }
                     .upsert(
                         MemoryLayer::Relationship,
-                        session_id,
+                        group_session_id
+                            .filter(|_| turn.raw_of_group)
+                            .unwrap_or(session_id),
                         owner,
                         Some(instance_id),
                         raw,
@@ -6664,6 +6684,7 @@ mod tests {
         )
         .await;
         assert!(system.contains(&todays_block(&raw[..1])), "{system}");
+        assert!(!system.contains(&raw[1]), "{system}");
     }
 
     /// Memories were found and none adds anything to this turn: the block is
@@ -6700,10 +6721,16 @@ mod tests {
         let system = relationship_turn_system(&pool, turn(&raw)).await;
         assert!(system.contains(&todays_block(&raw)), "{system}");
 
-        let short = vec!["（群聊）用户：好呀～".to_string()];
-        let system = relationship_turn_system(&pool, turn(&short)).await;
-        assert!(!system.contains("[shared_memories]"), "{system}");
-        assert!(!system.contains(NO_MEMORY_YET), "{system}");
+        let of_group = RelationshipTurn {
+            raw_of_group: true,
+            ..turn(&raw)
+        };
+        let short = vec!["用户：好呀～".to_string()];
+        for turn in [of_group, turn(&short)] {
+            let system = relationship_turn_system(&pool, turn).await;
+            assert!(!system.contains("[shared_memories]"), "{system}");
+            assert!(!system.contains(NO_MEMORY_YET), "{system}");
+        }
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the
