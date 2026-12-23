@@ -1905,6 +1905,37 @@ once at boot; `AppState.embed: Arc<EmbeddingRouter>` serves `embed_query` /
 
 The `[tasks.insight_extraction]` prompt is the deployment's; the output contract is the engine's. The reply is one JSON object whose `facts` is an array of objects, each with `content` and six labels: `category`, `domain`, `evidence_type`, `temporality`, `persistence` and `confidence`. Items that are not objects with a non-blank, non-placeholder `content`, a bare string included, are ignored with a warning, so a prompt still on a string-array contract writes nothing to the ledger. The engine validates each label against its vocabulary ([lists](insights.md#vocabularies)) and folds an unlisted value to `other` (`category`, `domain`) or `unknown` (the rest); the fact is kept. The shipped `examples/model_config.toml` prompt follows the contract.
 
+### `[tasks.embedding.recall_floors]` — similarity floors for recall (opt-in)
+
+By default memory recall fills its places with the nearest rows however far they
+are. With this table a recalled row must also be close enough to the turn's
+query, and the categorised profile memories are ranked together instead of
+picked per category ([Memory layers → Recall](memory-layers.md#recall)).
+
+```toml
+[tasks.embedding.recall_floors]
+calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
+profile      = 0.00   # categorised profile rows
+profile_raw  = 0.00   # profile rows as the user typed them
+relationship = 0.00   # relationship rows, stored with the 用户： prefix
+```
+
+- Every key is required. A floor is a cosine similarity above 0 and below 1; the
+  `0.00` above is a placeholder that refuses to boot.
+- `calibrated_for` must name the models `[tasks.embedding]` resolves to. After a
+  model change the old floors mean nothing, so a mismatch refuses to boot.
+- On any other task the table refuses to boot.
+- Removing it turns both the floors and the single ranking off. No data changes
+  either way.
+
+**There is no value to copy.** What unrelated texts score depends on the models
+and on what is compared with what, so measure on your own data: embed recent
+user lines the way recall does (read model, query input type), score them
+against rows of *other* users, one pairing at a time, and start from the 95th
+percentile. Then count, on the same users' own rows, how many turns keep nothing
+and how many memories you know to match would be lost. Read real replies before
+turning it on for everyone: a floor set too high sounds like forgetting.
+
 ### `[tasks.dreaming_scan]` — relationship scan (opt-in)
 
 One call per stretch of a relationship's conversation (at most 60 rows) returns
@@ -1937,7 +1968,10 @@ reply is one JSON object:
 
 - **`memories`** — objects with `content` and `category` (`fact`,
   `preference`, `event`, `emotion`, `relation`; anything else becomes
-  `fact`). Every other key is stored verbatim in `companion_memories.metadata`;
+  `fact`). Every other key but `basis` is stored verbatim in
+  `companion_memories.metadata`. `basis` is for a prompt that asks a memory to
+  cite its rows (`["#3", "#7"]`): the numbers name nothing outside this scan, so
+  the key is dropped, whatever its shape;
   `domain` drives the [affinity gate](memory-layers.md#affinity-gate). Written
   to the profile layer under the instance's owner.
 - **`episode`** — one string (an object with a `summary` key is read the same).

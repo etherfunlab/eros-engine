@@ -188,7 +188,7 @@ AI:   {assistant message}
 | 调用 | 读什么 | 预算 | 写什么 |
 |------|--------|------|--------|
 | 现实 | 现实组。 | 16,000 个字符 | `kinks` 以外的所有字段。 |
-| kinks | 两块：`kink` 与 `sexuality` 域的现实组（用户说过或做过的），以及剧情组。 | 4,000 与 8,000 个字符，两块各算各的 | `kinks`。 |
+| kinks | 两块：`kink` 与 `sexuality` 域的现实组（用户说过或做过的），以及剧情组。有可数的东西时还有第三块：[按钮次数](#按钮次数)。 | 4,000 与 8,000 个字符，两块各算各的 | `kinks`。 |
 
 `kink` 或 `sexuality` 域的现实组两次调用都读得到。剧情组绝不会出现在现实调用的输入里。
 
@@ -200,7 +200,21 @@ AI:   {assistant message}
 
 没放进去的组留在账本里，只是不进这一次重建。某份输入有组没放进去时，它的 prompt 会说明这是选出的一部分，不是整本账本。
 
-**发起哪几次调用。** 一次调用要读的事实里有一条撑得起字段（不是从未跨会话复现的 `transient` 事实），并且预算里放得下东西，才会发起。只有现实事实的账本发起一次调用；只有剧情的账本也是一次。
+**发起哪几次调用。** 一次调用要读的事实里有一条撑得起字段（不是从未跨会话复现的 `transient` 事实），并且预算里放得下东西，才会发起。只有现实事实的账本发起一次调用；只有剧情的账本也是一次。只要账本里有任何一条事实，一个数出来的习惯就足以发起 kinks 调用；账本为空时画像直接清空，什么都不数。
+
+#### 按钮次数
+
+[纯按钮回合](#何时运行)不跑抽取，单独一次点击也说明不了什么。反复按才说明问题，所以引擎在重建时从 `engine.chat_messages` 现数，kinks 调用读到的是措辞固定的一行：
+
+```
+- 和 AI 舌吻：提出 12 次，分 5 天；AI 答应 9 次，没答应 3 次；没答应后在同一会话里又提出 2 次；最近 2026-12-20
+```
+
+- **数哪些：** 需要性向相容才会被接受的动作：`touch`、`lick`、`french_kiss`、`tease`、`ask_massage`、`strip`、`ask_strip`、`lingerie` 与 `sexy_pajamas` 两种 `ask_wear`、`sex_together`（另写明其中多少次要求不戴套）、`body_wash_together` 与 `hot_tub_together`。日常动作和天然组的其他动作不数。
+- **算习惯的门槛：** 最近 60 天里同一种动作至少 5 次，并且分布在至少 2 个不同的日子（按 UTC）。用户的所有会话一起算，有没有同时打字都算。
+- 「又提出」数的是：没被答应、而且用户之后在同一会话里又按了同一种动作的那些点击。
+- 一次点击是一次请求。这一行把答应的和没答应的分开写；prompt 也写明，提出不等于发生过，用户亲口说的优先。
+- 现实调用从不读它。不存任何东西：没有表，也没有接口。点击不推动计数器，所以不会引发重建。
 
 ### 重建写什么
 
@@ -234,8 +248,8 @@ AI:   {assistant message}
 | 结果 | 何时 | 画像行 | 计数器 |
 |------|------|--------|--------|
 | `ok` | 没有调用失败，且至少一半被替换。 | 每一半照上表。 | `pending_facts = 0`，`last_rebuilt_at = now`，`rebuild_failures = 0`。 |
-| `empty` | 用户没有账本行，或没有该发起的调用（只有从未跨会话复现的 `transient` 事实），或每个回复都没有可写内容。前两种情况不发起调用：正确的回复必然是 `{}`。 | 用户有画像行时清空：每个字段为 `null` 或 `[]`，`updated_at` 前移。没有画像行的用户仍然没有。 | 与 `ok` 一样落定：这批事实作为残余被接受，用户的下一批事实重新武装触发器。 |
-| `failed` | 账本读取失败、某次调用没有回复或回复不是 JSON 对象，或写入失败。 | 失败那次调用的那一半不动，继续服务；另一半照它自己那次调用的结果写入。 | 保留 `pending_facts`，并设 `last_fact_at = now`，于是下一次尝试再等一个完整的闲置时长（`PROFILE_REBUILD_IDLE_SECS`，默认一小时），到期的用户也一样；`rebuild_failures` 加一。重试时两次调用都重跑。第三次连续失败则改为把 `pending_facts`、`rebuild_failures` 与 `rebuild_due` 清零；若这次重建是删除之后到期的那次，先像 `empty` 一样清空画像。 |
+| `empty` | 用户没有账本行，或没有该发起的调用（只有从未跨会话复现的 `transient` 事实，也没有[数出来的习惯](#按钮次数)），或每个回复都没有可写内容。前两种情况不发起调用：正确的回复必然是 `{}`。 | 用户有画像行时清空：每个字段为 `null` 或 `[]`，`updated_at` 前移。没有画像行的用户仍然没有。 | 与 `ok` 一样落定：这批事实作为残余被接受，用户的下一批事实重新武装触发器。 |
+| `failed` | 账本或按钮次数读取失败、某次调用没有回复或回复不是 JSON 对象，或写入失败。 | 失败那次调用的那一半不动，继续服务；另一半照它自己那次调用的结果写入。 | 保留 `pending_facts`，并设 `last_fact_at = now`，于是下一次尝试再等一个完整的闲置时长（`PROFILE_REBUILD_IDLE_SECS`，默认一小时），到期的用户也一样；`rebuild_failures` 加一。重试时两次调用都重跑。第三次连续失败则改为把 `pending_facts`、`rebuild_failures` 与 `rebuild_due` 清零；若这次重建是删除之后到期的那次，先像 `empty` 一样清空画像。 |
 
 一半会被清空，是因为同一份账本总是得出同一个答案：账本已不再支持的画像，否则会一直留着服务。清空而不删除这一行，是为了让 `GET /svc/v1/insights/changes` 把清空后的画像带给镜像。因此模型对一份丰富的账本回了 `{}` 时，那一半会空到下一次重建为止。
 
@@ -478,6 +492,7 @@ ORDER BY e.created_at DESC, e.stage;
 - 账本超过预算时，每次重建读的是选出的一部分：长期的现实事实只要放得下就全部进，其余取复现最多的。
 - 画像只在用户有新事实时重建：选材方式的改动到不了已经不再写的用户。
 - 重建返回了没有可写内容的结果时，这批事实作为残余被接受，不会重试，画像被清空。
+- 删除事实不会删掉[按钮次数](#按钮次数)：某个偏好的事实都删光了，只要那些点击还在 60 天内，`kinks` 里仍可能出现它。
 - 删除一条事实后，它的原文仍留在审计与快照里，直到抹除。
 - 没有任何代码路径清理 `engine.human_insights_snapshot` 或 `engine.human_insights_events`。
 
@@ -491,6 +506,7 @@ ORDER BY e.created_at DESC, e.stage;
 - `crates/eros-engine-store/src/insight.rs` —— `InsightEventRepo`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` —— `extract_insights`、`extract_facts`、`parse_fact_objects`、`record_facts`
 - `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` —— `select_reality`、`select_stated`、`select_roleplay`、`rebuild_user`、清扫器、三个预算
+- `crates/eros-engine-server/src/pipeline/press_habits.rs` —— `habit_lines`、计数的动作、时间窗与门槛
 - `crates/eros-engine-server/src/prompt.rs` —— `facts_user_message`、`REALITY_PROFILE_SCHEMA`、`KINKS_PROFILE_SCHEMA`、`reality_rebuild_prompt`、`kinks_rebuild_prompt`
 - `crates/eros-engine-server/src/pipeline/handlers.rs` —— `human_insights_to_bullets`
 - `crates/eros-engine-server/src/pipeline/voice.rs` —— 引导快照
@@ -501,4 +517,4 @@ ORDER BY e.created_at DESC, e.stage;
 - `crates/eros-engine-llm/src/model_config.rs` —— `resolve_insight_extract`、`resolve_profile_rebuild`、`validate_structuring_prompt_unset`
 - `crates/eros-engine-store/migrations/0000_baseline.sql`
 - `examples/model_config.toml` —— `[tasks.insight_extraction]` 与 `[tasks.profile_rebuild]`
-- 设计：[2026-10-26-insights-2-fact-ledger-design.md](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md)、[2026-11-10-row-deletion-and-deletion-stream-design.md](superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md)
+- 设计：[2026-10-26-insights-2-fact-ledger-design.md](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md)、[2026-11-10-row-deletion-and-deletion-stream-design.md](superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md)、[2026-12-23-action-press-counts-design.md](superpowers/specs/2026-12-23-action-press-counts-design.md)
