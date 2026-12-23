@@ -1567,6 +1567,25 @@ write 全部路由离开 Voyage 的部署不再需要这个变量。
 
 `[tasks.insight_extraction]` 的 prompt 归部署所有；输出契约归引擎。回复是一个 JSON 对象，其中 `facts` 是对象数组，每个对象含 `content` 和六个标签：`category`、`domain`、`evidence_type`、`temporality`、`persistence`、`confidence`。不是对象、或 `content` 为空白的项（包括裸字符串）会被忽略并记录警告，所以仍停留在字符串数组契约的 prompt 不会往账本写任何东西。引擎把每个标签对照它的词表（[列表](insights.zh.md#词表)）校验，不在词表里的值会收敛成 `other`（`category`、`domain`）或 `unknown`（其余），事实照样保留。随附的 `examples/model_config.toml` prompt 遵循这份契约。
 
+### `[tasks.embedding.recall_floors]` — 召回的相似度门槛（opt-in）
+
+默认情况下，记忆召回用最近的行填满名额，不管多远。有了这张表，被召回的行还要与本轮查询足够接近；分类画像记忆也改为一起排序，不再每类各取几条（[记忆层 → 召回](memory-layers.zh.md#召回)）。
+
+```toml
+[tasks.embedding.recall_floors]
+calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
+profile      = 0.00   # 分类画像行
+profile_raw  = 0.00   # 用户原文的画像行
+relationship = 0.00   # 关系行，存储时带「用户：」前缀
+```
+
+- 每个键都必填。门槛是余弦相似度，大于 0、小于 1；上面的 `0.00` 只是占位，照抄会拒绝启动。
+- `calibrated_for` 必须是 `[tasks.embedding]` 解析出的模型。换了模型，旧门槛就没有意义，所以对不上会拒绝启动。
+- 写在别的任务下会拒绝启动。
+- 删掉这张表，门槛与合并排序一起关闭。开或关都不改动任何数据。
+
+**没有可以照抄的数值。** 不相干的文本得多少分，取决于模型，也取决于拿什么跟什么比，所以要用自己的数据量：把近期的用户消息按召回的方式算向量（read 模型、query 输入类型），逐种配对与*其他*用户的行打分，先取第 95 百分位。再用这些用户自己的行数一数：多少轮一条都不剩，多少条已知该匹配的记忆会丢。全量开启之前先读一批真实回复：门槛太高，听起来就像她忘了。
+
 ### `[tasks.dreaming_scan]` — 关系扫描（opt-in）
 
 一段关系的一截对话（最多 60 行）一次调用，返回画像记忆、片段摘要和纪事时刻（[记忆层 → 关系记忆](memory-layers.zh.md#关系记忆)）。prompt 归部署所有；输出契约归引擎。`examples/model_config.toml`（以及 `examples/model_config.d/memory.toml`）里随附的块就是完整的参考 prompt。
@@ -1589,7 +1608,7 @@ filter_prompt = """…三样产出的契约…"""
               "summary": "...", "source": "#12", "due": null}]}
 ```
 
-- **`memories`** —— 带 `content` 和 `category` 的对象（`fact`、`preference`、`event`、`emotion`、`relation`；其它值一律变成 `fact`）。其余每个键原样存进 `companion_memories.metadata`；`domain` 决定[亲密度门控](memory-layers.zh.md#亲密度门控)。写进画像层，归在实例主人名下。
+- **`memories`** —— 带 `content` 和 `category` 的对象（`fact`、`preference`、`event`、`emotion`、`relation`；其它值一律变成 `fact`）。除 `basis` 外，其余每个键原样存进 `companion_memories.metadata`。`basis` 留给要求每条记忆注明依据行的 prompt（`["#3", "#7"]`）：这些行号出了这次扫描就没有意义，所以不管什么形状都不存；`domain` 决定[亲密度门控](memory-layers.zh.md#亲密度门控)。写进画像层，归在实例主人名下。
 - **`episode`** —— 一个字符串（带 `summary` 键的对象也照样读）。空白或缺失就不写片段，其余照常使用。存成一行，截到 400 字。
 - **`journal`** —— 时刻数组；缺 `kind`、`occurred_at` 或 `summary` 的项丢弃。
   - `kind`：`confession`、`first_intimacy`、`conflict`、`reconciliation`、`promise`、`gift`、`shared_plan` 或 `user_shared_milestone`；其它值丢弃该项。

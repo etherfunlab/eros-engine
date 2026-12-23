@@ -315,35 +315,64 @@ whether the pair can be asked a romantic life choice
 
 ### Recall
 
-Similarity search uses pgvector's `<=>` cosine distance over an IVFFlat
-index:
+Each search ranks the owner's rows by pgvector's `<=>` cosine distance to the
+turn's query. The profile layer has two, its categorised rows and its raw rows;
+the relationship layer has one. Every search filters by owner first and sorts
+the result:
 
 ```sql
-CREATE INDEX idx_memories_embedding
-  ON engine.companion_memories
-  USING ivfflat (embedding vector_cosine_ops)
-  WITH (lists = 100);
-```
-
-Profile-layer search:
-
-```sql
-SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at
-FROM engine.companion_memories
-WHERE user_id = $1 AND instance_id IS NULL
-ORDER BY embedding <=> $2::vector
+WITH owned AS MATERIALIZED (
+  SELECT id, session_id, user_id, instance_id, content, category, metadata,
+         created_at, embedding <=> $2::vector AS distance
+  FROM engine.companion_memories
+  WHERE user_id = $1 AND instance_id IS NULL
+)
+SELECT id, session_id, user_id, instance_id, content, category, metadata,
+       created_at, 1 - distance AS similarity
+FROM owned
+ORDER BY distance
 LIMIT $3;
 ```
 
-Relationship-layer search filters on `instance_id` instead and leaves out
-rows whose content holds `\nAI：`, verbatim transcripts from an early writer.
-No score is computed and there is no threshold: rows are ordered by raw
-cosine distance and the K nearest come back however far they are. The
-journal is searched the same way, by the turn's query embedding, over its own
-IVFFlat index.
+The materialized CTE keeps the ranking exact. Ordering the table itself would
+let the planner take the IVFFlat index on `embedding`, which picks its lists
+before it filters by owner and can miss rows. The relationship-layer search
+filters on `instance_id` and leaves out rows whose content holds `\nAI：`,
+verbatim transcripts from an early writer. The journal is searched by the same
+query embedding over its own IVFFlat index.
 
-`lists = 100` suits small-to-medium tables (≲ 1M rows); raise it for larger
-ones (rule of thumb: `lists ≈ √rows`).
+**Raw rows are picked from 30 candidates.** They hold the user's own words: the
+relationship layer, and the uncategorised profile rows that stand in while a
+user has no categorised one. Nearest first, a row is skipped when:
+
+- its message is already in the history this prompt carries, read by session and
+  time from the oldest user message injected;
+- it has fewer than 4 letters or digits, the `（群聊）` and `用户：` prefixes not
+  counted;
+- it is the same line as the query, or as a raw row already taken, once only
+  letters and digits are compared, case folded.
+
+The first K left are kept, which may be fewer than K, or none. A row the history
+window left out stays recallable.
+
+**Categorised rows** fill a quota by default: the nearest 2 of each category on
+text, 1 on voice, however far they are.
+
+**Similarity floors (opt-in).** With
+[`[tasks.embedding.recall_floors]`](model-config.md#tasksembeddingrecall_floors--similarity-floors-for-recall-opt-in)
+the categorised rows are ranked together, whatever their category: at most 6 on
+text and 3 on voice, still grouped by category in the prompt. And a row of
+either layer whose similarity to the query is below its floor is left out, so a
+turn may recall nothing at all.
+
+When a search found rows and none was kept, that part of the prompt is left out.
+The placeholders (「刚认识，还不了解他」, 「还没有专属记忆，慢慢来」) show only when
+the layer holds nothing for the pair or was not searched.
+
+Each recall that searched writes one `info` log line, `memory recall`, with
+counts and no text: per search the rows found, the best similarity, and, up to
+where the places were filled, the rows skipped by each rule, withheld by the
+gate, below the floor and kept.
 
 ### `[shared_memories]`
 
@@ -372,8 +401,9 @@ relationship part of `[shared_memories]` reads:
   raw lines from the lowest-ranked, then journal moments from the farthest.
   The arc is never cut.
 - A relationship with no arc, no episode and no journal moment near the turn
-  gets the raw lines alone, with no budget, or the placeholder when there are
-  none.
+  gets the raw lines alone, with no budget. With none of those either, the
+  placeholder shows when the relationship has no recallable line at all, and the
+  part is left out when it has some and none fits the turn.
 
 Group seats get the recalled raw lines but no arc, episodes or journal.
 
@@ -406,8 +436,8 @@ edit.
   tier on it; the table is in [insights.md](insights.md#chat-prompt).
 - **Profile layer.** K follows the higher of the two tiers: tier 1 recalls
   nothing from this layer, tier 2 half the usual K (rounded up), tier 3 and
-  above the usual K. Both the per-category grouped recall and the
-  uncategorized fallback follow it. On top of that, a row whose
+  above the usual K. The per-category recall, the single ranking and the
+  uncategorized fallback all follow it. On top of that, a row whose
   `metadata.domain` mirrors an intimate field needs that field's tier:
 
   | `metadata.domain` | Line | From tier | Mirrors |
@@ -422,8 +452,10 @@ edit.
   ([model-config.md](model-config.md)), matched trimmed and
   case-insensitively. Any other value, a non-string, or no domain passes on
   the K ramp alone; raw-turn rows carry no domain, so they are only
-  K-limited. Withheld rows still count toward their category's fetched K: the
-  search runs once at the usual K and the gate trims its result.
+  K-limited. In the per-category recall a withheld row still counts toward its
+  category's K: the search runs once at the usual K and the gate trims its
+  result. In the single ranking it takes no place, and
+  on text none of the 30 candidates either.
 - **Relationship layer.** K for the raw lines is the usual K capped at the
   higher tier (text: 1 / 2 / 3 at tiers 1 / 2 / 3+; voice: 1 / 2). Their
   content is not filtered: it is what the user said to this persona. The arc,
@@ -452,8 +484,8 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
   through the [affinity gate](#affinity-gate) with that turn's tiers.
 - **Per-turn recall.** The same `companion_memories` search as text
   (`memory_scope`-gated, cross-layer dedup via `memory_hygiene`) at a much
-  smaller K: grouped profile 1 per category, raw fallback 2, relationship 2
-  (text uses 2 / 4 / 3), then trimmed by the [affinity gate](#affinity-gate)
+  smaller K: grouped profile 1 per category (3 in all with recall floors), raw
+  fallback 2, relationship 2 (text uses 2 or 6 / 4 / 3), then trimmed by the [affinity gate](#affinity-gate)
   once the pair's affinity, read in parallel and time-decayed like text, has
   landed. It runs inside a 300 ms budget: a timeout or search error drops that
   turn's recall block with a warn log, never an error frame. An utterance
@@ -504,11 +536,13 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - [2026-10-28-memory-2-dreaming-plus-design.md](superpowers/specs/2026-10-28-memory-2-dreaming-plus-design.md) — dreaming, the arc, the journal and their place in the prompt
 - [2026-08-09-voice-memory-bootstrap-recall-design.md](superpowers/specs/2026-08-09-voice-memory-bootstrap-recall-design.md) — the voice bootstrap and per-turn recall
 - [2026-08-09-voice-dreaming-ingestion-design.md](superpowers/specs/2026-08-09-voice-dreaming-ingestion-design.md) — voice rows in dreaming
+- [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md) — what recall skips, the single ranking and the similarity floors
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md) — a date's one episode and journal rows, and date turns kept out of raw-turn memory and dreaming
 
 ## Source
 
 - `crates/eros-engine-store/src/memory.rs` — `MemoryRepo`: `companion_memories` writes and search
+- `crates/eros-engine-server/src/memory_hygiene.rs` — the rules for a recalled raw line, and the dedup across layers
 - `crates/eros-engine-store/src/scan_state.rs`, `episode.rs`, `arc.rs`, `journal.rs`, `scan_event.rs` — the relationship tables: cursor and claims, episodes and the segment read, the arc, the journal (including the engine's own rows), the event rows
 - `crates/eros-engine-store/src/human_insight.rs` — the `human_insights` store behind the 基础画像 bullets
 - `crates/eros-engine-llm/src/voyage.rs` — native Voyage client

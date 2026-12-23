@@ -162,28 +162,39 @@ Dreaming 就是关系扫描，`pipeline::dreaming`。它为每段关系保留一
 
 ### 召回
 
-相似度检索用 pgvector 的 `<=>` 余弦距离，配 IVFFlat 索引：
+每次检索都按 pgvector 的 `<=>` 余弦距离，把归属者自己的行对本轮查询排序。画像层检索两次，分类行一次、原文行一次；关系层检索一次。每次检索都先按归属者过滤，再排序：
 
 ```sql
-CREATE INDEX idx_memories_embedding
-  ON engine.companion_memories
-  USING ivfflat (embedding vector_cosine_ops)
-  WITH (lists = 100);
-```
-
-画像层查询：
-
-```sql
-SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at
-FROM engine.companion_memories
-WHERE user_id = $1 AND instance_id IS NULL
-ORDER BY embedding <=> $2::vector
+WITH owned AS MATERIALIZED (
+  SELECT id, session_id, user_id, instance_id, content, category, metadata,
+         created_at, embedding <=> $2::vector AS distance
+  FROM engine.companion_memories
+  WHERE user_id = $1 AND instance_id IS NULL
+)
+SELECT id, session_id, user_id, instance_id, content, category, metadata,
+       created_at, 1 - distance AS similarity
+FROM owned
+ORDER BY distance
 LIMIT $3;
 ```
 
-关系层查询改为按 `instance_id` 过滤，并排除内容里含 `\nAI：` 的行——那是早期写入方留下的逐字对话记录。不计算分数，也没有阈值：按余弦距离原值排序，最近的 K 行不管多远都会返回。纪事用同样的方式检索，用本轮的查询向量，走它自己的 IVFFlat 索引。
+物化的 CTE 保证排序是精确的。直接对表排序，规划器就可能选用 `embedding` 上的 IVFFlat 索引，它先挑列表、后按归属者过滤，会漏行。关系层的检索按 `instance_id` 过滤，并排除内容里含 `\nAI：` 的行，那是早期写入方留下的逐字对话记录。纪事用同一个查询向量检索，走它自己的 IVFFlat 索引。
 
-`lists = 100` 适合中小规模的表（≲ 1M 行）；更大的表调高（经验法则：`lists ≈ √rows`）。
+**原文行从 30 条候选里挑。** 它们存的是用户自己的话：关系层的行，以及用户还没有分类行时顶上的未分类画像行。从最近的开始看，遇到下面的行就跳过：
+
+- 它对应的消息已经在这次 prompt 带的历史里：按 session 和时间判断，从注入的最早一条用户消息算起；
+- 去掉 `（群聊）` 和 `用户：` 前缀后，不足 4 个字母、数字或汉字；
+- 只比较字母、数字和汉字、不分大小写时，与本轮查询是同一句，或与已经取了的原文行是同一句。
+
+剩下的取前 K 条，可以不足 K 条，也可以一条都没有。历史窗口没带上的行仍然可以召回。
+
+**分类行**默认按类别凑名额：文字每类取最近的 2 条，语音 1 条，不管多远。
+
+**相似度门槛（opt-in）。** 配置了 [`[tasks.embedding.recall_floors]`](model-config.zh.md#tasksembeddingrecall_floors--召回的相似度门槛opt-in) 之后，分类行不分类别一起排序：文字最多 6 条，语音最多 3 条，在 prompt 里仍按类别分组。两层里与查询的相似度低于门槛的行都不注入，所以一轮里可以一条都不召回。
+
+检索找到了行、但一条都没留下时，prompt 里不出现这一部分。占位语（「刚认识，还不了解他」「还没有专属记忆，慢慢来」）只在这一层对这对组合什么都没有、或根本没有检索时出现。
+
+真正检索过的召回各写一条 `info` 日志 `memory recall`，只有计数、没有原文：每次检索找到多少行、最高的相似度，以及在名额取满之前，各条规则各跳过多少、门控扣下多少、低于门槛多少、留下多少。
 
 ### `[shared_memories]`
 
@@ -204,7 +215,7 @@ LIMIT $3;
 - 最多两条纪事，与本轮最相近的在前，日期取 `occurred_on`；`roleplay` 的纪事标 `（扮演）`。
 - 召回的原话行。
 - **预算：这一部分 1,200 字。** 同一标题下的 `[world_memories]`、`[world_stories]` 和 `[character_state]` 不计在内。超出时依次删：片段从最旧的删起，再删原话行（从排名最低的删起），最后删纪事（从最远的删起）。弧线永不删。
-- 没有弧线、没有片段、也没有与本轮相近的纪事的关系，只有原话行，不设预算；一行都没有时显示占位语。
+- 没有弧线、没有片段、也没有与本轮相近的纪事的关系，只有原话行，不设预算。连原话行也没有时，这段关系根本没有可召回的行就显示占位语；有、但没有一条适合本轮，就不出现这一部分。
 
 群聊席位有召回的原话行，但没有弧线、片段和纪事。
 
@@ -221,7 +232,7 @@ LIMIT $3;
 `memory_scope` 是上限。在它之内，这段关系当前的亲密度决定有多少内容进 prompt：一个跟用户还不熟的角色，不知道用户跟别的角色说过什么，也不会把用户说的话记得多清楚。门控读取时间衰减后亲密度的 bond 和 chemistry 两条线的档位（1–5，见 [affinity-model.zh.md](affinity-model.zh.md)）；没有亲密度记录的组合两条线都按第 1 档算。它只做减法——scope 排除的东西永远不会被加回来——并且作用在每一条注入路径上：文字轮次、群聊里的每个席位（用该席位自己的亲密度）、语音，以及改图请求生成的文字回复。
 
 - **基础画像私密字段。** 每个字段只看一条线，并有这条线上的起始档；对照表在 [insights.zh.md](insights.zh.md#聊天-prompt)。
-- **画像层。** K 跟着两条线里较高的那一档走：第 1 档完全不召回这一层，第 2 档取平常 K 的一半（向上取整），第 3 档及以上取平常的 K。按类别分组的召回和未分类兜底都照此执行。此外，`metadata.domain` 对应某个私密字段的记忆行，还要达到那个字段的档位：
+- **画像层。** K 跟着两条线里较高的那一档走：第 1 档完全不召回这一层，第 2 档取平常 K 的一半（向上取整），第 3 档及以上取平常的 K。按类别的召回、合并排序和未分类兜底都照此执行。此外，`metadata.domain` 对应某个私密字段的记忆行，还要达到那个字段的档位：
 
   | `metadata.domain` | 线 | 起始档 | 对应字段 |
   |-------------------|----|--------|----------|
@@ -231,7 +242,7 @@ LIMIT $3;
   | `finance` | bond | 4 | `finance_status` |
   | `health`、`mental_health` | bond | 4 | `mental_health` |
 
-  domain 是 `dreaming_scan` prompt 给每条记忆写下的标签（见 [model-config.zh.md](model-config.zh.md)），匹配时去掉首尾空白、不分大小写。其他取值、非字符串或没有 domain 的行只受 K 的限制；原文行没有 domain，所以也只受 K 限制。被扣下的行照样占它所在类别的检索名额：检索按平常的 K 只跑一次，门控再裁剪结果。
+  domain 是 `dreaming_scan` prompt 给每条记忆写下的标签（见 [model-config.zh.md](model-config.zh.md)），匹配时去掉首尾空白、不分大小写。其他取值、非字符串或没有 domain 的行只受 K 的限制；原文行没有 domain，所以也只受 K 限制。按类别召回时，被扣下的行照样占它所在类别的名额：检索按平常的 K 只跑一次，门控再裁剪结果。合并排序时，被扣下的行不占位置，在文字路径上也不占那 30 条候选。
 - **关系层。** 原话行的 K 是平常的 K，但不超过两条线里较高的那一档（文字：第 1 / 2 / 3+ 档分别 1 / 2 / 3 条；语音：1 / 2 条）。内容不过滤：这些是用户对这个角色说过的话。弧线、片段、纪事和纪念日行完全不受门控，在任何档位都会渲染。
 
 ### 语音轮次
@@ -239,7 +250,7 @@ LIMIT $3;
 语音端点（`POST /comp/voice/{session_id}/turn/stream`）读取同样的几层，但走一条更精简的路径——请求体见 [api-reference.zh.md](api-reference.zh.md#post-compvoicesession_idturnstream)，`[tasks.chat_voice]` 块见 [model-config.zh.md](model-config.zh.md)。
 
 - **引导快照。** 只在 session 首轮组装一次，冻结进 `chat_sessions.metadata.voice_bootstrap`，此后每轮原样重新注入。分五部分：默认中性档的 `human_insights` bullets（档位可由首轮的 `memory_scope` 调整）；这段关系的开头和弧线，以 `[你们的故事]` 呈现，前提是它已有弧线、且首轮的 `memory_scope` 保留关系记忆；上一通语音通话最后 8 条消息组成的纯文字记录；通话读取关系线的那个文字 session 的余效（见[接口参考](api-reference.zh.md#get-v2compsessionsession_ideffects)）；以及通话开始时角色的需求。各部分各自独立降级，组装失败时标记不落，下一轮重试。快照本身不变，但每一轮都用当轮的档位让其中的基础画像 bullets 过一遍[亲密度门控](#亲密度门控)。
-- **逐轮召回。** 与文字路径相同的 `companion_memories` 检索（受 `memory_scope` 门控，经 `memory_hygiene` 做跨层去重），但 K 小得多：分组画像每类 1 条、原始兜底 2 条、关系 2 条（文字路径是 2 / 4 / 3），等这对组合的亲密度（并行读取，和文字一样做时间衰减）返回后再由[亲密度门控](#亲密度门控)裁剪。整体包在 300 ms 预算里：超时或检索出错只丢掉这一轮的召回块，打一条 warn 日志，绝不是 error 帧。去掉空白和标点后不足 4 个字母数字字符的话语（嗯 / 好啊 / 哈哈）跳过召回，也不发 embedding 调用。语音的逐轮召回不检索纪事。`[tasks.chat_voice] recall = false`（默认 `true`）关闭召回，优先级高于请求的 `memory_scope`。
+- **逐轮召回。** 与文字路径相同的 `companion_memories` 检索（受 `memory_scope` 门控，经 `memory_hygiene` 做跨层去重），但 K 小得多：分组画像每类 1 条（配置了相似度门槛时一共 3 条）、原始兜底 2 条、关系 2 条（文字路径是 2 或 6 / 4 / 3），等这对组合的亲密度（并行读取，和文字一样做时间衰减）返回后再由[亲密度门控](#亲密度门控)裁剪。整体包在 300 ms 预算里：超时或检索出错只丢掉这一轮的召回块，打一条 warn 日志，绝不是 error 帧。去掉空白和标点后不足 4 个字母数字字符的话语（嗯 / 好啊 / 哈哈）跳过召回，也不发 embedding 调用。语音的逐轮召回不检索纪事。`[tasks.chat_voice] recall = false`（默认 `true`）关闭召回，优先级高于请求的 `memory_scope`。
 - **写入都经由 dreaming。** 语音轮次自己不写任何记忆：没有原文行，没有 insight 抽取，没有好感度评估。它计入所在关系的 [dreaming](#dreaming)，但从不就地扫描；关系闲置且待扫轮数至少 3 之后由清扫器扫描，文字轮次的就地扫描也会读到范围内的语音行。扫描把通话和这段关系的文字行放在一起读，像对文字一样写出画像记忆、片段和纪事；之后的通话和文字聊天都能召回它们。`DREAMING_VOICE_DISABLED=1` 把语音 session 排除在扫描之外，语音轮次也不再计数。游标按时间前进，所以开关打开期间被越过的语音行，关掉开关后也不会再读。
 - **被打断的那轮留下什么。** 被打断的轮次存下的是客户端上报的「实际播出」文本，而不是完整生成内容，所以 dreaming 读到的是用户**听到**的东西。在第一个可听的词之前就被切断的轮次只存用户那一行，因为根本没有写入助手行。
 
@@ -260,6 +271,7 @@ LIMIT $3;
 ## 源码
 
 - `crates/eros-engine-store/src/memory.rs`——`MemoryRepo`：`companion_memories` 的写入与检索
+- `crates/eros-engine-server/src/memory_hygiene.rs`——召回的原文行怎么取舍，以及跨层去重
 - `crates/eros-engine-store/src/scan_state.rs`、`episode.rs`、`arc.rs`、`journal.rs`、`scan_event.rs`——关系各表：游标与认领、片段与分段读取、弧线、纪事（含引擎自己写的行）、事件行
 - `crates/eros-engine-store/src/human_insight.rs`——基础画像 bullets 背后的 `human_insights` 存储
 - `crates/eros-engine-llm/src/voyage.rs`——Voyage 原生客户端

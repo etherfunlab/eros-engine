@@ -188,7 +188,7 @@ The labels are printed as their literal codes because the prompts' rules name th
 | Call | Reads | Budget | Writes |
 |------|-------|--------|--------|
 | Reality | The reality groups. | 16,000 characters | Every field but `kinks`. |
-| Kinks | Two blocks: the reality groups of the `kink` and `sexuality` domains (what the user stated or did), and the roleplay groups. | 4,000 and 8,000 characters, each block on its own | `kinks`. |
+| Kinks | Two blocks: the reality groups of the `kink` and `sexuality` domains (what the user stated or did), and the roleplay groups. A third when there is something to count: [action presses](#action-presses). | 4,000 and 8,000 characters, each block on its own | `kinks`. |
 
 A reality group of the `kink` or `sexuality` domain is read by both calls. No roleplay group is ever in the reality call's input.
 
@@ -200,7 +200,21 @@ A reality group of the `kink` or `sexuality` domain is read by both calls. No ro
 
 A group left out stays in the ledger and is left out of that rebuild only. When an input left groups out, its prompt says that it is a selection and not the whole ledger.
 
-**Which calls are made.** A call is made when one of the facts it would read can support a field (it is not a `transient` fact that never recurred across sessions) and something fits its budget. A ledger of reality facts alone makes one call; so does a ledger of roleplay alone.
+**Which calls are made.** A call is made when one of the facts it would read can support a field (it is not a `transient` fact that never recurred across sessions) and something fits its budget. A ledger of reality facts alone makes one call; so does a ledger of roleplay alone. A counted habit is enough for the kinks call, as long as the ledger holds any fact at all: an empty ledger clears the profile and nothing is counted.
+
+#### Action presses
+
+A [button-only turn](#when-it-runs) is not extracted, and one press says little. A habit of pressing does, so the engine counts it from `engine.chat_messages` when the rebuild runs, and the kinks call reads the count as a line in fixed wording:
+
+```
+- 和 AI 舌吻：提出 12 次，分 5 天；AI 答应 9 次，没答应 3 次；没答应后在同一会话里又提出 2 次；最近 2026-12-20
+```
+
+- **Counted:** the actions that need a romance-compatible pair: `touch`, `lick`, `french_kiss`, `tease`, `ask_massage`, `strip`, `ask_strip`, `ask_wear` in `lingerie` or `sexy_pajamas`, `sex_together` (which also says how many were asked without protection), `body_wash_together` and `hot_tub_together`. Everyday actions and the other naturism actions are not.
+- **A habit** is at least 5 presses of one action on at least 2 UTC days within the last 60 days, over every session of the user, with or without typed text.
+- "Asked again" counts the declined presses that the user followed, in the same session, with a later press of the same action.
+- A press is a request. The line keeps accepted and declined ones apart, and the prompt says that a request is not something that happened and that what the user said comes first.
+- The reality call never reads it. Nothing is stored: no table, no endpoint. A press moves no counter, so it starts no rebuild.
 
 ### What a rebuild writes
 
@@ -234,8 +248,8 @@ Before writing, the engine projects each object onto the columns and drops what 
 | Outcome | When | Profile row | Counter |
 |---------|------|-------------|---------|
 | `ok` | No call failed and at least one half was replaced. | Each half as the table above says. | `pending_facts = 0`, `last_rebuilt_at = now`, `rebuild_failures = 0`. |
-| `empty` | The user has no ledger rows, or no call is owed (only `transient` facts that never recurred across sessions), or every reply left nothing writable. No call is made in the first two cases: the correct reply is always `{}`. | Cleared, when the user has one: every field `null` or `[]`, `updated_at` moved. A user with no row still has none. | Settled like `ok`: the batch is accepted as a residual, and the user's next facts arm the trigger again. |
-| `failed` | The ledger read failed, a call returned no reply or one that is not a JSON object, or the write failed. | The half of a failed call is untouched and keeps serving; the other half is written as its own call says. | `pending_facts` is kept and `last_fact_at = now`, so the next try waits another full idle period (`PROFILE_REBUILD_IDLE_SECS`, one hour by default), a due one included; `rebuild_failures` goes up by one. The retry makes both calls again. The third consecutive failure instead zeroes `pending_facts`, `rebuild_failures` and `rebuild_due`; when the rebuild was due after a deletion, it first clears the profile as `empty` does. |
+| `empty` | The user has no ledger rows, or no call is owed (only `transient` facts that never recurred across sessions, and no [counted habit](#action-presses)), or every reply left nothing writable. No call is made in the first two cases: the correct reply is always `{}`. | Cleared, when the user has one: every field `null` or `[]`, `updated_at` moved. A user with no row still has none. | Settled like `ok`: the batch is accepted as a residual, and the user's next facts arm the trigger again. |
+| `failed` | The read of the ledger or of the action presses failed, a call returned no reply or one that is not a JSON object, or the write failed. | The half of a failed call is untouched and keeps serving; the other half is written as its own call says. | `pending_facts` is kept and `last_fact_at = now`, so the next try waits another full idle period (`PROFILE_REBUILD_IDLE_SECS`, one hour by default), a due one included; `rebuild_failures` goes up by one. The retry makes both calls again. The third consecutive failure instead zeroes `pending_facts`, `rebuild_failures` and `rebuild_due`; when the rebuild was due after a deletion, it first clears the profile as `empty` does. |
 
 A half is cleared because the same ledger always gives the same answer: a profile the ledger no longer supports would otherwise keep serving for good. The row is cleared rather than deleted so that `GET /svc/v1/insights/changes` carries the cleared profile to a mirror. A model reply of `{}` for a rich ledger therefore empties that half until the next rebuild.
 
@@ -478,6 +492,7 @@ The count (20) and the 600-second claim staleness are constants, not settings. S
 - A ledger larger than the budgets feeds each rebuild a selection: every long-term reality fact where they fit, then the most repeated of the rest.
 - A profile is rebuilt only when its user has new facts: a change to how rebuilds select does not reach a user who has stopped writing.
 - A rebuild that returns nothing writable accepts its batch as a residual rather than retrying, and clears the profile.
+- Deleting facts does not delete [action presses](#action-presses): `kinks` can still name a preference whose facts are gone while the presses are within the 60 days.
 - Deleting a fact leaves its wording in the audit and the snapshots until an erase.
 - No code path prunes `engine.human_insights_snapshot` or `engine.human_insights_events`.
 
@@ -491,6 +506,7 @@ The count (20) and the 600-second claim staleness are constants, not settings. S
 - `crates/eros-engine-store/src/insight.rs` — `InsightEventRepo`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — `extract_insights`, `extract_facts`, `parse_fact_objects`, `record_facts`
 - `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` — `select_reality`, `select_stated`, `select_roleplay`, `rebuild_user`, the sweeper, the three budgets
+- `crates/eros-engine-server/src/pipeline/press_habits.rs` — `habit_lines`, the counted actions, the window and the threshold
 - `crates/eros-engine-server/src/prompt.rs` — `facts_user_message`, `REALITY_PROFILE_SCHEMA`, `KINKS_PROFILE_SCHEMA`, `reality_rebuild_prompt`, `kinks_rebuild_prompt`
 - `crates/eros-engine-server/src/pipeline/handlers.rs` — `human_insights_to_bullets`
 - `crates/eros-engine-server/src/pipeline/voice.rs` — bootstrap snapshot
@@ -501,4 +517,4 @@ The count (20) and the 600-second claim staleness are constants, not settings. S
 - `crates/eros-engine-llm/src/model_config.rs` — `resolve_insight_extract`, `resolve_profile_rebuild`, `validate_structuring_prompt_unset`
 - `crates/eros-engine-store/migrations/0000_baseline.sql`
 - `examples/model_config.toml` — `[tasks.insight_extraction]` and `[tasks.profile_rebuild]`
-- Design: [2026-10-26-insights-2-fact-ledger-design.md](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md), [2026-11-10-row-deletion-and-deletion-stream-design.md](superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md)
+- Design: [2026-10-26-insights-2-fact-ledger-design.md](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md), [2026-11-10-row-deletion-and-deletion-stream-design.md](superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md), [2026-12-23-action-press-counts-design.md](superpowers/specs/2026-12-23-action-press-counts-design.md)
