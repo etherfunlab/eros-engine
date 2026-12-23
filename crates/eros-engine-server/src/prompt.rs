@@ -3308,7 +3308,10 @@ pub(crate) fn render_recall_sections(
 /// as labeled sub-sections under `[user_profile]`. Caller
 /// decides labels — typically `("基础画像", insight_bullets)` first, then
 /// one entry per memory category (`客观事实` / `偏好` / `最近发生` / etc.)
-/// from the dreaming scan's profile memories. Empty groups are dropped.
+/// from the dreaming scan's profile memories. Empty groups are dropped. No
+/// group at all means nothing is known of him, and a placeholder says so;
+/// groups with no bullet mean that nothing known fits this turn, and the
+/// block is left out.
 ///
 /// `user_profile = false` leaves the `[user_profile]` block out, header and
 /// placeholder included (the `emotional` tone).
@@ -3381,7 +3384,8 @@ fn render_prompt(
     // The relationship part of `[shared_memories]`, rendered by
     // `relationship_context::render_shared_memories` (spec 2026-10-28
     // memory-2-dreaming-plus §6.2). `None` ⇒ `relationship_facts` render as
-    // plain lines, or the placeholder when there are none.
+    // plain lines, or the placeholder when there are none. `Some("")` ⇒ there
+    // are memories and none fits this turn: the block is left out.
     shared_memories: Option<&str>,
     // Anniversary lines (spec 2026-10-28 §5.4), each its own line in `[now]`
     // right after the birthday line. Empty ⇒ no line.
@@ -3473,15 +3477,22 @@ fn render_prompt(
 
     let (profile_sec, rel_sec) = render_recall_sections(profile_groups, relationship_facts);
     let profile_section = if user_profile {
-        let profile_str = profile_sec.unwrap_or_else(|| "（刚认识，还不了解他）".to_string());
-        format!("[user_profile]\n{profile_str}\n\n")
+        match profile_sec {
+            Some(profile) => format!("[user_profile]\n{profile}\n\n"),
+            None if profile_groups.is_empty() => {
+                "[user_profile]\n（刚认识，还不了解他）\n\n".to_string()
+            }
+            None => String::new(),
+        }
     } else {
         String::new()
     };
-    let rel_str = match shared_memories {
-        Some(text) => text.to_string(),
-        None => rel_sec.unwrap_or_else(|| "（还没有专属记忆，慢慢来）".to_string()),
-    };
+    let shared_section = match shared_memories {
+        Some("") => None,
+        Some(text) => Some(text.to_string()),
+        None => Some(rel_sec.unwrap_or_else(|| "（还没有专属记忆，慢慢来）".to_string())),
+    }
+    .map(|text| format!("[shared_memories]\n{text}"));
 
     let relationship = match erotic {
         Some((a, scope, _)) => relationship_ground(Some(a), scope, persona),
@@ -3790,6 +3801,16 @@ fn render_prompt(
         length_rule(affinity, affinity_scope, reply_mode)
     };
 
+    // Each of these after the first opens with its own blank line.
+    let memory_sections = {
+        let rest = format!("{world_section}{stories_section}{character_section}");
+        match shared_section {
+            Some(shared) => format!("{shared}{rest}\n"),
+            None if rest.is_empty() => String::new(),
+            None => format!("{}\n", rest.trim_start_matches('\n')),
+        }
+    };
+
     format!(
         "{head}{guard}{identity}\n\
          \n\
@@ -3799,8 +3820,7 @@ fn render_prompt(
          [quirks]{quirks_str}\n\
          [topics]{topics_str}{traits_section}\n\
          \n\
-         {profile_section}[shared_memories]\n{rel_str}{world_section}{stories_section}{character_section}\n\
-         [reply_length]\n{lr}{relationship}\
+         {profile_section}{memory_sections}[reply_length]\n{lr}{relationship}\
          {attitude}{state}{hints_section}{emotional_section}{quote_section}\n\
          \n\
          [now]\n{tc}{woken}{holiday}{birthday}{anniversaries}{events}{this_turn}\n\
@@ -13200,6 +13220,58 @@ mod tests {
             now_block(&s).contains("对方那边今天是中秋节。\n今天是你的生日。"),
             "{s}"
         );
+    }
+
+    /// Nothing known: both placeholders. Something known that does not fit the
+    /// turn: the block is left out, and the blocks around it close up.
+    #[test]
+    fn a_memory_block_with_nothing_for_the_turn_is_left_out() {
+        let call = |groups: &[(String, Vec<String>)],
+                    shared: Option<&str>,
+                    world: Option<&WorldContext>| {
+            build_prompt(
+                &fixture_persona(),
+                groups,
+                &[],
+                None,
+                &[],
+                None,
+                None,
+                &[],
+                AffinityScope::full(),
+                &[],
+                world,
+                None,
+                None,
+                None,
+                TurnNudges::default(),
+                &NowContext::default(),
+                None,
+                None,
+                None,
+                shared,
+                &[],
+                OwnState::default(),
+            )
+        };
+        let unfit = [("近况".to_string(), vec![])];
+        assert!(call(&[], None, None).contains(
+            "[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n\
+             [shared_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
+        ));
+        assert!(call(&unfit, None, None).contains(
+            "[topics]t1\n\n[shared_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
+        ));
+        assert!(call(&[], Some(""), None)
+            .contains("[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n[reply_length]"));
+        assert!(call(&unfit, Some(""), None).contains("[topics]t1\n\n[reply_length]"));
+        let world = WorldContext {
+            digest: "圈子近况".into(),
+            ..Default::default()
+        };
+        let s = call(&unfit, Some(""), Some(&world));
+        assert!(s.contains("[topics]t1\n\n[world_memories]\n"), "{s}");
+        assert!(s.contains("圈子近况\n[reply_length]"), "{s}");
     }
 
     #[test]

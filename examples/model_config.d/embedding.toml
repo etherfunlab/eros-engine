@@ -26,3 +26,23 @@ model = "voyage-4-lite"
 # with `model`; both halves required.
 #model_read  = "voyage-4-lite"
 #model_write = "voyage-4"
+
+# OPT-IN: similarity floors for memory recall. With this table, the
+# categorised profile memories are ranked together (6 on text, 3 on voice)
+# instead of picked per category, and a recalled row whose cosine similarity
+# to the query is below its floor is left out, so a turn may recall nothing.
+# Without it, recall always fills its places.
+#
+# There is no default worth copying: measure the floors on your own data
+# (score recent user lines, embedded as recall embeds them, against rows of
+# OTHER users; the 95th percentile is a start). What unrelated texts score
+# differs per pairing, hence three: categorised profile rows, profile rows as
+# the user typed them, relationship rows. Every key is required, each floor is
+# above 0 and below 1, and `calibrated_for` must name the models configured
+# above: after a model change the server refuses to boot until they are
+# measured again.
+#[tasks.embedding.recall_floors]
+#calibrated_for = { read = "voyage-4-lite", write = "voyage-4-lite" }
+#profile      = 0.00
+#profile_raw  = 0.00
+#relationship = 0.00

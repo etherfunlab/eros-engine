@@ -10,8 +10,12 @@
 //! Pure + unit-testable (no I/O). Separate from `repetition`, which answers
 //! what is *inside* a row rather than how many rows there are.
 
+use std::collections::HashMap;
+
 use crate::repetition::Injected;
+use chrono::{DateTime, Utc};
 use eros_engine_store::character_insight::CharacterInsightsRow;
+use eros_engine_store::chat::ChatMessage;
 use uuid::Uuid;
 
 /// Floor on how many prior rows [`select_window`] protects, regardless of
@@ -121,6 +125,35 @@ pub fn select_window(msgs: Vec<Injected>, current_id: Uuid, extra: usize) -> Vec
         .collect()
 }
 
+/// When each user message of `history` was sent, and in which session: what
+/// [`injected_since`] needs of the rows once they are turned into prompt text.
+pub fn user_rows(history: &[ChatMessage]) -> HashMap<Uuid, (Uuid, DateTime<Utc>)> {
+    history
+        .iter()
+        .filter(|m| m.role == "user")
+        .map(|m| (m.id, (m.session_id, m.sent_at)))
+        .collect()
+}
+
+/// Per session, when the oldest user message among the `injected` rows was
+/// sent (spec 2026-12-22-memory-recall-cleanup-design.md §3). A date's prompt
+/// carries rows of two sessions. Only user messages count: a memory row is
+/// written after the reply to its message, so read from an injected reply the
+/// line just before the window would seem to be inside it.
+pub fn injected_since(
+    injected: &[Injected],
+    user_rows: &HashMap<Uuid, (Uuid, DateTime<Utc>)>,
+) -> HashMap<Uuid, DateTime<Utc>> {
+    let mut since: HashMap<Uuid, DateTime<Utc>> = HashMap::new();
+    for (session, at) in injected.iter().filter_map(|m| user_rows.get(&m.id)) {
+        since
+            .entry(*session)
+            .and_modify(|t| *t = (*t).min(*at))
+            .or_insert(*at);
+    }
+    since
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +175,41 @@ mod tests {
             relationships: a(arr_fields, 2),
             updated_at: chrono::Utc::now(),
         }
+    }
+
+    #[test]
+    fn injected_since_reads_the_oldest_user_message_per_session() {
+        let (parent, date) = (Uuid::new_v4(), Uuid::new_v4());
+        let at = |t| DateTime::from_timestamp(t, 0).unwrap();
+        let msg = |session: Uuid, role: &str, t: i64| -> ChatMessage {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::new_v4(), "session_id": session, "role": role,
+                "content": "x", "sent_at": at(t),
+            }))
+            .unwrap()
+        };
+        let history = [
+            msg(parent, "user", 1),
+            msg(parent, "assistant", 2),
+            msg(parent, "user", 3),
+            msg(parent, "user", 4),
+            msg(date, "user", 5),
+        ];
+        let rows = user_rows(&history);
+        // The first message was fetched and left out; its reply is the oldest
+        // row injected.
+        let injected: Vec<Injected> = history[1..]
+            .iter()
+            .map(|m| Injected {
+                id: m.id,
+                role: "user".into(), // a group renders every line so
+                text: String::new(),
+            })
+            .collect();
+        assert_eq!(
+            injected_since(&injected, &rows),
+            HashMap::from([(parent, at(3)), (date, at(5))])
+        );
     }
 
     #[test]

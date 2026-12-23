@@ -11,12 +11,15 @@ use uuid::Uuid;
 
 use eros_engine_core::scope::{AffinityScope, InsightMode, IntimateField, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
+use eros_engine_llm::model_config::RecallFloors;
 use eros_engine_llm::model_config::{style_preset, ResolvedModel, StyleKey};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::human_insight::{HumanInsightRepo, HumanInsightsRow};
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
+
+use crate::memory_hygiene::{RawLines, Skip};
 
 use crate::error::AppError;
 use crate::pipeline::turn::{with_image, TurnFacts, UserImage};
@@ -31,6 +34,12 @@ const RELATIONSHIP_RECALL_K: i32 = 3;
 /// writes. Five categories × 2 = at most 10 lines of grouped profile context;
 /// kept small so the prompt doesn't bloat once the scan fills them in.
 const K_PER_CATEGORY: i32 = 2;
+/// Cap on the categorised profile rows when they are ranked together (spec
+/// 2026-12-22-memory-recall-cleanup-design.md §4).
+const RANKED_RECALL_K: i32 = 6;
+/// How many rows a search returns for the rules of `Recalled::render` to
+/// choose from. The per-category search is not one of them.
+const RECALL_CANDIDATES: i32 = 30;
 
 /// Recall fan-out sizes for one call site of `recall_memory` /
 /// `recall_memory_with_embedding`. Parameterised so callers other than the
@@ -38,7 +47,10 @@ const K_PER_CATEGORY: i32 = 2;
 /// with a smaller tier without touching the constants below.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RecallTier {
+    /// Categorised profile rows per category, without recall floors.
     pub grouped_k: i32,
+    /// Categorised profile rows in all, with recall floors configured.
+    pub ranked_k: i32,
     pub raw_k: i32,
     pub relationship_k: i32,
 }
@@ -47,6 +59,7 @@ pub(crate) struct RecallTier {
 /// constants, now passed explicitly.
 pub(crate) const TEXT_RECALL_TIER: RecallTier = RecallTier {
     grouped_k: K_PER_CATEGORY,
+    ranked_k: RANKED_RECALL_K,
     raw_k: PROFILE_RECALL_K,
     relationship_k: RELATIONSHIP_RECALL_K,
 };
@@ -419,105 +432,228 @@ pub(crate) fn compose_image_prompt(
 
 // ─── Memory recall + insight injection helpers ────────────────────
 
+/// What one recall search looks for and how much of it may be kept.
+#[derive(Debug, Clone)]
+pub(crate) struct RecallPlan {
+    pub tier: RecallTier,
+    /// `Some` ⇒ the categorised profile rows are ranked together and every row
+    /// answers to its pairing's floor (spec 2026-12-22-memory-recall-cleanup-
+    /// design.md §4, §5).
+    pub floors: Option<RecallFloors>,
+    /// The domains the recall gate withholds, when the site knows its gate
+    /// before it searches: such rows then take none of the candidates.
+    pub withheld_domains: Vec<&'static str>,
+}
+
 /// What one turn's memory recall fetched, before the recall gate. The
-/// searches always run at the site's full `tier`; [`Recalled::render`]
-/// applies the gate afterwards, so a site that loads its affinity alongside
-/// recall (voice) never has to wait for it before searching (spec
+/// searches run at the site's full `tier`; [`Recalled::render`] applies the
+/// gate afterwards, so a site that loads its affinity alongside recall (voice)
+/// never has to wait for it before searching (spec
 /// 2026-10-27-affinity-gated-profile-recall §2.9).
 pub(crate) struct Recalled {
     tier: RecallTier,
-    grouped: Vec<MemoryRow>,
+    floors: Option<RecallFloors>,
+    /// A search ran. Without one there is nothing to report.
+    searched: bool,
+    categorised: Vec<MemoryRow>,
     raw: Vec<MemoryRow>,
-    relationship: Vec<String>,
+    relationship: Vec<MemoryRow>,
+}
+
+/// A recall shaped for the prompt.
+#[derive(Debug, Default)]
+pub(crate) struct Rendered {
+    /// `(label, bullets)`: the categorised rows grouped by `category`, else a
+    /// single `("近况", raw rows)` group.
+    pub profile_groups: Vec<(String, Vec<String>)>,
+    pub relationship: Vec<String>,
+    /// The search of the layer found rows, kept or not. An empty result then
+    /// says that nothing fits this line, not that nothing is known.
+    pub profile_found: bool,
+    pub relationship_found: bool,
+}
+
+/// What became of the rows of one search, for the recall's log line.
+#[derive(Default)]
+struct Tally {
+    found: usize,
+    in_window: usize,
+    short: usize,
+    same_line: usize,
+    withheld: usize,
+    below_floor: usize,
+    kept: usize,
+    best: Option<f64>,
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Tally {
+            found,
+            in_window,
+            short,
+            same_line,
+            withheld,
+            below_floor,
+            kept,
+            best,
+        } = self;
+        write!(
+            f,
+            "found={found} in_window={in_window} short={short} same_line={same_line} \
+             withheld={withheld} below_floor={below_floor} kept={kept} best={:.3}",
+            best.unwrap_or(f64::NAN)
+        )
+    }
+}
+
+impl Tally {
+    fn of(rows: &[MemoryRow]) -> Self {
+        Tally {
+            found: rows.len(),
+            best: rows.iter().map(|r| r.similarity).reduce(f64::max),
+            ..Tally::default()
+        }
+    }
+
+    /// Whether `row` reaches the floor, counting it when it does not.
+    fn reaches(&mut self, row: &MemoryRow, floor: Option<f64>) -> bool {
+        let below = floor.is_some_and(|f| row.similarity < f);
+        self.below_floor += usize::from(below);
+        !below
+    }
+}
+
+/// The first `k` of `rows` that add something to the prompt and reach the
+/// floor. Fewer is a valid result, and so is none.
+fn keep_raw(
+    rows: Vec<MemoryRow>,
+    k: i32,
+    floor: Option<f64>,
+    lines: &mut RawLines,
+    tally: &mut Tally,
+) -> Vec<MemoryRow> {
+    let mut kept = Vec::new();
+    for row in rows {
+        if kept.len() >= k as usize {
+            break;
+        }
+        match lines.admit(&row) {
+            Err(Skip::InWindow) => tally.in_window += 1,
+            Err(Skip::Short) => tally.short += 1,
+            Err(Skip::SameLine) => tally.same_line += 1,
+            Ok(()) if tally.reaches(&row, floor) => kept.push(row),
+            Ok(()) => {}
+        }
+    }
+    tally.kept = kept.len();
+    kept
 }
 
 impl Recalled {
-    fn empty(tier: RecallTier) -> Self {
+    fn empty(plan: &RecallPlan) -> Self {
         Self {
-            tier,
-            grouped: vec![],
+            tier: plan.tier,
+            floors: plan.floors,
+            searched: false,
+            categorised: vec![],
             raw: vec![],
             relationship: vec![],
         }
     }
 
     /// Gate the fetched rows and shape them for the prompt:
-    /// - profile_groups: `Vec<(label, bullets)>` — categorised rows grouped by
-    ///   `category` if the search found any; otherwise a single
-    ///   `("近况", raw_rows)` group so users with no classified sessions yet
-    ///   still get profile context. Rows whose `domain` the gate withholds
-    ///   are dropped, then each category keeps `gate.profile_k(grouped_k)`
-    ///   (the raw group `gate.profile_k(raw_k)`).
-    /// - relationship: flat `Vec<String>`, the first
-    ///   `gate.relationship_k(relationship_k)` — never domain-filtered: it is
-    ///   what the user said to this persona.
-    pub(crate) fn render(self, gate: RecallGate) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+    /// - profile: the categorised rows if the search found any, else the raw
+    ///   ones, so users with no classified sessions yet still get profile
+    ///   context. Rows whose `domain` the gate withholds are dropped. Without
+    ///   floors each category keeps `gate.profile_k(grouped_k)`; with them the
+    ///   nearest `gate.profile_k(ranked_k)` that reach the floor are kept,
+    ///   whatever their category.
+    /// - relationship: at most `gate.relationship_k(relationship_k)` — never
+    ///   domain-filtered: it is what the user said to this persona.
+    ///
+    /// Raw rows, of either layer, also answer to `lines`.
+    pub(crate) fn render(self, gate: RecallGate, mut lines: RawLines) -> Rendered {
         let grouped_k = gate.profile_k(self.tier.grouped_k);
+        let ranked_k = gate.profile_k(self.tier.ranked_k);
         let raw_k = gate.profile_k(self.tier.raw_k);
         let relationship_k = gate.relationship_k(self.tier.relationship_k);
-        let mut withheld_by_domain = 0usize;
-        let mut allowed = |row: &MemoryRow| {
-            let ok = gate.allows_memory_domain(memory_domain(row));
-            if !ok {
-                withheld_by_domain += 1;
-            }
-            ok
-        };
+        let allowed = |row: &MemoryRow| gate.allows_memory_domain(memory_domain(row));
+
+        let mut categorised = Tally::of(&self.categorised);
+        let mut raw = Tally::of(&self.raw);
+        let mut relationship = Tally::of(&self.relationship);
+        let profile_found = categorised.found > 0 || raw.found > 0;
+
         // The fallback is decided on what the search found, not on what
-        // survives the gate: the raw search returns categorised rows too, so
-        // a user whose grouped rows are all withheld must not fall through
-        // to it.
-        let profile_groups = if self.grouped.is_empty() {
-            let raw = self
-                .raw
+        // survives: the raw search returns categorised rows too, so a user
+        // whose categorised rows are all withheld or below the floor must not
+        // fall through to it.
+        let profile_groups = if self.categorised.is_empty() {
+            let rows: Vec<MemoryRow> = self.raw.into_iter().filter(|r| allowed(r)).collect();
+            raw.withheld = raw.found - rows.len();
+            let floor = self.floors.map(|f| f.profile_raw);
+            build_profile_groups(vec![], keep_raw(rows, raw_k, floor, &mut lines, &mut raw))
+        } else {
+            let rows: Vec<MemoryRow> = self
+                .categorised
                 .into_iter()
                 .filter(|r| allowed(r))
-                .take(raw_k as usize)
                 .collect();
-            build_profile_groups(vec![], raw)
-        } else {
-            let mut kept = Vec::new();
-            let mut category: Option<String> = None;
-            let mut taken = 0;
-            for row in self.grouped.into_iter().filter(|r| allowed(r)) {
-                if row.category != category {
-                    category = row.category.clone();
-                    taken = 0;
+            categorised.withheld = categorised.found - rows.len();
+            let mut kept: Vec<MemoryRow> = Vec::new();
+            match self.floors {
+                Some(f) => {
+                    kept.extend(
+                        rows.into_iter()
+                            .filter(|r| categorised.reaches(r, Some(f.profile)))
+                            .take(ranked_k as usize),
+                    );
+                    // The order the per-category search returns: by category,
+                    // nearest first inside one.
+                    kept.sort_by(|a, b| a.category.cmp(&b.category));
                 }
-                if taken < grouped_k {
-                    kept.push(row);
-                    taken += 1;
+                None => {
+                    let mut taken = 0;
+                    for row in rows {
+                        if kept.last().is_none_or(|k| k.category != row.category) {
+                            taken = 0;
+                        }
+                        if taken < grouped_k {
+                            kept.push(row);
+                            taken += 1;
+                        }
+                    }
                 }
             }
+            categorised.kept = kept.len();
             build_profile_groups(kept, vec![])
         };
-        let relationship: Vec<String> = self
-            .relationship
-            .into_iter()
-            .take(relationship_k as usize)
-            .collect();
-
-        let profile_total_chars: usize = profile_groups
-            .iter()
-            .flat_map(|(_, items)| items.iter().map(|s| s.chars().count()))
-            .sum();
-        tracing::debug!(
-            bond_tier = gate.bond_tier,
-            chem_tier = gate.chem_tier,
-            grouped_k,
-            raw_k,
+        let relationship_rows = keep_raw(
+            self.relationship,
             relationship_k,
-            withheld_by_domain,
-            profile_groups = profile_groups.len(),
-            profile_total_chars,
-            relationship_hits = relationship.len(),
-            relationship_total_chars = relationship
-                .iter()
-                .map(|s| s.chars().count())
-                .sum::<usize>(),
-            "recall rendered through the recall gate"
+            self.floors.map(|f| f.relationship),
+            &mut lines,
+            &mut relationship,
         );
-        (profile_groups, relationship)
+
+        if self.searched {
+            tracing::info!(
+                floors = self.floors.is_some(),
+                bond_tier = gate.bond_tier,
+                chem_tier = gate.chem_tier,
+                %categorised,
+                %raw,
+                %relationship,
+                "memory recall"
+            );
+        }
+        Rendered {
+            profile_groups,
+            relationship: relationship_rows.into_iter().map(|r| r.content).collect(),
+            profile_found,
+            relationship_found: relationship.found > 0,
+        }
     }
 }
 
@@ -526,7 +662,9 @@ fn memory_domain(row: &MemoryRow) -> Option<&str> {
     row.metadata.as_ref()?.get("domain")?.as_str()
 }
 
-/// Embed `query_text` once, then delegate to `recall_memory_with_embedding`.
+/// Embed `query_text` once, then delegate to `recall_memory_with_embedding`,
+/// with the deployment's recall floors. `gate` is the turn's recall gate when
+/// the caller already knows it.
 /// Returns an empty [`Recalled`] and `None` without hitting Voyage when both
 /// layers are off or the query is blank. Voyage failure also degrades
 /// silently to empty — recall failure must never block a chat reply (the
@@ -534,6 +672,7 @@ fn memory_domain(row: &MemoryRow) -> Option<&str> {
 /// element is the computed query embedding (`Some` only on success), reused
 /// by `fetch_world_context` so world-fragment recall doesn't pay a second
 /// Voyage call.
+#[allow(clippy::too_many_arguments)] // each arg is a distinct concern
 pub(crate) async fn recall_memory(
     state: &AppState,
     user_id: Uuid,
@@ -542,15 +681,21 @@ pub(crate) async fn recall_memory(
     x_on: bool,
     y_on: bool,
     tier: RecallTier,
+    gate: Option<RecallGate>,
 ) -> (Recalled, Option<Vec<f32>>) {
+    let plan = RecallPlan {
+        tier,
+        floors: state.model_config.recall_floors(),
+        withheld_domains: gate.map_or(vec![], RecallGate::withheld_memory_domains),
+    };
     if (!x_on && !y_on) || query_text.trim().is_empty() {
-        return (Recalled::empty(tier), None);
+        return (Recalled::empty(&plan), None);
     }
     let embedding = match state.embed.embed_query(query_text).await {
         Ok(e) => e,
         Err(e) => {
             tracing::warn!("embed_query failed: {e}");
-            return (Recalled::empty(tier), None);
+            return (Recalled::empty(&plan), None);
         }
     };
     tracing::debug!(
@@ -568,7 +713,7 @@ pub(crate) async fn recall_memory(
         &embedding,
         x_on,
         y_on,
-        tier,
+        &plan,
     )
     .await;
     (recalled, Some(embedding))
@@ -576,13 +721,12 @@ pub(crate) async fn recall_memory(
 
 /// Pure-DB inner half of memory recall. Takes a pre-computed embedding and
 /// layer-enable flags and returns the rows found, ungated: the profile
-/// layer's grouped and raw searches (empty when `x_on` is false) and the
-/// relationship layer's contents (empty when `y_on` is false). Relationship
-/// rows are the user's raw lines and never categorised.
+/// layer's categorised and raw searches (empty when `x_on` is false) and the
+/// relationship layer's (empty when `y_on` is false). Relationship rows are
+/// the user's raw lines and never categorised.
 ///
-/// Hot path (`x_on` ⇒ `y_on`): the three profile + relationship searches run
-/// in parallel via `tokio::join!`. Relationship-only (`!x_on && y_on`): only
-/// the relationship search runs. Both off: no DB round-trip.
+/// The enabled searches run in parallel, one per layer and kind of row. A
+/// search that fails is logged and reads as empty.
 pub(crate) async fn recall_memory_with_embedding(
     pool: &PgPool,
     user_id: Uuid,
@@ -590,71 +734,59 @@ pub(crate) async fn recall_memory_with_embedding(
     embedding: &[f32],
     x_on: bool,
     y_on: bool,
-    tier: RecallTier,
+    plan: &RecallPlan,
 ) -> Recalled {
     let repo = MemoryRepo { pool };
-
-    let recalled = if x_on {
-        // X on ⇒ Y on: original three-way parallel recall (hot path).
-        let (grouped_res, raw_res, rel_res) = tokio::join!(
-            repo.search_profile_grouped(user_id, embedding, tier.grouped_k),
-            repo.search(user_id, None, embedding, tier.raw_k),
-            repo.search(user_id, Some(instance_id), embedding, tier.relationship_k),
-        );
-        let grouped = grouped_res.unwrap_or_else(|e| {
-            tracing::warn!("profile-layer grouped search failed: {e}");
+    let or_none = |layer: &str, res: Result<Vec<MemoryRow>, sqlx::Error>| {
+        res.unwrap_or_else(|e| {
+            tracing::warn!("{layer} memory search failed: {e}");
             vec![]
-        });
-        let raw = raw_res.unwrap_or_else(|e| {
-            tracing::warn!("profile-layer raw search failed: {e}");
-            vec![]
-        });
-        let relationship = match rel_res {
-            Ok(rows) => rows.into_iter().map(|r| r.content).collect(),
-            Err(e) => {
-                tracing::warn!("relationship-layer memory search failed: {e}");
-                vec![]
-            }
-        };
-        Recalled {
-            tier,
-            grouped,
-            raw,
-            relationship,
-        }
-    } else if y_on {
-        // relationship_only: skip both profile-layer searches.
-        let relationship = match repo
-            .search(user_id, Some(instance_id), embedding, tier.relationship_k)
-            .await
-        {
-            Ok(rows) => rows.into_iter().map(|r| r.content).collect(),
-            Err(e) => {
-                tracing::warn!("relationship-layer memory search failed: {e}");
-                vec![]
-            }
-        };
-        Recalled {
-            relationship,
-            ..Recalled::empty(tier)
-        }
-    } else {
-        // Unreachable via MemoryScope::resolve() (x_on ⇒ y_on); defensive for
-        // any direct caller that passes both layers off.
-        Recalled::empty(tier)
+        })
     };
-
-    tracing::debug!(
-        user_id = %user_id,
-        instance_id = %instance_id,
-        x_on,
-        y_on,
-        grouped_rows = recalled.grouped.len(),
-        raw_rows = recalled.raw.len(),
-        relationship_hits = recalled.relationship.len(),
-        "recall_memory_with_embedding: completed"
-    );
-    recalled
+    let categorised = async {
+        if !x_on {
+            return vec![];
+        }
+        let res = if plan.floors.is_some() {
+            repo.search_profile_ranked(
+                user_id,
+                embedding,
+                &plan.withheld_domains,
+                RECALL_CANDIDATES,
+            )
+            .await
+        } else {
+            repo.search_profile_grouped(user_id, embedding, plan.tier.grouped_k)
+                .await
+        };
+        or_none("profile-layer categorised", res)
+    };
+    let raw = async {
+        if !x_on {
+            return vec![];
+        }
+        let res = repo
+            .search(user_id, None, embedding, RECALL_CANDIDATES)
+            .await;
+        or_none("profile-layer raw", res)
+    };
+    let relationship = async {
+        if !y_on {
+            return vec![];
+        }
+        let res = repo
+            .search(user_id, Some(instance_id), embedding, RECALL_CANDIDATES)
+            .await;
+        or_none("relationship-layer", res)
+    };
+    let (categorised, raw, relationship) = tokio::join!(categorised, raw, relationship);
+    Recalled {
+        searched: x_on || y_on,
+        categorised,
+        raw,
+        relationship,
+        ..Recalled::empty(plan)
+    }
 }
 
 /// Map a raw category tag (`fact` / `preference` / ...) to its Chinese
@@ -1386,6 +1518,95 @@ pub(crate) async fn build_reply_request_with(
         );
     }
 
+    // Spec §4.5 / §4.6: one PK read. Non-fatal — a DB hiccup omits the block
+    // and falls back to the widest window, which is the safe direction.
+    let character_state =
+        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
+            .load(instance_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    error = %e,
+                    instance_id = %instance_id,
+                    "character_insights load failed; [character_state] omitted"
+                );
+                None
+            });
+
+    // The turn's pair compatibility words the user's `fkk`, this turn's and
+    // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
+    // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
+    // and-ask-wear-fkk-design.md §5).
+    let compatible =
+        eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
+            .compatible;
+    let user_rows = crate::history_window::user_rows(&history);
+    // Spec §4.6. Order is load-bearing: model_facing_history strips and drops,
+    // the ladder selects from what survived, and echo cancellation runs last so
+    // it keys on exactly the strings the provider receives.
+    let injected_history = if let Some(g) = group {
+        // Group turns skip the 1:1 window ladder: the fetch above is already
+        // the window, and select_window would drop this turn's earlier
+        // speakers. The noise strip applies to the speaker's own lines only.
+        let speakers: std::collections::HashMap<Uuid, Option<Uuid>> = history
+            .iter()
+            .map(|m| (m.id, m.speaker_session_id))
+            .collect();
+        let raw = model_facing_history(history.clone(), false, compatible);
+        let stripped = model_facing_history(
+            history,
+            !state.config.chat_noise_cancellation_disabled,
+            compatible,
+        );
+        apply_echo_cancellation(
+            crate::pipeline::group::speaker_view(raw, stripped, &speakers, g),
+            user_message_id,
+            state.config.chat_echo_cancellation_disabled,
+            session_id,
+        )
+    } else if state.config.chat_noise_cancellation_disabled {
+        apply_echo_cancellation(
+            model_facing_history(history, false, compatible),
+            user_message_id,
+            state.config.chat_echo_cancellation_disabled,
+            session_id,
+        )
+    } else {
+        let filled = crate::history_window::filled_field_count(character_state.as_ref());
+        let extra = crate::history_window::window_extra(filled);
+        // Counted before `history` moves into the call. Spec §8 wants both
+        // causes of a shortened injection readable per turn, and the strip's
+        // drop rate is only recoverable here — `faced` no longer knows which
+        // rows it swallowed.
+        let assistant_before = history
+            .iter()
+            .filter(|m| m.channel.is_none() && m.role == "assistant")
+            .count();
+        let faced = model_facing_history(history, true, compatible);
+        let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
+        let stripped_empty = assistant_before - assistant_after;
+        let before = faced.len();
+        let selected = crate::history_window::select_window(faced, user_message_id, extra);
+        if stripped_empty > 0 || selected.len() < before {
+            tracing::info!(
+                insight_fields = filled,
+                extra,
+                stripped_empty,
+                before,
+                after = selected.len(),
+                session_id = %session_id,
+                "injected history shortened by the leading-sentence strip \
+                 and/or the character_insights window ladder"
+            );
+        }
+        apply_echo_cancellation(
+            selected,
+            user_message_id,
+            state.config.chat_echo_cancellation_disabled,
+            session_id,
+        )
+    };
+
     // Tier 1 recalls no profile-layer row, so it doesn't search that layer.
     let x_on = x_on && gate.recalls_profile_layer();
     let (recalled, query_embedding) = recall_memory(
@@ -1396,9 +1617,18 @@ pub(crate) async fn build_reply_request_with(
         x_on,
         y_on,
         TEXT_RECALL_TIER,
+        Some(gate),
     )
     .await;
-    let (mut profile_groups, relationship_facts) = recalled.render(gate);
+    // What the prompt already carries is what is injected, not what was
+    // fetched: a line the window left out stays recallable.
+    let window = crate::history_window::injected_since(&injected_history, &user_rows);
+    let Rendered {
+        mut profile_groups,
+        relationship: relationship_facts,
+        profile_found,
+        relationship_found,
+    } = recalled.render(gate, RawLines::new(&query_text, window));
 
     let loaded_bullets = load_human_insight_bullets(&state.pool, user_id, mem_mode).await;
     let loaded_count = loaded_bullets.len();
@@ -1416,6 +1646,11 @@ pub(crate) async fn build_reply_request_with(
     }
     if !insight_bullets.is_empty() {
         profile_groups.insert(0, ("基础画像".into(), insight_bullets));
+    }
+    // Rows were found and none fits this line: an empty group keeps
+    // `build_prompt` from saying she has just met him.
+    if profile_groups.is_empty() && profile_found {
+        profile_groups.push(("近况".into(), vec![]));
     }
 
     let tier = match &input.event {
@@ -1479,21 +1714,6 @@ pub(crate) async fn build_reply_request_with(
     let stories =
         fetch_stories_context(state, user_id, instance_id, query_embedding.as_deref()).await;
 
-    // Spec §4.5 / §4.6: one PK read. Non-fatal — a DB hiccup omits the block
-    // and falls back to the widest window, which is the safe direction.
-    let character_state =
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-            .load(instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    error = %e,
-                    instance_id = %instance_id,
-                    "character_insights load failed; [character_state] omitted"
-                );
-                None
-            });
-
     // Spec 2026-10-28 memory-2-dreaming-plus §6: the relationship's arc,
     // latest episodes and journal moments join the already gated and pruned
     // raw rows in [shared_memories]. 1:1 prompts only. A group seat, a turn
@@ -1516,7 +1736,9 @@ pub(crate) async fn build_reply_request_with(
         &relationship_facts,
         now.user_timezone.unwrap_or(chrono_tz::UTC),
         crate::relationship_context::SHARED_MEMORIES_BUDGET_CHARS,
-    );
+    )
+    // Likewise for the relationship: empty text leaves the block out.
+    .or_else(|| (relationship_found && relationship_facts.is_empty()).then(String::new));
     // Spec §5.4: the recurring journal rows that fall on the user's local
     // day, under `[now]` whether or not `[shared_memories]` has new content.
     // Needs the request timezone, like the holiday line.
@@ -1656,13 +1878,6 @@ pub(crate) async fn build_reply_request_with(
         system_prompt.push_str(&g.reactions);
     }
 
-    // The turn's pair compatibility words the user's `fkk`, this turn's and
-    // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
-    // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
-    // and-ask-wear-fkk-design.md §5).
-    let compatible =
-        eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
-            .compatible;
     if let (
         Event::UserMessage {
             action: Some(a),
@@ -1684,71 +1899,6 @@ pub(crate) async fn build_reply_request_with(
         system_prompt.push_str(&g.block);
     }
 
-    // Spec §4.6. Order is load-bearing: model_facing_history strips and drops,
-    // the ladder selects from what survived, and echo cancellation runs last so
-    // it keys on exactly the strings the provider receives.
-    let injected_history = if let Some(g) = group {
-        // Group turns skip the 1:1 window ladder: the fetch above is already
-        // the window, and select_window would drop this turn's earlier
-        // speakers. The noise strip applies to the speaker's own lines only.
-        let speakers: std::collections::HashMap<Uuid, Option<Uuid>> = history
-            .iter()
-            .map(|m| (m.id, m.speaker_session_id))
-            .collect();
-        let raw = model_facing_history(history.clone(), false, compatible);
-        let stripped = model_facing_history(
-            history,
-            !state.config.chat_noise_cancellation_disabled,
-            compatible,
-        );
-        apply_echo_cancellation(
-            crate::pipeline::group::speaker_view(raw, stripped, &speakers, g),
-            user_message_id,
-            state.config.chat_echo_cancellation_disabled,
-            session_id,
-        )
-    } else if state.config.chat_noise_cancellation_disabled {
-        apply_echo_cancellation(
-            model_facing_history(history, false, compatible),
-            user_message_id,
-            state.config.chat_echo_cancellation_disabled,
-            session_id,
-        )
-    } else {
-        let filled = crate::history_window::filled_field_count(character_state.as_ref());
-        let extra = crate::history_window::window_extra(filled);
-        // Counted before `history` moves into the call. Spec §8 wants both
-        // causes of a shortened injection readable per turn, and the strip's
-        // drop rate is only recoverable here — `faced` no longer knows which
-        // rows it swallowed.
-        let assistant_before = history
-            .iter()
-            .filter(|m| m.channel.is_none() && m.role == "assistant")
-            .count();
-        let faced = model_facing_history(history, true, compatible);
-        let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
-        let stripped_empty = assistant_before - assistant_after;
-        let before = faced.len();
-        let selected = crate::history_window::select_window(faced, user_message_id, extra);
-        if stripped_empty > 0 || selected.len() < before {
-            tracing::info!(
-                insight_fields = filled,
-                extra,
-                stripped_empty,
-                before,
-                after = selected.len(),
-                session_id = %session_id,
-                "injected history shortened by the leading-sentence strip \
-                 and/or the character_insights window ladder"
-            );
-        }
-        apply_echo_cancellation(
-            selected,
-            user_message_id,
-            state.config.chat_echo_cancellation_disabled,
-            session_id,
-        )
-    };
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
     Ok((
         assemble_chat_request(
@@ -2017,6 +2167,28 @@ pub(crate) async fn build_emotional_reply_request(
 mod tests {
     use super::*;
 
+    /// Recall without floors: the categorised rows by category.
+    fn quota_plan(tier: RecallTier) -> RecallPlan {
+        RecallPlan {
+            tier,
+            floors: None,
+            withheld_domains: vec![],
+        }
+    }
+
+    /// Raw-line rules of a turn with no history and an unrelated query.
+    fn no_lines() -> RawLines {
+        RawLines::new("unrelated query", Default::default())
+    }
+
+    impl Recalled {
+        /// `render` for a test about the gate and the caps.
+        fn rendered(self, gate: RecallGate) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+            let out = self.render(gate, no_lines());
+            (out.profile_groups, out.relationship)
+        }
+    }
+
     /// Every line at its top tier: the gate passes everything recall fetched.
     const OPEN_GATE: RecallGate = RecallGate {
         bond_tier: 5,
@@ -2069,10 +2241,10 @@ mod tests {
             &unit_embedding(7),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert!(profile.is_empty());
         assert!(relationship.is_empty());
     }
@@ -2120,10 +2292,10 @@ mod tests {
             &unit_embedding(11),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert_eq!(
             profile_groups,
             vec![("近况".to_string(), vec!["profile fact".to_string()])]
@@ -2185,10 +2357,10 @@ mod tests {
             &unit_embedding(7),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
 
         // Categorised rows surfaced; raw row dropped because grouped path won.
         let labels: Vec<&str> = profile_groups.iter().map(|(l, _)| l.as_str()).collect();
@@ -2251,10 +2423,10 @@ mod tests {
             &unit_embedding(100),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
 
         // No categorised rows exist → raw fallback fires under "近况"
         // with PROFILE_RECALL_K entries from the cosine top-K.
@@ -2335,10 +2507,10 @@ mod tests {
             &unit_embedding(42),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert_eq!(profile_groups.len(), 1);
         assert_eq!(profile_groups[0].0, "近况");
         assert_eq!(
@@ -2354,10 +2526,10 @@ mod tests {
             &unit_embedding(99),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert_eq!(
             relationship2.first().map(String::as_str),
             Some("relationship target"),
@@ -2403,10 +2575,10 @@ mod tests {
             &unit_embedding(11),
             false,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert!(prof.is_empty(), "profile groups must be empty when X off");
         assert_eq!(rel, vec!["relationship fact".to_string()]);
 
@@ -2418,10 +2590,10 @@ mod tests {
             &unit_embedding(11),
             false,
             false,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert!(prof2.is_empty() && rel2.is_empty());
 
         // both on → both layers (sanity that the hot path still works)
@@ -2432,10 +2604,10 @@ mod tests {
             &unit_embedding(11),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
         assert!(
             !prof3.is_empty(),
             "profile groups should be present when X on"
@@ -2507,10 +2679,10 @@ mod tests {
             &unit_embedding(500),
             true,
             true,
-            voice_tier,
+            &quota_plan(voice_tier),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
 
         // grouped_k=1 ⇒ each of the two categories is capped to a single
         // bullet even though 2 rows exist per category.
@@ -2569,10 +2741,10 @@ mod tests {
             &unit_embedding(700),
             true,
             true,
-            voice_tier,
+            &quota_plan(voice_tier),
         )
         .await
-        .render(OPEN_GATE);
+        .rendered(OPEN_GATE);
 
         // No categorised rows exist ⇒ raw fallback fires under "近况",
         // capped to raw_k=2 even though 3 rows were seeded.
@@ -2632,10 +2804,10 @@ mod tests {
             &unit_embedding(7),
             true,
             true,
-            TEXT_RECALL_TIER,
+            &quota_plan(TEXT_RECALL_TIER),
         )
         .await
-        .render(g)
+        .rendered(g)
     }
 
     fn profile_items(groups: &[(String, Vec<String>)]) -> Vec<&str> {
@@ -2739,7 +2911,7 @@ mod tests {
                 &pool,
                 session_id,
                 user_id,
-                &format!("raw{i}"),
+                &format!("raw line {i}"),
                 7 + i,
                 None,
                 None,
@@ -2819,7 +2991,7 @@ mod tests {
                     session_id,
                     user_id,
                     Some(instance_id),
-                    &format!("rel{i}"),
+                    &format!("relationship line {i}"),
                     &unit_embedding(7 + i),
                     None,
                     None,
@@ -2831,6 +3003,248 @@ mod tests {
             let (_, rel) = recall_through(&pool, user_id, instance_id, g).await;
             assert_eq!(rel.len(), want, "{g:?}");
         }
+    }
+
+    // ─── recall floors and the single ranking (spec 2026-12-22-memory-
+    // recall-cleanup-design.md §3–§5) ───
+
+    /// A vector whose cosine similarity to `unit_embedding(7)` is `sim`.
+    fn at_similarity(sim: f32) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 512];
+        v[7] = sim;
+        v[8] = (1.0 - sim * sim).sqrt();
+        v
+    }
+
+    const FLOORS: RecallFloors = RecallFloors {
+        profile: 0.5,
+        profile_raw: 0.6,
+        relationship: 0.7,
+    };
+
+    /// `(layer, content, similarity, category, domain)` of a seeded row.
+    type Seed<'a> = (MemoryLayer, &'a str, f32, Option<&'a str>, Option<&'a str>);
+
+    /// Seed `rows` and recall them with `floors`, the gate known to the search as on text.
+    async fn recall_seeded(
+        pool: &PgPool,
+        rows: &[Seed<'_>],
+        tier: RecallTier,
+        floors: Option<RecallFloors>,
+        g: RecallGate,
+    ) -> Rendered {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, user_id).await;
+        let session_id = make_session(pool, user_id, Some(instance_id)).await;
+        for (layer, content, sim, category, domain) in rows {
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            MemoryRepo { pool }
+                .upsert(
+                    *layer,
+                    session_id,
+                    user_id,
+                    Some(instance_id),
+                    content,
+                    &at_similarity(*sim),
+                    *category,
+                    metadata.as_ref(),
+                )
+                .await
+                .unwrap();
+        }
+        let plan = RecallPlan {
+            tier,
+            floors,
+            withheld_domains: g.withheld_memory_domains(),
+        };
+        let emb = unit_embedding(7);
+        recall_memory_with_embedding(pool, user_id, instance_id, &emb, true, true, &plan)
+            .await
+            .render(g, no_lines())
+    }
+
+    fn group(label: &str, items: &[&str]) -> (String, Vec<String>) {
+        (label.into(), items.iter().map(|s| s.to_string()).collect())
+    }
+
+    use MemoryLayer::{Profile, Relationship};
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn one_ranking_fills_no_quota_and_keeps_the_label_order(pool: PgPool) {
+        let rows = [
+            (Profile, "p1", 0.99, Some("preference"), None),
+            (Profile, "p2", 0.98, Some("preference"), None),
+            (Profile, "e1", 0.97, Some("event"), None),
+            (Profile, "p3", 0.96, Some("preference"), None),
+            (Profile, "f1", 0.95, Some("fact"), None),
+            (Profile, "p4", 0.94, Some("preference"), None),
+            (Profile, "f2", 0.93, Some("fact"), None),
+        ];
+        let out = |tier, floors, g| recall_seeded(&pool, &rows, tier, floors, g);
+        assert_eq!(
+            out(TEXT_RECALL_TIER, Some(FLOORS), gate(3, 1))
+                .await
+                .profile_groups,
+            vec![
+                group("最近发生", &["e1"]),
+                group("客观事实", &["f1"]),
+                group("偏好", &["p1", "p2", "p3", "p4"]),
+            ],
+            "the nearest six, nearest first inside a group"
+        );
+        assert_eq!(
+            out(TEXT_RECALL_TIER, Some(FLOORS), gate(2, 1))
+                .await
+                .profile_groups,
+            vec![group("最近发生", &["e1"]), group("偏好", &["p1", "p2"])],
+            "half at tier 2"
+        );
+        assert!(out(TEXT_RECALL_TIER, Some(FLOORS), gate(1, 1))
+            .await
+            .profile_groups
+            .is_empty());
+        assert_eq!(
+            out(
+                crate::pipeline::voice::VOICE_RECALL_TIER,
+                Some(FLOORS),
+                OPEN_GATE
+            )
+            .await
+            .profile_groups,
+            vec![group("最近发生", &["e1"]), group("偏好", &["p1", "p2"])],
+            "three on voice"
+        );
+        assert_eq!(
+            out(TEXT_RECALL_TIER, None, OPEN_GATE).await.profile_groups,
+            vec![
+                group("最近发生", &["e1"]),
+                group("客观事实", &["f1", "f2"]),
+                group("偏好", &["p1", "p2"]),
+            ],
+            "without floors, two per category"
+        );
+    }
+
+    /// Withheld rows take neither one of the kept places nor one of the
+    /// candidates, and a user who has nothing else does not fall back to raw.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_withheld_row_takes_no_place_in_the_ranking(pool: PgPool) {
+        let mut rows: Vec<Seed> = (0..RECALL_CANDIDATES)
+            .map(|_| {
+                (
+                    Profile,
+                    "withheld",
+                    0.99,
+                    Some("preference"),
+                    Some(" Sexuality "),
+                )
+            })
+            .collect();
+        rows.push((Profile, "career", 0.8, Some("fact"), Some("career")));
+        let out = recall_seeded(&pool, &rows, TEXT_RECALL_TIER, Some(FLOORS), gate(5, 3)).await;
+        assert_eq!(out.profile_groups, vec![group("客观事实", &["career"])]);
+
+        rows.pop();
+        rows.push((Profile, "a raw line", 0.9, None, None));
+        let out = recall_seeded(&pool, &rows, TEXT_RECALL_TIER, Some(FLOORS), gate(5, 3)).await;
+        assert!(out.profile_groups.is_empty(), "{out:?}");
+        assert!(out.profile_found);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn each_pairing_reads_its_own_floor(pool: PgPool) {
+        let relationship = [
+            (Relationship, "relationship above", 0.72, None, None),
+            (Relationship, "relationship below", 0.68, None, None),
+        ];
+        let mut rows = relationship.to_vec();
+        rows.extend([
+            (Profile, "above", 0.52, Some("fact"), None),
+            (Profile, "below", 0.48, Some("fact"), None),
+        ]);
+        let recall = |rows: Vec<_>, floors| {
+            let pool = &pool;
+            async move { recall_seeded(pool, &rows, TEXT_RECALL_TIER, floors, OPEN_GATE).await }
+        };
+        let out = recall(rows, Some(FLOORS)).await;
+        assert_eq!(out.profile_groups, vec![group("客观事实", &["above"])]);
+        assert_eq!(out.relationship, ["relationship above"]);
+
+        let raw = vec![
+            (Profile, "raw line above", 0.62, None, None),
+            (Profile, "raw line below", 0.58, None, None),
+        ];
+        let out = recall(raw.clone(), Some(FLOORS)).await;
+        assert_eq!(out.profile_groups, vec![group("近况", &["raw line above"])]);
+        let out = recall(raw, None).await;
+        assert_eq!(
+            out.profile_groups,
+            vec![group("近况", &["raw line above", "raw line below"])]
+        );
+
+        // Categorised rows that all fall below are not replaced by raw ones.
+        let out = recall(
+            vec![
+                (Profile, "below", 0.48, Some("fact"), None),
+                (Profile, "raw line above", 0.9, None, None),
+            ],
+            Some(FLOORS),
+        )
+        .await;
+        assert!(out.profile_groups.is_empty(), "{out:?}");
+        assert!(out.profile_found && !out.relationship_found);
+    }
+
+    #[test]
+    fn a_row_at_the_floor_is_kept() {
+        let row = |similarity| MemoryRow {
+            id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            user_id: Uuid::nil(),
+            instance_id: None,
+            content: format!("line at {similarity}"),
+            category: None,
+            metadata: None,
+            created_at: chrono::Utc::now(),
+            similarity,
+        };
+        let rows = vec![row(0.7), row(0.5), row(0.499)];
+        let mut tally = Tally::of(&rows);
+        let kept = keep_raw(rows, 9, Some(0.5), &mut no_lines(), &mut tally);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            tally.to_string(),
+            "found=3 in_window=0 short=0 same_line=0 withheld=0 below_floor=1 kept=2 best=0.700"
+        );
+    }
+
+    /// A skipped raw line gives its place to the next one, and a line the
+    /// profile layer took is not taken again from the relationship layer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_skipped_raw_line_gives_its_place_to_the_next(pool: PgPool) {
+        let out = recall_seeded(
+            &pool,
+            &[
+                (Profile, "昨天去看了海", 0.99, None, None),
+                (Relationship, "用户：Unrelated, query!", 0.99, None, None),
+                (Relationship, "用户：昨天去看了海。", 0.98, None, None),
+                (Relationship, "用户：哈哈", 0.97, None, None),
+                (Relationship, "用户：我分手了", 0.96, None, None),
+                (Relationship, "（群聊）用户：我分手了！", 0.95, None, None),
+                (Relationship, "用户：想换工作", 0.94, None, None),
+                (Relationship, "用户：周末去爬山", 0.93, None, None),
+                (Relationship, "用户：养了一只猫", 0.92, None, None),
+            ],
+            TEXT_RECALL_TIER,
+            None,
+            OPEN_GATE,
+        )
+        .await;
+        assert_eq!(out.profile_groups, vec![group("近况", &["昨天去看了海"])]);
+        assert_eq!(
+            out.relationship,
+            ["用户：我分手了", "用户：想换工作", "用户：周末去爬山"]
+        );
     }
 
     // ─── human_insights_to_bullets ──────────────────────────────────────
@@ -5893,6 +6307,12 @@ mod tests {
         /// vector, so recall finds them in order; without any the user row is
         /// blank and recall embeds nothing.
         raw: &'a [String],
+        /// Leave those rows as written after the turn's own message, so they
+        /// read as part of the injected history. Otherwise they are an hour
+        /// older than it.
+        raw_in_window: bool,
+        /// Configure recall floors. Only the first raw row is near the query.
+        floors: bool,
         /// Seed a `first_meet` journal row one month before the request's
         /// local date, and give the persona a birthday the next day.
         met_a_month_ago: bool,
@@ -5970,6 +6390,17 @@ mod tests {
         }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
+        if turn.floors {
+            state.model_config = std::sync::Arc::new(
+                eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                    "[tasks.chat_companion]\nmodel = \"x/y\"\n\
+                     [tasks.embedding.recall_floors]\n\
+                     calibrated_for = { read = \"voyage-4-lite\", write = \"voyage-4-lite\" }\n\
+                     profile = 0.5\nprofile_raw = 0.5\nrelationship = 0.5\n",
+                )
+                .unwrap(),
+            );
+        }
         // Held until the request is built.
         let _embedder = if turn.raw.is_empty() {
             None
@@ -5988,6 +6419,15 @@ mod tests {
                     )
                     .await
                     .unwrap();
+            }
+            if !turn.raw_in_window {
+                sqlx::query(
+                    "UPDATE engine.companion_memories \
+                        SET created_at = created_at - interval '1 hour'",
+                )
+                .execute(pool)
+                .await
+                .unwrap();
             }
             {
                 let server = wiremock::MockServer::start().await;
@@ -6208,6 +6648,62 @@ mod tests {
         assert!(system.contains(&todays_block(&raw)), "{system}");
         assert!(!system.contains("在咖啡店认识"), "{system}");
         assert!(!system.contains("一起挑了猫粮"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_configured_floor_reaches_the_reply_prompt(pool: PgPool) {
+        let raw = raw_rows_over_budget();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.9),
+                raw: &raw,
+                floors: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.contains(&todays_block(&raw[..1])), "{system}");
+    }
+
+    /// Memories were found and none adds anything to this turn: the block is
+    /// left out, and nothing says that there is no memory yet.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn raw_rows_the_window_carries_leave_the_block_out(pool: PgPool) {
+        let raw = vec!["用户：昨天聊到的那本书".to_string()];
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.9),
+                raw: &raw,
+                raw_in_window: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("[shared_memories]"), "{system}");
+        assert!(!system.contains(NO_MEMORY_YET), "{system}");
+    }
+
+    /// The same on a group seat, where the window is the group's own rows: a
+    /// row of the member's 1:1 session is not in it, a short one is dropped.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_the_window_of_the_group(pool: PgPool) {
+        let turn = |raw| RelationshipTurn {
+            axes: Some(0.9),
+            raw,
+            raw_in_window: true,
+            group: true,
+            ..Default::default()
+        };
+        let raw = vec!["用户：昨天聊到的那本书".to_string()];
+        let system = relationship_turn_system(&pool, turn(&raw)).await;
+        assert!(system.contains(&todays_block(&raw)), "{system}");
+
+        let short = vec!["（群聊）用户：好呀～".to_string()];
+        let system = relationship_turn_system(&pool, turn(&short)).await;
+        assert!(!system.contains("[shared_memories]"), "{system}");
+        assert!(!system.contains(NO_MEMORY_YET), "{system}");
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the
