@@ -6,6 +6,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use ulid::Ulid;
@@ -22,7 +23,7 @@ use eros_engine_store::chat::{ChatMessageSlim, ChatRepo};
 use eros_engine_store::human_insight::HumanInsightRepo;
 use eros_engine_store::persona::PersonaRepo;
 
-use crate::memory_hygiene::prune_recalled;
+use crate::memory_hygiene::{line_chars, prune_recalled, RawLines, MIN_LINE_CHARS};
 use crate::pipeline::handlers::{
     human_insights_to_bullets, insight_bullet_allowed, recall_memory, RecallTier,
 };
@@ -38,12 +39,12 @@ use crate::state::AppState;
 const VOICE_BOOTSTRAP_KEY: &str = "voice_bootstrap";
 
 /// Backchannel floor for per-turn recall: an utterance carrying fewer than
-/// this many alphanumeric characters (see `recall_query_chars` — whitespace
+/// this many alphanumeric characters (see `line_chars` — whitespace
 /// and punctuation, ASCII *and* CJK, don't count) skips recall entirely, with
 /// no embedding round trip and no query. Calls are full of 嗯 / 好啊 / 哈哈;
 /// embedding them buys nothing but latency and garbage nearest neighbours.
 /// The bootstrap snapshot and the in-session history still carry the turn.
-const VOICE_RECALL_MIN_QUERY_CHARS: usize = 4;
+const VOICE_RECALL_MIN_QUERY_CHARS: usize = MIN_LINE_CHARS;
 
 /// Wall-clock budget for the WHOLE per-turn recall leg (embed round trip +
 /// pgvector searches). Blowing it degrades to "no recall block" with a warn —
@@ -60,23 +61,15 @@ const VOICE_RECALL_BUDGET: Duration = if cfg!(test) {
     Duration::from_millis(300)
 };
 
-/// Voice K tier — deliberately far below the text path's (2 / 4 / 3): a spoken
+/// Voice K tier — deliberately far below the text path's (2 or 6 / 4 / 3): a spoken
 /// turn can absorb a couple of recalled lines, not a wall of them, and every
 /// row is prompt latency. Spec §5.
 pub(crate) const VOICE_RECALL_TIER: RecallTier = RecallTier {
     grouped_k: 1,
+    ranked_k: 3,
     raw_k: 2,
     relationship_k: 2,
 };
-
-/// Characters that make an utterance worth embedding: alphanumerics only.
-/// `char::is_alphanumeric` keeps CJK ideographs, kana, letters and digits, and
-/// drops every kind of whitespace plus ASCII (`!?.,;:()"'`) *and* CJK
-/// (`，。！？～…、；：「」『』（）`) punctuation — the CJK half is the point:
-/// counting raw `chars()` would let 嗯嗯，好～ sail past the threshold.
-fn recall_query_chars(content: &str) -> usize {
-    content.chars().filter(|c| c.is_alphanumeric()).count()
-}
 
 /// Turn one turn's recall results into the trailing prompt block: prune →
 /// render → label. A section that rendered empty is OMITTED — the text path's
@@ -653,7 +646,7 @@ pub fn run_voice_turn(
         // A skipped turn constructs no recall future at all.
         let recall_on = resolved.recall
             && (x_on || y_on)
-            && recall_query_chars(&turn.content) >= VOICE_RECALL_MIN_QUERY_CHARS;
+            && line_chars(&turn.content) >= VOICE_RECALL_MIN_QUERY_CHARS;
 
         // All independent reads in one round trip's worth of wall clock. The
         // bootstrap and recall futures are inert unless their gate opened.
@@ -710,6 +703,9 @@ pub fn run_voice_turn(
                             x_on,
                             y_on,
                             VOICE_RECALL_TIER,
+                            // Known only after this join: the gate applies in
+                            // `render`, to what came back.
+                            None,
                         ),
                     ).await)
                 } else {
@@ -843,8 +839,11 @@ pub fn run_voice_turn(
             // no world-fragment recall to reuse it for. Recall ran alongside
             // the affinity read, so the gate applies here, after both landed.
             Some(Ok((recalled, _embedding))) => {
-                let (profile_groups, relationship_facts) = recalled.render(gate);
-                render_recall_block(profile_groups, relationship_facts)
+                // A voice session writes no raw row, so none can be in its
+                // own window.
+                let lines = RawLines::new(&turn.content, HashMap::new());
+                let rendered = recalled.render(gate, lines);
+                render_recall_block(rendered.profile_groups, rendered.relationship)
             }
         };
 
@@ -1618,7 +1617,7 @@ mod tests {
     /// included) — ASCII *and* CJK punctuation and every kind of whitespace
     /// are stripped before the threshold is applied.
     #[test]
-    fn recall_query_chars_counts_only_alphanumerics() {
+    fn line_chars_counts_only_alphanumerics() {
         for (content, expected) in [
             ("嗯", 1usize),
             ("好啊", 2),
@@ -1630,11 +1629,7 @@ mod tests {
             ("想你", 2),
             ("", 0),
         ] {
-            assert_eq!(
-                recall_query_chars(content),
-                expected,
-                "recall_query_chars({content:?})"
-            );
+            assert_eq!(line_chars(content), expected, "line_chars({content:?})");
         }
     }
 
@@ -1643,13 +1638,13 @@ mod tests {
     fn recall_backchannel_threshold_skips_short_utterances() {
         for skipped in ["嗯", "好啊", "哈哈", "ok", "嗯嗯，好～", "想你", ""] {
             assert!(
-                recall_query_chars(skipped) < VOICE_RECALL_MIN_QUERY_CHARS,
+                line_chars(skipped) < VOICE_RECALL_MIN_QUERY_CHARS,
                 "{skipped:?} must be treated as a backchannel"
             );
         }
         for kept in ["哈哈哈哈", "带我去东京吧"] {
             assert!(
-                recall_query_chars(kept) >= VOICE_RECALL_MIN_QUERY_CHARS,
+                line_chars(kept) >= VOICE_RECALL_MIN_QUERY_CHARS,
                 "{kept:?} must NOT be treated as a backchannel"
             );
         }

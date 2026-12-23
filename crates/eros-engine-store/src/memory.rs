@@ -50,6 +50,8 @@ pub struct MemoryRow {
     /// `None` for raw-turn / relationship rows and old-prompt deployments.
     pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
+    /// Cosine similarity to the query of the search that returned the row.
+    pub similarity: f64,
 }
 
 /// An extracted profile-layer row (`instance_id IS NULL`, `category` set), as
@@ -193,10 +195,11 @@ impl<'a> MemoryRepo<'a> {
     ) -> Result<Vec<MemoryRow>, sqlx::Error> {
         let vec_text = format_vector(query_embedding);
         sqlx::query_as::<_, MemoryRow>(
-            "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at \
+            "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
+                    similarity \
              FROM ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                        embedding, created_at, \
+                        created_at, 1 - (embedding <=> $2::vector) AS similarity, \
                         ROW_NUMBER() OVER ( \
                             PARTITION BY category \
                             ORDER BY embedding <=> $2::vector \
@@ -212,6 +215,44 @@ impl<'a> MemoryRepo<'a> {
         .bind(user_id)
         .bind(vec_text)
         .bind(k_per_category as i64)
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// The profile-layer rows with `category` set, in one ranking: nearest
+    /// first, whatever their category (spec 2026-12-22-memory-recall-cleanup-
+    /// design.md §4). Rows whose `metadata.domain` is in `withheld_domains`
+    /// (lower case) sort behind all others, so they take none of the `limit`
+    /// places another row could have, and a user whose rows are all withheld
+    /// still reads as one who has rows. The caller drops them.
+    ///
+    /// Exact: see `search`.
+    pub async fn search_profile_ranked(
+        &self,
+        user_id: Uuid,
+        query_embedding: &[f32],
+        withheld_domains: &[&str],
+        limit: i32,
+    ) -> Result<Vec<MemoryRow>, sqlx::Error> {
+        sqlx::query_as::<_, MemoryRow>(
+            "WITH owned AS MATERIALIZED ( \
+                 SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                        created_at, embedding <=> $2::vector AS distance, \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3), \
+                                 false) AS withheld \
+                 FROM engine.companion_memories \
+                 WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+             ) \
+             SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
+                    1 - distance AS similarity \
+             FROM owned \
+             ORDER BY withheld, distance \
+             LIMIT $4",
+        )
+        .bind(user_id)
+        .bind(format_vector(query_embedding))
+        .bind(withheld_domains)
+        .bind(i64::from(limit))
         .fetch_all(self.pool)
         .await
     }
@@ -305,6 +346,11 @@ impl<'a> MemoryRepo<'a> {
     ///
     /// `instance_id = None` → profile layer (cross-persona).
     /// `instance_id = Some(_)` → relationship layer for that user×persona.
+    ///
+    /// The ranking is exact over the owner's rows: the materialized CTE
+    /// filters by owner before anything is sorted. A distance order directly
+    /// on the table lets the planner take the IVFFlat index, which picks its
+    /// lists first and can then miss an owner's rows.
     pub async fn search(
         &self,
         user_id: Uuid,
@@ -317,11 +363,17 @@ impl<'a> MemoryRepo<'a> {
         match instance_id {
             Some(pid) => {
                 sqlx::query_as::<_, MemoryRow>(
-                    "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at \
-                     FROM engine.companion_memories \
-                     WHERE user_id = $1 AND instance_id = $2 \
-                       AND content NOT LIKE $3 \
-                     ORDER BY embedding <=> $4::vector \
+                    "WITH owned AS MATERIALIZED ( \
+                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                                created_at, embedding <=> $4::vector AS distance \
+                         FROM engine.companion_memories \
+                         WHERE user_id = $1 AND instance_id = $2 \
+                           AND content NOT LIKE $3 \
+                     ) \
+                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                            created_at, 1 - distance AS similarity \
+                     FROM owned \
+                     ORDER BY distance \
                      LIMIT $5",
                 )
                 .bind(user_id)
@@ -334,10 +386,16 @@ impl<'a> MemoryRepo<'a> {
             }
             None => {
                 sqlx::query_as::<_, MemoryRow>(
-                    "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at \
-                     FROM engine.companion_memories \
-                     WHERE user_id = $1 AND instance_id IS NULL \
-                     ORDER BY embedding <=> $2::vector \
+                    "WITH owned AS MATERIALIZED ( \
+                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                                created_at, embedding <=> $2::vector AS distance \
+                         FROM engine.companion_memories \
+                         WHERE user_id = $1 AND instance_id IS NULL \
+                     ) \
+                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                            created_at, 1 - distance AS similarity \
+                     FROM owned \
+                     ORDER BY distance \
                      LIMIT $3",
                 )
                 .bind(user_id)
@@ -404,6 +462,81 @@ mod tests {
         assert!(!hits.is_empty());
         assert_eq!(hits[0].id, id);
         assert_eq!(hits[0].content, "user lives in shanghai");
+    }
+
+    /// Few rows of one user among many of others, on a planner that takes the
+    /// IVFFlat index wherever it can order by it. With the default
+    /// `ivfflat.probes` that looks through one list and misses some of them.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn every_search_ranks_exactly_over_the_owners_rows(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, Some(instance_id)).await;
+        let other = Uuid::new_v4();
+        let other_session = make_session(&pool, other, None).await;
+        sqlx::query(
+            "INSERT INTO engine.companion_memories (session_id, user_id, content, embedding, category) \
+             SELECT $1, $2, 'other ' || n, \
+                    (SELECT array_agg(random() - 0.5 + n * 0 + d * 0) \
+                       FROM generate_series(1, 512) d)::real[]::vector, 'fact' \
+               FROM generate_series(1, 5000) n",
+        )
+        .bind(other_session)
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repo = MemoryRepo { pool: &pool };
+        for i in 0..10 {
+            for (layer, category) in [
+                (MemoryLayer::Profile, Some("fact")),
+                (MemoryLayer::Relationship, None),
+            ] {
+                repo.upsert(
+                    layer,
+                    session_id,
+                    user_id,
+                    Some(instance_id),
+                    &format!("own {i}"),
+                    &unit_embedding(40 * i),
+                    category,
+                    None,
+                )
+                .await
+                .unwrap();
+            }
+        }
+        sqlx::raw_sql(
+            "REINDEX INDEX engine.idx_memories_embedding; ANALYZE engine.companion_memories",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_with(
+                (*pool.connect_options())
+                    .clone()
+                    .options([("enable_sort", "off")]),
+            )
+            .await
+            .unwrap();
+        let repo = MemoryRepo { pool: &pool };
+        let q = unit_embedding(80);
+        for hits in [
+            repo.search(user_id, None, &q, 10).await.unwrap(),
+            repo.search(user_id, Some(instance_id), &q, 10)
+                .await
+                .unwrap(),
+            repo.search_profile_ranked(user_id, &q, &[], 10)
+                .await
+                .unwrap(),
+        ] {
+            assert_eq!(hits.len(), 10);
+            assert_eq!(hits[0].content, "own 2");
+            assert!((hits[0].similarity - 1.0).abs() < 1e-6);
+            assert!(hits[1].similarity.abs() < 1e-6);
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -773,7 +906,7 @@ mod tests {
             .expect("a live session is written");
 
         let row: MemoryRow = sqlx::query_as(
-            "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at \
+            "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, 0::float8 AS similarity \
              FROM engine.companion_memories WHERE id = $1",
         )
         .bind(id)

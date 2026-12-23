@@ -410,6 +410,13 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // The floors of memory recall (spec 2026-12-22-memory-recall-cleanup-
+    // design.md §5.3). After validate_providers: it compares the calibration
+    // with the embedding models that gate has checked.
+    if let Err(msg) = model_config.validate_recall_floors() {
+        anyhow::bail!(msg);
+    }
+
     // Embedding routing (spec 2026-08-01): read/write backends resolved from
     // [tasks.embedding] + [providers]. validate_providers has already gated
     // every failure mode; from_config re-checks keys defensively.

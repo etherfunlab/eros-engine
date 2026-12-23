@@ -870,6 +870,12 @@ pub struct TaskConfig {
     /// Embedding-only: storage-path model. See `model_read`.
     #[serde(default)]
     pub model_write: Option<String>,
+    /// Embedding-only: the similarity floors of memory recall (spec
+    /// 2026-12-22-memory-recall-cleanup-design.md §5.3). Absent ⇒ recall has
+    /// no floor and picks its categorised rows by category. Checked by
+    /// `validate_recall_floors`.
+    #[serde(default)]
+    pub recall_floors: Option<RecallFloorsConfig>,
     #[serde(default)]
     pub temperature: Option<f64>,
     /// Nucleus-sampling probability mass. Valid on every task except
@@ -1091,6 +1097,42 @@ pub struct EmbedTarget {
     pub route: EmbedRoute,
 }
 
+impl std::fmt::Display for EmbedTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let provider = match &self.route {
+            EmbedRoute::Voyage => "voyage",
+            EmbedRoute::OpenRouter => "openrouter",
+            EmbedRoute::Custom(p) => p,
+        };
+        write!(f, "`{}@{provider}`", self.model)
+    }
+}
+
+/// The target an embedding model slug names; a slug without `@provider` is
+/// Voyage's.
+fn embed_target(slug: &str) -> EmbedTarget {
+    match crate::provider::split_model_slug(slug) {
+        Ok((bare, None)) | Ok((bare, Some("voyage"))) => EmbedTarget {
+            model: bare,
+            route: EmbedRoute::Voyage,
+        },
+        Ok((bare, Some("openrouter"))) => EmbedTarget {
+            model: bare,
+            route: EmbedRoute::OpenRouter,
+        },
+        Ok((bare, Some(p))) => EmbedTarget {
+            model: bare,
+            route: EmbedRoute::Custom(p.to_string()),
+        },
+        // Unreachable for `[tasks.embedding]` post-boot (validation walked
+        // every slug).
+        Err(_) => EmbedTarget {
+            model: slug.to_string(),
+            route: EmbedRoute::Voyage,
+        },
+    }
+}
+
 /// Resolved `[tasks.embedding]`: the read (recall / embed_query) and write
 /// (storage / embed_document) targets. Identical targets when a single
 /// `model` is configured.
@@ -1098,6 +1140,38 @@ pub struct EmbedTarget {
 pub struct ResolvedEmbedding {
     pub read: EmbedTarget,
     pub write: EmbedTarget,
+}
+
+/// `[tasks.embedding.recall_floors]` (spec 2026-12-22-memory-recall-cleanup-design.md
+/// §5.3). Every key is required.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallFloorsConfig {
+    /// The models the floors were measured with.
+    pub calibrated_for: CalibratedFor,
+    pub profile: f64,
+    pub profile_raw: f64,
+    pub relationship: f64,
+}
+
+/// The embedding models of a calibration, as model slugs.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalibratedFor {
+    pub read: String,
+    pub write: String,
+}
+
+/// The least cosine similarity to the query a recalled row may have, one per
+/// pairing: what unrelated texts score depends on what is compared with what.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecallFloors {
+    /// Categorised profile rows.
+    pub profile: f64,
+    /// Uncategorised profile rows, stored as the user typed them.
+    pub profile_raw: f64,
+    /// Relationship rows, stored with a speaker prefix.
+    pub relationship: f64,
 }
 
 const DEFAULT_EMBED_MODEL: &str = "voyage-4-lite";
@@ -2666,6 +2740,66 @@ impl ModelConfig {
         }
     }
 
+    /// The floors of memory recall, `None` when `[tasks.embedding.recall_floors]` is
+    /// absent.
+    pub fn recall_floors(&self) -> Option<RecallFloors> {
+        let r = self.tasks.get("embedding")?.recall_floors.as_ref()?;
+        Some(RecallFloors {
+            profile: r.profile,
+            profile_raw: r.profile_raw,
+            relationship: r.relationship,
+        })
+    }
+
+    /// `[tasks.embedding.recall_floors]` (spec 2026-12-22-memory-recall-cleanup-
+    /// design.md §5.3): on the embedding task only, each floor strictly
+    /// between 0 and 1, and calibrated for the models the task resolves to.
+    /// After a model change the old floors mean nothing, so a mismatch
+    /// refuses to boot.
+    pub fn validate_recall_floors(&self) -> Result<(), String> {
+        let mut names: Vec<&String> = self.tasks.keys().collect();
+        names.sort();
+        for name in names {
+            if name != "embedding" && self.tasks[name].recall_floors.is_some() {
+                return Err(format!(
+                    "[tasks.{name}.recall_floors]: only [tasks.embedding] takes this table"
+                ));
+            }
+        }
+        let Some(r) = self
+            .tasks
+            .get("embedding")
+            .and_then(|t| t.recall_floors.as_ref())
+        else {
+            return Ok(());
+        };
+        for (key, floor) in [
+            ("profile", r.profile),
+            ("profile_raw", r.profile_raw),
+            ("relationship", r.relationship),
+        ] {
+            if !(floor > 0.0 && floor < 1.0) {
+                return Err(format!(
+                    "[tasks.embedding.recall_floors].{key}: must be above 0 and below 1, got {floor}"
+                ));
+            }
+        }
+        let resolved = self.resolve_embedding();
+        for (side, calibrated, configured) in [
+            ("read", &r.calibrated_for.read, &resolved.read),
+            ("write", &r.calibrated_for.write, &resolved.write),
+        ] {
+            if embed_target(calibrated) != *configured {
+                return Err(format!(
+                    "[tasks.embedding.recall_floors]: the floors were calibrated for the {side} model \
+                     `{calibrated}`, but [tasks.embedding] resolves to {configured}. Calibrate \
+                     them for the new model, or remove the table"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// `[tasks.chat_reaction].probability` outside `[0.0, 1.0]` is refused
     /// rather than clamped (spec 2026-12-05-chat-reaction-design.md §4).
     pub fn validate_reaction(&self) -> Result<(), String> {
@@ -2986,27 +3120,7 @@ impl ModelConfig {
     /// comparable to queries embedded by another.
     pub fn resolve_embedding(&self) -> ResolvedEmbedding {
         let task = self.tasks.get("embedding");
-        let target = |slug: &str| -> EmbedTarget {
-            match crate::provider::split_model_slug(slug) {
-                Ok((bare, None)) | Ok((bare, Some("voyage"))) => EmbedTarget {
-                    model: bare,
-                    route: EmbedRoute::Voyage,
-                },
-                Ok((bare, Some("openrouter"))) => EmbedTarget {
-                    model: bare,
-                    route: EmbedRoute::OpenRouter,
-                },
-                Ok((bare, Some(p))) => EmbedTarget {
-                    model: bare,
-                    route: EmbedRoute::Custom(p.to_string()),
-                },
-                // Unreachable post-boot (validation walked every slug).
-                Err(_) => EmbedTarget {
-                    model: slug.to_string(),
-                    route: EmbedRoute::Voyage,
-                },
-            }
-        };
+        let target = embed_target;
         if let Some(t) = task {
             if let (Some(r), Some(w)) = (t.model_read.as_deref(), t.model_write.as_deref()) {
                 return ResolvedEmbedding {
@@ -7698,6 +7812,116 @@ temperature = 0.8
             )
             .is_err(),
             "a misspelled tone name fails the parse"
+        );
+    }
+
+    /// `[tasks.embedding.recall_floors]` under `task`, calibrated for `read`
+    /// and `write`.
+    fn floors_config(task: &str, read: &str, write: &str, profile: &str) -> String {
+        format!(
+            "[tasks.embedding]\n{task}\n[tasks.embedding.recall_floors]\n\
+             calibrated_for = {{ read = \"{read}\", write = \"{write}\" }}\n\
+             profile = {profile}\nprofile_raw = 0.6\nrelationship = 0.7\n"
+        )
+    }
+
+    const SPLIT: &str = "model_read = \"voyage-4-lite\"\nmodel_write = \"voyage-4-large\"";
+
+    #[test]
+    fn recall_floors_absent_means_none() {
+        let cfg = ModelConfig::from_toml_str(&format!("[tasks.embedding]\n{SPLIT}\n")).unwrap();
+        cfg.validate_recall_floors().unwrap();
+        assert_eq!(cfg.recall_floors(), None);
+    }
+
+    #[test]
+    fn recall_floors_match_the_resolved_models() {
+        for (task, read, write) in [
+            (SPLIT, "voyage-4-lite", "voyage-4-large@voyage"),
+            // One model serves both sides; none at all is the default's.
+            ("model = \"voyage-4\"", "voyage-4", "voyage-4"),
+            ("", "voyage-4-lite", "voyage-4-lite"),
+            ("model = \"m\"", "m", "m"),
+            ("model = \"m@openrouter\"", "m@openrouter", "m@openrouter"),
+        ] {
+            let cfg = ModelConfig::from_toml_str(&floors_config(task, read, write, "0.5")).unwrap();
+            cfg.validate_recall_floors().unwrap();
+            assert_eq!(
+                cfg.recall_floors(),
+                Some(RecallFloors {
+                    profile: 0.5,
+                    profile_raw: 0.6,
+                    relationship: 0.7
+                })
+            );
+        }
+        for (task, read, write, named) in [
+            (
+                SPLIT,
+                "voyage-4",
+                "voyage-4-large",
+                ["`voyage-4`", "`voyage-4-lite@voyage`"],
+            ),
+            (
+                SPLIT,
+                "voyage-4-lite",
+                "voyage-4",
+                ["`voyage-4`", "`voyage-4-large@voyage`"],
+            ),
+            (
+                "model = \"m@openrouter\"",
+                "m",
+                "m",
+                ["`m`", "`m@openrouter`"],
+            ),
+        ] {
+            let cfg = ModelConfig::from_toml_str(&floors_config(task, read, write, "0.5")).unwrap();
+            let err = cfg.validate_recall_floors().unwrap_err();
+            for n in named {
+                assert!(err.contains(n), "{n}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn recall_floors_are_all_required_and_in_range() {
+        let whole = floors_config(SPLIT, "voyage-4-lite", "voyage-4-large", "0.5");
+        for key in ["calibrated_for", "profile", "profile_raw", "relationship"] {
+            let without: String = whole
+                .lines()
+                .filter(|l| !l.starts_with(&format!("{key} =")))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let err = ModelConfig::from_toml_str(&without)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(key), "{key}: {err}");
+        }
+        assert!(ModelConfig::from_toml_str(&format!("{whole}typo = 0.5\n")).is_err());
+        for bad in ["0.0", "1.0", "-0.2", "nan", "inf"] {
+            let cfg = ModelConfig::from_toml_str(&floors_config(
+                SPLIT,
+                "voyage-4-lite",
+                "voyage-4-large",
+                bad,
+            ))
+            .unwrap();
+            let err = cfg.validate_recall_floors().unwrap_err();
+            assert!(err.contains("].profile:"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn recall_floors_belong_to_the_embedding_task() {
+        let cfg = ModelConfig::from_toml_str(
+            &floors_config("", "voyage-4-lite", "voyage-4-lite", "0.5")
+                .replace("tasks.embedding", "tasks.chat_companion"),
+        )
+        .unwrap();
+        let err = cfg.validate_recall_floors().unwrap_err();
+        assert!(
+            err.contains("[tasks.chat_companion.recall_floors]"),
+            "{err}"
         );
     }
 

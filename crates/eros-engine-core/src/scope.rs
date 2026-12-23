@@ -89,6 +89,18 @@ impl IntimateField {
         }
     }
 
+    /// The `metadata.domain` labels that mirror a field, as
+    /// `from_memory_domain` matches them.
+    pub const MEMORY_DOMAINS: [&'static str; 7] = [
+        "sexuality",
+        "kink",
+        "romance",
+        "family",
+        "finance",
+        "health",
+        "mental_health",
+    ];
+
     /// The field a profile-layer memory's `metadata.domain` label mirrors
     /// (spec §2.6). The label is prompt-owned, so it is matched trimmed and
     /// case-folded; anything else is unrouted (`None`). `kink` and
@@ -144,6 +156,15 @@ impl RecallGate {
         domain
             .and_then(IntimateField::from_memory_domain)
             .is_none_or(|f| self.allows(f))
+    }
+
+    /// The memory domains `allows_memory_domain` turns away, as
+    /// `from_memory_domain` spells them.
+    pub fn withheld_memory_domains(self) -> Vec<&'static str> {
+        IntimateField::MEMORY_DOMAINS
+            .into_iter()
+            .filter(|d| !self.allows_memory_domain(Some(d)))
+            .collect()
     }
 
     /// The profile memory layer is recalled at all (higher tier ≥ 2).
@@ -472,6 +493,19 @@ mod tests {
         for d in ["career", "communication", "", "sexual"] {
             assert_eq!(IntimateField::from_memory_domain(d), None, "{d:?}");
         }
+        for d in IntimateField::MEMORY_DOMAINS {
+            assert!(IntimateField::from_memory_domain(d).is_some(), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn withheld_memory_domains_are_those_the_gate_turns_away() {
+        assert_eq!(
+            gate(1, 1).withheld_memory_domains(),
+            IntimateField::MEMORY_DOMAINS
+        );
+        assert_eq!(gate(5, 5).withheld_memory_domains(), [""; 0]);
+        assert_eq!(gate(5, 3).withheld_memory_domains(), ["sexuality", "kink"]);
     }
 
     #[test]
