@@ -4348,11 +4348,12 @@ pub fn reality_rebuild_prompt(ledger: &str, complete: bool) -> String {
 }
 
 /// The rebuild's kinks call: a single user message holding what the user
-/// stated or did in reality about sex (`stated`) and what they played out
-/// (`roleplay`), each rendered by the caller, and `KINKS_PROFILE_SCHEMA`. An
-/// empty block is left out with its label. `complete` is as for
-/// `reality_rebuild_prompt`.
-pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, complete: bool) -> String {
+/// stated or did in reality about sex (`stated`), what they played out
+/// (`roleplay`) and what they keep asking for with action buttons (`habits`),
+/// each rendered by the caller, and `KINKS_PROFILE_SCHEMA`. An empty block is
+/// left out with its label, `habits` with its filling rule too. `complete` is
+/// as for `reality_rebuild_prompt`.
+pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, habits: &str, complete: bool) -> String {
     let block = |label: &str, text: &str| {
         if text.is_empty() {
             String::new()
@@ -4361,12 +4362,20 @@ pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, complete: bool) -> Str
         }
     };
     let note = if complete { "" } else { SELECTION_NOTE };
+    let (habits, habits_rule) = if habits.is_empty() {
+        (String::new(), "")
+    } else {
+        (
+            format!("\n{KINKS_HABITS_BLOCK}\n{habits}\n"),
+            KINKS_HABITS_RULE,
+        )
+    };
     format!(
         "以下是【真人用户】在性与亲密偏好方面的证据，分两部分，各按领域分组（## 领域）；\
          每行是一条事实（意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期。\n\
-         {}{}{note}\n\
+         {}{}{note}{habits}\n\
          请只根据上方事实填写以下 schema。schema 描述的是【真人用户】本人，绝不是 AI 伴侣：\n\
-         {KINKS_PROFILE_SCHEMA}",
+         {KINKS_PROFILE_SCHEMA}{habits_rule}",
         block(STATED_BLOCK, stated),
         block(ROLEPLAY_BLOCK, roleplay),
     )
@@ -4375,6 +4384,15 @@ pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, complete: bool) -> Str
 /// The labels of the kinks prompt's two blocks.
 pub(crate) const STATED_BLOCK: &str = "现实中的表述与行为";
 pub(crate) const ROLEPLAY_BLOCK: &str = "角色扮演中的表现";
+
+/// The label of the counted presses (spec 2026-12-23-action-press-counts-
+/// design.md §4.4).
+pub(crate) const KINKS_HABITS_BLOCK: &str =
+    "【按钮记录】（系统统计：近 60 天里用户点动作按钮向 AI 提出的次数，不是用户的原话）";
+/// The filling rule that comes with it.
+const KINKS_HABITS_RULE: &str = "- 【按钮记录】只说明用户常主动提出什么，提出不等于发生过。\
+看得出倾向的写成一个短语，不抄次数；与用户亲口说的不一致时，以亲口说的为准；\
+意思已经写过的不再另写。\n";
 
 /// System prompt of the relationship-arc rewrite (`arc_rewrite`). Engine-owned:
 /// the task block supplies only the model and its parameters. The engine
@@ -6283,7 +6301,7 @@ mod tests {
     #[test]
     fn the_kinks_prompt_holds_its_blocks_then_its_schema() {
         let (stated, roleplay) = ("## kink\n- 说过喜欢被绑", "## kink\n- 剧情里扮演医生");
-        let p = kinks_rebuild_prompt(stated, roleplay, true);
+        let p = kinks_rebuild_prompt(stated, roleplay, "", true);
         let at = |needle: &str| p.find(needle).unwrap_or_else(|| panic!("{needle}: {p}"));
         assert!(at("【现实中的表述与行为】") < at(stated));
         assert!(at(stated) < at("【角色扮演中的表现】"));
@@ -6294,12 +6312,35 @@ mod tests {
 
     #[test]
     fn an_absent_block_is_not_labelled() {
-        let only_roleplay = kinks_rebuild_prompt("", "## kink\n- 剧情里扮演医生", true);
+        let only_roleplay = kinks_rebuild_prompt("", "## kink\n- 剧情里扮演医生", "", true);
         assert!(!only_roleplay.contains("【现实中的表述与行为】"));
         assert!(only_roleplay.contains("【角色扮演中的表现】"));
-        let only_stated = kinks_rebuild_prompt("## kink\n- 说过喜欢被绑", "", true);
+        let only_stated = kinks_rebuild_prompt("## kink\n- 说过喜欢被绑", "", "", true);
         assert!(only_stated.contains("【现实中的表述与行为】"));
         assert!(!only_stated.contains("【角色扮演中的表现】"));
+    }
+
+    /// Spec 2026-12-23-action-press-counts-design.md §4.4: the counted presses
+    /// come with a label and a filling rule, and without them the prompt has
+    /// neither.
+    #[test]
+    fn the_kinks_prompt_takes_the_habits_with_their_rule() {
+        let facts = "## kink\n- 说过喜欢被绑";
+        let habits = "- 让 AI 按摩：提出 6 次，分 2 天；最近 2026-12-20";
+        let without = kinks_rebuild_prompt(facts, "", "", true);
+        assert!(!without.contains("按钮记录"), "{without}");
+        let with = kinks_rebuild_prompt(facts, "", habits, true);
+        let block = format!("\n{KINKS_HABITS_BLOCK}\n{habits}\n");
+        assert!(with.ends_with(KINKS_HABITS_RULE), "{with}");
+        assert_eq!(
+            with.replacen(&block, "", 1)
+                .strip_suffix(KINKS_HABITS_RULE)
+                .unwrap(),
+            without,
+            "the block and the rule are all that is added"
+        );
+        assert!(with.find(facts).unwrap() < with.find(&block).unwrap());
+        assert!(with.find(&block) < with.find(KINKS_PROFILE_SCHEMA));
     }
 
     /// Spec §6: neither prompt says its input is the whole ledger, and a
@@ -6309,7 +6350,7 @@ mod tests {
         for complete in [true, false] {
             for p in [
                 reality_rebuild_prompt("## career\n- x", complete),
-                kinks_rebuild_prompt("## kink\n- x", "## kink\n- y", complete),
+                kinks_rebuild_prompt("## kink\n- x", "## kink\n- y", "", complete),
             ] {
                 for whole in ["完整证据账本", "完整账本", "全部信息"] {
                     assert!(!p.contains(whole), "{whole}: {p}");
