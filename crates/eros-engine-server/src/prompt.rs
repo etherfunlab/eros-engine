@@ -6339,7 +6339,7 @@ mod tests {
             without,
             "the block and the rule are all that is added"
         );
-        assert!(with.find(facts) < with.find(&block));
+        assert!(with.find(facts).unwrap() < with.find(&block).unwrap());
         assert!(with.find(&block) < with.find(KINKS_PROFILE_SCHEMA));
     }
 

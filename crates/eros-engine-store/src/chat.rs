@@ -229,7 +229,7 @@ const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
 
 /// A user message that carries an action, as the count of presses reads it
 /// (spec 2026-12-23-action-press-counts-design.md §4). `metadata` holds the
-/// `action` with its decided `response`.
+/// `action`, with its `response` once decided.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct StoredPress {
     pub session_id: Uuid,
