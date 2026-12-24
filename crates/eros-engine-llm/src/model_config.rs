@@ -4278,7 +4278,7 @@ fn body_rule_task_warning(task: &str) -> Option<BodyTaskWarning> {
 impl ModelConfig {
     /// Boot warnings for present task blocks and keys the engine no longer
     /// reads.
-    fn retired_notices(&self) -> Vec<&'static str> {
+    pub fn retired_notices(&self) -> Vec<&'static str> {
         let mut notices: Vec<&'static str> = RETIRED_TASKS
             .iter()
             .filter(|(task, _)| self.tasks.contains_key(*task))

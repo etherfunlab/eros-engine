@@ -3681,11 +3681,37 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_group_writes_memory_for_every_member_and_no_affinity(pool: sqlx::PgPool) {
+    /// Point `state`'s embedder at a mock that expects exactly one call. The
+    /// count is checked when the returned server drops.
+    async fn embed_once(state: &mut AppState) -> wiremock::MockServer {
         use wiremock::matchers::path as wm_path;
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
+        let embed_server = MockServer::start().await;
+        Mock::given(wm_path("/v1/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [ { "embedding": vec![0.1_f32; 512] } ]
+            })))
+            .expect(1)
+            .mount(&embed_server)
+            .await;
+        let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            embed_server.uri()
+        ))
+        .unwrap();
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
+            })
+            .unwrap(),
+        );
+        embed_server
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_writes_memory_for_every_member_and_no_affinity(pool: sqlx::PgPool) {
         let user_id = Uuid::new_v4();
         let (ia, ib) = (
             seed_persona_instance(&pool, user_id).await,
@@ -3703,27 +3729,8 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let embed_server = MockServer::start().await;
-        Mock::given(wm_path("/v1/embeddings"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "data": [ { "embedding": vec![0.1_f32; 512] } ]
-            })))
-            .expect(1) // embedded once, written twice
-            .mount(&embed_server)
-            .await;
-        let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
-            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
-             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
-            embed_server.uri()
-        ))
-        .unwrap();
         let mut state = crate::routes::companion::test_state(pool.clone());
-        state.embed = std::sync::Arc::new(
-            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
-                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
-            })
-            .unwrap(),
-        );
+        let _embed_server = embed_once(&mut state).await;
 
         run_group(
             state,
@@ -5719,8 +5726,8 @@ model = "chs/m"
         std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
     ) {
         let mut config = format!(
-            "{V3_2_SECTIONS}\n[tasks.affinity_evaluation]\nmodel = \"a/m\"\n\
-             filter_prompt = \"affinity prompt\"\n\n[providers.openrouter]\n"
+            "{V3_2_SECTIONS}\n[tasks.affinity_evaluation]\nmodel = \"a/m\"\n\n\
+             [providers.openrouter]\n"
         );
         for task in RETIRED_TASKS.iter().chain(&["affinity_evaluation"]) {
             config.push_str(&format!(
@@ -5728,12 +5735,18 @@ model = "chs/m"
                  params = {{ task = \"{task}\" }}\n"
             ));
         }
-        state_with_mock_openrouter_recording(
+        let (state, recorder) = state_with_mock_openrouter_recording(
             pool,
             &config,
             vec![("", r#"{"facts":["用户今天下班很晚"],"details":[]}"#)],
         )
-        .await
+        .await;
+        let cfg = &state.model_config;
+        cfg.validate_affinity_prompt_unset().unwrap();
+        cfg.validate_extraction_prompts().unwrap();
+        cfg.validate_removed_tasks().unwrap();
+        assert_eq!(cfg.retired_notices().len(), RETIRED_TASKS.len());
+        (state, recorder)
     }
 
     fn retired_calls(recorder: &std::sync::Mutex<Vec<Option<String>>>) -> Vec<String> {
@@ -5798,7 +5811,8 @@ model = "chs/m"
             spoken_by(members[0].0, "小美", &["我也想去"]),
             spoken_by(members[1].0, "阿哲", &["带上我"]),
         ];
-        let (state, recorder) = v3_2_state(pool.clone()).await;
+        let (mut state, recorder) = v3_2_state(pool.clone()).await;
+        let _embed_server = embed_once(&mut state).await;
 
         run_group(
             state,
@@ -5811,6 +5825,17 @@ model = "chs/m"
         )
         .await;
 
+        // The turn ran past its entry guard: every member holds the line.
+        let lines: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NOT NULL \
+               AND content = '（群聊）用户：我下周去爬山'",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(lines, 2);
         assert_eq!(retired_calls(&recorder), Vec::<String>::new());
     }
 
