@@ -82,9 +82,10 @@ max_tokens = 400
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:
 # absent, the judge runs on [tasks.affinity_evaluation]'s model chain and
-# parameters. max_tokens is at least 1200 either way (a smaller value, set here
-# or inherited, is raised to it): the reply carries an episode and moments on
-# top of the verdict, and a reply cut short parses as nothing.
+# parameters, but keeps its own `timeout_secs`, 45 by default. max_tokens is at
+# least 1200 either way (a smaller value, set here or inherited, is raised to
+# it): the reply carries an episode and moments on top of the verdict, and a
+# reply cut short parses as nothing.
 #
 # NOTE: this task takes NO filter_prompt. The judge's prompt is engine-owned,
 # same policy as affinity_evaluation; setting the key refuses to boot.

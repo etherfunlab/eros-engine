@@ -650,9 +650,10 @@ model_name_display_override = true
 # This block is OPTIONAL EVEN FOR THE ENDPOINT. With it absent the edit
 # endpoint runs on [tasks.chat_image_prompt_compose]'s chain and parameters,
 # using the engine's built-in EDIT prompt — so configuring image turns is
-# enough to get edits. The chat composer's own filter_prompt is never reused
-# here: it is written to compose from conversation context, not to revise a
-# picture. With BOTH blocks absent the endpoint answers 501.
+# enough to get edits. Only the deadline is not borrowed: the task keeps its own
+# `timeout_secs`, 15 by default. The chat composer's own filter_prompt is never
+# reused here: it is written to compose from conversation context, not to revise
+# a picture. With BOTH blocks absent the endpoint answers 501.
 #
 # Configure this block to give edits their own model or their own prompt —
 # worth doing once engine.chat_images_events (source = 'image_edit') shows how
@@ -1101,9 +1102,10 @@ max_tokens = 400
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:
 # absent, the judge runs on [tasks.affinity_evaluation]'s model chain and
-# parameters. max_tokens is at least 1200 either way (a smaller value, set here
-# or inherited, is raised to it): the reply carries an episode and moments on
-# top of the verdict, and a reply cut short parses as nothing.
+# parameters, but keeps its own `timeout_secs`, 45 by default. max_tokens is at
+# least 1200 either way (a smaller value, set here or inherited, is raised to
+# it): the reply carries an episode and moments on top of the verdict, and a
+# reply cut short parses as nothing.
 #
 # NOTE: this task takes NO filter_prompt. The judge's prompt is engine-owned,
 # same policy as affinity_evaluation; setting the key refuses to boot.
