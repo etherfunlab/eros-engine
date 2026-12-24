@@ -1,15 +1,15 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- Baseline: the complete schema as of migration 0100 (engine v3.1.4 and
--- v3.1.5), folding the v2.5.0 baseline and 0078_chat_images_events_event.sql
--- through 0100_user_metadata.sql into one file. Migrations 0101+ apply on top
--- of it unchanged.
+-- Baseline: the complete schema as of migration 0103 (engine v3.2.1 and
+-- v3.2.2), folding the v3.2.0 baseline and 0101_napping.sql through
+-- 0103_persona_relations.sql into one file. Migrations 0104+ apply on top of
+-- it unchanged.
 --
 -- Existing databases NEVER run this file: the engine's migrate entry
 -- (eros_engine_store::migrate, the `eros-engine migrate` subcommand) first
--- collapses their _sqlx_migrations history — rows 0..100 become one version-0
+-- collapses their _sqlx_migrations history — rows 0..103 become one version-0
 -- row carrying this file's checksum — so sqlx sees it as already applied. A
--- database whose history stops before 0100 (older than v3.1.4) is refused
+-- database whose history stops before 0103 (older than v3.2.1) is refused
 -- there.
 --
 -- The guard below only fires when raw sqlx is pointed at an existing
@@ -19,7 +19,7 @@
 -- version 0 for every existing database. Schema changes go in new
 -- incremental migrations, never here.
 --
--- Spec: docs/superpowers/specs/2026-12-21-v3-2-0-migration-baseline-design.md
+-- Spec: docs/superpowers/specs/2026-12-24-v3-3-migration-baseline-design.md
 
 DO $baseline_guard$
 BEGIN
@@ -669,6 +669,22 @@ CREATE TABLE engine.persona_events (
 
 
 --
+-- Name: persona_friths; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.persona_friths (
+    a_instance_id uuid NOT NULL,
+    b_instance_id uuid NOT NULL,
+    content text NOT NULL,
+    kin boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT persona_friths_content_length CHECK (((char_length(content) >= 1) AND (char_length(content) <= 200))),
+    CONSTRAINT persona_friths_ordered CHECK ((a_instance_id < b_instance_id))
+);
+
+
+--
 -- Name: persona_genomes; Type: TABLE; Schema: engine; Owner: -
 --
 
@@ -712,6 +728,46 @@ CREATE TABLE engine.persona_instances (
     byoc_key bytea,
     CONSTRAINT persona_instances_byoc_key_len_chk CHECK (((byoc_key IS NULL) OR (octet_length(byoc_key) = 32))),
     CONSTRAINT persona_instances_kind_chk CHECK (((genome_id IS NULL) <> (byoc_key IS NULL)))
+);
+
+
+--
+-- Name: persona_philia_events; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.persona_philia_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    a_instance_id uuid NOT NULL,
+    b_instance_id uuid NOT NULL,
+    content text,
+    verdict jsonb NOT NULL,
+    state_before jsonb,
+    state_after jsonb NOT NULL,
+    generation_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: persona_philias; Type: TABLE; Schema: engine; Owner: -
+--
+
+CREATE TABLE engine.persona_philias (
+    a_instance_id uuid NOT NULL,
+    b_instance_id uuid NOT NULL,
+    ab_trust double precision DEFAULT 0 NOT NULL,
+    ab_intrigue double precision DEFAULT 0 NOT NULL,
+    ab_intimacy double precision DEFAULT 0 NOT NULL,
+    ab_tension double precision DEFAULT 0 NOT NULL,
+    ba_trust double precision DEFAULT 0 NOT NULL,
+    ba_intrigue double precision DEFAULT 0 NOT NULL,
+    ba_intimacy double precision DEFAULT 0 NOT NULL,
+    ba_tension double precision DEFAULT 0 NOT NULL,
+    status text DEFAULT 'none'::text NOT NULL,
+    cold_war_since timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT persona_philias_ordered CHECK ((a_instance_id < b_instance_id))
 );
 
 
@@ -766,7 +822,9 @@ CREATE TABLE engine.persona_story_insights (
     insight_version integer DEFAULT 1 NOT NULL,
     last_run_at timestamp with time zone,
     claimed_at timestamp with time zone,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    failed_rounds integer DEFAULT 0 NOT NULL,
+    retry_after timestamp with time zone
 );
 
 
@@ -1079,7 +1137,9 @@ CREATE TABLE engine.world_states (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_comment_round_at timestamp with time zone,
     worldview_hash text,
-    worldview_set_at timestamp with time zone
+    worldview_set_at timestamp with time zone,
+    failed_rounds integer DEFAULT 0 NOT NULL,
+    retry_after timestamp with time zone
 );
 
 
@@ -1375,6 +1435,14 @@ ALTER TABLE ONLY engine.persona_events
 
 
 --
+-- Name: persona_friths persona_friths_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_friths
+    ADD CONSTRAINT persona_friths_pkey PRIMARY KEY (a_instance_id, b_instance_id);
+
+
+--
 -- Name: persona_genomes persona_genomes_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -1404,6 +1472,22 @@ ALTER TABLE ONLY engine.persona_instances
 
 ALTER TABLE ONLY engine.persona_instances
     ADD CONSTRAINT persona_instances_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: persona_philia_events persona_philia_events_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_philia_events
+    ADD CONSTRAINT persona_philia_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: persona_philias persona_philias_pkey; Type: CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_philias
+    ADD CONSTRAINT persona_philias_pkey PRIMARY KEY (a_instance_id, b_instance_id);
 
 
 --
@@ -2120,10 +2204,31 @@ CREATE INDEX idx_memories_user_profile ON engine.companion_memories USING btree 
 
 
 --
+-- Name: idx_persona_friths_b; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_persona_friths_b ON engine.persona_friths USING btree (b_instance_id);
+
+
+--
 -- Name: idx_persona_instances_owner; Type: INDEX; Schema: engine; Owner: -
 --
 
 CREATE INDEX idx_persona_instances_owner ON engine.persona_instances USING btree (owner_uid);
+
+
+--
+-- Name: idx_persona_philia_events_pair; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_persona_philia_events_pair ON engine.persona_philia_events USING btree (a_instance_id, b_instance_id, created_at DESC);
+
+
+--
+-- Name: idx_persona_philias_b; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX idx_persona_philias_b ON engine.persona_philias USING btree (b_instance_id);
 
 
 --
@@ -2890,6 +2995,22 @@ ALTER TABLE ONLY engine.persona_events
 
 
 --
+-- Name: persona_friths persona_friths_a_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_friths
+    ADD CONSTRAINT persona_friths_a_instance_id_fkey FOREIGN KEY (a_instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: persona_friths persona_friths_b_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_friths
+    ADD CONSTRAINT persona_friths_b_instance_id_fkey FOREIGN KEY (b_instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
 -- Name: persona_instance_items persona_instance_items_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
 --
 
@@ -2911,6 +3032,30 @@ ALTER TABLE ONLY engine.persona_instance_items
 
 ALTER TABLE ONLY engine.persona_instances
     ADD CONSTRAINT persona_instances_genome_id_fkey FOREIGN KEY (genome_id) REFERENCES engine.persona_genomes(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: persona_philia_events persona_philia_events_pair_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_philia_events
+    ADD CONSTRAINT persona_philia_events_pair_fkey FOREIGN KEY (a_instance_id, b_instance_id) REFERENCES engine.persona_philias(a_instance_id, b_instance_id) ON DELETE CASCADE;
+
+
+--
+-- Name: persona_philias persona_philias_a_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_philias
+    ADD CONSTRAINT persona_philias_a_instance_id_fkey FOREIGN KEY (a_instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: persona_philias persona_philias_b_instance_id_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.persona_philias
+    ADD CONSTRAINT persona_philias_b_instance_id_fkey FOREIGN KEY (b_instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
 
 
 --
@@ -3250,6 +3395,12 @@ ALTER TABLE engine.llm_generations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE engine.persona_events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: persona_friths; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.persona_friths ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: persona_genomes; Type: ROW SECURITY; Schema: engine; Owner: -
 --
 
@@ -3266,6 +3417,18 @@ ALTER TABLE engine.persona_instance_items ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE engine.persona_instances ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: persona_philia_events; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.persona_philia_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: persona_philias; Type: ROW SECURITY; Schema: engine; Owner: -
+--
+
+ALTER TABLE engine.persona_philias ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: persona_story_events; Type: ROW SECURITY; Schema: engine; Owner: -

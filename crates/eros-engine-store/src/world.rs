@@ -324,10 +324,10 @@ impl<'a> WorldRepo<'a> {
         .await
     }
 
-    /// Memory feedback for the director: the owner's most recent extracted
-    /// profile-layer rows (the dreaming scan's output; `category IS NOT NULL`).
-    /// Relationship-layer rows are raw user lines and are deliberately
-    /// excluded (spec §0).
+    /// Memory feedback for the director: the content of the owner's `k` newest
+    /// extracted rows (`category IS NOT NULL`) in the shared layer
+    /// (`instance_id IS NULL`). A row private to one relationship is left out,
+    /// extracted or not.
     pub async fn recent_extracted_memories(
         &self,
         owner_uid: Uuid,
