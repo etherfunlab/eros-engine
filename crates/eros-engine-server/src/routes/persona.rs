@@ -458,6 +458,10 @@ struct Opened {
     served_model: Option<String>,
     generation_id: Option<String>,
     usage: Option<eros_engine_llm::openrouter::UsageBlock>,
+    /// When this candidate's request was sent, and how long its first content
+    /// chunk took.
+    started: std::time::Instant,
+    first_token_ms: Option<u64>,
     stream: eros_engine_llm::openrouter::DeltaStream,
     /// This candidate's remaining budget, shared by the open, the peek, and
     /// the rest of the consumption.
@@ -580,6 +584,7 @@ async fn compose_stream(
     // billed; every other arm carries a real failure, classified from what
     // actually broke rather than from which arm it landed in.
     let mut chain_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
+    let mut attempt_started = std::time::Instant::now();
     for model_id in chain {
         // The PREVIOUS candidate answered, was billed, and its evidence is
         // about to be overwritten by this iteration — every failure arm below
@@ -602,6 +607,8 @@ async fn compose_stream(
                     model: last_model.as_deref(),
                     served_model: last_model.as_deref(),
                     usage: abandoned_usage.as_ref(),
+                    first_token_ms: None,
+                    duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                 },
             )
             .await;
@@ -612,6 +619,7 @@ async fn compose_stream(
         // non-stream mode's per-call deadline is the right total here.
         let limit = state.model_config.deadline("chat_image_prompt_compose");
         let deadline = tokio::time::Instant::now() + limit;
+        attempt_started = std::time::Instant::now();
         let mut stream = match tokio::time::timeout_at(
             deadline,
             state.openrouter.execute_stream_as(&req, &model_id),
@@ -651,6 +659,7 @@ async fn compose_stream(
             }
         };
         let mut first: Option<String> = None;
+        let mut first_token_ms: Option<u64> = None;
         let mut served_model: Option<String> = None;
         let mut generation_id: Option<String> = None;
         let mut usage: Option<eros_engine_llm::openrouter::UsageBlock> = None;
@@ -670,6 +679,7 @@ async fn compose_stream(
                     }
                     if let Some(c) = chunk.content {
                         if !c.is_empty() {
+                            first_token_ms = Some(crate::pipeline::elapsed_ms(attempt_started));
                             first = Some(c);
                         }
                     }
@@ -738,6 +748,8 @@ async fn compose_stream(
             opened = Some(Opened {
                 attempted_model: model_id,
                 first,
+                started: attempt_started,
+                first_token_ms,
                 served_model,
                 generation_id,
                 usage,
@@ -750,6 +762,8 @@ async fn compose_stream(
     let Some(Opened {
         attempted_model,
         first,
+        started,
+        first_token_ms,
         mut served_model,
         mut generation_id,
         mut usage,
@@ -782,6 +796,8 @@ async fn compose_stream(
                 model: last_model.as_deref(),
                 served_model: last_model.as_deref(),
                 usage: usage_json.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
             },
         )
         .await;
@@ -890,6 +906,8 @@ async fn compose_stream(
                 model: served_model.as_deref(),
                 served_model: served_model.as_deref(),
                 usage: usage_json.as_ref(),
+                first_token_ms,
+                duration_ms: Some(crate::pipeline::elapsed_ms(started)),
             },
         )
         .await;

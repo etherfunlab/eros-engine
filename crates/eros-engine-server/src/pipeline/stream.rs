@@ -983,6 +983,7 @@ pub(crate) fn drive_chat_burst_for(
                 // first content delta; outcome is the terminal disposition.
                 let attempt_started = std::time::Instant::now();
                 let mut ttft_ms: Option<u64> = None;
+                let mut first_token_ms: Option<u64> = None;
                 let mut attempt_outcome: &'static str = "served";
 
                 // The shared request as this hop sends it: borrowed unless
@@ -1053,6 +1054,9 @@ pub(crate) fn drive_chat_burst_for(
                                     // (openrouter.rs `.filter(|s| !s.is_empty())`),
                                     // so a present `content` is always a real token.
                                     if let Some(content) = c.content {
+                                        first_token_ms.get_or_insert_with(|| {
+                                            super::elapsed_ms(attempt_started)
+                                        });
                                         acc.push_str(&content);
                                         // Scrub artifacts before they hit the wire;
                                         // ttft counts the first *client-visible*
@@ -1135,6 +1139,9 @@ pub(crate) fn drive_chat_burst_for(
                         ));
                     }
                 }
+
+                // Read here, before the flush below waits on the client.
+                let duration_ms = super::elapsed_ms(attempt_started);
 
                 // Flush any text the scrubber held at end-of-stream (a completed
                 // prefix under the head window, or a trailing unterminated span).
@@ -1263,6 +1270,8 @@ pub(crate) fn drive_chat_burst_for(
                         model: Some(model_id.as_str()),
                         served_model: last_model.as_deref(),
                         usage: usage_full.as_ref(),
+                        first_token_ms,
+                        duration_ms: Some(duration_ms),
                     },
                 )
                 .await;
@@ -1520,6 +1529,7 @@ pub(crate) fn drive_chat_burst_for(
             // useful to compare model speed), not time-to-client.
             let attempt_started = std::time::Instant::now();
             let mut ttft_ms: Option<u64> = None;
+            let mut first_token_ms: Option<u64> = None;
             let mut attempt_outcome: &'static str = "served";
             // The shared request as this hop sends it, as in the live loop.
             let hop_req = shape_for_hop(
@@ -1579,6 +1589,9 @@ pub(crate) fn drive_chat_burst_for(
                                 if let Some(content) = c.content {
                                     ttft_ms.get_or_insert_with(|| {
                                         attempt_started.elapsed().as_millis() as u64
+                                    });
+                                    first_token_ms.get_or_insert_with(|| {
+                                        super::elapsed_ms(attempt_started)
                                     });
                                     acc.push_str(&content);
                                 }
@@ -1675,6 +1688,8 @@ pub(crate) fn drive_chat_burst_for(
                     model: Some(model_id.as_str()),
                     served_model: last_model.as_deref(),
                     usage: usage_full.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(super::elapsed_ms(attempt_started)),
                 },
             )
             .await;
@@ -2563,6 +2578,8 @@ fn run_output_filter(
             let mut model_echo: Option<String> = None;
             let mut finish: Option<String> = None;
             let mut abort_reason: Option<&'static str> = None;
+            let started = std::time::Instant::now();
+            let mut first_token_ms: Option<u64> = None;
 
             match tokio::time::timeout_at(deadline, state.openrouter.execute_stream_as(&req, model_id)).await {
                 Ok(Ok(mut s)) => {
@@ -2586,6 +2603,9 @@ fn run_output_filter(
                                 if c.generation_id.is_some() { last_gen_id = c.generation_id; }
                                 if c.model.is_some() { model_echo = c.model; }
                                 if c.finish_reason.is_some() { finish = c.finish_reason; }
+                                if c.content.is_some() {
+                                    first_token_ms.get_or_insert_with(|| super::elapsed_ms(started));
+                                }
                                 // Judged BEFORE this chunk's content is pushed: a
                                 // safety-blocked generation usually terminates with
                                 // content and finish_reason in the SAME frame, and
@@ -2652,6 +2672,8 @@ fn run_output_filter(
                     model: Some(model_id.as_str()),
                     served_model: model_echo.as_deref(),
                     usage: usage_full.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(super::elapsed_ms(started)),
                 },
             )
             .await;
@@ -3946,6 +3968,7 @@ async fn run_vision(
             task: None,
         };
         let limit = state.model_config.deadline("chat_vision");
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute_vision(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -3979,6 +4002,8 @@ async fn run_vision(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;
@@ -4330,6 +4355,7 @@ async fn run_input_filter(
             ..Default::default()
         };
         let limit = state.model_config.deadline("chat_input_filter");
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -4356,6 +4382,8 @@ async fn run_input_filter(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;
@@ -4825,6 +4853,7 @@ pub(crate) async fn run_image_prompt_compose(
             ..Default::default()
         };
         let limit = state.model_config.deadline(task);
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -4856,6 +4885,8 @@ pub(crate) async fn run_image_prompt_compose(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;
@@ -7775,6 +7806,8 @@ pub(crate) fn run_stream_with(
                 // `candidates` is moved by the loop below; keep its length for
                 // the chain-exhausted record.
                 let candidate_count = candidates.len();
+                let mut attempt_started = std::time::Instant::now();
+                let mut first_token_ms: Option<u64> = None;
                 'candidates: for model_id in candidates {
                     // The PREVIOUS candidate answered and was billed before the
                     // chain moved on. Record it before the reset below erases
@@ -7793,6 +7826,8 @@ pub(crate) fn run_stream_with(
                                 model: served_model.as_deref(),
                                 served_model: served_model.as_deref(),
                                 usage: abandoned_usage.as_ref(),
+                                first_token_ms,
+                                duration_ms: Some(super::elapsed_ms(attempt_started)),
                             },
                         )
                         .await;
@@ -7801,6 +7836,8 @@ pub(crate) fn run_stream_with(
                     last_gen_id = None;
                     served_model = None;
                     truncated = false;
+                    first_token_ms = None;
+                    attempt_started = std::time::Instant::now();
                     let stream = match tokio::time::timeout(
                         state.model_config.open_timeout(),
                         state.openrouter.execute_stream_as(&qa_req, &model_id),
@@ -7872,6 +7909,9 @@ pub(crate) fn run_stream_with(
                                 if chunk.generation_id.is_some() { last_gen_id = chunk.generation_id.clone(); }
                                 if chunk.model.is_some() { served_model = chunk.model.clone(); }
                                 if let Some(text) = chunk.content {
+                                    first_token_ms.get_or_insert_with(|| {
+                                        super::elapsed_ms(attempt_started)
+                                    });
                                     acc.push_str(&text);
                                     yield ProtocolFrame::Delta {
                                         message_id: message_id.clone(),
@@ -7933,6 +7973,8 @@ pub(crate) fn run_stream_with(
                             model: served_model.as_deref(),
                             served_model: served_model.as_deref(),
                             usage: audit_usage.as_ref(),
+                            first_token_ms,
+                            duration_ms: Some(super::elapsed_ms(attempt_started)),
                         },
                     )
                     .await;
@@ -11541,6 +11583,181 @@ data: [DONE]\n\n";
             "no error frame expected, got {frames:?}",
         );
         assert!(matches!(frames.last(), Some(ProtocolFrame::Final { .. })));
+    }
+
+    /// An SSE endpoint that sends each frame after its own delay, on every
+    /// connection. Returns the URL to point the client at.
+    async fn delayed_sse(frames: &'static [(u64, &'static str)]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/api/v1/chat/completions",
+            listener.local_addr().unwrap()
+        );
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    // Read the whole request, so the close below is not a reset.
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&request).to_lowercase();
+                        let Some(head_end) = text.find("\r\n\r\n") else {
+                            continue;
+                        };
+                        let body_len: usize = text
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if request.len() >= head_end + 4 + body_len {
+                            break;
+                        }
+                    }
+                    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                                connection: close\r\n\r\n";
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    for (delay_ms, data) in frames {
+                        tokio::time::sleep(std::time::Duration::from_millis(*delay_ms)).await;
+                        let _ = socket
+                            .write_all(format!("data: {data}\n\n").as_bytes())
+                            .await;
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn first_token_ms_waits_for_body_text(pool: PgPool) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+
+        let url = delayed_sse(&[
+            (0, r#"{"choices":[{"delta":{"reasoning":"a"}}]}"#),
+            (50, r#"{"choices":[{"delta":{"reasoning":"b"}}]}"#),
+            (
+                300,
+                r#"{"choices":[{"delta":{"content":"hi"}}],"id":"gen-timed","model":"primary"}"#,
+            ),
+            (50, "[DONE]"),
+        ])
+        .await;
+
+        let user_id = Uuid::new_v4();
+        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url("test-key".into(), url),
+        );
+        let user_message_id = match (ChatRepo { pool: &pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "hi",
+                "01J2222222222222222222222T",
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id,
+                session_id,
+                user_id,
+                instance_id,
+                content: "hi".into(),
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: None,
+                image: None,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            None,
+        )
+        .collect()
+        .await;
+
+        let (first_token_ms, duration_ms): (Option<i32>, Option<i32>) = sqlx::query_as(
+            "SELECT first_token_ms, duration_ms FROM engine.llm_generations \
+             WHERE generation_id = 'gen-timed'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("no generation row ({e}); frames: {frames:?}"));
+        let first_token_ms = first_token_ms.expect("first_token_ms");
+        let duration_ms = duration_ms.expect("duration_ms");
+        assert!(first_token_ms >= 350, "got {first_token_ms}");
+        assert!(duration_ms >= first_token_ms + 40, "got {duration_ms}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_non_streamed_call_records_duration_only(pool: PgPool) {
+        use wiremock::{matchers::any, Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(100))
+                    .set_body_json(serde_json::json!({
+                        "id": "gen-whole",
+                        "model": "primary",
+                        "choices": [{"message": {"role": "assistant", "content": "ok"}}]
+                    })),
+            )
+            .mount(&mock)
+            .await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+
+        crate::pipeline::world::call_director(
+            &state,
+            "world_director",
+            eros_engine_llm::openrouter::ChatRequest {
+                model: "primary".into(),
+                ..Default::default()
+            },
+            std::time::Duration::from_secs(5),
+            |reply| Some(reply.to_string()),
+        )
+        .await
+        .unwrap();
+
+        let (first_token_ms, duration_ms): (Option<i32>, Option<i32>) = sqlx::query_as(
+            "SELECT first_token_ms, duration_ms FROM engine.llm_generations \
+             WHERE generation_id = 'gen-whole'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(first_token_ms, None);
+        assert!(duration_ms.expect("duration_ms") >= 100);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

@@ -455,6 +455,7 @@ pub(crate) async fn dress(
             ..Default::default()
         };
         let limit = state.model_config.deadline(WARDROBE_TASK);
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -477,6 +478,8 @@ pub(crate) async fn dress(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;

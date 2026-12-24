@@ -1329,6 +1329,7 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
     let prep = prepare(state, &g).await?;
     let model_for_audit = prep.chat_req.model.clone();
     let limit = state.model_config.task_timeout(CHAT_TASK);
+    let started = std::time::Instant::now();
     let call = state.openrouter.execute(prep.chat_req.clone());
     let resp = match super::within(limit, call).await {
         Ok(Ok(r)) => r,
@@ -1370,6 +1371,8 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
             model: resp.model.as_deref(),
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(crate::pipeline::elapsed_ms(started)),
         },
     )
     .await;
@@ -2642,6 +2645,8 @@ pub(crate) fn greet_stream(
             // configured entry.
             let mut frame_model: Option<String> = None;
             let mut failed = false;
+            let attempt_started = std::time::Instant::now();
+            let mut first_token_ms: Option<u64> = None;
 
             match tokio::time::timeout(
                 state.model_config.open_timeout(),
@@ -2681,6 +2686,9 @@ pub(crate) fn greet_stream(
                             };
                         }
                         if let Some(content) = chunk.content {
+                            first_token_ms.get_or_insert_with(|| {
+                                crate::pipeline::elapsed_ms(attempt_started)
+                            });
                             acc.push_str(&content);
                             held.push_str(&scrubber.push(&content));
                             if !held.trim().is_empty() {
@@ -2729,6 +2737,7 @@ pub(crate) fn greet_stream(
                     failed = true;
                 }
             }
+            let duration_ms = crate::pipeline::elapsed_ms(attempt_started);
             // Undecoded byte-level BPE (issue #84) is a failed hop, as in
             // `execute`.
             let garbled = !failed && eros_engine_llm::byte_bpe::looks_byte_garbled(&acc);
@@ -2774,11 +2783,15 @@ pub(crate) fn greet_stream(
                 acc,
                 usage,
                 generation_id,
+                first_token_ms,
+                duration_ms,
             ));
             break;
         }
 
-        let Some((idx, bare, model, frame_model, acc, usage, generation_id)) = served else {
+        let Some((idx, bare, model, frame_model, acc, usage, generation_id, first_token_ms, duration_ms)) =
+            served
+        else {
             tracing::warn!(
                 session_id = %g.session_id,
                 occasion = g.occasion.name(),
@@ -2798,6 +2811,8 @@ pub(crate) fn greet_stream(
                 model: Some(model.as_str()),
                 served_model: frame_model.as_deref(),
                 usage: usage_full.as_ref(),
+                first_token_ms,
+                duration_ms: Some(duration_ms),
             },
         )
         .await;

@@ -467,6 +467,7 @@ async fn ask(state: &AppState, user_id: Uuid, prompt: String) -> Asked {
     };
     // No reply, no audit row: the table records what a model said, and a
     // transport error says nothing.
+    let started = std::time::Instant::now();
     let resp = match state.openrouter.execute(req).await {
         Ok(resp) => resp,
         Err(e) => {
@@ -483,6 +484,8 @@ async fn ask(state: &AppState, user_id: Uuid, prompt: String) -> Asked {
             model: resp.model.as_deref(),
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(super::elapsed_ms(started)),
         },
     )
     .await;

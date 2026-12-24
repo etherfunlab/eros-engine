@@ -97,7 +97,12 @@ pub(crate) async fn within<F: std::future::Future>(
     }
 }
 
-/// One LLM generation, as the call site knows it. Five loose fields rather
+/// Whole milliseconds since `started`: the clock of a generation record.
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
+
+/// One LLM generation, as the call site knows it. Loose fields rather
 /// than a `&ChatResponse`: four streaming arms never own one, and two of them
 /// used to synthesise a fake with an empty `reply` purely to satisfy this
 /// function's parameter.
@@ -113,6 +118,15 @@ pub(crate) struct GenerationRecord<'a> {
     /// the last model a frame of this hop named, `None` when none did.
     pub served_model: Option<&'a str>,
     pub usage: Option<&'a serde_json::Value>,
+    /// From sending the attempt's request to the first frame carrying body
+    /// text; `None` on a non-streamed call.
+    pub first_token_ms: Option<u64>,
+    /// From sending the attempt's request to its end.
+    pub duration_ms: Option<u64>,
+}
+
+fn column_ms(ms: u64) -> i32 {
+    i32::try_from(ms).unwrap_or(i32::MAX)
 }
 
 /// Record one billable generation to `engine.llm_generations` and emit the
@@ -174,6 +188,8 @@ pub(crate) async fn record_generation(
         model: rec.model,
         served_model: rec.served_model,
         usage: rec.usage,
+        first_token_ms: rec.first_token_ms.map(column_ms),
+        duration_ms: rec.duration_ms.map(column_ms),
     });
     match tokio::time::timeout(AUDIT_WRITE_TIMEOUT, write).await {
         Ok(Ok(())) => Some(generation_id.to_string()),
@@ -604,6 +620,8 @@ mod generation_record_tests {
                 model: Some("m"),
                 served_model: Some("s"),
                 usage: Some(&usage),
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;
@@ -630,6 +648,8 @@ mod generation_record_tests {
                 model: Some("m"),
                 served_model: Some("s"),
                 usage: None,
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;
@@ -656,6 +676,8 @@ mod generation_record_tests {
                 model: None,
                 served_model: None,
                 usage: None,
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;

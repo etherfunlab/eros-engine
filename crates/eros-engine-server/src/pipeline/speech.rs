@@ -289,6 +289,9 @@ fn item(
         let mut served_model: Option<String> = None;
         let mut truncated = false;
 
+        let mut attempt_started = std::time::Instant::now();
+        let mut first_token_ms: Option<u64> = None;
+
         'candidates: for model_id in candidates {
             // An abandoned hop's generation is still spend: record it.
             if let Some(gid) = last_gen_id.take() {
@@ -302,6 +305,8 @@ fn item(
                         model: served_model.as_deref(),
                         served_model: served_model.as_deref(),
                         usage: usage.as_ref(),
+                        first_token_ms,
+                        duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                     },
                 )
                 .await;
@@ -309,9 +314,11 @@ fn item(
             last_usage = None;
             served_model = None;
             truncated = false;
+            first_token_ms = None;
             // Only a hop that produced nothing but whitespace reaches the next
             // one: nothing of it was sent, so nothing of it is kept.
             acc.clear();
+            attempt_started = std::time::Instant::now();
             let stream = match tokio::time::timeout(
                 state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&req, &model_id),
@@ -353,6 +360,9 @@ fn item(
                         // Whitespace before the first words is held back, so a
                         // hop that produces only whitespace sends no `delta`.
                         if let Some(text) = chunk.content {
+                            first_token_ms.get_or_insert_with(|| {
+                                crate::pipeline::elapsed_ms(attempt_started)
+                            });
                             let held = acc.trim().is_empty();
                             acc.push_str(&text);
                             if !acc.trim().is_empty() {
@@ -389,6 +399,8 @@ fn item(
                     model: served_model.as_deref(),
                     served_model: served_model.as_deref(),
                     usage: usage.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                 },
             )
             .await;

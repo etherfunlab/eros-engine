@@ -20,6 +20,11 @@ pub struct LlmGenerationInsert<'a> {
     /// is the configured chain entry.
     pub served_model: Option<&'a str>,
     pub usage: Option<&'a serde_json::Value>,
+    /// From sending the attempt's request to the first frame carrying body
+    /// text. Streamed calls only.
+    pub first_token_ms: Option<i32>,
+    /// From sending the attempt's request to its end.
+    pub duration_ms: Option<i32>,
 }
 
 pub struct LlmGenerationRepo<'a> {
@@ -35,8 +40,9 @@ impl LlmGenerationRepo<'_> {
     pub async fn record(&self, g: LlmGenerationInsert<'_>) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO engine.llm_generations \
-               (generation_id, session_id, task, model, served_model, usage) \
-             VALUES ($1,$2,$3,$4,$5,$6) \
+               (generation_id, session_id, task, model, served_model, usage, \
+                first_token_ms, duration_ms) \
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) \
              ON CONFLICT (generation_id) DO NOTHING",
         )
         .bind(g.generation_id)
@@ -45,6 +51,8 @@ impl LlmGenerationRepo<'_> {
         .bind(g.model)
         .bind(g.served_model)
         .bind(g.usage)
+        .bind(g.first_token_ms)
+        .bind(g.duration_ms)
         .execute(self.pool)
         .await?;
         Ok(())
@@ -74,6 +82,8 @@ mod tests {
             model: Some("vendor/model"),
             served_model: Some("vendor/other-model"),
             usage: Some(&u),
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("insert");
@@ -112,6 +122,8 @@ mod tests {
             model: Some("configured/model"),
             served_model: None,
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("insert");
@@ -124,6 +136,37 @@ mod tests {
         .unwrap();
         assert_eq!(model.as_deref(), Some("configured/model"));
         assert_eq!(served, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_generation_row_keeps_its_timing(pool: PgPool) {
+        let repo = LlmGenerationRepo { pool: &pool };
+        for (id, first_token_ms, duration_ms) in [
+            ("gen-timed", Some(812), Some(4100)),
+            ("gen-untimed", None, None),
+        ] {
+            repo.record(LlmGenerationInsert {
+                generation_id: id,
+                session_id: None,
+                task: "chat_companion",
+                model: None,
+                served_model: None,
+                usage: None,
+                first_token_ms,
+                duration_ms,
+            })
+            .await
+            .expect("insert");
+            let stored: (Option<i32>, Option<i32>) = sqlx::query_as(
+                "SELECT first_token_ms, duration_ms FROM engine.llm_generations \
+                 WHERE generation_id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(stored, (first_token_ms, duration_ms));
+        }
     }
 
     /// One streamed reply can persist as several `chat_messages` rows
@@ -140,6 +183,8 @@ mod tests {
             model: Some("first"),
             served_model: Some("first-served"),
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("first insert");
@@ -150,6 +195,8 @@ mod tests {
             model: Some("second"),
             served_model: Some("second-served"),
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("second insert must not error");
@@ -183,6 +230,8 @@ mod tests {
             model: None,
             served_model: None,
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("insert");
@@ -210,6 +259,8 @@ mod tests {
             model: None,
             served_model: None,
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("insert");
@@ -242,6 +293,8 @@ mod tests {
             model: None,
             served_model: None,
             usage: None,
+            first_token_ms: None,
+            duration_ms: None,
         })
         .await
         .expect("an unrecognised task name must insert");

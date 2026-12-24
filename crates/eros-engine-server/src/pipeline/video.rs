@@ -184,6 +184,7 @@ pub(crate) async fn run(
                 }
             }
         };
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(c.timeout, call).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -217,6 +218,8 @@ pub(crate) async fn run(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;

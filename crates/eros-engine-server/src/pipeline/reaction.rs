@@ -191,6 +191,7 @@ async fn ask(
             task: Some(REACTION_TASK.into()),
             ..Default::default()
         };
+        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(
             state.model_config.deadline(REACTION_TASK),
             state.openrouter.execute(req),
@@ -216,6 +217,8 @@ async fn ask(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(super::elapsed_ms(started)),
             },
         )
         .await;

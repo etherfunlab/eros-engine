@@ -248,6 +248,7 @@ async fn run_comment_round(
         ..Default::default()
     };
     let limit = state.model_config.task_timeout("world_comment");
+    let started = std::time::Instant::now();
     let raw = super::within(limit, state.openrouter.execute(req))
         .await
         .map_err(|limit| format!("world_comment LLM call timed out after {limit:?}"))?
@@ -261,6 +262,8 @@ async fn run_comment_round(
             model: raw.model.as_deref(),
             served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(super::elapsed_ms(started)),
         },
     )
     .await;
@@ -383,6 +386,7 @@ async fn run_reply(
         ..Default::default()
     };
     let limit = state.model_config.task_timeout("world_reply");
+    let started = std::time::Instant::now();
     let raw = super::within(limit, state.openrouter.execute(req))
         .await
         .map_err(|limit| format!("world_reply LLM call timed out after {limit:?}"))?
@@ -396,6 +400,8 @@ async fn run_reply(
             model: raw.model.as_deref(),
             served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(super::elapsed_ms(started)),
         },
     )
     .await;

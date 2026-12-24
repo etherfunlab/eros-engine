@@ -608,6 +608,11 @@ pub struct UsageBlock {
     /// schema only requires the three token counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// The provider's token breakdowns as sent, reasoning tokens among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens_details: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens_details: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -6209,5 +6214,40 @@ data: [DONE]\n\n";
             Some(LlmError::StreamParse(raw)) => clean("parse", &raw),
             other => panic!("expected StreamParse, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_streamed_usage_block_keeps_token_details() {
+        let frame: WireStreamFrame = serde_json::from_value(serde_json::json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 9,
+                "completion_tokens": 600,
+                "total_tokens": 609,
+                "prompt_tokens_details": { "cached_tokens": 4 },
+                "completion_tokens_details": { "reasoning_tokens": 512 }
+            }
+        }))
+        .unwrap();
+        let usage = frame.usage.expect("usage");
+        assert_eq!(
+            usage.completion_tokens_details,
+            Some(serde_json::json!({ "reasoning_tokens": 512 }))
+        );
+        let back = serde_json::to_value(&usage).unwrap();
+        assert_eq!(back["completion_tokens_details"]["reasoning_tokens"], 512);
+        assert_eq!(back["prompt_tokens_details"]["cached_tokens"], 4);
+    }
+
+    #[test]
+    fn a_usage_block_without_details_serialises_as_before() {
+        let wire = serde_json::json!({
+            "prompt_tokens": 2,
+            "completion_tokens": 3,
+            "total_tokens": 5,
+            "cost": 0.001
+        });
+        let usage: UsageBlock = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&usage).unwrap(), wire);
     }
 }

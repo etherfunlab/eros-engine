@@ -908,6 +908,9 @@ pub fn run_voice_turn(
         // two audit columns, so a chain that RECOVERED still reports what the
         // earlier candidate said.
         let mut chain_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
+        let mut attempt_started = std::time::Instant::now();
+        let mut first_token_ms: Option<u64> = None;
+
         'candidates: for model_id in candidates {
             // The PREVIOUS candidate answered, was billed, and the chain moved
             // on. Record it before the reset below erases it: no child row will
@@ -925,6 +928,8 @@ pub fn run_voice_turn(
                         model: served_model.as_deref(),
                         served_model: served_model.as_deref(),
                         usage: abandoned_usage.as_ref(),
+                        first_token_ms,
+                        duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                     },
                 ).await;
             }
@@ -934,9 +939,11 @@ pub fn run_voice_turn(
             last_gen_id = None;
             served_model = None;
             truncated = false;
+            first_token_ms = None;
             // Bound the open: a provider that accepts the socket but never
             // sends response headers must not hold the turn (issue #188 —
             // the same caps as the text pipeline).
+            attempt_started = std::time::Instant::now();
             let stream = match tokio::time::timeout(
                 state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&req, &model_id),
@@ -1016,6 +1023,9 @@ pub fn run_voice_turn(
                         if chunk.generation_id.is_some() { last_gen_id = chunk.generation_id.clone(); }
                         if chunk.model.is_some() { served_model = chunk.model.clone(); }
                         if let Some(text) = chunk.content {
+                            first_token_ms.get_or_insert_with(|| {
+                                crate::pipeline::elapsed_ms(attempt_started)
+                            });
                             acc.push_str(&text);
                             yield ProtocolFrame::Delta { message_id: message_id.clone(), content: text };
                         }
@@ -1079,6 +1089,8 @@ pub fn run_voice_turn(
                     model: served_model.as_deref(),
                     served_model: served_model.as_deref(),
                     usage: usage_full.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                 },
             )
             .await;

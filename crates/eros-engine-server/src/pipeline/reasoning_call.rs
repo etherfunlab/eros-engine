@@ -106,6 +106,8 @@ where
             let mut served: Option<String> = None;
             let mut finish: Option<String> = None;
             let mut failed = false;
+            let started = std::time::Instant::now();
+            let mut first_token_ms: Option<u64> = None;
             match tokio::time::timeout(open_limit, state.openrouter.execute_stream_as(&req, model_id)).await {
                 Ok(Ok(mut s)) => loop {
                     let next = tokio::time::timeout_at(deadline, s.next()).await;
@@ -123,6 +125,7 @@ where
                                 yield JudgeStep::Reasoning(r);
                             }
                             if let Some(t) = c.content {
+                                first_token_ms.get_or_insert_with(|| super::elapsed_ms(started));
                                 content.push_str(&t);
                             }
                             if c.usage.is_some() { usage = c.usage; }
@@ -168,6 +171,8 @@ where
                     model: served.as_deref(),
                     served_model: served.as_deref(),
                     usage: usage_json.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(super::elapsed_ms(started)),
                 },
             )
             .await;
