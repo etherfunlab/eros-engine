@@ -123,6 +123,52 @@ impl UserViewRepo<'_> {
         .await
     }
 
+    /// Every user holding an unread line, with the count, the most first and
+    /// then by id. Erased users are left out; `only`, when set, keeps the count
+    /// to those.
+    pub async fn unread_by_user(
+        &self,
+        only: Option<&[Uuid]>,
+    ) -> Result<Vec<(Uuid, i64)>, sqlx::Error> {
+        sqlx::query_as(&format!(
+            "SELECT s.user_id, count(*) AS unread \
+               FROM engine.chat_messages m \
+               JOIN engine.chat_sessions s ON s.id = m.session_id \
+               LEFT JOIN engine.user_metadata u ON u.user_id = s.user_id \
+              WHERE ($1::uuid[] IS NULL OR s.user_id = ANY($1)) \
+                AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
+                                 WHERE e.user_id = s.user_id) \
+                AND {IS_LINE} \
+                AND m.sent_at > COALESCE(u.views_read_through, '-infinity') \
+              GROUP BY s.user_id \
+              ORDER BY count(*) DESC, s.user_id"
+        ))
+        .bind(only)
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// Move the cursor of every user with a session to now, never backwards,
+    /// and return the users written. Erased users are left out; `only`, when
+    /// set, keeps the writes to those.
+    pub async fn skip_history(&self, only: Option<&[Uuid]>) -> Result<u64, sqlx::Error> {
+        let done = sqlx::query(
+            "INSERT INTO engine.user_metadata (user_id, views_read_through) \
+             SELECT DISTINCT s.user_id, now() FROM engine.chat_sessions s \
+              WHERE ($1::uuid[] IS NULL OR s.user_id = ANY($1)) \
+                AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
+                                 WHERE e.user_id = s.user_id) \
+             ON CONFLICT (user_id) DO UPDATE \
+                SET views_read_through = \
+                        GREATEST(COALESCE(user_metadata.views_read_through, '-infinity'), \
+                                 EXCLUDED.views_read_through)",
+        )
+        .bind(only)
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
     /// The oldest `limit` unread lines and every further one that shares the
     /// last one's `sent_at`, so a timestamp cursor skips nothing. Ordered by
     /// `(sent_at, id)`.
@@ -1581,5 +1627,94 @@ mod tests {
             .unwrap();
         let row = read().await.unwrap();
         assert_eq!((row.3, row.4), (None, Some(last)));
+    }
+
+    #[sqlx::test]
+    async fn unread_by_user_counts_what_each_user_has_left(pool: PgPool) {
+        let (a, _, a_session) = seed_user(&pool).await;
+        let (b, _, b_session) = seed_user(&pool).await;
+        let (c, _, c_session) = seed_user(&pool).await;
+        let (erased, _, erased_session) = seed_user(&pool).await;
+        for minute in 1..=7 {
+            typed(&pool, a_session, minute).await;
+        }
+        let action = json!({"action": {"kind": "hug"}});
+        message(&pool, a_session, "user", 8, "", None, Some(action)).await;
+        message(
+            &pool,
+            a_session,
+            "user",
+            9,
+            "怎么充值",
+            Some("product_qa"),
+            None,
+        )
+        .await;
+        let old_instance = seed_persona_instance(&pool, a).await;
+        let archived = seed_session(&pool, a, old_instance, true).await;
+        typed(&pool, archived, 10).await;
+        for minute in 1..=2 {
+            typed(&pool, b_session, minute).await;
+        }
+        for minute in 1..=3 {
+            typed(&pool, c_session, minute).await;
+        }
+        set_cursor(&pool, c, 3).await;
+        typed(&pool, erased_session, 1).await;
+        seed_erasure(&pool, erased).await;
+
+        assert_eq!(
+            repo(&pool).unread_by_user(None).await.unwrap(),
+            [(a, 7), (b, 2)]
+        );
+        assert_eq!(
+            repo(&pool).unread_by_user(Some(&[b])).await.unwrap(),
+            [(b, 2)]
+        );
+    }
+
+    #[sqlx::test]
+    async fn skip_history_sets_the_cursor_and_never_moves_it_back(pool: PgPool) {
+        let (a, _, a_session) = seed_user(&pool).await;
+        let (b, _, b_session) = seed_user(&pool).await;
+        let (c, _, c_session) = seed_user(&pool).await;
+        let (erased, _, erased_session) = seed_user(&pool).await;
+        for session in [a_session, b_session, c_session, erased_session] {
+            typed(&pool, session, 1).await;
+        }
+        set_cursor(&pool, b, 0).await;
+        let ahead: DateTime<Utc> = sqlx::query_scalar(
+            "INSERT INTO engine.user_metadata (user_id, views_read_through) \
+             VALUES ($1, now() + interval '1 day') RETURNING views_read_through",
+        )
+        .bind(c)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        seed_erasure(&pool, erased).await;
+
+        assert_eq!(repo(&pool).skip_history(None).await.unwrap(), 3);
+
+        for user in [a, b] {
+            let recent: bool = sqlx::query_scalar(
+                "SELECT views_read_through > now() - interval '1 minute' \
+                   FROM engine.user_metadata WHERE user_id = $1",
+            )
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(recent);
+        }
+        assert_eq!(state(&pool, c).await.0, Some(ahead));
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+                .bind(erased)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0);
+        assert!(repo(&pool).unread_by_user(None).await.unwrap().is_empty());
+        assert_eq!(repo(&pool).skip_history(Some(&[a])).await.unwrap(), 1);
     }
 }

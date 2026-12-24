@@ -62,6 +62,10 @@ async fn main() -> Result<()> {
     //   eros-engine backfill-dreaming     scan the relationship history that
     //                                     predates live scanning (paid calls;
     //                                     --dry-run counts them first)
+    //   eros-engine backfill-views        read the lines the views reader has
+    //                                     not seen (paid calls; --dry-run
+    //                                     counts them first), or with
+    //                                     --skip-history pass over them
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("migrate") => run_migrations().await,
@@ -80,12 +84,21 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
         },
+        Some("backfill-views") => match backfill::ViewsBackfillArgs::parse(args) {
+            Ok(args) => backfill::run_views_backfill(args).await,
+            Err(msg) => {
+                eprintln!("{msg}");
+                eprintln!("{}", backfill::VIEWS_USAGE);
+                std::process::exit(2);
+            }
+        },
         Some("serve") | None => run_server().await,
         Some(other) => {
             eprintln!("unknown subcommand: {other}");
             eprintln!(
                 "usage: eros-engine [serve|migrate|seed-personas <dir>|print-openapi|\
-                 backfill-dreaming [--dry-run] [--min-rows N] [--limit N] [--instance UUID]]"
+                 backfill-dreaming [--dry-run] [--min-rows N] [--limit N] [--instance UUID]|\
+                 backfill-views [--user UUID]... [--dry-run] [--skip-history]]"
             );
             std::process::exit(2);
         }
