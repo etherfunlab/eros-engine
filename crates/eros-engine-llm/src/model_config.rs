@@ -464,6 +464,16 @@ pub enum FilterTiming {
     BeforeExtract,
 }
 
+/// How the judge before a chat reply is run
+/// (`[tasks.pde_decision].mode`, [`ModelConfig::pde_mode`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PdeMode {
+    #[default]
+    Decisions,
+    Legacy,
+}
+
 /// One tier's overrides for a task. Every field is optional; an absent
 /// field inherits from the enclosing task's default block in `resolve`.
 #[derive(Debug, Clone, Deserialize)]
@@ -986,6 +996,14 @@ pub struct TaskConfig {
     /// (other tasks ignore it), like `input_filter`.
     #[serde(default)]
     pub ghosting: Option<bool>,
+    /// PDE-only: how the judge is run. Read only on `[tasks.pde_decision]`;
+    /// see [`ModelConfig::pde_mode`].
+    #[serde(default)]
+    pub mode: Option<PdeMode>,
+    /// PDE-only: a probability in `[0.0, 1.0]`. Read only on
+    /// `[tasks.pde_decision]`; see [`ModelConfig::pde_ghost_chance`].
+    #[serde(default)]
+    pub ghost_chance: Option<f64>,
     /// The task's deadline in seconds, on any task. What one deadline covers
     /// (an attempt, a chain, a whole stream) is the call site's. Absent ⇒
     /// [`ModelConfig::default_timeout_secs`].
@@ -1721,6 +1739,19 @@ pub struct ResolvedReaction {
     pub max_tokens: u32,
     pub prompt: String,
     pub probability: f64,
+    pub sampling: Sampling,
+}
+
+/// Resolved `turn_signal` task: `prompt` is the configured `filter_prompt`,
+/// the system instruction. `fallback_model` is already truncated to
+/// `retry_depth`.
+#[derive(Debug, Clone)]
+pub struct ResolvedTurnSignal {
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub prompt: String,
     pub sampling: Sampling,
 }
 
@@ -2651,7 +2682,7 @@ impl ModelConfig {
             | DREAMING_SCAN_TASK
             | ARC_REWRITE_TASK
             | VIEW_EXTRACTION_TASK
-            | "turn_signal"
+            | TURN_SIGNAL_TASK
             | VIDEO_PROMPT_COMPOSE_TASK => Some(120),
             "world_director" | "world_stories_director" => {
                 Some(DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS)
@@ -2953,6 +2984,67 @@ impl ModelConfig {
         }
     }
 
+    /// Side-effect-free: true iff `[tasks.turn_signal]` is present with a
+    /// non-blank plain `filter_prompt` and [`Self::pde_mode`] is `Decisions`.
+    /// It never calls `resolve()`, which advances the round-robin cursor.
+    pub fn turn_signal_enabled(&self) -> bool {
+        self.pde_mode() == PdeMode::Decisions && self.scene_prompt_set(TURN_SIGNAL_TASK)
+    }
+
+    /// Resolve the turn signal task. `None` unless `turn_signal_enabled()`.
+    /// Task-level only (no tier override).
+    pub fn resolve_turn_signal(&self) -> Option<ResolvedTurnSignal> {
+        if !self.turn_signal_enabled() {
+            return None;
+        }
+        let task_cfg = self.tasks.get(TURN_SIGNAL_TASK)?;
+        let prompt = plain_or_empty(task_cfg.filter_prompt.as_ref());
+        let retry_depth = task_cfg.retry_depth.unwrap_or(1);
+        let m = self.resolve(TURN_SIGNAL_TASK, None);
+        let mut fallback_model = m.fallback_model;
+        fallback_model.truncate(retry_depth as usize);
+        Some(ResolvedTurnSignal {
+            model: m.model,
+            fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            prompt,
+            sampling: m.sampling,
+        })
+    }
+
+    /// The config a [`PdeMode`] leaves unread, one line each, for boot to log.
+    pub fn pde_notices(&self) -> Vec<&'static str> {
+        let mode = self.pde_mode();
+        let mut notices = Vec::new();
+        if mode == PdeMode::Decisions && self.product_qa_enabled() {
+            notices.push(
+                "[tasks.chat_product_qa] is configured but [tasks.pde_decision] mode is \
+                 \"decisions\": the judge no longer routes product questions and the task is \
+                 inert; set mode = \"legacy\" to keep it",
+            );
+        }
+        if mode == PdeMode::Legacy && self.scene_prompt_set(TURN_SIGNAL_TASK) {
+            notices.push(
+                "[tasks.turn_signal] is configured but [tasks.pde_decision] mode is \"legacy\": \
+                 the judge labels the message under that mode and the section is ignored",
+            );
+        }
+        notices
+    }
+
+    /// `[tasks.pde_decision].ghost_chance` outside `[0.0, 1.0]` is refused
+    /// rather than clamped.
+    pub fn validate_pde(&self) -> Result<(), String> {
+        let p = self.pde_ghost_chance();
+        if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+            return Err(format!(
+                "[tasks].pde_decision.ghost_chance: must be in [0.0, 1.0], got {p}"
+            ));
+        }
+        Ok(())
+    }
+
     /// Side-effect-free: true iff `[tasks.pde_scene]` is present with a
     /// non-blank plain `filter_prompt`. The scene director depends on no other
     /// task (spec 2026-12-03-scene-director-and-secretary-design.md §4.1); it
@@ -3252,6 +3344,24 @@ impl ModelConfig {
             .get("pde_decision")
             .and_then(|t| t.ghosting)
             .unwrap_or(true)
+    }
+
+    /// `[tasks.pde_decision].mode`, `Decisions` when the section or the key is
+    /// absent. Read independently of `filter_prompt`.
+    pub fn pde_mode(&self) -> PdeMode {
+        self.tasks
+            .get("pde_decision")
+            .and_then(|t| t.mode)
+            .unwrap_or_default()
+    }
+
+    /// `[tasks.pde_decision].ghost_chance`, `0.0` when absent. Read
+    /// independently of `filter_prompt`.
+    pub fn pde_ghost_chance(&self) -> f64 {
+        self.tasks
+            .get("pde_decision")
+            .and_then(|t| t.ghost_chance)
+            .unwrap_or(0.0)
     }
 
     /// Pure resolution of `[tasks.embedding]` — call after `validate_providers`
@@ -4031,6 +4141,10 @@ pub const ACTIVITY_JUDGE_TASK: &str = "activity_judge";
 /// The prompt is the block's plain `filter_prompt`.
 pub const WARDROBE_TASK: &str = "pde_wardrobe";
 
+/// The turn signal task, which labels the user's message under the judge's
+/// `decisions` mode. The prompt is the block's plain `filter_prompt`.
+pub const TURN_SIGNAL_TASK: &str = "turn_signal";
+
 /// The reaction task: after a chat turn she may tap an emoji onto the user's
 /// message. The prompt is the block's plain `filter_prompt`.
 pub const REACTION_TASK: &str = "chat_reaction";
@@ -4083,6 +4197,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     "chat_image_edit_compose",
     "chat_product_qa",
     "pde_decision",
+    TURN_SIGNAL_TASK,
     WARDROBE_TASK,
     SCENE_DIRECTOR_TASK,
     SCENE_SECRETARY_TASK,
@@ -8103,6 +8218,85 @@ prompt_chars = 600
     }
 
     #[test]
+    fn the_example_judge_prompt_asks_the_two_questions() {
+        let text = include_str!("../../../examples/model_config.d/decision.toml");
+        let start = text
+            .find("#filter_prompt = \"\"\"")
+            .expect("the example prompt");
+        let mut lines = text[start..].lines();
+        let mut block = String::from("[tasks.pde_decision]\nmodel = \"m\"\n");
+        block.push_str(&lines.next().unwrap()[1..]);
+        block.push('\n');
+        for line in lines {
+            block.push_str(&line[1..]);
+            block.push('\n');
+            if line == "#\"\"\"" {
+                break;
+            }
+        }
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented prompt parses");
+        let prompt = cfg.resolve_pde().expect("it resolves").decision_prompt;
+        assert_eq!(cfg.pde_mode(), PdeMode::Decisions);
+        assert!(cfg.validate_pde().is_ok());
+        for wanted in [
+            "[本轮问题]",
+            "\"action_response\"",
+            "\"picture\"",
+            "\"alone\"",
+            "[关系经过]",
+        ] {
+            assert!(prompt.contains(wanted), "missing {wanted}");
+        }
+        for unwanted in [
+            "inner_state",
+            "reply_mode",
+            "clothing",
+            "product_qa",
+            "signal",
+            "reply_text",
+        ] {
+            assert!(!prompt.contains(unwanted), "must not carry {unwanted}");
+        }
+    }
+
+    #[test]
+    fn the_example_turn_signal_block_resolves() {
+        let text = include_str!("../../../examples/model_config.d/affinity.toml");
+        let start = text
+            .find("#[tasks.turn_signal]")
+            .expect("the example block");
+        let block: String = text[start..]
+            .lines()
+            .take_while(|l| l.starts_with('#'))
+            .map(|l| format!("{}\n", &l[1..]))
+            .collect();
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented block parses");
+        let r = cfg.resolve_turn_signal().expect("it resolves");
+        assert_eq!(r.fallback_model.len(), 1);
+        assert_eq!(r.max_tokens, 60);
+        for wanted in [
+            "{\"signal\":null}",
+            "[用户最新消息]",
+            "affectionate",
+            "playful",
+            "vulnerable",
+            "reassuring",
+            "cold",
+            "distant",
+            "conflict",
+            "hostile",
+            "struggling",
+            "fear_separation",
+            "fear_death",
+            "fear_concern",
+            "fear_general",
+            "neutral",
+        ] {
+            assert!(r.prompt.contains(wanted), "missing {wanted}");
+        }
+    }
+
+    #[test]
     fn scene_tasks_are_on_with_a_prompt_alone() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\", \"d3\"]\nretry_depth = 1\nfilter_prompt = \"place her\"\n\
@@ -11716,5 +11910,111 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     #[test]
     fn known_chat_tasks_carries_the_image_edit_task() {
         assert!(KNOWN_CHAT_TASKS.contains(&"chat_image_edit_compose"));
+    }
+
+    // ── the judge's mode, ghost_chance and turn_signal ──
+
+    #[test]
+    fn pde_mode_defaults_to_decisions() {
+        let mode = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().pde_mode();
+        assert_eq!(mode(""), PdeMode::Decisions);
+        assert_eq!(
+            mode("[tasks.pde_decision]\nmodel = \"m\"\n"),
+            PdeMode::Decisions
+        );
+        assert_eq!(
+            mode("[tasks.pde_decision]\nmode = \"decisions\"\n"),
+            PdeMode::Decisions
+        );
+        assert_eq!(
+            mode("[tasks.pde_decision]\nmode = \"legacy\"\n"),
+            PdeMode::Legacy
+        );
+        assert_eq!(
+            mode("[tasks.pde_decision]\nmode = \"legacy\"\nfilter_prompt = \"p\"\n"),
+            PdeMode::Legacy
+        );
+        assert!(ModelConfig::from_toml_str("[tasks.pde_decision]\nmode = \"other\"\n").is_err());
+    }
+
+    #[test]
+    fn ghost_chance_defaults_to_zero_and_is_range_checked() {
+        let cfg = |line: &str| {
+            ModelConfig::from_toml_str(&format!("[tasks.pde_decision]\n{line}")).unwrap()
+        };
+        let absent = cfg("");
+        assert_eq!(absent.pde_ghost_chance(), 0.0);
+        assert!(absent.validate_pde().is_ok());
+        for (text, value) in [("0.0", 0.0), ("0.3", 0.3), ("1.0", 1.0)] {
+            let c = cfg(&format!("ghost_chance = {text}\n"));
+            assert!(c.validate_pde().is_ok(), "{text}");
+            assert_eq!(c.pde_ghost_chance(), value);
+        }
+        for bad in ["-0.1", "1.1", "nan"] {
+            let err = cfg(&format!("ghost_chance = {bad}\n"))
+                .validate_pde()
+                .unwrap_err();
+            assert!(err.contains("pde_decision.ghost_chance"), "{err}");
+        }
+    }
+
+    const TURN_SIGNAL: &str = "[tasks.turn_signal]\nmodel = \"s\"\nfallback = [\"s2\", \"s3\"]\n\
+                               filter_prompt = \"label it\"\n";
+    const LEGACY_PDE: &str = "[tasks.pde_decision]\nmode = \"legacy\"\n";
+
+    #[test]
+    fn turn_signal_exists_only_with_its_section_under_decisions() {
+        let cfg = |toml: &str| ModelConfig::from_toml_str(toml).unwrap();
+        for toml in [
+            "",
+            "[tasks.turn_signal]\nmodel = \"s\"\nfilter_prompt = \" \"\n",
+        ] {
+            assert!(!cfg(toml).turn_signal_enabled(), "{toml}");
+            assert!(cfg(toml).resolve_turn_signal().is_none(), "{toml}");
+        }
+        let on = cfg(TURN_SIGNAL);
+        assert!(on.turn_signal_enabled());
+        let r = on.resolve_turn_signal().unwrap();
+        assert_eq!(r.model, "s");
+        assert_eq!(r.fallback_model, vec!["s2".to_string()], "retry_depth 1");
+        assert_eq!(r.prompt, "label it");
+
+        let legacy = cfg(&format!("{TURN_SIGNAL}{LEGACY_PDE}"));
+        assert!(!legacy.turn_signal_enabled());
+        assert!(legacy.resolve_turn_signal().is_none());
+
+        assert_eq!(
+            on.deadline(TURN_SIGNAL_TASK),
+            std::time::Duration::from_secs(120)
+        );
+        assert_eq!(
+            cfg(&format!("{TURN_SIGNAL}timeout_secs = 30\n")).deadline(TURN_SIGNAL_TASK),
+            std::time::Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn turn_signal_is_a_known_chat_task() {
+        assert_eq!(body_rule_task_warning("turn_signal"), None);
+    }
+
+    #[test]
+    fn pde_notices_name_what_the_mode_ignores() {
+        const QA: &str = "[tasks.chat_product_qa]\nmodel = \"q\"\nfilter_prompt = \"answer\"\n";
+        const QA_NOTICE: &str = "[tasks.chat_product_qa] is configured but [tasks.pde_decision] \
+            mode is \"decisions\": the judge no longer routes product questions and the task is \
+            inert; set mode = \"legacy\" to keep it";
+        const SIGNAL_NOTICE: &str = "[tasks.turn_signal] is configured but [tasks.pde_decision] \
+            mode is \"legacy\": the judge labels the message under that mode and the section is \
+            ignored";
+        let notices = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().pde_notices();
+        assert_eq!(notices(QA), vec![QA_NOTICE]);
+        assert!(notices(&format!("{QA}{LEGACY_PDE}")).is_empty());
+        assert_eq!(
+            notices(&format!("{TURN_SIGNAL}{LEGACY_PDE}")),
+            vec![SIGNAL_NOTICE]
+        );
+        assert!(notices(TURN_SIGNAL).is_empty());
+        assert!(notices("").is_empty());
     }
 }

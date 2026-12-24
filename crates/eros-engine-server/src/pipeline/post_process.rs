@@ -474,6 +474,32 @@ pub async fn run_with(
         .await;
     };
 
+    // The label on the user's message, made once the turn is answered and
+    // applied to the state on that row. Only a chat turn with words of the
+    // user's, on a row that holds a state (the judge is configured);
+    // `resolve_turn_signal` is `None` under `legacy` and with no section.
+    let fut_signal = async {
+        let (Some(_), Some(user_message_id)) = (&reaction, user_message_id) else {
+            return;
+        };
+        if button_turn || user_msg.trim().is_empty() || !state.model_config.pde_enabled() {
+            return;
+        }
+        let Some(c) = state.model_config.resolve_turn_signal() else {
+            return;
+        };
+        super::signal::label(
+            &state,
+            &c,
+            session_id,
+            user_message_id,
+            &user_msg,
+            eros_engine_core::scope::romance_compatible(affinity_scope),
+            client_id.as_deref(),
+        )
+        .await;
+    };
+
     tokio::join!(
         fut_insight,
         fut_memory,
@@ -482,6 +508,7 @@ pub async fn run_with(
         fut_user_insight,
         fut_scene,
         fut_reaction,
+        fut_signal,
         fut_describe
     );
 
@@ -7340,6 +7367,7 @@ mod tests {
                     place: "海边",
                     content: "看海",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 chrono::Utc::now(),
             )
@@ -7479,6 +7507,147 @@ mod tests {
         chat_turn(reaction_state(&pool, &mock, "0.0"), &s, produced).await;
         assert_eq!(reactor_calls(&mock).await, 0);
         assert_eq!(her_reaction(&pool, &s).await, None);
+    }
+
+    // ── turn_signal ────────────────────────────────────────────────────
+
+    const SIGNAL_JUDGE: &str = "[tasks.pde_decision]\nmodel = \"judge\"\nfilter_prompt = \"j\"\n";
+    const SIGNAL_SECTION: &str =
+        "[tasks.turn_signal]\nmodel = \"signaller\"\nfilter_prompt = \"label it\"\n";
+
+    /// One chat turn through `run_with` under `config`, the user's row holding
+    /// a state at rest; every request for the model `signaller` answers
+    /// `cold`. Returns how many chat completions were requested and the state on the
+    /// row afterwards.
+    async fn signal_turn(
+        pool: &sqlx::PgPool,
+        config: &str,
+        event: impl FnOnce(Uuid) -> Event,
+        reaction: Option<ReactionTurn>,
+    ) -> (usize, serde_json::Value) {
+        let s = secretary_scene(pool).await;
+        ChatRepo { pool }
+            .set_needs(s.umid, &at_rest_snapshot())
+            .await
+            .unwrap();
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"signaller\"",
+            ))
+            .respond_with(secretary_answers("{\"signal\":\"cold\"}"))
+            .mount(&mock)
+            .await;
+        let mut state = secretary_state(pool, &mock);
+        state.model_config = std::sync::Arc::new(ModelConfig::from_toml_str(config).unwrap());
+        let produced = her_replies(pool, &s, &["好呀，周六去"]).await;
+        run_with(
+            state,
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            event(s.umid),
+            reply_plan(),
+            produced,
+            Default::default(),
+            None,
+            reaction,
+            false,
+        )
+        .await;
+        // Every chat completion, whatever model it names: these configs give
+        // the turn no other one to make (the other request is the memory
+        // write's embedding).
+        let calls = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .filter(|r| r.url.path() == "/api/v1/chat/completions")
+            .count();
+        let needs = sqlx::query_scalar(
+            "SELECT metadata -> 'needs' FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(s.umid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        (calls, needs)
+    }
+
+    fn at_rest_snapshot() -> serde_json::Value {
+        eros_engine_core::needs::snapshot_json(
+            &eros_engine_core::drives::State::at_rest(0),
+            &Default::default(),
+        )
+    }
+
+    fn words(message_id: Uuid) -> Event {
+        user_turn("我们去爬山吧", message_id)
+    }
+
+    fn chat() -> Option<ReactionTurn> {
+        Some(ReactionTurn {
+            user_image: None,
+            pending_image: None,
+        })
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_labels_the_users_message_after_the_reply(pool: sqlx::PgPool) {
+        use eros_engine_core::drives::{apply_label, Label, State};
+        let config = format!("{SIGNAL_JUDGE}{SIGNAL_SECTION}");
+        let (calls, needs) = signal_turn(&pool, &config, words, chat()).await;
+        assert_eq!(calls, 1);
+        let labelled = apply_label(&State::at_rest(0), Label::Cold, at(SECRETARY_NOON));
+        assert_eq!(
+            needs,
+            eros_engine_core::needs::snapshot_json(&labelled, &Default::default())
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_the_section_nothing_is_asked_and_the_state_stays_as_computed(
+        pool: sqlx::PgPool,
+    ) {
+        let (calls, needs) = signal_turn(&pool, SIGNAL_JUDGE, words, chat()).await;
+        assert_eq!(calls, 0);
+        assert_eq!(needs, at_rest_snapshot());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn legacy_ignores_the_section(pool: sqlx::PgPool) {
+        let config = format!("{SIGNAL_JUDGE}mode = \"legacy\"\n{SIGNAL_SECTION}");
+        let (calls, needs) = signal_turn(&pool, &config, words, chat()).await;
+        assert_eq!(calls, 0);
+        assert_eq!(needs, at_rest_snapshot());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_with_no_words_and_a_turn_outside_chat_are_not_labelled(pool: sqlx::PgPool) {
+        let config = format!("{SIGNAL_JUDGE}{SIGNAL_SECTION}");
+        let button = |message_id| {
+            let mut turn = user_turn("", message_id);
+            if let Event::UserMessage { action, .. } = &mut turn {
+                *action = Some(eros_engine_core::types::UserAction::Hug);
+            }
+            turn
+        };
+        let (calls, needs) = signal_turn(&pool, &config, button, chat()).await;
+        assert_eq!((calls, needs), (0, at_rest_snapshot()), "button only");
+        // A picture sent alone: no words and no action.
+        let picture = |message_id| user_turn("", message_id);
+        let sent = Some(ReactionTurn {
+            user_image: Some(crate::pipeline::turn::UserImage::Seen),
+            pending_image: None,
+        });
+        let (calls, needs) = signal_turn(&pool, &config, picture, sent).await;
+        assert_eq!((calls, needs), (0, at_rest_snapshot()), "picture only");
+        let (calls, needs) = signal_turn(&pool, &config, words, None).await;
+        assert_eq!((calls, needs), (0, at_rest_snapshot()), "outside chat");
+        let (calls, needs) = signal_turn(&pool, SIGNAL_SECTION, words, chat()).await;
+        assert_eq!((calls, needs), (0, at_rest_snapshot()), "no judge prompt");
     }
 
     // ── Button-only turns (spec 2026-12-21-rebuild-selection-two-calls-and-

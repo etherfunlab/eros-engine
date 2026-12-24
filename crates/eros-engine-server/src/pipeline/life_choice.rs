@@ -1655,7 +1655,7 @@ mod tests {
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"companion\"\n\
                  [tasks.affinity_evaluation]\nmodel = \"judge\"\n\
-                 [tasks.pde_decision]\nmodel = \"pde\"\nfilter_prompt = \"judge\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"pde\"\nfilter_prompt = \"judge\"\n",
             )
             .unwrap(),
         );
@@ -2579,7 +2579,7 @@ mod tests {
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -4674,7 +4674,7 @@ mod tests {
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"companion\"\n\
                  [tasks.affinity_evaluation]\nmodel = \"judge\"\n\
-                 [tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"judge\"\nghosting = false\n",
             )
             .unwrap(),
         );

@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use eros_engine_core::events::EventKind;
-use eros_engine_core::types::{ActionResponse, DateDuration};
+use eros_engine_core::types::{ActionResponse, DateDuration, DecidedBy};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -113,6 +113,8 @@ pub struct NewActivity<'a> {
     /// What the accept this stores adds to the user's fame (spec
     /// 2026-12-19-fame-design.md §4); `None` moves none.
     pub fame_accept: Option<f64>,
+    /// Who settled the answer this stores.
+    pub decided_by: DecidedBy,
 }
 
 /// What a settlement claim found.
@@ -155,8 +157,8 @@ pub(crate) async fn date_on<'e>(
 
 impl ActivityRepo<'_> {
     /// Open the date `a` for an accepted invitation, in one transaction: store
-    /// her answer on the invitation row (`metadata.action.response = accept`),
-    /// then, under the instance's lock, write the sub-session
+    /// her answer on the invitation row (`metadata.action.response = accept`,
+    /// with `decided_by` beside it), then, under the instance's lock, write the sub-session
     /// (`channel = 'activity'`), the `on_a_date` event and the activity row.
     ///
     /// The event starts at her reply's `sent_at` (`now` without a reply) and
@@ -191,10 +193,12 @@ impl ActivityRepo<'_> {
         }
         sqlx::query(
             "UPDATE engine.chat_messages \
-                SET metadata = jsonb_set(metadata, '{action,response}', to_jsonb('accept'::text)) \
+                SET metadata = jsonb_set(jsonb_set(metadata, '{action,response}', to_jsonb('accept'::text)), \
+                                         '{action,decided_by}', to_jsonb($2::text)) \
               WHERE id = $1 AND metadata ? 'action'",
         )
         .bind(a.message_id)
+        .bind(a.decided_by.as_str())
         .execute(&mut *tx)
         .await?;
         if !live {
@@ -614,6 +618,7 @@ mod tests {
             place: "海边",
             content: "散步",
             fame_accept: None,
+            decided_by: DecidedBy::Judge,
         }
     }
 
@@ -973,6 +978,35 @@ mod tests {
 
         assert_eq!(opened, None);
         assert!((fame_of(&pool, s.owner).await - 0.01).abs() < 1e-12);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_accepted_invitation_stores_who_decided(pool: PgPool) {
+        for archived in [false, true] {
+            let s = scene(&pool).await;
+            sqlx::query("UPDATE engine.chat_sessions SET archived = $2 WHERE id = $1")
+                .bind(s.session)
+                .bind(archived)
+                .execute(&pool)
+                .await
+                .unwrap();
+
+            let opened = ActivityRepo { pool: &pool }
+                .accept(&invitation(&s, DateDuration::Mid), t(NOW))
+                .await
+                .unwrap();
+
+            assert_eq!(opened.is_some(), !archived);
+            let action: serde_json::Value = sqlx::query_scalar(
+                "SELECT metadata -> 'action' FROM engine.chat_messages WHERE id = $1",
+            )
+            .bind(s.invite)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(action["response"], "accept", "archived={archived}");
+            assert_eq!(action["decided_by"], "judge", "archived={archived}");
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

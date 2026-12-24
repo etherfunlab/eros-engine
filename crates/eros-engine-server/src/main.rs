@@ -422,6 +422,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // The judge's ghost_chance: a probability outside [0, 1] is refused rather
+    // than clamped.
+    if let Err(msg) = model_config.validate_pde() {
+        anyhow::bail!(msg);
+    }
+
     // The deadline keys of every task: a value outside 1..=3600 is refused.
     if let Err(msg) = model_config.validate_timeouts() {
         anyhow::bail!(msg);
@@ -479,6 +485,10 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
             "model_config: [tasks.chat_product_qa] is configured but the LLM PDE \
              ([tasks.pde_decision].filter_prompt) is disabled — product_qa is inert"
         );
+    }
+    // Config the judge's mode leaves unread.
+    for notice in model_config.pde_notices() {
+        tracing::warn!("model_config: {notice}");
     }
     // The steward's answer is read only by the image prompt composer.
     if model_config.wardrobe_prompt_set() && !model_config.wardrobe_enabled() {

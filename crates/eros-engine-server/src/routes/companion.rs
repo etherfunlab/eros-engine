@@ -128,9 +128,9 @@ pub struct ChatHistoryEntry {
     pub channel: Option<String>,
     /// When this message reached the party it was addressed to. On an
     /// `assistant` row: when the client called `POST /comp/chat/{id}/read` —
-    /// the human read it. On a `user` row: when the engine handed the message
-    /// to the first model of the turn ("delivered to a model", not that
-    /// model's acknowledgement). **Omitted while unread**, so a client tests
+    /// the human read it. On a `user` row: when the engine took the message
+    /// up (it is not sitting behind an offline stretch); a message left
+    /// unanswered on purpose can carry it. **Omitted while unread**, so a client tests
     /// for the key's presence; there is no `null` form. Omitted forever on
     /// voice `user` rows, which have no reader — treat absence as
     /// "no receipt", never as "not yet read".
@@ -1562,6 +1562,7 @@ pub(crate) mod testutil {
                     place: "海边",
                     content: "散步",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 at,
             )
@@ -1640,6 +1641,7 @@ pub(crate) mod testutil {
                     place: "海边",
                     content: "散步",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 chrono::Utc::now(),
             )

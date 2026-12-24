@@ -1694,6 +1694,35 @@ impl ActionResponse {
     }
 }
 
+/// Who settled a turn's action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecidedBy {
+    Rule,
+    HabitRoll,
+    PeriodRoll,
+    TasteRoll,
+    GoodwillRoll,
+    Judge,
+    /// An acceptance with no judge answer: the judge was off, failed, timed
+    /// out, or answered null.
+    Default,
+}
+
+impl DecidedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DecidedBy::Rule => "rule",
+            DecidedBy::HabitRoll => "habit_roll",
+            DecidedBy::PeriodRoll => "period_roll",
+            DecidedBy::TasteRoll => "taste_roll",
+            DecidedBy::GoodwillRoll => "goodwill_roll",
+            DecidedBy::Judge => "judge",
+            DecidedBy::Default => "default",
+        }
+    }
+}
+
 /// Which reference image an image turn should build on. `Face` = the static
 /// avatar / face reference; `Previous` = the previously generated image
 /// (iteration). Defaults to `Face`. Serialized (snake_case) into the delegated
@@ -4468,5 +4497,36 @@ mod tests {
         ] {
             assert_eq!(a.refusal_lines(), [Bond], "{a:?}");
         }
+    }
+
+    #[test]
+    fn the_seven_sources_have_their_stored_names() {
+        let all = [
+            DecidedBy::Rule,
+            DecidedBy::HabitRoll,
+            DecidedBy::PeriodRoll,
+            DecidedBy::TasteRoll,
+            DecidedBy::GoodwillRoll,
+            DecidedBy::Judge,
+            DecidedBy::Default,
+        ];
+        assert_eq!(
+            all.map(DecidedBy::as_str),
+            [
+                "rule",
+                "habit_roll",
+                "period_roll",
+                "taste_roll",
+                "goodwill_roll",
+                "judge",
+                "default"
+            ]
+        );
+        let json = serde_json::to_value(DecidedBy::HabitRoll).unwrap();
+        assert_eq!(json, "habit_roll");
+        assert_eq!(
+            serde_json::from_value::<DecidedBy>(json).unwrap(),
+            DecidedBy::HabitRoll
+        );
     }
 }

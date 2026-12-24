@@ -272,6 +272,17 @@ pub struct ChatRepo<'a> {
     pub pool: &'a PgPool,
 }
 
+/// [`ChatRepo::label_needs`]'s write: `$2` replaces `metadata.needs` on the
+/// user row `$1` while that value is still `$3` and no later user row of the
+/// session exists.
+const LABEL_NEEDS_UPDATE: &str = "UPDATE engine.chat_messages m \
+        SET metadata = jsonb_set(m.metadata, '{needs}', $2) \
+      WHERE m.id = $1 AND m.role = 'user' \
+        AND m.metadata -> 'needs' = $3::jsonb \
+        AND NOT EXISTS (SELECT 1 FROM engine.chat_messages u \
+                         WHERE u.session_id = m.session_id AND u.role = 'user' \
+                           AND (u.sent_at, u.id) > (m.sent_at, m.id))";
+
 impl<'a> ChatRepo<'a> {
     /// Create a new (text-channel) chat session for `user_id` × `instance_id`.
     pub async fn create_session(
@@ -737,6 +748,56 @@ impl<'a> ChatRepo<'a> {
         .execute(self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Apply `label` to the state stored on the user row `user_message_id`,
+    /// as of that row's `sent_at`, keeping its marks. Writes only while no
+    /// later user row of the session exists, over the `metadata.needs` it
+    /// read. `false` when nothing was written: such a row exists, the state
+    /// already holds a label made at `sent_at`, the value changed under two
+    /// attempts, or the row is unknown, not a user's or holds no state.
+    pub async fn label_needs(
+        &self,
+        user_message_id: Uuid,
+        label: eros_engine_core::drives::Label,
+    ) -> Result<bool, sqlx::Error> {
+        use eros_engine_core::needs::{snapshot_json, stored, Stored};
+
+        // A second attempt reads the row again: its value may have changed.
+        for _ in 0..2 {
+            // The text is what the write compares: a `Value` read back does
+            // not always serialize to the number stored.
+            type Row = (Option<serde_json::Value>, Option<String>, DateTime<Utc>);
+            let row: Option<Row> = sqlx::query_as(
+                "SELECT metadata -> 'needs', (metadata -> 'needs')::text, sent_at \
+                   FROM engine.chat_messages WHERE id = $1 AND role = 'user'",
+            )
+            .bind(user_message_id)
+            .fetch_optional(self.pool)
+            .await?;
+            let Some((Some(needs), Some(read), sent_at)) = row else {
+                return Ok(false);
+            };
+            let Some(Stored::State(state, marks)) = stored(&needs) else {
+                return Ok(false);
+            };
+            if state.labels.iter().any(|l| l.at == sent_at) {
+                return Ok(false);
+            }
+            let labelled = eros_engine_core::drives::apply_label(&state, label, sent_at);
+            // No transaction around the read: a message stored in between has
+            // already read the state, and later turns read the newest row's.
+            let done = sqlx::query(LABEL_NEEDS_UPDATE)
+                .bind(user_message_id)
+                .bind(snapshot_json(&labelled, &marks))
+                .bind(read)
+                .execute(self.pool)
+                .await?;
+            if done.rows_affected() > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The newest snapshot of `instance_id`, across its sessions: strictly
@@ -1401,9 +1462,9 @@ impl<'a> ChatRepo<'a> {
     }
 
     /// Write the decided response into the row's `metadata.action` (spec
-    /// 2026-10-05-chat-user-actions-design.md §3.3). A row without
-    /// `metadata.action` is left alone. Last write wins: a re-driven turn
-    /// re-decides.
+    /// 2026-10-05-chat-user-actions-design.md §3.3), with who decided it as
+    /// `decided_by` beside it. A row without `metadata.action` is left alone.
+    /// Last write wins: a re-driven turn re-decides.
     ///
     /// On a `gift` the same single statement keeps the persona's items in step
     /// (spec 2026-10-12-persona-items-and-gift-design.md §4.4): accepted, it
@@ -1446,6 +1507,7 @@ impl<'a> ChatRepo<'a> {
         &self,
         user_message_id: Uuid,
         response: eros_engine_core::types::ActionResponse,
+        decided_by: eros_engine_core::types::DecidedBy,
         instance_id: Uuid,
         journal_tz: Option<chrono_tz::Tz>,
         place: Option<&crate::events::NewEvent<'_>>,
@@ -1495,7 +1557,8 @@ impl<'a> ChatRepo<'a> {
         sqlx::query(
             "WITH upd AS ( \
                  UPDATE engine.chat_messages \
-                    SET metadata = jsonb_set(metadata, '{action,response}', to_jsonb($2::text)) \
+                    SET metadata = jsonb_set(jsonb_set(metadata, '{action,response}', to_jsonb($2::text)), \
+                                             '{action,decided_by}', to_jsonb($3::text)) \
                   WHERE id = $1 AND metadata ? 'action' \
                  RETURNING id, session_id, metadata -> 'action' AS a \
              ), ins AS ( \
@@ -1518,6 +1581,7 @@ impl<'a> ChatRepo<'a> {
         )
         .bind(user_message_id)
         .bind(response.as_str())
+        .bind(decided_by.as_str())
         .execute(&mut *tx)
         .await?;
         if response == ActionResponse::Accept {
@@ -1624,13 +1688,16 @@ impl<'a> ChatRepo<'a> {
         Ok(res.rows_affected())
     }
 
-    /// Stamp the turn's `role='user'` row at the instant it is handed to the
-    /// PDE judge — the first generative model it is sent to (migration 0053).
-    /// Called only from the text pipeline; voice never stamps its user rows.
+    /// Stamp the turn's `role='user'` row as read (migration 0053). Under the
+    /// PDE's `legacy` mode the text pipeline stamps it at the instant it is
+    /// handed to the PDE judge, the first generative model it is sent to; under
+    /// `decisions`, once the offline rule has let the turn through, with or
+    /// without a model call. A goodwill ghost stamps it under either. Voice
+    /// never stamps its user rows.
     ///
-    /// Dispatch, not confirmed receipt. A judge call that fails on transport
+    /// Dispatch, not confirmed receipt. A model call that fails on transport
     /// afterwards leaves the stamp standing: what is recorded is that the
-    /// engine handed the message over, which is the half of the exchange it can
+    /// engine took the message up, which is the half of the exchange it can
     /// witness.
     ///
     /// `read_at IS NULL` makes a replayed turn a no-op.
@@ -4516,6 +4583,7 @@ mod tests {
                 .set_action_response(
                     id,
                     response,
+                    eros_engine_core::types::DecidedBy::Judge,
                     instance_id,
                     None,
                     None,
@@ -4560,6 +4628,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4571,6 +4640,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4601,6 +4671,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4624,6 +4695,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4660,6 +4732,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4687,6 +4760,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Refuse,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4717,7 +4791,16 @@ mod tests {
 
         for response in [ActionResponse::Accept, ActionResponse::Refuse] {
             ChatRepo { pool: &pool }
-                .set_action_response(id, response, s.instance_id.unwrap(), None, None, None, None)
+                .set_action_response(
+                    id,
+                    response,
+                    eros_engine_core::types::DecidedBy::Judge,
+                    s.instance_id.unwrap(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .await
                 .unwrap();
         }
@@ -4744,6 +4827,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4780,6 +4864,7 @@ mod tests {
         repo.set_action_response(
             accepted,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             a.instance_id.unwrap(),
             None,
             None,
@@ -4791,6 +4876,7 @@ mod tests {
         repo.set_action_response(
             refused,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             b.instance_id.unwrap(),
             None,
             None,
@@ -4884,6 +4970,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 instance,
                 None,
                 Some(&place),
@@ -4936,6 +5023,7 @@ mod tests {
         repo.set_action_response(
             refused,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&place("refused")),
@@ -4951,6 +5039,7 @@ mod tests {
         repo.set_action_response(
             dated,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&place("dated")),
@@ -5016,9 +5105,18 @@ mod tests {
         };
         // A second write of the same turn changes nothing.
         for _ in 0..2 {
-            repo.set_action_response(custom, Accept, instance, None, Some(&place), None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                custom,
+                Accept,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                Some(&place),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
         assert_eq!(
             events_of(&pool, "custom_together").await,
@@ -5032,6 +5130,7 @@ mod tests {
         repo.set_action_response(
             jog,
             Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&NewEvent {
@@ -5132,36 +5231,99 @@ mod tests {
             (malformed, Accept),
             (no_action, Accept),
         ] {
-            repo.set_action_response(id, response, instance, None, None, None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                id,
+                response,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
         assert!(journal().await.is_empty());
 
         // A re-driven turn accepts the same give twice: one row.
         for _ in 0..2 {
-            repo.set_action_response(named_give, Accept, instance, None, None, None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                named_give,
+                Accept,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
-        repo.set_action_response(plain_give, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
-        repo.set_action_response(dress, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
-        repo.set_action_response(tip, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            plain_give,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        repo.set_action_response(
+            dress,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        repo.set_action_response(
+            tip,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let day_before = crate::journal::local_date(Utc::now(), Some(Tokyo));
-        repo.set_action_response(kiss, Accept, instance, Some(Tokyo), None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            kiss,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            Some(Tokyo),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let day_after = crate::journal::local_date(Utc::now(), Some(Tokyo));
         // Only the first accepted kiss counts.
-        repo.set_action_response(later_kiss, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            later_kiss,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         let row = |key: String, kind: &str, summary: &str, message: Uuid| {
             (key, kind.to_string(), summary.to_string(), Some(message))
@@ -5219,6 +5381,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -5253,6 +5416,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -7354,6 +7518,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -7370,8 +7535,75 @@ mod tests {
                 .unwrap();
         assert_eq!(
             meta,
-            serde_json::json!({"tier": "gold", "action": {"type": "kiss", "response": "refuse"}})
+            serde_json::json!({"tier": "gold", "action": {"type": "kiss", "response": "refuse", "decided_by": "judge"}})
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn set_action_response_writes_who_decided_beside_the_answer(pool: PgPool) {
+        use eros_engine_core::types::{ActionResponse, DecidedBy};
+        let s = throwaway_session(&pool).await;
+        let insert = |meta: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                     VALUES ($1, 'user', '', $2::jsonb) RETURNING id",
+                )
+                .bind(s.id)
+                .bind(meta)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let id = insert(r#"{"action":{"type":"hug"},"other":1}"#).await;
+        let plain = insert(r#"{"other":1}"#).await;
+        let repo = ChatRepo { pool: &pool };
+        let meta_of = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, serde_json::Value>(
+                    "SELECT metadata FROM engine.chat_messages WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for (response, by, stored) in [
+            (
+                ActionResponse::Refuse,
+                DecidedBy::TasteRoll,
+                serde_json::json!({"type": "hug", "response": "refuse", "decided_by": "taste_roll"}),
+            ),
+            (
+                ActionResponse::Accept,
+                DecidedBy::Judge,
+                serde_json::json!({"type": "hug", "response": "accept", "decided_by": "judge"}),
+            ),
+        ] {
+            for row in [id, plain] {
+                repo.set_action_response(
+                    row,
+                    response,
+                    by,
+                    s.instance_id.unwrap(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            }
+            assert_eq!(
+                meta_of(id).await,
+                serde_json::json!({"other": 1, "action": stored})
+            );
+            assert_eq!(meta_of(plain).await, serde_json::json!({"other": 1}));
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -7390,6 +7622,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -8101,6 +8334,218 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(v, 2);
+    }
+
+    async fn metadata_of(pool: &PgPool, id: Uuid) -> serde_json::Value {
+        sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_applies_the_label_to_the_rows_state(pool: PgPool) {
+        use eros_engine_core::drives::{apply_label, Label, State};
+        use eros_engine_core::needs::{snapshot_json, Marks};
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let state = State::at_rest(0);
+        let mut marks = Marks {
+            woke_at: Some(at("2026-12-01T09:00:00Z")),
+            ..Default::default()
+        };
+        marks.voiced.social = 1;
+        let id = insert_user_row(
+            &pool,
+            s.id,
+            "2026-12-01T10:00:00Z",
+            json!({"client": "x", "needs": snapshot_json(&state, &marks)}),
+            None,
+        )
+        .await;
+
+        assert!(ChatRepo { pool: &pool }
+            .label_needs(id, Label::Cold)
+            .await
+            .unwrap());
+
+        let meta = metadata_of(&pool, id).await;
+        let labelled = apply_label(&state, Label::Cold, at("2026-12-01T10:00:00Z"));
+        assert_eq!(meta["needs"], snapshot_json(&labelled, &marks));
+        assert_eq!(
+            meta["needs"]["labels"][0]["at"].as_str().map(at),
+            Some(at("2026-12-01T10:00:00Z"))
+        );
+        assert_eq!(meta["client"], json!("x"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_is_dropped_once_a_later_user_row_exists(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let meta = json!({"needs": snapshot_json(&State::at_rest(0), &Default::default())});
+        let repo = ChatRepo { pool: &pool };
+        let sent = "2026-12-01T10:00:00Z";
+        let later = "2026-12-01T10:00:05Z";
+
+        let s = throwaway_session(&pool).await;
+        let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+        insert_user_row(&pool, s.id, later, json!({}), None).await;
+        let before: String =
+            sqlx::query_scalar("SELECT metadata::text FROM engine.chat_messages WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+        let after: String =
+            sqlx::query_scalar("SELECT metadata::text FROM engine.chat_messages WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after, before);
+
+        // A later reply of the same session and a later user row of another
+        // one are not later messages of the user here.
+        let s = throwaway_session(&pool).await;
+        let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'assistant', '', $2)",
+        )
+        .bind(s.id)
+        .bind(at(later))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let other = throwaway_session(&pool).await;
+        insert_user_row(&pool, other.id, later, json!({}), None).await;
+        assert!(repo.label_needs(id, Label::Cold).await.unwrap());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_leaves_a_row_without_a_state(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let snapshot = snapshot_json(&State::at_rest(0), &Default::default());
+        let mut later_version = snapshot.clone();
+        later_version["v"] = json!(3);
+        // Each row is the newest user row when it is labelled.
+        for (sent, meta) in [
+            ("2026-12-01T10:00:00Z", json!({"client": "x"})),
+            ("2026-12-01T10:00:01Z", rated("low")),
+            ("2026-12-01T10:00:02Z", json!({"needs": later_version})),
+        ] {
+            let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+            assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+            assert_eq!(metadata_of(&pool, id).await, meta);
+        }
+
+        let meta = json!({ "needs": snapshot });
+        let reply: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+             VALUES ($1, 'assistant', '', $2) RETURNING id",
+        )
+        .bind(s.id)
+        .bind(&meta)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!repo.label_needs(reply, Label::Cold).await.unwrap());
+        assert_eq!(metadata_of(&pool, reply).await, meta);
+
+        assert!(!repo.label_needs(Uuid::new_v4(), Label::Cold).await.unwrap());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_applies_a_label_once(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let meta = json!({"needs": snapshot_json(&State::at_rest(0), &Default::default())});
+        let id = insert_user_row(&pool, s.id, "2026-12-01T10:00:00Z", meta, None).await;
+        let text = || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT metadata::text FROM engine.chat_messages WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+        };
+
+        assert!(repo.label_needs(id, Label::Cold).await.unwrap());
+        let first = text().await.unwrap();
+        assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+        assert!(!repo.label_needs(id, Label::Hostile).await.unwrap());
+        assert_eq!(text().await.unwrap(), first);
+    }
+
+    /// A stored state is matched as written: its values are not all short
+    /// decimals.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_labels_a_state_of_long_decimals(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        for i in 1..=200_u32 {
+            let mut state = State::at_rest(0);
+            let x = f64::from(i);
+            state.base.social = x.sqrt().fract();
+            state.base.emotional = (x * 0.7).sin().abs();
+            state.mood.social = x.ln_1p().fract();
+            state.mood.emotional = 1.0 / (x + 2.0);
+            let meta = json!({"needs": snapshot_json(&state, &Default::default())});
+            // Each row is the newest user row when it is labelled.
+            let sent = format!("2026-12-01T10:{:02}:{:02}Z", i / 60, i % 60);
+            let id = insert_user_row(&pool, s.id, &sent, meta, None).await;
+            assert!(repo.label_needs(id, Label::Cold).await.unwrap(), "row {i}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_does_not_overwrite_a_needs_value_changed_under_it(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let s1 = snapshot(0.25)["needs"].clone();
+        let mut s2 = s1.clone();
+        s2["voiced"] = json!({"social": 1});
+        assert_ne!(s1, s2);
+        let id = insert_user_row(
+            &pool,
+            s.id,
+            "2026-12-01T10:00:00Z",
+            json!({ "needs": s1 }),
+            None,
+        )
+        .await;
+        sqlx::query("UPDATE engine.chat_messages SET metadata = $2 WHERE id = $1")
+            .bind(id)
+            .bind(json!({ "needs": s2 }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let new = snapshot(0.75)["needs"].clone();
+        let write = |expected: &serde_json::Value| {
+            sqlx::query(LABEL_NEEDS_UPDATE)
+                .bind(id)
+                .bind(new.clone())
+                .bind(expected.to_string())
+                .execute(&pool)
+        };
+
+        assert_eq!(write(&s1).await.unwrap().rows_affected(), 0);
+        assert_eq!(metadata_of(&pool, id).await["needs"], s2);
+        assert_eq!(write(&s2).await.unwrap().rows_affected(), 1);
+        assert_eq!(metadata_of(&pool, id).await["needs"], new);
     }
 
     /// A stored state whose `social` is `base`.

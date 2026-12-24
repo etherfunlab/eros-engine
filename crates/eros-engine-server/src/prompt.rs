@@ -1276,11 +1276,12 @@ pub(crate) fn item_list(persona: &CompanionPersona, kind: ItemKind) -> Option<St
 }
 
 /// Parse a row's `metadata.action`. The stored object also holds the decided
-/// `response`, which is not part of the action and is removed before parsing;
-/// anything that does not parse reads as no action.
+/// `response` and who decided it (`decided_by`), which are not part of the
+/// action and are removed before parsing; anything that does not parse reads as no action.
 pub(crate) fn action_from_metadata(meta: Option<&serde_json::Value>) -> Option<UserAction> {
     let mut obj = meta?.get("action")?.as_object()?.clone();
     obj.remove("response");
+    obj.remove("decided_by");
     serde_json::from_value(serde_json::Value::Object(obj)).ok()
 }
 
@@ -12311,6 +12312,18 @@ mod tests {
             "（戳你）"
         );
         assert_eq!(user_text_with_action(None, None, "hi"), "hi");
+    }
+
+    #[test]
+    fn a_stored_action_parses_with_its_answer_and_its_source() {
+        let meta = serde_json::json!({
+            "action": {"type": "kiss", "response": "accept", "decided_by": "judge"}
+        });
+        assert_eq!(action_from_metadata(Some(&meta)), Some(UserAction::Kiss));
+        assert_eq!(
+            action_response_from_metadata(Some(&meta)),
+            Some(ActionResponse::Accept)
+        );
     }
 
     #[test]

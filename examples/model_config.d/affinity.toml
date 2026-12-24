@@ -54,6 +54,30 @@ max_tokens = 400
 #不要输出 JSON 以外的任何内容。
 #"""
 
+# ── 消息标签 (turn_signal) ─────────────────────────────────────────────────
+# OPT-IN。只在 [tasks.pde_decision] mode = "decisions" 且判官已配置(它的 filter_prompt)时读取:她的状态只在判官开着时保存。配了本块的 filter_prompt 就在她回复过的
+# 1:1 聊天轮结束后调用一次,给对方刚发的那条消息归类;引擎把结果记进她的状态,从下一轮起影响 [mood]。
+# 没有本块就不归类:她的状态只随时间和消息本身变化。回复不等它;下一条消息先到,这一次的结果就作废。
+#[tasks.turn_signal]
+#model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite"]
+#temperature = 0.2
+#max_tokens  = 60
+#filter_prompt = """
+#你在给对方刚发的这一条消息归类。读 [最近对话] 和 [用户最新消息]:只看用户这一条消息,上文只作参考。
+#只输出 JSON:{"signal":"…"},从下面选一个;拿不准就输出 {"signal":null}。
+#  affectionate 亲昵,表达在乎或喜欢; playful 逗弄、开玩笑、打闹(含假装威胁);
+#  vulnerable 示弱,不安,情绪脆弱; reassuring 安慰、肯定、给支持;
+#  cold 冷淡、抽离,话短而没有温度; distant 心不在焉,不想聊;
+#  conflict 真的在争吵,情绪升级,互相说伤人的话; hostile 单方面的攻击、嘲讽、重话;
+#  struggling 说自己压力大、累、撑不住;
+#  fear_separation 怕分开,怕对方离开或不在; fear_death 提到死亡、自杀、重大事故或生命危险;
+#  fear_concern 担心对方出事,想护着对方; fear_general 其他的害怕或受惊;
+#  neutral 平常的一句话,没有明显的情绪色彩("好""嗯""知道了")。
+#核心是害怕时优先选 fear_*;提到死亡或生命危险时优先选 fear_death。
+#不要输出 JSON 以外的任何内容。
+#"""
+
 # Activity judge: settles a date (docs/activities.md) in one call after it
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:

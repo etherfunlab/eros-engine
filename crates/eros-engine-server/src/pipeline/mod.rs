@@ -18,6 +18,7 @@ pub mod profile_rebuild;
 pub(crate) mod reaction;
 pub mod reasoning_call;
 pub(crate) mod scene;
+pub(crate) mod signal;
 pub mod snapshot;
 pub mod speech;
 pub mod story;

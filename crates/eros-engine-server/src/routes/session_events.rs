@@ -2577,7 +2577,7 @@ mod tests {
         let mut off = test_state(pool.clone());
         off.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
+                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"judge\"\nghosting = false\n",
             )
             .unwrap(),
         );
@@ -2616,7 +2616,7 @@ mod tests {
         let mut off = test_state(pool.clone());
         off.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
+                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"judge\"\nghosting = false\n",
             )
             .unwrap(),
         );
@@ -2854,7 +2854,7 @@ mod tests {
         let mut off = test_state(pool.clone());
         off.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
+                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"judge\"\nghosting = false\n",
             )
             .unwrap(),
         );
@@ -4850,6 +4850,7 @@ mod tests {
             .set_action_response(
                 asked,
                 eros_engine_core::types::ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 instance_id,
                 None,
                 Some(&eros_engine_store::events::NewEvent {
