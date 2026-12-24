@@ -10,7 +10,7 @@ on the HTTP surface changes here. The other notes for this release:
 
 The earlier baseline and migrations `0101–0103`, which together are the schema
 of v3.2.1 and v3.2.2, are folded into one `0000_baseline.sql`. The release's
-own migrations, `0104` to `0108`, are separate files after it. A fresh
+own migrations, `0104` to `0109`, are separate files after it. A fresh
 database installs from those files and needs nothing from you. The first
 `migrate` on an existing database rewrites its `_sqlx_migrations` bookkeeping
 (the rows at or under 103 become one baseline row); that rewrite leaves the
@@ -21,7 +21,7 @@ schema as it is.
 Swap images and run `migrate`, in the order of
 [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-order): every v3.2
 instance stops and a backup is made before `migrate` runs. `migrate` folds the
-history, then applies `0104` to `0108`. What those change is in the three
+history, then applies `0104` to `0109`. What those change is in the three
 guides above.
 
 The fold is bookkeeping only: no schema change, metadata-speed, idempotent. It
@@ -57,7 +57,7 @@ baseline's own guard aborts. A fresh database works either way.
 ## Rollback
 
 The fold changes no schema and no data. The release's migrations do, and
-`0107` drops tables: what the way back to v3.2 takes is in
+`0107` and `0109` drop tables: what the way back to v3.2 takes is in
 [rolling back](v3-3-insight-3-0.md#rolling-back).
 
 Once the history is folded, the `migrate` of a v3.2 image refuses the database

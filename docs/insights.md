@@ -346,7 +346,7 @@ Neither a deleted message nor an archive moves `updated_at`, so an [exported lev
 
 | Table | Scope |
 |-------|-------|
-| `user_metadata` (the user's [fame](affinity-model.md#fame) and the views reader's state; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view), `companion_insights_snapshot` | `user_id` |
+| `user_metadata` (the user's [fame](affinity-model.md#fame) and the views reader's state; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view) | `user_id` |
 | `companion_memories` | `user_id` (shared and private layers) |
 | `world_memories`, `world_states`, `world_enrollments`, `world_posts` (comments go with their post), `persona_story_insights`, `persona_story_memories`, `persona_story_events` | `owner_uid` |
 | `persona_philia_events`, `persona_philias`, `persona_friths` ([relations between her personas](world-system.md#relations-between-personas)) | the user's persona instances |

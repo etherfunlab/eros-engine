@@ -3808,7 +3808,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
   "user_id": "8d1f…",
   "erased_at": "2026-10-13T12:00:00.123456Z",
   "deleted": {
-    "chat_scene_state": 2, "companion_insights_snapshot": 0, "companion_memories": 63,
+    "chat_scene_state": 2, "companion_memories": 63,
     "persona_friths": 0, "persona_philia_events": 0, "persona_philias": 0,
     "persona_story_events": 0, "persona_story_insights": 0, "persona_story_memories": 0,
     "relationship_arcs": 2, "relationship_episodes": 12, "relationship_journal": 9,
