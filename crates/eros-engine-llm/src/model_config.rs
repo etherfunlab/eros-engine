@@ -9100,6 +9100,12 @@ temperature = 0.8
             assert!(err.contains(want), "{styles}: {err}");
         }
         assert!(parse("{ tone = \"default\", text = \"A\" }").is_err());
+        let other = ModelConfig::from_toml_str(
+            "[tasks.chat_voice]\nmodel = \"m\"\nstyles = [{ text = \" \" }]\n",
+        )
+        .unwrap();
+        let err = other.validate_styles().unwrap_err();
+        assert!(err.contains("chat_voice.styles[0].text"), "{err}");
     }
 
     #[test]
