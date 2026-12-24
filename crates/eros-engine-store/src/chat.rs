@@ -1401,9 +1401,9 @@ impl<'a> ChatRepo<'a> {
     }
 
     /// Write the decided response into the row's `metadata.action` (spec
-    /// 2026-10-05-chat-user-actions-design.md §3.3). A row without
-    /// `metadata.action` is left alone. Last write wins: a re-driven turn
-    /// re-decides.
+    /// 2026-10-05-chat-user-actions-design.md §3.3), with who decided it as
+    /// `decided_by` beside it. A row without `metadata.action` is left alone.
+    /// Last write wins: a re-driven turn re-decides.
     ///
     /// On a `gift` the same single statement keeps the persona's items in step
     /// (spec 2026-10-12-persona-items-and-gift-design.md §4.4): accepted, it
@@ -1446,6 +1446,7 @@ impl<'a> ChatRepo<'a> {
         &self,
         user_message_id: Uuid,
         response: eros_engine_core::types::ActionResponse,
+        decided_by: eros_engine_core::types::DecidedBy,
         instance_id: Uuid,
         journal_tz: Option<chrono_tz::Tz>,
         place: Option<&crate::events::NewEvent<'_>>,
@@ -1495,7 +1496,8 @@ impl<'a> ChatRepo<'a> {
         sqlx::query(
             "WITH upd AS ( \
                  UPDATE engine.chat_messages \
-                    SET metadata = jsonb_set(metadata, '{action,response}', to_jsonb($2::text)) \
+                    SET metadata = jsonb_set(jsonb_set(metadata, '{action,response}', to_jsonb($2::text)), \
+                                             '{action,decided_by}', to_jsonb($3::text)) \
                   WHERE id = $1 AND metadata ? 'action' \
                  RETURNING id, session_id, metadata -> 'action' AS a \
              ), ins AS ( \
@@ -1518,6 +1520,7 @@ impl<'a> ChatRepo<'a> {
         )
         .bind(user_message_id)
         .bind(response.as_str())
+        .bind(decided_by.as_str())
         .execute(&mut *tx)
         .await?;
         if response == ActionResponse::Accept {
@@ -4516,6 +4519,7 @@ mod tests {
                 .set_action_response(
                     id,
                     response,
+                    eros_engine_core::types::DecidedBy::Judge,
                     instance_id,
                     None,
                     None,
@@ -4560,6 +4564,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4571,6 +4576,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4601,6 +4607,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -4624,6 +4631,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4660,6 +4668,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4687,6 +4696,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Refuse,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4717,7 +4727,16 @@ mod tests {
 
         for response in [ActionResponse::Accept, ActionResponse::Refuse] {
             ChatRepo { pool: &pool }
-                .set_action_response(id, response, s.instance_id.unwrap(), None, None, None, None)
+                .set_action_response(
+                    id,
+                    response,
+                    eros_engine_core::types::DecidedBy::Judge,
+                    s.instance_id.unwrap(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .await
                 .unwrap();
         }
@@ -4744,6 +4763,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -4780,6 +4800,7 @@ mod tests {
         repo.set_action_response(
             accepted,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             a.instance_id.unwrap(),
             None,
             None,
@@ -4791,6 +4812,7 @@ mod tests {
         repo.set_action_response(
             refused,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             b.instance_id.unwrap(),
             None,
             None,
@@ -4884,6 +4906,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 instance,
                 None,
                 Some(&place),
@@ -4936,6 +4959,7 @@ mod tests {
         repo.set_action_response(
             refused,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&place("refused")),
@@ -4951,6 +4975,7 @@ mod tests {
         repo.set_action_response(
             dated,
             ActionResponse::Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&place("dated")),
@@ -5016,9 +5041,18 @@ mod tests {
         };
         // A second write of the same turn changes nothing.
         for _ in 0..2 {
-            repo.set_action_response(custom, Accept, instance, None, Some(&place), None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                custom,
+                Accept,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                Some(&place),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
         assert_eq!(
             events_of(&pool, "custom_together").await,
@@ -5032,6 +5066,7 @@ mod tests {
         repo.set_action_response(
             jog,
             Accept,
+            eros_engine_core::types::DecidedBy::Judge,
             instance,
             None,
             Some(&NewEvent {
@@ -5132,36 +5167,99 @@ mod tests {
             (malformed, Accept),
             (no_action, Accept),
         ] {
-            repo.set_action_response(id, response, instance, None, None, None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                id,
+                response,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
         assert!(journal().await.is_empty());
 
         // A re-driven turn accepts the same give twice: one row.
         for _ in 0..2 {
-            repo.set_action_response(named_give, Accept, instance, None, None, None, None)
-                .await
-                .unwrap();
+            repo.set_action_response(
+                named_give,
+                Accept,
+                eros_engine_core::types::DecidedBy::Judge,
+                instance,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         }
-        repo.set_action_response(plain_give, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
-        repo.set_action_response(dress, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
-        repo.set_action_response(tip, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            plain_give,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        repo.set_action_response(
+            dress,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        repo.set_action_response(
+            tip,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let day_before = crate::journal::local_date(Utc::now(), Some(Tokyo));
-        repo.set_action_response(kiss, Accept, instance, Some(Tokyo), None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            kiss,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            Some(Tokyo),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let day_after = crate::journal::local_date(Utc::now(), Some(Tokyo));
         // Only the first accepted kiss counts.
-        repo.set_action_response(later_kiss, Accept, instance, None, None, None, None)
-            .await
-            .unwrap();
+        repo.set_action_response(
+            later_kiss,
+            Accept,
+            eros_engine_core::types::DecidedBy::Judge,
+            instance,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         let row = |key: String, kind: &str, summary: &str, message: Uuid| {
             (key, kind.to_string(), summary.to_string(), Some(message))
@@ -5219,6 +5317,7 @@ mod tests {
             repo.set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -5253,6 +5352,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,
@@ -7354,6 +7454,7 @@ mod tests {
         repo.set_action_response(
             id,
             ActionResponse::Refuse,
+            eros_engine_core::types::DecidedBy::Judge,
             s.instance_id.unwrap(),
             None,
             None,
@@ -7375,6 +7476,73 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn set_action_response_writes_who_decided_beside_the_answer(pool: PgPool) {
+        use eros_engine_core::types::{ActionResponse, DecidedBy};
+        let s = throwaway_session(&pool).await;
+        let insert = |meta: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                     VALUES ($1, 'user', '', $2::jsonb) RETURNING id",
+                )
+                .bind(s.id)
+                .bind(meta)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let id = insert(r#"{"action":{"type":"hug"},"other":1}"#).await;
+        let plain = insert(r#"{"other":1}"#).await;
+        let repo = ChatRepo { pool: &pool };
+        let meta_of = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, serde_json::Value>(
+                    "SELECT metadata FROM engine.chat_messages WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        for (response, by, stored) in [
+            (
+                ActionResponse::Refuse,
+                DecidedBy::TasteRoll,
+                serde_json::json!({"type": "hug", "response": "refuse", "decided_by": "taste_roll"}),
+            ),
+            (
+                ActionResponse::Accept,
+                DecidedBy::Judge,
+                serde_json::json!({"type": "hug", "response": "accept", "decided_by": "judge"}),
+            ),
+        ] {
+            for row in [id, plain] {
+                repo.set_action_response(
+                    row,
+                    response,
+                    by,
+                    s.instance_id.unwrap(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            }
+            assert_eq!(
+                meta_of(id).await,
+                serde_json::json!({"other": 1, "action": stored})
+            );
+            assert_eq!(meta_of(plain).await, serde_json::json!({"other": 1}));
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn set_action_response_leaves_a_row_without_an_action_alone(pool: PgPool) {
         use eros_engine_core::types::ActionResponse;
         let s = throwaway_session(&pool).await;
@@ -7390,6 +7558,7 @@ mod tests {
             .set_action_response(
                 id,
                 ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 s.instance_id.unwrap(),
                 None,
                 None,

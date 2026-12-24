@@ -4850,6 +4850,7 @@ mod tests {
             .set_action_response(
                 asked,
                 eros_engine_core::types::ActionResponse::Accept,
+                eros_engine_core::types::DecidedBy::Judge,
                 instance_id,
                 None,
                 Some(&eros_engine_store::events::NewEvent {

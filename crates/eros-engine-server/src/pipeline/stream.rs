@@ -3232,6 +3232,31 @@ fn apply_forced_accept(plan: &mut eros_engine_core::types::ActionPlan, accepted:
     }
 }
 
+/// Who settled the turn's answer: the first that holds, in parameter order,
+/// and `Default` when none does. A rule outranks a roll, since it would have
+/// refused whatever the roll said; `judge` is the judge's own answer.
+fn decided_by(
+    rule: bool,
+    period_roll: bool,
+    habit_roll: bool,
+    taste_roll: bool,
+    goodwill_roll: bool,
+    judge: bool,
+) -> eros_engine_core::types::DecidedBy {
+    use eros_engine_core::types::DecidedBy;
+    [
+        (rule, DecidedBy::Rule),
+        (period_roll, DecidedBy::PeriodRoll),
+        (habit_roll, DecidedBy::HabitRoll),
+        (taste_roll, DecidedBy::TasteRoll),
+        (goodwill_roll, DecidedBy::GoodwillRoll),
+        (judge, DecidedBy::Judge),
+    ]
+    .into_iter()
+    .find_map(|(holds, by)| holds.then_some(by))
+    .unwrap_or(DecidedBy::Default)
+}
+
 /// A user message this soon after her previous reply is a quick reply, and
 /// one that is at least the sixth within ten minutes is part of a hot
 /// conversation (spec 2026-12-20-need-system-2-0-design.md §7.2).
@@ -3272,7 +3297,8 @@ fn accepted_together(
     }
 }
 
-/// Store the turn's decided `response` on its user row. An accepted together
+/// Store the turn's decided `response` on its user row, with who decided it.
+/// An accepted together
 /// action outside a date's sub-session also places its event, keyed on the
 /// user row and starting now, in the same write (spec 2026-11-20-together-
 /// actions-state-in-picture-and-genome-routes-design.md §5). The two share one
@@ -3296,10 +3322,12 @@ fn accepted_together(
 /// The same transaction moves the user's fame by the stored answer;
 /// `fame_accept` is what an accept of this action adds, `None` for an action
 /// that moves none (spec 2026-12-19-fame-design.md §4).
+#[allow(clippy::too_many_arguments)]
 async fn store_action_response(
     chat_repo: &ChatRepo<'_>,
     user_msg: &PersistedUserMessage,
     response: eros_engine_core::types::ActionResponse,
+    decided_by: eros_engine_core::types::DecidedBy,
     on_date: bool,
     relationship: Option<Uuid>,
     tuning: &eros_engine_core::affinity::AffinityTuning,
@@ -3326,6 +3354,7 @@ async fn store_action_response(
         .set_action_response(
             user_msg.user_message_id,
             response,
+            decided_by,
             user_msg.instance_id,
             user_msg.user_locale.timezone,
             place.as_ref(),
@@ -7266,6 +7295,23 @@ pub(crate) fn run_stream_with(
         // the response.
         apply_forced_refusal(&mut plan, refused_before_judge);
         apply_forced_accept(&mut plan, accepted_before_judge);
+        let judge_answered = pde_run
+            .as_ref()
+            .and_then(|r| r.verdict.as_ref())
+            .is_some_and(|v| v.action_response.is_some());
+        let turn_decided_by = decided_by(
+            strip_refused
+                || together_refused
+                || world_refused
+                || vehicle_refused
+                || date_refused
+                || status_refused,
+            period_refused,
+            give_refused,
+            taste_roll.is_some(),
+            goodwill_action.is_some(),
+            judge_answered,
+        );
 
         // A photo she let the user take, a strip she let happen, a dance or a
         // together action she accepted comes back as her picture after her
@@ -8654,6 +8700,7 @@ pub(crate) fn run_stream_with(
                             &chat_repo,
                             &user_msg,
                             response,
+                            turn_decided_by,
                             on_date,
                             status_session,
                             &state.config.affinity_tuning,
@@ -9238,6 +9285,7 @@ pub(crate) fn run_stream_with(
                                 // The stored accept moves fame (spec
                                 // 2026-12-19-fame-design.md §4).
                                 fame_accept,
+                                decided_by: turn_decided_by,
                             },
                             now,
                         )
@@ -9278,6 +9326,7 @@ pub(crate) fn run_stream_with(
                         &chat_repo,
                         &user_msg,
                         response,
+                        turn_decided_by,
                         on_date,
                         status_session,
                         &state.config.affinity_tuning,
@@ -36898,6 +36947,7 @@ data: [DONE]\n\n"
                     place: "海边",
                     content: "看海",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 chrono::Utc::now(),
             )
@@ -39577,6 +39627,177 @@ data: [DONE]\n\n"
 
     // ── The dance roll and dance styles on the turn (spec
     // 2026-11-28-dance-styles-design.md §6, §7) ──
+
+    #[test]
+    fn decided_by_is_the_first_source_that_settled() {
+        use eros_engine_core::types::DecidedBy;
+        let cases = [
+            ([true, true, true, true, true, true], DecidedBy::Rule),
+            ([false, true, true, true, true, true], DecidedBy::PeriodRoll),
+            ([false, false, true, true, true, true], DecidedBy::HabitRoll),
+            (
+                [false, false, false, true, true, true],
+                DecidedBy::TasteRoll,
+            ),
+            (
+                [false, false, false, false, true, true],
+                DecidedBy::GoodwillRoll,
+            ),
+            ([false, false, false, false, false, true], DecidedBy::Judge),
+            ([false; 6], DecidedBy::Default),
+        ];
+        for ([rule, period, habit, taste, goodwill, judge], want) in cases {
+            assert_eq!(
+                decided_by(rule, period, habit, taste, goodwill, judge),
+                want
+            );
+        }
+    }
+
+    /// The `response` and `decided_by` stored on the turn's user row.
+    async fn stored_answer(pool: &PgPool, umid: Uuid) -> (String, String) {
+        sqlx::query_as(
+            "SELECT metadata->'action'->>'response', metadata->'action'->>'decided_by' \
+               FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// One action turn on `art`, the judge answering `verdict` (or HTTP
+    /// `status`), and what it stored.
+    async fn answered_turn(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        art: Option<serde_json::Value>,
+        verdict: serde_json::Value,
+        status: u16,
+    ) -> (String, String) {
+        let (_, _, umid) =
+            run_action_turn_in(pool, action, None, &[], &[], art, verdict, status).await;
+        stored_answer(pool, umid).await
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_stored_answer_names_its_source(pool: PgPool) {
+        use eros_engine_core::types::{GivenItem, UserAction};
+        let answering = |response: &str| {
+            serde_json::json!({
+                "action": "reply_text", "inner_state": "", "action_response": response
+            })
+        };
+        let owned = |(a, b): (&str, &str)| (a.to_string(), b.to_string());
+
+        for (action, verdict, status, want) in [
+            (
+                UserAction::Strip,
+                answering("accept"),
+                200,
+                ("refuse", "rule"),
+            ),
+            (
+                UserAction::Kiss,
+                answering("refuse"),
+                200,
+                ("refuse", "judge"),
+            ),
+            (
+                UserAction::Kiss,
+                answering("accept"),
+                500,
+                ("accept", "default"),
+            ),
+            (
+                UserAction::Kiss,
+                serde_json::json!({"action": "reply_text", "inner_state": ""}),
+                200,
+                ("accept", "default"),
+            ),
+        ] {
+            let got = answered_turn(&pool, action.clone(), None, verdict, status).await;
+            assert_eq!(got, owned(want), "{action:?} {status}");
+        }
+
+        for _ in 0..8 {
+            let (response, by) = answered_turn(
+                &pool,
+                give_of(GivenItem::Cigarette),
+                Some(serde_json::json!({"smoking": false})),
+                answering("accept"),
+                200,
+            )
+            .await;
+            let want = if response == "refuse" {
+                "habit_roll"
+            } else {
+                "judge"
+            };
+            assert_eq!(by, want, "give: {response}");
+        }
+
+        let day = 24 * 60;
+        let period = [ev("period", 28 * day + 60, -(25 * day + 60))];
+        for _ in 0..8 {
+            let (_, _, umid) = run_together_turn_mock(
+                &pool,
+                UserAction::sex_together(),
+                Some("accept"),
+                "reply_text",
+                true,
+                &period,
+                false,
+                Some(serde_json::json!({"gender": "female"})),
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, umid).await;
+            let want = if response == "refuse" {
+                "period_roll"
+            } else {
+                "judge"
+            };
+            assert_eq!(by, want, "period: {response}");
+        }
+
+        for _ in 0..8 {
+            let (_, _, umid) = run_together_turn_mock(
+                &pool,
+                UserAction::ask_dancing(),
+                Some("refuse"),
+                "reply_text",
+                true,
+                &[],
+                false,
+                Some(serde_json::json!({"dance": "love"})),
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, umid).await;
+            let want = if response == "accept" {
+                "taste_roll"
+            } else {
+                "judge"
+            };
+            assert_eq!(by, want, "dance: {response}");
+        }
+
+        // Every affinity row this database creates from here on starts at
+        // the bottom of goodwill.
+        sqlx::query("ALTER TABLE engine.companion_affinity ALTER COLUMN goodwill SET DEFAULT -1.0")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for _ in 0..8 {
+            let (response, by) =
+                answered_turn(&pool, UserAction::Hug, None, answering("accept"), 200).await;
+            let want = if response == "refuse" {
+                "goodwill_roll"
+            } else {
+                "judge"
+            };
+            assert_eq!(by, want, "hug: {response}");
+        }
+    }
 
     #[test]
     fn apply_forced_accept_turns_only_a_refusal() {

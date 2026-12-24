@@ -1562,6 +1562,7 @@ pub(crate) mod testutil {
                     place: "海边",
                     content: "散步",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 at,
             )
@@ -1640,6 +1641,7 @@ pub(crate) mod testutil {
                     place: "海边",
                     content: "散步",
                     fame_accept: None,
+                    decided_by: eros_engine_core::types::DecidedBy::Judge,
                 },
                 chrono::Utc::now(),
             )

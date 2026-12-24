@@ -4911,6 +4911,18 @@ data: [DONE]\n\n";
         assert!(plain.get("protection").is_none(), "{plain}");
     }
 
+    #[test]
+    fn the_history_view_reads_an_action_that_names_its_source() {
+        let stored = serde_json::json!({
+            "type": "kiss", "response": "accept", "decided_by": "judge"
+        });
+        let view = UserActionView::from_metadata_action(&stored).expect("parses");
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            serde_json::json!({"type": "kiss", "response": "accept"})
+        );
+    }
+
     /// §5.1: each malformed name is refused.
     #[test]
     fn sex_together_rejects_bad_names() {
