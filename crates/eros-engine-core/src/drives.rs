@@ -537,6 +537,34 @@ pub struct Turn<'a> {
     pub replied: bool,
 }
 
+/// `state` after the label of a message sent at `at`: the label's deltas,
+/// habituated over its repeats among the recent labels, and the label recorded.
+pub fn apply_label(state: &State, label: Label, at: DateTime<Utc>) -> State {
+    let mut s = sanitized(state);
+    let repeats = recent_labels(&s.labels, at).filter(|l| *l == label).count();
+    let habituation = HABITUATION_FACTOR.powi(repeats as i32);
+    for &(dim, nominal) in label.deltas() {
+        let mut d = (nominal * habituation).clamp(-LABEL_DELTA_MAX, LABEL_DELTA_MAX);
+        if dim == Dim::Fear && label.is_fear() {
+            d = d.min(FEAR_LABEL_CAP - s.fear_run).max(0.0);
+            s.fear_run += d;
+        }
+        apply_from_message(&mut s, &[(dim, d)]);
+    }
+    if label.is_soothing() {
+        apply_deltas(
+            &mut s,
+            &[
+                (Dim::Anxiety, MSG_ANXIETY_COMP * habituation),
+                (Dim::Irritability, MSG_IRRITABILITY_COMP * habituation),
+            ],
+        );
+    }
+    s.labels.insert(0, Labelled { label, at });
+    s.labels.truncate(LABELS_KEPT);
+    s
+}
+
 /// `state`, as of the previous message at `since`, after the message of
 /// `turn` (spec §8.3). Time between the two is not applied here: fold to
 /// `turn.at` with [`advance`] first.
@@ -564,29 +592,7 @@ pub fn apply_turn(state: &State, since: DateTime<Utc>, turn: &Turn) -> State {
         }
     }
     if let Some(label) = turn.label {
-        let repeats = recent_labels(&s.labels, turn.at)
-            .filter(|l| *l == label)
-            .count();
-        let habituation = HABITUATION_FACTOR.powi(repeats as i32);
-        for &(dim, nominal) in label.deltas() {
-            let mut d = (nominal * habituation).clamp(-LABEL_DELTA_MAX, LABEL_DELTA_MAX);
-            if dim == Dim::Fear && label.is_fear() {
-                d = d.min(FEAR_LABEL_CAP - s.fear_run).max(0.0);
-                s.fear_run += d;
-            }
-            apply_from_message(&mut s, &[(dim, d)]);
-        }
-        if label.is_soothing() {
-            apply_deltas(
-                &mut s,
-                &[
-                    (Dim::Anxiety, MSG_ANXIETY_COMP * habituation),
-                    (Dim::Irritability, MSG_IRRITABILITY_COMP * habituation),
-                ],
-            );
-        }
-        s.labels.insert(0, Labelled { label, at: turn.at });
-        s.labels.truncate(LABELS_KEPT);
+        s = apply_label(&s, label, turn.at);
     }
     apply_deltas(&mut s, turn.accepted);
     s.replied = turn.replied;
@@ -1828,5 +1834,93 @@ mod tests {
         let json = serde_json::json!({ "base": rest.base, "mood": rest.mood });
         assert_eq!(serde_json::from_value::<State>(json).unwrap(), rest);
         assert!(rest.replied && rest.labels.is_empty() && rest.fear_run == 0.0);
+    }
+
+    #[test]
+    fn a_labelled_turn_is_the_plain_turn_then_the_label() {
+        let at = minute(60);
+        let since = minute(57);
+        let labelled = |label, ago| Labelled {
+            label,
+            at: at - chrono::Duration::minutes(ago),
+        };
+        let mut anxious = with(Dim::Anxiety, 0.7, 0.3);
+        anxious.labels = vec![labelled(Label::Conflict, 3), labelled(Label::Conflict, 9)];
+        let mut afraid = State::at_rest(0);
+        afraid.fear_run = 0.55;
+        afraid.labels = vec![labelled(Label::FearDeath, 2)];
+        let every = [
+            Label::Affectionate,
+            Label::Playful,
+            Label::Vulnerable,
+            Label::Reassuring,
+            Label::Cold,
+            Label::Conflict,
+            Label::Distant,
+            Label::Struggling,
+            Label::Hostile,
+            Label::FearSeparation,
+            Label::FearDeath,
+            Label::FearConcern,
+            Label::FearGeneral,
+            Label::Neutral,
+        ];
+        for s in [State::at_rest(0), anxious, afraid] {
+            let plain = Turn {
+                quick_reply: true,
+                hot_conversation: true,
+                accepted: &[],
+                ..turn(at)
+            };
+            for label in every {
+                let whole = Turn {
+                    label: Some(label),
+                    ..plain
+                };
+                assert_eq!(
+                    apply_turn(&s, since, &whole),
+                    apply_label(&apply_turn(&s, since, &plain), label, at),
+                    "{label:?} on {s:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn apply_label_records_the_label_and_habituates() {
+        let rest = State::at_rest(0);
+        let once = apply_label(&rest, Label::Playful, minute(0));
+        assert_eq!(
+            once.labels[0],
+            Labelled {
+                label: Label::Playful,
+                at: minute(0)
+            }
+        );
+        let twice = apply_label(&once, Label::Playful, minute(2));
+        assert!(twice.base.play - once.base.play < once.base.play - rest.base.play);
+
+        let nine = (0..9).fold(rest, |s, n| apply_label(&s, Label::Neutral, minute(n)));
+        assert_eq!(nine.labels.len(), 8);
+        assert_eq!(nine.labels[0].at, minute(8));
+    }
+
+    #[test]
+    fn apply_label_keeps_the_fear_cap_and_leaves_replied_alone() {
+        let mut s = State::at_rest(0);
+        s.replied = false;
+        s.base.anxiety = f64::NAN;
+        for n in 0..5 {
+            s = apply_label(&s, Label::FearDeath, minute(n));
+            assert!(s.fear_run <= 0.60, "{}", s.fear_run);
+        }
+        assert!(!s.replied);
+
+        let mut bad = State::at_rest(0);
+        bad.base.play = f64::NAN;
+        assert_eq!(
+            apply_label(&bad, Label::Neutral, minute(0)),
+            apply_label(&State::at_rest(0), Label::Neutral, minute(0))
+        );
     }
 }
