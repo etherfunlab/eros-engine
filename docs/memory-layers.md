@@ -42,7 +42,9 @@ And what reaches a 1:1 prompt:
 | Anniversary lines under `[now]` | The journal's recurring rows |
 
 How much of it reaches the prompt is set by the request's `memory_scope` and,
-within that, by the relationship's affinity ([Affinity gate](#affinity-gate)).
+within that, by the relationship's affinity ([Affinity gate](#affinity-gate)),
+except for parts a voice call froze at its first turn
+([Voice turns](#voice-turns)).
 
 ## Shared and private
 
@@ -94,15 +96,24 @@ each round of the world director reads the 15 newest shared memories, limits
 included. No affinity gate and no `memory_scope` applies to that read. It takes
 no private memory.
 
-What the director writes reaches the personas as `[world_memories]`, which
-follows neither `memory_scope` nor the [affinity gate](#affinity-gate). A shared
-memory can therefore colour what a tier 1 persona says, or a turn under `none`.
+What the director writes in that round reaches the personas in three ways:
+
+- `[world_memories]`, in 1:1 and group prompts;
+- [what they are to each other](world-system.md#relations-between-personas),
+  the last meeting included: `[acquaintances]` in a 1:1 prompt, the lines about
+  the other members in a group;
+- [World Town](world-system.md#world-town) posts, for a user with the town on,
+  which the user's other personas read when they comment.
+
+None of the three follows `memory_scope` or the [affinity gate](#affinity-gate).
+A shared memory can therefore colour what a tier 1 persona says, or a turn under
+`none`.
 
 With [World Stories](world-system.md#feeding-world-memories) on, the director
 also reads each persona's recent story events, and the story director writes
 those from that persona's recent chat with the user, among other inputs. No
-private memory is passed on that way, but something the user said to one persona
-can show in what another is told.
+memory row of the private layer is read, but what the user told one persona,
+situation and health included, can show in what another is told.
 
 ## Storage
 
