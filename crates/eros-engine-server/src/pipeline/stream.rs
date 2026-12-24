@@ -486,6 +486,7 @@ use uuid::Uuid;
 
 use eros_engine_core::pde;
 use eros_engine_core::types::{ActionType, DecisionInput, Event};
+use eros_engine_llm::model_config::PdeMode;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::error_handling::ErrorHandlingRepo;
@@ -3781,6 +3782,53 @@ fn goodwill_ghost(
         && eros_engine_core::goodwill::ghosts(goodwill, roll)
 }
 
+/// Whether a turn whose score ghosts stays unanswered under `mode =
+/// "decisions"` (spec 2026-12-24-pde-2-0-and-reasoning-readiness-design.md
+/// §4.2): `None` when no roll is made, since the turn is not a text turn,
+/// ghosting is off, she owes a reply, goodwill just carried her past her
+/// offline ghost, or `decision` (the hard-safety protections and the score)
+/// is to reply; otherwise whether `roll` lands under `chance`, `true` meaning
+/// she stays silent.
+fn score_ghost(
+    decision: eros_engine_core::ghost::GhostDecision,
+    chance: f64,
+    roll: f64,
+    text_turn: bool,
+    ghosting: bool,
+    owed: bool,
+    offline_reply: bool,
+) -> Option<bool> {
+    (text_turn
+        && ghosting
+        && !owed
+        && !offline_reply
+        && decision == eros_engine_core::ghost::GhostDecision::Ghost)
+        .then_some(roll < chance)
+}
+
+/// `inputs` with the score roll of [`score_ghost`]: the chance it was held to
+/// and what it decided, both absent on a turn that made none.
+fn with_ghost_roll(
+    mut inputs: serde_json::Value,
+    chance: f64,
+    rolled: Option<bool>,
+) -> serde_json::Value {
+    if let Some(silent) = rolled {
+        inputs["ghost_chance"] = chance.into();
+        inputs["ghost_roll"] = if silent { "ghost" } else { "reply" }.into();
+    }
+    inputs
+}
+
+/// `companion_decision_events.status` of a turn that asked the judge nothing.
+const NOT_ASKED: &str = "not_asked";
+
+/// The audit `payload` of a [`NOT_ASKED`] row: the per-turn roll, `null` when
+/// the dice were not rolled.
+fn not_asked_payload(nudges: Option<eros_engine_core::types::TurnNudges>) -> serde_json::Value {
+    serde_json::json!({ "nudges": nudges })
+}
+
 /// What a goodwill ghost writes. It is her choice, so it reads as a judge
 /// ghost does: the user row is marked ghosted and read, and the silence goes
 /// through the ghost accounting with cause `goodwill`. Each write is logged
@@ -6706,6 +6754,11 @@ pub(crate) fn run_stream_with(
         // A deployment with the ghosting switch off never goes silent, and
         // neither does she on a date: she is with the user.
         let ghosting = state.model_config.pde_ghosting_enabled() && !on_date;
+        // The turn's contract (spec 2026-12-24-pde-2-0-and-reasoning-
+        // readiness-design.md §4), with or without a judge prompt, and
+        // whether there is one.
+        let mode = state.model_config.pde_mode();
+        let judge_on = state.model_config.pde_enabled();
         // What a goodwill roll decided this turn, for the decision audit
         // (spec 2026-12-13-water-group-and-goodwill-design.md §5).
         let mut goodwill_roll: Option<&'static str> = None;
@@ -6751,6 +6804,21 @@ pub(crate) fn run_stream_with(
             let (attempts, gateways) = split_failures_typed(&[]);
             yield build_final_frame(false, None, user_msg.tier.clone(), 0, 0, attempts, gateways);
             return;
+        }
+        // The read receipt of a `decisions` turn (spec 2026-12-24-pde-2-0-and-
+        // reasoning-readiness-design.md §4.3): she has the message in hand from
+        // here on, whether or not a judge is asked and whether or not she
+        // answers. Spawned, never awaited: a failure costs only the timestamp.
+        // A `legacy` turn's is stamped as its judge starts.
+        if mode == PdeMode::Decisions {
+            let pool = state.pool.clone();
+            let id = user_msg.user_message_id;
+            tokio::spawn(async move {
+                let repo = ChatRepo { pool: &pool };
+                if let Err(e) = repo.mark_user_message_consumed(id).await {
+                    tracing::warn!("stream: read receipt for {id} failed: {e}");
+                }
+            });
         }
         // An offline stretch that ended with a user message ghosted inside
         // it and no reply since, and a false alarm told here and not yet
@@ -6808,13 +6876,11 @@ pub(crate) fn run_stream_with(
             scare.is_some(),
             date_back.is_some(),
         );
-        let permitted = eros_engine_core::ghost::ghost_permitted(
-            &affinity,
-            eros_engine_core::ghost::GhostSignals {
-                message_count: input.signals.message_count,
-                hours_since_last_ghost: input.signals.hours_since_last_ghost,
-            },
-        );
+        let ghost_signals = eros_engine_core::ghost::GhostSignals {
+            message_count: input.signals.message_count,
+            hours_since_last_ghost: input.signals.hours_since_last_ghost,
+        };
+        let permitted = eros_engine_core::ghost::ghost_permitted(&affinity, ghost_signals);
         if goodwill_ghost(
             affinity.goodwill,
             rand::thread_rng().gen(),
@@ -6844,6 +6910,23 @@ pub(crate) fn run_stream_with(
             yield build_final_frame(false, None, user_msg.tier.clone(), 0, 0, attempts, gateways);
             return;
         }
+        // Under `decisions` a turn whose score ghosts is rolled against
+        // `ghost_chance` (spec 2026-12-24-pde-2-0-and-reasoning-readiness-
+        // design.md §4.2); under `legacy` the judge or the rule engine
+        // decides silence.
+        let ghost_roll = match mode {
+            PdeMode::Decisions => score_ghost(
+                eros_engine_core::ghost::decide(&affinity, ghost_signals),
+                state.model_config.pde_ghost_chance(),
+                rand::thread_rng().gen(),
+                !action_turn && !force_image,
+                ghosting,
+                owed,
+                offline_reply,
+            ),
+            PdeMode::Legacy => None,
+        };
+        let score_ghosted = ghost_roll == Some(true);
         let event_judge = crate::prompt::events_judge_text(
             &current,
             offline.as_ref(),
@@ -6886,7 +6969,12 @@ pub(crate) fn run_stream_with(
         let req_image = user_msg.image.as_ref();
         let image_executor_available =
             image_capability_available(req_image.is_some(), &state.model_config);
-        let resolved_pde = state.model_config.resolve_pde();
+        // The `legacy` judge, asked on every turn of that mode. Not resolved
+        // under `decisions`: resolving advances the round-robin model cursor.
+        let resolved_pde = match mode {
+            PdeMode::Legacy => state.model_config.resolve_pde(),
+            PdeMode::Decisions => None,
+        };
         // The scene director, on a turn outside a date's session (spec
         // 2026-12-03-scene-director-and-secretary-design.md §4.2).
         let scene_director = (!on_date)
@@ -6919,7 +7007,8 @@ pub(crate) fn run_stream_with(
         // input filter below (which previously fetched its own), the scene
         // director's `[最近对话]` AND the image composer's `[最近场景]`.
         // Fetched whenever any of them can need it this turn: a judge turn
-        // (`resolved_pde` — already None on tips), a forced image turn, or a
+        // (`resolved_pde` — already None on tips; under `decisions`, one with
+        // a judge configured), a forced image turn, or a
         // turn the scene director runs (spec 2026-12-03-scene-director-and-
         // secretary-design.md §4.2). The composer generates from the recent
         // scene now that no seed exists, so a forced image with the judge
@@ -6939,6 +7028,7 @@ pub(crate) fn run_stream_with(
             || force_image
             || picture_turn
             || scene_director.is_some()
+            || (mode == PdeMode::Decisions && judge_on)
         {
             build_input_filter_transcript(
                 &chat_repo,
@@ -7147,9 +7237,10 @@ pub(crate) fn run_stream_with(
         // known and run while the judge runs, the whole chain under one
         // `pde_scene` deadline (spec 2026-12-03-scene-director-and-secretary-
         // design.md §4.2, §4.3). Joined in the reply arm; a turn that ends
-        // before it drops the guard, which aborts the call.
+        // before it drops the guard, which aborts the call, and a turn the
+        // score roll leaves unanswered starts none.
         let mut director_call: AbortOnDrop<crate::pipeline::scene::Directed> =
-            match scene_director.clone() {
+            match scene_director.clone().filter(|_| !score_ghosted) {
                 Some(c) => {
                     let state_c = state.clone();
                     let persona_c = input.persona.clone();
@@ -7183,8 +7274,8 @@ pub(crate) fn run_stream_with(
                 }
                 None => AbortOnDrop(None),
             };
-        let (mut plan, pde_run): (eros_engine_core::types::ActionPlan, Option<PdeDecisionRun>) =
-            match resolved_pde.as_ref() {
+        let (mut plan, pde_run): (eros_engine_core::types::ActionPlan, Option<PdeDecisionRun>) = match mode {
+            PdeMode::Legacy => match resolved_pde.as_ref() {
                 Some(p) => {
                     let ctx = build_pde_ctx_decided(
                         &pde_transcript,
@@ -7274,7 +7365,26 @@ pub(crate) fn run_stream_with(
                     (plan, Some(run))
                 }
                 None => (pde::decide(&input), None), // feature off
-            };
+            },
+            PdeMode::Decisions => {
+                let action = if score_ghosted {
+                    ActionType::Ghost
+                } else {
+                    ActionType::ReplyText
+                };
+                let plan = pde::plan_for(
+                    &input,
+                    action,
+                    vec![],
+                    None,
+                    None,
+                    eros_engine_core::types::ImageRef::Face,
+                    None,
+                    decided_before_judge,
+                );
+                (plan, None)
+            }
+        };
         // What the judge read the user's message as.
         let signal = pde_run
             .as_ref()
@@ -7656,55 +7766,104 @@ pub(crate) fn run_stream_with(
         // reach this turn's `final` frame as well as its own audit row. Hoisted
         // here because the audit write below moves `run` into a spawned task.
         let mut pde_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
-        // Best-effort audit — only when the judge ran; logs the FINAL acted action.
-        if let Some(run) = pde_run {
-            pde_failures = run.failures.clone();
-            let (pde_llm_attempts, pde_gateway_errors) = split_failures(&run.failures);
-            let pool = state.pool.clone();
-            let run_id = uuid::Uuid::new_v4(); // fresh per-run id (spec §8.2)
-            let ev_user = user_msg.user_id;
-            let ev_session = user_msg.session_id;
-            let ev_msg = user_msg.user_message_id;
-            let status = run.status.as_str();
-            let acted = plan.action_type;
-            let audited_mode = plan.reply_mode;
-            // Snapshot of the affinity state the judge's payload was built
-            // from (issue #254). The prompt carries only the buckets; this row
-            // keeps the numbers, and the fame an action turn read (spec
-            // 2026-12-19-fame-design.md §7).
-            let inputs = Some(pde_inputs_snapshot(
-                &input.affinity,
-                prior_needs.as_ref(),
-                fame,
-                goodwill_roll,
-                accept_chance,
-                refuse_chance,
-            ));
-            tokio::spawn(async move {
-                let proposed = run.verdict.as_ref().map(|v| v.action.as_str());
-                let payload = pde_audit_payload(&run, audited_mode, audited_nudges);
-                let action_str = action_type_audit_str(acted);
-                let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
-                if let Err(e) = repo
-                    .record(eros_engine_store::decision::DecisionEventInsert {
-                        llm_attempts: pde_llm_attempts,
-                        gateway_errors: pde_gateway_errors,
-                        run_id,
-                        user_id: ev_user,
-                        session_id: Some(ev_session),
-                        message_id: Some(ev_msg),
-                        status,
-                        action: Some(action_str),
-                        proposed_action: proposed,
-                        payload,
-                        inputs,
-                        generation_id: run.generation_id.as_deref(),
-                    })
-                    .await
-                {
-                    tracing::warn!("pde: decision-event audit write failed: {e}");
+        match mode {
+            PdeMode::Legacy => {
+                // Best-effort audit — only when the judge ran; logs the FINAL acted action.
+                if let Some(run) = pde_run {
+                    pde_failures = run.failures.clone();
+                    let (pde_llm_attempts, pde_gateway_errors) = split_failures(&run.failures);
+                    let pool = state.pool.clone();
+                    let run_id = uuid::Uuid::new_v4(); // fresh per-run id (spec §8.2)
+                    let ev_user = user_msg.user_id;
+                    let ev_session = user_msg.session_id;
+                    let ev_msg = user_msg.user_message_id;
+                    let status = run.status.as_str();
+                    let acted = plan.action_type;
+                    let audited_mode = plan.reply_mode;
+                    // Snapshot of the affinity state the judge's payload was built
+                    // from (issue #254). The prompt carries only the buckets; this row
+                    // keeps the numbers, and the fame an action turn read (spec
+                    // 2026-12-19-fame-design.md §7).
+                    let inputs = Some(pde_inputs_snapshot(
+                        &input.affinity,
+                        prior_needs.as_ref(),
+                        fame,
+                        goodwill_roll,
+                        accept_chance,
+                        refuse_chance,
+                    ));
+                    tokio::spawn(async move {
+                        let proposed = run.verdict.as_ref().map(|v| v.action.as_str());
+                        let payload = pde_audit_payload(&run, audited_mode, audited_nudges);
+                        let action_str = action_type_audit_str(acted);
+                        let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
+                        if let Err(e) = repo
+                            .record(eros_engine_store::decision::DecisionEventInsert {
+                                llm_attempts: pde_llm_attempts,
+                                gateway_errors: pde_gateway_errors,
+                                run_id,
+                                user_id: ev_user,
+                                session_id: Some(ev_session),
+                                message_id: Some(ev_msg),
+                                status,
+                                action: Some(action_str),
+                                proposed_action: proposed,
+                                payload,
+                                inputs,
+                                generation_id: run.generation_id.as_deref(),
+                            })
+                            .await
+                        {
+                            tracing::warn!("pde: decision-event audit write failed: {e}");
+                        }
+                    });
                 }
-            });
+            }
+            // Every turn that gets here writes one row (spec 2026-12-24-pde-2-0-
+            // and-reasoning-readiness-design.md §4.6): what she did, and the
+            // state and the rolls it came from.
+            PdeMode::Decisions => {
+                let pool = state.pool.clone();
+                let run_id = uuid::Uuid::new_v4();
+                let ev_user = user_msg.user_id;
+                let ev_session = user_msg.session_id;
+                let ev_msg = user_msg.user_message_id;
+                let acted = plan.action_type;
+                let inputs = with_ghost_roll(
+                    pde_inputs_snapshot(
+                        &input.affinity,
+                        prior_needs.as_ref(),
+                        fame,
+                        goodwill_roll,
+                        accept_chance,
+                        refuse_chance,
+                    ),
+                    state.model_config.pde_ghost_chance(),
+                    ghost_roll,
+                );
+                tokio::spawn(async move {
+                    let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
+                    if let Err(e) = repo
+                        .record(eros_engine_store::decision::DecisionEventInsert {
+                            llm_attempts: None,
+                            gateway_errors: None,
+                            run_id,
+                            user_id: ev_user,
+                            session_id: Some(ev_session),
+                            message_id: Some(ev_msg),
+                            status: NOT_ASKED,
+                            action: Some(action_type_audit_str(acted)),
+                            proposed_action: None,
+                            payload: Some(not_asked_payload(audited_nudges)),
+                            inputs: Some(inputs),
+                            generation_id: None,
+                        })
+                        .await
+                    {
+                        tracing::warn!("pde: decision-event audit write failed: {e}");
+                    }
+                });
+            }
         }
 
         // Only a reply joins the scene director; any other plan drops the
@@ -32434,6 +32593,718 @@ data: [DONE]\n\n"
         .collect()
         .await;
         (frames, mock, umid)
+    }
+
+    // ── The turn under `mode = "decisions"` (spec 2026-12-24-pde-2-0-and-
+    // reasoning-readiness-design.md §4) ──
+
+    /// One turn under the default mode: what the judge answers, what the
+    /// message carries, and what the persona and the session start from.
+    struct DecisionsCase {
+        /// The judge's answer; `None` configures no judge prompt.
+        ruling: Option<serde_json::Value>,
+        /// 200 answers `ruling` as SSE; anything else is the mock's status.
+        judge_status: u16,
+        action: Option<eros_engine_core::types::UserAction>,
+        image: Option<crate::routes::companion_stream::ImageReplyParams>,
+        /// Appended inside `[tasks.pde_decision]`.
+        judge_keys: &'static str,
+        /// Appended to the config.
+        more_toml: &'static str,
+        art: Option<serde_json::Value>,
+        events: Vec<EventSeed>,
+        earlier_user_rows: usize,
+        /// `patience_grade` 1, `intrigue` 0 and `tension` 1 on the affinity
+        /// row: a score that ghosts.
+        low_affinity: bool,
+        content: &'static str,
+    }
+
+    impl Default for DecisionsCase {
+        fn default() -> Self {
+            Self {
+                ruling: None,
+                judge_status: 200,
+                action: None,
+                image: None,
+                judge_keys: "",
+                more_toml: "",
+                art: None,
+                events: vec![],
+                earlier_user_rows: 0,
+                low_affinity: false,
+                content: "在吗",
+            }
+        }
+    }
+
+    struct DecisionsTurn {
+        frames: Vec<ProtocolFrame>,
+        mock: wiremock::MockServer,
+        umid: Uuid,
+        session_id: Uuid,
+        instance_id: Uuid,
+        user_id: Uuid,
+    }
+
+    /// Run `case` against a mock judge (when it has a ruling) and a chat model
+    /// answering "REPLY". The config names no `mode`: a legacy case passes it
+    /// in `judge_keys`.
+    async fn run_decisions_turn(pool: &PgPool, case: DecisionsCase) -> DecisionsTurn {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        if let Some(ruling) = &case.ruling {
+            let judge_body = serde_json::json!({
+                "id": "gj", "model": "pde/judge",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "choices": [{"message": {"content": ruling.to_string()}}],
+            });
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains("pde/judge"))
+                .respond_with(if case.judge_status == 200 {
+                    crate::pipeline::reasoning_call::test_support::sse_completion(judge_body)
+                } else {
+                    ResponseTemplate::new(case.judge_status).set_body_json(judge_body)
+                })
+                .mount(&mock)
+                .await;
+        }
+        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("deepseek/x"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(chat_body, "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+
+        let user_id = Uuid::new_v4();
+        let (genome_id, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        if let Some(art) = &case.art {
+            sqlx::query("UPDATE engine.persona_genomes SET art_metadata = $2 WHERE id = $1")
+                .bind(genome_id)
+                .bind(art)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        let judge = if case.ruling.is_some() {
+            "model=\"pde/judge\"\nfilter_prompt=\"Rule.\"\n"
+        } else {
+            ""
+        };
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
+                 [tasks.pde_decision]\n{judge}{}{}",
+                case.judge_keys, case.more_toml
+            ))
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        seed_events(pool, user_id, instance_id, session_id, &case.events).await;
+        for i in 0..case.earlier_user_rows {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', 'prior', now() - make_interval(mins => $2))",
+            )
+            .bind(session_id)
+            .bind((case.earlier_user_rows - i) as i32)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        if case.low_affinity {
+            seed_ghosting_score(
+                pool,
+                session_id,
+                user_id,
+                instance_id,
+                &state.config.affinity_tuning,
+            )
+            .await;
+        }
+        let meta = case
+            .action
+            .as_ref()
+            .map(|a| serde_json::json!({"action": serde_json::to_value(a).unwrap()}));
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                case.content,
+                "01JDECISIONS00000000000000",
+                "user",
+                meta.as_ref(),
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id: umid,
+                session_id,
+                user_id,
+                instance_id,
+                content: case.content.into(),
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: None,
+                image: case.image,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: case.action,
+                outfit: None,
+                fkk: false,
+            },
+            None,
+        )
+        .collect()
+        .await;
+        DecisionsTurn {
+            frames,
+            mock,
+            umid,
+            session_id,
+            instance_id,
+            user_id,
+        }
+    }
+
+    /// Put the session's affinity where its score ghosts, and check that it
+    /// does as the turn loads it: with enough messages, no streak and a last
+    /// ghost, if any, out of its cooldown.
+    async fn seed_ghosting_score(
+        pool: &PgPool,
+        session_id: Uuid,
+        user_id: Uuid,
+        instance_id: Uuid,
+        tuning: &eros_engine_core::affinity::AffinityTuning,
+    ) {
+        use eros_engine_core::ghost::{decide, GhostDecision, GhostSignals};
+        let repo = AffinityRepo { pool };
+        repo.load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE engine.companion_affinity \
+                SET patience_grade = 1, intrigue = 0, tension = 1 WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .execute(pool)
+        .await
+        .unwrap();
+        let mut a = repo
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        a.apply_time_decay();
+        a.refresh_endpoints(tuning);
+        a.ghost_streak = 0;
+        let signals = GhostSignals {
+            message_count: eros_engine_core::ghost::GHOST_MIN_MESSAGES,
+            hours_since_last_ghost: a.last_ghost_at.map(|_| 2.0),
+        };
+        assert_eq!(
+            decide(&a, signals),
+            GhostDecision::Ghost,
+            "the fixture's score no longer ghosts: {}",
+            eros_engine_core::ghost::score(&a)
+        );
+    }
+
+    /// Start every affinity row this database creates from here on with
+    /// `value` in `column`: the harness creates the turn's own.
+    async fn default_affinity(pool: &PgPool, column: &str, value: &str) {
+        sqlx::query(&format!(
+            "ALTER TABLE engine.companion_affinity ALTER COLUMN {column} SET DEFAULT {value}"
+        ))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn judge_calls(reqs: &[wiremock::Request]) -> usize {
+        reqs.iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("pde/judge"))
+            .count()
+    }
+
+    fn chat_calls(reqs: &[wiremock::Request]) -> usize {
+        reqs.iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("deepseek/x"))
+            .count()
+    }
+
+    /// The (status, action, payload, inputs, generation_id) of the turn's
+    /// decision row, polled for up to 2 s: the write is spawned.
+    async fn decision_row(
+        pool: &PgPool,
+        umid: Uuid,
+    ) -> Option<(
+        String,
+        Option<String>,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+        Option<String>,
+    )> {
+        for _ in 0..40 {
+            let row = sqlx::query_as(
+                "SELECT status, action, payload, inputs, generation_id \
+                   FROM engine.companion_decision_events WHERE message_id = $1",
+            )
+            .bind(umid)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+            if row.is_some() {
+                return row;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        None
+    }
+
+    /// The turn's decision row's `inputs`.
+    async fn decision_inputs(pool: &PgPool, umid: Uuid) -> serde_json::Value {
+        decision_row(pool, umid)
+            .await
+            .expect("a decision row")
+            .3
+            .expect("inputs")
+    }
+
+    /// The user row's `read_at`; `wait` polls for up to 2 s, the stamp being
+    /// spawned.
+    async fn read_at_of(
+        pool: &PgPool,
+        umid: Uuid,
+        wait: bool,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        for _ in 0..40 {
+            let at: Option<chrono::DateTime<chrono::Utc>> =
+                sqlx::query_scalar("SELECT read_at FROM engine.chat_messages WHERE id = $1")
+                    .bind(umid)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if at.is_some() || !wait {
+                return at;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        None
+    }
+
+    /// The action of the turn's first `meta` frame.
+    fn meta_action(frames: &[ProtocolFrame]) -> FrameActionType {
+        frames
+            .iter()
+            .find_map(|f| match f {
+                ProtocolFrame::Meta { action_type, .. } => Some(*action_type),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no meta: {frames:?}"))
+    }
+
+    fn assert_replied(frames: &[ProtocolFrame]) {
+        assert_eq!(meta_action(frames), FrameActionType::Reply, "{frames:?}");
+        assert!(frame_shape(frames).contains(&"delta"), "{frames:?}");
+    }
+
+    /// A turn whose score ghosts when it is rolled at chance 1.
+    fn score_ghost_case() -> DecisionsCase {
+        DecisionsCase {
+            judge_keys: "ghost_chance=1.0\n",
+            earlier_user_rows: 12,
+            low_affinity: true,
+            ..Default::default()
+        }
+    }
+
+    /// A turn inside the offline event of
+    /// `an_away_stretch_ghosts_the_turn_without_the_judge`.
+    fn offline_case() -> DecisionsCase {
+        DecisionsCase {
+            events: vec![ev("away_from_phone", 10, 50)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_score_roll_needs_a_qualifying_turn_and_a_chance() {
+        use eros_engine_core::ghost::GhostDecision::{Ghost, Reply};
+        let roll =
+            |decision, chance, roll| score_ghost(decision, chance, roll, true, true, false, false);
+        assert_eq!(roll(Reply, 1.0, 0.0), None);
+        assert_eq!(roll(Ghost, 0.0, 0.0), Some(false));
+        assert_eq!(roll(Ghost, 1.0, 0.999), Some(true));
+        assert_eq!(roll(Ghost, 0.3, 0.29), Some(true));
+        assert_eq!(roll(Ghost, 0.3, 0.3), Some(false));
+        for (text_turn, ghosting, owed, offline_reply) in [
+            (false, true, false, false),
+            (true, false, false, false),
+            (true, true, true, false),
+            (true, true, false, true),
+        ] {
+            assert_eq!(
+                score_ghost(Ghost, 1.0, 0.0, text_turn, ghosting, owed, offline_reply),
+                None,
+                "text_turn={text_turn} ghosting={ghosting} owed={owed} offline_reply={offline_reply}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_inputs_keep_the_score_roll() {
+        let snapshot = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None, None);
+        for (stays_silent, name) in [(true, "ghost"), (false, "reply")] {
+            let mut want = snapshot.clone();
+            want["ghost_chance"] = 0.3.into();
+            want["ghost_roll"] = name.into();
+            assert_eq!(
+                with_ghost_roll(snapshot.clone(), 0.3, Some(stays_silent)),
+                want
+            );
+        }
+        assert_eq!(with_ghost_roll(snapshot.clone(), 0.3, None), snapshot);
+    }
+
+    #[test]
+    fn a_turn_nobody_judged_keeps_its_per_turn_roll() {
+        let nudges = eros_engine_core::types::TurnNudges {
+            affirm: true,
+            share_slice: false,
+            open_question: true,
+        };
+        assert_eq!(
+            not_asked_payload(Some(nudges)),
+            serde_json::json!({
+                "nudges": {"affirm": true, "share_slice": false, "open_question": true}
+            })
+        );
+        assert_eq!(not_asked_payload(None), serde_json::json!({"nudges": null}));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_turn_is_left_unanswered_on_score_at_the_default_chance(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                judge_keys: "",
+                ..score_ghost_case()
+            },
+        )
+        .await;
+        assert_replied(&t.frames);
+        let inputs = decision_inputs(&pool, t.umid).await;
+        assert_eq!(inputs["ghost_chance"], 0.0, "{inputs}");
+        assert_eq!(inputs["ghost_roll"], "reply", "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn at_chance_one_a_qualifying_turn_is_left_unanswered_and_another_is_not(pool: PgPool) {
+        let t = run_decisions_turn(&pool, score_ghost_case()).await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert_eq!(frame_shape(&t.frames), ["meta", "done", "final"]);
+        assert_eq!(chat_calls(&t.mock.received_requests().await.unwrap()), 0);
+        let (marked, streak, last) = ghost_accounting(&pool, t.umid).await;
+        assert!(marked && last.is_some());
+        assert_eq!(streak, 1);
+        let causes: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT e.context->>'cause' FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+              WHERE e.event_type = 'ghost' AND e.user_message_id = $1 AND a.instance_id = $2",
+        )
+        .bind(t.umid)
+        .bind(t.instance_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(causes, [None]);
+        let (status, action, _, inputs, generation) = decision_row(&pool, t.umid).await.unwrap();
+        assert_eq!(status, "not_asked");
+        assert_eq!(action.as_deref(), Some("ghost"));
+        assert_eq!(inputs.unwrap()["ghost_roll"], "ghost");
+        assert_eq!(generation, None);
+
+        // An affinity whose score does not ghost.
+        for (column, value) in [
+            ("intrigue", "0.6"),
+            ("trust", "0.6"),
+            ("patience_grade", "3"),
+        ] {
+            default_affinity(&pool, column, value).await;
+        }
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                low_affinity: false,
+                ..score_ghost_case()
+            },
+        )
+        .await;
+        assert_replied(&t.frames);
+        let inputs = decision_inputs(&pool, t.umid).await;
+        assert!(inputs.get("ghost_roll").is_none(), "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn each_veto_keeps_her_answering_at_chance_one(pool: PgPool) {
+        let nine = DecisionsCase {
+            earlier_user_rows: 9,
+            ..score_ghost_case()
+        };
+        let t = run_decisions_turn(&pool, nine).await;
+        assert_replied(&t.frames);
+
+        for (column, veto, back) in [
+            ("ghost_streak", "2", "0"),
+            ("last_ghost_at", "now() - interval '30 minutes'", "NULL"),
+        ] {
+            default_affinity(&pool, column, veto).await;
+            let t = run_decisions_turn(&pool, score_ghost_case()).await;
+            assert_replied(&t.frames);
+            let inputs = decision_inputs(&pool, t.umid).await;
+            assert!(inputs.get("ghost_roll").is_none(), "{column}: {inputs}");
+            default_affinity(&pool, column, back).await;
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_score_roll_is_never_made_with_ghosting_off_on_an_action_or_on_a_forced_image(
+        pool: PgPool,
+    ) {
+        let off = DecisionsCase {
+            judge_keys: "ghost_chance=1.0\nghosting=false\n",
+            ..score_ghost_case()
+        };
+        let kiss = DecisionsCase {
+            action: Some(eros_engine_core::types::UserAction::Kiss),
+            ..score_ghost_case()
+        };
+        let forced = DecisionsCase {
+            image: Some(crate::routes::companion_stream::ImageReplyParams {
+                force: true,
+                ..Default::default()
+            }),
+            more_toml: "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
+            ..score_ghost_case()
+        };
+
+        let t = run_decisions_turn(&pool, off).await;
+        assert_replied(&t.frames);
+        let inputs = decision_inputs(&pool, t.umid).await;
+        assert!(inputs.get("ghost_roll").is_none(), "{inputs}");
+
+        let t = run_decisions_turn(&pool, kiss).await;
+        assert!(
+            t.frames.iter().any(|f| matches!(
+                f,
+                ProtocolFrame::ActionResponse {
+                    response: eros_engine_core::types::ActionResponse::Accept,
+                    ..
+                }
+            )),
+            "{:?}",
+            t.frames
+        );
+        assert_replied(&t.frames);
+        let inputs = decision_inputs(&pool, t.umid).await;
+        assert!(inputs.get("ghost_roll").is_none(), "{inputs}");
+
+        let t = run_decisions_turn(&pool, forced).await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::ReplyImage);
+        let inputs = decision_inputs(&pool, t.umid).await;
+        assert!(inputs.get("ghost_roll").is_none(), "{inputs}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn read_at_is_stamped_without_a_judge_call_and_on_a_score_ghost_and_not_offline(
+        pool: PgPool,
+    ) {
+        let t = run_decisions_turn(&pool, DecisionsCase::default()).await;
+        assert_replied(&t.frames);
+        assert_eq!(judge_calls(&t.mock.received_requests().await.unwrap()), 0);
+        assert!(read_at_of(&pool, t.umid, true).await.is_some());
+
+        let t = run_decisions_turn(&pool, score_ghost_case()).await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert!(read_at_of(&pool, t.umid, true).await.is_some());
+
+        let t = run_decisions_turn(&pool, offline_case()).await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert_eq!(read_at_of(&pool, t.umid, true).await, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_without_a_judge_call_writes_a_not_asked_row(pool: PgPool) {
+        let t = run_decisions_turn(&pool, DecisionsCase::default()).await;
+        let (status, action, payload, inputs, generation) =
+            decision_row(&pool, t.umid).await.expect("a decision row");
+        assert_eq!(status, "not_asked");
+        assert_eq!(action.as_deref(), Some("reply_text"));
+        assert_eq!(generation, None);
+        let inputs = inputs.unwrap();
+        for key in ["intimacy_rung", "axes", "goodwill"] {
+            assert!(inputs.get(key).is_some(), "{key}: {inputs}");
+        }
+        let payload = payload.unwrap();
+        assert_eq!(payload.as_object().unwrap().len(), 1, "{payload}");
+        assert!(payload["nudges"].is_object(), "{payload}");
+        type Rest = (
+            Option<String>,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Uuid,
+            Option<Uuid>,
+        );
+        let rest: Vec<Rest> = sqlx::query_as(
+            "SELECT proposed_action, llm_attempts, gateway_errors, user_id, session_id \
+               FROM engine.companion_decision_events WHERE message_id = $1",
+        )
+        .bind(t.umid)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rest, [(None, None, None, t.user_id, Some(t.session_id))]);
+
+        let t = run_decisions_turn(&pool, offline_case()).await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert_eq!(decision_row(&pool, t.umid).await, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_action_settled_before_the_judge_names_its_source_under_decisions(pool: PgPool) {
+        use eros_engine_core::types::{GivenItem, UserAction};
+        for (action, want) in [
+            (UserAction::Strip, ("refuse", "rule")),
+            (UserAction::Kiss, ("accept", "default")),
+        ] {
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    action: Some(action.clone()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, t.umid).await;
+            assert_eq!((response.as_str(), by.as_str()), want, "{action:?}");
+        }
+        for _ in 0..8 {
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    action: Some(give_of(GivenItem::Cigarette)),
+                    art: Some(serde_json::json!({"smoking": false})),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, t.umid).await;
+            let want = match response.as_str() {
+                "refuse" => "habit_roll",
+                "accept" => "default",
+                other => panic!("{other}"),
+            };
+            assert_eq!(by, want, "{response}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_decisions_turn_stores_her_state_with_no_label(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                ruling: Some(serde_json::json!({})),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_replied(&t.frames);
+        let state = stored_state(&pool, t.umid).await;
+        assert!(state.labels.is_empty(), "{:?}", state.labels);
+        assert!(state.replied);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn legacy_keeps_the_v3_2_contract(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                ruling: Some(serde_json::json!({
+                    "action": "reply_text", "inner_state": "有点想躲",
+                    "reply_mode": "judge", "signal": "cold"
+                })),
+                judge_keys: "mode=\"legacy\"\n",
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_replied(&t.frames);
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert_eq!(judge_calls(&reqs), 1);
+        let judge: serde_json::Value = serde_json::from_str(&judge_request(&reqs)).unwrap();
+        assert_eq!(
+            judge["response_format"]["json_schema"]["name"],
+            "pde_verdict"
+        );
+        assert!(
+            !judge["messages"].to_string().contains("[本轮问题]"),
+            "{judge}"
+        );
+        let chat: serde_json::Value = serde_json::from_str(&chat_request_body(&reqs)).unwrap();
+        let system = system_prompt_of(&chat);
+        assert!(system.contains("[inner_state]\n- 有点想躲"), "{system}");
+        assert!(
+            system.contains(
+                "对方刚说的话你不全买账：挑出你不认同的那一点，反问回去；不解释自己为什么这样说"
+            ),
+            "{system}"
+        );
+        let state = stored_state(&pool, t.umid).await;
+        assert_eq!(
+            state.labels.first().map(|l| l.label),
+            Some(eros_engine_core::drives::Label::Cold)
+        );
+        let (status, _, payload, _, _) = decision_row(&pool, t.umid).await.unwrap();
+        assert_eq!(status, "ok");
+        assert_eq!(payload.unwrap()["inner_state"], "有点想躲");
+        assert!(read_at_of(&pool, t.umid, true).await.is_some());
+
+        // No judge prompt: the rule engine decides, and its silence neither
+        // reads the message nor writes a decision row.
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                judge_keys: "mode=\"legacy\"\n",
+                ..score_ghost_case()
+            },
+        )
+        .await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert_eq!(decision_row(&pool, t.umid).await, None);
+        assert_eq!(read_at_of(&pool, t.umid, false).await, None);
     }
 
     fn chat_request_body(reqs: &[wiremock::Request]) -> String {
