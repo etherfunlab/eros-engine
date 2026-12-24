@@ -354,6 +354,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // Every number of the views reader is the deployment's and none has a
+    // default: a present [tasks.view_extraction] sets each one or boot stops.
+    if let Err(msg) = model_config.validate_view_extraction() {
+        anyhow::bail!(msg);
+    }
+
     if let Err(msg) = model_config.validate_voice_model() {
         anyhow::bail!(msg);
     }
