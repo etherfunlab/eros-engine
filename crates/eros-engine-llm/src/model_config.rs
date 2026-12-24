@@ -5404,6 +5404,63 @@ fallback = ""
         assert!(cfg.validate_prompt_variants().is_ok());
     }
 
+    #[test]
+    fn the_committed_example_carries_the_view_extraction_contract() {
+        use eros_engine_core::views::Category;
+
+        let text = include_str!("../../../examples/model_config.toml");
+        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
+        cfg.validate_view_extraction()
+            .expect("the example section must pass the boot gate");
+
+        let settings = cfg
+            .view_settings()
+            .expect("view_extraction section present");
+        assert_eq!(settings.batch_lines, 60);
+        assert_eq!(settings.max_views, 60);
+        assert_eq!(settings.statement_max_chars, 60);
+        assert_eq!(settings.context_chars, 60);
+        assert_eq!(settings.idle_secs, 86400);
+        assert_eq!(settings.idle_min_lines, 20);
+        assert_eq!(settings.prompt_chars, 400);
+        assert_eq!(
+            settings.rule,
+            Rule {
+                scenes_per_persona: 2,
+                mid_from: 2,
+                high_from: 4,
+                high_strong_share: 0.5,
+                stated_floor: Level::Mid,
+            }
+        );
+        assert_eq!(settings.only_users, None);
+
+        let run = cfg
+            .resolve_view_extraction()
+            .expect("view_extraction section present");
+        assert_eq!(run.max_tokens, 4096);
+        for category in Category::ALL {
+            let line = format!("- {} ", category.as_str());
+            assert!(run.prompt.contains(&line), "views prompt must list {line}");
+        }
+        let names = Category::ALL.map(Category::as_str).join("|");
+        let cap = format!("不超过 {} 字", settings.statement_max_chars);
+        for wanted in [
+            names.as_str(),
+            "stated|strong|weak",
+            "【已有观念】",
+            "【用户新打的字】",
+            "【按钮习惯】",
+            "AI 刚拒绝了用户",
+            cap.as_str(),
+        ] {
+            assert!(
+                run.prompt.contains(wanted),
+                "views prompt must carry {wanted}"
+            );
+        }
+    }
+
     // Regression: the committed example extraction prompts keep their output
     // contracts (insight: one `facts` array of objects over the ledger
     // vocabulary; memory: category + metadata taxonomy) with the budget that
