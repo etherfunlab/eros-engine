@@ -346,6 +346,33 @@ impl UserViewRepo<'_> {
         Ok(leveled(&rows, rule))
     }
 
+    /// The views strictly after `(since, after_id)` in `(updated_at, id)`
+    /// order, at most `limit`, each with its level under `rule`.
+    pub async fn list_changes(
+        &self,
+        since: DateTime<Utc>,
+        after_id: Uuid,
+        limit: i64,
+        rule: Option<&Rule>,
+    ) -> Result<Vec<LeveledView>, sqlx::Error> {
+        // The page is cut over views, before the joins, so it never splits a
+        // view's evidence.
+        let rows: Vec<ReadRow> = sqlx::query_as(&format!(
+            "SELECT {READ_COLUMNS} \
+               FROM (SELECT * FROM engine.user_views \
+                      WHERE (updated_at, id) > ($1, $2) \
+                      ORDER BY updated_at, id \
+                      LIMIT $3) v {READ_JOINS} \
+              ORDER BY v.updated_at, v.id, m.sent_at, e.message_id, e.stance"
+        ))
+        .bind(since)
+        .bind(after_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(leveled(&rows, rule))
+    }
+
     /// Delete one view of the user and leave its tombstone; the evidence goes
     /// with the view. `false` when the user has no such view. The user's
     /// `user_metadata` row is locked first: a run's [`Self::apply`] holds it
@@ -2392,6 +2419,81 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    async fn page(
+        pool: &PgPool,
+        since: DateTime<Utc>,
+        after_id: Uuid,
+        rule: Option<&Rule>,
+    ) -> Vec<LeveledView> {
+        repo(pool)
+            .list_changes(since, after_id, 2, rule)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn list_changes_pages_by_updated_at_then_id(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let other = Uuid::new_v4();
+        let early = Utc.with_ymd_and_hms(2026, 12, 10, 8, 0, 0).unwrap();
+        let late = early + chrono::Duration::hours(1);
+        let mut ids = Vec::new();
+        for (owner, statement, updated_at) in [
+            (user, "甲", early),
+            (other, "乙", early),
+            (user, "丙", late),
+        ] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.user_views (user_id, category, statement, updated_at) \
+                 VALUES ($1, 'love', $2, $3) RETURNING id",
+            )
+            .bind(owner)
+            .bind(statement)
+            .bind(updated_at)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        let (stated, bare, third) = (ids[0], ids[1], ids[2]);
+        // Two pieces on one view: a page counts views, not joined rows.
+        for minute in [10, 20] {
+            evidenced(
+                &pool,
+                stated,
+                session,
+                minute,
+                Stance::Support,
+                Strength::Stated,
+            )
+            .await;
+        }
+        let mut tied = [stated, bare];
+        tied.sort();
+        let ids_of = |views: &[LeveledView]| views.iter().map(|v| v.id).collect::<Vec<_>>();
+
+        let first = page(&pool, DateTime::<Utc>::UNIX_EPOCH, Uuid::nil(), Some(&RULE)).await;
+        assert_eq!(ids_of(&first), tied);
+        let second = page(&pool, first[1].updated_at, first[1].id, Some(&RULE)).await;
+        assert_eq!(ids_of(&second), [third]);
+        let done = page(&pool, second[0].updated_at, second[0].id, Some(&RULE)).await;
+        assert!(done.is_empty());
+
+        let level = |id| {
+            first
+                .iter()
+                .find(|v| v.id == id)
+                .unwrap()
+                .confidence
+                .map(|c| c.level)
+        };
+        assert_eq!(level(stated), Some(Level::Mid));
+        assert_eq!(level(bare), Some(Level::Past));
+
+        let unleveled = page(&pool, DateTime::<Utc>::UNIX_EPOCH, Uuid::nil(), None).await;
+        assert!(unleveled.iter().all(|v| v.confidence.is_none()));
     }
 
     #[sqlx::test]

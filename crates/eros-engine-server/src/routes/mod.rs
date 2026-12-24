@@ -86,7 +86,8 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
     let mut app = OpenApiRouter::new().merge(health::router()).merge(comp);
     // Service sub-trees: secret-admitted, each mounted only when the
     // deployment set a key for it: its own secret (INSIGHTS_EXPORT_SECRET,
-    // FACTS_EXPORT_SECRET, USER_ERASE_SECRET, GENOME_WRITE_SECRET) or a master
+    // FACTS_EXPORT_SECRET, VIEWS_EXPORT_SECRET, USER_ERASE_SECRET,
+    // GENOME_WRITE_SECRET) or a master
     // key that covers it. Separate secrets keep a consumer of one stream from
     // reaching another's routes. An unconfigured sub-tree answers exactly as
     // any unknown path does, so it does not confirm the feature exists.
@@ -97,14 +98,17 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
     if mounted(Gate::FactsExport) {
         app = app.merge(svc::facts_router());
     }
+    if mounted(Gate::ViewsExport) {
+        app = app.merge(svc::views_router());
+    }
     if mounted(Gate::UserErase) {
         app = app.merge(svc::erase_router());
     }
     if mounted(Gate::GenomeWrite) {
         app = app.merge(genomes::router());
     }
-    // Tombstones carry ids only: either read secret opens them.
-    if mounted(Gate::InsightsExport) || mounted(Gate::FactsExport) {
+    // Tombstones carry ids only: any read secret opens them.
+    if mounted(Gate::InsightsExport) || mounted(Gate::FactsExport) || mounted(Gate::ViewsExport) {
         app = app.merge(svc::rows_router());
     }
     app
@@ -142,6 +146,7 @@ pub fn router_for_openapi() -> OpenApiRouter<AppState> {
         .merge(user_rows::router())
         .merge(svc::router())
         .merge(svc::facts_router())
+        .merge(svc::views_router())
         .merge(svc::erase_router())
         .merge(svc::rows_router())
         .merge(genomes::router())
