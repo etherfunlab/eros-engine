@@ -102,60 +102,60 @@ pub(crate) async fn within<F: std::future::Future>(
 
 /// Refuse a deadline under which a job can outlive the claim it runs under,
 /// which hands work still running to a second worker. A job's worst case is
-/// every call it makes under one claim, each running to its deadline.
+/// every call it makes on one claim window, each running to its deadline.
+/// `scan_claim_stale` is the relationship scan's window as the server is
+/// configured. A task's default deadline is never refused.
 ///
 /// A queued chat turn needs no entry: `chat_queue.generation_timeout` bounds
 /// the whole drive, and its claim is reaped only after that.
-pub(crate) fn validate_claim_bound_deadlines(cfg: &ModelConfig) -> Result<(), String> {
-    let secs = |task| cfg.deadline(task).as_secs();
-    let scan = (DREAMING_SCAN_TASK, secs(DREAMING_SCAN_TASK));
-    let arc = (ARC_REWRITE_TASK, secs(ARC_REWRITE_TASK));
-    // A backfill segment holds one claim through its scan call and an arc
-    // rewrite; the longer deadline of the two is the one named.
-    let (longer, shorter) = if arc.1 > scan.1 {
-        (arc, scan)
-    } else {
-        (scan, arc)
-    };
-    // (task, deadline, calls of it, seconds of other calls, window, claim)
+pub(crate) fn validate_claim_bound_deadlines(
+    cfg: &ModelConfig,
+    scan_claim_stale: std::time::Duration,
+) -> Result<(), String> {
+    // (task, calls on one claim window, window, claim)
     let jobs = [
+        // The scan call and the arc rewrite each get a window of their own:
+        // the claim's clock restarts between them. The rewrite runs under the
+        // claim in a backfill; a live scan has released it by then.
         (
-            longer.0,
-            longer.1,
+            DREAMING_SCAN_TASK,
             1,
-            shorter.1,
-            crate::state::DEFAULT_DREAMING_CLAIM_STALE_SECS,
+            scan_claim_stale.as_secs(),
+            "relationship scan",
+        ),
+        (
+            ARC_REWRITE_TASK,
+            1,
+            scan_claim_stale.as_secs(),
             "relationship scan",
         ),
         // The sweeper claims a whole batch at once and works through it.
         (
             story::STORY_TASK,
-            secs(story::STORY_TASK),
             story::STORY_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
-            0,
             story::STORY_CLAIM_STALE.as_secs(),
             "story batch",
         ),
         (
             world::WORLD_TASK,
-            secs(world::WORLD_TASK),
             world::WORLD_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
-            0,
             world::WORLD_CLAIM_STALE.as_secs(),
             "world batch",
         ),
         (
             ACTIVITY_JUDGE_TASK,
-            secs(ACTIVITY_JUDGE_TASK),
             1,
-            0,
             activity::SETTLE_CLAIM_STALE_SECS as u64,
             "activity settlement",
         ),
     ];
-    for (task, value, calls, others, window, claim) in jobs {
-        if value * calls + others >= window {
-            let largest = (window - 1).saturating_sub(others) / calls;
+    for (task, calls, window, claim) in jobs {
+        let value = cfg.deadline(task).as_secs();
+        if Some(value) == ModelConfig::default_timeout_secs(task) {
+            continue;
+        }
+        if value * calls >= window {
+            let largest = window.saturating_sub(1) / calls;
             return Err(format!(
                 "[tasks.{task}] timeout_secs = {value} does not fit the {window} s {claim} \
                  claim; the largest accepted value is {largest}"
@@ -768,6 +768,7 @@ mod generation_record_tests {
 #[cfg(test)]
 mod claim_deadline_tests {
     use super::*;
+    use std::time::Duration;
 
     fn with_deadline(task: &str, secs: u64) -> ModelConfig {
         ModelConfig::from_toml_str(&format!(
@@ -776,14 +777,16 @@ mod claim_deadline_tests {
         .unwrap()
     }
 
+    const SCAN_STALE: Duration = Duration::from_secs(600);
+
     fn refusal(task: &str, secs: u64) -> String {
-        validate_claim_bound_deadlines(&with_deadline(task, secs)).unwrap_err()
+        validate_claim_bound_deadlines(&with_deadline(task, secs), SCAN_STALE).unwrap_err()
     }
 
     #[track_caller]
     fn accepts(task: &str, secs: u64) {
         assert_eq!(
-            validate_claim_bound_deadlines(&with_deadline(task, secs)),
+            validate_claim_bound_deadlines(&with_deadline(task, secs), SCAN_STALE),
             Ok(()),
             "{task} = {secs}"
         );
@@ -792,20 +795,39 @@ mod claim_deadline_tests {
     #[test]
     fn default_deadlines_fit_every_claim() {
         let cfg = ModelConfig::from_toml_str("").unwrap();
-        assert_eq!(validate_claim_bound_deadlines(&cfg), Ok(()));
+        assert_eq!(validate_claim_bound_deadlines(&cfg, SCAN_STALE), Ok(()));
+        // A window shorter than a default does not refuse an unset deadline.
+        let short = Duration::from_secs(60);
+        assert_eq!(validate_claim_bound_deadlines(&cfg, short), Ok(()));
     }
 
-    /// The scan call and an arc rewrite share the 600 s claim.
+    /// The scan call and the arc rewrite each fit the 600 s window alone.
     #[test]
     fn a_scan_deadline_past_its_claim_refuses_boot() {
-        let err = refusal("dreaming_scan", 900);
-        for part in ["[tasks.dreaming_scan]", "900", "600", "479"] {
-            assert!(err.contains(part), "{part}: {err}");
+        for task in ["dreaming_scan", "arc_rewrite"] {
+            let err = refusal(task, 600);
+            for part in [format!("[tasks.{task}]"), "600 s".into(), "599".into()] {
+                assert!(err.contains(&part), "{part}: {err}");
+            }
+            accepts(task, 480);
+            accepts(task, 599);
         }
-        assert!(refusal("dreaming_scan", 480).contains("dreaming_scan"));
-        accepts("dreaming_scan", 479);
-        assert!(refusal("arc_rewrite", 480).contains("[tasks.arc_rewrite]"));
-        accepts("arc_rewrite", 479);
+    }
+
+    #[test]
+    fn the_scan_window_is_the_configured_one() {
+        let window = Duration::from_secs(300);
+        for task in ["dreaming_scan", "arc_rewrite"] {
+            let err =
+                validate_claim_bound_deadlines(&with_deadline(task, 300), window).unwrap_err();
+            for part in [format!("[tasks.{task}]"), "300 s".into(), "299".into()] {
+                assert!(err.contains(&part), "{part}: {err}");
+            }
+            assert_eq!(
+                validate_claim_bound_deadlines(&with_deadline(task, 299), window),
+                Ok(())
+            );
+        }
     }
 
     /// Eight stories, two tries each, inside 1800 s.

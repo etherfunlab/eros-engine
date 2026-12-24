@@ -409,7 +409,9 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
     // A job's calls must end before its claim is taken over.
-    if let Err(msg) = pipeline::validate_claim_bound_deadlines(&model_config) {
+    if let Err(msg) =
+        pipeline::validate_claim_bound_deadlines(&model_config, cfg.dreaming_claim_stale_threshold)
+    {
         anyhow::bail!(msg);
     }
 

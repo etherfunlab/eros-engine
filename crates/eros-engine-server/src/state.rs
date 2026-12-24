@@ -241,9 +241,6 @@ pub(crate) fn parse_world_config(
     }
 }
 
-/// `DREAMING_CLAIM_STALE_SECS` when unset.
-pub(crate) const DEFAULT_DREAMING_CLAIM_STALE_SECS: u64 = 600;
-
 /// Knobs for the async chat-turn queue worker (spec
 /// docs/superpowers/specs/2026-08-20-async-chat-endpoint-design.md §6).
 /// Defaults: enabled, 5s poll tick, 4-way concurrency, 300s stale-claim
@@ -905,7 +902,7 @@ impl ServerConfig {
             std::env::var("DREAMING_CLAIM_STALE_SECS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(DEFAULT_DREAMING_CLAIM_STALE_SECS),
+                .unwrap_or(600),
         );
         let snapshot = parse_snapshot_config(
             std::env::var("SNAPSHOT_DISABLED").ok().as_deref(),
