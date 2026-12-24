@@ -192,9 +192,10 @@ top_p = 0.9
 frequency_penalty = 0.4
 presence_penalty = 0.2
 max_tokens = 1600
-# The rows of history sent, this turn's included; the exchange before it is
-# always whole; 1 to 60. Default 3. An emotional, erotic or drowsy reply sends
-# none, and a group seat keeps its own window. Task-level.
+# The rows of history sent, this turn's included; 1 to 60, default 3. The
+# exchange before it is kept whatever the number, as far as the fetch (20 rows,
+# or history_rows when larger) holds it. An emotional, erotic or drowsy reply
+# sends none, and a group seat keeps its own window. Task-level.
 #history_rows = 3
 # Deadlines, in seconds (1 to 3600). `timeout_secs` limits one streamed attempt
 # after it opened, and a reply that is not streamed as a whole call.
@@ -903,9 +904,9 @@ max_tokens = 1500
 # companion never goes silent, whatever else is configured.
 #
 # ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
-# turn whose ghost score qualifies (never in the first 10 messages, twice in a
-# row, or within an hour of the last time), the engine rolls this chance to
-# leave the message unanswered. 0.0 never does.
+# turn whose ghost score qualifies (never before ten of the user's messages
+# precede the turn, a third time in a row, or within an hour of the last time),
+# the engine rolls this chance to leave the message unanswered. 0.0 never does.
 [tasks.pde_decision]
 model       = "deepseek/deepseek-v4-flash-0731"
 #fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]

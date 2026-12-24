@@ -17,9 +17,9 @@
 # companion never goes silent, whatever else is configured.
 #
 # ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
-# turn whose ghost score qualifies (never in the first 10 messages, twice in a
-# row, or within an hour of the last time), the engine rolls this chance to
-# leave the message unanswered. 0.0 never does.
+# turn whose ghost score qualifies (never before ten of the user's messages
+# precede the turn, a third time in a row, or within an hour of the last time),
+# the engine rolls this chance to leave the message unanswered. 0.0 never does.
 [tasks.pde_decision]
 model       = "deepseek/deepseek-v4-flash-0731"
 #fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]

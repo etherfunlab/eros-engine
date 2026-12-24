@@ -822,6 +822,8 @@ history_rows = 3
 | `world_director`、`world_stories_director` | 100 | 至多两次调用，每次各算 |
 | `world_comment`、`world_reply` | 无 | 设置了才有，管整次调用 |
 
+借用别的块的模型的任务，时限仍是自己的：没有自己的块时，`chat_image_edit_compose` 仍是 15，`activity_judge` 仍是 45，不管被借用的块把 `timeout_secs` 设成多少。
+
 另有两个键管等待，范围相同：
 
 | 键 | 默认 | 等什么 |
@@ -957,7 +959,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 写其他值会解析失败。
 
-**`legacy` 在 v3.4 移除。** 在那之前，为 v3.2 写的判官 prompt 要么配 `mode = "legacy"`，要么按下面的契约改写。把它留在 `decisions` 下不会报错，但会降级：它从不回答 `picture`，所以普通回合一律只用文字回；还没定下的动作按它写的 `action_response` 走。`examples/model_config.toml` 里的参考 prompt 是为 `decisions` 写的。
+**`legacy` 在 v3.4 移除。** 在那之前，为 v3.2 写的判官 prompt 要么配 `mode = "legacy"`，要么按下面的契约改写。把它留在 `decisions` 下不会报错，但会降级：它没有写怎么回答 `picture`，所以图会变少甚至没有（`structured_output` 开着时，schema 仍要求这个键，模型可能会填）；还没定下的动作按它写的 `action_response` 走。`examples/model_config.toml` 里的参考 prompt 是为 `decisions` 写的。
 
 #### `mode = "decisions"`
 
@@ -1041,9 +1043,9 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - 这一轮不带用户动作，没有 `image.force = true`，也不在[约会](activities.zh.md)里；
 - `ghosting` 开着；
 - 她不欠用户一个回应，goodwill 也没有刚让这一轮越过离线 ghost；
-- [分数](ghost-mechanics.zh.md#評分公式)在各层保护之后仍判为 ghost：超过 0.65，这个 session 里 ghost 过之后要超过 0.85；前 10 条消息之内、已经连续两次之后、上一次 ghost 之后一小时之内，都不会。
+- [分数](ghost-mechanics.zh.md#評分公式)在各层保护之后仍判为 ghost：超过 0.65，这个 session 里 ghost 过之后要超过 0.85；这一轮之前用户的消息不足十条时、已经连续两次之后、上一次 ghost 之后一小时之内，都不会。
 
-`0.0` 时引擎从不因分数沉默；`1.0` 时只要符合条件就沉默。新关系从第十条消息起就符合条件：`intrigue` 为 0，加上静息的耐心，分数是 0.70，直到两者之一升上去。
+`0.0` 时引擎从不因分数沉默；`1.0` 时只要符合条件就沉默。新关系只要这一轮之前已有用户的十条消息就符合条件，也就是从用户的第十一条消息起：`intrigue` 为 0，加上静息的耐心，分数是 0.70，直到两者之一升上去。
 
 #### 判官的审计
 
@@ -1088,9 +1090,9 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 只要还有被接受的 give 在起作用（被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together` 算作给了 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine`，`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together` 算作 1 份 `cuisine`，`treat_milk_tea` 或 `ask_treat_milk_tea` 算作 1 份 `milk_tea`），引擎还会在 `[用户动作]` 之前加一行 `[身体状态]`，写明角色身上带着的余效（例如 `[身体状态] 3 杯「威士忌」，微醺，还在往上走`；见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）；没有时这一行不出现。
 
-**一个回答意味着什么。** 两种 `mode` 下，对动作的回答都是 `accept` 或 `refuse`。拒绝会让该动作对应的亲密度线降一档（两条线都对应的动作两条都降，见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），`tip`、社交动作、`date`、`propose`、`break_up`、角色的世界排除掉的一起做的动作，以及因她的经期被拒的一起做的动作除外（见 [affinity-model.zh.md](affinity-model.zh.md)）。`bluff`、`threaten`、`trick` 的回答表示她有没有中招，`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 的回答表示她接不接，`break_up` 的回答表示她同不同意分手，`[用户动作]` 一行会写明两种回答各自的意思，例如 `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`、`[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`、`[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` 或 `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`。被接受的 `propose` 或 `break_up` 会挪动关系状态（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)），被接受的 `break_up` 还让 chemistry 落进第 −1 档（见[分手的代价](affinity-model.zh.md#分手的代价)）。
+**一个回答意味着什么。** 两种 `mode` 下，对动作的回答都是 `accept` 或 `refuse`。拒绝会让该动作对应的亲密度线降一档（两条线都对应的动作两条都降，见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），`tip`、社交动作、`date`、`propose`、`break_up`、被角色的世界或她所乘的交通工具排除掉的一起做的动作，以及因她的经期被拒的一起做的动作除外（见 [affinity-model.zh.md](affinity-model.zh.md)）。`bluff`、`threaten`、`trick` 的回答表示她有没有中招，`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 的回答表示她接不接，`break_up` 的回答表示她同不同意分手，`[用户动作]` 一行会写明两种回答各自的意思，例如 `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`、`[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`、`[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` 或 `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`。被接受的 `propose` 或 `break_up` 会挪动关系状态（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)），被接受的 `break_up` 还让 chemistry 落进第 −1 档（见[分手的代价](affinity-model.zh.md#分手的代价)）。
 
-**规则或掷骰先定下什么。** 两种 `mode` 下，下一段里的规则和掷骰都排在判官之前，它们的结果就是生效的回应。`decisions` 下，它们定下的动作不再调用判官；问到判官的动作，`[用户动作]` 一行上没有结果。下一段引用的那些行尾，是 `legacy` 判官读到的，因为它照样会被问；[场景主管](#taskspde_scene--场景主管opt-in)在两种 `mode` 下也都读到。
+**规则或掷骰先定下什么。** 两种 `mode` 下，引擎的规则和掷骰都排在判官之前，它们的结果就是生效的回应。顺序是：排除动作的各条规则、经期掷骰、give 时的嗜好掷骰、喜好掷骰、goodwill 掷骰。下一段逐条说明，只有两样不在其中：她在[交通工具](life-events-needs.zh.md#交通工具)上时，除 `sex_together` 和 `custom_together` 外，一起做的动作一律拒绝，不付任何代价；前面都没有定下的动作，除 `propose` 和 `break_up` 外，还要掷一次 [goodwill](affinity-model.zh.md#goodwill-改变什么)，可能接受，也可能拒绝。下一段说交给判官的动作，都先掷这一次。`decisions` 下，由其中任何一样定下的动作不再调用判官；问到判官的动作，`[用户动作]` 一行上没有结果。下一段引用的那些行尾，是 `legacy` 判官读到的，因为它照样会被问；[场景主管](#taskspde_scene--场景主管opt-in)在两种 `mode` 下也都读到。
 
 **give 时掷的那一次。** 一轮的 `give` 是 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea`，而角色对应的 `art_metadata` 键（`smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`ice`、`milk_tea`）为 `false` 时，或者 `give` 是 `food`、`cuisine`、`dessert` 或 `ice_treat` 而她的 `art_metadata.diet` 为 `true` 时，引擎在判官运行之前掷一次。三次里有一次什么都不变。其余情况 `[用户动作]` 一行末尾加上 `，这次你不会收下`（例如 `[用户动作] 对方递给你 1 支烟，这次你不会收下`），`legacy` 判官就按拒收来写 `inner_state`，而不管它的 `action_response` 怎么填，生效的回应都是 `refuse`；规则引擎的接受同样变成 `refuse`。这一行只陈述结果，不给理由。`legacy` 的审计 payload 留的是判官自己的回答。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷。`smoke_together`、`smoke_weed_together` 或 `drink_together` 按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give 来掷，`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按给 1 份 `cuisine`、`treat_milk_tea` 或 `ask_treat_milk_tea` 按给 1 份 `milk_tea` 来掷，`hotpot_together` 在 `hotpot` 为 `false`、`diet` 为 `true` 或 `fear_heat` 为 `true` 时掷，`cook_together` 在 `cooking` 为 `false` 或 `diet` 为 `true` 时掷，`ask_treat_meal` 和 `ask_treat_milk_tea` 在 `loves_money` 为 `true` 时也掷，几条成立都只掷一次，拒绝时这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`。这一轮 `affinity_scope` 性向不相容（chemistry 到第 5 档的一对读作相容，下面每一条因 scope 而拒的规则也一样）的 `strip` 也这样处理，只是不掷：这一行末尾加上 `，这次你不会让对方这样做`，生效的回应是 `refuse`。同一条件下的 `sex_together`（除非带 `ignore_orientation: true`）、同一条件下的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（带[激情属性](life-events-needs.zh.md#激情属性)的动作）、同一条件下的 `body_wash_together` 或 `hot_tub_together`，以及机器角色（`art_metadata.species` 为 `"robot"` 或 `"android"`）收到的 `toilet_together`，也一样，这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你上床，这次你不会答应`；其余一起做的动作都不因这一对的 scope 被拒，天然组的其他动作（淋浴、泡澡、裸奔、裸泳、裸体自由潜水、裸体冲浪、裸体骑马、裸体做瑜伽、裸体爬山、裸体滑雪、裸体泡温泉、裸舞、脱了衣服互相按摩、裸身捕鱼）也一样。写明了做什么的 `sex_together` 读作 `[用户动作] 对方想和你上床：「{name}」`；不戴套的（`protection: false`）读作 `[用户动作] 对方想和你上床，不戴套`，写明了做什么时是 `对方想和你上床，不戴套：「{name}」`。写入的事件不属于角色那个世界的一起做的动作也一样：世界（`art_metadata.setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），末尾相同（`[用户动作] 对方想和你一起去战斗，这次你不会答应`、`[用户动作] 对方想和你一起骑单车，这次你不会答应`），没有厕所的 `no_toilets` 里的 `toilet_together` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)），这样的拒绝哪条线都不降。世界里不存在的东西也以同样的方式被拒，不付任何代价：`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`（`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`），以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 不让穿的款式的 `ask_wear`（`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`）。她的经期里（见[她的周期](life-events-needs.zh.md#她的周期)），上述规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），也一样，由掷骰决定，三次里有两次，末尾相同（`[用户动作] 对方想和你一起游泳，这次你不会答应`）；这样的拒绝同样哪条线都不降，其余那一次照常交给判官。genome 实例上状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`（BYOC 实例上的 `propose` 照常交给判官），状态不可分手时的 `break_up`，以及 BYOC 实例上的任何 `break_up`（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)）也一样：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方向你求婚，这次你不会答应`，这样的拒绝哪条线都不降，也不挪动状态。[门槛](activities.zh.md#门槛)不通过的 `date`（bond 不到第 2 档的 `mid` 约会，或她离线、正在另一场约会里时的任何约会）同样如此：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`。性向不相容的一对发来的 `ask_strip` 也一样，和 `strip` 相同，这一行以 `，这次你不会答应` 结尾；规则放行的 `ask_strip` 会写明在这一对的 chemistry 档位上答应意味着什么，例如 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）`（见[请她自己脱](life-events-needs.zh.md#请她自己脱)）。这样的一对发来的 `lingerie` 或 `sexy_pajamas` 的 `ask_wear` 也一样，没有办法越过，这一行以 `，这次你不会答应` 结尾；每个 `ask_wear` 都会写明答应意味着什么，例如 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是 `（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。最后，以上规则都没有拒绝时，还有取向的那一掷：动作归角色的 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water` 或 `jewelry` 键管时（一支舞；天然组的一起做的动作或 `towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`；`underwear` 的 `ask_wear`：它读 `underwear`，`underwear` 为 `"neutral"` 时读 `naturism`；`lingerie` 的 `ask_wear`：`underwear` 不是 `"neutral"` 时读它；刺激组的一起做的动作或 `topless` 的 `ask_wear`；`bet`：它读 `bet`，`bet` 为 `"neutral"` 时读 `risky`；`play_mahjong` 或 `play_poker`：它读 `bet`，`bet` 为 `"neutral"` 时什么都不读；`fight_together` 或 `spar_together`：它读 `fighting`，`fighting` 为 `"neutral"` 时读 `risky`；`camp_together`：它读 `camping`；`surf_together`、`windsurf_together` 或 `scuba_dive_together`：它读 `sea_activities`，`sea_activities` 为 `"neutral"` 时读 `risky`；`swim_together`：`water` 不是 `"neutral"` 时读它；递来的 `jewelry`、`necklace` 或 `gem`，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`：`jewelry` 不是 `"neutral"` 时读它），掷一次。`loves_money: true` 把 `tip` 和递来的贵重物品读作 `"love"`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `"neutral"` 时；`fear_cold: true` 让滑雪的取值降一级，`fear_heat: true` 让裸体泡温泉的取值降一级，并把蒸桑拿、泡温泉和晒日光浴读作 `"dislike"`；不管谁管，一个动作只掷一次。键为 `"dislike"` 时三次里有两次拒绝，这一行以 `，这次你不会答应` 结尾；键为 `"love"` 时三次里有两次接受，这一行以 `，这次你会答应` 结尾（例如 `[用户动作] 对方想和你一起跳探戈，这次你会答应`），生效的回应是 `accept`，不管判官怎么答。其余那一次，以及键为 `"neutral"` 或不写时，照常由判官决定（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）。不戴套的 `sex_together` 也掷这一次，用的是 `risky` 和 `is_virgin` 合成的一个取值（`love` 加 `is_virgin: true` 是 neutral；没有 `love` 的 `is_virgin: true` 是 dislike），结尾相同，例如 `[用户动作] 对方想和你上床，不戴套，这次你会答应`（见[激情组](life-events-needs.zh.md#激情组)）。带舞风的舞读作 `[用户动作] 对方想和你一起跳探戈`；自定义的舞把用户起的名字放进引号，`对方想和你一起跳「竹竿舞」`。判官的 `[角色人格]` 块不列这些键。见 [life-events-needs.zh.md](life-events-needs.zh.md#角色设置)。
 
@@ -1195,7 +1197,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 除了 verdict，与 `decisions` 的不同还有：
 
 - **Fail-open：**任何 LLM 超时或错误都会回退到规则引擎——LLM 判断器绝不会阻塞 chat 响应。
-- **硬安全 guardrail**（在 LLM verdict 之后、规则引擎 fallback 之前强制执行）：前 10 条消息绝不 ghost，绝不连续 ghost 第三次（`ghost_streak ≥ 2` 否决；连两次是允许的），ghost cooldown 为一小时。
+- **硬安全 guardrail**（在 LLM verdict 之后、规则引擎 fallback 之前强制执行）：这一轮之前用户的消息不足十条时绝不 ghost，绝不连续 ghost 第三次（`ghost_streak ≥ 2` 否决；连两次是允许的），ghost cooldown 为一小时。
 - **`[图片能力]`。** `legacy` 的 prompt 应把 `本轮可发图=否` 当作硬约束（绝不要选 `reply_image` / `reply_text_image`——它们会被 `guard_action` 降级，白费 token 还会污染审计），把 `本轮可发图=是` 当作*允许*发图的开关，再按人格/语境决定要不要发（引擎不会因为“能发”就强制发图）。
 - **已读回执**在判官开始时才盖，所以没有判官的回合没有它；因 goodwill 没得到回复的回合例外。
 
@@ -1334,7 +1336,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 - **这一轮的场景**：这一轮动作生效的回应是 `accept` 且 `after` 不为空时取 `after`，否则取 `now`。判官之前由规则定下的拒绝已经写在载荷里（见下面的 `[用户动作]`），所以那时 `after` 通常为空。有一种轮次即使主管答了也没有场景：**开始一件一起做的事**而又没拿到 `after` 的那一轮。被接受的一起做的动作放下的事件，不是正在进行的那一件——没有事件在进行，或种类不同，或种类相同但词不同（`custom_together` 的文字、`sex_together` 的动作名、舞的舞风）——这时 `now` 说的是动作之前她在哪。回复把它当 `刚才所在` 带上；composer 和服装管家既拿不到 `[此刻所在]` 也拿不到 `[刚才所在]`；不往她所在的地方存任何东西；场景秘书的 `[本轮场景]` 是 `（无）`。事件进行中再发一次同一个动作算延续，照旧取 `now`。
 - **Fail-open。** 整条链没给出答案，或到了时限，这一轮就没有场景：回复、composer 和服装管家改带存下的地方（前提是它还在窗口内，见下），composer 和服装管家拿不到 `[此刻所在]`。开始一件一起做的事的那一轮只有回复带它：那个地方同样是动作之前的。这一轮从不被挡下。
 
-**什么时候调用。** 回应一条用户消息的 1:1 聊天回合，约会会话之外，流式和异步两条发送路由都一样。群聊回合、语音回合、她主动发的消息、改图端点和独立的 compose 端点都不调用。这一轮动作中由规则决定的结果（嗜好掷骰、各条规则排除、喜好掷骰）一确定它就开始，这一轮问不问判官都一样，问的话就与判官同时跑；这一轮的计划定下之后、构建 reply prompt 或开始画图之前汇合。不问判官的回合上，回复等它，最多等到它的时限。分数掷骰没让她回的回合不启动它。没有回复也没有图就结束的回合（ghost、产品问答的回答、出错）丢掉这次调用，调用随之取消，也不为它写行。
+**什么时候调用。** 回应一条用户消息的 1:1 聊天回合，约会会话之外，流式和异步两条发送路由都一样。群聊回合、语音回合、她主动发的消息、改图端点和独立的 compose 端点都不调用。这一轮动作中由规则决定的结果（各条规则排除、经期掷骰、嗜好掷骰、喜好掷骰、goodwill 掷骰）一确定它就开始，这一轮问不问判官都一样，问的话就与判官同时跑；这一轮的计划定下之后、构建 reply prompt 或开始画图之前汇合。不问判官的回合上，回复等它，最多等到它的时限。分数掷骰没让她回的回合不启动它。没有回复也没有图就结束的回合（ghost、产品问答的回答、出错）丢掉这次调用，调用随之取消，也不为它写行。
 
 **它读什么。** user 消息按下面的顺序排列各段，每段的写法与 composer 载荷相同（`[标签]`、换行、正文、空一行）：
 
@@ -1572,7 +1574,8 @@ b = """
 `[tasks.chat_image_prompt_compose]` 的模型链与参数，用引擎内置的编辑
 prompt，而不是聊天合成器自己的 `filter_prompt`（那个是为从对话上下文生成
 图片写的，不是为改一张既有图片写的）——所以配置好图片轮次就已经足够拿到
-编辑能力，不需要额外配置。**两个块都缺失**时端点回 501。要给编辑单独配
+编辑能力，不需要额外配置。时限不借用，仍是这个任务自己的 15 秒
+（见[时限](#时限)）。**两个块都缺失**时端点回 501。要给编辑单独配
 模型或单独调 prompt，就配这个块。
 
 因为回退路径是通过 `[tasks.chat_image_prompt_compose]` 本身解析的
@@ -1782,10 +1785,8 @@ model = "voyage-4-lite"                       # ≡ "voyage-4-lite@voyage"
 （在 `companion_memories`、`relationship_journal`、`world_memories` 和
 `persona_story_memories` 上）都是 `VECTOR(512)`，除
 `relationship_journal.embedding` 外都是 `NOT NULL`：引擎写入的纪事行要等清扫器
-补向量。client 在 wire 上请求的也是 512，且每次响应都会
-做长度校验。以前 `[tasks.<name>]` 上有一个 `dimensions` 字段——它从未被
-消费，现已移除；已有配置里残留的 `dimensions = 512` 行，现在只是一个被
-静默忽略的未知 key（和其他过期 key 一样，serde 直接忽略）。
+补向量。client 在 wire 上请求的也是 512，且每次响应都会做长度校验。
+`[tasks.<name>]` 上的 `dimensions` 不会被读取，与任何未知 key 一样被忽略。
 
 | 字段 | 类型 | 规则 |
 |---|---|---|
@@ -2002,7 +2003,7 @@ temperature = 0.3
 max_tokens = 1200
 ```
 
-这个块可选。缺少它时，调用用 `[tasks.affinity_evaluation]` 的模型链和参数（那个块也缺失时才落到全局默认值）。不论哪种情况，`max_tokens` 都至少是 1200：这里设得更小，或从逐轮评估器的预算继承来的更小，都会抬到 1200，因为回复在结论之外还要带片段和时刻，被截断的回复什么都解析不出来。`timeout_secs`（默认 `45`，最大 119）管整次调用，含 fallback；失败或超时的调用让约会按不挪动结算，不重试。调用以任务名 `activity_judge` 记进 `engine.llm_generations`，失败的尝试记在这场约会的 `activity` 好感度事件上（见 [LLM 审计](llm-audit.zh.md)）。
+这个块可选。缺少它时，调用用 `[tasks.affinity_evaluation]` 的模型链和参数（那个块也缺失时才落到全局默认值）；时限不借用，仍是 45 秒。不论哪种情况，`max_tokens` 都至少是 1200：这里设得更小，或从逐轮评估器的预算继承来的更小，都会抬到 1200，因为回复在结论之外还要带片段和时刻，被截断的回复什么都解析不出来。`timeout_secs`（默认 `45`，最大 119）管整次调用，含 fallback；失败或超时的调用让约会按不挪动结算，不重试。调用以任务名 `activity_judge` 记进 `engine.llm_generations`，失败的尝试记在这场约会的 `activity` 好感度事件上（见 [LLM 审计](llm-audit.zh.md)）。
 
 ### 启用/禁用 extraction
 
@@ -2218,7 +2219,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 ## 此配置不控制的内容
 
 - **Voyage 自己的 base URL**——原生 Voyage wire 始终打到 Voyage 的官方端点；只有模型 id 可以配置，通过 `[tasks.embedding]`。要完全绕开 Voyage，改用 `@openrouter` 或自定义 `[providers]` 后缀。
-- **判官之前的规则和掷骰**——哪些动作被排除、嗜好与取向的掷骰、ghost 分数和它的各层保护，都归引擎（`eros-engine-core`）。本文件只设置判官和它的 `mode`、`ghosting`、`ghost_chance`；见上文 `[tasks.pde_decision]`。
+- **判官之前的规则和掷骰**——哪些动作被排除，经期、嗜好、喜好和 goodwill 的掷骰，ghost 分数和它的各层保护，都归引擎（`eros-engine-core`）。本文件只设置判官和它的 `mode`、`ghosting`、`ghost_chance`；见上文 `[tasks.pde_decision]`。
 - **OpenRouter API key**——直接从 `OPENROUTER_API_KEY` 读取，而非从配置文件读取。
 - **每次调用的 streaming**——在 `OpenRouterClient` 中固定。JSON-schema 的 `response_format` 是唯一的例外：`structured_output` 可以按任务关掉它（见上文）。
 
