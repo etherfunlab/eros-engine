@@ -346,6 +346,31 @@ impl UserViewRepo<'_> {
         Ok(leveled(&rows, rule))
     }
 
+    /// Delete one view of the user and leave its tombstone; the evidence goes
+    /// with the view. `false` when the user has no such view. The user's
+    /// `user_metadata` row is locked first: a run's [`Self::apply`] holds it
+    /// until it commits, so the delete lands wholly before a run's writes or
+    /// wholly after them.
+    pub async fn delete_owned(&self, user_id: Uuid, view_id: Uuid) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        let gone = sqlx::query("DELETE FROM engine.user_views WHERE id = $2 AND user_id = $1")
+            .bind(user_id)
+            .bind(view_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            > 0;
+        if gone {
+            RowDeletionRepo::insert_in_tx(&mut tx, KIND_VIEW, view_id).await?;
+        }
+        tx.commit().await?;
+        Ok(gone)
+    }
+
     /// Claim the user for one run. `None` while another claim younger than
     /// `stale` holds them, and for an erased user.
     pub async fn claim(
@@ -2395,5 +2420,106 @@ mod tests {
         assert_eq!((confidence.level, confidence.net), (Level::Low, 1));
         assert_eq!(after.scenes, [scene(Some(a), None, 1, weak.0, weak.1)]);
         assert_eq!(after.updated_at, before.updated_at);
+    }
+
+    #[sqlx::test]
+    async fn delete_owned_takes_the_view_and_its_evidence_and_leaves_a_tombstone(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        for minute in [10, 20] {
+            evidenced(&pool, id, session, minute, Stance::Support, Strength::Weak).await;
+        }
+        let other = Uuid::new_v4();
+        bare_view(&pool, other, "别人的").await;
+        let theirs = view_named(&pool, other, "别人的").await.id;
+
+        assert!(!repo(&pool).delete_owned(user, theirs).await.unwrap());
+        assert_eq!(repo(&pool).views(other).await.unwrap().len(), 1);
+        assert!(repo(&pool).delete_owned(user, id).await.unwrap());
+        assert!(!repo(&pool).delete_owned(user, id).await.unwrap());
+
+        assert!(repo(&pool).views(user).await.unwrap().is_empty());
+        let left: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM engine.user_view_evidence), \
+                    (SELECT count(*) FROM engine.chat_messages), \
+                    (SELECT count(*) FROM engine.user_metadata)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, (0, 2, 0));
+        assert_eq!(tombstones(&pool).await, [(KIND_VIEW.to_string(), id)]);
+    }
+
+    #[sqlx::test]
+    async fn a_deleted_view_is_not_written_back_by_a_run_in_flight(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let line = typed(&pool, session, 10).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        let token = claimed(&pool, user).await;
+
+        assert!(repo(&pool).delete_owned(user, id).await.unwrap());
+        let writes = [
+            cite(ViewRef::Stored(id), line, Stance::Support, Strength::Strong),
+            Write::Revise {
+                view: id,
+                statement: "新".into(),
+                cites: vec![line],
+            },
+        ];
+        assert!(repo(&pool)
+            .apply(user, token, &writes, at(10))
+            .await
+            .unwrap());
+
+        assert!(repo(&pool).views(user).await.unwrap().is_empty());
+        assert!(repo(&pool).evidence(user).await.unwrap().is_empty());
+        let read_through: DateTime<Utc> = sqlx::query_scalar(
+            "SELECT views_read_through FROM engine.user_metadata WHERE user_id = $1",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(read_through, at(10));
+    }
+
+    #[sqlx::test]
+    async fn the_delete_waits_for_a_run_that_is_applying(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let line = typed(&pool, session, 10).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        claimed(&pool, user).await;
+        // What a run holds from its first statement to its commit.
+        let mut run = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
+            .bind(user)
+            .execute(&mut *run)
+            .await
+            .unwrap();
+
+        let delete = tokio::spawn({
+            let pool = pool.clone();
+            async move { repo(&pool).delete_owned(user, id).await }
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        // The delete has not reached the view, so the run can still write on it.
+        sqlx::query(
+            "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+             VALUES ($1, $2, 'support', 'weak')",
+        )
+        .bind(id)
+        .bind(line)
+        .execute(&mut *run)
+        .await
+        .unwrap();
+        run.commit().await.unwrap();
+
+        assert!(delete.await.unwrap().unwrap());
+        assert!(repo(&pool).evidence(user).await.unwrap().is_empty());
+        assert!(repo(&pool).views(user).await.unwrap().is_empty());
     }
 }
