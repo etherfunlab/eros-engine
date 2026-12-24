@@ -47,8 +47,7 @@ use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
     build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
     recent_scene, split_failures, split_failures_typed, state_for_picture, ulid_string,
-    DelegatedImagePrompt, FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT,
-    STREAM_TOTAL_TIMEOUT,
+    DelegatedImagePrompt, FrameActionType, ProtocolFrame, StreamErrorCode,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
 use crate::prompt::NowContext;
@@ -1329,9 +1328,11 @@ async fn store(
 pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMessage>, AppError> {
     let prep = prepare(state, &g).await?;
     let model_for_audit = prep.chat_req.model.clone();
-    let resp = match state.openrouter.execute(prep.chat_req.clone()).await {
-        Ok(r) => r,
-        Err(e) => {
+    let limit = state.model_config.task_timeout(CHAT_TASK);
+    let call = state.openrouter.execute(prep.chat_req.clone());
+    let resp = match super::within(limit, call).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             tracing::warn!(
                 session_id = %g.session_id,
                 occasion = g.occasion.name(),
@@ -1345,6 +1346,20 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
             };
             return Err(AppError::Upstream(Box::new(failure)));
         }
+        Err(limit) => {
+            tracing::warn!(
+                session_id = %g.session_id,
+                occasion = g.occasion.name(),
+                "proactive message: companion call timed out after {limit:?}"
+            );
+            let failure = AttemptFailure::Gateway(eros_engine_llm::failure::GatewayError {
+                task: CHAT_TASK.into(),
+                model: Some(model_for_audit),
+                kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
+                message: format!("companion call timeout after {}s", limit.as_secs()),
+            });
+            return Err(AppError::Upstream(Box::new(failure)));
+        }
     };
     let generation_id = record_generation(
         &state.pool,
@@ -1355,6 +1370,8 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
             model: resp.model.as_deref(),
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(resp.duration_ms),
         },
     )
     .await;
@@ -2627,16 +2644,19 @@ pub(crate) fn greet_stream(
             // configured entry.
             let mut frame_model: Option<String> = None;
             let mut failed = false;
+            let attempt_started = std::time::Instant::now();
+            let mut first_token_ms: Option<u64> = None;
 
             match tokio::time::timeout(
-                STREAM_OPEN_TIMEOUT,
+                state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&prep.chat_req, &hop.slug),
             )
             .await
             {
                 Ok(Ok(mut upstream)) => {
                     use futures_util::StreamExt as _;
-                    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+                    let total_cap = state.model_config.deadline("chat_companion");
+                    let deadline = tokio::time::Instant::now() + total_cap;
                     loop {
                         let chunk = match tokio::time::timeout_at(deadline, upstream.next()).await {
                             Ok(Some(Ok(c))) => c,
@@ -2665,6 +2685,9 @@ pub(crate) fn greet_stream(
                             };
                         }
                         if let Some(content) = chunk.content {
+                            first_token_ms.get_or_insert_with(|| {
+                                crate::pipeline::elapsed_ms(attempt_started)
+                            });
                             acc.push_str(&content);
                             held.push_str(&scrubber.push(&content));
                             if !held.trim().is_empty() {
@@ -2713,6 +2736,7 @@ pub(crate) fn greet_stream(
                     failed = true;
                 }
             }
+            let duration_ms = crate::pipeline::elapsed_ms(attempt_started);
             // Undecoded byte-level BPE (issue #84) is a failed hop, as in
             // `execute`.
             let garbled = !failed && eros_engine_llm::byte_bpe::looks_byte_garbled(&acc);
@@ -2758,11 +2782,15 @@ pub(crate) fn greet_stream(
                 acc,
                 usage,
                 generation_id,
+                first_token_ms,
+                duration_ms,
             ));
             break;
         }
 
-        let Some((idx, bare, model, frame_model, acc, usage, generation_id)) = served else {
+        let Some((idx, bare, model, frame_model, acc, usage, generation_id, first_token_ms, duration_ms)) =
+            served
+        else {
             tracing::warn!(
                 session_id = %g.session_id,
                 occasion = g.occasion.name(),
@@ -2782,6 +2810,8 @@ pub(crate) fn greet_stream(
                 model: Some(model.as_str()),
                 served_model: frame_model.as_deref(),
                 usage: usage_full.as_ref(),
+                first_token_ms,
+                duration_ms: Some(duration_ms),
             },
         )
         .await;
@@ -3014,6 +3044,7 @@ mod stream_tests {
             eros_engine_llm::model_config::BodyRule {
                 tasks: None,
                 tones: Some(vec!["default".into()]),
+                models: None,
                 params: json!({"marker": "d"}).as_object().unwrap().clone(),
             },
         ]));

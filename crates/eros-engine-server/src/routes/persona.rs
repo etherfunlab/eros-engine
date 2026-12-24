@@ -26,7 +26,6 @@ use crate::pipeline::stream::{
     compose_inputs_json, compose_user_payload, error_frame_fields_from_last,
     operation_failure_pointer, parse_compose_reply, record_compose_event, render_compose_payload,
     run_image_prompt_compose, split_failures, stream_error_code_for, StreamErrorCode,
-    FILTER_TIMEOUT,
 };
 use crate::routes::companion_stream::aspect_ratio_supported;
 use crate::state::{AppState, StreamSlotGuard};
@@ -459,6 +458,10 @@ struct Opened {
     served_model: Option<String>,
     generation_id: Option<String>,
     usage: Option<eros_engine_llm::openrouter::UsageBlock>,
+    /// When this candidate's request was sent, and how long its first content
+    /// chunk took.
+    started: std::time::Instant,
+    first_token_ms: Option<u64>,
     stream: eros_engine_llm::openrouter::DeltaStream,
     /// This candidate's remaining budget, shared by the open, the peek, and
     /// the rest of the consumption.
@@ -581,6 +584,7 @@ async fn compose_stream(
     // billed; every other arm carries a real failure, classified from what
     // actually broke rather than from which arm it landed in.
     let mut chain_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
+    let mut attempt_started = std::time::Instant::now();
     for model_id in chain {
         // The PREVIOUS candidate answered, was billed, and its evidence is
         // about to be overwritten by this iteration — every failure arm below
@@ -603,6 +607,8 @@ async fn compose_stream(
                     model: last_model.as_deref(),
                     served_model: last_model.as_deref(),
                     usage: abandoned_usage.as_ref(),
+                    first_token_ms: None,
+                    duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
                 },
             )
             .await;
@@ -610,8 +616,10 @@ async fn compose_stream(
         attempts += 1;
         // One budget per candidate, covering both the open and the whole
         // consumption — the composer writes a short JSON reply, so the
-        // non-stream mode's per-call FILTER_TIMEOUT is the right total here.
-        let deadline = tokio::time::Instant::now() + FILTER_TIMEOUT;
+        // non-stream mode's per-call deadline is the right total here.
+        let limit = state.model_config.deadline("chat_image_prompt_compose");
+        let deadline = tokio::time::Instant::now() + limit;
+        attempt_started = std::time::Instant::now();
         let mut stream = match tokio::time::timeout_at(
             deadline,
             state.openrouter.execute_stream_as(&req, &model_id),
@@ -640,10 +648,7 @@ async fn compose_stream(
                         task: "chat_image_prompt_compose".into(),
                         model: Some(model_id.clone()),
                         kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
-                        message: format!(
-                            "compose stream open timeout after {}s",
-                            FILTER_TIMEOUT.as_secs()
-                        ),
+                        message: format!("compose stream open timeout after {}s", limit.as_secs()),
                     },
                 ));
                 last_failure = operation_failure_pointer(&chain_failures);
@@ -654,6 +659,7 @@ async fn compose_stream(
             }
         };
         let mut first: Option<String> = None;
+        let mut first_token_ms: Option<u64> = None;
         let mut served_model: Option<String> = None;
         let mut generation_id: Option<String> = None;
         let mut usage: Option<eros_engine_llm::openrouter::UsageBlock> = None;
@@ -673,6 +679,7 @@ async fn compose_stream(
                     }
                     if let Some(c) = chunk.content {
                         if !c.is_empty() {
+                            first_token_ms = Some(crate::pipeline::elapsed_ms(attempt_started));
                             first = Some(c);
                         }
                     }
@@ -725,10 +732,7 @@ async fn compose_stream(
                             task: "chat_image_prompt_compose".into(),
                             model: Some(model_id.clone()),
                             kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
-                            message: format!(
-                                "compose stream timeout after {}s",
-                                FILTER_TIMEOUT.as_secs()
-                            ),
+                            message: format!("compose stream timeout after {}s", limit.as_secs()),
                         },
                     ));
                     // No completed response ⇒ transport failure, clear.
@@ -744,6 +748,8 @@ async fn compose_stream(
             opened = Some(Opened {
                 attempted_model: model_id,
                 first,
+                started: attempt_started,
+                first_token_ms,
                 served_model,
                 generation_id,
                 usage,
@@ -756,6 +762,8 @@ async fn compose_stream(
     let Some(Opened {
         attempted_model,
         first,
+        started,
+        first_token_ms,
         mut served_model,
         mut generation_id,
         mut usage,
@@ -788,6 +796,8 @@ async fn compose_stream(
                 model: last_model.as_deref(),
                 served_model: last_model.as_deref(),
                 usage: usage_json.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(crate::pipeline::elapsed_ms(attempt_started)),
             },
         )
         .await;
@@ -866,7 +876,7 @@ async fn compose_stream(
                     // Bounds a provider that opens the response and then goes
                     // quiet: without this the request — and the per-user slot
                     // guard held by this stream — would live until the client
-                    // gave up. Mirrors the chat path's STREAM_TOTAL_TIMEOUT.
+                    // gave up. Mirrors the chat path's total stream cap.
                     tracing::warn!("compose endpoint: total timeout while streaming");
                     failure_kind = Some(eros_engine_llm::failure::AttemptFailure::Gateway(
                         eros_engine_llm::failure::GatewayError {
@@ -896,6 +906,8 @@ async fn compose_stream(
                 model: served_model.as_deref(),
                 served_model: served_model.as_deref(),
                 usage: usage_json.as_ref(),
+                first_token_ms,
+                duration_ms: Some(crate::pipeline::elapsed_ms(started)),
             },
         )
         .await;

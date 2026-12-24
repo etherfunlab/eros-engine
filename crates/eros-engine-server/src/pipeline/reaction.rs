@@ -192,7 +192,7 @@ async fn ask(
             ..Default::default()
         };
         let resp = match tokio::time::timeout(
-            super::stream::FILTER_TIMEOUT,
+            state.model_config.deadline(REACTION_TASK),
             state.openrouter.execute(req),
         )
         .await
@@ -216,6 +216,8 @@ async fn ask(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;

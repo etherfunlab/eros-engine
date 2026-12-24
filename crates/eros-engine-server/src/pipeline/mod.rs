@@ -30,6 +30,9 @@ pub mod world;
 pub(crate) mod world_pairs;
 pub mod world_town;
 
+use eros_engine_llm::model_config::{
+    ModelConfig, ACTIVITY_JUDGE_TASK, ARC_REWRITE_TASK, DREAMING_SCAN_TASK,
+};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::Affinity;
@@ -51,7 +54,7 @@ use crate::error::AppError;
 ///
 /// It covers the pool acquisition as well as the statement, and it is
 /// deliberately far below both the pool's 5s `acquire_timeout` and any
-/// LLM-sized budget (`FILTER_TIMEOUT` and its siblings). This is one local
+/// LLM-sized budget (the tasks' deadlines). This is one local
 /// round trip, not a network call to a provider, so an LLM-sized bound would
 /// hide exactly the stall it exists to catch. With no bound at all, `sqlx` has
 /// no client-side statement timeout, so an insert that HANGS — as opposed to
@@ -85,7 +88,89 @@ use crate::error::AppError;
 /// alternative: without this, the turn stalls AND the connection is stuck.
 const AUDIT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// One LLM generation, as the call site knows it. Five loose fields rather
+/// `call` under `limit` when there is one. `Err` carries the limit that
+/// elapsed.
+pub(crate) async fn within<F: std::future::Future>(
+    limit: Option<std::time::Duration>,
+    call: F,
+) -> Result<F::Output, std::time::Duration> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, call).await.map_err(|_| limit),
+        None => Ok(call.await),
+    }
+}
+
+/// Refuse a deadline under which a job can outlive the claim it runs under,
+/// which hands work still running to a second worker. A job's worst case is
+/// every call it makes on one claim window, each running to its deadline.
+/// `scan_claim_stale` is the relationship scan's window as the server is
+/// configured. A task's default deadline is never refused.
+///
+/// A queued chat turn needs no entry: `chat_queue.generation_timeout` bounds
+/// the whole drive, and its claim is reaped only after that.
+pub(crate) fn validate_claim_bound_deadlines(
+    cfg: &ModelConfig,
+    scan_claim_stale: std::time::Duration,
+) -> Result<(), String> {
+    // (task, calls on one claim window, window, claim)
+    let jobs = [
+        // The scan call and the arc rewrite each get a window of their own:
+        // the claim's clock restarts between them. The rewrite runs under the
+        // claim in a backfill; a live scan has released it by then.
+        (
+            DREAMING_SCAN_TASK,
+            1,
+            scan_claim_stale.as_secs(),
+            "relationship scan",
+        ),
+        (
+            ARC_REWRITE_TASK,
+            1,
+            scan_claim_stale.as_secs(),
+            "relationship scan",
+        ),
+        // The sweeper claims a whole batch at once and works through it.
+        (
+            story::STORY_TASK,
+            story::STORY_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            story::STORY_CLAIM_STALE.as_secs(),
+            "story batch",
+        ),
+        (
+            world::WORLD_TASK,
+            world::WORLD_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            world::WORLD_CLAIM_STALE.as_secs(),
+            "world batch",
+        ),
+        (
+            ACTIVITY_JUDGE_TASK,
+            1,
+            activity::SETTLE_CLAIM_STALE_SECS as u64,
+            "activity settlement",
+        ),
+    ];
+    for (task, calls, window, claim) in jobs {
+        let value = cfg.deadline(task).as_secs();
+        if Some(value) == ModelConfig::default_timeout_secs(task) {
+            continue;
+        }
+        if value * calls >= window {
+            let largest = window.saturating_sub(1) / calls;
+            return Err(format!(
+                "[tasks.{task}] timeout_secs = {value} does not fit the {window} s {claim} \
+                 claim; the largest accepted value is {largest}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whole milliseconds since `started`: the clock of a generation record.
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
+
+/// One LLM generation, as the call site knows it. Loose fields rather
 /// than a `&ChatResponse`: four streaming arms never own one, and two of them
 /// used to synthesise a fake with an empty `reply` purely to satisfy this
 /// function's parameter.
@@ -101,6 +186,18 @@ pub(crate) struct GenerationRecord<'a> {
     /// the last model a frame of this hop named, `None` when none did.
     pub served_model: Option<&'a str>,
     pub usage: Option<&'a serde_json::Value>,
+    /// From sending the attempt's request to the first frame carrying body
+    /// text; `None` on a non-streamed call.
+    pub first_token_ms: Option<u64>,
+    /// Non-streamed call: the time of the hop that answered
+    /// (`ChatResponse::duration_ms`). Streamed call: from sending the attempt's
+    /// request to the end of its stream, which includes time the stream spends
+    /// suspended while frames are forwarded to the client.
+    pub duration_ms: Option<u64>,
+}
+
+fn column_ms(ms: u64) -> i32 {
+    i32::try_from(ms).unwrap_or(i32::MAX)
 }
 
 /// Record one billable generation to `engine.llm_generations` and emit the
@@ -162,6 +259,8 @@ pub(crate) async fn record_generation(
         model: rec.model,
         served_model: rec.served_model,
         usage: rec.usage,
+        first_token_ms: rec.first_token_ms.map(column_ms),
+        duration_ms: rec.duration_ms.map(column_ms),
     });
     match tokio::time::timeout(AUDIT_WRITE_TIMEOUT, write).await {
         Ok(Ok(())) => Some(generation_id.to_string()),
@@ -592,6 +691,8 @@ mod generation_record_tests {
                 model: Some("m"),
                 served_model: Some("s"),
                 usage: Some(&usage),
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;
@@ -618,6 +719,8 @@ mod generation_record_tests {
                 model: Some("m"),
                 served_model: Some("s"),
                 usage: None,
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;
@@ -644,6 +747,8 @@ mod generation_record_tests {
                 model: None,
                 served_model: None,
                 usage: None,
+                first_token_ms: None,
+                duration_ms: None,
             },
         )
         .await;
@@ -657,5 +762,100 @@ mod generation_record_tests {
             .await
             .unwrap();
         assert_eq!(rows, 0);
+    }
+}
+
+#[cfg(test)]
+mod claim_deadline_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn with_deadline(task: &str, secs: u64) -> ModelConfig {
+        ModelConfig::from_toml_str(&format!(
+            "[tasks.{task}]\nmodel = \"p/m\"\ntimeout_secs = {secs}\n"
+        ))
+        .unwrap()
+    }
+
+    const SCAN_STALE: Duration = Duration::from_secs(600);
+
+    fn refusal(task: &str, secs: u64) -> String {
+        validate_claim_bound_deadlines(&with_deadline(task, secs), SCAN_STALE).unwrap_err()
+    }
+
+    #[track_caller]
+    fn accepts(task: &str, secs: u64) {
+        assert_eq!(
+            validate_claim_bound_deadlines(&with_deadline(task, secs), SCAN_STALE),
+            Ok(()),
+            "{task} = {secs}"
+        );
+    }
+
+    #[test]
+    fn default_deadlines_fit_every_claim() {
+        let cfg = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(validate_claim_bound_deadlines(&cfg, SCAN_STALE), Ok(()));
+        // A window shorter than a default does not refuse an unset deadline.
+        let short = Duration::from_secs(60);
+        assert_eq!(validate_claim_bound_deadlines(&cfg, short), Ok(()));
+    }
+
+    /// The scan call and the arc rewrite each fit the 600 s window alone.
+    #[test]
+    fn a_scan_deadline_past_its_claim_refuses_boot() {
+        for task in ["dreaming_scan", "arc_rewrite"] {
+            let err = refusal(task, 600);
+            for part in [format!("[tasks.{task}]"), "600 s".into(), "599".into()] {
+                assert!(err.contains(&part), "{part}: {err}");
+            }
+            accepts(task, 480);
+            accepts(task, 599);
+        }
+    }
+
+    #[test]
+    fn the_scan_window_is_the_configured_one() {
+        let window = Duration::from_secs(300);
+        for task in ["dreaming_scan", "arc_rewrite"] {
+            let err =
+                validate_claim_bound_deadlines(&with_deadline(task, 300), window).unwrap_err();
+            for part in [format!("[tasks.{task}]"), "300 s".into(), "299".into()] {
+                assert!(err.contains(&part), "{part}: {err}");
+            }
+            assert_eq!(
+                validate_claim_bound_deadlines(&with_deadline(task, 299), window),
+                Ok(())
+            );
+        }
+    }
+
+    /// Eight stories, two tries each, inside 1800 s.
+    #[test]
+    fn a_story_director_deadline_that_overruns_the_batch_window_refuses_boot() {
+        let err = refusal("world_stories_director", 113);
+        for part in ["[tasks.world_stories_director]", "113", "1800", "112"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("world_stories_director", 112);
+    }
+
+    /// Five owners, two tries each, inside 1800 s.
+    #[test]
+    fn a_world_director_deadline_that_overruns_the_batch_window_refuses_boot() {
+        let err = refusal("world_director", 180);
+        for part in ["[tasks.world_director]", "180", "1800", "179"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("world_director", 179);
+    }
+
+    #[test]
+    fn an_activity_judge_deadline_past_the_settlement_takeover_refuses_boot() {
+        let err = refusal("activity_judge", 120);
+        for part in ["[tasks.activity_judge]", "120", "119"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("activity_judge", 119);
     }
 }

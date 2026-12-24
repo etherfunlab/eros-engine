@@ -18,19 +18,15 @@ use eros_engine_store::world::{FragmentInsert, PostInsert, RosterEntry, WorldRep
 
 use crate::state::AppState;
 
-const WORLD_TASK: &str = "world_director";
+pub(super) const WORLD_TASK: &str = "world_director";
 /// Sentinel OpenRouter `user` for world-subsystem background calls. Distinct
 /// from dreaming's `...111` so OpenRouter spend is attributable per subsystem
 /// (spec §2.6). Not a real auth UUID; cannot collide with a real user.
 pub(crate) const WORLD_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111112";
 /// Max owners claimed per tick.
-const WORLD_PICK_BATCH: i64 = 5;
+pub(super) const WORLD_PICK_BATCH: i64 = 5;
 /// Claim considered crashed after this (spec §2.2).
-const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
-/// Limit on one try at a director's call. Generous, since nobody waits for
-/// the reply and a slow model can take a minute; and short enough that a full
-/// batch of stories, two tries each, ends inside the stale-claim window.
-pub(crate) const DIRECTOR_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(100);
+pub(super) const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
 /// Roster cap per world (spec §2.3): the most recently chatted-with win, warn
 /// on truncation.
 const WORLD_ROSTER_CAP: usize = 8;
@@ -264,6 +260,9 @@ pub(crate) fn retry_request(req: &ChatRequest, served: Option<&str>) -> Option<C
     })
 }
 
+/// The calls one director round may make.
+pub(super) const DIRECTOR_TRIES: u64 = 2;
+
 /// One director's call. A reply that `parse` cannot read, or none within
 /// `limit`, is tried once more on the next fallback model: `execute` walks its
 /// chain only when a call itself fails. Each call that returns is recorded.
@@ -277,7 +276,7 @@ pub(crate) async fn call_director<T>(
 ) -> Result<(T, Option<String>), String> {
     let mut why = String::new();
     let mut next = Some(req.clone());
-    for _ in 0..2 {
+    for _ in 0..DIRECTOR_TRIES {
         let Some(attempt) = next else { break };
         let call = state.openrouter.execute(attempt);
         let served = match tokio::time::timeout(limit, call).await {
@@ -291,6 +290,8 @@ pub(crate) async fn call_director<T>(
                         model: raw.model.as_deref(),
                         served_model: raw.model.as_deref(),
                         usage: raw.usage.as_ref(),
+                        first_token_ms: None,
+                        duration_ms: Some(raw.duration_ms),
                     },
                 )
                 .await;
@@ -470,7 +471,7 @@ async fn direct_world(
         state,
         WORLD_TASK,
         req,
-        DIRECTOR_CALL_TIMEOUT,
+        state.model_config.deadline(WORLD_TASK),
         parse_director_output,
     )
     .await?;

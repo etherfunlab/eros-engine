@@ -247,10 +247,10 @@ async fn run_comment_round(
         task: Some("world_comment".into()),
         ..Default::default()
     };
-    let raw = state
-        .openrouter
-        .execute(req)
+    let limit = state.model_config.task_timeout("world_comment");
+    let raw = super::within(limit, state.openrouter.execute(req))
         .await
+        .map_err(|limit| format!("world_comment LLM call timed out after {limit:?}"))?
         .map_err(|e| format!("world_comment LLM call failed: {e}"))?;
     super::record_generation(
         &state.pool,
@@ -261,6 +261,8 @@ async fn run_comment_round(
             model: raw.model.as_deref(),
             served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(raw.duration_ms),
         },
     )
     .await;
@@ -382,10 +384,10 @@ async fn run_reply(
         task: Some("world_reply".into()),
         ..Default::default()
     };
-    let raw = state
-        .openrouter
-        .execute(req)
+    let limit = state.model_config.task_timeout("world_reply");
+    let raw = super::within(limit, state.openrouter.execute(req))
         .await
+        .map_err(|limit| format!("world_reply LLM call timed out after {limit:?}"))?
         .map_err(|e| format!("world_reply LLM call failed: {e}"))?;
     super::record_generation(
         &state.pool,
@@ -396,6 +398,8 @@ async fn run_reply(
             model: raw.model.as_deref(),
             served_model: raw.model.as_deref(),
             usage: raw.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(raw.duration_ms),
         },
     )
     .await;
@@ -768,6 +772,53 @@ mod tests {
         .await
         .expect("the sweeper must record its generation");
         assert!(model.is_some());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_world_reply_past_its_deadline_fails_like_a_transport_error(pool: sqlx::PgPool) {
+        let (owner, author, _commenter) = seed_town_world(&pool).await;
+        let repo = WorldTownRepo { pool: &pool };
+        let post: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.world_posts \
+                 (owner_uid, instance_id, content, scheduled_at, published_at) \
+             VALUES ($1,$2,'新拉花',now(),now()) RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        repo.insert_user_comment(owner, post, "好看！")
+            .await
+            .unwrap()
+            .unwrap();
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let toml = format!("{REPLY_TOML}timeout_secs = 1\n");
+        let state = town_test_state(pool.clone(), &mock.uri(), &toml);
+        let resolved = state.model_config.resolve_world_reply().unwrap();
+
+        let cand = ReplyCandidate {
+            post_id: post,
+            owner_uid: owner,
+            author_instance_id: author,
+        };
+        let err = run_reply(&state, &resolved, &cand).await.unwrap_err();
+        assert_eq!(err, "world_reply LLM call timed out after 1s");
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.world_post_comments \
+             WHERE post_id = $1 AND source = 'reply'",
+        )
+        .bind(post)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

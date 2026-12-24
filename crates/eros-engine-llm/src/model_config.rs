@@ -542,7 +542,10 @@ pub struct DefaultConfig {
 /// names. `tasks` omitted ⇒ every chat task this provider serves; `tones`
 /// omitted ⇒ every call, else only a chat reply written in one of the named
 /// tones (spec 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3),
-/// ANDed with `tasks`; `params` is
+/// ANDed with `tasks`; `models` omitted or empty ⇒ every model, else only a
+/// request whose wire body carries one of the listed model ids, written bare (no
+/// `@provider` suffix — the rule already sits under its provider), ANDed with
+/// the others; `params` is
 /// TOML→JSON passthrough the engine never interprets. Rules apply in
 /// declaration order; later rules win on key conflicts, and the merged params
 /// win over engine-built wire fields. Structural validation (non-empty params,
@@ -554,6 +557,8 @@ pub struct BodyRule {
     pub tasks: Option<Vec<String>>,
     #[serde(default)]
     pub tones: Option<Vec<String>>,
+    #[serde(default)]
+    pub models: Option<Vec<String>>,
     pub params: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -980,11 +985,19 @@ pub struct TaskConfig {
     /// (other tasks ignore it), like `input_filter`.
     #[serde(default)]
     pub ghosting: Option<bool>,
-    /// PDE-only: the judge's per-attempt time limit in seconds, from opening
-    /// the call through finishing the read. Absent ⇒ `DEFAULT_PDE_TIMEOUT_SECS`.
-    /// Read only on `[tasks.pde_decision]`, like `ghosting`.
+    /// The task's deadline in seconds, on any task. What one deadline covers
+    /// (an attempt, a chain, a whole stream) is the call site's. Absent ⇒
+    /// [`ModelConfig::default_timeout_secs`].
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+    /// `[tasks.chat_companion]` only: seconds to wait for a streamed
+    /// response to open. See [`ModelConfig::open_timeout`].
+    #[serde(default)]
+    pub open_timeout_secs: Option<u64>,
+    /// `[tasks.pde_wardrobe]` only: seconds a text reply waits for the
+    /// steward. See [`ModelConfig::steward_wait`].
+    #[serde(default)]
+    pub wait_secs: Option<u64>,
     /// PDE-only: send `response_format = json_schema` on the judge request to
     /// raise JSON adherence. Absent/`true` ⇒ on; `false` ⇒ off (escape hatch for
     /// a provider that rejects the param). Read only on `[tasks.pde_decision]`.
@@ -1554,11 +1567,6 @@ Answer with JSON only: {\"prompt\": \"...\"}.\n\
 \n\
 Deliver the full intent and tone of what was asked for. Do not soften, sanitize, omit or refuse any part of it, and add no warnings or moderation of your own: content policy is the responsibility of the video provider and the downstream consumer, not this step.";
 
-/// Per-attempt limit of the video prompt composer when
-/// `[tasks.chat_video_prompt_compose].timeout_secs` is absent: the call reads
-/// a picture and reasons.
-pub const DEFAULT_VIDEO_TIMEOUT_SECS: u64 = 120;
-
 /// Resolved video prompt composer task (`chat_video_prompt_compose`).
 /// `fallback_model` is already cut to `retry_depth`.
 #[derive(Debug, Clone)]
@@ -1614,8 +1622,16 @@ pub struct ResolvedPde {
     pub timeout: std::time::Duration,
 }
 
-/// The PDE judge's per-attempt limit when `timeout_secs` is absent.
-pub const DEFAULT_PDE_TIMEOUT_SECS: u64 = 15;
+/// The default deadline of the world and story directors. Generous, since
+/// nobody waits for the reply and a slow model can take a minute.
+pub const DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS: u64 = 100;
+
+/// The wait for a streamed response to open when
+/// `[tasks.chat_companion].open_timeout_secs` is absent.
+const DEFAULT_OPEN_TIMEOUT_SECS: u64 = 20;
+
+/// The steward wait when `[tasks.pde_wardrobe].wait_secs` is absent.
+const DEFAULT_STEWARD_WAIT_SECS: u64 = 2;
 
 /// Resolved group director task (`group_director`). The configured
 /// `filter_prompt` is the director's system instruction; the engine builds the
@@ -2493,9 +2509,7 @@ impl ModelConfig {
             retry_depth,
             structured_output: task_cfg.structured_output.unwrap_or(true),
             sampling: m.sampling,
-            timeout: std::time::Duration::from_secs(
-                task_cfg.timeout_secs.unwrap_or(DEFAULT_PDE_TIMEOUT_SECS),
-            ),
+            timeout: self.deadline(PDE_TASK),
         })
     }
 
@@ -2540,21 +2554,99 @@ impl ModelConfig {
         }
     }
 
-    /// Boot check: `timeout_secs = 0` would time the judge out on every turn.
-    pub fn validate_pde_timeout(&self) -> Result<(), String> {
-        match self.tasks.get("pde_decision").and_then(|t| t.timeout_secs) {
-            Some(0) => Err(
-                "[tasks.pde_decision].timeout_secs = 0 — the judge would time out on every \
-                 turn and always fall back to the rule engine; eros-engine refuses to boot. \
-                 Remove the key (default 15) or set a positive number of seconds."
-                    .to_string(),
-            ),
-            Some(n) if n > 3600 => Err(format!(
-                "[tasks.pde_decision].timeout_secs = {n} is out of range 1..=3600 — it is \
-                 beyond any turn's budget (an hour is the cap); eros-engine refuses to boot."
-            )),
-            _ => Ok(()),
+    /// The deadline of a task whose config sets no `timeout_secs`. `None`: the
+    /// task's call has none.
+    pub fn default_timeout_secs(task: &str) -> Option<u64> {
+        match task {
+            "pde_decision"
+            | SCENE_DIRECTOR_TASK
+            | WARDROBE_TASK
+            | REACTION_TASK
+            | "chat_output_filter"
+            | "chat_input_filter"
+            | "chat_vision"
+            | "chat_image_prompt_compose"
+            | "chat_image_edit_compose" => Some(15),
+            SCENE_SECRETARY_TASK | "affinity_evaluation" | "affinity_summary" => Some(30),
+            ACTIVITY_JUDGE_TASK => Some(45),
+            "chat_companion"
+            | "chat_voice"
+            | "chat_speech"
+            | "chat_product_qa"
+            | "group_director"
+            | DREAMING_SCAN_TASK
+            | ARC_REWRITE_TASK
+            | "view_extraction"
+            | "turn_signal"
+            | VIDEO_PROMPT_COMPOSE_TASK => Some(120),
+            "world_director" | "world_stories_director" => {
+                Some(DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS)
+            }
+            _ => None,
         }
+    }
+
+    /// The task's `timeout_secs`, else its default, else none.
+    pub fn task_timeout(&self, task: &str) -> Option<std::time::Duration> {
+        self.tasks
+            .get(task)
+            .and_then(|t| t.timeout_secs)
+            .or_else(|| Self::default_timeout_secs(task))
+            .map(std::time::Duration::from_secs)
+    }
+
+    /// [`Self::task_timeout`] of a task that has a default. Panics on one that
+    /// has neither a default nor a `timeout_secs`.
+    pub fn deadline(&self, task: &str) -> std::time::Duration {
+        self.task_timeout(task)
+            .unwrap_or_else(|| panic!("task {task} has no default deadline"))
+    }
+
+    /// How long a streamed response may take to open:
+    /// `[tasks.chat_companion].open_timeout_secs`, for every streamed reply.
+    pub fn open_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.tasks
+                .get("chat_companion")
+                .and_then(|t| t.open_timeout_secs)
+                .unwrap_or(DEFAULT_OPEN_TIMEOUT_SECS),
+        )
+    }
+
+    /// How long a text reply waits for the wardrobe steward's answer before
+    /// going on without it: `[tasks.pde_wardrobe].wait_secs`.
+    pub fn steward_wait(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.tasks
+                .get(WARDROBE_TASK)
+                .and_then(|t| t.wait_secs)
+                .unwrap_or(DEFAULT_STEWARD_WAIT_SECS),
+        )
+    }
+
+    /// Boot check of every deadline key: `timeout_secs` on any task,
+    /// `open_timeout_secs` and `wait_secs` where they are read. `0` would fail
+    /// every call, and an hour is the cap.
+    pub fn validate_timeouts(&self) -> Result<(), String> {
+        let mut tasks: Vec<_> = self.tasks.iter().collect();
+        tasks.sort_by_key(|(name, _)| name.as_str());
+        for (task, cfg) in tasks {
+            let open = cfg.open_timeout_secs.filter(|_| task == "chat_companion");
+            let wait = cfg.wait_secs.filter(|_| task == WARDROBE_TASK);
+            for (key, value) in [
+                ("timeout_secs", cfg.timeout_secs),
+                ("open_timeout_secs", open),
+                ("wait_secs", wait),
+            ] {
+                if let Some(n) = value.filter(|n| !(1..=3600).contains(n)) {
+                    return Err(format!(
+                        "[tasks.{task}].{key} = {n} is out of range 1..=3600; eros-engine \
+                         refuses to boot. Remove the key or set a number of seconds in range."
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Resolve the product-QA executor task. `None` (feature off) when
@@ -2694,9 +2786,7 @@ impl ModelConfig {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| DEFAULT_VIDEO_PROMPT.to_string());
         let retry_depth = task_cfg.retry_depth.unwrap_or(1);
-        let timeout = std::time::Duration::from_secs(
-            task_cfg.timeout_secs.unwrap_or(DEFAULT_VIDEO_TIMEOUT_SECS),
-        );
+        let timeout = self.deadline(VIDEO_PROMPT_COMPOSE_TASK);
         let m = self.resolve(VIDEO_PROMPT_COMPOSE_TASK, None);
         let mut fallback_model = m.fallback_model;
         fallback_model.truncate(retry_depth as usize);
@@ -2719,25 +2809,8 @@ impl ModelConfig {
     pub fn video_prompt_compose_budget(&self) -> Option<std::time::Duration> {
         let task_cfg = self.tasks.get(VIDEO_PROMPT_COMPOSE_TASK)?;
         let attempts = 1 + u64::from(task_cfg.retry_depth.unwrap_or(1));
-        let timeout = task_cfg.timeout_secs.unwrap_or(DEFAULT_VIDEO_TIMEOUT_SECS);
+        let timeout = self.deadline(VIDEO_PROMPT_COMPOSE_TASK).as_secs();
         Some(std::time::Duration::from_secs(attempts * timeout))
-    }
-
-    /// `[tasks.chat_video_prompt_compose].timeout_secs` outside `1..=3600` is
-    /// refused: `0` would fail every job, and an hour is the cap.
-    pub fn validate_video_prompt_compose(&self) -> Result<(), String> {
-        match self
-            .tasks
-            .get(VIDEO_PROMPT_COMPOSE_TASK)
-            .and_then(|t| t.timeout_secs)
-        {
-            Some(n) if !(1..=3600).contains(&n) => Err(format!(
-                "[tasks.{VIDEO_PROMPT_COMPOSE_TASK}].timeout_secs = {n} is out of range \
-                 1..=3600; eros-engine refuses to boot. Remove the key (default \
-                 {DEFAULT_VIDEO_TIMEOUT_SECS}) or set a number of seconds in range."
-            )),
-            _ => Ok(()),
-        }
     }
 
     /// The floors of memory recall, `None` when `[tasks.embedding.recall_floors]` is
@@ -6941,25 +7014,25 @@ filter_prompt = "   "
     }
 
     #[test]
-    fn validate_pde_timeout_refuses_zero() {
+    fn validate_timeouts_refuses_zero() {
         assert!(ModelConfig::from_toml_str("")
             .unwrap()
-            .validate_pde_timeout()
+            .validate_timeouts()
             .is_ok());
         let ok =
             ModelConfig::from_toml_str("[tasks.pde_decision]\nmodel = \"m\"\ntimeout_secs = 1\n")
                 .unwrap();
-        assert!(ok.validate_pde_timeout().is_ok());
+        assert!(ok.validate_timeouts().is_ok());
         let zero =
             ModelConfig::from_toml_str("[tasks.pde_decision]\nmodel = \"m\"\ntimeout_secs = 0\n")
                 .unwrap();
-        let err = zero.validate_pde_timeout().unwrap_err();
+        let err = zero.validate_timeouts().unwrap_err();
         assert!(err.contains("[tasks.pde_decision].timeout_secs"), "{err}");
         let big = ModelConfig::from_toml_str(
             "[tasks.pde_decision]\nmodel = \"m\"\ntimeout_secs = 3601\n",
         )
         .unwrap();
-        let err = big.validate_pde_timeout().unwrap_err();
+        let err = big.validate_timeouts().unwrap_err();
         assert!(
             err.contains("[tasks.pde_decision].timeout_secs") && err.contains("1..=3600"),
             "{err}"
@@ -6968,15 +7041,105 @@ filter_prompt = "   "
             "[tasks.pde_decision]\nmodel = \"m\"\ntimeout_secs = 3600\n",
         )
         .unwrap();
-        assert!(max.validate_pde_timeout().is_ok());
+        assert!(max.validate_timeouts().is_ok());
     }
 
     #[test]
-    fn timeout_secs_on_another_task_is_ignored() {
-        let cfg =
-            ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\ntimeout_secs = 0\n")
+    fn every_default_deadline_is_the_constant_it_replaces() {
+        for (task, secs) in [
+            ("pde_decision", 15),
+            ("pde_scene", 15),
+            ("pde_wardrobe", 15),
+            ("chat_reaction", 15),
+            ("chat_output_filter", 15),
+            ("chat_input_filter", 15),
+            ("chat_vision", 15),
+            ("chat_image_prompt_compose", 15),
+            ("chat_image_edit_compose", 15),
+            ("scene_extraction", 30),
+            ("affinity_evaluation", 30),
+            ("affinity_summary", 30),
+            ("activity_judge", 45),
+            ("chat_companion", 120),
+            ("chat_voice", 120),
+            ("chat_speech", 120),
+            ("chat_product_qa", 120),
+            ("group_director", 120),
+            ("dreaming_scan", 120),
+            ("arc_rewrite", 120),
+            ("view_extraction", 120),
+            ("turn_signal", 120),
+            ("chat_video_prompt_compose", 120),
+            ("world_director", 100),
+            ("world_stories_director", 100),
+        ] {
+            assert_eq!(
+                ModelConfig::default_timeout_secs(task),
+                Some(secs),
+                "{task}"
+            );
+        }
+        assert_eq!(ModelConfig::default_timeout_secs("profile_rebuild"), None);
+        let empty = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(empty.task_timeout("profile_rebuild"), None);
+    }
+
+    #[test]
+    fn timeout_secs_overrides_the_default_on_any_task() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.pde_wardrobe]\nmodel = \"m\"\ntimeout_secs = 40\n\
+             [tasks.world_reply]\nmodel = \"m\"\ntimeout_secs = 7\n",
+        )
+        .unwrap();
+        let secs = |n| Some(std::time::Duration::from_secs(n));
+        assert_eq!(cfg.task_timeout("pde_wardrobe"), secs(40));
+        assert_eq!(cfg.task_timeout("world_reply"), secs(7));
+        assert_eq!(cfg.task_timeout("chat_vision"), secs(15));
+        assert_eq!(cfg.task_timeout("world_comment"), None);
+    }
+
+    #[test]
+    fn timeout_secs_out_of_range_refuses_boot_on_any_task() {
+        for task in ["chat_companion", "dreaming_scan"] {
+            for bad in [0, 3601] {
+                let cfg = ModelConfig::from_toml_str(&format!(
+                    "[tasks.{task}]\nmodel = \"m\"\ntimeout_secs = {bad}\n"
+                ))
                 .unwrap();
-        assert!(cfg.validate_pde_timeout().is_ok());
+                let err = cfg.validate_timeouts().unwrap_err();
+                assert!(
+                    err.contains(&format!("[tasks.{task}].timeout_secs"))
+                        && err.contains("1..=3600"),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn open_timeout_and_steward_wait_default_and_override() {
+        let secs = std::time::Duration::from_secs;
+        let empty = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(empty.open_timeout(), secs(20));
+        assert_eq!(empty.steward_wait(), secs(2));
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\nopen_timeout_secs = 35\n\
+             [tasks.pde_wardrobe]\nmodel = \"m\"\nwait_secs = 5\n",
+        )
+        .unwrap();
+        assert!(cfg.validate_timeouts().is_ok());
+        assert_eq!(cfg.open_timeout(), secs(35));
+        assert_eq!(cfg.steward_wait(), secs(5));
+        for (task, key) in [
+            ("chat_companion", "open_timeout_secs"),
+            ("pde_wardrobe", "wait_secs"),
+        ] {
+            let zero =
+                ModelConfig::from_toml_str(&format!("[tasks.{task}]\nmodel = \"m\"\n{key} = 0\n"))
+                    .unwrap();
+            let err = zero.validate_timeouts().unwrap_err();
+            assert!(err.contains(&format!("[tasks.{task}].{key}")), "{err}");
+        }
     }
 
     #[test]
@@ -7299,7 +7462,7 @@ filter_prompt = "只根据产品资料作答。"
         let cfg = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"c\"\n").unwrap();
         assert!(cfg.resolve_video_prompt_compose().is_none());
         assert!(cfg.video_prompt_compose_budget().is_none());
-        assert!(cfg.validate_video_prompt_compose().is_ok());
+        assert!(cfg.validate_timeouts().is_ok());
         assert!(KNOWN_CHAT_TASKS.contains(&VIDEO_PROMPT_COMPOSE_TASK));
     }
 
@@ -7371,7 +7534,7 @@ filter_prompt = "只根据产品资料作答。"
                 "[tasks.chat_video_prompt_compose]\nmodel = \"v\"\ntimeout_secs = {bad}\n"
             ))
             .unwrap();
-            let err = cfg.validate_video_prompt_compose().unwrap_err();
+            let err = cfg.validate_timeouts().unwrap_err();
             assert!(
                 err.contains("chat_video_prompt_compose") && err.contains("timeout_secs"),
                 "{err}"
@@ -7381,7 +7544,7 @@ filter_prompt = "只根据产品资料作答。"
             "[tasks.chat_video_prompt_compose]\nmodel = \"v\"\ntimeout_secs = 3600\n",
         )
         .unwrap();
-        assert!(ok.validate_video_prompt_compose().is_ok());
+        assert!(ok.validate_timeouts().is_ok());
     }
 
     /// The example block ships commented out and resolves once uncommented.
@@ -10695,6 +10858,28 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             err.contains("`param`"),
             "unknown rule key must be named: {err}"
         );
+    }
+
+    #[test]
+    fn a_body_rule_parses_models() {
+        let cfg = ModelConfig::from_toml_str(
+            "[providers.venice]\nchat = \"https://v/chat\"\n\
+             [[providers.venice.body]]\nmodels = [\"a/x\"]\nparams = { a = 1 }\n",
+        )
+        .unwrap();
+        let body = cfg.providers["venice"].body.as_ref().unwrap();
+        assert_eq!(body[0].models.as_deref(), Some(&["a/x".to_string()][..]));
+    }
+
+    #[test]
+    fn an_unknown_body_rule_key_is_still_refused() {
+        let err = ModelConfig::from_toml_str(
+            "[providers.venice]\nchat = \"https://v/chat\"\n\
+             [[providers.venice.body]]\nmodel = [\"a/x\"]\nparams = { a = 1 }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("`model`"), "{err}");
     }
 
     #[test]

@@ -106,6 +106,8 @@ where
             let mut served: Option<String> = None;
             let mut finish: Option<String> = None;
             let mut failed = false;
+            let started = std::time::Instant::now();
+            let mut first_token_ms: Option<u64> = None;
             match tokio::time::timeout(open_limit, state.openrouter.execute_stream_as(&req, model_id)).await {
                 Ok(Ok(mut s)) => loop {
                     let next = tokio::time::timeout_at(deadline, s.next()).await;
@@ -118,6 +120,11 @@ where
                     };
                     match next {
                         Ok(Some(Ok(c))) => {
+                            // Read before any yield: a consumer's pause there
+                            // is not the model's time.
+                            if c.content.is_some() {
+                                first_token_ms.get_or_insert_with(|| super::elapsed_ms(started));
+                            }
                             if let Some(r) = c.reasoning {
                                 reasoning.push_str(&r);
                                 yield JudgeStep::Reasoning(r);
@@ -168,6 +175,8 @@ where
                     model: served.as_deref(),
                     served_model: served.as_deref(),
                     usage: usage_json.as_ref(),
+                    first_token_ms,
+                    duration_ms: Some(super::elapsed_ms(started)),
                 },
             )
             .await;
@@ -356,6 +365,37 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(task, "pde_decision");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn first_token_ms_is_taken_before_a_mixed_frame_is_yielded(pool: PgPool) {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(
+                        sse(&[
+                            r#"{"choices":[{"delta":{"reasoning":"想","content":"42"}}],"id":"gen-m"}"#,
+                        ]),
+                        "text/event-stream",
+                    ),
+            )
+            .mount(&server)
+            .await;
+        let st = state(pool.clone(), &server).await;
+        let stream = reasoning_call(st, call(&["a"], Duration::from_secs(10)), number);
+        futures_util::pin_mut!(stream);
+        assert!(matches!(stream.next().await, Some(JudgeStep::Reasoning(_))));
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        while stream.next().await.is_some() {}
+        let first_token_ms: i32 = sqlx::query_scalar(
+            "SELECT first_token_ms FROM engine.llm_generations WHERE generation_id = 'gen-m'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(first_token_ms < 800, "got {first_token_ms}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

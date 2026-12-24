@@ -402,6 +402,10 @@ pub struct ChatResponse {
     /// first one said, which used to leave no trace anywhere.
     #[serde(default)]
     pub failures: Vec<crate::failure::AttemptFailure>,
+    /// The time of the hop that answered, from sending its request to its end;
+    /// earlier failed hops are excluded.
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -523,15 +527,18 @@ fn strip_url(e: reqwest::Error, byok: bool) -> reqwest::Error {
     }
 }
 
-/// True when `rule` applies to a call serving `task` in `tone` (spec
+/// True when `rule` applies to a call serving `task` in `tone` on `model` (spec
 /// 2026-08-02-provider-body-params; tones: spec
 /// 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3). Each of
 /// `tasks` and `tones` matches anything when absent and otherwise requires
-/// an exact, case-sensitive name match; the two are ANDed.
+/// an exact, case-sensitive name match. `models` compares the same way with
+/// `model`, the bare id the wire body carries (no `@provider` suffix), and an
+/// empty list also matches anything. The three are ANDed.
 fn rule_matches(
     rule: &crate::model_config::BodyRule,
     task: Option<&str>,
     tone: Option<&str>,
+    model: &str,
 ) -> bool {
     fn listed(list: &Option<Vec<String>>, name: Option<&str>) -> bool {
         match (list, name) {
@@ -540,7 +547,12 @@ fn rule_matches(
             (Some(list), Some(n)) => list.iter().any(|x| x == n),
         }
     }
-    listed(&rule.tasks, task) && listed(&rule.tones, tone)
+    listed(&rule.tasks, task)
+        && listed(&rule.tones, tone)
+        && rule
+            .models
+            .as_ref()
+            .is_none_or(|m| m.is_empty() || m.iter().any(|x| x == model))
 }
 
 /// Merge every matching rule's params into the serialized wire body:
@@ -552,8 +564,9 @@ fn apply_body_rules(
     rules: &[crate::model_config::BodyRule],
     task: Option<&str>,
     tone: Option<&str>,
+    model: &str,
 ) {
-    for rule in rules.iter().filter(|r| rule_matches(r, task, tone)) {
+    for rule in rules.iter().filter(|r| rule_matches(r, task, tone, model)) {
         for (k, v) in &rule.params {
             body.insert(k.clone(), v.clone());
         }
@@ -599,6 +612,11 @@ pub struct UsageBlock {
     /// schema only requires the three token counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    /// The provider's token breakdowns as sent, reasoning tokens among them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens_details: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens_details: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -927,9 +945,10 @@ impl OpenRouterClient {
         // Latest recoverable byte-BPE garble seen while walking the chain, kept
         // separately from `failures` so a LATER non-garble failure (transport /
         // status / decode) can't discard a repairable earlier garble. Tuple:
-        // (model, raw, finish_reason).
-        let mut last_garbled: Option<(String, String, Option<String>)> = None;
+        // (model, raw, finish_reason, duration_ms).
+        let mut last_garbled: Option<(String, String, Option<String>, u64)> = None;
         for (i, model) in candidates.iter().enumerate() {
+            let started = std::time::Instant::now();
             match self
                 .call_once(
                     model,
@@ -948,6 +967,7 @@ impl OpenRouterClient {
             {
                 Ok(mut resp) => {
                     resp.failures = failures;
+                    resp.duration_ms = started.elapsed().as_millis() as u64;
                     return Ok(resp);
                 }
                 Err(e) => {
@@ -961,8 +981,12 @@ impl OpenRouterClient {
                         // length-truncated garble is incomplete; repairing it would
                         // hand partial content to a structured caller as if complete.
                         if finish_reason.as_deref() != Some("length") {
-                            last_garbled =
-                                Some((model.clone(), raw.clone(), finish_reason.clone()));
+                            last_garbled = Some((
+                                model.clone(),
+                                raw.clone(),
+                                finish_reason.clone(),
+                                started.elapsed().as_millis() as u64,
+                            ));
                         }
                     }
                     // A garble is a content verdict — the call succeeded and
@@ -1006,7 +1030,7 @@ impl OpenRouterClient {
         // recoverable garble, repair it and return clean (if imperfect) text
         // rather than surfacing a hard failure or raw glyphs — even when a later
         // candidate failed differently. generation_id/usage are unavailable here.
-        if let Some((model, raw, finish_reason)) = last_garbled {
+        if let Some((model, raw, finish_reason, duration_ms)) = last_garbled {
             tracing::error!(
                 %model,
                 "openrouter: all candidates failed; returning repaired last garbled attempt"
@@ -1021,6 +1045,7 @@ impl OpenRouterClient {
                 // downstream validity gates still see the safety signal.
                 finish_reason,
                 failures: failures.clone(),
+                duration_ms,
             });
         }
         Err(LlmError::Chain { failures })
@@ -1044,8 +1069,8 @@ impl OpenRouterClient {
         let task = req.task.as_deref().unwrap_or(VISION_TASK);
         // Latest recoverable garble, kept separate so a later non-garble failure
         // can't discard a repairable earlier garble (mirrors `execute`). Tuple:
-        // (model, raw, finish_reason).
-        let mut last_garbled: Option<(String, String, Option<String>)> = None;
+        // (model, raw, finish_reason, duration_ms).
+        let mut last_garbled: Option<(String, String, Option<String>, u64)> = None;
         for model in &candidates {
             let (bare_model, ep) = match self.resolve_endpoint(model) {
                 Ok(v) => v,
@@ -1070,12 +1095,13 @@ impl OpenRouterClient {
                     .unwrap_or(&[]),
             };
             if let Some(map) = body.as_object_mut() {
-                apply_body_rules(map, rules, Some(task), None);
+                apply_body_rules(map, rules, Some(task), None, &bare_model);
             }
             let mut builder = ep.http.post(ep.url).bearer_auth(ep.api_key);
             if let Some(h) = ep.headers {
                 builder = builder.headers(h.clone());
             }
+            let started = std::time::Instant::now();
             let resp = match builder.json(&body).send().await {
                 Ok(r) => r,
                 Err(e) => {
@@ -1135,7 +1161,8 @@ impl OpenRouterClient {
                 // length-truncated garble is incomplete, so repairing it would
                 // hand partial JSON to the caller as if it were whole.
                 if finish_reason.as_deref() != Some("length") {
-                    last_garbled = Some((model.to_string(), raw, finish_reason));
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    last_garbled = Some((model.to_string(), raw, finish_reason, duration_ms));
                 }
                 continue;
             }
@@ -1159,13 +1186,14 @@ impl OpenRouterClient {
                 usage: parsed.usage,
                 finish_reason,
                 failures,
+                duration_ms: started.elapsed().as_millis() as u64,
             });
         }
         // Exhausted with no clean describe. If any candidate returned recoverable
         // garble, repair it so `run_vision` can still parse a describe JSON
         // (Ġ/Ċ-only garble round-trips to valid JSON) instead of dropping to the
         // text-only path — even when a later candidate failed differently.
-        if let Some((model, raw, finish_reason)) = last_garbled {
+        if let Some((model, raw, finish_reason, duration_ms)) = last_garbled {
             tracing::error!(
                 %model,
                 "openrouter: all vision candidates failed; returning repaired last garbled attempt"
@@ -1180,6 +1208,7 @@ impl OpenRouterClient {
                 // run_vision's validity gate still sees the safety signal.
                 finish_reason,
                 failures: failures.clone(),
+                duration_ms,
             });
         }
         Err(LlmError::Chain { failures })
@@ -1230,13 +1259,16 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
+        let resp = if rules
+            .iter()
+            .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
+        {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone);
+            apply_body_rules(map, rules, req_task, req_tone, &bare_model);
             builder.json(&v).send().await?
         } else {
             builder.json(&wire).send().await?
@@ -1308,6 +1340,8 @@ impl OpenRouterClient {
             usage: parsed.usage,
             finish_reason,
             failures: Vec::new(),
+            // Timed by `execute`, around this call.
+            duration_ms: 0,
         })
     }
 
@@ -1396,13 +1430,16 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
+        let resp = if rules
+            .iter()
+            .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
+        {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone);
+            apply_body_rules(map, rules, req_task, req_tone, &bare_model);
             builder
                 .json(&v)
                 .send()
@@ -1597,7 +1634,7 @@ pub fn clean_response(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    use wiremock::matchers::{header, path};
+    use wiremock::matchers::{body_partial_json, header, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn ok_response() -> serde_json::Value {
@@ -1610,6 +1647,7 @@ mod tests {
         crate::model_config::BodyRule {
             tasks: tasks.map(|t| t.iter().map(|s| s.to_string()).collect()),
             tones: None,
+            models: None,
             params: params.as_object().unwrap().clone(),
         }
     }
@@ -1632,23 +1670,48 @@ mod tests {
             &["emotional"],
             serde_json::json!({"a": 1}),
         );
-        assert!(rule_matches(&r, Some("chat_companion"), Some("emotional")));
-        assert!(!rule_matches(&r, Some("chat_companion"), Some("default")));
-        assert!(!rule_matches(&r, Some("pde_decision"), Some("emotional")));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("emotional"),
+            "m"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "m"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("pde_decision"),
+            Some("emotional"),
+            "m"
+        ));
     }
 
     #[test]
     fn toned_rule_skips_a_call_without_tone() {
         let r = toned_rule(None, &["default"], serde_json::json!({"a": 1}));
-        assert!(!rule_matches(&r, Some("pde_decision"), None));
-        assert!(rule_matches(&r, Some("chat_companion"), Some("default")));
+        assert!(!rule_matches(&r, Some("pde_decision"), None, "m"));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "m"
+        ));
     }
 
     #[test]
     fn untoned_rule_applies_to_every_tone() {
         let r = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
-        assert!(rule_matches(&r, Some("chat_companion"), Some("erotic")));
-        assert!(rule_matches(&r, Some("chat_companion"), None));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("erotic"),
+            "m"
+        ));
+        assert!(rule_matches(&r, Some("chat_companion"), None, "m"));
     }
 
     #[tokio::test]
@@ -1712,17 +1775,165 @@ mod tests {
     fn rule_matching_semantics() {
         let scoped = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
         let open = rule(None, serde_json::json!({"b": 2}));
-        assert!(rule_matches(&scoped, Some("chat_companion"), None));
-        assert!(!rule_matches(&scoped, Some("pde_decision"), None));
+        assert!(rule_matches(&scoped, Some("chat_companion"), None, "m"));
+        assert!(!rule_matches(&scoped, Some("pde_decision"), None, "m"));
         assert!(
-            !rule_matches(&scoped, None, None),
+            !rule_matches(&scoped, None, None, "m"),
             "task-scoped rule never matches a task-less request"
         );
-        assert!(rule_matches(&open, Some("anything"), None));
+        assert!(rule_matches(&open, Some("anything"), None, "m"));
         assert!(
-            rule_matches(&open, None, None),
+            rule_matches(&open, None, None, "m"),
             "unscoped rule applies even without a task"
         );
+    }
+
+    fn model_rule(models: &[&str], params: serde_json::Value) -> crate::model_config::BodyRule {
+        crate::model_config::BodyRule {
+            models: Some(models.iter().map(|s| s.to_string()).collect()),
+            ..rule(None, params)
+        }
+    }
+
+    #[test]
+    fn a_models_rule_applies_only_to_a_listed_model() {
+        let rules = [model_rule(
+            &["a/x"],
+            serde_json::json!({"reasoning": {"effort": "low"}}),
+        )];
+        let mut listed = serde_json::Map::new();
+        apply_body_rules(&mut listed, &rules, None, None, "a/x");
+        assert_eq!(listed["reasoning"]["effort"], "low");
+        let mut other = serde_json::Map::new();
+        apply_body_rules(&mut other, &rules, None, None, "b/y");
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn models_is_anded_with_tasks_and_tones() {
+        let r = crate::model_config::BodyRule {
+            models: Some(vec!["a/x".into()]),
+            ..toned_rule(
+                Some(&["chat_companion"]),
+                &["mean"],
+                serde_json::json!({"a": 1}),
+            )
+        };
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("mean"),
+            "a/x"
+        ));
+        assert!(!rule_matches(&r, Some("pde_decision"), Some("mean"), "a/x"));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "a/x"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("mean"),
+            "b/y"
+        ));
+    }
+
+    #[test]
+    fn an_absent_or_empty_models_list_matches_every_model() {
+        let absent = rule(None, serde_json::json!({"a": 1}));
+        let empty = model_rule(&[], serde_json::json!({"a": 1}));
+        assert!(rule_matches(&absent, None, None, "anything"));
+        assert!(rule_matches(&empty, None, None, "anything"));
+    }
+
+    #[tokio::test]
+    async fn a_models_rule_matches_the_bare_id_of_a_suffixed_chain_entry() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let mut providers = std::collections::HashMap::new();
+        providers.insert(
+            "venice".to_string(),
+            crate::provider::ProviderEndpoint {
+                base_url: format!("{}/api/v1/chat/completions", mock.uri()),
+                api_key: "vk".into(),
+                headers: reqwest::header::HeaderMap::new(),
+                body_rules: vec![
+                    model_rule(&["x/y"], serde_json::json!({"bare": true})),
+                    model_rule(&["x/y@venice"], serde_json::json!({"suffixed": true})),
+                ],
+            },
+        );
+        let client = OpenRouterClient::with_base_url("k".into(), "http://unused".into())
+            .with_providers(providers);
+        client
+            .execute(ChatRequest {
+                model: "x/y@venice".into(),
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_tokens: 5,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(&mock.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(body["model"], "x/y");
+        assert_eq!(body["bare"], true);
+        assert!(body.get("suffixed").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fallback_attempt_is_matched_as_the_model_it_sends() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "a/x"})))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock)
+            .await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "b/y"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(
+            &["b/y"],
+            serde_json::json!({"reasoning": {"effort": "low"}}),
+        )]);
+        client
+            .execute(ChatRequest {
+                model: "a/x".into(),
+                fallback_model: vec!["b/y".into()],
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_tokens: 5,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let bodies: Vec<serde_json::Value> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert!(bodies[0].get("reasoning").is_none());
+        let fallback = bodies.last().unwrap();
+        assert_eq!(fallback["model"], "b/y");
+        assert_eq!(fallback["reasoning"]["effort"], "low");
     }
 
     #[test]
@@ -1742,7 +1953,7 @@ mod tests {
             ),
             rule(Some(&["pde_decision"]), serde_json::json!({"never": true})),
         ];
-        apply_body_rules(&mut body, &rules, Some("chat_companion"), None);
+        apply_body_rules(&mut body, &rules, Some("chat_companion"), None, "m");
         assert_eq!(
             body["venice_parameters"]["x"], 2,
             "later matching rule wins"
@@ -1788,7 +1999,13 @@ mod tests {
                 "repetition_penalty": 1.25
             }),
         )];
-        apply_body_rules(&mut body, &rules, Some("chat_image_prompt_compose"), None);
+        apply_body_rules(
+            &mut body,
+            &rules,
+            Some("chat_image_prompt_compose"),
+            None,
+            "m",
+        );
         // All six overridable keys the docs name, not a sample of them.
         assert_eq!(body["temperature"], 0.11);
         assert_eq!(body["max_tokens"], 900);
@@ -2151,6 +2368,51 @@ mod tests {
             .await
             .expect("fallback succeeds");
         assert_eq!(resp.reply, "ok");
+    }
+
+    #[tokio::test]
+    async fn a_fallback_answer_reports_its_own_hop_duration() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"model": "p"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(600)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"model": "f1"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(80))
+                    .set_body_json(ok_response()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = OpenRouterClient::with_base_url(
+            "test-key".into(),
+            format!("{}/api/v1/chat/completions", server.uri()),
+        );
+        let resp = client
+            .execute(ChatRequest {
+                model: "p".into(),
+                fallback_model: vec!["f1".into()],
+                ..Default::default()
+            })
+            .await
+            .expect("fallback succeeds");
+        assert!(
+            resp.duration_ms >= 60 && resp.duration_ms < 500,
+            "got {}",
+            resp.duration_ms
+        );
     }
 
     #[tokio::test]
@@ -5200,6 +5462,77 @@ data: [DONE]\n\n";
     }
 
     #[tokio::test]
+    async fn a_models_rule_applies_on_the_streamed_path() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(&["a/x"], serde_json::json!({"a": 1}))]);
+        let req = ChatRequest {
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            max_tokens: 5,
+            ..Default::default()
+        };
+        for model in ["a/x", "b/y"] {
+            let _stream = client.execute_stream_as(&req, model).await.unwrap();
+        }
+        let sent = mock.received_requests().await.unwrap();
+        let listed: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        let other: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(listed["model"], "a/x");
+        assert_eq!(listed["a"], 1);
+        assert_eq!(other["model"], "b/y");
+        assert!(other.get("a").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_models_rule_applies_on_the_vision_path() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(&["a/x"], serde_json::json!({"a": 1}))]);
+        for model in ["a/x", "b/y"] {
+            client
+                .execute_vision(VisionRequest {
+                    model: model.into(),
+                    fallback_model: vec![],
+                    system_prompt: "describe".into(),
+                    image_url: "https://example.com/a.png".into(),
+                    caption: None,
+                    temperature: 0.2,
+                    max_tokens: 5,
+                    sampling: Default::default(),
+                    task: None,
+                })
+                .await
+                .unwrap();
+        }
+        let sent = mock.received_requests().await.unwrap();
+        let listed: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        let other: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(listed["model"], "a/x");
+        assert_eq!(listed["a"], 1);
+        assert_eq!(other["model"], "b/y");
+        assert!(other.get("a").is_none());
+    }
+
+    #[tokio::test]
     async fn fallback_chain_resolves_rules_per_attempt() {
         // Spec §2 per-attempt resolution: primary @venice fails (500), chain
         // advances to built-in OpenRouter — each attempt carries ITS OWN
@@ -6014,5 +6347,40 @@ data: [DONE]\n\n";
             Some(LlmError::StreamParse(raw)) => clean("parse", &raw),
             other => panic!("expected StreamParse, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_streamed_usage_block_keeps_token_details() {
+        let frame: WireStreamFrame = serde_json::from_value(serde_json::json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 9,
+                "completion_tokens": 600,
+                "total_tokens": 609,
+                "prompt_tokens_details": { "cached_tokens": 4 },
+                "completion_tokens_details": { "reasoning_tokens": 512 }
+            }
+        }))
+        .unwrap();
+        let usage = frame.usage.expect("usage");
+        assert_eq!(
+            usage.completion_tokens_details,
+            Some(serde_json::json!({ "reasoning_tokens": 512 }))
+        );
+        let back = serde_json::to_value(&usage).unwrap();
+        assert_eq!(back["completion_tokens_details"]["reasoning_tokens"], 512);
+        assert_eq!(back["prompt_tokens_details"]["cached_tokens"], 4);
+    }
+
+    #[test]
+    fn a_usage_block_without_details_serialises_as_before() {
+        let wire = serde_json::json!({
+            "prompt_tokens": 2,
+            "completion_tokens": 3,
+            "total_tokens": 5,
+            "cost": 0.001
+        });
+        let usage: UsageBlock = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&usage).unwrap(), wire);
     }
 }

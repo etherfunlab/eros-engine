@@ -203,10 +203,15 @@ pub(crate) async fn scan_segment(
         rows_covered: rows.len() as i32,
         ..Default::default()
     };
-    let resp = match state.openrouter.execute(req).await {
-        Ok(resp) => resp,
-        Err(e) => {
+    let limit = state.model_config.deadline(DREAMING_SCAN_TASK);
+    let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => {
             tracing::warn!(%instance_id, "dreaming scan: LLM call failed: {e}");
+            return fail_scan(&scan, st, seg, last.sent_at, covered, event).await;
+        }
+        Err(_elapsed) => {
+            tracing::warn!(%instance_id, "dreaming scan: LLM call timed out after {limit:?}");
             return fail_scan(&scan, st, seg, last.sent_at, covered, event).await;
         }
     };
@@ -219,6 +224,8 @@ pub(crate) async fn scan_segment(
             model: resp.model.as_deref(),
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(resp.duration_ms),
         },
     )
     .await;
@@ -450,9 +457,13 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
         status: "failed",
         ..Default::default()
     };
-    match state.openrouter.execute(req).await {
-        Err(e) => tracing::warn!(%instance_id, "arc rewrite: LLM call failed: {e}"),
-        Ok(resp) => {
+    let limit = state.model_config.deadline(ARC_REWRITE_TASK);
+    match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
+        Err(_elapsed) => {
+            tracing::warn!(%instance_id, "arc rewrite: LLM call timed out after {limit:?}")
+        }
+        Ok(Err(e)) => tracing::warn!(%instance_id, "arc rewrite: LLM call failed: {e}"),
+        Ok(Ok(resp)) => {
             event.generation_id = record_generation(
                 pool,
                 GenerationRecord {
@@ -462,6 +473,8 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
                     model: resp.model.as_deref(),
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
+                    first_token_ms: None,
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;
@@ -1300,6 +1313,43 @@ pub(crate) mod tests {
         )
     }
 
+    /// A call that outlives `timeout_secs` fails like a call that errors.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_scan_call_past_its_deadline_fails_the_run(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        open_claim(&pool, rel.instance).await;
+        let llm = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(
+                completion(SCAN_MODEL, "gen-scan", &scan_reply()).set_delay(Duration::from_secs(5)),
+            )
+            .mount(&llm)
+            .await;
+        let (state, _embed) = state_with(pool.clone(), &llm, "timeout_secs = 1").await;
+
+        assert_eq!(
+            scan_instance(&state, rel.instance, at(T4)).await,
+            ScanOutcome::Failed
+        );
+        assert_eq!(request_bodies(&llm).await.len(), 1);
+        assert_eq!(memory_rows(&pool, &rel).await, 0);
+        assert_failed_not_settled(&pool, &rel).await;
+        assert_eq!(
+            events(&pool, rel.instance).await,
+            vec![(
+                "scan".to_string(),
+                "failed".to_string(),
+                None,
+                false,
+                4,
+                0,
+                false,
+                0,
+                None
+            )]
+        );
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn scan_embed_failure_is_a_failed_scan_not_a_settled_one(pool: PgPool) {
         let rel = seed_rel(&pool).await;
@@ -1680,6 +1730,35 @@ pub(crate) mod tests {
     fn fitting_arc() -> String {
         json!({ "opening": "用户在一个雨夜第一次来找 AI 聊天。", "arc": "弧".repeat(500) })
             .to_string()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_rewrite_call_past_its_deadline_writes_no_arc(pool: PgPool) {
+        let (rel, mut state, llm, _embed) = delayed_rewrite(&pool, &fitting_arc()).await;
+        llm.reset().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(
+                completion(ARC_MODEL, "gen-arc", &fitting_arc()).set_delay(Duration::from_secs(5)),
+            )
+            .mount(&llm)
+            .await;
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.arc_rewrite]\nmodel = \"{ARC_MODEL}\"\ntimeout_secs = 1\n"
+            ))
+            .unwrap(),
+        );
+
+        rewrite_arc(&state, rel.instance).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 1);
+        assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
+        let events = events(&pool, rel.instance).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            (events[0].0.as_str(), events[0].1.as_str()),
+            ("arc", "failed")
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

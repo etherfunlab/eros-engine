@@ -217,6 +217,8 @@ pub(crate) async fn run(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;

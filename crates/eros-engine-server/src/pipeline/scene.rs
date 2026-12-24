@@ -31,10 +31,6 @@ use crate::prompt::{
 };
 use crate::state::AppState;
 
-/// How long each attempt of the secretary gets (spec 2026-12-03-scene-director-
-/// and-secretary-design.md §6.2): the affinity evaluation's limit.
-pub(crate) const SECRETARY_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// The body a payload writes for a section that has nothing.
 const NONE: &str = "（无）";
 
@@ -465,6 +461,8 @@ async fn run_chain<T>(
                 model: resp.model.as_deref(),
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
+                first_token_ms: None,
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;
@@ -639,7 +637,7 @@ pub(crate) struct SecretaryTurn {
 
 /// Ask the secretary where she is now that the turn is over, and record its
 /// row, awaited (spec 2026-12-03-scene-director-and-secretary-design.md §6,
-/// §7.1). One attempt per model, each under [`SECRETARY_TIMEOUT`]. `stored_place`
+/// §7.1). One attempt per model, each under the `scene_extraction` deadline. `stored_place`
 /// is the place before the turn, `turn_scene` the director's scene for the
 /// turn, `user` the user's message with its action marker, `reply` her reply
 /// (a picture's caption on a turn that sent only a picture), `now` the
@@ -685,7 +683,7 @@ pub(crate) async fn note(
         SCENE_SECRETARY_TASK,
         session_id,
         &request.payload(),
-        Budget::PerAttempt(SECRETARY_TIMEOUT),
+        Budget::PerAttempt(state.model_config.deadline(SCENE_SECRETARY_TASK)),
         secretary_answer,
     )
     .await;
