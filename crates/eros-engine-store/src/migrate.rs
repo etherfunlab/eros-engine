@@ -529,9 +529,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             std::collections::BTreeSet::from_iter(marked),
-            std::collections::BTreeSet::from([a, e])
+            // `b` is answered without `image.edit_of`: a turn that ended in an
+            // error row or a text-only fallback.
+            std::collections::BTreeSet::from([a, b, e])
         );
-        for unmarked in [b, c, f] {
+        // `f` is a typed quoted reply: it has a client message id.
+        for unmarked in [c, f] {
             let keys: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM engine.chat_messages, jsonb_object_keys(metadata) \
                   WHERE id = $1",

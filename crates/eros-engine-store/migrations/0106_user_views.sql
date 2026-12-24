@@ -77,18 +77,11 @@ ALTER TABLE engine.row_deletions
 -- An image-edit instruction is stored like a typed line and tells an image
 -- model how to change a picture; the reader of views passes it over. New ones
 -- are marked when they are written. These are the stored ones: a user row
--- that quotes a message, was sent with no client id, and is either answered by
--- a picture that revises another or, its turn having stopped before the
--- picture, not answered at all.
-UPDATE engine.chat_messages u
-   SET metadata = u.metadata || '{"image_edit": true}'::jsonb
- WHERE u.role = 'user'
-   AND u.client_msg_id IS NULL
-   AND u.metadata ? 'reply_to_message_id'
-   AND (EXISTS (SELECT 1 FROM engine.chat_messages a
-                 WHERE a.user_message_id = u.id
-                   AND a.role = 'assistant'
-                   AND a.metadata -> 'image' ? 'edit_of')
-        OR NOT EXISTS (SELECT 1 FROM engine.chat_messages a
-                        WHERE a.user_message_id = u.id
-                          AND a.role = 'assistant'));
+-- that quotes a message and was sent with no client id. Only the instruction
+-- inserts write such a row, since typed and voice rows always carry one, and
+-- it is an instruction however its turn ended.
+UPDATE engine.chat_messages
+   SET metadata = metadata || '{"image_edit": true}'::jsonb
+ WHERE role = 'user'
+   AND client_msg_id IS NULL
+   AND metadata ? 'reply_to_message_id';
