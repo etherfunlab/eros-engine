@@ -727,8 +727,8 @@ pub struct ServerConfig {
     /// (`CHAT_NOISE_CANCELLATION_DISABLED`). Default `false`: injected
     /// assistant rows lose their leading sentence, the window is
     /// `[tasks.chat_companion] history_rows`. Setting it restores the fixed
-    /// 20-row, unstripped injection. Independent of `CHAT_ECHO_CANCELLATION_DISABLED`, which
-    /// governs duplicate dropping.
+    /// 20-row, unstripped injection. Independent of
+    /// `CHAT_ECHO_CANCELLATION_DISABLED`, which governs duplicate dropping.
     pub chat_noise_cancellation_disabled: bool,
     /// World memories subsystem configuration.
     pub world: WorldConfig,

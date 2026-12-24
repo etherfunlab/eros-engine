@@ -227,7 +227,8 @@ fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<St
     gated_lines(&b.views, mode, gate, b.views_chars)
 }
 
-/// Render the bootstrap block: `[关于他]` (the views group), the `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
+/// Render the bootstrap block: `[关于他]` (the views group), the
+/// `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
 /// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
 /// the `[limits]` block. Each sub-block is omitted when its part is empty;
 /// `None` when all are — the caller then emits no block at all (no stray blank
@@ -4522,8 +4523,8 @@ data: [DONE]\n\n";
         );
     }
 
-    /// A frozen `[values, kink]` marker, written the way any marker — including
-    /// one frozen before the recall gate existed — sits in `metadata`.
+    /// Freeze a marker holding a `values` view and a `kink` view into the
+    /// session's `metadata`, and return it.
     async fn freeze_intimate_marker(pool: &sqlx::PgPool, session_id: Uuid) -> serde_json::Value {
         let views = [("values", "用户甲"), ("kink", "用户丙")];
         let marker = serde_json::to_value(with_views(snapshot(&[], None), 600, &views)).unwrap();

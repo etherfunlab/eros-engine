@@ -229,14 +229,14 @@ mod tests {
     #[test]
     fn double_texting_keeps_the_actual_last_reply_not_just_the_ghosted_user_row() {
         // Two adjacent user rows before current -- a double-text, a
-        // ghosted turn left unanswered, or an assistant row §4.3 stripped
-        // to empty and `model_facing_history` dropped. The newest-user
-        // anchor alone finds only u_a (nothing lies between it and
-        // current), which would evict a_x -- exactly the non-sequitur D1
-        // exists to prevent, since the character's last actual reply is
-        // the only thing that answers whatever u_x said. PROTECTED_PRIOR
-        // is a floor, not an either/or: it tops the span back up to 2
-        // prior rows, pulling a_x back in.
+        // ghosted turn left unanswered, or an assistant row the
+        // leading-sentence strip emptied and `model_facing_history`
+        // dropped. The newest-user anchor alone finds only u_a (nothing
+        // lies between it and current), which would evict a_x -- exactly
+        // the non-sequitur D1 exists to prevent, since the character's
+        // last actual reply is the only thing that answers whatever u_x
+        // said. PROTECTED_PRIOR is a floor, not an either/or: it tops the
+        // span back up to 2 prior rows, pulling a_x back in.
         let msgs = vec![
             inj("user", "u_x"),
             inj("assistant", "a_x"),

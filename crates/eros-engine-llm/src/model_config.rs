@@ -7086,7 +7086,7 @@ retry_depth = 0
 
     #[test]
     fn validate_extraction_absent_sections_ok() {
-        // Neither extraction section present → both features off → Ok.
+        // No [tasks.dreaming_scan] section → the scan is off → Ok.
         let toml = r#"
 [tasks.chat_companion]
 model = "m"
@@ -10334,6 +10334,8 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             "must not be reported as the blank-key case: {e}"
         );
     }
+
+    // ─── validate_affinity_prompt_unset ───────────────────────────────────
 
     #[test]
     fn affinity_filter_prompt_absent_boots() {

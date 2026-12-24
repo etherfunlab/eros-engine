@@ -7,16 +7,19 @@ use crate::affinity::{Affinity, AffinityLine};
 use crate::views::Category;
 use serde::{Deserialize, Serialize};
 
-/// How much of the user-global structured profile ("基础画像") to inject, and
-/// which of the user's views. `Off` admits no view. `Neutral` admits `values`,
-/// `life`, `friendship`, `world` and `taste`, with no gate. `Full` admits
-/// those, and `love` and `kink` behind their tiers ([`RecallGate::allows_view`]).
+/// Which of the user's views a turn may inject, by category
+/// ([`RecallGate::allows_view`]). `Off` admits no view. `Neutral` admits
+/// `values`, `life`, `friendship`, `world` and `taste`, with no gate. `Full`
+/// admits those, `love` from chemistry tier 2 and `kink` from chemistry tier 4.
+/// The mode does not filter memories: [`MemoryScope::resolve`] turns their
+/// layers on or off, and [`RecallGate`] turns away `romance`-labelled ones
+/// below chemistry tier 2 and `sexuality`- or `kink`-labelled ones below
+/// chemistry tier 4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightMode {
     Off,
-    /// Drop the intimate fields: love_values / relationship_history /
-    /// interests / emotional_needs / family / finance_status / kinks /
-    /// mental_health.
+    /// The `values`, `life`, `friendship`, `world` and `taste` views; never
+    /// `love` or `kink`.
     Neutral,
     Full,
 }
@@ -79,8 +82,8 @@ impl IntimateField {
 
     /// The field a profile-layer memory's `metadata.domain` label mirrors
     /// (spec §2.6). The label is prompt-owned, so it is matched trimmed and
-    /// case-folded; anything else is unrouted (`None`). `kink` is the fact
-    /// ledger's name for the same split.
+    /// case-folded: `sexuality` and `kink` both read as `Kinks`, `romance` as
+    /// `LoveValues`, and anything else is unrouted (`None`).
     pub fn from_memory_domain(domain: &str) -> Option<IntimateField> {
         Some(match domain.trim().to_ascii_lowercase().as_str() {
             "sexuality" | "kink" => IntimateField::Kinks,

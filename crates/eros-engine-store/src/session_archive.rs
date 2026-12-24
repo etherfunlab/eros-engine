@@ -75,9 +75,10 @@ impl<'a> SessionArchiveRepo<'a> {
     /// `companion_affinity_events` goes with its parent through the existing
     /// ON DELETE CASCADE — accepted, not worked around. The audit tables an
     /// operator needs (`companion_decision_events`, `chat_vision_events`,
-    /// `chat_images_events`) hold `session_id` without a foreign key and are
-    /// untouched; with the transcript now surviving too, those records still
-    /// point at something readable.
+    /// `chat_images_events`) are untouched: the archive deletes no session row,
+    /// so their records keep pointing at their session. Their `session_id`
+    /// foreign key is `ON DELETE SET NULL` and would null the pointer only if a
+    /// session row were deleted.
     ///
     /// `persona_story_insights.digest` is cleared, not the row: the row's
     /// other columns (`occupation`, `city`, `life_rhythm`, ...) are the
@@ -103,7 +104,8 @@ impl<'a> SessionArchiveRepo<'a> {
     /// only.
     ///
     /// The instance's scene state (`chat_scene_state`: her place and her last
-    /// outfit) goes too, keyed on `instance_id` alone; a place or outfit write in flight is deleted with the rest, and a later
+    /// outfit) goes too, keyed on `instance_id` alone; a place or outfit write
+    /// in flight is deleted with the rest, and a later
     /// one finds the session archived and writes nothing.
     ///
     /// The evidence its sessions gave the user's views is deleted
