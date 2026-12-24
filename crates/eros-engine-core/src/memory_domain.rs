@@ -225,19 +225,11 @@ mod tests {
 
     #[test]
     fn no_memory_domain_is_an_insight_category_and_the_reverse() {
-        const INSIGHT_CATEGORIES: [&str; 7] = [
-            "values",
-            "love",
-            "life",
-            "friendship",
-            "world",
-            "kink",
-            "taste",
-        ];
+        let insight_categories = crate::views::Category::ALL.map(crate::views::Category::as_str);
         for domain in Domain::ALL {
-            assert!(!INSIGHT_CATEGORIES.contains(&domain.as_str()));
+            assert!(!insight_categories.contains(&domain.as_str()));
         }
-        for category in INSIGHT_CATEGORIES {
+        for category in insight_categories {
             assert!(
                 matches!(normalise(category), None | Some(Domain::Other)),
                 "{category}"
