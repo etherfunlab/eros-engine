@@ -4,8 +4,9 @@
 
 Memory is kept in two layers. The **shared layer** is read by every persona of
 a user: their tastes and routine, how they feel about love, what they asked
-not to have done to them. The **private layer** belongs to one relationship and
-is read by that persona alone: what the user told it about their situation and
+not to have done to them. In the [world system](world-system.md) the world
+director reads it too. The **private layer** belongs to one relationship and is
+read by that persona alone: what the user told it about their situation and
 health, their own words to it, and the relationship's story as the engine
 writes it up from the conversation — a running arc, dated episodes, and a
 journal of moments that come back on their anniversaries.
@@ -47,8 +48,8 @@ within that, by the relationship's affinity ([Affinity gate](#affinity-gate)).
 
 | Layer | Keyed by | What it holds | Lifetime |
 |-------|----------|---------------|----------|
-| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read | Until the owner deletes them or the user is erased |
-| **Private** | the persona instance | What the user told this persona about their situation and health, their raw lines to it, and the relationship's arc, episodes and journal | Until the relationship is archived or the user is erased; the owner can delete the extracted memories |
+| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read, and the [world director](#who-else-reads-the-shared-layer) | Until the owner deletes them or the user is erased; limits in a [voice call's copy](#voice-turns), until the erase |
+| **Private** | the persona instance | What the user told this persona about their situation and health, their raw lines to it, and the relationship's arc, episodes and journal | Until the relationship is archived or the user is erased; the owner can delete the extracted memories. The situation lines and the arc in a [voice call's copy](#voice-turns) stay until the erase |
 
 The scan labels every memory with a domain, and the domain decides the layer:
 
@@ -58,14 +59,14 @@ The scan labels every memory with a domain, and the domain decides the layer:
 | `everyday` | Hobbies, routine, food and drink, allergies and what they do not eat | Shared | Recalled by similarity |
 | `limit` | What the user said not to do to them, and how they want to be addressed | Shared | Whole, every turn |
 | `other` | What fits none of the others | Shared | Recalled by similarity |
-| `circumstance` | Work, education, family, money, identity, and what is going on in their life | Private | Whole, every turn |
-| `health` | Body, mind and medication, except allergies and food | Private | Whole, every turn |
+| `circumstance` | Work, education, family, money, identity, and what is going on in their life | Private | Whole, on 1:1 turns |
+| `health` | Body, mind and medication, except allergies and food | Private | Whole, on 1:1 turns |
 
 The names and their layers are the engine's. What each one covers is told to
 the model by the deployment's prompt; the descriptions follow the example
-prompt. "Whole" means without a search, within a character budget, and on the
-turns [`[relationship_memories]`](#relationship_memories) and
-[`[limits]`](#limits) name.
+prompt. "Whole" means without a search, within a character budget. The scopes
+and tones that leave them out are under
+[Retrieval and injection](#retrieval-and-injection).
 
 **Situation and health are private** because they were told to someone. A user
 who tells one persona about a debt or a diagnosis has not told the others. The
@@ -76,15 +77,32 @@ one persona, a limit would have to be stated again to each of the others.
 
 If you tell Aria you're allergic to peanuts, that is `everyday`: Kenji can know
 it too, once he and the user are past strangers. If you tell Aria you lost your
-job, that is `circumstance`: Aria has it in mind on every turn, and the memory
-never reaches Kenji. If you tell Aria not to call you "baby", that is `limit`:
-Kenji reads it from his first message on. If Aria mentioned she is reading
-Bishop tonight, that belongs to the relationship: Kenji shouldn't pretend to
-know. A memory exists once a [scan](#dreaming) has read the line it comes from,
-so none of this is immediate.
+job, that is `circumstance`: Aria has it in mind when the two of you talk 1:1,
+and the memory never reaches Kenji. If you tell Aria not to call you "baby",
+that is `limit`: Kenji reads it from his first message on. If Aria mentioned she
+is reading Bishop tonight, that belongs to the relationship: Kenji shouldn't
+pretend to know. A memory exists once a [scan](#dreaming) has read the line it
+comes from, so none of this is immediate.
 
 Opinions, beliefs and sexual preferences are not kept as memories; see
 [insights.md](insights.md).
+
+### Who else reads the shared layer
+
+For a user enrolled in the [world system](world-system.md#the-director-round),
+each round of the world director reads the 15 newest shared memories, limits
+included. No affinity gate and no `memory_scope` applies to that read. It takes
+no private memory.
+
+What the director writes reaches the personas as `[world_memories]`, which
+follows neither `memory_scope` nor the [affinity gate](#affinity-gate). A shared
+memory can therefore colour what a tier 1 persona says, or a turn under `none`.
+
+With [World Stories](world-system.md#feeding-world-memories) on, the director
+also reads each persona's recent story events, and the story director writes
+those from that persona's recent chat with the user, among other inputs. No
+private memory is passed on that way, but something the user said to one persona
+can show in what another is told.
 
 ## Storage
 
@@ -137,7 +155,7 @@ owner.
 | `relationship_arcs` | relationship | `opening` (how it began, at most 150 characters, written once), `arc` (the story so far, at most 900 characters) and `previous_arc`. |
 | `relationship_journal` | moment | `occurred_on` (the user's local day), `kind`, `realm` (`real` or `roleplay`), a one-sentence `summary` of at most 200 characters, an optional `due_on`, and an embedding for semantic recall. |
 | `relationship_scan_state` | relationship | The scan's bookkeeping: cursor, pending-turn count, claim, failure counts, the user's last known timezone. |
-| `relationship_scan_events` | scan or arc attempt | Counts and ids only, for operators ([LLM audit](llm-audit.md#relationship-scanner)). Kept when the relationship is archived. |
+| `relationship_scan_events` | scan or arc attempt | Counts, ids, the model and status names, no text of the user's; for operators ([LLM audit](llm-audit.md#relationship-scanner)). Kept when the relationship is archived. |
 
 ## Embedding
 
@@ -386,13 +404,18 @@ the context from these sources:
   similarity to the current turn, plus, on 1:1 prompts, what the user told it
   about their situation and the relationship's arc, latest episodes, nearest
   journal moments and anniversary lines. All of it needs a scope that keeps the
-  private layer (`full` / `neutral_and_relationship` / `relationship_only`).
+  private layer (`full` / `neutral_and_relationship` / `relationship_only`); on a
+  voice call, the scope of the first turn decides for the parts frozen there
+  ([Voice turns](#voice-turns)).
 
 A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]`
 section and recalls nothing by similarity. Of memory it carries the latest
 episodes and `[limits]`.
 
-`memory_scope = none` skips memory injection entirely, `[limits]` included.
+`memory_scope = none` skips the injection of both layers, `[limits]` included.
+On a voice call the parts frozen at its first turn are the exception: a later
+turn under `none` still carries them, all but the views and `[limits]`
+([Voice turns](#voice-turns)).
 **`memory_scope` gates the prompt, never memory writes:** under `none` the
 raw-turn writer still stores the turn, the turn still counts toward dreaming,
 and the views reader and the affinity evaluation still run. The scopes a turn
@@ -554,10 +577,12 @@ decides how much reaches the prompt: a persona the user barely knows recalls
 nothing of the shared layer but the [limits](#limits), and holds on to few of
 the user's lines. The gate reads the bond and chemistry tiers (1–5) of the
 time-decayed affinity ([affinity-model.md](affinity-model.md)); a pair with no
-affinity row is tier 1 on both lines. It only removes — nothing the scope
-excludes is ever added — and it applies on every injection path: text turns,
-each group seat (with that seat's own affinity), voice, and the text half of an
-image edit.
+affinity row is tier 1 on both lines. It only removes — it never adds what the
+scope excludes — and it applies on every injection path: text turns, each group
+seat (with that seat's own affinity), voice, and the text half of an image
+edit. The parts a voice call froze at its first turn, the views apart, pass
+neither a later turn's scope nor this gate; `[limits]` still needs the scope
+([Voice turns](#voice-turns)).
 
 - **Views** are gated by category ([insights.md](insights.md#chat-prompt)).
 - **Shared layer.** K follows the higher of the two tiers: tier 1 recalls
@@ -608,15 +633,19 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
   unwritten so the next turn retries. Two parts are filtered again on every
   turn: the views, by that turn's `memory_scope` and tiers, and `[limits]`,
   which is sent only when that turn's scope keeps the shared layer. The others
-  are sent as frozen on every turn of the call. A situation memory or
-  a limit deleted during a call is still sent until the call ends.
+  are sent as frozen on every turn of the call, whatever its scope. A situation
+  memory or a limit deleted during a call is still sent until the call ends. The
+  copy stays in the session's metadata after the call, also when the memory is
+  deleted or the relationship archived; an [erase](insights.md#erasure) removes
+  it.
 - **Per-turn recall.** The same `companion_memories` search as text
   (`memory_scope`-gated, cross-layer dedup via `memory_hygiene`) at a much
   smaller K: 1 shared memory per category (3 in all with recall floors) and 2
   raw lines (text uses 2 or 6, and 3), then trimmed by the
   [affinity gate](#affinity-gate) once the pair's affinity, read in parallel
   and time-decayed like text, has landed. It runs inside a 300 ms budget: a
-  timeout or search error drops that turn's recall block with a warn log, never an error frame. An utterance
+  timeout or search error drops that turn's recall block with a warn log, never
+  an error frame. An utterance
   under 4 alphanumeric characters after stripping whitespace and punctuation
   (嗯 / 好啊 / 哈哈) skips recall and the embedding call. Per-turn voice recall
   does not search the journal. `[tasks.chat_voice] recall = false` (default
@@ -651,8 +680,8 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - **`GET /v2/comp/user/{user_id}/memories`** lists the user's own extracted
   memories (`category` set), of both layers. `instance_id` names the persona a
   private memory belongs to and is `null` for a shared one; `domain` is the
-  label as the [table above](#dreaming) files it, or as stored for a label that
-  is not written.
+  label as the [table above](#dreaming) files it. A label that is not written
+  comes back as itself, trimmed and lower-cased.
 - **`DELETE /v2/comp/user/{user_id}/memories/{memory_id}`** lets the owner
   delete one of them, of either layer. It leaves a tombstone on
   `GET /svc/v1/rows/deletions` for mirrors
@@ -664,13 +693,17 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
   are not listed and cannot be deleted one at a time (`404`). Deleting a memory
   leaves the lines it came from, and the persona they were said to can still
   recall them.
+- **The arc, the episodes and the journal** can hold the same fact as a deleted
+  memory, and the prompt reads them. No route deletes them short of an archive
+  or an erase.
 - **`GET /svc/v1/memories/changes`** exports the extracted shared memories.
   Private memories are in no export.
 - **`POST /svc/v1/users/{user_id}/erase`** deletes the user's memories in both
-  layers and the four relationship tables of their persona instances
+  layers, the four relationship tables of their persona instances, and the
+  bootstrap copies their voice sessions froze
   ([Insights → Erasure](insights.md#erasure)).
-- `relationship_scan_events` survives an archive and an erase: it holds counts
-  and ids only.
+- `relationship_scan_events` survives an archive and an erase: it holds counts,
+  ids, the model and status names, no text of the user's.
 
 ## Design specs
 
