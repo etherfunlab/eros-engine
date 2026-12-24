@@ -283,8 +283,8 @@ record. Offline and goodwill ghosts write none, as now.
 
 `[[providers.<name>.body]]` rules gain `models`, a list of model ids. A rule
 applies when the provider, `tasks`, `tones` and `models` all match; an empty
-or absent list matches every model. The id compared is the one in the request
-being sent (no `@provider` suffix), so a fallback attempt is matched as
+or absent list matches every model. The id compared is the bare one in the
+request being sent (no `@provider` suffix), so a fallback attempt is matched as
 itself.
 
 Providers name their reasoning levels differently (the middle level is

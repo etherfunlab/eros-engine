@@ -168,13 +168,13 @@ CREATE TABLE engine.view_extraction_events (
   archive's transaction.
 - **The audit table has no user column and no payload.** It is attributed
   through the message pointers and holds counts only, so an erase has nothing
-  to blank in it. The raw reply of a failed parse is in the prompt log when
-  that is on.
+  to blank in it. The raw reply of a failed parse is kept nowhere; the run
+  logs its length and `finish_reason`.
 - **`updated_at` moves whenever a view's evidence or statement does**: every
-  applied operation, and the archive's delete, touch the views they change.
-  A cascade from a deleted message does not, so an exported level can lag
-  until the view is next touched; the list route always computes from the
-  evidence and does not lag.
+  applied operation touches the views it changes. The archive's delete of
+  evidence and a cascade from a deleted message do not, so an exported level
+  can lag until the view is next touched; the list route always computes from
+  the evidence and does not lag.
 - `row_deletions.kind` becomes `('memory','view')`; stored `fact` tombstones
   are deleted with the ledger.
 - Erase: `user_views` joins the erase's derived tables (evidence cascades);
