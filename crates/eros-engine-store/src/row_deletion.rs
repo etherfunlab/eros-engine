@@ -25,17 +25,22 @@ pub struct RowDeletionRepo<'a> {
 }
 
 impl RowDeletionRepo<'_> {
-    /// Record a deleted row inside the transaction that deletes it.
+    /// Record a deleted row inside the transaction that deletes it. A row
+    /// whose id already has a tombstone of this kind keeps that one, with its
+    /// `deleted_at`: a mirror that read it from the stream has dropped the row.
     pub async fn insert_in_tx(
         tx: &mut Transaction<'_, Postgres>,
         kind: &str,
         id: Uuid,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO engine.row_deletions (kind, id) VALUES ($1, $2)")
-            .bind(kind)
-            .bind(id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO engine.row_deletions (kind, id) VALUES ($1, $2) \
+             ON CONFLICT (kind, id) DO NOTHING",
+        )
+        .bind(kind)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
         Ok(())
     }
 
@@ -106,5 +111,35 @@ mod tests {
             .unwrap();
         assert_eq!(rest.iter().map(|r| r.id).collect::<Vec<_>>(), vec![late]);
         assert!(repo.list_changes(t2, late, 2).await.unwrap().is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_second_tombstone_for_the_same_row_is_a_no_op(pool: PgPool) {
+        let id = Uuid::new_v4();
+        let insert = || async {
+            let mut tx = pool.begin().await.unwrap();
+            RowDeletionRepo::insert_in_tx(&mut tx, KIND_MEMORY, id)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        insert().await;
+        let first = Utc.with_ymd_and_hms(2026, 11, 10, 8, 0, 0).unwrap();
+        sqlx::query("UPDATE engine.row_deletions SET deleted_at = $1 WHERE id = $2")
+            .bind(first)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        insert().await;
+
+        let rows: Vec<(String, DateTime<Utc>)> =
+            sqlx::query_as("SELECT kind, deleted_at FROM engine.row_deletions WHERE id = $1")
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, vec![(KIND_MEMORY.to_string(), first)]);
     }
 }
