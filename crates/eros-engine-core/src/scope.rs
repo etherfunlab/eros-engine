@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 /// `values`, `life`, `friendship`, `world` and `taste`, with no gate. `Full`
 /// admits those, `love` from chemistry tier 2 and `kink` from chemistry tier 4.
 /// The mode does not filter memories: [`MemoryScope::resolve`] turns their
-/// layers on or off, and [`RecallGate`] turns away `romance`-labelled ones
-/// below chemistry tier 2 and `sexuality`- or `kink`-labelled ones below
-/// chemistry tier 4.
+/// layers on or off. In the shared (profile) layer [`RecallGate`] turns away
+/// `romance`-labelled memories below chemistry tier 2 and `sexuality`- or
+/// `kink`-labelled ones below chemistry tier 4; a relationship's own memories
+/// are not filtered by label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightMode {
     Off,

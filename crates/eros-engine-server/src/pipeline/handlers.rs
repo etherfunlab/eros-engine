@@ -75,11 +75,12 @@ pub(crate) const HISTORY_WINDOW: i64 = 20;
 
 /// Rows a 1:1 reply fetches, for `history_window` to select from when `strip`.
 /// Never below [`HISTORY_WINDOW`], so that a long previous exchange fits.
-/// `history_rows` is the most rows the window sends, not an exact count; a
-/// previous exchange longer than that is still sent whole. Below
+/// `history_rows` is the size of the window, but the current row, the previous
+/// exchange as far as the fetch holds it, and at least two prior rows are kept
+/// whatever the number, so more rows than `history_rows` can be sent. Below
 /// [`HISTORY_WINDOW`] the fetch holds spare rows, which can replace an
 /// assistant row the leading-sentence strip emptied; from there up the fetch
-/// equals `history_rows` and such a row has no replacement.
+/// equals the window, such a row has no replacement and fewer can be sent.
 fn reply_fetch_rows(history_rows: usize, strip: bool) -> i64 {
     if strip {
         HISTORY_WINDOW.max(history_rows as i64)

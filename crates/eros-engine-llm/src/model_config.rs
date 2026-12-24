@@ -10435,6 +10435,8 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         }
     }
 
+    // ─── resolve_activity_judge ──────────────────────────────────────────
+
     #[test]
     fn activity_judge_falls_back_to_affinity_evaluation() {
         // No block of its own: the evaluator's model, never the global defaults.
@@ -10485,6 +10487,8 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         assert_eq!(own(2000), 2000);
         assert_eq!(own(500), 1200);
     }
+
+    // ─── validate_affinity_prompt_unset: activity_judge ──────────────────
 
     #[test]
     fn activity_judge_refuses_a_filter_prompt() {
