@@ -55,7 +55,7 @@ max_tokens = 400
 #"""
 
 # ── 消息标签 (turn_signal) ─────────────────────────────────────────────────
-# OPT-IN。只在 [tasks.pde_decision] mode = "decisions" 下读取。配了 filter_prompt 就在她回复过的
+# OPT-IN。只在 [tasks.pde_decision] mode = "decisions" 且判官已配置(它的 filter_prompt)时读取:她的状态只在判官开着时保存。配了本块的 filter_prompt 就在她回复过的
 # 1:1 聊天轮结束后调用一次,给对方刚发的那条消息归类;引擎把结果记进她的状态,从下一轮起影响 [mood]。
 # 没有本块就不归类:她的状态只随时间和消息本身变化。回复不等它;下一条消息先到,这一次的结果就作废。
 #[tasks.turn_signal]
