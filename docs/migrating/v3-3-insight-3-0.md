@@ -23,18 +23,25 @@ The rules are in:
 
 This is the order for the whole release; the other two guides link here. The commands are subcommands of the `eros-engine` binary. With the image, tag `:3.3`, they are its arguments, as in `docker compose run --rm engine migrate`.
 
-**If your deploy pipeline runs `migrate` as a release step before it starts the new image, take it out for this upgrade** and run steps 5 to 9 by hand. Left in, it changes the schema while v3.2 still serves, which step 5 is there to prevent, and starts v3.3 right after, which skips step 8 and begins the paid reading. If it cannot be taken out, stop v3.2 and back up (steps 5 and 6) before you deploy, and leave `[tasks.view_extraction]` out of the deployed configuration until you have run step 8 with one that has it.
+**If your deploy pipeline runs `migrate` as a release step before it starts the new image, take it out for this upgrade** and run steps 5 to 9 by hand. Left in, it changes the schema while v3.2 still serves, which step 5 is there to prevent, and starts v3.3 right after, which leaves no room for step 8. If it cannot be taken out, do steps 5 and 6 before you deploy, and deploy without `[tasks.view_extraction]`. Deploy the section later, after step 8 for choice (b).
 
-1. **Prepare the configuration v3.3 will start with.** Four things in it need a decision:
+1. **Prepare the configuration v3.3 will start with.** Go through these:
    - A judge prompt of your own (`[tasks.pde_decision].filter_prompt`): rewrite it, or set `mode = "legacy"` ([the judge prompt](v3-3-pde-2-0.md#the-judge-prompt-rewrite-it-or-set-mode--legacy)). A deployment with no judge prompt changes too ([without a judge prompt](v3-3-pde-2-0.md#without-a-judge-prompt)).
-   - A scan prompt of your own (`[tasks.dreaming_scan].filter_prompt`): replace it ([the scan prompt](v3-3-memory-3-0.md#the-scan-prompt-replace-it)).
-   - `[tasks.view_extraction]`: copy the section from [`examples/model_config.d/views.toml`](../../examples/model_config.d/views.toml) to have views, or leave it out to have none. The engine has no default for its keys and refuses to boot when a required one is missing. The example configuration, which the image bakes in, has the section live, so a container without a config of its own has views on.
-   - Every `timeout_secs`: the key is read on every LLM task from here on, and a value out of range refuses to boot ([deadlines](v3-3-pde-2-0.md#a-deadline-on-every-task)).
+   - A scan prompt of your own (`[tasks.dreaming_scan].filter_prompt`): replace it. Rename `[shared_memories]` to `[relationship_memories]` wherever another prompt of your own names that section, such as a persona's system prompt or a prompt trait. The memory guide has [the whole list](v3-3-memory-3-0.md#what-to-do).
+   - `[tasks.view_extraction]`: in or out, by the choice of step 2. To have it, copy the section from [`examples/model_config.d/views.toml`](../../examples/model_config.d/views.toml). The engine has no default for its keys and refuses to boot when a required one is missing. The example configuration, which the image bakes in, has the section live, so a container without a config of its own has it.
+   - Every `timeout_secs`: the key is read on every LLM task from here on, and a value out of range, or too long for the claim its job runs under, refuses to boot ([deadlines](v3-3-pde-2-0.md#a-deadline-on-every-task)).
 
-   The [task sections and variables that are gone](#task-sections-and-variables) can be removed now or later. They do not stop the engine from starting.
-2. **Decide what happens to the history**, if the section is in the configuration. A user whose messages are older than the section is read from the beginning, one paid call per `batch_lines` lines (60 in the example). The choices are to read it, to leave it unread, or to read only the users named in `only_users`. Leaving it unread is final: the engine never moves a user's reading position back. `only_users` puts the choice off for everyone it leaves out ([step 8](#the-upgrade-in-order)).
+   Optional cleanup, now or later: the [task sections and variables that are gone](#task-sections-and-variables), and `profile_raw` in `[tasks.embedding.recall_floors]`. They do not stop the engine from starting.
+2. **Choose whether views are read, and from when.** A model reads what users type, in paid calls. There are three choices, and the steps below name them:
+   - **(a) No extraction.** Leave `[tasks.view_extraction]` out of the configuration; a container on the image's own configuration needs one of yours for that. Nothing is read, no model is paid for it and no view enters a prompt. If you have not decided, take this one: the section can be added later, with the same choice between (b) and (c).
+   - **(b) Read from now on.** Keep the section, and run step 8 before any v3.3 instance serves. The messages typed before that are not read, and that is final: the engine never moves a user's reading position back.
+   - **(c) Read the history too.** Keep the section and skip nothing. Every user is read from their first message, about one paid call per `batch_lines` lines (60 in the example).
+
+   **Doing nothing with the section present is choice (c)**, and that includes running on the configuration baked into the image.
+
+   `only_users` in the section is a separate matter: under (b) or (c) it narrows who is read to the ids it lists. It does not choose for the others. They stay at the beginning of their history, so widening or removing the key later has all of it read in paid calls, unless you run step 8 for them first.
 3. **Move clients and mirrors off the [eleven routes](#eleven-routes).** They answer `404` as soon as v3.3 serves. `FACTS_EXPORT_SECRET` goes with them: a mirror that read `rows/deletions` with it needs the insights or the views secret ([mirrors](#mirrors)).
-4. **Look for objects of your own that depend on what is dropped.** `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
+4. **Look for objects of your own that depend on what is dropped.** Only look, for now: what has to go goes in step 6, after the backup. `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
 
    ```sql
    WITH retired AS (
@@ -69,7 +76,7 @@ This is the order for the whole release; the other two guides link here. The com
     ORDER BY depends_on, dependent;
    ```
 
-   No rows means nothing stands in the way. What blocks is an object outside the eleven tables: a view or materialized view, a foreign key or a generated column of another table, a function, a policy on another table. Drop or rewrite those before step 7. An index, a policy or a trigger that sits on one of the eleven tables can be listed too; it goes with its table and needs nothing. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
+   No rows means that the catalog records no such dependency. What blocks is an object outside the eleven tables: a view or materialized view, a foreign key or a generated column of another table, a function, a policy on another table. Note those down. An index, a policy or a trigger that sits on one of the eleven tables can be listed too; it goes with its table and needs nothing. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
 5. **Stop every v3.2 instance that shares the database**, a test server included. Do not roll instances over one at a time. From here to step 9 the service is down. On the migrated schema a v3.2 instance still answers, and does damage:
    - it writes shared copies of what users type, and shared rows about their situation and health, which nothing cleans up later;
    - its replies carry no profile and no `[character_state]` lines, and take the widest history window;
@@ -80,13 +87,13 @@ This is the order for the whole release; the other two guides link here. The com
    - `0107` drops the eleven tables: `human_facts`, `human_insights`, `human_insights_events`, `human_insights_snapshot`, `human_profile_state`, `user_insights`, `user_insights_events`, `user_insights_snapshot`, `character_insights`, `character_insights_events` and `character_insights_snapshot`. It also deletes the `fact` rows of `row_deletions`, the ids of facts their owners had deleted.
    - `0105` deletes rows of `companion_memories`: the shared copy of each line a user typed, and the stored situation and health memories whose session is archived.
 
-   A dump of the whole database is the only way back to v3.2 ([rolling back](#rolling-back)):
+   Take a full backup, a dump or a snapshot of the whole database. The way back to v3.2 needs it ([rolling back](#rolling-back)):
 
    ```bash
    pg_dump --dbname="$DATABASE_URL" --format=custom --file=before-v3-3.dump
    ```
 
-   To keep only the rows that go:
+   To have the affected tables at hand as well, dump them alone. The copy of `companion_memories` and `row_deletions` holds the rows that stay together with the rows that go:
 
    ```bash
    pg_dump --dbname="$DATABASE_URL" --format=custom --file=v3-2-retired-tables.dump \
@@ -94,10 +101,13 @@ This is the order for the whole release; the other two guides link here. The com
      -t engine.human_insights_snapshot -t engine.human_profile_state \
      -t engine.user_insights -t engine.user_insights_events -t engine.user_insights_snapshot \
      -t engine.character_insights -t engine.character_insights_events \
-     -t engine.character_insights_snapshot -t engine.companion_memories
+     -t engine.character_insights_snapshot -t engine.companion_memories \
+     -t engine.row_deletions
    ```
 
-   A dump taken before step 5 does not hold what v3.2 wrote after it.
+   A backup taken before step 5 does not hold what v3.2 wrote after it.
+
+   With the backup made, drop or rewrite the blocking objects you noted in step 4.
 7. **Run the migrations** and check that the command exits with status 0:
 
    ```bash
@@ -108,8 +118,8 @@ This is the order for the whole release; the other two guides link here. The com
 
    On a large database allow time for `0105`, which deletes one row for every shared copy of a typed line, and for `0106`, which looks through `chat_messages` and marks the image-edit instructions stored there (`metadata.image_edit = true`), so that they are not read as the user's words.
 
-   **If `migrate` stops**, on an object that depends on a dropped table or on a statement timeout of the server's, the file it was in is rolled back and the ones before it stay applied. Remove the cause and run `migrate` again: it goes on from the file that failed. Do not start v3.2 in the meantime, since `0105` may already have moved and deleted memories, and do not start v3.3 either.
-8. **Settle the history, before any v3.3 instance serves.** Skip this step if the configuration has no `[tasks.view_extraction]`. These commands need the migrated schema, so they cannot come earlier, and they need the configuration of step 1. First see what there is to read; this calls no model and needs no API key:
+   **If `migrate` stops**, on an object that depends on a dropped table or on a statement timeout of the server's, the file it was in is rolled back and the ones before it stay applied. Remove the cause and run `migrate` again: it goes on from the file that failed. Do not start v3.2 in the meantime, since `0105` may already have moved and deleted memories, and do not start v3.3 on a half-migrated schema either.
+8. **With the section in the configuration, check who would be read; for choice (b), skip the history.** Under choice (a) go on to step 9. These commands need the migrated schema and the configuration you will deploy. Neither calls a model or needs an API key.
 
    ```bash
    eros-engine backfill-views --dry-run
@@ -119,40 +129,44 @@ This is the order for the whole release; the other two guides link here. The com
    users: N; unread lines: N; calls: N (at most N for one user)
    ```
 
-   With `only_users` set, check that the number of users is the one you expect: a misspelled key is ignored and everybody is read. What you do next reaches the users in `only_users` and nobody else. The others stay at the beginning of their history, `--skip-history` included, so widening or removing the key later has all of it read, in paid calls. Make the choice again then, with `--dry-run` first.
+   `users` counts those with unread lines. `calls` is an estimate of what reading the full batches costs: each user's lines divided by `batch_lines`, rounded down.
 
-   Then do one of these:
+   **With `only_users` set, look at the configuration itself**: the key's spelling, since a misspelled one is ignored and everybody is read, and the ids. Boot does not log what it resolved. The count is a check on that, not a list of who is read. If it is not a number you expect, stop here.
 
-   - **Leave the history unread.** Only lines typed from now on are read. It calls no model:
+   For choice (b), and only for it, move the reading position of every user, or of those in `only_users`, to now:
 
-     ```bash
-     eros-engine backfill-views --skip-history
-     ```
+   ```bash
+   eros-engine backfill-views --skip-history
+   ```
 
-     Button presses are the exception: the reader counts those of the last 60 days on every run, wherever the reading position is ([button habits](../insights.md#button-habits)).
-   - **Read it now, in paid calls**, about as many as the dry run printed:
+   It skips the lines typed before now. Button presses are counted apart from the reading position, in a window that starts 60 days back, or when the owner last deleted a view if that is later, so earlier presses can still count in later readings ([button habits](../insights.md#button-habits)).
+9. **Start v3.3 on every instance.** Never start it before step 7 has finished: on the old schema every insert into `llm_generations` fails, so `generation_id` is `NULL` everywhere, and the queries for views fail. This ends the outage.
 
-     ```bash
-     eros-engine backfill-views
-     ```
+   Under choice (c) the paid reading of the history starts here, by itself, one batch at a time:
+   - after a 1:1 text turn or a group turn of a user with `batch_lines` unread lines. A voice turn, a turn she leaves unanswered and a message she sends on her own start nothing;
+   - for users who have been idle for `idle_secs` and hold `idle_min_lines` unread lines, up to 20 of them every 300 seconds. `VIEW_EXTRACTION_DISABLED` stops this one only.
 
-     It can also run beside v3.3 after step 9; the two never read one user at once.
-   - **Do neither.** `serve` then reads the history by itself, in the same paid calls: one batch after a turn of a user who has `batch_lines` unread lines, and one batch each for up to 20 idle users every 300 seconds, until the history is read. `VIEW_EXTRACTION_DISABLED` stops the second of these only.
-9. **Start v3.3 on every instance.** Never start it before step 7: on the old schema every insert into `llm_generations` fails, so `generation_id` is `NULL` everywhere, and the queries for views fail.
+   To have the history read sooner, run the backfill beside the serving instances. It is paid, and takes the same claim per user as the reader does:
+
+   ```bash
+   eros-engine backfill-views
+   ```
+
+   It stops for a user when less than a full batch is left; the rest waits for the reader. A batch that fails three times in a row, for the backfill or the reader, is passed over, so not every line is certain to be read.
 10. **Bring the mirrors up to date.** Drop the facts and profiles they hold, since no stream names them, and let them read the memory tombstones `0105` wrote ([mirrors](#mirrors)).
 
 ## What changes for a deployment nobody touches
 
 "Nobody touches" means the configuration: the steps above are needed either way.
 
-- **No persona knows the user's profile any more.** `[user_profile]` carries views and shared memories. Occupation, education, personality traits and an MBTI guess are extracted nowhere. What the user says about their work or family is [memory](v3-3-memory-3-0.md), and private to the persona who heard it.
-- **With a configuration of your own, there are no views.** Without `[tasks.view_extraction]` nothing is read, no view enters a prompt and there is no error. The six sections that fed the ledger and the profiles are ignored, each with one boot notice.
-- **With the example configuration, reading starts**, on every user's history, as in step 8.
+- **No persona knows the user's profile any more.** `[user_profile]` carries views and shared memories. No structured field is extracted for occupation, education, personality traits or an MBTI guess. What the user says about their work, education or family can still be kept as a sentence of memory. As memory it is private to the persona who heard it, when the scan labels it as their situation; the [memory guide](v3-3-memory-3-0.md#what-changes-for-a-deployment-nobody-touches) says how, and [what the world system can carry to others](../memory-layers.md#who-else-reads-the-shared-layer).
+- **Without the section, as in a configuration kept from v3.2, there are no views.** Without `[tasks.view_extraction]` nothing is read, no view enters a prompt and there is no error. The six sections that fed the ledger and the profiles are ignored, each with one boot notice.
+- **With the section and no `only_users`, as in the example configuration, reading starts** on every user's history, in paid calls: choice (c) of step 2.
 - **Views come slowly.** A view enters a prompt from level `mid`. A scene is one persona on one UTC day, so at the example values a view needs at least two scenes, unless the user said it outright (`stated`). A user whose history was not read starts with none.
-- **What a user types to one persona shapes all of them.** A view belongs to the user. One read from a chat with one persona is used by every persona of that user, within the [scope and affinity gates](../insights.md#chat-prompt): `love` from chemistry tier 2, `kink` from chemistry tier 4, both only under a full scope, the other five categories with no affinity gate. `world` holds political and religious positions.
-- **Everything typed counts as roleplay.** The reader does not sort what is meant from what is played.
-- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup.
-- **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. To remove them all, run this after step 9. A v3.2 instance cannot read a bootstrap without the key:
+- **What a user types to one persona can shape all of them.** A view belongs to the user. One read from a chat with one persona can be used by any persona of that user, within the [scope and affinity gates](../insights.md#chat-prompt): `love` from chemistry tier 2, `kink` from chemistry tier 4, both only under a full scope, the other five categories with no affinity gate. `world` holds political and religious positions.
+- **The reader does not sort what is meant from what is played.** It treats all of [the lines it reads](../insights.md#what-is-read) as roleplay.
+- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup. The one other place that holds profile text is the metadata of old voice calls, next.
+- **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. This removes that one key, `voice_bootstrap.insights`, the profile lines a v3.2 call froze, and leaves the rest of each bootstrap. Run it after step 9, since a v3.2 instance cannot read a bootstrap without the key:
 
   ```sql
   UPDATE engine.chat_sessions
@@ -164,11 +178,11 @@ What a deployment has to tell its users follows from this, and from the [memory 
 
 | Subject | The fact |
 |---|---|
-| Views | The engine infers how the user regards people and things, sex, politics and religion included, from what they type to any persona, and every persona uses it. |
+| Views | The engine infers how the user regards people and things, sex, politics and religion included, from [lines they type](../insights.md#what-is-read) to any persona, and any of their personas can use it, within the gates. |
 | Seeing and deleting | The user can list and delete each view, and each extracted memory of either layer. The lines they typed, as memory keeps them, and a relationship's arc, episodes and journal are not listed there and cannot be deleted one at a time. |
 | Coming back | A deleted view can return: from what the user does later, or from lines typed before the delete that had not been read yet. |
-| Archiving a relationship | It removes the evidence and leaves the sentence. A view that rested on that relationship alone enters no prompt and stays in the user's list, and in the export, until they delete it or it is evicted. |
-| The old profile and facts | They are gone. |
+| Archiving a relationship | It removes the evidence and leaves the sentence. A view that rested on that relationship alone enters no prompt assembled afterwards; a voice call in progress keeps what it froze. The sentence stays in the user's list, and in the export, until they delete it, the reader evicts it or merges it into another, or the user is erased. New evidence can raise its level again. |
+| The old profile and facts | They are gone, but for the lines old voice calls froze, until you remove those or the user is erased. |
 
 ## Breaking
 
@@ -193,7 +207,7 @@ The tables of step 6 and `engine.fact_norm(text)` do not exist after `0107`. The
 
 ### Task sections and variables
 
-These sections are ignored, each with one boot notice: `insight_extraction`, `profile_rebuild`, `user_insight_extraction`, `user_insight_structuring`, `character_insight_extraction`, `character_insight_structuring`. A `[[providers.<name>.body]]` rule that names one warns as an unknown task and applies to nothing; name `view_extraction` instead where the rule should reach the new reader.
+These sections are ignored, each with one boot notice: `insight_extraction`, `profile_rebuild`, `user_insight_extraction`, `user_insight_structuring`, `character_insight_extraction`, `character_insight_structuring`. A `[[providers.<name>.body]]` rule that names one warns as an unknown task and applies to nothing; name `view_extraction` instead where the rule should reach the new reader. `memory_extraction`, retired in an earlier release, still draws its notice too.
 
 These variables are ignored without a notice:
 - `FACTS_EXPORT_SECRET`;
@@ -247,22 +261,22 @@ A mirror is a service of yours that keeps a copy of what the `/svc/v1/*` streams
 - `memory`: a memory of either layer its owner deleted, and the memories `0105` moved or deleted;
 - `view`: a view its owner deleted, or that the reader evicted or merged into another.
 
-It is the same stream under both secrets, so skip a `kind` or an `id` the mirror does not know.
+It is the same stream under both secrets. Skip a `kind` the mirror does not hold. For a kind it does hold, keep every `id` as deleted, also one it has no row for, so that a page of changes fetched earlier cannot bring the row back.
 
-**A mirror of views reads three streams**: `views/changes`, `views/deletions` and `rows/deletions`. An erase writes no `view` tombstones for the user's views; it is announced on `views/deletions` alone, and the mirror drops everything it holds for that user.
+**A mirror of views reads three streams**: `views/changes`, `views/deletions` and `rows/deletions`. An erase writes no `view` tombstones for the user's views; it is announced on the stream of erased users, which `views/deletions` and `insights/deletions` both serve, and the mirror drops everything it holds for that user.
 
 **A mirrored `level` lags.** The level is computed when it is read, and a row comes round again only when its statement changes or evidence is added. After a deleted message or an archived relationship the mirrored level stays as it was. After changing the thresholds, or adding or removing the task section, walk the stream again from the start.
 
-Paging is that of the other streams: pass both fields of `next` back as they came, and start each new poll a few seconds before the last row ([service endpoints](../api-reference.md#service-endpoints)).
+To get the next page of `views/changes`, send `next.updated_at` as `since` and `next.id` as `after_id`, both unchanged, until `next` is `null`. Start each new poll a few seconds before the last row ([service endpoints](../api-reference.md#service-endpoints)).
 
 ## Deployments
 
-[The upgrade, in order](#the-upgrade-in-order) is the whole list. To run v3.3 without views, leave `[tasks.view_extraction]` out; to stop reading later, remove it. The stored views stay, are listed without a level and enter no prompt. Adding the section later meets the same choice about the history as step 8, and so does widening or removing `only_users`: run `eros-engine backfill-views --dry-run` before `serve` starts with the new configuration.
+[The upgrade, in order](#the-upgrade-in-order) is the whole list. To stop reading later, remove `[tasks.view_extraction]`. The stored views stay, are listed without a level and enter no prompt. Adding the section later, or widening or removing `only_users`, meets the choice between (b) and (c) again: run step 8 with the new configuration before `serve` starts with it.
 
 ### Rolling back
 
-- **Before step 7** nothing has changed: start v3.2 again.
-- **Once step 7 has started there is no way back to a v3.2 image without a restore from backup**, also when it stopped halfway: `0105` moves and deletes memories before `0107` drops the tables. If it stopped, the way forward is to fix the cause and run `migrate` again. To go back, restore the full dump of step 6 and start v3.2 on it; what was written since the dump is lost. The dump of the tables alone keeps their rows for you to read. It is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
+- **Before `migrate` has committed anything**, the engine's tables are as v3.2 left them. Put back any object of your own you dropped in step 6 and start v3.2 again.
+- **Once any file of `migrate` has committed, the way back to a v3.2 image is a restore of the full backup of step 6**, also when `migrate` stopped halfway: `0105` moves and deletes memories before `0107` drops the tables. What was written since the backup is lost. If `migrate` stopped, the way forward is to fix the cause and run it again. The dump of the affected tables is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
 - **To undo only part of it**, stay on v3.3: remove `[tasks.view_extraction]` for a deployment without views, and set `mode = "legacy"` for the [old judge contract](v3-3-pde-2-0.md#rolling-back).
 
 ## Crate users

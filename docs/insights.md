@@ -4,9 +4,9 @@
 
 The engine reads **views** from what a user types: how the user regards people and things, as far as their play shows it. A view is one sentence, such as "用户看重说到做到". A model reads the user's lines in batches and answers with operations on the user's list of views. The engine checks the form of every operation, stores which lines support or oppose each view, and computes from them how far the view is trusted.
 
-- Everything typed is treated as roleplay. The reader does not sort what is meant from what is played; how someone chooses to play is itself what a view describes.
+- Every line [the reader reads](#what-is-read) is treated as roleplay. What is meant is not sorted from what is played; how someone chooses to play is itself what a view describes.
 - The model gives no level. A level is computed from the evidence on every read and is stored nowhere.
-- **A view belongs to the user, not to a persona.** A view drawn from what the user typed to one persona is read by every persona of that user, within the [gates](#chat-prompt).
+- **A view belongs to the user, not to a persona.** A view drawn from what the user typed to one persona can be used by any persona of that user, within the [gates](#chat-prompt).
 
 What the user said about their own situation (work, family, health, what is going on) is not a view. It is [memory](memory-layers.md). No field for occupation, education, personality traits or MBTI is extracted anywhere.
 
@@ -41,7 +41,7 @@ Reading is off unless the configuration has a `[tasks.view_extraction]` section.
 | `statement` | The view, one sentence. |
 | `created_at`, `updated_at` | `updated_at` moves when the statement changes or evidence is added. |
 
-`engine.user_view_evidence` holds the messages a view rests on, keyed by `(view_id, message_id, stance)`:
+`engine.user_view_evidence` records which messages each view rests on: their ids, the side and the strength, and no text. It is keyed by `(view_id, message_id, stance)`:
 
 | Column | Meaning |
 |--------|---------|
@@ -68,7 +68,7 @@ The names are the engine's. What each one covers is told to the model by the dep
 
 ## How far a view is trusted
 
-Evidence is counted in **scenes**. A scene is one persona on one UTC day. A group session has no persona of its own and counts as one.
+Evidence is counted in **scenes**. A scene is one persona on one UTC day. A group session has no persona; each one counts as a persona of its own, so its lines of one day are one scene.
 
 - However many lines of a scene support a view, the scene counts once, at its strongest line (`stated` over `strong` over `weak`). The same holds for the opposing side.
 - One persona adds at most `scenes_per_persona` scenes to each side, its strongest first.
@@ -178,7 +178,7 @@ The reply is one JSON object:
 | `support` | The cited lines are stored as supporting evidence of the view. |
 | `oppose` | The cited lines are stored as opposing evidence. |
 | `add` | A new view, with the cited lines as its support. |
-| `revise` | The view gets a new statement, and the cited lines as support. With `merge`, the evidence of the named view moves to this one and the named view is deleted. |
+| `revise` | The view gets a new statement, and the cited lines as support. With `merge`, the evidence of the named view moves to this one, except what rests on messages of an archived session, and the named view is deleted. |
 
 Each operation is checked on its own. A bad one is dropped and counted under its reason; the others apply.
 
@@ -204,7 +204,7 @@ These checks cover form. Whether a sentence is a fair reading of the lines it ci
 
 A run fails when the call fails or times out, when the reply has no `ops` array, when the reply was cut for length (`finish_reason = "length"`), or when the writes fail. The cursor stays where it was, and the next trigger reads the batch again.
 
-**The third failure in a row moves the cursor past the batch**, and the count restarts. The skipped lines are not read again.
+**The third failure in a row moves the cursor past the batch**, and the count restarts. Those lines were sent to the model in the failed runs and are not tried again.
 
 The text of a reply that could not be used is kept nowhere. A warning in the log gives its length and `finish_reason`.
 
@@ -249,9 +249,9 @@ A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]` se
 
 ### Voice
 
-The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. The same snapshot holds the situation lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit.
+The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit. The limits are checked against each turn's scope too. The situation lines and the arc are not: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
 
-The frozen views do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call; an [erase](#erasure) removes it.
+The frozen views do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call, also when a view or a memory in it is deleted or the relationship is archived. Only an [erase](#erasure) removes it.
 
 ### The owner's list
 
@@ -302,7 +302,7 @@ Views have a secret of their own because `world` holds political and religious p
 - **Views export.** `GET /svc/v1/views/changes` walks `user_views` by `(updated_at, id)`. A row carries `id`, `user_id`, `category`, `statement`, `level` and `updated_at`. The scenes and `net` stay inside the engine. `level` is `null` without the `[tasks.view_extraction]` section.
 - **Memories export.** `GET /svc/v1/memories/changes` walks the extracted shared memories ([memory-layers.md](memory-layers.md)).
 - **User erasures.** `GET /svc/v1/views/deletions` and `GET /svc/v1/insights/deletions` are one stream under two secrets: `{user_id, erased_at}` for every erased user. A mirror drops everything it holds for that user.
-- **Row deletions.** `GET /svc/v1/rows/deletions` carries one tombstone `{kind, id, deleted_at}` per row that is gone. `view` stands for a view its owner deleted, or that was evicted or merged away; `memory` for a memory. The stream is not filtered by secret, so a consumer skips the kinds and ids it does not know. A mirror also keeps the id, so that a page of changes fetched before the delete does not bring the row back.
+- **Row deletions.** `GET /svc/v1/rows/deletions` carries tombstones `{kind, id, deleted_at}`. A `view` one is written when its owner deletes a view and when the reader evicts one or merges it into another. A `memory` one is written when its owner deletes a memory, and was written by migration `0105` for each extracted memory it moved to the private layer or deleted. An erase and the archiving of a relationship write none. The stream is not filtered by secret. A mirror skips a `kind` it does not hold. For a kind it does hold it keeps every `id` as deleted, also one it has no row for, so that a page of changes fetched earlier cannot bring the row back.
 
 **A mirror of views must honour both deletion streams.** The changes stream cannot report a row that is gone, and an erasure writes no row tombstones: it is announced on the user stream alone.
 
@@ -332,9 +332,9 @@ Views have a secret of their own because `world` holds political and religious p
 
 A view that comes back is a new row with a new id. A voice call in progress keeps sending the deleted view until it ends ([Voice](#voice)). The deleted sentence also stays in the metadata of every voice session that froze it, finished ones included, until the user is erased.
 
-**Archiving a relationship does not remove what was learned in it.** The prompt and the owner's list compute their levels from the evidence that is left. The sentence stays: a view that rested on that relationship alone is listed as `past`, enters no prompt, and remains in the owner's list and in the export until the owner deletes it or it is evicted. A view that other personas support stays in use at whatever level they give it. Evidence on the lines of a group session is not touched by archiving a relationship.
+**Archiving a relationship does not remove what was learned in it.** The prompt and the owner's list compute their levels from the evidence that is left. The sentence stays: a view that rested on that relationship alone is listed as `past` (with `level` and `net` `null` when the task is not configured) and enters no prompt assembled from then on; a voice call in progress keeps what it froze. It remains in the owner's list and in the export until the owner deletes it, it is evicted or merged away, or the user is erased. New evidence can raise its level again. A view that other personas support stays in use at whatever level they give it. Evidence on the lines of a group session is not touched by archiving a relationship.
 
-**Dissolving a group is not the same as archiving a relationship.** `DELETE /v2/comp/group/{group_id}` only marks the group's session as archived. The evidence its lines gave stays, and the levels stay as they were. Its lines that had not been read yet are never read. That evidence goes when the group's messages are deleted, and it is not carried over when its view is merged into another.
+**Dissolving a group is not the same as archiving a relationship.** `DELETE /v2/comp/group/{group_id}` only marks the group's session as archived. The evidence its lines gave stays, and the levels stay as they were. Its lines that had not been read yet are never read. That evidence goes when the group's messages are deleted. A merge does not carry it over, since a merge leaves behind what rests on messages of an archived session: when the view it supports is merged into another, it goes with that view.
 
 Neither a deleted message nor an archive moves `updated_at`, so an [exported level](#exports-and-deletions) lags in both cases.
 
@@ -373,7 +373,7 @@ The response is `{user_id, erased_at, deleted: {table: n}, blanked: {table: n}}`
 - **Idempotent.** A repeat reports what it still found, 0 everywhere when nothing is left, and moves `erased_at` forward, which re-announces the erasure on the deletion streams for a mirror that missed the first.
 - **Order.** Call it **before** deleting the user's sessions or persona instances. The scene state, the relations between personas and the relationship scan's tables key on the instance alone, so they are reachable only while the instance row exists.
 - **The erasure holds.** A user in `engine.user_erasures` is gone. From the first call on, the engine writes no view, memory, relationship scan, fame, stored place, stored outfit or voice bootstrap for that user and creates no affinity row, and the two backfills (`backfill-dreaming`, `backfill-views`) leave their chat history unread. A deployment that keeps the chat history therefore does not get the erased data back, whenever a backfill or a sweeper next runs. A turn the user still sends is answered; its post-processing derives nothing and makes no model call. A voice turn is answered from the bootstrap it built in memory, which is not stored. That turn's audit rows (`companion_decision_events`, the scene director's `chat_scene_events` row, the image and vision events) are written as for any turn, and a repeat call blanks them. A scene secretary whose chain was running when the tombstone committed writes no row. The [video prompt routes](api-reference.md#post-v2compsessionsession_idmessagemessage_idvideocompose) start no job for an erased user (`404`), and a job that was running does not close its row.
-- **Permanent.** No route undoes an erasure. Readmitting a user is an operator deleting their row from `engine.user_erasures`.
+- **Permanent.** No route undoes an erasure. Readmitting a user is an operator deleting their row from `engine.user_erasures`. The user is then read like a new one: with `[tasks.view_extraction]` present, whatever chat history was kept is read from the beginning.
 - **Writes in flight.** A guarded write that holds its session lock finishes before the deletes, which then take what it left. A views run in flight cannot write a view back: it writes only while the user's `user_metadata` row carries its claim, and the erase deletes that row before the views. A voice turn that reaches the write of its bootstrap after the tombstone stores none. What stays open is one statement wide: a write whose check began just before the tombstone committed. Stopping the user's traffic first avoids it, and a repeat call removes what it wrote; nothing can write more.
 - **A failed call.** If a call fails after its first transaction, the tombstone is already in place: repeat the call to complete the erasure.
 
@@ -446,7 +446,7 @@ The example values are starting points. Those marked "replayed" were run on a pr
 | `mid_from` | `2` | yes | The net from which a view is `mid`. At least 1. |
 | `high_from` | `4` | yes | The net from which a view can be `high`. At least `mid_from`. |
 | `high_strong_share` | `0.5` | yes | The share of supporting scenes that must be strong for `high`. Above 0, at most 1. |
-| `stated_floor` | `"mid"` | no | The lowest level of a view with a supporting `stated` scene: `low`, `mid` or `high`. |
+| `stated_floor` | `"mid"` | no | The lowest level of a view with a supporting `stated` scene and a net of at least 1: `low`, `mid` or `high`. |
 | `context_chars` | `60` | no | Characters shown of the persona's previous line. |
 | `idle_secs` | `86400` | no | Seconds without activity before the sweeper reads a user. At least 1. |
 | `idle_min_lines` | `20` | no | Unread lines the sweeper needs. At least 1, at most `batch_lines`. |
@@ -479,7 +479,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 |---------|--------------|-------------|
 | `backfill-views --dry-run` | Prints totals: `users: N; unread lines: N; calls: N (at most N for one user)`. | None |
 | `backfill-views` | Reads each user batch by batch until less than a full batch is left, and makes at most the calls it planned at the start. | **Paid**, one per batch |
-| `backfill-views --skip-history` | Moves the cursor to the present and reads nothing. Only lines typed later are read. | None |
+| `backfill-views --skip-history` | Moves the cursor to the present and reads nothing. Of the typed lines, only later ones are read; [button habits](#button-habits) have a window of their own, which the cursor does not touch. | None |
 | `backfill-views --skip-history --dry-run` | Prints how many users' cursors would move. | None |
 
 - To keep the history unread, run `--skip-history` before `serve` starts with the section in place.
@@ -493,7 +493,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 - **A view crosses personas.** What the user shows to one persona shapes how the others treat them, within the scope and affinity gates. The owner's list shows which personas each view rests on.
 - **What a view may contain is up to the deployment's prompt.** The example prompt asks for no occupation, education, family, home or property and no inference from them. The engine does not check a statement for its content.
 - A view can be wrong. The engine counts how often a reading recurs, not whether it is true.
-- The third failure in a row skips a batch, and its lines are never read.
+- The third failure in a row moves the cursor past a batch, and its lines are not tried again.
 - `duplicate` compares exact sentences. The same view in other words becomes a second view unless the model supports or merges the first.
 - An archived relationship leaves its sentences on the list. A dissolved group leaves its evidence too.
 - An exported `level` lags after evidence goes and after a change of the rule, until the mirror walks the stream again.
