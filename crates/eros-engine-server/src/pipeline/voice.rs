@@ -24,7 +24,7 @@ use eros_engine_store::chat::{ChatMessageSlim, ChatRepo};
 use eros_engine_store::persona::PersonaRepo;
 
 use crate::memory_hygiene::{line_chars, prune_recalled, RawLines, MIN_LINE_CHARS};
-use crate::pipeline::handlers::{insight_bullet_allowed, recall_memory, RecallTier};
+use crate::pipeline::handlers::{recall_memory, RecallTier};
 use crate::pipeline::stream::{
     error_frame_fields_from_last, split_failures, ulid_string, ProtocolFrame, StreamErrorCode,
 };
@@ -148,12 +148,10 @@ pub fn build_voice_prompt(
 /// even as the rows behind them change. Which of the frozen `views` a turn
 /// sends is decided by its recall gate, so the prefix stays byte-stable while
 /// the pair's tiers hold.
+///
+/// A marker frozen before v3.3 may carry an `insights` key, which is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceBootstrap {
-    /// Profile bullets, held only by a snapshot frozen before v3.3 and
-    /// filtered through each turn's recall gate when injected. A new snapshot
-    /// writes it empty.
-    pub insights: Vec<String>,
     /// Previous voice call's tail, rendered as a plain transcript.
     #[serde(default)]
     pub prev_call: Option<String>,
@@ -229,8 +227,7 @@ fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<St
     gated_lines(&b.views, mode, gate, b.views_chars)
 }
 
-/// Render the bootstrap block: `[关于他]` (profile bullets, then the views
-/// group), the `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
+/// Render the bootstrap block: `[关于他]` (the views group), the `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
 /// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
 /// the `[limits]` block. Each sub-block is omitted when its part is empty;
 /// `None` when all are — the caller then emits no block at all (no stray blank
@@ -243,13 +240,8 @@ fn render_bootstrap(
     habits: eros_engine_core::needs::Habits,
 ) -> Option<String> {
     let pick = f64::from(b.created_at.timestamp_subsec_micros()) / 1_000_000.0;
-    let bullets: Vec<&str> = b
-        .insights
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && insight_bullet_allowed(s, gate))
-        .collect();
-    let views = turn_views(b, mode, gate);
+    let mut views = turn_views(b, mode, gate);
+    views.retain(|v| !v.trim().is_empty());
     let story = b.story.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let prev = b
         .prev_call
@@ -265,8 +257,7 @@ fn render_bootstrap(
                 .map(|l| format!("此刻的需要：{l}")),
         )
         .collect();
-    if bullets.is_empty()
-        && views.is_empty()
+    if views.is_empty()
         && b.situation.is_empty()
         && story.is_none()
         && prev.is_none()
@@ -276,19 +267,12 @@ fn render_bootstrap(
         return None;
     }
     let mut s = String::new();
-    if !bullets.is_empty() || !views.is_empty() {
-        s.push_str("[关于他]");
-        for b in bullets {
+    if !views.is_empty() {
+        s.push_str("[关于他]\n");
+        s.push_str(VIEWS_HEADER);
+        for v in &views {
             s.push_str("\n- ");
-            s.push_str(b);
-        }
-        if !views.is_empty() {
-            s.push('\n');
-            s.push_str(VIEWS_HEADER);
-            for v in &views {
-                s.push_str("\n- ");
-                s.push_str(v);
-            }
+            s.push_str(v);
         }
     }
     if !b.situation.is_empty() {
@@ -568,7 +552,6 @@ async fn assemble_bootstrap(
     };
     (
         VoiceBootstrap {
-            insights: Vec::new(),
             prev_call,
             prev_session_id,
             effects,
@@ -1353,18 +1336,24 @@ mod tests {
         }
     }
 
-    /// A frozen snapshot with both parts populated.
-    fn snapshot(insights: &[&str], prev_call: Option<&str>) -> VoiceBootstrap {
+    /// A frozen snapshot with both parts populated, its views of category
+    /// `values`.
+    fn snapshot(views: &[&str], prev_call: Option<&str>) -> VoiceBootstrap {
         VoiceBootstrap {
-            insights: insights.iter().map(|s| (*s).to_string()).collect(),
             prev_call: prev_call.map(str::to_string),
             prev_session_id: None,
             effects: Vec::new(),
             needs: None,
             situation: Vec::new(),
             limits: Vec::new(),
-            views: Vec::new(),
-            views_chars: 0,
+            views: views
+                .iter()
+                .map(|line| ViewLine {
+                    category: "values".into(),
+                    line: (*line).into(),
+                })
+                .collect(),
+            views_chars: 600,
             story: None,
             created_at: Utc::now(),
         }
@@ -1413,15 +1402,10 @@ mod tests {
             render(&s, gate(1, 4)),
             format!("[关于他]\n{h}\n- 用户甲\n- 似乎：用户乙\n- 用户丙")
         );
-        s.insights = vec!["职业：设计师".into()];
-        assert_eq!(
-            render(&s, RecallGate::STRANGER),
-            format!("[关于他]\n- 职业：设计师\n{h}\n- 用户甲")
-        );
         s.story = Some("开场。".into());
         assert_eq!(
             render(&s, RecallGate::STRANGER),
-            format!("[关于他]\n- 职业：设计师\n{h}\n- 用户甲\n\n[你们的故事]\n开场。")
+            format!("[关于他]\n{h}\n- 用户甲\n\n[你们的故事]\n开场。")
         );
     }
 
@@ -1495,34 +1479,6 @@ mod tests {
     /// The whole block, byte-pinned: label, bullet prefix, sub-block order,
     /// and the `\n\n` joining discipline the prompt already uses.
     #[test]
-    fn bootstrap_block_filters_intimate_bullets_through_the_gate() {
-        let s = snapshot(&["职业：设计师", "性癖：束缚", "家庭：独生女"], None);
-        assert_eq!(
-            render_bootstrap(
-                &s,
-                InsightMode::Full,
-                RecallGate::STRANGER,
-                Habits::default()
-            )
-            .as_deref(),
-            Some("[关于他]\n- 职业：设计师")
-        );
-        assert_eq!(
-            render_bootstrap(
-                &s,
-                InsightMode::Full,
-                RecallGate {
-                    bond_tier: 3,
-                    chem_tier: 4
-                },
-                Habits::default()
-            )
-            .as_deref(),
-            Some("[关于他]\n- 职业：设计师\n- 性癖：束缚\n- 家庭：独生女")
-        );
-    }
-
-    #[test]
     fn bootstrap_block_rendering_is_pinned() {
         let s = snapshot(
             &["城市：上海", "职业：设计师"],
@@ -1538,9 +1494,11 @@ mod tests {
         );
         assert_eq!(
             p,
-            "You are Mia.\n\nDIRECTIVE\n\n\
-             [关于他]\n- 城市：上海\n- 职业：设计师\n\n\
+            format!(
+                "You are Mia.\n\nDIRECTIVE\n\n\
+             [关于他]\n{VIEWS_HEADER}\n- 城市：上海\n- 职业：设计师\n\n\
              [上次通话]\n用户：你好\n她：嗨呀"
+            )
         );
     }
 
@@ -1554,10 +1512,13 @@ mod tests {
         assert_eq!(
             render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
-                "[关于他]\n- 城市：上海\n\n\
+                format!(
+                    "[关于他]\n{VIEWS_HEADER}\n- 城市：上海\n\n\
                  [你们的故事]\n我们在一个夏夜的聊天里认识。\n后来他搬来了上海，常常深夜还在聊。\n\n\
                  [上次通话]\n用户：你好\n\n\
                  [身体状态]\n1 支烟，烟劲很足，正在劲头上"
+                )
+                .as_str()
             )
         );
 
@@ -1581,10 +1542,12 @@ mod tests {
         );
         assert_eq!(
             p,
-            "You are Mia.\n\nDIRECTIVE\n\n\
-             [关于他]\n- 城市：上海\n\n\
+            format!(
+                "You are Mia.\n\nDIRECTIVE\n\n\
+             [关于他]\n{VIEWS_HEADER}\n- 城市：上海\n\n\
              [你们的故事]\n开场。\n弧线。\n\n\
              [上次通话]\n用户：你好\n她：嗨呀"
+            )
         );
     }
 
@@ -1596,10 +1559,13 @@ mod tests {
         assert_eq!(
             render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
-                "[关于他]\n- 城市：上海\n\n\
+                format!(
+                    "[关于他]\n{VIEWS_HEADER}\n- 城市：上海\n\n\
                  [他告诉过你的事]\n- 在医院上夜班\n\n\
                  [你们的故事]\n开场。\n弧线。\n\n\
                  [上次通话]\n用户：你好"
+                )
+                .as_str()
             )
         );
 
@@ -1728,7 +1694,7 @@ mod tests {
 
     #[test]
     fn bootstrap_without_arc_is_byte_identical() {
-        let pinned = "[关于他]\n- 城市：上海\n- 职业：设计师\n\n[上次通话]\n用户：你好\n她：嗨呀";
+        let pinned = format!("[关于他]\n{VIEWS_HEADER}\n- 城市：上海\n- 职业：设计师\n\n[上次通话]\n用户：你好\n她：嗨呀");
         let base = snapshot(
             &["城市：上海", "职业：设计师"],
             Some("用户：你好\n她：嗨呀"),
@@ -1736,14 +1702,14 @@ mod tests {
         assert_eq!(base.story, None);
         assert_eq!(
             render_bootstrap(&base, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
-            Some(pinned)
+            Some(pinned.as_str())
         );
         for blank in ["", "  \n "] {
             let mut s = base.clone();
             s.story = Some(blank.into());
             assert_eq!(
                 render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
-                Some(pinned),
+                Some(pinned.as_str()),
                 "a blank story adds nothing: {blank:?}"
             );
         }
@@ -1769,12 +1735,31 @@ mod tests {
             BootstrapPlan::Frozen(b) => {
                 assert_eq!(b.story, None);
                 assert!(b.situation.is_empty());
-                assert_eq!(b.insights, vec!["职业：设计师".to_string()]);
                 assert!(b.views.is_empty());
                 assert_eq!(b.views_chars, 0);
             }
             other => panic!("a pre-story snapshot stays Frozen, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_bootstrap_frozen_with_profile_bullets_reads_without_them() {
+        let meta = serde_json::json!({
+            VOICE_BOOTSTRAP_KEY: {
+                "insights": ["职业：设计师", "性癖：束缚"],
+                "prev_call": "用户：你好",
+                "created_at": "2026-10-01T00:00:00Z",
+            }
+        });
+        let BootstrapPlan::Frozen(b) = plan_bootstrap(&meta) else {
+            panic!("a marker with profile bullets stays Frozen");
+        };
+        assert_eq!(
+            render_bootstrap(&b, InsightMode::Full, RecallGate::OPEN, Habits::default()).as_deref(),
+            Some("[上次通话]\n用户：你好")
+        );
+        let written = serde_json::to_value(&b).unwrap();
+        assert!(written.get("insights").is_none(), "{written}");
     }
 
     #[test]
@@ -1806,7 +1791,7 @@ mod tests {
         s.effects = vec![cigarette()];
         assert_eq!(
             render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
-            Some("[关于他]\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n[身体状态]\n1 支烟，烟劲很足，正在劲头上")
+            Some(format!("[关于他]\n{VIEWS_HEADER}\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n[身体状态]\n1 支烟，烟劲很足，正在劲头上").as_str())
         );
         let mut alone = snapshot(&[], None);
         alone.effects = vec![cigarette()];
@@ -1950,7 +1935,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_empty_insights_omits_the_about_sub_block() {
+    fn bootstrap_without_views_omits_the_about_sub_block() {
         let s = snapshot(&[], Some("用户：你好"));
         let p = build_voice_prompt(
             &genome(),
@@ -1975,7 +1960,10 @@ mod tests {
             AffinityScope::none(),
             None,
         );
-        assert_eq!(p, "You are Mia.\n\nDIRECTIVE\n\n[关于他]\n- 城市：上海");
+        assert_eq!(
+            p,
+            format!("You are Mia.\n\nDIRECTIVE\n\n[关于他]\n{VIEWS_HEADER}\n- 城市：上海")
+        );
         assert!(!p.contains("[上次通话]"));
     }
 
@@ -2077,12 +2065,14 @@ mod tests {
         );
         assert_eq!(
             p,
-            "You are Mia.\n\nDIRECTIVE\n\n\
-             [关于他]\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n\
+            format!(
+                "You are Mia.\n\nDIRECTIVE\n\n\
+             [关于他]\n{VIEWS_HEADER}\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n\
              You two are still getting to know each other; keep it light and natural. \
              A faint, unspoken spark exists between you. Keep it subtle — light teasing \
              is allowed, but do not lean into romance or seduction yet.\n\n\
              [user_profile]\n[偏好]\n- 喜欢猫\n\n[relationship_memories]\n- 聊到深夜"
+            )
         );
         assert!(
             p.ends_with("[relationship_memories]\n- 聊到深夜"),
@@ -2286,7 +2276,7 @@ mod tests {
         let meta = serde_json::json!({ "voice_bootstrap": serde_json::to_value(&s).unwrap() });
         match plan_bootstrap(&meta) {
             BootstrapPlan::Frozen(b) => {
-                assert_eq!(b.insights, vec!["城市：上海".to_string()]);
+                assert_eq!(b.views, s.views);
                 assert_eq!(b.prev_call.as_deref(), Some("用户：你好"));
             }
             other => panic!("expected Frozen, got {other:?}"),
@@ -4496,9 +4486,8 @@ data: [DONE]\n\n";
         let marker = read_marker(&pool, session_id)
             .await
             .expect("marker written");
-        assert_eq!(
-            marker["insights"],
-            serde_json::json!([]),
+        assert!(
+            marker.get("insights").is_none(),
             "no profile bullet is frozen; got {marker}"
         );
         assert_eq!(
@@ -4533,58 +4522,16 @@ data: [DONE]\n\n";
         );
     }
 
-    /// A frozen `[性癖, 职业]` marker, written the way any marker — including
+    /// A frozen `[values, kink]` marker, written the way any marker — including
     /// one frozen before the recall gate existed — sits in `metadata`.
     async fn freeze_intimate_marker(pool: &sqlx::PgPool, session_id: Uuid) -> serde_json::Value {
-        let marker = serde_json::to_value(snapshot(&["职业：设计师", "性癖：束缚"], None)).unwrap();
+        let views = [("values", "用户甲"), ("kink", "用户丙")];
+        let marker = serde_json::to_value(with_views(snapshot(&[], None), 600, &views)).unwrap();
         ChatRepo { pool }
             .set_voice_bootstrap(session_id, &marker)
             .await
             .unwrap();
         marker
-    }
-
-    /// The frozen bullets pass through each turn's recall gate: the marker
-    /// never changes, what reaches the prompt follows the pair's tiers.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_voice_turn_gates_the_frozen_snapshot_per_turn(pool: sqlx::PgPool) {
-        let mock = bootstrap_mock().await;
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_instance(&pool, user_id).await;
-        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
-        let marker = freeze_intimate_marker(&pool, session_id).await;
-
-        let frames = run_bootstrap_turn(
-            &pool,
-            &mock,
-            session_id,
-            instance_id,
-            user_id,
-            "01J9GATE00000000000000001",
-            MemoryScope::Full,
-        )
-        .await;
-        assert_no_error_frame(&frames);
-        let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("职业：设计师"), "{sys}");
-        assert!(!sys.contains("性癖："), "no pair row ⇒ stranger: {sys}");
-
-        // Chemistry 0.7 → tier 4.
-        seed_pair_affinity(&pool, user_id, instance_id, 0.7, 0.7, 0).await;
-        let frames = run_bootstrap_turn(
-            &pool,
-            &mock,
-            session_id,
-            instance_id,
-            user_id,
-            "01J9GATE00000000000000002",
-            MemoryScope::Full,
-        )
-        .await;
-        assert_no_error_frame(&frames);
-        let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("性癖：束缚"), "{sys}");
-        assert_eq!(read_marker(&pool, session_id).await, Some(marker));
     }
 
     /// Voice gates on the decayed affinity, as text does: a pair at chemistry
@@ -4612,8 +4559,8 @@ data: [DONE]\n\n";
         .await;
         assert_no_error_frame(&frames);
         let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("职业：设计师"), "{sys}");
-        assert!(!sys.contains("性癖："), "{sys}");
+        assert!(sys.contains("用户甲"), "{sys}");
+        assert!(!sys.contains("用户丙"), "{sys}");
     }
 
     /// The snapshot is frozen: a later turn re-injects the stored strings and
@@ -4697,7 +4644,6 @@ data: [DONE]\n\n";
 
         // The concurrent winner's already-frozen snapshot, written directly.
         let winner_snapshot = serde_json::json!({
-            "insights": [],
             "views": [{"category": "values", "line": "来自DB胜者的观念"}],
             "views_chars": 600,
             "prev_call": null,
@@ -4790,7 +4736,7 @@ data: [DONE]\n\n";
         let marker = read_marker(&pool, session_id)
             .await
             .expect("marker written");
-        assert_eq!(marker["insights"], serde_json::json!([]));
+        assert!(marker.get("insights").is_none());
         assert_eq!(marker["prev_call"], serde_json::Value::Null);
         assert_eq!(marker["prev_session_id"], serde_json::Value::Null);
 
@@ -5237,36 +5183,6 @@ data: [DONE]\n\n";
                 assert_eq!(snapshot.views_chars, if read { 600 } else { 0 }, "{mode:?}");
             }
         }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_new_bootstrap_freezes_no_profile_bullet(pool: sqlx::PgPool) {
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_instance(&pool, user_id).await;
-        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
-        eros_engine_store::human_insight::HumanInsightRepo { pool: &pool }
-            .replace_profile(
-                user_id,
-                &eros_engine_store::human_insight::project_profile(
-                    &serde_json::json!({ "occupation": "设计师" }),
-                ),
-            )
-            .await
-            .unwrap();
-        let (snapshot, complete) = assemble_bootstrap(
-            &pool,
-            user_id,
-            instance_id,
-            voice,
-            InsightMode::Full,
-            false,
-            false,
-            false,
-            None,
-        )
-        .await;
-        assert!(complete);
-        assert!(snapshot.insights.is_empty(), "{:?}", snapshot.insights);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

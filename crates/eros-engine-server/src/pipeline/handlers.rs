@@ -9,7 +9,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use eros_engine_core::scope::{AffinityScope, IntimateField, MemoryScope, RecallGate};
+use eros_engine_core::scope::{AffinityScope, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
 use eros_engine_llm::model_config::{style_preset, ResolvedModel, StyleKey};
@@ -802,35 +802,6 @@ fn build_profile_groups(rows: Vec<MemoryRow>) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// The 基础画像 label an intimate field renders under, which the gate's bullet
-/// filter matches.
-fn intimate_label(field: IntimateField) -> &'static str {
-    match field {
-        IntimateField::LoveValues => "感情观",
-        IntimateField::RelationshipHistory => "感情经历",
-        IntimateField::Kinks => "性癖",
-        IntimateField::Interests => "兴趣",
-        IntimateField::EmotionalNeeds => "情感需求",
-        IntimateField::Family => "家庭",
-        IntimateField::FinanceStatus => "经济状况",
-        IntimateField::MentalHealth => "心理健康",
-    }
-}
-
-/// Whether a profile bullet a voice bootstrap froze before v3.3 passes the
-/// recall gate. Only the leading `label：` decides, so a neutral bullet whose
-/// value mentions an intimate label stays.
-pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
-    IntimateField::ALL
-        .into_iter()
-        .find(|f| {
-            bullet
-                .strip_prefix(intimate_label(*f))
-                .is_some_and(|rest| rest.starts_with('：'))
-        })
-        .is_none_or(|f| gate.allows(f))
-}
-
 /// The lingering effects of accepted gives on the session's last turns
 /// before `before`, or on its newest turns when `None` (spec
 /// 2026-10-12-given-item-lingering-effects-design.md §5).
@@ -1376,20 +1347,6 @@ pub(crate) async fn build_reply_request_with(
         );
     }
 
-    // Spec §4.5: one PK read. Non-fatal — a DB hiccup omits the block.
-    let character_state =
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-            .load(instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    error = %e,
-                    instance_id = %instance_id,
-                    "character_insights load failed; [character_state] omitted"
-                );
-                None
-            });
-
     // The turn's pair compatibility words the user's `fkk`, this turn's and
     // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
     // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
@@ -1605,24 +1562,6 @@ pub(crate) async fn build_reply_request_with(
         .map(|c| crate::anniversary::anniversary_lines(&c.recurring, today))
         .unwrap_or_default();
 
-    // With the scene director on, the prompt's [character_state] leaves her
-    // place to it (spec 2026-12-03-scene-director-and-secretary-design.md §9).
-    let placeless_state = character_state
-        .as_ref()
-        .filter(|_| state.model_config.scene_director_enabled())
-        .map(crate::pipeline::scene::placeless);
-
-    // CHAT_NOISE_CANCELLATION_DISABLED restores the pre-change prompt shape in
-    // full: the insight lines were the [character_state] addition in that
-    // change, so the flag suppresses them too, not just the strip and the
-    // window above. The block's other lines (items, wardrobe, outfit) still
-    // render.
-    let character_state_for_prompt = if state.config.chat_noise_cancellation_disabled {
-        None
-    } else {
-        placeless_state.as_ref().or(character_state.as_ref())
-    };
-
     // Her outfit line: this turn's clothing (the engine's, the plan's), else,
     // with `carry_outfit`, the steward's or an asked outfit from an earlier
     // picture, when this turn has none and asks for none (spec
@@ -1655,7 +1594,6 @@ pub(crate) async fn build_reply_request_with(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state_for_prompt,
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -1679,7 +1617,6 @@ pub(crate) async fn build_reply_request_with(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state_for_prompt,
             plan.nudges,
             now,
             facts.body_state.as_deref(),
@@ -1891,31 +1828,6 @@ pub(crate) async fn build_emotional_system_request(
     let world = fetch_world_context(state, user_id, instance_id, None, false).await;
     let stories = fetch_stories_context(state, user_id, instance_id, None).await;
 
-    // The insight lines follow CHAT_NOISE_CANCELLATION_DISABLED and the scene
-    // director, as on the default path.
-    let character_state = if state.config.chat_noise_cancellation_disabled {
-        None
-    } else {
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-            .load(instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    error = %e,
-                    instance_id = %instance_id,
-                    "character_insights load failed; [character_state] omitted"
-                );
-                None
-            })
-            .map(|row| {
-                if state.model_config.scene_director_enabled() {
-                    crate::pipeline::scene::placeless(&row)
-                } else {
-                    row
-                }
-            })
-    };
-
     // Her outfit line, as on the default path, the carried outfit always
     // taken when this turn has none (spec 2026-12-04-turn-facts-and-scene-
     // state-design.md §4.5, §6.4, 2026-11-28-wardrobe-steward-design.md §6).
@@ -1942,7 +1854,6 @@ pub(crate) async fn build_emotional_system_request(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state.as_ref(),
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -1961,7 +1872,6 @@ pub(crate) async fn build_emotional_system_request(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state.as_ref(),
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -2109,7 +2019,6 @@ mod tests {
     use crate::routes::companion::testutil::seed_persona_instance;
     use crate::view_context::tests::{seed_view, views_state};
     use eros_engine_core::views::Level;
-    use eros_engine_store::human_insight::{project_profile, HumanInsightRepo};
     use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
     use sqlx::PgPool;
 
@@ -3212,85 +3121,6 @@ mod tests {
             want.sort_unstable();
             assert_eq!(got, want, "{g:?}");
         }
-    }
-
-    // ─── recall gate: 基础画像 bullets (spec 2026-10-27 §2.4) ──────────
-
-    #[test]
-    fn insight_bullet_allowed_matches_the_leading_label_only() {
-        let s = RecallGate::STRANGER;
-        assert!(!insight_bullet_allowed("性癖：束缚", s));
-        assert!(!insight_bullet_allowed("感情观：慢热", s));
-        assert!(insight_bullet_allowed("职业：设计师", s));
-        assert!(insight_bullet_allowed("职业：性癖研究员", s));
-        let chem2 = RecallGate {
-            bond_tier: 1,
-            chem_tier: 2,
-        };
-        assert!(insight_bullet_allowed("感情观：慢热", chem2));
-        assert!(!insight_bullet_allowed("感情经历：单身两年", chem2));
-    }
-
-    #[test]
-    fn gated_full_bullets_unlock_field_by_field() {
-        let full = [
-            "职业：设计师",
-            "教育：美院",
-            "学历：本科·在读",
-            "MBTI：INFP",
-            "意识形态：偏自由派",
-            "感情观：慢热",
-            "感情经历：单身两年",
-            "兴趣：登山、摄影",
-            "情感需求：被理解",
-            "家庭：独生女，父母在杭州",
-            "经济状况：攒钱中",
-            "性癖：束缚、角色扮演",
-            "心理健康：长期失眠",
-            "作息：夜猫子",
-            "社交模式：小圈子聚会",
-            "性格特质：温柔",
-            "未来计划：想开工作室",
-        ];
-        let keep = |g: RecallGate| -> Vec<&str> {
-            full.into_iter()
-                .filter(|b| insight_bullet_allowed(b, g))
-                .collect()
-        };
-        let neutral = [
-            "职业：设计师",
-            "教育：美院",
-            "学历：本科·在读",
-            "MBTI：INFP",
-            "意识形态：偏自由派",
-            "作息：夜猫子",
-            "社交模式：小圈子聚会",
-            "性格特质：温柔",
-            "未来计划：想开工作室",
-        ];
-        assert_eq!(keep(RecallGate::STRANGER), neutral);
-        assert_eq!(
-            keep(RecallGate {
-                bond_tier: 5,
-                chem_tier: 5
-            }),
-            full
-        );
-        let mid = keep(RecallGate {
-            bond_tier: 3,
-            chem_tier: 4,
-        });
-        for present in [
-            "性癖：束缚、角色扮演",
-            "感情经历：单身两年",
-            "家庭：独生女，父母在杭州",
-            "兴趣：登山、摄影",
-        ] {
-            assert!(mid.contains(&present), "{present}");
-        }
-        assert!(!mid
-            .iter()
-            .any(|b| b.starts_with("经济状况：") || b.starts_with("心理健康：")));
     }
 
     // ─── audit_from_event ───────────────────────────────────────────────
@@ -5206,27 +5036,6 @@ mod tests {
         }
         let user_message_id = *user_message_ids.last().unwrap();
 
-        // A fully-populated character_insights row, so that the
-        // [character_state] lines below have something to leak.
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.config.chat_noise_cancellation_disabled = true;
         let plan = ActionPlan {
@@ -5237,9 +5046,8 @@ mod tests {
             context_hints: vec![],
             reply_mode: None,
             nudges: Default::default(),
-            // Plan-carried outfit (spec §3.5): never part of the pre-noise-
-            // cancellation shape the flag restores, so it must survive even
-            // with the flag on — unlike the character_insights-driven lines.
+            // Plan-carried outfit (spec §3.5): never part of what the flag
+            // turns off, so it must survive even with the flag on.
             clothing: Some("米色开衫".into()),
             image_caption: None,
             image_ref: eros_engine_core::types::ImageRef::Face,
@@ -5304,28 +5112,10 @@ mod tests {
             req.messages
         );
 
-        // The flag restores the pre-[character_state] prompt shape for the
-        // character_insights-driven lines specifically: with a fully-
-        // populated character_insights row present (seeded above via
-        // apply_extraction), none of its four surfaced fields may leak into
-        // the system prompt.
+        // The outfit line is plan-carried (ActionPlan.clothing), so the flag
+        // leaves it in (spec §3.5).
         assert_eq!(req.messages[0].role, "system");
         let system_prompt = &req.messages[0].content;
-        for insight_value in [
-            "连轴转了两周", // current_situation → 现在的状况
-            "策展人",       // occupation → 在做的工作
-            "公司",         // location → 人在哪
-            "妹妹在读高三", // relationships → 提过的人
-        ] {
-            assert!(
-                !system_prompt.contains(insight_value),
-                "CHAT_NOISE_CANCELLATION_DISABLED must suppress \
-                 [character_state]'s four character_insights lines: {system_prompt:?}",
-            );
-        }
-        // The outfit line is plan-carried (ActionPlan.clothing), never part
-        // of the pre-noise-cancellation shape the flag restores (spec §3.5),
-        // so it survives even though the four insight lines above do not.
         assert!(
             system_prompt.contains("- 此刻的穿着：米色开衫"),
             "a plan-carried outfit line must survive \
@@ -7357,89 +7147,6 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_old_profile_no_longer_renders(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let user_message_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', '你好') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let insights = serde_json::json!({ "occupation": "工程师", "kinks": ["束缚"] });
-        HumanInsightRepo { pool: &pool }
-            .replace_profile(owner, &project_profile(&insights))
-            .await
-            .unwrap();
-
-        let plan = ActionPlan {
-            action_type: eros_engine_core::types::ActionType::ReplyText,
-            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
-            affinity_deltas: Default::default(),
-            energy_cost: 0.0,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: Default::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: eros_engine_core::types::ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
-        affinity.warmth = 0.7;
-        affinity.trust = 0.7;
-        affinity.intrigue = 0.7;
-        affinity.intimacy = 0.7;
-        affinity.tension = 0.7;
-        let input = DecisionInput {
-            event: Event::UserMessage {
-                content: "你好".into(),
-                message_id: user_message_id,
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: MemoryScope::InsightsOnly,
-                affinity_scope: Default::default(),
-                quote: Default::default(),
-                action: None,
-                outfit: None,
-                fkk: false,
-            },
-            affinity,
-            persona: ladder_test_persona(instance_id, owner),
-            signals: eros_engine_core::types::ConversationSignals {
-                message_count: 1,
-                hours_since_last_message: 0.1,
-                ghost_streak: 0,
-                hours_since_last_ghost: None,
-            },
-        };
-        let (req, _tags) = build_reply_request(
-            &views_state(pool.clone()),
-            &input,
-            &plan,
-            session_id,
-            owner,
-            instance_id,
-            user_message_id,
-            &crate::prompt::NowContext::default(),
-            false,
-            &TurnFacts::default(),
-        )
-        .await
-        .expect("build_reply_request succeeds");
-        let system = &req.messages[0].content;
-        for gone in ["基础画像", "工程师", "束缚"] {
-            assert!(!system.contains(gone), "{gone}: {system}");
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn limits_reach_a_stranger_whole(pool: PgPool) {
         let system = relationship_turn_system(
             &pool,
@@ -8347,55 +8054,6 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn emotional_request_honours_the_noise_cancellation_switch(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({ "current_situation": "SITUATION-X" }),
-            )
-            .await
-            .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        let on = emotional_request(
-            &state,
-            session_id,
-            owner,
-            instance_id,
-            driving,
-            "在吗",
-            MemoryScope::default(),
-        )
-        .await;
-        assert!(
-            on.messages[0].content.contains("SITUATION-X"),
-            "{}",
-            on.messages[0].content
-        );
-
-        state.config.chat_noise_cancellation_disabled = true;
-        let off = emotional_request(
-            &state,
-            session_id,
-            owner,
-            instance_id,
-            driving,
-            "在吗",
-            MemoryScope::default(),
-        )
-        .await;
-        assert!(
-            !off.messages[0].content.contains("SITUATION-X"),
-            "{}",
-            off.messages[0].content
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn emotional_system_request_holds_the_system_message_alone(pool: PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
@@ -9018,144 +8676,5 @@ mod tests {
         .expect("build_emotional_system_request succeeds");
         assert_eq!(system_only.messages.len(), 1, "{:?}", system_only.messages);
         assert_eq!(system_only.messages[0].content, full.messages[0].content);
-    }
-
-    // ─── [character_state] with the scene director on (spec
-    // 2026-12-03-scene-director-and-secretary-design.md §9) ───
-
-    /// A test state with the scene director configured when `director`.
-    fn director_state(pool: &PgPool, director: bool) -> AppState {
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        if director {
-            state.model_config = std::sync::Arc::new(
-                eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                    "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n",
-                )
-                .unwrap(),
-            );
-        }
-        state
-    }
-
-    /// A `character_insights` row of seven filled fields, the history ladder's
-    /// full-enough mark, that carries the four `[character_state]` lines:
-    /// `现在的状况` 连轴转了两周, `在做的工作` 策展人, `人在哪` 公司,
-    /// `提过的人` 妹妹在读高三. Without its two place fields it would fall
-    /// below the mark.
-    async fn seed_character_state(pool: &PgPool, instance_id: Uuid) {
-        eros_engine_store::character_insight::CharacterInsightRepo { pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-    }
-
-    /// The two lines the director owns are in `system` only without it; the
-    /// other two are there either way.
-    fn assert_character_state_lines(system: &str, director: bool) {
-        for (line, kept) in [
-            ("- 现在的状况：连轴转了两周", !director),
-            ("- 人在哪：公司", !director),
-            ("- 在做的工作：策展人", true),
-            ("- 提过的人：妹妹在读高三", true),
-        ] {
-            assert_eq!(
-                system.contains(line),
-                kept,
-                "{line} with the director {}: {system}",
-                if director { "on" } else { "off" }
-            );
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_director_drops_two_character_state_lines(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let mut driving = Uuid::nil();
-        for i in 0..6i64 {
-            emotional_row(
-                &pool,
-                session_id,
-                "assistant",
-                &format!("唔。这是第{i}轮回复，够长不会被吃空。"),
-                (2 * i) as f64,
-                None,
-            )
-            .await;
-            driving = emotional_row(
-                &pool,
-                session_id,
-                "user",
-                &format!("第{i}轮用户消息"),
-                (2 * i + 1) as f64,
-                None,
-            )
-            .await;
-        }
-        seed_character_state(&pool, instance_id).await;
-
-        let (plan, input) =
-            anchored_window_input(session_id, owner, instance_id, driving, "第5轮用户消息");
-        let mut windows = Vec::new();
-        for director in [true, false] {
-            let state = director_state(&pool, director);
-            let (req, _tags) = build_reply_request(
-                &state,
-                &input,
-                &plan,
-                session_id,
-                owner,
-                instance_id,
-                driving,
-                &crate::prompt::NowContext::default(),
-                false,
-                &TurnFacts::default(),
-            )
-            .await
-            .expect("build_reply_request succeeds");
-            assert_character_state_lines(&req.messages[0].content, director);
-            windows.push(req.messages.len());
-        }
-        // The window still counts the row as loaded: seven fields filled
-        // leave the system message, the current turn and the previous
-        // exchange, with the director on as off.
-        assert_eq!(windows, [4, 4]);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_director_drops_them_on_the_erotic_path_too(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let driving = emotional_row(&pool, session_id, "user", "想你了", 0.0, None).await;
-        seed_character_state(&pool, instance_id).await;
-
-        for director in [true, false] {
-            let state = director_state(&pool, director);
-            let req = erotic_reply_request(
-                &state,
-                session_id,
-                owner,
-                instance_id,
-                driving,
-                "想你了",
-                None,
-                true,
-            )
-            .await;
-            assert_character_state_lines(&req.messages[0].content, director);
-        }
     }
 }

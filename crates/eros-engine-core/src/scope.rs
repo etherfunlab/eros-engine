@@ -49,47 +49,27 @@ impl MemoryScope {
     }
 }
 
-/// One of the eight intimate 基础画像 fields — the ones only
-/// `InsightMode::Full` renders.
+/// The two kinds of knowledge the chemistry line gates: how the user loves,
+/// and what the user likes in sex. A view's category and a stored memory's
+/// label both map to one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntimateField {
     LoveValues,
-    RelationshipHistory,
     Kinks,
-    Interests,
-    EmotionalNeeds,
-    Family,
-    FinanceStatus,
-    MentalHealth,
 }
 
 impl IntimateField {
-    pub const ALL: [IntimateField; 8] = [
-        IntimateField::LoveValues,
-        IntimateField::RelationshipHistory,
-        IntimateField::Kinks,
-        IntimateField::Interests,
-        IntimateField::EmotionalNeeds,
-        IntimateField::Family,
-        IntimateField::FinanceStatus,
-        IntimateField::MentalHealth,
-    ];
+    pub const ALL: [IntimateField; 2] = [IntimateField::LoveValues, IntimateField::Kinks];
 
     /// The line this field reads and the lowest tier on it that lets the
     /// field into the prompt (spec 2026-10-27-affinity-gated-profile-recall
     /// §2.4). Each field reads its own line only, so friendship never
     /// unlocks romance-side knowledge.
     pub fn threshold(self) -> (AffinityLine, u8) {
-        use AffinityLine::{Bond, Chemistry};
+        use AffinityLine::Chemistry;
         match self {
             IntimateField::LoveValues => (Chemistry, 2),
-            IntimateField::RelationshipHistory => (Chemistry, 3),
             IntimateField::Kinks => (Chemistry, 4),
-            IntimateField::Interests => (Bond, 2),
-            IntimateField::EmotionalNeeds => (Bond, 3),
-            IntimateField::Family => (Bond, 3),
-            IntimateField::FinanceStatus => (Bond, 4),
-            IntimateField::MentalHealth => (Bond, 4),
         }
     }
 
@@ -459,20 +439,9 @@ mod tests {
     fn intimate_field_thresholds_match_the_spec_table() {
         use AffinityLine::*;
         use IntimateField::*;
-        let want = [
-            (LoveValues, (Chemistry, 2)),
-            (RelationshipHistory, (Chemistry, 3)),
-            (Kinks, (Chemistry, 4)),
-            (Interests, (Bond, 2)),
-            (EmotionalNeeds, (Bond, 3)),
-            (Family, (Bond, 3)),
-            (FinanceStatus, (Bond, 4)),
-            (MentalHealth, (Bond, 4)),
-        ];
-        for (f, t) in want {
-            assert_eq!(f.threshold(), t, "{f:?}");
-        }
-        assert_eq!(IntimateField::ALL.len(), 8);
+        assert_eq!(IntimateField::ALL, [LoveValues, Kinks]);
+        assert_eq!(LoveValues.threshold(), (Chemistry, 2));
+        assert_eq!(Kinks.threshold(), (Chemistry, 4));
     }
 
     #[test]
@@ -507,18 +476,14 @@ mod tests {
 
     #[test]
     fn a_field_unlocks_at_its_tier_on_its_own_line_only() {
-        for f in IntimateField::ALL {
-            let (line, min) = f.threshold();
-            // The other line is maxed: it must not unlock the field.
-            let on = |t: u8| match line {
-                AffinityLine::Bond => gate(t, 5),
-                AffinityLine::Chemistry => gate(5, t),
-            };
-            assert!(!on(min - 1).allows(f), "{f:?} below its tier");
-            assert!(on(min).allows(f), "{f:?} at its tier");
-        }
-        assert!(!gate(5, 3).allows(IntimateField::Kinks));
-        assert!(!gate(3, 5).allows(IntimateField::FinanceStatus));
+        use IntimateField::*;
+        let stranger_on_chemistry = gate(5, 1);
+        assert!(!stranger_on_chemistry.allows(LoveValues));
+        assert!(!stranger_on_chemistry.allows(Kinks));
+        assert!(gate(1, 2).allows(LoveValues));
+        assert!(!gate(1, 2).allows(Kinks));
+        assert!(gate(1, 4).allows(LoveValues));
+        assert!(gate(1, 4).allows(Kinks));
     }
 
     #[test]

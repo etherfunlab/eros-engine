@@ -3417,10 +3417,6 @@ fn render_prompt(
     // The line this turn quotes (caller's `reply_to_message_id`, resolved).
     // `None` ⇒ the `[quote]` block is omitted. History is unaffected either way.
     quote: Option<&QuotedMessage>,
-    // The character's relationship-scoped state (spec §4.5). `None` or a row
-    // with none of the four injected fields ⇒ the [character_state] block is
-    // omitted and the prompt is byte-identical to the pre-change layout.
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     // Engine-rolled per-turn nudges (`roll_nudges` at the call site).
     // All-false ⇒ the [this_turn] block is omitted, except on a focused turn,
     // where the block holds the work line and the nudges are not read.
@@ -3664,41 +3660,14 @@ fn render_prompt(
         _ => String::new(),
     };
 
-    // Volatile (per-turn) character state, read from `character_insights`,
-    // plus the persona's item lists and the outfit (`clothing`) as further lines.
-    //
-    // ONLY these four `character_insights` fields. `habits` / `personal_values`
-    // are facets of who she is, whose source of truth is `persona_genomes` —
-    // migration 0047 excluded appearance / background / personality_traits for
-    // exactly that reason, and injecting a paraphrase of the genome back into
-    // the genome's own prompt is the drift it warned about. `desires` /
-    // `vulnerabilities` overlap [mood] / [feelings] / [inner_state] /
-    // [emotional_context].
+    // Volatile (per-turn) character state: the persona's items and wardrobe,
+    // her outfit, what accepted gives are still doing to her, her needs.
     //
     // The header frames this as where the relationship currently stands —
     // present-tense state — never as character definition: it must not
     // compete with the genome, and says so once.
     let character_section = {
         let mut lines: Vec<String> = Vec::new();
-        if let Some(cs) = character_state {
-            let mut put = |label: &str, v: Option<&str>| {
-                if let Some(s) = v.map(str::trim).filter(|s| !s.is_empty()) {
-                    lines.push(format!("- {label}：{s}"));
-                }
-            };
-            put("现在的状况", cs.current_situation.as_deref());
-            put("在做的工作", cs.occupation.as_deref());
-            put("人在哪", cs.location.as_deref());
-            let rel: Vec<&str> = cs
-                .relationships
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !rel.is_empty() {
-                lines.push(format!("- 提过的人：{}", rel.join("、")));
-            }
-        }
         // The persona's items and wardrobe (spec 2026-10-12 §5.2), ahead of
         // what she has on.
         for (kind, label) in [
@@ -3710,7 +3679,7 @@ fn render_prompt(
             }
         }
         // Her outfit (spec §3.5): a line of present-tense state,
-        // not a section of its own. Renders alone when insights are empty.
+        // not a section of its own. Renders alone too.
         if let Some(c) = clothing.map(str::trim).filter(|c| !c.is_empty()) {
             lines.push(format!("- 此刻的穿着：{c}"));
         }
@@ -3917,7 +3886,6 @@ pub fn build_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     nudges: TurnNudges,
     now: &NowContext,
     body_state: Option<&str>,
@@ -3941,7 +3909,6 @@ pub fn build_prompt(
         world,
         stories,
         quote,
-        character_state,
         nudges,
         now,
         body_state,
@@ -3973,7 +3940,6 @@ pub fn build_emotional_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -3989,7 +3955,6 @@ pub fn build_emotional_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4013,7 +3978,6 @@ pub fn build_erotic_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4031,7 +3995,6 @@ pub fn build_erotic_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4055,7 +4018,6 @@ pub fn build_drowsy_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4073,7 +4035,6 @@ pub fn build_drowsy_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4094,7 +4055,6 @@ fn emotional_template(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4117,7 +4077,6 @@ fn emotional_template(
         world,
         stories,
         quote,
-        character_state,
         TurnNudges::default(),
         now,
         body_state,
@@ -4155,7 +4114,6 @@ fn focused_template(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4179,7 +4137,6 @@ fn focused_template(
         world,
         stories,
         quote,
-        character_state,
         TurnNudges::default(),
         now,
         body_state,
@@ -4213,7 +4170,6 @@ pub fn build_focused_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4235,7 +4191,6 @@ pub fn build_focused_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4265,7 +4220,6 @@ pub fn build_mean_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4287,7 +4241,6 @@ pub fn build_mean_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4885,7 +4838,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -4932,7 +4884,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -4968,7 +4919,6 @@ mod tests {
                 &[],
                 AffinityScope::default(),
                 &[],
-                None,
                 None,
                 None,
                 None,
@@ -5018,7 +4968,6 @@ mod tests {
             None,
             None,
             Some(&mine),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5054,7 +5003,6 @@ mod tests {
             None,
             None,
             Some(&theirs),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5091,7 +5039,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5122,7 +5069,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5155,7 +5101,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5168,125 +5113,166 @@ mod tests {
         assert!(!p.contains("[quote]"), "no quote ⇒ no section: {p}");
     }
 
-    fn character_row() -> eros_engine_store::character_insight::CharacterInsightsRow {
-        eros_engine_store::character_insight::CharacterInsightsRow {
-            instance_id: Uuid::new_v4(),
-            location: None,
-            occupation: None,
-            current_situation: None,
-            desires: None,
-            vulnerabilities: None,
-            habits: None,
-            personal_values: None,
-            likes: vec![],
-            dislikes: vec![],
-            relationships: vec![],
-            updated_at: Utc::now(),
+    #[test]
+    fn no_tone_renders_a_line_of_the_retired_table() {
+        let persona = persona_with_items();
+        let a = make_affinity(0.8, 0.8, 0.8, 0.8, 0.8, 0.8);
+        let now = NowContext::default();
+        let clothing = Some("红色旗袍");
+        let body = Some("1 支烟，烟劲很足，正在劲头上");
+        let needs = Some("想找人说说话");
+        let scope = AffinityScope::full();
+        let prompts = [
+            (
+                "default",
+                build_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    TurnNudges::default(),
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "focused",
+                build_focused_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "mean",
+                build_mean_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "emotional",
+                build_emotional_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    false,
+                ),
+            ),
+            (
+                "erotic",
+                build_erotic_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &a,
+                    scope,
+                    false,
+                ),
+            ),
+            (
+                "drowsy",
+                build_drowsy_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &a,
+                    scope,
+                    false,
+                ),
+            ),
+        ];
+        for (tone, p) in prompts {
+            assert!(p.contains("[character_state]"), "{tone}: {p}");
+            for gone in [
+                "- 现在的状况：",
+                "- 在做的工作：",
+                "- 人在哪：",
+                "- 提过的人：",
+            ] {
+                assert!(!p.contains(gone), "{tone} {gone}: {p}");
+            }
         }
-    }
-
-    fn build_prompt_with_character_state(
-        cs: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
-    ) -> String {
-        build_prompt(
-            &fixture_persona(),
-            &[],
-            &[],
-            None,
-            &[],
-            None,
-            None,
-            &[],
-            AffinityScope::default(),
-            &[],
-            None,
-            None,
-            None,
-            cs,
-            TurnNudges::default(),
-            &NowContext::default(),
-            None,
-            None,
-            None,
-            None,
-            &[],
-            OwnState::default(),
-        )
-    }
-
-    #[test]
-    fn character_state_block_renders_only_the_four_injected_fields() {
-        let mut row = character_row();
-        row.current_situation = Some("刚换了工作，还在适应".into());
-        row.occupation = Some("咖啡店店长".into());
-        row.location = Some("台北".into());
-        row.relationships = vec!["妹妹 小雨".into()];
-        // Present in the row, deliberately never injected:
-        row.habits = Some("睡前看书".into());
-        row.personal_values = Some("诚实".into());
-        row.desires = Some("想去旅行".into());
-        row.vulnerabilities = Some("怕被抛下".into());
-        row.likes = vec!["草莓".into()];
-        row.dislikes = vec!["吵闹".into()];
-
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("刚换了工作，还在适应"));
-        assert!(p.contains("咖啡店店长"));
-        assert!(p.contains("台北"));
-        assert!(p.contains("妹妹 小雨"));
-        for leaked in ["睡前看书", "诚实", "想去旅行", "怕被抛下", "草莓", "吵闹"]
-        {
-            assert!(!p.contains(leaked), "field must not be injected: {leaked}");
-        }
-    }
-
-    #[test]
-    fn character_state_block_is_omitted_when_no_row() {
-        let p = build_prompt_with_character_state(None);
-        assert!(!p.contains("[character_state]"));
-    }
-
-    #[test]
-    fn character_state_block_is_omitted_when_all_four_are_empty() {
-        let mut row = character_row();
-        row.desires = Some("想去旅行".into()); // populated, but not injected
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(!p.contains("[character_state]"));
-    }
-
-    #[test]
-    fn character_state_empty_row_is_byte_identical_to_none() {
-        // Same idiom as build_prompt_omits_world_block_when_none_or_empty /
-        // build_prompt_omits_stories_block_when_none_or_empty: the doc
-        // comment on `build_prompt`'s `character_state` parameter promises
-        // "byte-identical to the pre-change layout" when omitted, which
-        // covers both `None` and a row with none of the four injected
-        // fields — pin both, not just the `.contains` check.
-        let without = build_prompt_with_character_state(None);
-        let empty = character_row();
-        let with_empty = build_prompt_with_character_state(Some(&empty));
-        assert_eq!(
-            without, with_empty,
-            "empty character_state ⇒ byte-identical prompt"
-        );
-    }
-
-    #[test]
-    fn character_state_renders_the_subset_that_is_present() {
-        let mut row = character_row();
-        row.current_situation = Some("在赶一个案子".into());
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("在赶一个案子"));
     }
 
     #[test]
     fn character_state_is_not_labelled_as_character_definition() {
         // Spec §4.5: the block must not compete with the genome for authority.
-        let mut row = character_row();
-        row.location = Some("台北".into());
-        let p = build_prompt_with_character_state(Some(&row));
+        let p = prompt_with_body(&fixture_persona(), Some("米色开衫"), None);
         let header = p
             .lines()
             .find(|l| l.starts_with("[character_state]"))
@@ -5303,44 +5289,6 @@ mod tests {
             header.matches("以上面为准").count(),
             1,
             "the conflict rule is stated once, not twice: {header}"
-        );
-    }
-
-    #[test]
-    fn character_state_blank_and_whitespace_values_render_no_empty_bullets() {
-        // Failure mode: an extraction writes e.g. location = "   " and the
-        // trim+filter is dropped ⇒ the block renders "- 人在哪：" with nothing
-        // after the colon, which the model then fills in by inventing a value.
-        let mut row = character_row();
-        row.current_situation = Some("在忙".into()); // keeps the block rendering
-        row.occupation = Some("   ".into());
-        row.location = Some("".into());
-        row.relationships = vec!["   ".into(), "".into()];
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("在忙"));
-        assert!(
-            !p.contains("在做的工作"),
-            "whitespace-only occupation must not render a bullet: {p}"
-        );
-        assert!(
-            !p.contains("人在哪"),
-            "empty-string location must not render a bullet: {p}"
-        );
-        assert!(
-            !p.contains("提过的人"),
-            "all-blank relationships must not render a bullet: {p}"
-        );
-    }
-
-    #[test]
-    fn character_state_renders_multiple_relationships_joined_by_dun_hao() {
-        let mut row = character_row();
-        row.relationships = vec!["妹妹 小雨".into(), "室友 阿凯".into()];
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(
-            p.contains("- 提过的人：妹妹 小雨、室友 阿凯"),
-            "multi-element relationships must join with 、: {p}"
         );
     }
 
@@ -5367,8 +5315,6 @@ mod tests {
 
     #[test]
     fn build_prompt_full_order_and_cache_break() {
-        let mut row = character_row();
-        row.location = Some("台北".into());
         let s = build_prompt(
             &fixture_persona(),
             &[],
@@ -5376,14 +5322,13 @@ mod tests {
             None,
             &[],
             None,
-            None,
+            Some("米色开衫"),
             &[],
             AffinityScope::full(),
             &["刚聊开了心情不错".to_string()],
             None,
             None,
             None,
-            Some(&row),
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5442,7 +5387,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5483,7 +5427,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5518,7 +5461,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5563,7 +5505,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5617,7 +5558,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5646,7 +5586,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5686,7 +5625,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5718,7 +5656,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5756,7 +5693,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5785,7 +5721,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5829,7 +5764,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5851,7 +5785,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &["最近聊得不错".to_string()],
-            None,
             None,
             None,
             None,
@@ -5901,7 +5834,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5922,7 +5854,6 @@ mod tests {
             &t2,
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5962,7 +5893,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5988,7 +5918,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -6023,7 +5952,6 @@ mod tests {
             AffinityScope::default(),
             &[],
             Some(&world),
-            None,
             None,
             None,
             TurnNudges::default(),
@@ -6064,7 +5992,6 @@ mod tests {
                 AffinityScope::default(),
                 &[],
                 Some(&world),
-                None,
                 None,
                 None,
                 TurnNudges::default(),
@@ -6108,7 +6035,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6133,7 +6059,6 @@ mod tests {
             AffinityScope::default(),
             &[],
             Some(&empty),
-            None,
             None,
             None,
             TurnNudges::default(),
@@ -6168,7 +6093,6 @@ mod tests {
             None,
             Some(&stories),
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6202,7 +6126,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6226,7 +6149,6 @@ mod tests {
             &[],
             None,
             Some(&StoriesContext::default()),
-            None,
             None,
             TurnNudges::default(),
             &NowContext::default(),
@@ -6791,7 +6713,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6880,7 +6801,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -6930,7 +6850,6 @@ mod tests {
             None,
             None,
             Some(&message),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -7300,7 +7219,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -7337,7 +7255,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -7400,7 +7317,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             body,
@@ -7454,7 +7370,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10311,7 +10226,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10342,7 +10256,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10379,7 +10292,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10411,7 +10323,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10456,7 +10367,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10515,7 +10425,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10591,7 +10500,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10627,7 +10535,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10656,7 +10563,6 @@ mod tests {
             &[],
             AffinityScope::bond(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10696,7 +10602,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10722,7 +10627,6 @@ mod tests {
             &[],
             AffinityScope::none(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10878,7 +10782,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &now,
             None,
@@ -10913,7 +10816,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10939,7 +10841,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -11013,7 +10914,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -11123,7 +11023,6 @@ mod tests {
             &[],
             scope,
             &[],
-            None,
             None,
             None,
             None,
@@ -12588,7 +12487,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             now,
             None,
@@ -13683,7 +13581,6 @@ mod tests {
                 world,
                 None,
                 None,
-                None,
                 TurnNudges::default(),
                 &NowContext::default(),
                 None,
@@ -13760,7 +13657,6 @@ mod tests {
                 &[],
                 AffinityScope::full(),
                 &[],
-                None,
                 None,
                 None,
                 None,
@@ -14176,7 +14072,6 @@ mod tests {
                 episodes: vec![],
             }),
             None,
-            None,
             &NowContext::default(),
             Some("微醺"),
             Some("想找人说说话"),
@@ -14268,7 +14163,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -14300,7 +14194,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             &NowContext::default(),
             None,
             None,
@@ -14370,7 +14263,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             nudges,
             &NowContext::default(),
             None,
@@ -14393,7 +14285,6 @@ mod tests {
             None,
             &[],
             AffinityScope::full(),
-            None,
             None,
             None,
             None,
@@ -14588,7 +14479,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -14913,7 +14803,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -14949,7 +14838,6 @@ mod tests {
             None,
             &[],
             AffinityScope::full(),
-            None,
             None,
             None,
             None,
@@ -15001,7 +14889,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -15028,7 +14915,6 @@ mod tests {
                 digest: "STORY-DIGEST".into(),
                 episodes: vec![],
             }),
-            None,
             None,
             &NowContext::default(),
             Some("微醺"),
@@ -15083,7 +14969,6 @@ mod tests {
                 None,
                 None,
                 None,
-                None,
                 &NowContext::default(),
                 None,
                 None,
@@ -15116,7 +15001,6 @@ mod tests {
                 digest: "STORY-DIGEST".into(),
                 episodes: vec![],
             }),
-            None,
             None,
             &NowContext::default(),
             Some("微醺"),
