@@ -181,6 +181,35 @@ pub struct JudgedEndpoints {
     pub patience_grade: i16,
 }
 
+/// The `message` event a line was last judged on over its window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LastClose {
+    pub event_id: Uuid,
+    /// When the turn's user message was sent; the event's `created_at` when it
+    /// has none.
+    pub at: DateTime<Utc>,
+}
+
+/// Where each line's window starts; `None` = at the session's start.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LastCloses {
+    pub bond: Option<LastClose>,
+    pub chemistry: Option<LastClose>,
+}
+
+/// One earlier `message` event of the stretch, with the user row it answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowEvent {
+    /// Dated like [`LastClose::at`].
+    pub at: DateTime<Utc>,
+    /// The judge's generation came back and the evaluation was not skipped.
+    pub judged: bool,
+    /// `context.nudged`, empty when absent.
+    pub nudged: Vec<String>,
+    /// The user row's content and metadata.
+    pub user_message: Option<(String, Option<serde_json::Value>)>,
+}
+
 /// What moved a relationship, as the `relationship` event records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelationshipCause {
@@ -284,6 +313,37 @@ async fn load_on<'e>(
     .fetch_optional(executor)
     .await?;
     Ok(row.map(AffinityRow::into_domain))
+}
+
+/// The query behind [`AffinityRepo::last_closes`], on a connection so a write
+/// can repeat it under the row lock. A line's close is its newest `message`
+/// event with a grade for the line's axis that was not judged alone.
+pub(crate) async fn last_closes_on(
+    conn: &mut sqlx::PgConnection,
+    session_id: Uuid,
+) -> Result<LastCloses, sqlx::Error> {
+    let mut closes = [None; 2];
+    for (close, axis) in closes.iter_mut().zip(["trust", "intimacy"]) {
+        *close = sqlx::query_as::<_, (Uuid, DateTime<Utc>)>(
+            "SELECT e.id, COALESCE(u.sent_at, e.created_at) \
+               FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+               LEFT JOIN engine.chat_messages u ON u.id = e.user_message_id \
+              WHERE a.session_id = $1 \
+                AND e.event_type = 'message' \
+                AND e.context->'grades' ? $2 \
+                AND NOT e.context ? 'graded_alone' \
+              ORDER BY e.created_at DESC, e.id DESC \
+              LIMIT 1",
+        )
+        .bind(session_id)
+        .bind(axis)
+        .fetch_optional(&mut *conn)
+        .await?
+        .map(|(event_id, at)| LastClose { event_id, at });
+    }
+    let [bond, chemistry] = closes;
+    Ok(LastCloses { bond, chemistry })
 }
 
 /// The load-then-insert behind `AffinityRepo::load_or_create` and
@@ -887,6 +947,61 @@ impl<'a> AffinityRepo<'a> {
                 warmth,
                 patience,
                 patience_grade,
+            })
+            .collect())
+    }
+
+    /// Where each line's window starts.
+    pub async fn last_closes(&self, session_id: Uuid) -> Result<LastCloses, sqlx::Error> {
+        let mut conn = self.pool.acquire().await?;
+        last_closes_on(&mut conn, session_id).await
+    }
+
+    /// The session's `message` events dated strictly after `since` (`None` =
+    /// from its start) and strictly before the user message `before` was sent
+    /// (`None` = all), oldest first.
+    pub async fn window_events(
+        &self,
+        session_id: Uuid,
+        since: Option<DateTime<Utc>>,
+        before: Option<Uuid>,
+    ) -> Result<Vec<WindowEvent>, sqlx::Error> {
+        type Row = (
+            DateTime<Utc>,
+            bool,
+            sqlx::types::Json<Vec<String>>,
+            Option<String>,
+            Option<serde_json::Value>,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT COALESCE(u.sent_at, e.created_at) AS at, \
+                    e.generation_id IS NOT NULL \
+                        AND e.context->>'eval_skip_reason' IS NULL, \
+                    COALESCE(e.context->'nudged', '[]'::jsonb), \
+                    u.content, u.metadata \
+               FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+               LEFT JOIN engine.chat_messages u ON u.id = e.user_message_id \
+              WHERE a.session_id = $1 \
+                AND e.event_type = 'message' \
+                AND ($2::timestamptz IS NULL OR COALESCE(u.sent_at, e.created_at) > $2) \
+                AND ($3::uuid IS NULL OR COALESCE(u.sent_at, e.created_at) < \
+                        (SELECT sent_at FROM engine.chat_messages \
+                          WHERE id = $3 AND session_id = $1)) \
+              ORDER BY at, e.created_at, e.id",
+        )
+        .bind(session_id)
+        .bind(since)
+        .bind(before)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(at, judged, nudged, content, metadata)| WindowEvent {
+                at,
+                judged,
+                nudged: nudged.0,
+                user_message: content.map(|c| (c, metadata)),
             })
             .collect())
     }
@@ -7021,5 +7136,238 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(causes, vec![Some("goodwill".to_string()), None]);
+    }
+
+    /// 2026-10-12T00:00:00Z plus `secs`.
+    fn stamp(secs: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_791_763_200 + secs, 0).unwrap()
+    }
+
+    async fn window_session(pool: &PgPool) -> (Uuid, Affinity) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, user_id).await;
+        let session_id = make_session(pool, user_id, instance_id).await;
+        let a = AffinityRepo { pool }
+            .load_or_create(session_id, user_id, instance_id)
+            .await
+            .unwrap();
+        (session_id, a)
+    }
+
+    async fn user_row(pool: &PgPool, session_id: Uuid, content: &str, secs: i64) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', $2, $3) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(content)
+        .bind(stamp(secs))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A judged event of `event_type` written at `secs`.
+    async fn event_at(
+        pool: &PgPool,
+        affinity_id: Uuid,
+        event_type: &str,
+        context: serde_json::Value,
+        user_message_id: Option<Uuid>,
+        secs: i64,
+    ) -> Uuid {
+        crate::testutil::seed_generation(pool, "gen").await;
+        sqlx::query_scalar(
+            "INSERT INTO engine.companion_affinity_events \
+               (affinity_id, event_type, context, generation_id, user_message_id, created_at) \
+             VALUES ($1, $2, $3, 'gen', $4, $5) RETURNING id",
+        )
+        .bind(affinity_id)
+        .bind(event_type)
+        .bind(context)
+        .bind(user_message_id)
+        .bind(stamp(secs))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    fn graded(axes: &[&str]) -> serde_json::Value {
+        let grades: serde_json::Map<_, _> = axes
+            .iter()
+            .map(|a| (a.to_string(), serde_json::json!(0)))
+            .collect();
+        serde_json::json!({ "grades": grades })
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn last_closes_reads_each_line_by_its_own_grades(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        assert_eq!(
+            repo.last_closes(session_id).await.unwrap(),
+            LastCloses::default()
+        );
+        event_at(&pool, a.id, "message", graded(&["trust"]), None, 0).await;
+        let t1 = event_at(
+            &pool,
+            a.id,
+            "message",
+            graded(&["trust", "intrigue"]),
+            None,
+            1,
+        )
+        .await;
+        let t2 = event_at(
+            &pool,
+            a.id,
+            "message",
+            graded(&["intimacy", "tension"]),
+            None,
+            2,
+        )
+        .await;
+        event_at(&pool, a.id, "message", serde_json::json!({}), None, 3).await;
+        event_at(&pool, a.id, "gift", graded(&["trust", "intimacy"]), None, 4).await;
+
+        assert_eq!(
+            repo.last_closes(session_id).await.unwrap(),
+            LastCloses {
+                bond: Some(LastClose {
+                    event_id: t1,
+                    at: stamp(1)
+                }),
+                chemistry: Some(LastClose {
+                    event_id: t2,
+                    at: stamp(2)
+                }),
+            }
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_row_from_before_windows_closes_both(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        let all = graded(&["trust", "intrigue", "intimacy", "tension"]);
+        let id = event_at(&pool, a.id, "message", all, None, 0).await;
+
+        let close = Some(LastClose {
+            event_id: id,
+            at: stamp(0),
+        });
+        assert_eq!(
+            repo.last_closes(session_id).await.unwrap(),
+            LastCloses {
+                bond: close,
+                chemistry: close
+            }
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_row_graded_alone_closes_nothing(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        let mut context = graded(&["trust", "intrigue", "intimacy", "tension"]);
+        context["graded_alone"] = serde_json::json!(true);
+        event_at(&pool, a.id, "message", context, None, 0).await;
+
+        assert_eq!(
+            repo.last_closes(session_id).await.unwrap(),
+            LastCloses::default()
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_close_whose_message_is_gone_is_dated_by_its_event(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        let msg = user_row(&pool, session_id, "hello", 0).await;
+        event_at(&pool, a.id, "message", graded(&["trust"]), Some(msg), 90).await;
+        sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+            .bind(msg)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let closes = repo.last_closes(session_id).await.unwrap();
+        assert_eq!(closes.bond.unwrap().at, stamp(90));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_close_is_dated_by_its_user_message(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        let msg = user_row(&pool, session_id, "hello", 0).await;
+        event_at(&pool, a.id, "message", graded(&["trust"]), Some(msg), 90).await;
+
+        let closes = repo.last_closes(session_id).await.unwrap();
+        assert_eq!(closes.bond.unwrap().at, stamp(0));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn window_events_are_the_ones_strictly_between(pool: PgPool) {
+        let repo = AffinityRepo { pool: &pool };
+        let (session_id, a) = window_session(&pool).await;
+        let closing = user_row(&pool, session_id, "closing", 0).await;
+        let skipped = user_row(&pool, session_id, "ok", 10).await;
+        let nudged = user_row(&pool, session_id, "a long one", 20).await;
+        let current = user_row(&pool, session_id, "now", 30).await;
+        let none = serde_json::json!({});
+        event_at(
+            &pool,
+            a.id,
+            "message",
+            graded(&["trust"]),
+            Some(closing),
+            90,
+        )
+        .await;
+        // Written out of turn order: `at` is the message's, not the event's.
+        event_at(
+            &pool,
+            a.id,
+            "message",
+            serde_json::json!({ "nudged": ["intrigue"] }),
+            Some(nudged),
+            91,
+        )
+        .await;
+        event_at(
+            &pool,
+            a.id,
+            "message",
+            serde_json::json!({ "eval_skip_reason": "short_message" }),
+            Some(skipped),
+            92,
+        )
+        .await;
+        event_at(&pool, a.id, "gift", none.clone(), None, 25).await;
+        event_at(&pool, a.id, "message", none, Some(current), 93).await;
+
+        let expected = vec![
+            WindowEvent {
+                at: stamp(10),
+                judged: false,
+                nudged: vec![],
+                user_message: Some(("ok".into(), None)),
+            },
+            WindowEvent {
+                at: stamp(20),
+                judged: true,
+                nudged: vec!["intrigue".into()],
+                user_message: Some(("a long one".into(), None)),
+            },
+        ];
+        let got = repo
+            .window_events(session_id, Some(stamp(0)), Some(current))
+            .await
+            .unwrap();
+        assert_eq!(got, expected);
+
+        let all = repo.window_events(session_id, None, None).await.unwrap();
+        let ats: Vec<_> = all.iter().map(|e| e.at).collect();
+        assert_eq!(ats, [stamp(0), stamp(10), stamp(20), stamp(30)]);
     }
 }
