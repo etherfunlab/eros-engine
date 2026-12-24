@@ -301,8 +301,10 @@ impl UserViewRepo<'_> {
     /// the claim, all in one transaction. `false` when `token` is no longer the
     /// claim, and then nothing was written.
     ///
-    /// A citation of a message in an archived session, and a write naming a view
-    /// the user no longer has, are skipped.
+    /// No evidence is written on a message of an archived session, by a citation
+    /// or by a merge. An added view left with nothing to cite is not written,
+    /// nor is any later citation of it, and a write naming a view the user no
+    /// longer has is skipped.
     ///
     /// The cited sessions are locked before the claim's row: an erasure locks
     /// the user's sessions and then deletes that row, so the other order could
@@ -315,7 +317,7 @@ impl UserViewRepo<'_> {
         read_through: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let citable = lock_citable(&mut tx, writes).await?;
+        let citable = lock_citable(&mut tx, user_id, writes).await?;
         let held = sqlx::query(
             "SELECT 1 FROM engine.user_metadata \
              WHERE user_id = $1 AND views_claimed_at = $2 FOR UPDATE",
@@ -406,26 +408,36 @@ impl UserViewRepo<'_> {
     }
 }
 
-/// The cited messages that may be cited, those outside an archived session,
-/// locked so that neither an archive nor a delete lands before `tx` ends.
+/// The messages the writes may put evidence on: those they cite and those the
+/// views they merge away rest on, outside any archived session, locked so that
+/// neither an archive nor a delete lands before `tx` ends.
 async fn lock_citable(
     tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
     writes: &[Write],
 ) -> Result<HashSet<Uuid>, sqlx::Error> {
-    let cited: Vec<Uuid> = writes
-        .iter()
-        .filter_map(|write| match write {
-            Write::Cite { message, .. } => Some(*message),
-            _ => None,
-        })
-        .collect();
+    let mut cited = Vec::new();
+    let mut merged = Vec::new();
+    for write in writes {
+        match write {
+            Write::Cite { message, .. } => cited.push(*message),
+            Write::Merge { from, .. } => merged.push(*from),
+            _ => {}
+        }
+    }
     let citable: Vec<Uuid> = sqlx::query_scalar(
         "SELECT m.id FROM engine.chat_messages m \
            JOIN engine.chat_sessions s ON s.id = m.session_id \
-          WHERE m.id = ANY($1) AND NOT s.archived \
+          WHERE m.id = ANY($1::uuid[] || ARRAY( \
+                    SELECT e.message_id FROM engine.user_view_evidence e \
+                      JOIN engine.user_views v ON v.id = e.view_id \
+                     WHERE v.id = ANY($2) AND v.user_id = $3)) \
+            AND NOT s.archived \
             FOR SHARE OF s FOR KEY SHARE OF m",
     )
     .bind(cited)
+    .bind(merged)
+    .bind(user_id)
     .fetch_all(&mut **tx)
     .await?;
     Ok(citable.into_iter().collect())
@@ -438,6 +450,17 @@ async fn write_views(
     writes: &[Write],
     citable: &HashSet<Uuid>,
 ) -> Result<HashSet<Uuid>, sqlx::Error> {
+    let supported: HashSet<usize> = writes
+        .iter()
+        .filter_map(|write| match write {
+            Write::Cite {
+                view: ViewRef::New(new),
+                message,
+                ..
+            } if citable.contains(message) => Some(*new),
+            _ => None,
+        })
+        .collect();
     let mut added = HashMap::new();
     let mut changed = HashSet::new();
     for write in writes {
@@ -447,6 +470,9 @@ async fn write_views(
                 category,
                 statement,
             } => {
+                if !supported.contains(new) {
+                    continue;
+                }
                 let id: Uuid = sqlx::query_scalar(
                     "INSERT INTO engine.user_views (user_id, category, statement) \
                      VALUES ($1, $2, $3) RETURNING id",
@@ -477,12 +503,13 @@ async fn write_views(
                        FROM engine.user_view_evidence e \
                        JOIN engine.user_views g ON g.id = e.view_id AND g.user_id = $1 \
                        JOIN engine.user_views k ON k.id = $3 AND k.user_id = $1 \
-                      WHERE e.view_id = $2 \
+                      WHERE e.view_id = $2 AND e.message_id = ANY($4) \
                      ON CONFLICT DO NOTHING",
                 )
                 .bind(user_id)
                 .bind(from)
                 .bind(into)
+                .bind(citable.iter().copied().collect::<Vec<_>>())
                 .execute(&mut **tx)
                 .await?;
                 let gone = sqlx::query(
@@ -696,6 +723,19 @@ mod tests {
             stance,
             strength,
         }
+    }
+
+    /// A stored view that holds no evidence.
+    async fn bare_view(pool: &PgPool, user: Uuid, statement: &str) {
+        sqlx::query(
+            "INSERT INTO engine.user_views (user_id, category, statement) \
+             VALUES ($1, 'love', $2)",
+        )
+        .bind(user)
+        .bind(statement)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     async fn view_named(pool: &PgPool, user: Uuid, statement: &str) -> ViewRow {
@@ -1147,7 +1187,6 @@ mod tests {
             &[
                 add(0, "一"),
                 add(1, "二"),
-                add(2, "三"),
                 cite(ViewRef::New(0), m1, Stance::Support, Strength::Weak),
                 cite(ViewRef::New(1), m1, Stance::Support, Strength::Strong),
                 cite(ViewRef::New(1), m2, Stance::Oppose, Strength::Weak),
@@ -1155,6 +1194,7 @@ mod tests {
             2,
         )
         .await;
+        bare_view(&pool, user, "三").await;
         let v1 = view_named(&pool, user, "一").await;
         let v2 = view_named(&pool, user, "二").await;
         let v3 = view_named(&pool, user, "三").await;
@@ -1190,7 +1230,7 @@ mod tests {
         assert_eq!(tombstones(&pool).await, expected);
 
         let (stranger, _, _) = seed_user(&pool).await;
-        applied(&pool, stranger, &[add(0, "别人的")], 1).await;
+        bare_view(&pool, stranger, "别人的").await;
         let theirs = view_named(&pool, stranger, "别人的").await;
         applied(
             &pool,
@@ -1228,6 +1268,115 @@ mod tests {
         );
         assert!(pieces(&pool, stranger, theirs.id).await.is_empty());
         assert_eq!(pieces(&pool, user, v1.id).await.len(), 2);
+    }
+
+    #[sqlx::test]
+    async fn an_add_with_nothing_citable_writes_no_view(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let other_instance = seed_persona_instance(&pool, user).await;
+        let other = seed_session(&pool, user, other_instance, false).await;
+        let live = typed(&pool, session, 1).await;
+        let dead = typed(&pool, other, 2).await;
+        let token = claimed(&pool, user).await;
+        archive(&pool, other).await;
+        let writes = [
+            add(0, "甲"),
+            cite(ViewRef::New(0), dead, Stance::Support, Strength::Weak),
+            add(1, "乙"),
+            cite(ViewRef::New(1), dead, Stance::Support, Strength::Weak),
+            cite(ViewRef::New(1), live, Stance::Support, Strength::Weak),
+            // A later citation of the dropped add goes with it.
+            cite(ViewRef::New(0), dead, Stance::Oppose, Strength::Weak),
+        ];
+        assert!(repo(&pool)
+            .apply(user, token, &writes, at(2))
+            .await
+            .unwrap());
+
+        let views = repo(&pool).views(user).await.unwrap();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].statement, "乙");
+        assert_eq!(
+            pieces(&pool, user, views[0].id).await,
+            [piece(live, "support", "weak")]
+        );
+        assert!(tombstones(&pool).await.is_empty());
+    }
+
+    #[sqlx::test]
+    async fn a_citation_of_a_stored_view_touches_it(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let line = typed(&pool, session, 1).await;
+        bare_view(&pool, user, "甲").await;
+        let before = view_named(&pool, user, "甲").await;
+        let writes = [cite(
+            ViewRef::Stored(before.id),
+            line,
+            Stance::Oppose,
+            Strength::Strong,
+        )];
+        applied(&pool, user, &writes, 1).await;
+        assert_eq!(
+            pieces(&pool, user, before.id).await,
+            [piece(line, "oppose", "strong")]
+        );
+        assert!(view_named(&pool, user, "甲").await.updated_at > before.updated_at);
+    }
+
+    #[sqlx::test]
+    async fn a_merge_alone_touches_the_kept_view(pool: PgPool) {
+        let user = Uuid::new_v4();
+        bare_view(&pool, user, "留").await;
+        bare_view(&pool, user, "并").await;
+        let kept = view_named(&pool, user, "留").await;
+        let gone = view_named(&pool, user, "并").await;
+        let merge = Write::Merge {
+            from: gone.id,
+            into: kept.id,
+        };
+        applied(&pool, user, &[merge], 1).await;
+        assert!(view_named(&pool, user, "留").await.updated_at > kept.updated_at);
+    }
+
+    #[sqlx::test]
+    async fn a_merge_leaves_an_archived_sessions_evidence_behind(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let other_instance = seed_persona_instance(&pool, user).await;
+        let other = seed_session(&pool, user, other_instance, false).await;
+        let live = typed(&pool, session, 1).await;
+        let dead = typed(&pool, other, 2).await;
+        applied(
+            &pool,
+            user,
+            &[
+                add(0, "留"),
+                cite(ViewRef::New(0), live, Stance::Support, Strength::Weak),
+                add(1, "并"),
+                cite(ViewRef::New(1), live, Stance::Oppose, Strength::Weak),
+                cite(ViewRef::New(1), dead, Stance::Support, Strength::Weak),
+            ],
+            2,
+        )
+        .await;
+        let kept = view_named(&pool, user, "留").await;
+        let gone = view_named(&pool, user, "并").await;
+
+        archive(&pool, other).await;
+        let merge = Write::Merge {
+            from: gone.id,
+            into: kept.id,
+        };
+        applied(&pool, user, &[merge], 2).await;
+        let mut got = pieces(&pool, user, kept.id).await;
+        got.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(
+            got,
+            [
+                piece(live, "oppose", "weak"),
+                piece(live, "support", "weak")
+            ]
+        );
+        assert_eq!(tombstones(&pool).await, [(KIND_VIEW.to_string(), gone.id)]);
     }
 
     #[sqlx::test]
