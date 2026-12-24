@@ -23,7 +23,7 @@ use eros_engine_store::scan_state::{
     ScanState, ScanStateRepo, MAX_ARC_FAILURES, MAX_SCAN_FAILURES,
 };
 
-use super::parse::{arc_guard, parse_scan_output, validate_journal};
+use super::parse::{arc_guard, arc_window, parse_scan_output, validate_journal, ArcReject};
 use super::render::render_transcript;
 use super::{candidate_metadata, normalise_category, MemoryCandidate, SYSTEM_AUDIT_USER};
 use crate::pipeline::{record_generation, GenerationRecord};
@@ -369,7 +369,7 @@ pub(crate) async fn scan_segment(
 
     if episode_written {
         match scan.bump_episodes(instance_id).await {
-            Ok(n) if n >= ARC_FOLD_EVERY => rewrite_arc(state, instance_id).await,
+            Ok(n) if n >= ARC_FOLD_EVERY => rewrite_arc(state, instance_id, !live).await,
             Ok(_) => {}
             Err(e) => tracing::warn!(%instance_id, "dreaming scan: episode count failed: {e}"),
         }
@@ -384,10 +384,15 @@ pub(crate) async fn scan_segment(
 /// Fold the relationship's unfolded episodes into a new arc. The episode count
 /// restarts before the call, so a scan landing during it cannot start a second
 /// rewrite; episodes a failed rewrite leaves unfolded ride into the next one.
-/// A rewrite the guards reject, or a call that fails, counts against the arc:
+/// A rewrite the guards refuse is asked for once more, with what was wrong.
+/// A run whose last reply is refused or unreadable, or whose last call fails,
+/// counts against the arc:
 /// the strike-out marks the pending episodes folded and the previous arc keeps
 /// serving. A relationship archived or erased during the call gets no arc.
-pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
+/// `holds_claim` says the caller runs this under the relationship's claim (a
+/// backfill does), whose clock then restarts before the second call; a claim
+/// that cannot be restarted gets no second call.
+pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid, holds_claim: bool) {
     let Some(resolved) = state.model_config.resolve_arc_rewrite() else {
         ARC_UNCONFIGURED
             .call_once(|| tracing::warn!("arc_rewrite is not configured: episodes stay unfolded"));
@@ -425,8 +430,8 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
         .collect();
     let previous = arc_row.as_ref().map(|a| a.arc.as_str());
     let first_rewrite = arc_row.is_none();
-    let req_model = resolved.model.clone();
-    let req = ChatRequest {
+    let window = arc_window(previous);
+    let mut req = ChatRequest {
         model: resolved.model,
         fallback_model: resolved.fallback_model,
         messages: vec![
@@ -440,6 +445,7 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
                     arc_row.as_ref().map(|a| a.opening.as_str()),
                     previous,
                     &dated,
+                    window,
                 ),
             },
         ],
@@ -454,71 +460,64 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
     let mut event = ScanEventInsert {
         instance_id: Some(instance_id),
         kind: "arc",
-        status: "failed",
         ..Default::default()
     };
-    let limit = state.model_config.deadline(ARC_REWRITE_TASK);
-    match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
-        Err(_elapsed) => {
-            tracing::warn!(%instance_id, "arc rewrite: LLM call timed out after {limit:?}")
-        }
-        Ok(Err(e)) => tracing::warn!(%instance_id, "arc rewrite: LLM call failed: {e}"),
-        Ok(Ok(resp)) => {
-            event.generation_id = record_generation(
-                pool,
-                GenerationRecord {
-                    task: ARC_REWRITE_TASK,
-                    session_id: None,
-                    generation_id: resp.generation_id.as_deref(),
-                    model: resp.model.as_deref(),
-                    served_model: resp.model.as_deref(),
-                    usage: resp.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(resp.duration_ms),
-                },
-            )
-            .await;
-            event.served_fallback = resp.served_hop.as_deref().is_some_and(|h| h != req_model);
-            event.model = resp.served_hop;
-            event.status = match parse_arc_reply(&resp.reply) {
-                None => "parse_error",
-                Some((opening, arc)) => {
-                    match arc_guard(previous, &arc, opening.as_deref(), first_rewrite) {
-                        Err(reject) => {
-                            tracing::warn!(%instance_id, ?reject, "arc rewrite rejected");
-                            "rejected"
-                        }
-                        Ok(()) => {
-                            let opening = opening.as_deref().filter(|_| first_rewrite);
-                            match (ArcRepo { pool })
-                                .replace_if_live(
-                                    instance_id,
-                                    opening,
-                                    &arc,
-                                    folded_through,
-                                    event.generation_id.as_deref(),
-                                )
-                                .await
-                            {
-                                Ok(true) => "ok",
-                                Ok(false) => {
-                                    tracing::debug!(
-                                        %instance_id,
-                                        "arc rewrite: relationship gone, arc not written"
-                                    );
-                                    "empty"
-                                }
-                                Err(e) => {
-                                    tracing::warn!(%instance_id, "arc rewrite: arc write failed: {e}");
-                                    "failed"
-                                }
-                            }
-                        }
-                    }
-                }
-            };
+    let mut answer = ask_arc(state, &req, previous, first_rewrite, &mut event).await;
+    if let ArcAnswer::Refused {
+        reply,
+        reject,
+        arc_len,
+        opening_len,
+    } = &answer
+    {
+        event.reject = Some(reject.as_str());
+        let may_retry = !holds_claim
+            || scan.refresh_claim(instance_id).await.unwrap_or_else(|e| {
+                tracing::warn!(%instance_id, "arc rewrite: claim check failed: {e}");
+                false
+            });
+        if may_retry {
+            req.messages.push(ChatMessage {
+                role: "assistant".into(),
+                content: reply.clone(),
+            });
+            req.messages.push(ChatMessage {
+                role: "user".into(),
+                content: crate::prompt::arc_retry_message(reject, *arc_len, *opening_len, window),
+            });
+            answer = ask_arc(state, &req, previous, first_rewrite, &mut event).await;
         }
     }
+    event.status = match answer {
+        ArcAnswer::Unusable(status) => status,
+        ArcAnswer::Refused { .. } => "rejected",
+        ArcAnswer::Passed { opening, arc } => {
+            let opening = opening.as_deref().filter(|_| first_rewrite);
+            match (ArcRepo { pool })
+                .replace_if_live(
+                    instance_id,
+                    opening,
+                    &arc,
+                    folded_through,
+                    event.generation_id.as_deref(),
+                )
+                .await
+            {
+                Ok(true) => "ok",
+                Ok(false) => {
+                    tracing::debug!(
+                        %instance_id,
+                        "arc rewrite: relationship gone, arc not written"
+                    );
+                    "empty"
+                }
+                Err(e) => {
+                    tracing::warn!(%instance_id, "arc rewrite: arc write failed: {e}");
+                    "failed"
+                }
+            }
+        }
+    };
 
     let ids: Vec<Uuid> = episodes.iter().map(|e| e.id).collect();
     match event.status {
@@ -549,6 +548,87 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
         },
     }
     ScanEventRepo { pool }.record(event).await;
+}
+
+/// What one arc call came back with.
+enum ArcAnswer {
+    /// A reply the guard accepts.
+    Passed {
+        opening: Option<String>,
+        arc: String,
+    },
+    /// A reply the guard refuses, verbatim, with the lengths it was judged on.
+    Refused {
+        reply: String,
+        reject: ArcReject,
+        arc_len: usize,
+        opening_len: Option<usize>,
+    },
+    /// No reply to judge, under the status it ends the run with.
+    Unusable(&'static str),
+}
+
+/// One arc call under its own deadline, its reply parsed and guarded. The
+/// call's generation row is recorded, and `event` takes its generation id and
+/// serving model, or none of them when the call brings no reply.
+async fn ask_arc(
+    state: &AppState,
+    req: &ChatRequest,
+    previous: Option<&str>,
+    first_rewrite: bool,
+    event: &mut ScanEventInsert,
+) -> ArcAnswer {
+    let instance_id = event.instance_id;
+    event.generation_id = None;
+    event.model = None;
+    event.served_fallback = false;
+    let limit = state.model_config.deadline(ARC_REWRITE_TASK);
+    let resp = match tokio::time::timeout(limit, state.openrouter.execute(req.clone())).await {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => {
+            tracing::warn!(?instance_id, "arc rewrite: LLM call failed: {e}");
+            return ArcAnswer::Unusable("failed");
+        }
+        Err(_elapsed) => {
+            tracing::warn!(
+                ?instance_id,
+                "arc rewrite: LLM call timed out after {limit:?}"
+            );
+            return ArcAnswer::Unusable("failed");
+        }
+    };
+    event.generation_id = record_generation(
+        &state.pool,
+        GenerationRecord {
+            task: ARC_REWRITE_TASK,
+            session_id: None,
+            generation_id: resp.generation_id.as_deref(),
+            model: resp.model.as_deref(),
+            served_model: resp.model.as_deref(),
+            usage: resp.usage.as_ref(),
+            first_token_ms: None,
+            duration_ms: Some(resp.duration_ms),
+        },
+    )
+    .await;
+    event.served_fallback = resp.served_hop.as_deref().is_some_and(|h| h != req.model);
+    event.model = resp.served_hop;
+
+    let Some((opening, arc)) = parse_arc_reply(&resp.reply) else {
+        return ArcAnswer::Unusable("parse_error");
+    };
+    match arc_guard(previous, &arc, opening.as_deref(), first_rewrite) {
+        Ok(()) => ArcAnswer::Passed { opening, arc },
+        Err(reject) => {
+            tracing::warn!(?instance_id, ?reject, "arc rewrite rejected");
+            ArcAnswer::Refused {
+                arc_len: arc.chars().count(),
+                opening_len: opening.map(|o| o.chars().count()),
+                reply: resp.reply,
+                reject,
+            }
+        }
+    }
 }
 
 /// Record a scan's event row; a scan a fallback hop served warns, whatever
@@ -786,6 +866,7 @@ fn date_range(started: DateTime<Utc>, ended: DateTime<Utc>, tz: Tz) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::pipeline::dreaming::parse::ArcReject;
     use crate::routes::companion::testutil::seed_persona_instance;
     use eros_engine_store::arc::ArcRepo;
     use eros_engine_store::episode::EpisodeRepo;
@@ -1589,8 +1670,8 @@ pub(crate) mod tests {
             .and(wm_path("/api/v1/chat/completions"))
             .and(body_partial_json(json!({ "model": ARC_MODEL })))
             .respond_with(completion(ARC_MODEL, "gen-arc-1", &too_long))
-            .up_to_n_times(1)
-            .expect(1)
+            .up_to_n_times(2)
+            .expect(2)
             .mount(&llm)
             .await;
         let (state, _embed) = state_with(pool.clone(), &llm, "").await;
@@ -1636,7 +1717,7 @@ pub(crate) mod tests {
             .expect(1)
             .mount(&llm)
             .await;
-        rewrite_arc(&state, rel.instance).await;
+        rewrite_arc(&state, rel.instance, false).await;
 
         let a = arcs
             .load(rel.instance)
@@ -1749,7 +1830,7 @@ pub(crate) mod tests {
             .unwrap(),
         );
 
-        rewrite_arc(&state, rel.instance).await;
+        rewrite_arc(&state, rel.instance, false).await;
 
         assert_eq!(request_bodies(&llm).await.len(), 1);
         assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
@@ -1769,7 +1850,7 @@ pub(crate) mod tests {
         let rewrite = tokio::spawn({
             let state = state.clone();
             let instance = rel.instance;
-            async move { rewrite_arc(&state, instance).await }
+            async move { rewrite_arc(&state, instance, false).await }
         });
         wait_for_call(&llm, &rewrite).await;
         let s = scan_repo.load(rel.instance).await.unwrap().unwrap();
@@ -1801,7 +1882,7 @@ pub(crate) mod tests {
         let rewrite = tokio::spawn({
             let state = state.clone();
             let instance = rel.instance;
-            async move { rewrite_arc(&state, instance).await }
+            async move { rewrite_arc(&state, instance, false).await }
         });
         // The relationship is archived while the call is out.
         wait_for_call(&llm, &rewrite).await;
@@ -1840,6 +1921,190 @@ pub(crate) mod tests {
                 Some("gen-arc".to_string()),
             )]
         );
+    }
+
+    fn arc_of(len: usize) -> String {
+        json!({ "opening": "用户在一个雨夜第一次来找 AI 聊天。", "arc": "长".repeat(len) })
+            .to_string()
+    }
+
+    /// A relationship with three unfolded episodes and a claim on it, and a
+    /// state whose arc calls answer `replies` in turn, as `gen-arc-1`,
+    /// `gen-arc-2`; the last one keeps answering.
+    async fn arc_replies(pool: &PgPool, replies: &[&str]) -> (Rel, AppState, MockServer) {
+        let rel = seed_rel(pool).await;
+        open_claim(pool, rel.instance).await;
+        seed_episodes(pool, rel.instance).await;
+        set_arc_counters(pool, rel.instance, ARC_FOLD_EVERY, 0).await;
+        let llm = MockServer::start().await;
+        for (i, reply) in replies.iter().enumerate() {
+            let mock = Mock::given(wm_path("/api/v1/chat/completions")).respond_with(completion(
+                ARC_MODEL,
+                &format!("gen-arc-{}", i + 1),
+                reply,
+            ));
+            if i + 1 < replies.len() {
+                mock.up_to_n_times(1).mount(&llm).await;
+            } else {
+                mock.mount(&llm).await;
+            }
+        }
+        let (state, _embed) = state_with(pool.clone(), &llm, "").await;
+        (rel, state, llm)
+    }
+
+    async fn arc_event(pool: &PgPool, instance: Uuid) -> (String, Option<String>, Option<String>) {
+        sqlx::query_as(
+            "SELECT status, reject, generation_id FROM engine.relationship_scan_events \
+             WHERE instance_id = $1 AND kind = 'arc'",
+        )
+        .bind(instance)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn arc_counters(pool: &PgPool, instance: Uuid) -> (i32, i32) {
+        let s = ScanStateRepo { pool }
+            .load(instance)
+            .await
+            .unwrap()
+            .unwrap();
+        (s.episodes_since_arc, s.arc_failures)
+    }
+
+    async fn arc_generations(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT generation_id FROM engine.llm_generations \
+             WHERE task = 'arc_rewrite' ORDER BY generation_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_arc_is_asked_for_once_more_and_then_written(pool: PgPool) {
+        let first = arc_of(1_000);
+        let (rel, state, llm) = arc_replies(&pool, &[&first, &arc_of(700)]).await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        let bodies: Vec<serde_json::Value> = request_bodies(&llm)
+            .await
+            .iter()
+            .map(|b| serde_json::from_str(b).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 2);
+        let mut expected = bodies[0]["messages"].as_array().unwrap().clone();
+        assert_eq!(expected.len(), 2);
+        expected.push(json!({ "role": "assistant", "content": first }));
+        expected.push(json!({
+            "role": "user",
+            "content": crate::prompt::arc_retry_message(
+                &ArcReject::TooLong,
+                1_000,
+                Some(19),
+                (0, 900),
+            ),
+        }));
+        assert_eq!(bodies[1]["messages"].as_array().unwrap(), &expected);
+
+        let arc = ArcRepo { pool: &pool }.load(rel.instance).await.unwrap();
+        assert_eq!(arc.unwrap().arc, "长".repeat(700));
+        assert!(EpisodeRepo { pool: &pool }
+            .unfolded(rel.instance)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(arc_counters(&pool, rel.instance).await, (0, 0));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "ok".to_string(),
+                Some("too_long".to_string()),
+                Some("gen-arc-2".to_string())
+            )
+        );
+        assert_eq!(arc_generations(&pool).await, ["gen-arc-1", "gen-arc-2"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn two_refusals_end_the_run_as_rejected(pool: PgPool) {
+        let long = arc_of(1_000);
+        let (rel, state, llm) = arc_replies(&pool, &[&long, &long]).await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
+        assert_eq!(arc_counters(&pool, rel.instance).await, (0, 1));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "rejected".to_string(),
+                Some("too_long".to_string()),
+                Some("gen-arc-2".to_string())
+            )
+        );
+        assert_eq!(arc_generations(&pool).await, ["gen-arc-1", "gen-arc-2"]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_first_try_success_makes_one_call_and_stores_no_reject(pool: PgPool) {
+        let (rel, state, llm) = arc_replies(&pool, &[&fitting_arc()]).await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 1);
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            ("ok".to_string(), None, Some("gen-arc-1".to_string()))
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_retry_that_does_not_parse_ends_as_parse_error(pool: PgPool) {
+        let (rel, state, llm) = arc_replies(&pool, &[&arc_of(1_000), "写不出来"]).await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
+        assert_eq!(arc_counters(&pool, rel.instance).await, (0, 1));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "parse_error".to_string(),
+                Some("too_long".to_string()),
+                Some("gen-arc-2".to_string())
+            )
+        );
+    }
+
+    /// A backfill runs the rewrite under its claim, so the claim's clock
+    /// restarts before the second call.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_retry_under_a_claim_restarts_its_clock(pool: PgPool) {
+        let (rel, state, llm) = arc_replies(&pool, &[&arc_of(1_000), &fitting_arc()]).await;
+        sqlx::query(
+            "UPDATE engine.relationship_scan_state \
+             SET claimed_at = '2026-01-01T00:00:00Z' WHERE instance_id = $1",
+        )
+        .bind(rel.instance)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        rewrite_arc(&state, rel.instance, true).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        let s = ScanStateRepo { pool: &pool }
+            .load(rel.instance)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(s.claimed_at.unwrap() > at("2026-01-02T00:00:00Z"));
     }
 
     fn row_at(sent_at: &str) -> ScanRow {

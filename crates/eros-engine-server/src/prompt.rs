@@ -23,6 +23,7 @@
 //! so don't live here. Future port targets (dream / proactive) should be
 //! added as new families in this file.
 
+use crate::pipeline::dreaming::parse::{ArcReject, OPENING_MAX_CHARS};
 use chrono::{DateTime, Datelike, Timelike, Utc, Weekday};
 
 use eros_engine_core::affinity::Affinity;
@@ -4396,8 +4397,8 @@ const KINKS_HABITS_RULE: &str = "- 【按钮记录】只说明用户常主动提
 
 /// System prompt of the relationship-arc rewrite (`arc_rewrite`). Engine-owned:
 /// the task block supplies only the model and its parameters. The engine
-/// guards what comes back (length, shrink, opening), so the prompt's length
-/// rule is a target, not the limit.
+/// guards what comes back (length, shrink, opening); the length window of each
+/// call is stated at the end of its user message.
 pub(crate) fn arc_rewrite_prompt() -> &'static str {
     "你负责维护一段关系的「关系弧线」：用连贯的文字讲清楚用户和 AI 之间发生了什么、\
      关系是怎么一步步变化的。\n\
@@ -4411,7 +4412,7 @@ pub(crate) fn arc_rewrite_prompt() -> &'static str {
      - 越早的事写得越简略，越近的事写得越具体。\n\
      - 主语写清楚：用户说的话、做的事写「用户」，AI 说的话、做的事写「AI」，不要把一方的言行安到另一方身上。\n\
      - 角色扮演里发生的事要明确写成角色扮演（例如「在角色扮演中……」），绝不能写成两人真实经历过的事。\n\
-     - 关系弧线写 400~600 字，写成连贯的段落，不分点、不加标题。\n\
+     - 关系弧线写成连贯的段落，不分点、不加标题。字数以输入末尾的【字数】为准：那是硬性范围，超出或不足都会让这一版作废。上一版已经很长时，把早期的事压缩得更简略，给新的事腾出位置。\n\
      - 输入里的开头是已经写好的内容，只供参考，不要在关系弧线里重复它。\n\
      \n\
      输出：\n\
@@ -4424,11 +4425,13 @@ pub(crate) fn arc_rewrite_prompt() -> &'static str {
 /// User message of the arc rewrite: the opening (read-only), the previous arc,
 /// and the unfolded episodes as `(date range, summary)`, oldest first. Without
 /// a previous arc this is the first version, and the message says so: that is
-/// what asks the model for an opening.
+/// what asks the model for an opening. It ends with `window`, the
+/// `(lower, upper)` length the engine accepts.
 pub(crate) fn arc_rewrite_user_message(
     opening: Option<&str>,
     previous: Option<&str>,
     episodes: &[(String, String)],
+    window: (usize, usize),
 ) -> String {
     let mut out = String::new();
     if let Some(opening) = opening {
@@ -4444,7 +4447,57 @@ pub(crate) fn arc_rewrite_user_message(
     for (range, summary) in episodes {
         out.push_str(&format!("[{range}] {summary}\n"));
     }
+    let (lower, upper) = window;
+    let target = arc_target(window);
+    let at_least = if lower > 0 {
+        format!("不少于 {lower} 字、")
+    } else {
+        String::new()
+    };
+    out.push_str(&format!(
+        "\n【字数】这一版{at_least}不超过 {upper} 字，尽量写在 {target} 字以内。"
+    ));
     out
+}
+
+/// The length an arc rewrite aims at, inside its `(lower, upper)` window.
+fn arc_target((lower, upper): (usize, usize)) -> usize {
+    (lower + 60).max(600).min(upper - 100)
+}
+
+/// The one follow-up to an arc rewrite the guard refused: what was wrong, with
+/// its numbers. `arc_len` and `opening_len` measure the refused reply.
+pub(crate) fn arc_retry_message(
+    reject: &ArcReject,
+    arc_len: usize,
+    opening_len: Option<usize>,
+    window: (usize, usize),
+) -> String {
+    let (lower, upper) = window;
+    match reject {
+        ArcReject::TooLong => {
+            let target = arc_target(window);
+            format!(
+                "你写的关系弧线有 {arc_len} 字，超过了 {upper} 字的上限。把早期的事压缩得更简略，\
+                 重写一版，控制在 {target} 字以内。输出格式不变。"
+            )
+        }
+        ArcReject::Shrunk => format!(
+            "你写的关系弧线只有 {arc_len} 字，比上一版短了太多，少于 {lower} 字的下限。\
+             上一版里的经过不能删，重写一版，写在 {lower}~{upper} 字之间。输出格式不变。"
+        ),
+        ArcReject::OpeningMissing => format!(
+            "这是第一版，必须同时输出 opening（这段关系是怎么开始的，不超过 {OPENING_MAX_CHARS} 字）。\
+             重写一版，输出格式不变。"
+        ),
+        ArcReject::OpeningTooLong => {
+            let opening_len = opening_len.unwrap_or_default();
+            format!(
+                "opening 有 {opening_len} 字，超过了 {OPENING_MAX_CHARS} 字的上限。\
+                 只写这段关系是怎么开始的，重写一版，输出格式不变。"
+            )
+        }
+    }
 }
 
 /// Schema description used in `extract_character_insights_prompt`. Mirrors the
@@ -4572,6 +4625,53 @@ pub fn extract_user_insights_prompt(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_arc_user_message_ends_with_this_calls_window() {
+        let message = |window| arc_rewrite_user_message(None, None, &[], window);
+        let open = message((0, 900));
+        assert!(
+            open.ends_with("【字数】这一版不超过 900 字，尽量写在 600 字以内。"),
+            "{open}"
+        );
+        let bounded = message((623, 900));
+        assert!(
+            bounded.ends_with("【字数】这一版不少于 623 字、不超过 900 字，尽量写在 683 字以内。"),
+            "{bounded}"
+        );
+        let capped = message((780, 900));
+        assert!(capped.ends_with("尽量写在 800 字以内。"), "{capped}");
+    }
+
+    #[test]
+    fn the_arc_prompt_states_no_fixed_target() {
+        let p = arc_rewrite_prompt();
+        assert!(p.contains("【字数】"), "{p}");
+        assert!(!p.contains("400~600"), "{p}");
+    }
+
+    #[test]
+    fn each_retry_message_carries_its_numbers() {
+        use crate::pipeline::dreaming::parse::ArcReject;
+        let window = (623, 900);
+        let too_long = arc_retry_message(&ArcReject::TooLong, 1000, None, window);
+        assert!(
+            too_long.contains("有 1000 字，超过了 900 字的上限"),
+            "{too_long}"
+        );
+        assert!(too_long.contains("控制在 683 字以内"), "{too_long}");
+        let shrunk = arc_retry_message(&ArcReject::Shrunk, 500, None, window);
+        assert!(shrunk.contains("只有 500 字"), "{shrunk}");
+        assert!(shrunk.contains("少于 623 字的下限"), "{shrunk}");
+        assert!(shrunk.contains("写在 623~900 字之间"), "{shrunk}");
+        let missing = arc_retry_message(&ArcReject::OpeningMissing, 500, None, window);
+        assert!(missing.contains("不超过 150 字"), "{missing}");
+        let long = arc_retry_message(&ArcReject::OpeningTooLong, 500, Some(180), window);
+        assert!(
+            long.contains("opening 有 180 字，超过了 150 字的上限"),
+            "{long}"
+        );
+    }
+
     use super::*;
     use chrono::TimeZone;
     use eros_engine_core::relationship::Relationship;

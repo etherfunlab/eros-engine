@@ -21,6 +21,8 @@ pub struct ScanEventInsert {
     pub episode_written: bool,
     pub journal_written: i32,
     pub generation_id: Option<String>,
+    /// Why the engine refused a reply of this run; `None` when it refused none.
+    pub reject: Option<&'static str>,
 }
 
 pub struct ScanEventRepo<'a> {
@@ -34,8 +36,8 @@ impl ScanEventRepo<'_> {
         let written = sqlx::query(
             "INSERT INTO engine.relationship_scan_events \
                  (instance_id, kind, status, model, served_fallback, rows_covered, \
-                  memories_written, episode_written, journal_written, generation_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                  memories_written, episode_written, journal_written, generation_id, reject) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(ev.instance_id)
         .bind(ev.kind)
@@ -47,6 +49,7 @@ impl ScanEventRepo<'_> {
         .bind(ev.episode_written)
         .bind(ev.journal_written)
         .bind(ev.generation_id.as_deref())
+        .bind(ev.reject)
         .execute(self.pool)
         .await;
         if let Err(e) = written {
@@ -105,6 +108,7 @@ mod tests {
             episode_written: true,
             journal_written: 1,
             generation_id: Some("gen-1".to_string()),
+            reject: None,
         })
         .await;
         repo.record(ScanEventInsert {
@@ -144,6 +148,28 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_event_keeps_its_reject_reason(pool: PgPool) {
+        let repo = ScanEventRepo { pool: &pool };
+        let instance = seed_persona_instance(&pool, Uuid::new_v4()).await;
+        for reject in [Some("shrunk"), None] {
+            repo.record(ScanEventInsert {
+                instance_id: Some(instance),
+                kind: "arc",
+                status: "rejected",
+                reject,
+                ..Default::default()
+            })
+            .await;
+        }
+        let stored: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT reject FROM engine.relationship_scan_events ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, vec![Some("shrunk".to_string()), None]);
     }
 
     #[sqlx::test(migrations = "./migrations")]
