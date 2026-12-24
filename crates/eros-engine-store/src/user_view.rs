@@ -148,25 +148,47 @@ impl UserViewRepo<'_> {
         .await
     }
 
-    /// Move the cursor of every user with a session to now, never backwards,
-    /// and return the users written. Erased users are left out; `only`, when
-    /// set, keeps the writes to those.
-    pub async fn skip_history(&self, only: Option<&[Uuid]>) -> Result<u64, sqlx::Error> {
-        let done = sqlx::query(
-            "INSERT INTO engine.user_metadata (user_id, views_read_through) \
-             SELECT DISTINCT s.user_id, now() FROM engine.chat_sessions s \
+    /// Every user with a session, by id. Erased users are left out; `only`,
+    /// when set, keeps the list to those.
+    pub async fn users_with_sessions(
+        &self,
+        only: Option<&[Uuid]>,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT s.user_id FROM engine.chat_sessions s \
               WHERE ($1::uuid[] IS NULL OR s.user_id = ANY($1)) \
                 AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
                                  WHERE e.user_id = s.user_id) \
-             ON CONFLICT (user_id) DO UPDATE \
-                SET views_read_through = \
-                        GREATEST(COALESCE(user_metadata.views_read_through, '-infinity'), \
-                                 EXCLUDED.views_read_through)",
+              ORDER BY s.user_id",
         )
         .bind(only)
-        .execute(self.pool)
-        .await?;
-        Ok(done.rows_affected())
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// Move the cursor of every user [`Self::users_with_sessions`] names to
+    /// now, never backwards, and return the users written.
+    pub async fn skip_history(&self, only: Option<&[Uuid]>) -> Result<u64, sqlx::Error> {
+        let mut written = 0;
+        for user_id in self.users_with_sessions(only).await? {
+            let mut tx = self.pool.begin().await?;
+            hold_against_erase(&mut tx, user_id).await?;
+            let done = sqlx::query(
+                "INSERT INTO engine.user_metadata (user_id, views_read_through) \
+                 SELECT $1, now() \
+                  WHERE NOT EXISTS (SELECT 1 FROM engine.user_erasures WHERE user_id = $1) \
+                 ON CONFLICT (user_id) DO UPDATE \
+                    SET views_read_through = \
+                            GREATEST(COALESCE(user_metadata.views_read_through, '-infinity'), \
+                                     EXCLUDED.views_read_through)",
+            )
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            written += done.rows_affected();
+        }
+        Ok(written)
     }
 
     /// The oldest `limit` unread lines and every further one that shares the
@@ -247,7 +269,9 @@ impl UserViewRepo<'_> {
         user_id: Uuid,
         stale: Duration,
     ) -> Result<Option<ClaimToken>, sqlx::Error> {
-        sqlx::query_scalar(
+        let mut tx = self.pool.begin().await?;
+        hold_against_erase(&mut tx, user_id).await?;
+        let token = sqlx::query_scalar(
             "INSERT INTO engine.user_metadata (user_id, views_claimed_at) \
              SELECT $1, clock_timestamp() \
               WHERE NOT EXISTS (SELECT 1 FROM engine.user_erasures WHERE user_id = $1) \
@@ -258,8 +282,10 @@ impl UserViewRepo<'_> {
         )
         .bind(user_id)
         .bind(stale.as_secs() as i64)
-        .fetch_optional(self.pool)
-        .await
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(token)
     }
 
     /// Claim up to `limit` users that are due: idle for `idle`, active since
@@ -274,34 +300,26 @@ impl UserViewRepo<'_> {
         only_users: Option<&[Uuid]>,
         limit: i64,
     ) -> Result<Vec<(Uuid, ClaimToken)>, sqlx::Error> {
-        sqlx::query_as(&format!(
-            "WITH due AS ( \
-                 SELECT o.user_id \
-                   FROM engine.chat_sessions o \
-                   LEFT JOIN engine.user_metadata u ON u.user_id = o.user_id \
-                  WHERE ($5::uuid[] IS NULL OR o.user_id = ANY($5)) \
-                    AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
-                                     WHERE e.user_id = o.user_id) \
-                  GROUP BY o.user_id, u.views_read_through, u.views_claimed_at \
-                 HAVING max(o.last_active_at) < now() - make_interval(secs => $1::float8) \
-                    AND max(o.last_active_at) > COALESCE(u.views_read_through, '-infinity') \
-                    AND (u.views_claimed_at IS NULL \
-                         OR u.views_claimed_at < now() - make_interval(secs => $2::float8)) \
-                    AND (SELECT count(*) FROM ( \
-                             SELECT 1 FROM engine.chat_messages m \
-                               JOIN engine.chat_sessions s ON s.id = m.session_id \
-                              WHERE s.user_id = o.user_id AND {IS_LINE} \
-                                AND m.sent_at > COALESCE(u.views_read_through, '-infinity') \
-                              LIMIT $3) t) >= $3 \
-                  ORDER BY max(o.last_active_at) \
-                  LIMIT $4 \
-             ) \
-             INSERT INTO engine.user_metadata (user_id, views_claimed_at) \
-             SELECT user_id, clock_timestamp() FROM due \
-             ON CONFLICT (user_id) DO UPDATE SET views_claimed_at = EXCLUDED.views_claimed_at \
-              WHERE user_metadata.views_claimed_at IS NULL \
-                 OR user_metadata.views_claimed_at < now() - make_interval(secs => $2::float8) \
-             RETURNING user_id, views_claimed_at"
+        let due: Vec<Uuid> = sqlx::query_scalar(&format!(
+            "SELECT o.user_id \
+               FROM engine.chat_sessions o \
+               LEFT JOIN engine.user_metadata u ON u.user_id = o.user_id \
+              WHERE ($5::uuid[] IS NULL OR o.user_id = ANY($5)) \
+                AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
+                                 WHERE e.user_id = o.user_id) \
+              GROUP BY o.user_id, u.views_read_through, u.views_claimed_at \
+             HAVING max(o.last_active_at) < now() - make_interval(secs => $1::float8) \
+                AND max(o.last_active_at) > COALESCE(u.views_read_through, '-infinity') \
+                AND (u.views_claimed_at IS NULL \
+                     OR u.views_claimed_at < now() - make_interval(secs => $2::float8)) \
+                AND (SELECT count(*) FROM ( \
+                         SELECT 1 FROM engine.chat_messages m \
+                           JOIN engine.chat_sessions s ON s.id = m.session_id \
+                          WHERE s.user_id = o.user_id AND {IS_LINE} \
+                            AND m.sent_at > COALESCE(u.views_read_through, '-infinity') \
+                          LIMIT $3) t) >= $3 \
+              ORDER BY max(o.last_active_at) \
+              LIMIT $4"
         ))
         .bind(idle.as_secs() as i64)
         .bind(stale.as_secs() as i64)
@@ -309,7 +327,14 @@ impl UserViewRepo<'_> {
         .bind(limit)
         .bind(only_users)
         .fetch_all(self.pool)
-        .await
+        .await?;
+        let mut claimed = Vec::with_capacity(due.len());
+        for user_id in due {
+            if let Some(token) = self.claim(user_id, stale).await? {
+                claimed.push((user_id, token));
+            }
+        }
+        Ok(claimed)
     }
 
     /// Restart the claim's stale clock. Returns the new token, or `None` when
@@ -452,6 +477,24 @@ impl UserViewRepo<'_> {
         .await?;
         Ok(())
     }
+}
+
+/// Hold one of the user's sessions `FOR SHARE` for the rest of `tx`. An
+/// erasure commits its tombstone and then locks every one of those rows before
+/// it deletes, so a write made under this lock either lands first and is
+/// deleted, or runs in a later statement, which sees the tombstone. One row is
+/// enough, and holding only one means never waiting on a second.
+async fn hold_against_erase(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM engine.chat_sessions WHERE user_id = $1 ORDER BY id LIMIT 1 FOR SHARE",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// The messages the writes may put evidence on: those they cite and those the
@@ -629,6 +672,7 @@ async fn write_views(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::erasure::ErasureRepo;
     use crate::row_deletion::KIND_VIEW;
     use crate::testutil::{seed_erasure, seed_generation, seed_persona_instance, seed_session};
     use chrono::{DateTime, TimeZone, Utc};
@@ -1764,5 +1808,70 @@ mod tests {
         assert_eq!(rows, 0);
         assert!(repo(&pool).unread_by_user(None).await.unwrap().is_empty());
         assert_eq!(repo(&pool).skip_history(Some(&[a])).await.unwrap(), 1);
+    }
+
+    /// Run `write` for a user with no metadata row, hold it between its
+    /// erasure check and its row, and erase the user meanwhile.
+    async fn erased_while_writing<F, Fut>(pool: PgPool, write: F)
+    where
+        F: FnOnce(PgPool, Uuid) -> Fut,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let (user, _, _) = seed_user(&pool).await;
+        // An uncommitted row under the same key: the write's insert waits on it.
+        let mut holder = pool.begin().await.unwrap();
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let writer = tokio::spawn(write(pool.clone(), user));
+        crate::testutil::wait_for_lock_wait(&pool).await;
+
+        let erase = tokio::spawn({
+            let pool = pool.clone();
+            async move { ErasureRepo { pool: &pool }.erase_user(user).await }
+        });
+        // The erasure has either run to its end or queued behind the write.
+        for _ in 0..1000 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if erase.is_finished() || waiting >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        holder.rollback().await.unwrap();
+        writer.await.unwrap();
+        erase.await.unwrap().unwrap();
+
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+                .bind(user)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[sqlx::test]
+    async fn a_claim_cannot_recreate_an_erased_users_row(pool: PgPool) {
+        erased_while_writing(pool, |pool, user| async move {
+            repo(&pool).claim(user, STALE).await.unwrap();
+        })
+        .await;
+    }
+
+    #[sqlx::test]
+    async fn skip_history_cannot_recreate_an_erased_users_row(pool: PgPool) {
+        erased_while_writing(pool, |pool, user| async move {
+            repo(&pool).skip_history(Some(&[user])).await.unwrap();
+        })
+        .await;
     }
 }

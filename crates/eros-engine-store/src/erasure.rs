@@ -7,8 +7,9 @@
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `HumanFactRepo::upsert_run`,
 //! `ProfileStateRepo::bump`, `ScanStateRepo::bump`,
-//! `user_metadata::move_fame_in_tx` and the backfill's row selection). Chat
-//! history the caller keeps is therefore never derived from again.
+//! `user_metadata::move_fame_in_tx`, the views reader's claim and history skip
+//! (`user_view`) and the backfill's row selection). Chat history the caller
+//! keeps is therefore never derived from again.
 //! Readmitting a user is an operator deleting the tombstone row.
 
 use std::collections::BTreeMap;
@@ -68,6 +69,9 @@ const DERIVED: &[(&str, &str)] = &[
     ("human_profile_state", BY_USER),
     // Fame and every other per-user fact (spec 2026-12-19-fame-design.md §3).
     ("user_metadata", BY_USER),
+    // After `user_metadata`: that delete waits for a views run in flight, and
+    // this then removes what it wrote. Evidence goes with its view.
+    ("user_views", BY_USER),
     ("human_facts", BY_USER),
     ("human_insights", BY_USER),
     ("human_insights_snapshot", BY_USER),
@@ -313,6 +317,7 @@ mod tests {
         ("companion_insights_snapshot", "user_id = $1"),
         ("human_profile_state", "user_id = $1"),
         ("user_metadata", "user_id = $1"),
+        ("user_views", "user_id = $1"),
         ("companion_memories", "user_id = $1"),
         ("world_enrollments", "owner_uid = $1"),
         ("world_states", "owner_uid = $1"),
@@ -438,6 +443,8 @@ mod tests {
         "INSERT INTO engine.companion_insights_snapshot (user_id, insights, training_level, captured_at) \
          SELECT p.u, '{\"interests\":[\"jazz\"]}', 0.5, now()",
         "INSERT INTO engine.user_metadata (user_id, fame) SELECT p.u, 0.5",
+        "INSERT INTO engine.user_views (user_id, category, statement) \
+         SELECT p.u, 'love', 'x'",
         "INSERT INTO engine.world_enrollments (owner_uid) SELECT p.u",
         "INSERT INTO engine.world_states (owner_uid, seed, digests) \
          SELECT p.u, '{\"a\":1}', '{\"b\":2}'",
@@ -570,6 +577,34 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn erasing_a_user_deletes_their_views_and_evidence(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let session = seed_chat_session(&pool, user).await;
+        let message = seed_chat_message(&pool, session).await;
+        sqlx::query(
+            "WITH v AS (INSERT INTO engine.user_views (user_id, category, statement) \
+                        VALUES ($1, 'love', 'x') RETURNING id) \
+             INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+             SELECT id, $2, 'support', 'stated' FROM v",
+        )
+        .bind(user)
+        .bind(message)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let report = ErasureRepo { pool: &pool }.erase_user(user).await.unwrap();
+
+        assert_eq!(report.deleted["user_views"], 1);
+        assert_eq!(count(&pool, "user_views", "user_id = $1", user).await, 0);
+        let evidence: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_view_evidence")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(evidence, 0);
     }
 
     /// A tombstone whose deletes never ran (the erase's second transaction
