@@ -159,8 +159,10 @@ a later close could not read it back.
 
 ### 4.5 Demo sessions
 
-A session marked `is_demo` is judged as before 5.2: all four axes every turn,
-one turn's worth, button presses included. Half of the demo sessions with a
+*(owner)* A session marked `is_demo` keeps 5.1's behaviour whole: all four axes
+every turn, one turn's worth, button presses included, a refused press's gains
+and the engine's nudges as they were. A demo is there to show the effect, and
+the per-turn path is the one already built. Half of the demo sessions with a
 judged turn on that deployment have one or two, nine in ten have six or fewer;
 with windows their bond would never move, which is what `AFFINITY_DEMO_BOOST`
 exists to prevent.
