@@ -20,6 +20,8 @@ use crate::state::AppState;
 pub(crate) const RELATIONSHIP_MEMORIES_BUDGET_CHARS: usize = 1_200;
 /// Characters the situation lines may take, outside the budget above.
 pub(crate) const SITUATION_BUDGET_CHARS: usize = 600;
+/// Characters the lines of `[limits]` may take.
+pub(crate) const LIMITS_BUDGET_CHARS: usize = 400;
 /// Rows read for a pinned list: a bullet line and its line break take at least
 /// four characters, so 150 lines fill the largest budget.
 const PINNED_READ_ROWS: i64 = 150;
@@ -156,6 +158,14 @@ pub(crate) async fn situation_lines(
         .situation(user_id, instance_id, PINNED_READ_ROWS)
         .await?;
     Ok(pinned_lines(rows, SITUATION_BUDGET_CHARS))
+}
+
+/// The limits the user stated, to any of their personas, as pinned lines.
+pub(crate) async fn limit_lines(pool: &PgPool, user_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
+    let rows = MemoryRepo { pool }
+        .limits(user_id, PINNED_READ_ROWS)
+        .await?;
+    Ok(pinned_lines(rows, LIMITS_BUDGET_CHARS))
 }
 
 /// Render `[relationship_memories]`: the `situation` lines under their own

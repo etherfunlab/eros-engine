@@ -1495,6 +1495,8 @@ pub(crate) async fn build_reply_request_with(
         _ => (MemoryScope::default(), AffinityScope::default()),
     };
     let (mem_mode, x_on, y_on) = memory_scope.resolve();
+    // `[limits]` follows the scope alone: the gate below does not narrow it.
+    let shared_on = x_on;
     // The scope is the ceiling; this turn's affinity narrows within it (spec
     // 2026-10-27-affinity-gated-profile-recall). Group seats arrive here with
     // their own decayed affinity.
@@ -1853,6 +1855,8 @@ pub(crate) async fn build_reply_request_with(
         )
     };
 
+    push_limits(&mut system_prompt, &state.pool, user_id, shared_on).await;
+
     if render_reactions {
         // Reactions set since the user's previous message, theirs and hers
         // (spec 2026-12-05-chat-reaction-design.md §9). Non-fatal: a failed
@@ -1927,10 +1931,29 @@ pub(crate) async fn build_reply_request_with(
     ))
 }
 
+/// Append `[limits]` to a finished system prompt, read with the shared layer
+/// on. A failed read omits the block.
+async fn push_limits(system_prompt: &mut String, pool: &PgPool, user_id: Uuid, shared_on: bool) {
+    if !shared_on {
+        return;
+    }
+    let lines = crate::relationship_context::limit_lines(pool, user_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, user_id = %user_id, "limits load failed; [limits] omitted");
+            Vec::new()
+        });
+    if let Some(block) = crate::prompt::limits_block(&lines) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&block);
+    }
+}
+
 /// The `emotional` request without its user line (spec
 /// 2026-11-12-chat-tone-emotional-design.md §4): the least-hint system prompt
 /// alone. It reads no profile, recalls no memory and makes no embedding call;
-/// what it shows of the relationship is its latest episodes. The caller adds
+/// what it shows of the relationship is its latest episodes, and of shared
+/// memory the `[limits]` block. The caller adds
 /// the one user message: the driving line of a chat turn, or an event's cue
 /// (spec 2026-11-12-emotional-event-messages-design.md §4).
 ///
@@ -1993,7 +2016,7 @@ pub(crate) async fn build_emotional_system_request(
         );
     }
 
-    let (_, _, y_on) = memory_scope.resolve();
+    let (_, shared_on, y_on) = memory_scope.resolve();
     let episodes =
         crate::relationship_context::load_recent_episodes(state, instance_id, y_on).await;
     let relationship_memories = crate::relationship_context::render_relationship_memories(
@@ -2043,7 +2066,7 @@ pub(crate) async fn build_emotional_system_request(
     let outfit = facts.reply_outfit(plan, carried);
     let event_lines = facts.event_lines();
 
-    let system_prompt = if matches!(
+    let mut system_prompt = if matches!(
         tone,
         eros_engine_core::tone::Tone::Erotic | eros_engine_core::tone::Tone::Drowsy
     ) {
@@ -2088,6 +2111,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.own.woken,
         )
     };
+    push_limits(&mut system_prompt, &state.pool, user_id, shared_on).await;
 
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
     Ok((
@@ -6355,6 +6379,39 @@ mod tests {
         situation: &'a [&'a str],
         /// Seed them under a second instance of the same owner instead.
         situation_elsewhere: bool,
+        /// Seed these extracted shared `limit` rows of the owner, the first
+        /// the newest.
+        limits: &'a [&'a str],
+        /// File them under another user instead.
+        limits_of_another_user: bool,
+    }
+
+    /// Extracted shared `limit` rows of `owner`, the first the newest, a
+    /// minute apart from 2026-10-01 backwards.
+    async fn seed_limits(pool: &PgPool, session_id: Uuid, owner: Uuid, rows: &[&str]) {
+        let newest: chrono::DateTime<chrono::Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        let metadata = serde_json::json!({ "domain": "limit" });
+        for (i, content) in (0..).zip(rows) {
+            let id = MemoryRepo { pool }
+                .upsert(
+                    MemoryLayer::Profile,
+                    session_id,
+                    owner,
+                    None,
+                    content,
+                    &unit_embedding(401),
+                    Some("preference"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(newest - chrono::Duration::minutes(i))
+                .execute(pool)
+                .await
+                .unwrap();
+        }
     }
 
     /// Extracted private rows of `instance_id`, the first the newest, a
@@ -6532,6 +6589,12 @@ mod tests {
             instance_id
         };
         seed_situation(pool, session_id, owner, situation_instance, turn.situation).await;
+        let limits_owner = if turn.limits_of_another_user {
+            Uuid::new_v4()
+        } else {
+            owner
+        };
+        seed_limits(pool, session_id, limits_owner, turn.limits).await;
 
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -6978,6 +7041,197 @@ mod tests {
         .await
         .rendered(gate(5, 5));
         assert_eq!(relationship, ["用户：我在医院上班"]);
+    }
+
+    const LIMITS: &[&str] = &["不要叫他宝宝", "不要提他的前任"];
+    const LIMITS_BLOCK: &str =
+        "\n\n[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_reach_a_stranger_whole(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.0),
+                limits: LIMITS,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.ends_with(LIMITS_BLOCK), "{system}");
+        assert!(
+            system.contains("[user_profile]\n（刚认识，还不了解他）"),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_stop_at_400_characters(pool: PgPool) {
+        let rows: Vec<String> = "一二三四五六七八九十甲乙"
+            .chars()
+            .map(|c| c.to_string().repeat(38))
+            .collect();
+        let limits: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                limits: &limits,
+                ..Default::default()
+            },
+        )
+        .await;
+        let lines: Vec<String> = rows[..9].iter().map(|r| format!("- {r}")).collect();
+        let lines = lines.join("\n");
+        assert_eq!(lines.chars().count(), 368);
+        assert!(
+            system.ends_with(&format!("（照着做，不要主动提起）：\n{lines}")),
+            "{system}"
+        );
+        for left_out in &rows[9..] {
+            assert!(!system.contains(left_out.as_str()), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_follow_the_shared_layer(pool: PgPool) {
+        for (memory_scope, present) in [
+            (MemoryScope::Full, true),
+            (MemoryScope::NeutralAndRelationship, true),
+            (MemoryScope::RelationshipOnly, false),
+            (MemoryScope::NeutralOnly, false),
+            (MemoryScope::InsightsOnly, false),
+            (MemoryScope::None, false),
+        ] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope,
+                    limits: LIMITS,
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(
+                system.contains(LIMITS_BLOCK),
+                present,
+                "{memory_scope:?}: {system}"
+            );
+            assert_eq!(
+                system.contains("[limits]"),
+                present,
+                "{memory_scope:?}: {system}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_the_limits(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                group: true,
+                limits: LIMITS,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.contains(LIMITS_BLOCK), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_users_limits_are_not_read(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                limits: LIMITS,
+                limits_of_another_user: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("[limits]"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_carries_the_limits_and_no_profile(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
+        seed_limits(&pool, session_id, owner, LIMITS).await;
+        let state = crate::routes::companion::test_state(pool.clone());
+
+        for (memory_scope, present) in [
+            (MemoryScope::default(), true),
+            (MemoryScope::RelationshipOnly, false),
+        ] {
+            let req = emotional_request(
+                &state,
+                session_id,
+                owner,
+                instance_id,
+                driving,
+                "在吗",
+                memory_scope,
+            )
+            .await;
+            let system = &req.messages[0].content;
+            assert_eq!(system.ends_with(LIMITS_BLOCK), present, "{system}");
+            assert_eq!(system.contains("[limits]"), present, "{system}");
+            assert!(!system.contains("[user_profile]"), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_shared_search_returns_no_limit_row(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let mut further = unit_embedding(3);
+        further[3] = 0.8;
+        further[4] = 0.6;
+        for (content, domain, embedding) in [
+            ("不要叫他宝宝", "limit", unit_embedding(3)),
+            ("喜欢爬山", "everyday", further),
+        ] {
+            let metadata = serde_json::json!({ "domain": domain });
+            MemoryRepo { pool: &pool }
+                .upsert(
+                    MemoryLayer::Profile,
+                    session_id,
+                    owner,
+                    None,
+                    content,
+                    &embedding,
+                    Some("preference"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+        }
+        let floors = RecallFloors {
+            profile: 0.5,
+            profile_raw: 0.5,
+            relationship: 0.5,
+        };
+        for floors in [None, Some(floors)] {
+            let plan = RecallPlan {
+                floors,
+                ..quota_plan(TEXT_RECALL_TIER)
+            };
+            let (profile_groups, _) = recall_memory_with_embedding(
+                &pool,
+                owner,
+                instance_id,
+                &unit_embedding(3),
+                true,
+                true,
+                &plan,
+            )
+            .await
+            .rendered(gate(5, 5));
+            assert_eq!(profile_items(&profile_groups), ["喜欢爬山"]);
+        }
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the

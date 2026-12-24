@@ -225,11 +225,29 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
+    /// The contents of the user's shared `limit` rows, newest first. The label
+    /// is matched as stored: the scan writes it normalised.
+    pub async fn limits(&self, user_id: Uuid, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT content FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+               AND metadata ->> 'domain' = 'limit' \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT $2",
+        )
+        .bind(user_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Top-K profile-layer rows per category, for rows with `category` set
     /// (i.e. written by the dreaming scan — not raw write_turn
     /// rows). Single SQL using `ROW_NUMBER() OVER (PARTITION BY category
     /// ORDER BY embedding <=> $emb)` so the database picks the per-category
     /// nearest neighbours in one round-trip.
+    ///
+    /// `limit` rows are left out: the prompt reads them whole (`limits`).
     ///
     /// Result is ordered by `(category ASC, rn ASC)`, so callers can group
     /// by streaming through the vector — no hash needed to preserve
@@ -255,6 +273,7 @@ impl<'a> MemoryRepo<'a> {
                  WHERE user_id = $1 \
                    AND instance_id IS NULL \
                    AND category IS NOT NULL \
+                   AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
              ) ranked \
              WHERE rn <= $3 \
              ORDER BY category, rn",
@@ -271,7 +290,8 @@ impl<'a> MemoryRepo<'a> {
     /// design.md §4). Rows whose `metadata.domain` is in `withheld_domains`
     /// (lower case) sort behind all others, so they take none of the `limit`
     /// places another row could have, and a user whose rows are all withheld
-    /// still reads as one who has rows. The caller drops them.
+    /// still reads as one who has rows. The caller drops them. `limit` rows
+    /// are left out: the prompt reads them whole (`limits`).
     ///
     /// Exact: see `search`.
     pub async fn search_profile_ranked(
@@ -289,6 +309,7 @@ impl<'a> MemoryRepo<'a> {
                                  false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+                   AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
              ) \
              SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
                     1 - distance AS similarity \
@@ -1275,5 +1296,100 @@ mod tests {
             .unwrap();
         let contents: Vec<&str> = hits.iter().map(|r| r.content.as_str()).collect();
         assert_eq!(contents, ["raw line"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn limits_reads_the_users_shared_limit_rows_newest_first(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(instance)).await;
+        for (owner, instance, content, domain, hour) in [
+            (user, None, "older limit", Some("limit"), 10),
+            (user, None, "newer limit", Some("limit"), 11),
+            (user, None, "everyday", Some("everyday"), 12),
+            (user, None, "raw", None, 13),
+            (user, Some(instance), "private", Some("circumstance"), 14),
+            (other, None, "theirs", Some("limit"), 15),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            let id = repo
+                .upsert(
+                    layer,
+                    session,
+                    owner,
+                    instance,
+                    content,
+                    &unit_embedding(1),
+                    domain.map(|_| "preference"),
+                    metadata.as_ref(),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(
+                    format!("2026-10-01T{hour}:00:00Z")
+                        .parse::<DateTime<Utc>>()
+                        .unwrap(),
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            repo.limits(user, 10).await.unwrap(),
+            ["newer limit", "older limit"]
+        );
+        assert_eq!(repo.limits(user, 1).await.unwrap(), ["newer limit"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_shared_searches_leave_limit_rows_out(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let session = make_session(&pool, user, None).await;
+        let mut near = unit_embedding(1);
+        near[2] = 0.5;
+        let mut far = unit_embedding(1);
+        far[2] = 2.0;
+        for (content, domain, embedding) in [
+            ("limit", Some("limit"), unit_embedding(1)),
+            ("everyday", Some("everyday"), near),
+            ("unlabelled", None, far),
+        ] {
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            repo.upsert(
+                MemoryLayer::Profile,
+                session,
+                user,
+                None,
+                content,
+                &embedding,
+                Some("preference"),
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let ranked = repo
+            .search_profile_ranked(user, &unit_embedding(1), &[], 10)
+            .await
+            .unwrap();
+        let grouped = repo
+            .search_profile_grouped(user, &unit_embedding(1), 10)
+            .await
+            .unwrap();
+        for rows in [ranked, grouped] {
+            let contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
+            assert_eq!(contents, ["everyday", "unlabelled"]);
+        }
     }
 }

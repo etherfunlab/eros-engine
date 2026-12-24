@@ -177,6 +177,10 @@ pub struct VoiceBootstrap {
     /// off.
     #[serde(default)]
     pub situation: Vec<String>,
+    /// The limits the user stated, as the rendered lines at the call's first
+    /// turn. Empty with the shared layer off.
+    #[serde(default)]
+    pub limits: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -204,7 +208,8 @@ fn plan_bootstrap(session_metadata: &serde_json::Value) -> BootstrapPlan {
 }
 
 /// Render the bootstrap block: `[关于他]` bullets, the `[他告诉过你的事]`
-/// lines, the `[你们的故事]` arc, the `[上次通话]` transcript, then the `[身体状态]` lines (effects, then needs). Each
+/// lines, the `[你们的故事]` arc, the `[上次通话]` transcript, the `[身体状态]`
+/// lines (effects, then needs), then the `[limits]` block. Each
 /// sub-block is omitted when its part is empty; `None` when all are — the
 /// caller then emits no block at all (no stray blank lines). `habits` word a
 /// craving, picked by the snapshot's `created_at` so the block stays
@@ -241,6 +246,7 @@ fn render_bootstrap(
         && story.is_none()
         && prev.is_none()
         && body.is_empty()
+        && b.limits.is_empty()
     {
         return None;
     }
@@ -279,6 +285,12 @@ fn render_bootstrap(
         }
         s.push_str("[身体状态]\n");
         s.push_str(&body.join("\n"));
+    }
+    if let Some(block) = crate::prompt::limits_block(&b.limits) {
+        if !s.is_empty() {
+            s.push_str("\n\n");
+        }
+        s.push_str(&block);
     }
     Some(s)
 }
@@ -428,10 +440,24 @@ async fn load_bootstrap_situation(
     crate::relationship_context::situation_lines(pool, user_id, instance_id).await
 }
 
-/// Assemble a first-turn snapshot. The six parts degrade independently; the
+/// The limit lines for the snapshot. With the shared layer off nothing is
+/// read.
+async fn load_bootstrap_limits(
+    pool: &PgPool,
+    user_id: Uuid,
+    shared_on: bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    if !shared_on {
+        return Ok(Vec::new());
+    }
+    crate::relationship_context::limit_lines(pool, user_id).await
+}
+
+/// Assemble a first-turn snapshot. The seven parts degrade independently; the
 /// returned flag is `true` only when every part succeeded — a partial snapshot is
 /// injected in memory for this turn but must not be frozen, so the next turn
 /// retries.
+#[allow(clippy::too_many_arguments)]
 async fn assemble_bootstrap(
     pool: &PgPool,
     user_id: Uuid,
@@ -440,14 +466,16 @@ async fn assemble_bootstrap(
     insight_mode: InsightMode,
     needs_enabled: bool,
     relationship_on: bool,
+    shared_on: bool,
 ) -> (VoiceBootstrap, bool) {
-    let (insights_res, prev_res, effects_res, needs_res, story_res, situation_res) = tokio::join!(
+    let (insights_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
         load_bootstrap_insights(pool, user_id, insight_mode),
         load_bootstrap_prev_call(pool, user_id, instance_id, session_id),
         load_bootstrap_effects(pool, user_id, instance_id),
         load_bootstrap_needs(pool, instance_id, needs_enabled),
         load_bootstrap_story(pool, instance_id, relationship_on),
         load_bootstrap_situation(pool, user_id, instance_id, relationship_on),
+        load_bootstrap_limits(pool, user_id, shared_on),
     );
     let mut complete = true;
     let insights = match insights_res {
@@ -498,6 +526,14 @@ async fn assemble_bootstrap(
             Vec::new()
         }
     };
+    let limits = match limits_res {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "voice: bootstrap limits read failed");
+            complete = false;
+            Vec::new()
+        }
+    };
     (
         VoiceBootstrap {
             insights,
@@ -507,6 +543,7 @@ async fn assemble_bootstrap(
             needs,
             story,
             situation,
+            limits,
             created_at: Utc::now(),
         },
         complete,
@@ -673,10 +710,11 @@ pub fn run_voice_turn(
             );
         }
         let assemble_bootstrap_now = matches!(plan, BootstrapPlan::Assemble);
-        // The FIRST turn's scope decides the snapshot's insight tier and
-        // whether it carries the relationship's story (`y_on`); later turns
-        // can't change either (the snapshot is frozen). `x_on`/`y_on` are
-        // also per-turn and drive the recall gate below.
+        // The FIRST turn's scope decides the snapshot's insight tier, whether it
+        // carries the relationship's story (`y_on`) and whether it carries
+        // `[limits]` (`x_on`); later turns can't change any of them (the
+        // snapshot is frozen). `x_on`/`y_on` are also per-turn and drive the
+        // recall gate below.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -724,6 +762,7 @@ pub fn run_voice_turn(
                         insight_mode,
                         state.model_config.pde_enabled(),
                         y_on,
+                        x_on,
                     ).await)
                 } else {
                     None
@@ -1272,6 +1311,7 @@ mod tests {
             effects: Vec::new(),
             needs: None,
             situation: Vec::new(),
+            limits: Vec::new(),
             story: None,
             created_at: Utc::now(),
         }
@@ -1422,6 +1462,61 @@ mod tests {
             render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
             Some("[他告诉过你的事]\n- 在医院上夜班")
         );
+    }
+
+    #[test]
+    fn bootstrap_renders_the_limits_last() {
+        let block = "[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝";
+        let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
+        s.effects = vec![cigarette()];
+        s.limits = vec!["- 不要叫他宝宝".into()];
+        let rendered = render_bootstrap(&s, OPEN_GATE, Habits::default()).unwrap();
+        assert!(rendered.contains("\n\n[身体状态]\n"), "{rendered}");
+        assert!(rendered.ends_with(&format!("\n\n{block}")), "{rendered}");
+
+        let mut alone = snapshot(&[], None);
+        alone.limits = vec!["- 不要叫他宝宝".into()];
+        assert_eq!(
+            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            Some(block)
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn assemble_bootstrap_reads_the_limits_with_the_shared_layer_on(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        let metadata = serde_json::json!({ "domain": "limit" });
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Profile,
+                voice,
+                user_id,
+                None,
+                "不要叫他宝宝",
+                &[0.5_f32; 512],
+                Some("preference"),
+                Some(&metadata),
+            )
+            .await
+            .unwrap();
+
+        for (shared_on, expected) in [(true, vec!["- 不要叫他宝宝"]), (false, vec![])] {
+            let (snapshot, complete) = assemble_bootstrap(
+                &pool,
+                user_id,
+                instance_id,
+                voice,
+                InsightMode::Off,
+                true,
+                true,
+                shared_on,
+            )
+            .await;
+            assert!(complete);
+            assert_eq!(snapshot.limits, expected);
+        }
     }
 
     #[test]
@@ -3874,6 +3969,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
+            true,
         )
         .await;
         assert!(complete);
@@ -3885,6 +3981,7 @@ data: [DONE]\n\n";
             voice,
             InsightMode::Off,
             false,
+            true,
             true,
         )
         .await;
@@ -3918,6 +4015,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
+            true,
         )
         .await;
         assert!(complete);
@@ -3928,6 +4026,7 @@ data: [DONE]\n\n";
             instance_id,
             voice,
             InsightMode::Off,
+            true,
             true,
             true,
         )
@@ -3943,6 +4042,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
+            true,
         )
         .await;
         assert!(complete);
@@ -3955,6 +4055,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
+            true,
         )
         .await;
         assert!(complete, "a skipped layer is still a success");
@@ -3991,6 +4092,7 @@ data: [DONE]\n\n";
                 InsightMode::Off,
                 true,
                 relationship_on,
+                true,
             )
             .await;
             assert!(complete);

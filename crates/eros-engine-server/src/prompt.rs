@@ -2165,6 +2165,18 @@ pub(crate) fn user_action_context(
     )
 }
 
+/// `[limits]`: what the user told any of their personas not to do, and how
+/// they want to be addressed. `None` with no line. Appended to a finished
+/// system prompt, so every template carries it.
+pub(crate) fn limits_block(lines: &[String]) -> Option<String> {
+    (!lines.is_empty()).then(|| {
+        format!(
+            "[limits]\n他说过的界限（照着做，不要主动提起）：\n{}",
+            lines.join("\n")
+        )
+    })
+}
+
 // ── Message reactions (spec 2026-10-05-message-reactions-design.md §6) ─────
 
 /// One reacted message as `[reactions]` renders it: her own message the
@@ -15420,6 +15432,15 @@ mod tests {
         assert_eq!(
             ask_strip_outcomes(2, Wearer::Female),
             ("脱到只剩内衣", "不脱")
+        );
+    }
+
+    #[test]
+    fn the_limits_block_is_pinned() {
+        assert_eq!(limits_block(&[]), None);
+        assert_eq!(
+            limits_block(&["- 不要叫他宝宝".into(), "- 不要提他的前任".into()]).as_deref(),
+            Some("[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任")
         );
     }
 }
