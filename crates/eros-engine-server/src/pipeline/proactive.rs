@@ -1328,9 +1328,11 @@ async fn store(
 pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMessage>, AppError> {
     let prep = prepare(state, &g).await?;
     let model_for_audit = prep.chat_req.model.clone();
-    let resp = match state.openrouter.execute(prep.chat_req.clone()).await {
-        Ok(r) => r,
-        Err(e) => {
+    let limit = state.model_config.task_timeout(CHAT_TASK);
+    let call = state.openrouter.execute(prep.chat_req.clone());
+    let resp = match super::within(limit, call).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             tracing::warn!(
                 session_id = %g.session_id,
                 occasion = g.occasion.name(),
@@ -1342,6 +1344,20 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
                 }
                 other => AttemptFailure::from_llm_error(CHAT_TASK, &model_for_audit, other),
             };
+            return Err(AppError::Upstream(Box::new(failure)));
+        }
+        Err(limit) => {
+            tracing::warn!(
+                session_id = %g.session_id,
+                occasion = g.occasion.name(),
+                "proactive message: companion call timed out after {limit:?}"
+            );
+            let failure = AttemptFailure::Gateway(eros_engine_llm::failure::GatewayError {
+                task: CHAT_TASK.into(),
+                model: Some(model_for_audit),
+                kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
+                message: format!("companion call timeout after {}s", limit.as_secs()),
+            });
             return Err(AppError::Upstream(Box::new(failure)));
         }
     };

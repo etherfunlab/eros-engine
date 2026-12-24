@@ -85,6 +85,18 @@ use crate::error::AppError;
 /// alternative: without this, the turn stalls AND the connection is stuck.
 const AUDIT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// `call` under `limit` when there is one. `Err` carries the limit that
+/// elapsed.
+pub(crate) async fn within<F: std::future::Future>(
+    limit: Option<std::time::Duration>,
+    call: F,
+) -> Result<F::Output, std::time::Duration> {
+    match limit {
+        Some(limit) => tokio::time::timeout(limit, call).await.map_err(|_| limit),
+        None => Ok(call.await),
+    }
+}
+
 /// One LLM generation, as the call site knows it. Five loose fields rather
 /// than a `&ChatResponse`: four streaming arms never own one, and two of them
 /// used to synthesise a fake with an empty `reply` purely to satisfy this

@@ -451,7 +451,39 @@ async fn generate_reply_text(
     // tones.
     chat_req.tone = Some(eros_engine_core::tone::Tone::Default.as_str().into());
     let model_for_audit = chat_req.model.clone();
-    match state.openrouter.execute(chat_req).await {
+    let limit = state.model_config.task_timeout(CHAT_TASK);
+    let called = crate::pipeline::within(limit, state.openrouter.execute(chat_req)).await;
+    // A chain error already carries every hop; anything else, an elapsed
+    // deadline included, becomes one recorded attempt — same salvage as the
+    // affinity evaluator.
+    let answered = match called {
+        Ok(Ok(resp)) => Ok(resp),
+        Ok(Err(e)) => {
+            tracing::warn!("image_edit text half: companion call failed: {e}");
+            Err(match &e {
+                eros_engine_llm::LlmError::Chain { failures } if !failures.is_empty() => {
+                    failures.clone()
+                }
+                other => vec![eros_engine_llm::failure::AttemptFailure::from_llm_error(
+                    CHAT_TASK,
+                    &model_for_audit,
+                    other,
+                )],
+            })
+        }
+        Err(limit) => {
+            tracing::warn!("image_edit text half: companion call timed out after {limit:?}");
+            Err(vec![eros_engine_llm::failure::AttemptFailure::Gateway(
+                eros_engine_llm::failure::GatewayError {
+                    task: CHAT_TASK.into(),
+                    model: Some(model_for_audit),
+                    kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
+                    message: format!("companion call timeout after {}s", limit.as_secs()),
+                },
+            )])
+        }
+    };
+    match answered {
         Ok(resp) => {
             let generation_id = record_generation(
                 &state.pool,
@@ -487,20 +519,7 @@ async fn generate_reply_text(
                 injected_tags,
             }
         }
-        Err(e) => {
-            tracing::warn!("image_edit text half: companion call failed: {e}");
-            // A chain error already carries every hop; anything else becomes
-            // one recorded attempt — same salvage as the affinity evaluator.
-            let failures = match &e {
-                eros_engine_llm::LlmError::Chain { failures } if !failures.is_empty() => {
-                    failures.clone()
-                }
-                other => vec![eros_engine_llm::failure::AttemptFailure::from_llm_error(
-                    CHAT_TASK,
-                    &model_for_audit,
-                    other,
-                )],
-            };
+        Err(failures) => {
             let (llm_attempts, gateway_errors) = split_failures(&failures);
             TextOutcome {
                 reply: None,

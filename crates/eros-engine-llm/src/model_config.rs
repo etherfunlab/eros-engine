@@ -7088,13 +7088,14 @@ filter_prompt = "   "
     fn timeout_secs_overrides_the_default_on_any_task() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.pde_wardrobe]\nmodel = \"m\"\ntimeout_secs = 40\n\
-             [tasks.profile_rebuild]\nmodel = \"m\"\ntimeout_secs = 7\n",
+             [tasks.world_reply]\nmodel = \"m\"\ntimeout_secs = 7\n",
         )
         .unwrap();
         let secs = |n| Some(std::time::Duration::from_secs(n));
         assert_eq!(cfg.task_timeout("pde_wardrobe"), secs(40));
-        assert_eq!(cfg.task_timeout("profile_rebuild"), secs(7));
+        assert_eq!(cfg.task_timeout("world_reply"), secs(7));
         assert_eq!(cfg.task_timeout("chat_vision"), secs(15));
+        assert_eq!(cfg.task_timeout("world_comment"), None);
     }
 
     #[test]
