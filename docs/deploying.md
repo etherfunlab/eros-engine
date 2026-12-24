@@ -97,7 +97,7 @@ docker compose up -d engine
 
 **Upgrading an existing deployment across v1.6.x–v1.7.2?** That range is a four-release chain whose migrations are each safe only against the code one hop earlier — skipping a hop breaks live traffic for the length of the rollout (lost writes on some paths, failed reads on others). Read [migrating/v1-7-2-llm-generations.md](migrating/v1-7-2-llm-generations.md) before jumping versions. (Fresh installs are exempt.)
 
-**Upgrading from before v3.1.4?** The baseline holds the v3.1.5 schema, and `migrate` refuses a database whose migration history stops earlier. Upgrade to v3.1.5 first, then to the current release. See [migrating/v3-2-0-migration-baseline.md](migrating/v3-2-0-migration-baseline.md).
+**Upgrading from before v3.2.1?** The baseline holds the v3.2.2 schema, and `migrate` refuses a database whose migration history stops before `0103`, the last migration of v3.2.1 and v3.2.2. Upgrade to v3.2.2 and run its migrations first, then to the current release; a database older than v3.1.4 goes through v3.1.5 on the way, and one older than v2.3.1 through v2.3.1 before that. See [migrating/v3-3-migration-baseline.md](migrating/v3-3-migration-baseline.md).
 
 At least one auth source must be wired — `SUPABASE_URL` (or `SUPABASE_JWKS_URL`) for asymmetric JWKS validation, or a non-empty legacy `SUPABASE_JWT_SECRET`. With neither, the engine refuses to boot — by design, so a misconfigured deploy fails loudly instead of silently rejecting every request.
 
@@ -282,12 +282,7 @@ Operational switches, all optional:
 [Relations between personas](world-system.md#relations-between-personas) are
 the one part that needs none of this: every chat turn makes one small read for
 the texts a client wrote, and the prompt changes only when there is one. What
-grew between the personas follows the switches above. Migrations `0102` and
-`0103` hold the round's wait and the three relation tables; run `migrate`
-before starting the image that carries them. Without them a reply reads no
-relations and logs a warning, director and story rounds fail, the relations
-routes answer `500`, and the erase route fails after committing its tombstone
-(a repeat call once the tables exist completes the erasure). See the [v3.2.1
+grew between the personas follows the switches above. See the [v3.2.1
 migration guide](migrating/v3-2-1-persona-relations-and-world-rounds.md).
 
 Cost shape: one director call per enrolled owner per `interval_hours`, with
@@ -316,7 +311,6 @@ keep an owner idle, delete its `engine.world_enrollments` row. Details, data mod
   - Migration `0093` creates `engine.chat_scene_state`, one row per persona instance holding her place and her last outfit. Chat turns read it with the two tasks on or off; pictures write her outfit to it, and the two tasks her place. Run `migrate` before starting the image that carries it: without the table, chat turns run without a carried place or outfit, a secretary row that has a place to store is lost, archiving a relationship fails, and the erase route fails after committing its tombstone (a repeat call once the table exists completes the erasure). See the [v2.9.5 migration guide](migrating/v2-9-5-turn-facts-and-scene-state.md).
   - Rolling the feature back is a config deploy that removes the two `filter_prompt`s; the table can stay.
 - **Life events:** the events of a persona's day are rows of `engine.persona_events` ([life events and needs](life-events-needs.md)).
-  - Migration `0101` renames the stored rows of kind `asleep` to `napping` (`UPDATE engine.persona_events SET kind = 'napping' WHERE kind = 'asleep'`). Run `migrate` before starting the image that carries it: that image skips a row still named `asleep` as an unknown kind, and an older image skips a `napping` row the same way. See the [v3.2.0 migration guide](migrating/v3-2-0-need-system-2-0-and-sleep.md).
 - **Migrations `0104` to `0108`:** stop every v3.2 instance and make a backup before you run `migrate`, and start v3.3 only after it. All five run in one `migrate`. Follow the steps in [The upgrade, in order](migrating/v3-3-insight-3-0.md#the-upgrade-in-order); the guides for [memory](migrating/v3-3-memory-3-0.md) and [the judge](migrating/v3-3-pde-2-0.md) cover what else changes.
   - `0107` drops the eleven tables of the fact ledger and the insight profiles with their rows, and nothing is converted into views. Back them up first: there is no way back to a v3.2 image without restoring them. `0105` deletes rows too, the shared raw lines and the stored situation and health memories of archived sessions, so back up `engine.companion_memories` as well to keep those. An object of the deployment's own that depends on one of them, or on `engine.fact_norm`, stops the migration.
   - A v3.2 instance on the migrated schema still answers, with warnings: its prompts carry no profile and no `[character_state]` lines and take the widest history window, it writes shared raw lines and shared situation rows that nothing cleans up, its voice bootstrap never freezes, archiving a relationship fails, and the erase route fails after committing its tombstone.

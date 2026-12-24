@@ -1987,8 +1987,10 @@ pub async fn send_message_stream(
                         m.metadata.as_ref(),
                     )
                 });
-                // The levels the reply was written with: those of the state
-                // the row stored, else her state folded to the row (spec
+                // Her levels at this turn, only while the judge is on (it is
+                // what stores a state): those the row stored, else her last
+                // stored state before the row folded forward to it, and none
+                // where no state is stored (spec
                 // 2026-12-20-need-system-2-0-design.md §8).
                 let needs = if state.model_config.pde_enabled() {
                     use eros_engine_core::needs::{self, Stored};

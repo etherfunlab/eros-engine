@@ -24,12 +24,13 @@
    whose result on an empty database is exactly theirs, with the one seed
    row the chain carries.
 3. **v3.3's own migrations stay incremental files:** `0104` (generation
-   timing), `0105` (memory layers), `0106` (views), `0107` (retirement). A
+   timing), `0105` (memory layers), `0106` (views), `0107` (retirement), `0108`
+   (`0108_views_presses_after.sql`). A
    fresh database therefore creates the tables `0107` drops and then drops
    them. That is the rule the v3.2.0 design set, and it keeps the upgrade
    path and the fresh path on the same files.
 4. **A database upgrades directly from v3.2.1 or v3.2.2.** Its history is
-   collapsed onto the new baseline row, then 0104–0107 run. A database whose
+   collapsed onto the new baseline row, then 0104–0108 run. A database whose
    history stops before 0103 is refused with the instruction to upgrade to
    v3.2.2 and run its migrations first.
 5. The data-touching statements of 0101–0103 are not carried into the
@@ -47,17 +48,17 @@ its migrations first.*
 `migrate.rs`'s tests, rewritten against the new floor as the v3.2.0 design
 rewrote them:
 
-- Fresh: the applied versions are `[0, 104, 105, 106, 107]`.
+- Fresh: the applied versions are `[0, 104, 105, 106, 107, 108]`.
 - Upgrade from v3.2.2, end to end: the baseline body executed on a bare
   database, `_sqlx_migrations` stubbed with row 0 under a foreign checksum
   and rows 101–103, then `migrate`: rows 1–103 are gone, row 0 carries the
-  embedded checksum, 0104–0107 are applied.
+  embedded checksum, 0104–0108 are applied.
 - Refusals, untouched: a history that stops at 0102; a history collapsed by
   v3.2.0 that stops at 0101; a pre-v3.1.4 history; a failed row under the
   floor.
 - Idempotence, the guard, the foreign-key-index test and the
   no-schema-pinned-vector test keep running against the new baseline.
-- The tests of 0104–0107 build their database from the baseline alone.
+- The tests of 0104–0108 build their database from the baseline alone.
 
 ## 4. Rollout
 
