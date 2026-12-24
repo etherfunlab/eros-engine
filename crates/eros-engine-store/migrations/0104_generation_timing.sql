@@ -12,7 +12,11 @@ ALTER TABLE engine.llm_generations
 ALTER TABLE engine.companion_decision_events
     DROP CONSTRAINT companion_decision_events_status_check,
     ADD CONSTRAINT companion_decision_events_status_check CHECK (status = ANY (ARRAY[
-        'ok','empty','parse_error','timeout','error','upstream_error','gateway_error','not_asked']));
+        'ok','empty','parse_error','timeout','error','upstream_error','gateway_error','not_asked']))
+        NOT VALID;
+
+ALTER TABLE engine.companion_decision_events
+    VALIDATE CONSTRAINT companion_decision_events_status_check;
 
 ALTER TABLE engine.relationship_scan_events
     ADD COLUMN reject text;

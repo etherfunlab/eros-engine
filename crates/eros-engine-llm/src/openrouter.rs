@@ -2378,7 +2378,7 @@ mod tests {
                 serde_json::json!({"model": "p"}),
             ))
             .respond_with(
-                ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(300)),
+                ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(600)),
             )
             .expect(1)
             .mount(&server)
@@ -2387,7 +2387,11 @@ mod tests {
             .and(wiremock::matchers::body_partial_json(
                 serde_json::json!({"model": "f1"}),
             ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(80))
+                    .set_body_json(ok_response()),
+            )
             .expect(1)
             .mount(&server)
             .await;
@@ -2404,7 +2408,11 @@ mod tests {
             })
             .await
             .expect("fallback succeeds");
-        assert!(resp.duration_ms < 250, "got {}", resp.duration_ms);
+        assert!(
+            resp.duration_ms >= 60 && resp.duration_ms < 500,
+            "got {}",
+            resp.duration_ms
+        );
     }
 
     #[tokio::test]
@@ -5451,6 +5459,77 @@ data: [DONE]\n\n";
             body["stream"], true,
             "structural key untouched by the merge"
         );
+    }
+
+    #[tokio::test]
+    async fn a_models_rule_applies_on_the_streamed_path() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(&["a/x"], serde_json::json!({"a": 1}))]);
+        let req = ChatRequest {
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            max_tokens: 5,
+            ..Default::default()
+        };
+        for model in ["a/x", "b/y"] {
+            let _stream = client.execute_stream_as(&req, model).await.unwrap();
+        }
+        let sent = mock.received_requests().await.unwrap();
+        let listed: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        let other: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(listed["model"], "a/x");
+        assert_eq!(listed["a"], 1);
+        assert_eq!(other["model"], "b/y");
+        assert!(other.get("a").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_models_rule_applies_on_the_vision_path() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(&["a/x"], serde_json::json!({"a": 1}))]);
+        for model in ["a/x", "b/y"] {
+            client
+                .execute_vision(VisionRequest {
+                    model: model.into(),
+                    fallback_model: vec![],
+                    system_prompt: "describe".into(),
+                    image_url: "https://example.com/a.png".into(),
+                    caption: None,
+                    temperature: 0.2,
+                    max_tokens: 5,
+                    sampling: Default::default(),
+                    task: None,
+                })
+                .await
+                .unwrap();
+        }
+        let sent = mock.received_requests().await.unwrap();
+        let listed: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+        let other: serde_json::Value = serde_json::from_slice(&sent[1].body).unwrap();
+        assert_eq!(listed["model"], "a/x");
+        assert_eq!(listed["a"], 1);
+        assert_eq!(other["model"], "b/y");
+        assert!(other.get("a").is_none());
     }
 
     #[tokio::test]

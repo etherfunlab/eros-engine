@@ -30,6 +30,9 @@ pub mod world;
 pub(crate) mod world_pairs;
 pub mod world_town;
 
+use eros_engine_llm::model_config::{
+    ModelConfig, ACTIVITY_JUDGE_TASK, ARC_REWRITE_TASK, DREAMING_SCAN_TASK,
+};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::Affinity;
@@ -95,6 +98,71 @@ pub(crate) async fn within<F: std::future::Future>(
         Some(limit) => tokio::time::timeout(limit, call).await.map_err(|_| limit),
         None => Ok(call.await),
     }
+}
+
+/// Refuse a deadline under which a job can outlive the claim it runs under,
+/// which hands work still running to a second worker. A job's worst case is
+/// every call it makes under one claim, each running to its deadline.
+///
+/// A queued chat turn needs no entry: `chat_queue.generation_timeout` bounds
+/// the whole drive, and its claim is reaped only after that.
+pub(crate) fn validate_claim_bound_deadlines(cfg: &ModelConfig) -> Result<(), String> {
+    let secs = |task| cfg.deadline(task).as_secs();
+    let scan = (DREAMING_SCAN_TASK, secs(DREAMING_SCAN_TASK));
+    let arc = (ARC_REWRITE_TASK, secs(ARC_REWRITE_TASK));
+    // A backfill segment holds one claim through its scan call and an arc
+    // rewrite; the longer deadline of the two is the one named.
+    let (longer, shorter) = if arc.1 > scan.1 {
+        (arc, scan)
+    } else {
+        (scan, arc)
+    };
+    // (task, deadline, calls of it, seconds of other calls, window, claim)
+    let jobs = [
+        (
+            longer.0,
+            longer.1,
+            1,
+            shorter.1,
+            crate::state::DEFAULT_DREAMING_CLAIM_STALE_SECS,
+            "relationship scan",
+        ),
+        // The sweeper claims a whole batch at once and works through it.
+        (
+            story::STORY_TASK,
+            secs(story::STORY_TASK),
+            story::STORY_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            0,
+            story::STORY_CLAIM_STALE.as_secs(),
+            "story batch",
+        ),
+        (
+            world::WORLD_TASK,
+            secs(world::WORLD_TASK),
+            world::WORLD_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            0,
+            world::WORLD_CLAIM_STALE.as_secs(),
+            "world batch",
+        ),
+        (
+            ACTIVITY_JUDGE_TASK,
+            secs(ACTIVITY_JUDGE_TASK),
+            1,
+            0,
+            activity::SETTLE_CLAIM_STALE_SECS as u64,
+            "activity settlement",
+        ),
+    ];
+    for (task, value, calls, others, window, claim) in jobs {
+        if value * calls + others >= window {
+            let largest = (window - 1).saturating_sub(others) / calls;
+            return Err(format!(
+                "[tasks.{task}] timeout_secs = {value} does not fit the {window} s {claim} \
+                 claim; the largest accepted value is {largest}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whole milliseconds since `started`: the clock of a generation record.
@@ -694,5 +762,78 @@ mod generation_record_tests {
             .await
             .unwrap();
         assert_eq!(rows, 0);
+    }
+}
+
+#[cfg(test)]
+mod claim_deadline_tests {
+    use super::*;
+
+    fn with_deadline(task: &str, secs: u64) -> ModelConfig {
+        ModelConfig::from_toml_str(&format!(
+            "[tasks.{task}]\nmodel = \"p/m\"\ntimeout_secs = {secs}\n"
+        ))
+        .unwrap()
+    }
+
+    fn refusal(task: &str, secs: u64) -> String {
+        validate_claim_bound_deadlines(&with_deadline(task, secs)).unwrap_err()
+    }
+
+    #[track_caller]
+    fn accepts(task: &str, secs: u64) {
+        assert_eq!(
+            validate_claim_bound_deadlines(&with_deadline(task, secs)),
+            Ok(()),
+            "{task} = {secs}"
+        );
+    }
+
+    #[test]
+    fn default_deadlines_fit_every_claim() {
+        let cfg = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(validate_claim_bound_deadlines(&cfg), Ok(()));
+    }
+
+    /// The scan call and an arc rewrite share the 600 s claim.
+    #[test]
+    fn a_scan_deadline_past_its_claim_refuses_boot() {
+        let err = refusal("dreaming_scan", 900);
+        for part in ["[tasks.dreaming_scan]", "900", "600", "479"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        assert!(refusal("dreaming_scan", 480).contains("dreaming_scan"));
+        accepts("dreaming_scan", 479);
+        assert!(refusal("arc_rewrite", 480).contains("[tasks.arc_rewrite]"));
+        accepts("arc_rewrite", 479);
+    }
+
+    /// Eight stories, two tries each, inside 1800 s.
+    #[test]
+    fn a_story_director_deadline_that_overruns_the_batch_window_refuses_boot() {
+        let err = refusal("world_stories_director", 113);
+        for part in ["[tasks.world_stories_director]", "113", "1800", "112"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("world_stories_director", 112);
+    }
+
+    /// Five owners, two tries each, inside 1800 s.
+    #[test]
+    fn a_world_director_deadline_that_overruns_the_batch_window_refuses_boot() {
+        let err = refusal("world_director", 180);
+        for part in ["[tasks.world_director]", "180", "1800", "179"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("world_director", 179);
+    }
+
+    #[test]
+    fn an_activity_judge_deadline_past_the_settlement_takeover_refuses_boot() {
+        let err = refusal("activity_judge", 120);
+        for part in ["[tasks.activity_judge]", "120", "119"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("activity_judge", 119);
     }
 }

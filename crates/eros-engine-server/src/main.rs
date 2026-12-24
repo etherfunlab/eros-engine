@@ -408,6 +408,10 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     if let Err(msg) = model_config.validate_timeouts() {
         anyhow::bail!(msg);
     }
+    // A job's calls must end before its claim is taken over.
+    if let Err(msg) = pipeline::validate_claim_bound_deadlines(&model_config) {
+        anyhow::bail!(msg);
+    }
 
     // The floors of memory recall (spec 2026-12-22-memory-recall-cleanup-
     // design.md §5.3). After validate_providers: it compares the calibration

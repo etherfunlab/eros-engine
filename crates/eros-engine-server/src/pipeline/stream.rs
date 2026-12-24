@@ -11643,7 +11643,7 @@ data: [DONE]\n\n";
                 300,
                 r#"{"choices":[{"delta":{"content":"hi"}}],"id":"gen-timed","model":"primary"}"#,
             ),
-            (50, "[DONE]"),
+            (300, "[DONE]"),
         ])
         .await;
 
@@ -11706,6 +11706,10 @@ data: [DONE]\n\n";
         let duration_ms = duration_ms.expect("duration_ms");
         assert!(first_token_ms >= 350, "got {first_token_ms}");
         assert!(duration_ms >= first_token_ms, "got {duration_ms}");
+        assert!(
+            duration_ms >= first_token_ms + 100,
+            "got {first_token_ms} then {duration_ms}"
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
