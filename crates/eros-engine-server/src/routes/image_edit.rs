@@ -1748,6 +1748,14 @@ mod tests {
         assert_eq!(role, "user");
         assert_eq!(content, "换套衣服", "stored trimmed");
         assert_eq!(quote, Some(mid.to_string()));
+        let marker: serde_json::Value = sqlx::query_scalar(
+            "SELECT metadata -> 'image_edit' FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(instruction_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(marker, json!(true));
 
         // The image row hangs off the instruction, not the source's turn.
         let row_umid: Option<Uuid> =

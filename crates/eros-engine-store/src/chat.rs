@@ -2029,7 +2029,9 @@ impl<'a> ChatRepo<'a> {
     /// instruction row and the assistant row. The assistant row follows via
     /// `insert_assistant_batch` (which bumps `last_active_at`); its own
     /// `now()` lands after the LLM call, so the two rows' `sent_at` ordering
-    /// needs no manual nudge here.
+    /// needs no manual nudge here. The row's `metadata.image_edit` marks it as
+    /// an instruction to the image model, which the reader of views passes
+    /// over.
     pub async fn insert_instruction_row(
         &self,
         session_id: Uuid,
@@ -2042,7 +2044,7 @@ impl<'a> ChatRepo<'a> {
         )
         .bind(session_id)
         .bind(instruction)
-        .bind(serde_json::json!({ "reply_to_message_id": source_message_id }))
+        .bind(serde_json::json!({ "reply_to_message_id": source_message_id, "image_edit": true }))
         .fetch_one(self.pool)
         .await
     }
@@ -2085,7 +2087,7 @@ impl<'a> ChatRepo<'a> {
         )
         .bind(session_id)
         .bind(instruction)
-        .bind(serde_json::json!({ "reply_to_message_id": source_message_id }))
+        .bind(serde_json::json!({ "reply_to_message_id": source_message_id, "image_edit": true }))
         .fetch_one(&mut *tx)
         .await?;
         insert_assistant_row_in_tx(&mut tx, session_id, user_message_id, row).await?;
@@ -8505,5 +8507,54 @@ mod tests {
                 .is_none(),
             "an opener yields to an event that landed after its request began"
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_instruction_row_is_marked_and_is_no_line(pool: PgPool) {
+        let session = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let typed = seed_row(&pool, session.id, "user", "看看你", 1, None, None).await;
+        let picture = seed_row(&pool, session.id, "assistant", "好呀", 2, None, None).await;
+
+        let alone = repo
+            .insert_instruction_row(session.id, "换套衣服", picture)
+            .await
+            .unwrap();
+        let row = AssistantInsert {
+            id: Uuid::new_v4(),
+            content: "给你".into(),
+            assistant_action_type: "reply".into(),
+            continues_from_message_id: None,
+            truncated: false,
+            generation_id: None,
+            filter_audit: None,
+            metadata: None,
+            llm_attempts: None,
+            gateway_errors: None,
+            speaker_session_id: None,
+        };
+        let with_picture = repo
+            .insert_instruction_turn(session.id, "换个背景", picture, &row)
+            .await
+            .unwrap();
+
+        for id in [alone, with_picture] {
+            let metadata: serde_json::Value =
+                sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                metadata,
+                serde_json::json!({"reply_to_message_id": picture, "image_edit": true})
+            );
+        }
+
+        let lines = crate::user_view::UserViewRepo { pool: &pool }
+            .unread_lines(session.user_id, 10)
+            .await
+            .unwrap();
+        assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [typed]);
     }
 }
