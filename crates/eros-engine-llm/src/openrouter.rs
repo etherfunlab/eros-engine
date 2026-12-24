@@ -528,8 +528,8 @@ fn strip_url(e: reqwest::Error, byok: bool) -> reqwest::Error {
 /// 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3). Each of
 /// `tasks` and `tones` matches anything when absent and otherwise requires
 /// an exact, case-sensitive name match. `models` compares the same way with
-/// the model id as configured in the chain, and an empty list also matches
-/// anything. The three are ANDed.
+/// `model`, the bare id the wire body carries (no `@provider` suffix), and an
+/// empty list also matches anything. The three are ANDed.
 fn rule_matches(
     rule: &crate::model_config::BodyRule,
     task: Option<&str>,
@@ -1079,7 +1079,7 @@ impl OpenRouterClient {
                     .unwrap_or(&[]),
             };
             if let Some(map) = body.as_object_mut() {
-                apply_body_rules(map, rules, Some(task), None, model);
+                apply_body_rules(map, rules, Some(task), None, &bare_model);
             }
             let mut builder = ep.http.post(ep.url).bearer_auth(ep.api_key);
             if let Some(h) = ep.headers {
@@ -1241,14 +1241,14 @@ impl OpenRouterClient {
         }
         let resp = if rules
             .iter()
-            .any(|r| rule_matches(r, req_task, req_tone, model))
+            .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
         {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone, model);
+            apply_body_rules(map, rules, req_task, req_tone, &bare_model);
             builder.json(&v).send().await?
         } else {
             builder.json(&wire).send().await?
@@ -1410,14 +1410,14 @@ impl OpenRouterClient {
         }
         let resp = if rules
             .iter()
-            .any(|r| rule_matches(r, req_task, req_tone, model))
+            .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
         {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone, model);
+            apply_body_rules(map, rules, req_task, req_tone, &bare_model);
             builder
                 .json(&v)
                 .send()
@@ -1824,6 +1824,47 @@ mod tests {
         let empty = model_rule(&[], serde_json::json!({"a": 1}));
         assert!(rule_matches(&absent, None, None, "anything"));
         assert!(rule_matches(&empty, None, None, "anything"));
+    }
+
+    #[tokio::test]
+    async fn a_models_rule_matches_the_bare_id_of_a_suffixed_chain_entry() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let mut providers = std::collections::HashMap::new();
+        providers.insert(
+            "venice".to_string(),
+            crate::provider::ProviderEndpoint {
+                base_url: format!("{}/api/v1/chat/completions", mock.uri()),
+                api_key: "vk".into(),
+                headers: reqwest::header::HeaderMap::new(),
+                body_rules: vec![
+                    model_rule(&["x/y"], serde_json::json!({"bare": true})),
+                    model_rule(&["x/y@venice"], serde_json::json!({"suffixed": true})),
+                ],
+            },
+        );
+        let client = OpenRouterClient::with_base_url("k".into(), "http://unused".into())
+            .with_providers(providers);
+        client
+            .execute(ChatRequest {
+                model: "x/y@venice".into(),
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_tokens: 5,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(&mock.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(body["model"], "x/y");
+        assert_eq!(body["bare"], true);
+        assert!(body.get("suffixed").is_none());
     }
 
     #[tokio::test]

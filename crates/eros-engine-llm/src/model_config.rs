@@ -543,8 +543,9 @@ pub struct DefaultConfig {
 /// omitted ⇒ every call, else only a chat reply written in one of the named
 /// tones (spec 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3),
 /// ANDed with `tasks`; `models` omitted or empty ⇒ every model, else only a
-/// request sent for one of the listed model ids, written as in the model chain
-/// (`@provider` suffix included), ANDed with the others; `params` is
+/// request whose wire body carries one of the listed model ids, written bare (no
+/// `@provider` suffix — the rule already sits under its provider), ANDed with
+/// the others; `params` is
 /// TOML→JSON passthrough the engine never interprets. Rules apply in
 /// declaration order; later rules win on key conflicts, and the merged params
 /// win over engine-built wire fields. Structural validation (non-empty params,
