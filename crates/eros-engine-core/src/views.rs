@@ -317,16 +317,24 @@ struct Held {
 }
 
 impl Held {
-    /// Takes the piece unless the view already holds its message at its stance.
+    /// Takes the piece: a new one, or one stronger than the view holds for its
+    /// message at its stance. `false` when nothing changed.
     fn take(&mut self, piece: Cited) -> bool {
         let held = self
             .evidence
-            .iter()
-            .any(|e| e.line.message == piece.line.message && e.stance == piece.stance);
-        if !held {
-            self.evidence.push(piece);
+            .iter_mut()
+            .find(|e| e.line.message == piece.line.message && e.stance == piece.stance);
+        match held {
+            Some(held) if held.strength >= piece.strength => false,
+            Some(held) => {
+                held.strength = piece.strength;
+                true
+            }
+            None => {
+                self.evidence.push(piece);
+                true
+            }
         }
-        !held
     }
 }
 
@@ -714,6 +722,48 @@ mod tests {
     }
 
     #[test]
+    fn a_stronger_piece_on_a_held_message_raises_it() {
+        let (typed, pressed) = (line(1, 'a', 1), line(2, 'b', 1));
+        let held = [view(1, vec![cited(typed, Weak, Support)])];
+        let support = |strength: &str, lines: Value| json!({"op": "support", "view": 1, "strength": strength, "lines": lines});
+
+        let reply = ops(json!([
+            support("strong", json!([1])),
+            support("stated", json!([1])),
+            support("weak", json!([1])),
+            support("stated", json!([1])),
+        ]));
+        let checked = check(&held, &[typed], &[], &reply, &R, &L);
+        assert_eq!(
+            checked.writes,
+            [
+                cite(stored(1), 1, Support, Strong),
+                cite(stored(1), 1, Support, Stated),
+            ]
+        );
+
+        // Line 1 is also the press behind the habit, number 3.
+        let lines = [typed, pressed];
+        let habits = [vec![typed]];
+        for order in [json!([3, 1]), json!([1, 3])] {
+            let reply = ops(
+                json!([{"op": "add", "category": "love", "statement": "用户甲",
+                                    "strength": "stated", "lines": order}]),
+            );
+            let checked = check(&[], &lines, &habits, &reply, &R, &L);
+            let strongest = checked
+                .writes
+                .iter()
+                .filter_map(|write| match write {
+                    Write::Cite { strength, .. } => Some(*strength),
+                    _ => None,
+                })
+                .max();
+            assert_eq!(strongest, Some(Stated), "{order}");
+        }
+    }
+
+    #[test]
     fn the_level_table_row_by_row() {
         assert_eq!(read(&[], &R), (Level::Past, 0, 0, 0));
 
@@ -948,7 +998,7 @@ mod tests {
     fn a_line_a_view_already_holds_is_not_cited_twice() {
         let lines = [line(1, 'a', 1)];
         let views = [view(1, vec![cited(lines[0], Weak, Support)])];
-        let reply = ops(json!([{"op": "support", "view": 1, "strength": "strong", "lines": [1]}]));
+        let reply = ops(json!([{"op": "support", "view": 1, "strength": "weak", "lines": [1]}]));
         let checked = check(&views, &lines, &[], &reply, &R, &L);
         assert_eq!(checked.applied, counts(&[("support", 1)]));
         assert!(checked.writes.is_empty());

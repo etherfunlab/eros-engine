@@ -188,7 +188,7 @@ pub(crate) async fn run_batch(
     };
 
     // A habit counts every press; only one outside an archived session can be
-    // evidence.
+    // evidence, and a habit with none is not shown.
     let (habit_texts, habit_presses): (Vec<String>, Vec<Vec<Line>>) =
         press_habits::habits(&presses)
             .into_iter()
@@ -206,6 +206,7 @@ pub(crate) async fn run_batch(
                     .collect();
                 (habit.text, citable)
             })
+            .filter(|(_, citable): &(String, Vec<Line>)| !citable.is_empty())
             .unzip();
     let input = render_input(
         &views,
@@ -878,19 +879,45 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    /// A button-only french kiss, `days` ago at `hour` UTC.
-    async fn french_kiss(pool: &PgPool, session: Uuid, days: i64, hour: u32) -> Uuid {
+    /// Another session of the persona `session` is with.
+    async fn another_session(pool: &PgPool, session: Uuid, archived: bool) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, archived) \
+             SELECT user_id, instance_id, $2 FROM engine.chat_sessions WHERE id = $1 RETURNING id",
+        )
+        .bind(session)
+        .bind(archived)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A press of `action` with `text` typed beside it, `days` ago at `hour` UTC.
+    async fn press(
+        pool: &PgPool,
+        session: Uuid,
+        action: &str,
+        text: &str,
+        days: i64,
+        hour: u32,
+    ) -> Uuid {
         let day = (Utc::now() - chrono::Duration::days(days)).date_naive();
         sqlx::query_scalar(
             "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
-             VALUES ($1, 'user', '', $2, $3) RETURNING id",
+             VALUES ($1, 'user', $2, $3, $4) RETURNING id",
         )
         .bind(session)
-        .bind(json!({"action": {"type": "french_kiss"}}))
+        .bind(text)
+        .bind(json!({"action": {"type": action}}))
         .bind(day.and_hms_opt(hour, 0, 0).unwrap().and_utc())
         .fetch_one(pool)
         .await
         .unwrap()
+    }
+
+    /// A button-only french kiss.
+    async fn french_kiss(pool: &PgPool, session: Uuid, days: i64, hour: u32) -> Uuid {
+        press(pool, session, "french_kiss", "", days, hour).await
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -905,6 +932,9 @@ pub(crate) mod tests {
         french_kiss(&pool, a, 9, 9).await;
         let b_first = french_kiss(&pool, b, 10, 10).await;
         french_kiss(&pool, c, 10, 11).await;
+        // Earlier than B's other press that day, in a session since archived.
+        let b_gone = another_session(&pool, b, true).await;
+        french_kiss(&pool, b_gone, 10, 7).await;
         let llm = MockServer::start().await;
         let reply = json!({"ops": [{"op": "add", "category": "kink", "statement": "用户喜欢深吻",
                                     "strength": "strong", "lines": [4]}]});
@@ -915,7 +945,7 @@ pub(crate) mod tests {
 
         let (_, message, _) = sent(&llm).await;
         assert!(
-            message.contains("\n\n【按钮习惯】\n[4] 和 AI 舌吻：提出 6 次，分 2 天"),
+            message.contains("\n\n【按钮习惯】\n[4] 和 AI 舌吻：提出 7 次，分 2 天"),
             "{message}"
         );
         let stored = UserViewRepo { pool: &pool }.evidence(user).await.unwrap();
@@ -933,6 +963,95 @@ pub(crate) mod tests {
         let read = confidence(&pieces, &rule);
         assert_eq!((read.level, read.strong), (Level::Mid, 0));
         assert_eq!(events(&pool).await[0].lines, 3);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_habit_with_no_citable_press_is_not_shown(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        let live = persona_session(&pool, user, false).await;
+        let gone = persona_session(&pool, user, true).await;
+        // The archived habit has the more presses, so it would be listed first.
+        for hour in 8..11 {
+            french_kiss(&pool, gone, 10, hour).await;
+            french_kiss(&pool, gone, 9, hour).await;
+        }
+        let mut teases = Vec::new();
+        for (days, hour) in [(10, 8), (10, 9), (10, 10), (9, 8), (9, 9)] {
+            teases.push(press(&pool, live, "tease", "", days, hour).await);
+        }
+        let llm = MockServer::start().await;
+        let reply = json!({"ops": [{"op": "add", "category": "kink", "statement": "用户爱挑逗",
+                                    "strength": "weak", "lines": [4]}]});
+        answer(&llm, MODEL, "gen-habit", &reply.to_string()).await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Ok);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(
+            message.contains("【按钮习惯】\n[4] 挑逗 AI：提出 5 次"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("舌吻") && !message.contains("[5]"),
+            "{message}"
+        );
+        let mut cited: Vec<Uuid> = UserViewRepo { pool: &pool }
+            .evidence(user)
+            .await
+            .unwrap()
+            .iter()
+            .map(|e| e.message_id)
+            .collect();
+        cited.sort();
+        let mut expected = [teases[0], teases[3]];
+        expected.sort();
+        assert_eq!(cited, expected);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_habit_cited_before_its_typed_line_does_not_cap_that_line(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        let a = persona_session(&pool, user, false).await;
+        // Past the first batch: only the habit can cite it in the first run.
+        let spoken = press(&pool, a, "french_kiss", "吻我", 10, 8).await;
+        for (days, hour) in [(10, 9), (9, 8), (9, 9), (9, 10)] {
+            french_kiss(&pool, a, days, hour).await;
+        }
+        let strength_of_spoken = || async {
+            UserViewRepo { pool: &pool }
+                .evidence(user)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|e| e.message_id == spoken)
+                .map(|e| e.strength)
+        };
+
+        let llm = MockServer::start().await;
+        let reply = json!({"ops": [{"op": "add", "category": "kink", "statement": "用户喜欢深吻",
+                                    "strength": "stated", "lines": [4]}]});
+        answer(&llm, MODEL, "gen-habit", &reply.to_string()).await;
+        assert_eq!(
+            run(&state_with(pool.clone(), &llm, ""), user, 1).await,
+            RunOutcome::Ok
+        );
+        assert_eq!(strength_of_spoken().await.as_deref(), Some("weak"));
+
+        let llm = MockServer::start().await;
+        let reply =
+            json!({"ops": [{"op": "support", "view": 1, "strength": "stated", "lines": [1]}]});
+        answer(&llm, MODEL, "gen-typed", &reply.to_string()).await;
+        assert_eq!(
+            run(&state_with(pool.clone(), &llm, ""), user, 1).await,
+            RunOutcome::Ok
+        );
+        let (_, message, _) = sent(&llm).await;
+        assert!(
+            message.contains("[1] ") && message.contains("用户：吻我"),
+            "{message}"
+        );
+        assert_eq!(strength_of_spoken().await.as_deref(), Some("stated"));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

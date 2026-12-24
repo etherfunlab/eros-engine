@@ -543,14 +543,17 @@ async fn write_views(
             }
             Write::Merge { from, into } => {
                 sqlx::query(
-                    "INSERT INTO engine.user_view_evidence \
+                    "INSERT INTO engine.user_view_evidence AS held \
                          (view_id, message_id, stance, strength) \
                      SELECT k.id, e.message_id, e.stance, e.strength \
                        FROM engine.user_view_evidence e \
                        JOIN engine.user_views g ON g.id = e.view_id AND g.user_id = $1 \
                        JOIN engine.user_views k ON k.id = $3 AND k.user_id = $1 \
                       WHERE e.view_id = $2 AND e.message_id = ANY($4) \
-                     ON CONFLICT DO NOTHING",
+                     ON CONFLICT (view_id, message_id, stance) \
+                     DO UPDATE SET strength = EXCLUDED.strength \
+                      WHERE array_position(ARRAY['weak','strong','stated'], EXCLUDED.strength) \
+                          > array_position(ARRAY['weak','strong','stated'], held.strength)",
                 )
                 .bind(user_id)
                 .bind(from)
@@ -598,11 +601,14 @@ async fn write_views(
                     continue;
                 };
                 let cited = sqlx::query(
-                    "INSERT INTO engine.user_view_evidence \
+                    "INSERT INTO engine.user_view_evidence AS held \
                          (view_id, message_id, stance, strength) \
                      SELECT id, $3, $4, $5 FROM engine.user_views \
                       WHERE id = $2 AND user_id = $1 \
-                     ON CONFLICT DO NOTHING",
+                     ON CONFLICT (view_id, message_id, stance) \
+                     DO UPDATE SET strength = EXCLUDED.strength \
+                      WHERE array_position(ARRAY['weak','strong','stated'], EXCLUDED.strength) \
+                          > array_position(ARRAY['weak','strong','stated'], held.strength)",
                 )
                 .bind(user_id)
                 .bind(view)
@@ -1268,7 +1274,7 @@ mod tests {
         assert!(kept[0].updated_at > v1.updated_at);
         assert_eq!(
             pieces(&pool, user, v1.id).await,
-            [piece(m1, "support", "weak"), piece(m2, "oppose", "weak")]
+            [piece(m1, "support", "strong"), piece(m2, "oppose", "weak")]
         );
         let mut gone = [v2.id, v3.id];
         gone.sort();
@@ -1447,6 +1453,48 @@ mod tests {
         assert_eq!(
             pieces(&pool, user, view.id).await,
             [piece(live, "support", "weak")]
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_repeat_citation_raises_a_stored_strength_and_never_lowers_it(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let line = typed(&pool, session, 1).await;
+        let weak = cite(ViewRef::New(0), line, Stance::Support, Strength::Weak);
+        applied(&pool, user, &[add(0, "甲"), weak], 1).await;
+        let id = view_named(&pool, user, "甲").await.id;
+
+        for (cited, stored, touched) in [
+            (Strength::Strong, "strong", true),
+            (Strength::Strong, "strong", false),
+            (Strength::Stated, "stated", true),
+            (Strength::Weak, "stated", false),
+            (Strength::Strong, "stated", false),
+        ] {
+            let before = view_named(&pool, user, "甲").await.updated_at;
+            let write = cite(ViewRef::Stored(id), line, Stance::Support, cited);
+            applied(&pool, user, &[write], 1).await;
+            assert_eq!(
+                pieces(&pool, user, id).await,
+                [piece(line, "support", stored)],
+                "{cited:?}"
+            );
+            let after = view_named(&pool, user, "甲").await.updated_at;
+            assert_eq!(after > before, touched, "{cited:?}");
+        }
+
+        // A merge brings the stronger piece along.
+        bare_view(&pool, user, "留").await;
+        let kept = view_named(&pool, user, "留").await.id;
+        let weak = cite(ViewRef::Stored(kept), line, Stance::Support, Strength::Weak);
+        let merge = Write::Merge {
+            from: id,
+            into: kept,
+        };
+        applied(&pool, user, &[weak, merge], 1).await;
+        assert_eq!(
+            pieces(&pool, user, kept).await,
+            [piece(line, "support", "stated")]
         );
     }
 
