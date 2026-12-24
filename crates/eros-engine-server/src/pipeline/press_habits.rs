@@ -339,15 +339,11 @@ mod tests {
             presses.extend(days.into_iter().map(|d| press(s, d, kind(k, "accept"))));
         }
         presses.sort_by_key(|p| p.sent_at);
-        let found = habits(&presses);
-        assert_eq!(found.len(), 3);
         assert_eq!(
             habit_lines(&presses),
-            found
-                .iter()
-                .map(|h| format!("- {}", h.text))
-                .collect::<Vec<_>>()
-                .join("\n")
+            "- 让 AI 自己把衣服脱了：提出 6 次，分 6 天；AI 答应 6 次；最近 2026-12-06\n\
+             - 舔 AI：提出 5 次，分 5 天；AI 答应 5 次；最近 2026-12-07\n\
+             - 挑逗 AI：提出 5 次，分 5 天；AI 答应 5 次；最近 2026-12-05"
         );
     }
 

@@ -1291,7 +1291,7 @@ pub(crate) mod tests {
         Mock::given(wiremock::matchers::method("POST"))
             .respond_with(
                 completion(MODEL, "gen-gone", &reply.to_string())
-                    .set_delay(std::time::Duration::from_millis(500)),
+                    .set_delay(std::time::Duration::from_secs(3)),
             )
             .mount(&llm)
             .await;
@@ -1472,6 +1472,54 @@ pub(crate) mod tests {
         assert_eq!(reader(&pool, idle).await, (Some(line_at(1)), 0, false));
         assert_eq!(metadata_rows(&pool, busy).await, 0);
         assert_eq!(metadata_rows(&pool, few).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_sweeper_keeps_to_only_users(pool: PgPool) {
+        let (listed, _, _) = seed_lines(&pool, 2).await;
+        let (other, _, _) = seed_lines(&pool, 2).await;
+        idle_for(&pool, listed, "2 hours").await;
+        // Idle the longest, so first in line were it not left out.
+        idle_for(&pool, other, "3 hours").await;
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, &format!("only_users = [\"{listed}\"]"));
+
+        assert_eq!(
+            sweep_once(&state).await,
+            SweepTally {
+                empty: 1,
+                ..Default::default()
+            }
+        );
+
+        assert_eq!(requests(&llm).await, 1);
+        assert_eq!(metadata_rows(&pool, other).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_view_number_names_the_view_at_that_place(pool: PgPool) {
+        let (user, _, ids) = seed_lines(&pool, 3).await;
+        stored_view(&pool, user, "用户甲", ids[0]).await;
+        let second = stored_view(&pool, user, "用户乙", ids[0]).await;
+        let llm = MockServer::start().await;
+        let reply =
+            json!({"ops": [{"op": "support", "view": 2, "strength": "strong", "lines": [2]}]});
+        answer(&llm, MODEL, "gen-second", &reply.to_string()).await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Ok);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(message.contains("\n2 [love] 用户乙\n"), "{message}");
+        let supported: Vec<Uuid> = UserViewRepo { pool: &pool }
+            .evidence(user)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.message_id == ids[1])
+            .map(|e| e.view_id)
+            .collect();
+        assert_eq!(supported, [second]);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

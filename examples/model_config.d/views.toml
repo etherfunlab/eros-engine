@@ -5,9 +5,9 @@
 # and computes how far the view is trusted; the model gives no level.
 #
 # Remove this entire [tasks.view_extraction] section to turn views off. While
-# it is present, filter_prompt and every key below except only_users are
-# REQUIRED: the engine carries no default for any of them and refuses to boot
-# when one is missing.
+# it is present, filter_prompt and every setting from `batch_lines` down, except
+# `only_users`, is required: the engine carries no default for any of them and
+# refuses to boot when one is missing.
 [tasks.view_extraction]
 model_preset = "analysis"
 temperature = 0.2

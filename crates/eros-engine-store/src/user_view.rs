@@ -1258,6 +1258,33 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn apply_that_fails_part_way_writes_nothing(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let line = typed(&pool, session, 1).await;
+        let token = claimed(&pool, user).await;
+        let writes = [
+            add(0, "甲"),
+            cite(ViewRef::New(0), line, Stance::Support, Strength::Weak),
+            // Postgres stores no NUL, so this insert fails.
+            add(1, "\0"),
+            cite(ViewRef::New(1), line, Stance::Support, Strength::Weak),
+        ];
+
+        assert!(repo(&pool)
+            .apply(user, token, &writes, at(1))
+            .await
+            .is_err());
+
+        assert!(repo(&pool).views(user).await.unwrap().is_empty());
+        let evidence: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_view_evidence")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(evidence, 0);
+        assert_eq!(state(&pool, user).await, (None, Some(token), 0, 0.0));
+    }
+
+    #[sqlx::test]
     async fn the_cursor_moves_on_an_empty_reply(pool: PgPool) {
         let user = Uuid::new_v4();
         applied(&pool, user, &[], 5).await;

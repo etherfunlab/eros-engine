@@ -5454,6 +5454,12 @@ fallback = ""
             "【按钮习惯】",
             "AI 刚拒绝了用户",
             cap.as_str(),
+            r#"{"ops":["#,
+            r#""op":"support""#,
+            r#""op":"revise""#,
+            r#""op":"oppose""#,
+            r#""op":"add""#,
+            r#""merge""#,
         ] {
             assert!(
                 run.prompt.contains(wanted),
