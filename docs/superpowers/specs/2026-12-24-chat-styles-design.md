@@ -57,7 +57,7 @@ styles = [
 
 ## 5. Behaviour
 
-For a 1:1 text reply written in tone T:
+For a 1:1 text message written in tone T (a reply, a proactive or app-open message, an event's start message, the text sent beside a picture):
 
 1. The entries whose `tones` is omitted or contains T, in configuration
    order, are the turn's styles.
