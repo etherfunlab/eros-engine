@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Row tombstones (`engine.row_deletions`): one per extracted memory or ledger
-//! fact its owner deleted, ids only. Mirrors read them through
-//! `GET /svc/v1/rows/deletions` (spec
+//! Row tombstones (`engine.row_deletions`), ids only: one per extracted memory
+//! or ledger fact its owner deleted, and one per view removed. Mirrors read them
+//! through `GET /svc/v1/rows/deletions` (spec
 //! 2026-11-10-row-deletion-and-deletion-stream-design.md §4).
 
 use chrono::{DateTime, Utc};
@@ -12,6 +12,7 @@ use uuid::Uuid;
 /// The kind of row a tombstone stands for.
 pub const KIND_MEMORY: &str = "memory";
 pub const KIND_FACT: &str = "fact";
+pub const KIND_VIEW: &str = "view";
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 pub struct RowDeletion {
