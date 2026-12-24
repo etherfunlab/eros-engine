@@ -1,7 +1,7 @@
 # Affinity 5.2: the lines are judged over several turns — Design
 
 - **Date:** 2026-12-24
-- **Status:** Draft, awaiting the owner's approval.
+- **Status:** Approved
 - **Type:** Engine change: the affinity judge's prompt and reply, when a
   verdict commits, four tuning knobs. No migration. Wire shape unchanged;
   most turns report no line movement.
