@@ -124,10 +124,10 @@ Frame fields worth noting:
 
 - **`meta`** — `message_id`, `action_type`, `model` (the configured id of the hop that answers, or its display name; may be omitted), and `continues_from` (optional — the previous message id when this turn continues a retry chain). `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa` (a plain-text reply is reported as `reply`, not `reply_text` — there is no `reply_text` on the wire). `product_qa` marks an out-of-character product answer, which the judge routes under [`mode = "legacy"`](model-config.md#mode--legacy) only; it is excluded from companion context/memory but reported the same way on both the live stream and replay. Clients must tolerate unknown `action_type` values (new ones may be added without a major-version bump).
 - **`done`** — `truncated`, `usage` (after `OPENROUTER_USAGE_HIDDEN_KEYS` filtering; always present — `null` when not applicable), `generation_id` (OpenRouter id; always present — `null` when not applicable), and `ghost_fallback` (bool; omitted when `false`). `ghost_fallback: true` marks a reply that resolved empty and was delivered as a silent fallback — this is **not** an `action_type=ghost` turn, and it leaves the ghost counters untouched. The cause is recorded on the persisted row's `metadata.fallback_reason`. A turn that promises a photo (`action_type=reply_text_image`) is exempt: an empty text half is an image-only reply, not silence, so it reports `ghost_fallback: false`, carries no `fallback_reason`, and the trailing `image_request` still fires.
-- **`final`** — turn summary: `filtered` (bool — was the reply output-filtered), `prompt_injected` (array of the trait tags that injected this turn, or `null`), `tier` (echo of the request `tier`, or `null`), `retries_chat` (zero-based index of the chat attempt that succeeded), `retries_filter` (index of the filter-model attempt that served), and — since v1.4.0 — `llm_attempts` / `gateway_errors` (both **omitted when empty**; see below). No profile or lead signal rides this frame.
+- **`final`** — turn summary: `filtered` (bool — was the reply output-filtered), `prompt_injected` (array of the trait tags that injected this turn, or `null`), `tier` (echo of the request `tier`, or `null`), `retries_chat` (zero-based index of the chat attempt that succeeded), `retries_filter` (index of the filter-model attempt that served), and — since v1.4.0 — `llm_attempts` / `gateway_errors` (both **omitted when empty**; see below).
 - **`speaker_session_id`** (on `meta`, group turns only) — the member session that speaks this message; omitted on 1:1 turns, so 1:1 frames are unchanged.
 - **`cast`**, **`speaker_error`** — group turns only; see [group-chat.md](group-chat.md#one-turn). A 1:1 stream never emits them.
-- **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear only on a turn that asks the judge, and only when its model returns reasoning. Under `mode = "decisions"` (the default) the judge is asked about an action no rule or roll settled, and about a picture on an ordinary turn that can have one; under `"legacy"` it is asked on every turn. A body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
+- **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear only on a turn that asks the judge, and only when its model returns reasoning. Under `mode = "decisions"` (the default) the judge is asked about an action no rule or roll settled, and about a picture on an ordinary turn that can have one; under `"legacy"` it is asked on every turn that gets past the offline and goodwill ghosts. A body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
 - **`reasoning` with `message_id`** — the reply's own reasoning: `{"type":"reasoning","message_id":"01K…","content":"…"}`, where `message_id` is that reply's, as on its `meta` and `delta`. It appears whenever the chat model returns reasoning (a body rule controls it, per tone if wanted; see [model-config.md](model-config.md)). A reply's reasoning normally comes before its first `delta`: after its `meta`, or ahead of it on a turn whose output filter holds the reply text until generation ends. A provider that sends reasoning after text still has it forwarded. When an attempt fails and the chain falls back, the next attempt's frames carry the next attempt's `message_id`; an attempt that fails before its `meta` leaves reasoning under an id no other frame names, so a client drops reasoning still pending when `final` arrives. Display only, not stored, not re-sent on a replay.
 - **`action_response`** — on a turn that carries an `action` only: `user_message_id` and `response` (`"accept"` | `"refuse"`). Sent once, before the first `meta`, and re-sent on an idempotent replay (`reasoning` frames are not persisted and are not re-sent). Clients must tolerate frame types they do not know. A turn that then ends in `error` did not take effect, and history carries no `response` for it.
 - **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, her needs and feelings as ten keys, each `low` | `mid` | `high`: the four needs `social`, `emotional`, `outing` and `indulgence`, which rest at `mid` (`indulgence` at `high` for a persona with a habit), and the six feelings `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, which rest at `low`; `null` when her state is not known (it is kept only on a deployment with a [judge prompt](model-config.md#her-needs-and-feelings), from her first turn on; see [life-events-needs.md](life-events-needs.md)). Sent once, when effects are at work or her state is known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay. On a deployment with a judge prompt, under either `mode`, every 1:1 turn that gets past the offline and goodwill ghosts carries it, whether or not the judge was asked, also when no effect is at work and every level is at rest. A turn ghosted while she is offline, or on goodwill, carries none.
@@ -2512,8 +2512,8 @@ otherwise) — obtain one via `POST /comp/chat/start` with
 `400 byoc_unsupported`.
 
 The prompt is lean but not memoryless: persona + voice directive + a
-first-turn **bootstrap snapshot** (frozen once per session, then re-injected
-verbatim every turn) + one relationship line derived from the session's
+first-turn **bootstrap snapshot** (frozen once per session, then sent on
+every turn, two of its parts filtered again each time) + one relationship line derived from the session's
 affinity (bond/chemistry tiers) + this turn's **recall block**. History is
 the 8 messages (4 exchanges) ending at this turn's own user row — shorter
 than the chat path's window,
@@ -2529,7 +2529,7 @@ with the user's other unread lines, after a later text or group turn or once
 they have gone idle.
 
 **Bootstrap snapshot** (first turn only, then frozen into
-`chat_sessions.metadata.voice_bootstrap` and replayed on every later turn —
+`chat_sessions.metadata.voice_bootstrap` and read again on every later turn —
 the provider is stateless, so there is no "inject once" on the wire). It has
 seven parts:
 
@@ -3088,7 +3088,7 @@ The user's extracted memories of both [layers](memory-layers.md#shared-and-priva
 
 - `instance_id` names the persona a private memory belongs to. `null` is a shared memory, which every persona of the user reads.
 - `domain` is `romance`, `everyday`, `limit`, `circumstance`, `health` or `other`, as the engine reads the stored label ([the table](memory-layers.md#dreaming)). A stored label the engine does not write (`kink`, `politics` and the like) comes back as itself.
-- `metadata` is what the extraction wrote, verbatim, or `null` when it wrote none.
+- `metadata` holds the labels the extraction gave the memory, or `null` when none are stored. They are kept as the model wrote them, except that `domain` is stored under the engine's own name for it and `basis`, the lines the memory was drawn from, is not stored. A row keeps the `domain` it was stored with.
 
 Rows are ordered by `(created_at, id)` descending. `created_at` never changes, so a walk neither repeats nor skips a row that exists throughout it. `next` (`{created_at, id}`) is present iff the page is full; pass both fields back verbatim as `before` and `before_id`, at full microsecond precision, until `next` is `null`. Sending one of `before` and `before_id` without the other is `400 bad_request`.
 
@@ -3687,7 +3687,7 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 }
 ```
 
-`metadata` is what the extraction wrote, verbatim, or `null` when it wrote none.
+`metadata` holds the labels the extraction gave the memory, or `null` when none are stored. They are kept as the model wrote them, except that `domain` is stored under the engine's own name for it and `basis`, the lines the memory was drawn from, is not stored. A row keeps the `domain` it was stored with.
 
 Rows are ordered by `(created_at, id)`. `next` is present iff the page is full; within one walk, pass both of its fields back verbatim as `since` and `after_id` — at full microsecond precision, URL-encoded — and stop when `next` is `null`. A client that truncates the timestamp (JavaScript `Date` keeps milliseconds) can re-fetch the same full page forever once 1000 rows share one `now()`.
 
@@ -3785,7 +3785,7 @@ curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
 
 | `kind` | The row went because |
 |---|---|
-| `memory` | Its owner deleted it, or migration `0105` moved it to the private layer or deleted it. An owner's delete of a private memory is here too, though no export ever carried that id. |
+| `memory` | Its owner deleted it, or migration `0105` moved it to the private layer or deleted it. An owner's delete of a private memory is here too, usually with an id no export carried; for a row `0105` had moved, the migration's entry stands and no second one is written. |
 | `view` | Its owner deleted it, or the reader evicted it or merged it into another |
 
 The stream is the same under both secrets: a consumer skips a `kind` and an `id` it does not know. An [erase](#post-svcv1usersuser_iderase) and the [archiving of a relationship](#delete-compinstanceinstance_idsessions) write nothing here. `id` is the deleted row's id. Rows are ordered by `(deleted_at, id)`; paging works as on the other streams.

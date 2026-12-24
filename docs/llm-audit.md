@@ -767,7 +767,7 @@ A scan that needed no call (nothing readable in its stretch) leaves none.
 | `rows_covered` | Chat rows the scan read (0 on `arc` rows). |
 | `memories_written`, `episode_written`, `journal_written` | What the scan wrote: memories of both layers, shared and private, whether an episode, journal rows. |
 | `reject` | Why the engine refused the first reply of an arc rewrite: `too_long`, `shrunk`, `opening_missing` or `opening_too_long`. `NULL` when it refused none, and on `scan` and `backfill` rows. |
-| `generation_id` | Correlation id into `engine.llm_generations` (task `dreaming_scan` or `arc_rewrite`); no foreign key. On an arc row, the id of its last call. |
+| `generation_id` | Correlation id into `engine.llm_generations` (task `dreaming_scan` or `arc_rewrite`); no foreign key. On an arc row, the id of its last call, `NULL` when that call brought no reply. |
 | `created_at` | When the attempt finished. |
 
 | `status` | `scan` / `backfill` | `arc` |
@@ -775,7 +775,7 @@ A scan that needed no call (nothing readable in its stretch) leaves none.
 | `ok` | Something was written. | The new arc was stored and the episodes folded. |
 | `empty` | The call succeeded but nothing was written, or an archive or erasure took the relationship mid-scan and the scan's writes were dropped. | The relationship was archived or erased during the call. |
 | `parse_error` | The reply held no JSON object. | The reply held no object with a non-blank `arc`. |
-| `rejected` | — | The engine refused the reply and the one asked for after it. |
+| `rejected` | — | The engine refused the last reply it got: the second one, or the first when no second was asked for because the claim on the relationship was gone or could not be checked. |
 | `failed` | The call failed, or the embedding call, the owner read, the episode write, the claim check or the cursor write failed after it. | The call or the arc write failed. |
 
 A failed or `parse_error` live scan keeps its cursor and retries after one
@@ -786,8 +786,9 @@ idle period; the third in a row skips the stretch. An arc row that is not
 once more in the same run ([memory-layers.md](memory-layers.md#the-arc)). `reject`
 keeps the first refusal even when the second reply passes, so an `ok` row with a
 `reject` is a rewrite the retry saved. Each call has its own row in
-`llm_generations`, and `generation_id` points at the last, so the first is found
-only by task and time.
+`llm_generations`, and `generation_id` belongs to the last, so the first is found
+only by task and time. When the second call fails, the row is `failed`, with a
+`reject` and no `generation_id`.
 
 ```sql
 SELECT status, reject, count(*) AS runs

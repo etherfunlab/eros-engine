@@ -98,7 +98,7 @@ Only a turn that meets every condition is rolled:
 - goodwill did not just carry it past [the ghost the engine imposes](#ghosting-the-engine-imposes);
 - the score qualifies: [the four layers](#four-protection-layers) end in `Ghost`.
 
-**A new relationship qualifies as soon as rule 1 stops protecting it**, when `message_count` reaches `10`. Its `intrigue` is `0`, and `patience` rests at 0.24 (the middle level over an empty bond line):
+**A new relationship qualifies as soon as rule 1 stops protecting it**, once ten of the user's messages precede the turn. `message_count` is the number of the user's messages before the turn's own, so the first turn that can qualify is the user's eleventh message. Its `intrigue` is `0`, and `patience` rests at 0.24 (the middle level over an empty bond line):
 
 ```
 score = (1−0)×0.4 + (1−0.24)×0.4 + 0×0.2
@@ -167,9 +167,15 @@ The session has ghosted before (`last_ghost_at` is set) → threshold is `0.85`.
 
 ## Tuning intuition
 
-If the persona ghosts too often on the score → lower `ghost_chance`. The thresholds and the weights are constants in `ghost.rs`.
-If the persona never ghosts on the score → check that `ghost_chance` is above `0`, then that LLM affinity-evaluation is actually moving `intrigue` and `patience` down on bad turns. The defaults assume a working evaluator pushing those metrics around.
-If only new relationships are ghosted → their resting score qualifies ([above](#the-roll)); a lower `ghost_chance` is the only setting that reaches them.
+Under `decisions`:
+
+- If the persona ghosts too often on the score → lower `ghost_chance`.
+- If the persona never ghosts on the score → check that `ghost_chance` is above `0`, then that LLM affinity-evaluation is actually moving `intrigue` and `patience` down on bad turns. The defaults assume a working evaluator pushing those metrics around.
+- If it is mostly new relationships that are ghosted → their resting score qualifies ([above](#the-roll)); lower `ghost_chance`.
+
+`legacy` does not read `ghost_chance`. If the persona ghosts too often there → set `ghosting = false`, or move to `decisions`.
+
+Under either mode `ghosting = false` stops every ghost on this page, the offline and goodwill ghosts included. The thresholds and the weights are constants in `ghost.rs`.
 
 ## Ghosting the engine imposes
 

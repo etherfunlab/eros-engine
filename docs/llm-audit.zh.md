@@ -650,7 +650,7 @@ GROUP BY status ORDER BY runs DESC;
 | `rows_covered` | 这次扫描读到的聊天行数（`arc` 行为 0）。 |
 | `memories_written`、`episode_written`、`journal_written` | 这次扫描写了什么：记忆条数（共享层与私有层合计）、是否写了片段、纪事行数。 |
 | `reject` | 引擎为什么拒绝了弧线改写的第一份回复：`too_long`、`shrunk`、`opening_missing` 或 `opening_too_long`。没有拒绝过时为 `NULL`，`scan` 和 `backfill` 行也是。 |
-| `generation_id` | 关联到 `engine.llm_generations`（task 为 `dreaming_scan` 或 `arc_rewrite`）的 id；没有外键。`arc` 行上是最后一次调用的 id。 |
+| `generation_id` | 关联到 `engine.llm_generations`（task 为 `dreaming_scan` 或 `arc_rewrite`）的 id；没有外键。`arc` 行上是最后一次调用的 id，那次调用没有拿到回复时为 `NULL`。 |
 | `created_at` | 这次尝试结束的时间。 |
 
 | `status` | `scan` / `backfill` | `arc` |
@@ -658,12 +658,12 @@ GROUP BY status ORDER BY runs DESC;
 | `ok` | 写入了东西。 | 新弧线已存下，片段已折入。 |
 | `empty` | 调用成功但什么都没写；或扫描途中关系被归档或抹除，这次扫描的写入被丢弃。 | 调用期间关系被归档或抹除。 |
 | `parse_error` | 回复里没有 JSON 对象。 | 回复里没有带非空 `arc` 的对象。 |
-| `rejected` | — | 引擎拒绝了这份回复，再要一次的那份也被拒绝。 |
+| `rejected` | — | 引擎拒绝了拿到的最后一份回复：通常是第二份；如果对这段关系的认领已经失效或无法确认，就不再要第二份，这时是第一份。 |
 | `failed` | 调用失败，或调用之后的 embedding 调用、主人读取、片段写入、认领检查、游标写入失败。 | 调用失败，或弧线写入失败。 |
 
 `failed` 或 `parse_error` 的实时扫描游标不动，隔一个闲置周期重试；连续第三次跳过这一截。不是 `ok` 也不是 `empty` 的 `arc` 行计入这段关系的三振上限。
 
-**一次弧线改写可能调用两次。** 被引擎拒绝的回复，会在同一次运行里再要一次（见 [memory-layers.zh.md](memory-layers.zh.md#关系弧线)）。即使第二份通过，`reject` 仍保留第一次的拒绝原因，所以带 `reject` 的 `ok` 行就是靠重试救回来的改写。两次调用在 `llm_generations` 里各有一行，`generation_id` 指向最后一次，第一次只能按任务和时间去找。
+**一次弧线改写可能调用两次。** 被引擎拒绝的回复，会在同一次运行里再要一次（见 [memory-layers.zh.md](memory-layers.zh.md#关系弧线)）。即使第二份通过，`reject` 仍保留第一次的拒绝原因，所以带 `reject` 的 `ok` 行就是靠重试救回来的改写。两次调用在 `llm_generations` 里各有一行，`generation_id` 属于最后一次，第一次只能按任务和时间去找。第二次调用失败时，这一行是 `failed`，带 `reject`，没有 `generation_id`。
 
 ```sql
 SELECT status, reject, count(*) AS runs

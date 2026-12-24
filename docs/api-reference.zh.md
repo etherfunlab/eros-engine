@@ -115,10 +115,10 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 
 - **`meta`** —— `message_id`、`action_type`、`model`（回答的那一跳在配置里的 id，或它的显示名；可能省略），以及 `continues_from`（可选，本轮续接重试链时为上一条消息 id）。`action_type` 是以下之一：`reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`（纯文本回复报告为 `reply`，不是 `reply_text`——线上协议里没有 `reply_text`）。`product_qa` 标记出戏产品问答，只有 [`mode = "legacy"`](model-config.zh.md#mode--legacy) 的判官会这样路由；它被排除在伴侣上下文/记忆之外，但实时流与重放上报告的方式相同。客户端必须容忍未知的 `action_type` 值（新值可能在不打大版本号的情况下新增）。
 - **`done`** —— `truncated`、`usage`（经 `OPENROUTER_USAGE_HIDDEN_KEYS` 过滤后；总是存在——不适用时为 `null`）、`generation_id`（OpenRouter id；总是存在——不适用时为 `null`），以及 `ghost_fallback`（bool；为 `false` 时整个字段省略）。`ghost_fallback: true` 标记一条最终解析为空、以静默回退形式交付的回复——它**不是** `action_type=ghost` 轮次，也不会动 ghost 计数。原因记录在落库行的 `metadata.fallback_reason` 上。承诺出图的轮次（`action_type=reply_text_image`）例外：文本半边为空是一条纯图片回复而不是沉默，因此它上报 `ghost_fallback: false`、不带 `fallback_reason`，尾随的 `image_request` 照常发出。
-- **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。这一帧不带任何画像或 lead 信号。
+- **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。
 - **`speaker_session_id`**（`meta` 上，仅群聊轮次）—— 说这条消息的成员 session；1:1 轮次省略，所以 1:1 的帧不变。
 - **`cast`**、**`speaker_error`** —— 仅群聊轮次，见 [group-chat.zh.md](group-chat.zh.md#一轮)。1:1 流不会发这两种帧。
-- **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只在问了判官的回合、并且它的模型返回了推理时才出现。`mode = "decisions"`（默认）下，判官只被问两种事：规则和掷骰都没有定下的动作，以及可以带图的普通回合要不要附图；`"legacy"` 下每轮都问。body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判断器与导演的帧不带 `message_id`。
+- **`reasoning`** —— `content`：判官推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只在问了判官的回合、并且它的模型返回了推理时才出现。`mode = "decisions"`（默认）下，判官只被问两种事：规则和掷骰都没有定下的动作，以及可以带图的普通回合要不要附图；`"legacy"` 下，越过离线 ghost 和 goodwill ghost 的每一轮都问。body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判官没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判官回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判官与导演的帧不带 `message_id`。
 - **带 `message_id` 的 `reasoning`** —— 回复自己的推理：`{"type":"reasoning","message_id":"01K…","content":"…"}`，`message_id` 就是这条回复的，与它的 `meta`、`delta` 相同。聊天模型返回推理就会出现（由 body 规则控制，可按语气分开设，见 [model-config.zh.md](model-config.zh.md)）。一条回复的推理通常排在它第一个 `delta` 之前：在它的 `meta` 之后；如果这一轮的 output filter 要等生成结束才放出正文，则排在 `meta` 之前。供应商在正文之后才发的推理也照样转发。某次尝试失败、链路回退时，下一次尝试的帧带下一次尝试的 `message_id`；在 `meta` 之前就失败的尝试，会留下没有其他帧提到的 id 下的推理，所以客户端在收到 `final` 时丢掉还挂着的推理。仅供展示，不落库，重放时不重发。
 - **`action_response`** —— 只在带 `action` 的回合出现：`user_message_id` 和 `response`（`"accept"` | `"refuse"`）。在第一个 `meta` 之前发一次，幂等重放时会重发（`reasoning` 帧不落库，重放时不重发）。客户端必须容忍不认识的帧类型。之后若该回合以 `error` 结束，这一轮就没有生效，历史里也不带它的 `response`。
 - **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，她的需求和情绪，共十个键，各为 `low` | `mid` | `high`：四项需求 `social`、`emotional`、`outing`、`indulgence` 静息在 `mid`（有嗜好的角色 `indulgence` 静息在 `high`），六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play` 静息在 `low`；她的状态未知时为 `null`（只有配了[判官 prompt](model-config.zh.md#她的需求和情绪) 的部署才保存这份状态，从她的第一个回合起就有，见 [life-events-needs.zh.md](life-events-needs.zh.md)）。有余效或她的状态已知时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。配了判官 prompt 的部署上，不论哪种 `mode`，每个越过离线 ghost 和 goodwill ghost 的 1:1 回合都带它，不管这一轮有没有问判官，没有余效、各档都在静息位置时也带。她离线时被 ghost 的回合和因 goodwill 被 ghost 的回合不带。
@@ -1837,7 +1837,7 @@ session 必须是**语音频道** session（否则 `409 wrong_channel`）——�
 开启的：model config 里没有 `[tasks.chat_voice]` 块时，该端点返回
 `501 voice_disabled`。实例是 BYOC 实例的 session 返回 `400 byoc_unsupported`。
 
-prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每轮原样重发的
+prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每轮都发（其中两部分每轮重新过滤）的
 **引导快照（bootstrap snapshot）** + 一行由该 session 好感度推导出的关系描述
 （bond/chemistry 档位）+ 本轮的**召回块**。历史窗口是以本轮用户消息收尾的
 8 条消息（4 个来回）——比聊天路径的窗口短，因为更长程的记忆改由引导快照和召回承担。语音
@@ -1849,7 +1849,7 @@ prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每�
 会把用户在通话里说的话和他其他未读的行一起读，时机是之后的某个文字轮或群聊轮，或者他闲置之后。
 
 **引导快照**（仅首轮组装，随后冻结进 `chat_sessions.metadata.voice_bootstrap`，
-此后每轮原样重新注入——provider 是无状态的，线路上不存在"只注入一次"这回事）。它有七部分：
+此后每轮都从中读取——provider 是无状态的，线路上不存在"只注入一次"这回事）。它有七部分：
 
 | 部分 | 所在的块 |
 |---|---|
@@ -2335,7 +2335,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 - `instance_id` 是私有记忆所属的角色。`null` 表示共享记忆，这个用户的每个角色都读得到。
 - `domain` 为 `romance`、`everyday`、`limit`、`circumstance`、`health` 或 `other`，即引擎对存下的标签的读法（[对照表](memory-layers.zh.md#dreaming)）。引擎不写的旧标签（`kink`、`politics` 之类）原样返回。
-- `metadata` 原样是抽取写下的内容，没写时为 `null`。
+- `metadata` 是抽取给这条记忆的标签，没有存标签时为 `null`。标签照模型写的保存，但有两处例外：`domain` 存的是引擎自己的名称，`basis`（这条记忆依据的行）不存。已存的行保留存入时的 `domain`。
 
 行按 `(created_at, id)` 降序排列。`created_at` 从不改变，所以在整个遍历期间一直存在的行，既不会重复也不会漏掉。页满时才有 `next`（`{created_at, id}`）；把它的两个字段原样传回 `before` 与 `before_id`，保留微秒精度，直到 `next` 为 `null`。`before` 与 `before_id` 只传其中一个是 `400 bad_request`。
 
@@ -2834,7 +2834,7 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 }
 ```
 
-`metadata` 原样是抽取写下的内容，没写时为 `null`。
+`metadata` 是抽取给这条记忆的标签，没有存标签时为 `null`。标签照模型写的保存，但有两处例外：`domain` 存的是引擎自己的名称，`basis`（这条记忆依据的行）不存。已存的行保留存入时的 `domain`。
 
 行按 `(created_at, id)` 排序。页满时才有 `next`；同一次遍历内，把它的两个字段原样传回 `since` 与 `after_id`——保留微秒精度、URL 编码——`next` 为 `null` 即结束。截断时间戳的客户端（JavaScript `Date` 只到毫秒）在 1000 行共享同一个 `now()` 时，会一直重取同一页。
 
@@ -2932,7 +2932,7 @@ curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
 
 | `kind` | 这一行为什么不在了 |
 |---|---|
-| `memory` | 用户本人删除了它，或迁移 `0105` 把它移到了私有层或删除了它。用户删除私有记忆也在这里，尽管从没有哪个导出带过那个 id。 |
+| `memory` | 用户本人删除了它，或迁移 `0105` 把它移到了私有层或删除了它。用户删除私有记忆也在这里，那个 id 通常没有哪个导出带过；如果是 `0105` 移过的行，迁移写的那一条保留，不再写第二条。 |
 | `view` | 用户本人删除了它，或观念抽取淘汰了它、把它并入了另一条 |
 
 两个 secret 读到的是同一条流：消费方要跳过自己不认识的 `kind` 和 `id`。[抹除](#post-svcv1usersuser_iderase)和[归档一段关系](#delete-compinstanceinstance_idsessions)都不在这里写东西。`id` 是被删行的 id。行按 `(deleted_at, id)` 排序，分页与其他流相同。
