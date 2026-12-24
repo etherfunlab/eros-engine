@@ -625,10 +625,12 @@ pub struct ViewChangesQuery {
 
 /// Views changed since a keyset cursor, for a downstream service that mirrors
 /// how each user regards people and things. A view reappears whenever its
-/// statement or its evidence changes. `level` is computed as the page is read;
-/// evidence lost with a deleted message does not move `updated_at`, so a
-/// mirrored level can lag until the view next changes. A view its owner
-/// deletes, or the engine evicts or merges away, is named in
+/// statement or its evidence changes. `level` is computed as the page is read.
+/// Two changes to it do not move `updated_at`: evidence lost with a deleted
+/// message, after which a mirrored level can lag until the view next changes,
+/// and a changed confidence rule (thresholds changed, the task section added or
+/// removed), after which a mirror re-reads the stream from the start. A view
+/// its owner deletes, or the engine evicts or merges away, is named in
 /// `GET /svc/v1/rows/deletions`; a whole user's views go with erasure, see
 /// `/svc/v1/views/deletions`. `world` views hold political and religious
 /// positions, which is why this stream has a secret of its own. `updated_at`
@@ -2233,21 +2235,20 @@ mod tests {
         }
     }
 
-    /// Two views updated at one instant, a Mid `love` and a Past `taste` one,
-    /// and a third an hour later: `(user, [mid, past], third)`.
-    async fn seed_three_views(pool: &sqlx::PgPool) -> (Uuid, [Uuid; 2], Uuid) {
+    /// Three views updated at one instant, a Mid `love`, a Past `taste` and a
+    /// Low `world` one: the user and the views' ids.
+    async fn seed_three_views(pool: &sqlx::PgPool) -> (Uuid, [Uuid; 3]) {
         let user = Uuid::new_v4();
-        let early = Utc.with_ymd_and_hms(2026, 12, 10, 8, 0, 0).unwrap();
-        let late = early + chrono::Duration::hours(1);
-        let mid = seed_view(pool, user, "love", "甲", Level::Mid, early).await;
-        let past = seed_view(pool, user, "taste", "乙", Level::Past, early).await;
-        let third = seed_view(pool, user, "world", "丙", Level::Low, late).await;
-        (user, [mid, past], third)
+        let at = Utc.with_ymd_and_hms(2026, 12, 10, 8, 0, 0).unwrap();
+        let mid = seed_view(pool, user, "love", "甲", Level::Mid, at).await;
+        let past = seed_view(pool, user, "taste", "乙", Level::Past, at).await;
+        let low = seed_view(pool, user, "world", "丙", Level::Low, at).await;
+        (user, [mid, past, low])
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn views_changes_pages_with_levels(pool: sqlx::PgPool) {
-        let (user, [mid, past], third) = seed_three_views(&pool).await;
+        let (user, [mid, past, low]) = seed_three_views(&pool).await;
         let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
 
         let (status, body) = get_with(
@@ -2260,21 +2261,23 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let at = "2026-12-10T08:00:00Z";
         let mut expected = [
-            serde_json::json!({"id": mid, "user_id": user, "category": "love",
-                "statement": "甲", "level": "mid", "updated_at": at}),
-            serde_json::json!({"id": past, "user_id": user, "category": "taste",
-                "statement": "乙", "level": "past", "updated_at": at}),
+            (mid, "love", "甲", "mid"),
+            (past, "taste", "乙", "past"),
+            (low, "world", "丙", "low"),
         ];
-        if past < mid {
-            expected.reverse();
-        }
-        assert_eq!(body["views"], serde_json::json!(expected));
-        let last = mid.max(past);
+        expected.sort();
+        let expected = expected.map(|(id, category, statement, level)| {
+            serde_json::json!({"id": id, "user_id": user, "category": category,
+                "statement": statement, "level": level, "updated_at": at})
+        });
+        assert_eq!(body["views"], serde_json::json!(expected[..2]));
+        let last = &expected[1]["id"];
         assert_eq!(
             body["next"],
             serde_json::json!({"updated_at": at, "id": last})
         );
 
+        let last = last.as_str().unwrap();
         let (status, body) = get_with(
             app(),
             &format!("/svc/v1/views/changes?limit=2&since={at}&after_id={last}"),
@@ -2283,8 +2286,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(body["views"].as_array().unwrap().len(), 1);
-        assert_eq!(body["views"][0]["id"], third.to_string());
+        assert_eq!(body["views"], serde_json::json!(expected[2..]));
         assert!(body["next"].is_null());
     }
 
@@ -2302,7 +2304,9 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let views = body["views"].as_array().unwrap();
         assert_eq!(views.len(), 3);
-        assert!(views.iter().all(|v| v["level"].is_null()), "{body}");
+        for view in views {
+            assert_eq!(view.get("level"), Some(&serde_json::Value::Null), "{view}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

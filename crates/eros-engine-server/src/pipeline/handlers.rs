@@ -6811,19 +6811,28 @@ mod tests {
         }
     }
 
+    /// Two seats in the full scope: each is gated by its own chemistry tier.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_seat_reads_the_views(pool: PgPool) {
-        let system = relationship_turn_system(
-            &pool,
-            RelationshipTurn {
-                group: true,
-                views: &[("values", "用户甲", Level::High)],
-                ..Default::default()
-            },
-        )
-        .await;
-        let block = format!("{VIEWS_HEADER}\n- 用户甲");
-        assert!(system.contains(&block), "{system}");
+        // Axes 0.0 are chemistry tier 1, axes 0.2 tier 2.
+        for (axes, expected) in [(0.0, "- 用户甲"), (0.2, "- 用户甲\n- 用户乙")] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope: MemoryScope::Full,
+                    axes: Some(axes),
+                    group: true,
+                    views: &[
+                        ("values", "用户甲", Level::High),
+                        ("love", "用户乙", Level::High),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await;
+            let block = format!("{}{expected}\n\n", profile_head());
+            assert!(system.contains(&block), "{axes}: {system}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

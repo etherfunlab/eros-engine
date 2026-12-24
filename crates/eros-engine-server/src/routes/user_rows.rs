@@ -1246,6 +1246,15 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = call(&app, Method::DELETE, &format!("{list}/{theirs}"), user).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "not the caller's view");
+        let (status, body) = call(&app, Method::GET, &list, user).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let ids: Vec<&Value> = body["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| &v["id"])
+            .collect();
+        assert_eq!(ids, [&serde_json::json!(mine)]);
 
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_views")
             .fetch_one(&pool)

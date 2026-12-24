@@ -2389,6 +2389,53 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn one_persona_for_and_against_on_a_day_is_two_scenes(pool: PgPool) {
+        let (user, a, session) = seed_user(&pool).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        for (hour, stance) in [(10, Stance::Oppose), (11, Stance::Support)] {
+            evidenced(&pool, id, session, dec(1, hour), stance, Strength::Weak).await;
+        }
+
+        let view = read_one(&pool, user, Some(&RULE)).await;
+
+        assert_eq!(
+            view.scenes,
+            [
+                scene(Some(a), None, 1, Stance::Support, Strength::Weak),
+                scene(Some(a), None, 1, Stance::Oppose, Strength::Weak),
+            ]
+        );
+    }
+
+    #[sqlx::test]
+    async fn two_personas_on_one_day_are_listed_by_persona_id(pool: PgPool) {
+        let (user, a, a_session) = seed_user(&pool).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let b_session = seed_session(&pool, user, b, false).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        let mut personas = [(a, a_session), (b, b_session)];
+        personas.sort();
+        let [(first, first_session), (second, second_session)] = personas;
+        // The larger id speaks first, so time order is not the answer.
+        for (session, hour) in [(second_session, 10), (first_session, 11)] {
+            let minute = dec(1, hour);
+            evidenced(&pool, id, session, minute, Stance::Support, Strength::Weak).await;
+        }
+
+        let view = read_one(&pool, user, Some(&RULE)).await;
+
+        assert_eq!(
+            view.scenes,
+            [
+                scene(Some(first), None, 1, Stance::Support, Strength::Weak),
+                scene(Some(second), None, 1, Stance::Support, Strength::Weak),
+            ]
+        );
+    }
+
+    #[sqlx::test]
     async fn read_returns_the_users_views_newest_created_first(pool: PgPool) {
         let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
         for (owner, statement, day) in [(user, "旧", 1), (user, "新", 2), (other, "别人的", 3)]
@@ -2435,7 +2482,7 @@ mod tests {
 
     #[sqlx::test]
     async fn list_changes_pages_by_updated_at_then_id(pool: PgPool) {
-        let (user, _, session) = seed_user(&pool).await;
+        let (user, a, session) = seed_user(&pool).await;
         let other = Uuid::new_v4();
         let early = Utc.with_ymd_and_hms(2026, 12, 10, 8, 0, 0).unwrap();
         let late = early + chrono::Duration::hours(1);
@@ -2443,7 +2490,8 @@ mod tests {
         for (owner, statement, updated_at) in [
             (user, "甲", early),
             (other, "乙", early),
-            (user, "丙", late),
+            (user, "丙", early),
+            (user, "丁", late),
         ] {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO engine.user_views (user_id, category, statement, updated_at) \
@@ -2457,40 +2505,42 @@ mod tests {
             .unwrap();
             ids.push(id);
         }
-        let (stated, bare, third) = (ids[0], ids[1], ids[2]);
-        // Two pieces on one view: a page counts views, not joined rows.
-        for minute in [10, 20] {
-            evidenced(
-                &pool,
-                stated,
-                session,
-                minute,
-                Stance::Support,
-                Strength::Stated,
-            )
-            .await;
+        let (mut tied, bare) = ([ids[0], ids[1], ids[2]], ids[3]);
+        // Two scenes on each tied view: a page counts views, not joined rows.
+        for view in tied {
+            for day in [1, 2] {
+                let minute = dec(day, 10);
+                evidenced(
+                    &pool,
+                    view,
+                    session,
+                    minute,
+                    Stance::Support,
+                    Strength::Stated,
+                )
+                .await;
+            }
         }
-        let mut tied = [stated, bare];
         tied.sort();
         let ids_of = |views: &[LeveledView]| views.iter().map(|v| v.id).collect::<Vec<_>>();
+        let both_days = [
+            scene(Some(a), None, 2, Stance::Support, Strength::Stated),
+            scene(Some(a), None, 1, Stance::Support, Strength::Stated),
+        ];
 
         let first = page(&pool, DateTime::<Utc>::UNIX_EPOCH, Uuid::nil(), Some(&RULE)).await;
-        assert_eq!(ids_of(&first), tied);
+        assert_eq!(ids_of(&first), tied[..2]);
         let second = page(&pool, first[1].updated_at, first[1].id, Some(&RULE)).await;
-        assert_eq!(ids_of(&second), [third]);
-        let done = page(&pool, second[0].updated_at, second[0].id, Some(&RULE)).await;
+        assert_eq!(ids_of(&second), [tied[2], bare]);
+        let done = page(&pool, second[1].updated_at, second[1].id, Some(&RULE)).await;
         assert!(done.is_empty());
 
-        let level = |id| {
-            first
-                .iter()
-                .find(|v| v.id == id)
-                .unwrap()
-                .confidence
-                .map(|c| c.level)
-        };
-        assert_eq!(level(stated), Some(Level::Mid));
-        assert_eq!(level(bare), Some(Level::Past));
+        let level = |v: &LeveledView| v.confidence.map(|c| c.level);
+        for view in first.iter().chain(&second[..1]) {
+            assert_eq!(view.scenes, both_days);
+            assert_eq!(level(view), Some(Level::Mid));
+        }
+        assert_eq!(level(&second[1]), Some(Level::Past));
 
         let unleveled = page(&pool, DateTime::<Utc>::UNIX_EPOCH, Uuid::nil(), None).await;
         assert!(unleveled.iter().all(|v| v.confidence.is_none()));
