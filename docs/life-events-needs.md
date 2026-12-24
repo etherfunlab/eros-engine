@@ -4,8 +4,8 @@
 
 A persona has a day of her own, and two kinds of state follow it. **Needs** are four levels
 (social, emotional, outing, indulgence), kept with six feelings (anxiety, dejection,
-irritability, fear, elation, play) as one state of her own. The engine moves it: by the label
-the PDE judge gives the user's message, by the message itself, by what she accepts, by what
+irritability, fear, elation, play) as one state of her own. The engine moves it: by a label
+on the user's message, by the message itself, by what she accepts, by what
 happens in her day and by time. **Life events** are
 things that happen to her, drawn when a caller asks: a trip, an illness, a stray cat, an
 hour away from her phone. Needs and events reach the judge and the reply as plain facts in the
@@ -27,7 +27,7 @@ about how the pieces work and how they fit together.
 | | Needs | Life events |
 |---|---|---|
 | What it is | ten levels: four needs (`social`, `emotional`, `outing`, `indulgence`) and six feelings (`anxiety`, `dejection`, `irritability`, `fear`, `elation`, `play`), each `low` / `mid` / `high` | things that happen in her day, in four categories |
-| Written by | the engine, on every 1:1 text turn that reaches the judge ([Who moves it](#who-moves-it)) | a caller's `POST /v2/comp/session/{session_id}/events`; the engine picks the kind |
+| Written by | the engine, on every 1:1 text turn that reaches the reply step, in a deployment with a judge prompt ([Who moves it](#who-moves-it)) | a caller's `POST /v2/comp/session/{session_id}/events`; the engine picks the kind |
 | Stored in | `metadata.needs` of that turn's user row, as a snapshot of her state | `engine.persona_events`, plus the message that tells it (none for an offline kind she does not announce) |
 | Scope | one state per persona instance, across all its sessions | the same |
 | Time | folded forward on read; nothing is stored between turns | `started_at` and `ends_at`; cooldowns count from the start |
@@ -81,29 +81,34 @@ The state exists only where the opt-in LLM judge runs (`[tasks.pde_decision].fil
 set). Without it there is none: no `[需求]` line, no reply lines, `needs: null` on the frame and
 the effects route, no needs factor in the event draw, nothing in a voice call.
 
-The judge rates nothing. It is shown the state on its `[需求]` line and names the user's message
-with one label; the engine moves the state:
+No model rates the state. One label names the user's message: under `mode = "decisions"`, the
+default, it comes from [`[tasks.turn_signal]`](model-config.md#tasksturn_signal--the-label-on-the-users-message-opt-in)
+after the reply; under `mode = "legacy"`, from the judge. The judge, when it is asked, is shown
+the state on its `[需求]` line. The engine moves the state:
 
 | what moves it | applied | |
 |---|---|---|
-| the judge's label for the user's message | on the turn | [The judge's label](#the-judges-label) |
+| the label on the user's message | after the reply; under `legacy`, on the turn | [The label](#the-label-on-the-users-message) |
 | the message itself and its timing | on the turn | [The message itself](#the-message-itself) |
 | a give, a gift, a comforting gesture or sex together without protection she accepts | on the turn | [Gives move needs](#gives-move-needs) |
 | being woken from her night's sleep | on the turn | [Sleep](#sleep) |
 | a life event | when it starts | [Events move her state](#2-events-move-her-state) |
 | the return to rest, time away, an unanswered message, a night's sleep | between turns | [Time between turns](#time-between-turns) |
 
-- **Which turns store it.** Every 1:1 text turn that reaches the judge stage stores her state
-  after the turn on its own user row, as `metadata.needs`, whatever the turn's outcome: reply,
-  image, ghost or product question. A turn whose judge failed or gave no label stores one too:
-  the message itself is an input. The write is awaited before the reply is built. A failed write
-  is logged and the turn carries on with the state it meant to write.
-- **What stores nothing.** A turn silenced before the judge (an offline stretch, a goodwill
-  ghost), every group or voice turn, an `/open` greeting, an event message, the events route and
-  the life-choice route, and every turn of a deployment without the judge.
+- **Which turns store it.** In a deployment with a judge prompt, every 1:1 text turn that reaches
+  the reply step stores her state after the turn on its own user row, as `metadata.needs`,
+  whatever the turn's outcome: reply, image, a ghost on the score, or, under `legacy`, the judge's
+  ghost or a product question. A turn whose judge was not asked or failed stores one too: the
+  message itself is an input. Under `decisions` the stored state has no label of this message,
+  which is applied to it after the reply ([the label](#the-label-on-the-users-message)). The write
+  is awaited before the reply is built. A failed write is logged and the turn carries on with the
+  state it meant to write.
+- **What stores nothing.** A turn silenced by an offline stretch or a goodwill ghost, every group
+  or voice turn, an `/open` greeting, an event message, the events route and the life-choice
+  route, and every turn of a deployment without a judge prompt.
 - **Whose state.** The persona instance's. The newest stored state is read across all the
   instance's sessions, so a second session does not reset it. Before the first one she is at
-  rest, and the first judged turn starts from there.
+  rest, and the first turn that stores a state starts from there.
 - **Nominal deltas.** The numbers in the tables of this page are nominal. A rise is scaled by
   twice the headroom left (`2 × (1 − value)`) and a fall by twice the value, so at 0.5 a value
   moves by the number in the table, and the nearer it already is to the end it is pushed toward,
@@ -111,16 +116,25 @@ with one label; the engine moves the state:
   ([below](#time-between-turns)): soothing calms the moment, not what lies under it. No value
   goes under its floor: 0.10 for a need, between 0 and 0.03 for a feeling.
 
-The judge's `signal` and the levels it was shown are audited with the rest of the verdict; see
-[llm-audit.md](llm-audit.md#pde-judge-payload).
+The state behind the `[需求]` line is audited in the turn's decision row, and the `legacy` judge's
+`signal` with its verdict; see [llm-audit.md](llm-audit.md#pde-judge-payload).
 
-### The judge's label
+### The label on the user's message
 
-The judge's JSON carries `signal`: one label for the user's message of this turn, or `null` when
-it gives none. The strict `response_format` requires the key, as one of the fourteen labels or
-`null`. A missing key or a value outside the list reads as `null` and never fails the verdict;
-the turn then moves her state by everything else. The meanings are written into the reference
-judge prompt in `examples/model_config.toml`.
+Under `mode = "decisions"`, one call of
+[`[tasks.turn_signal]`](model-config.md#tasksturn_signal--the-label-on-the-users-message-opt-in)
+after the reply reads the user's message as one label, and the engine applies it to the state
+stored on that message's row, so `[mood]` changes from the next turn. It runs on 1:1 chat turns
+she answered, a date's included; not on a button-only turn, a picture sent without words, a turn
+left unanswered, or a group or voice turn. A label is dropped once a later message of the user's
+is stored. The task is absent by default and has no built-in prompt; without it her state moves
+by everything else. The meanings of the labels are written into the example `[tasks.turn_signal]`
+prompt in `examples/model_config.toml`.
+
+Under `mode = "legacy"` the judge's JSON carries `signal`: one label for the user's message of
+this turn, or `null` when it gives none. The strict `response_format` requires the key, as one of
+the fourteen labels or `null`. A missing key or a value outside the list reads as `null` and never
+fails the verdict.
 
 | `signal` | the user's message | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` | `elation` | `play` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -145,11 +159,12 @@ No label moves `outing` or `indulgence`. Two rules bound what a label does:
   each earlier one in that window; her state keeps its eight most recent labels. After
   habituation, one label moves one dimension by no more than 0.25.
 - **The fear cap.** What `fear_*` labels add to `fear` over one run of messages is capped at
-  0.60 in all. A run ends when more than 15 minutes pass between two judged turns.
+  0.60 in all. A run ends when more than 15 minutes pass between two turns that store her state.
 
 ### The message itself
 
-Every turn that stores her state applies these, whatever the label and also when there is none:
+Every turn that stores her state applies these, whatever the label and also when there is none;
+the row for a soothing label is applied with the label:
 
 | effect | when | deltas |
 |---|---|---|
@@ -251,7 +266,7 @@ she does not sleep.
 
 **Time away.** `social` rises with the time since the stored state: +0.017 for every hour she
 was awake, up to +0.35, added to the folded value at the read. It takes no part in the return to
-rest, so it holds until the next judged turn, whose stored state takes it in. From rest she
+rest, so it holds until the next turn that stores her state, which takes it in. From rest she
 reads `high` after about nine waking hours, and the rise reaches its cap after about twenty.
 Time away adds to no feeling.
 
@@ -283,7 +298,7 @@ again shows the judge the same line. The constants are in
 
 ### Where the state shows up
 
-- **The judge** gets one `[需求]` line on every judged turn, before `[近期事件]` and
+- **The judge** gets one `[需求]` line on every turn it is asked, before `[近期事件]` and
   `[身体状态]`: her state before this turn's message, folded to it.
 
   ```
@@ -319,8 +334,9 @@ again shows the judge the same line. The constants are in
   很想抽口大麻, `coffee` 很想喝杯咖啡, `gluttony` 很想吃顿好的, `sugar` 很想吃点甜的, `salty`
   很想吃点咸的, `spicy` 很想吃点辣的, `hotpot` 很想吃顿火锅, `ice` 很想吃点冰的, `milk_tea` 很想喝杯奶茶, `cooking` 很想下厨做顿饭. With no key `true` it reads 很想放纵一下.
 
-  The reply is written with the state the turn ends with: after its message, its label and what
-  she accepted.
+  The reply is written with the state after the turn's message and what she accepted. The label
+  of that message is not in it under `decisions`, since it is applied after the reply; under
+  `legacy` it is.
 - **Her feelings are never said.** Each feeling at `mid` or `high` adds one fixed line to the
   reply's `[mood]` block, beside the lines affinity puts there and under the same header (never
   to be mentioned in the reply), on every turn the level holds:
@@ -340,7 +356,7 @@ again shows the judge the same line. The constants are in
   `emotional`, `erotic` or `drowsy` tone has no `[mood]` and carries none of them; on a `mean`
   turn the `irritability` line is left out ([In a cold war, or on edge](#in-a-cold-war-or-on-edge)).
 - **Reply length.** With `irritability` or `dejection` at `high`, `[reply_length]` drops one
-  tier, as it does on the judge's `listen`. The two do not stack, and the lowest tier stays the
+  tier, as it does on the `legacy` judge's `listen`. The two do not stack, and the lowest tier stays the
   lowest.
 - **The tone draws.** Two of them read her state. The needs factor of the `emotional` draw (×3,
   once) holds when `emotional` or `indulgence` is `high`, or when `anxiety`, `dejection` or
@@ -348,10 +364,11 @@ again shows the judge the same line. The constants are in
   ([In a cold war, or on edge](#in-a-cold-war-or-on-edge)). The draws are in
   [model-config.md](model-config.md#tones--chat-tones-chat-task-only).
 - **The caller** gets all ten levels on the `body_state` frame (`needs`, an object or `null`):
-  the levels the reply is written with. The frame is sent on every text turn that reaches the
-  judge, and re-sent on an idempotent
-  replay; without the judge it is sent only while a give's effect is at work, with `needs: null`. `GET …/effects` returns them folded to the moment of the call, or `null` before her
-  first judged turn or with no judge, and its `changes_at` says when the response next changes
+  the levels the reply is written with. The frame is sent on every text turn that stores her
+  state, and re-sent on an idempotent
+  replay, which reads the state stored on the row and so, under `decisions`, carries the message's
+  label once it is applied; without a judge prompt it is sent only while a give's effect is at work, with `needs: null`. `GET …/effects` returns them folded to the moment of the call, or `null` before her
+  first stored state or with no judge prompt, and its `changes_at` says when the response next changes
   on its own: the next change of a level, the next boundary of her sleep, the end of an event
   under way or the start of her next period
   ([her cycle](#her-cycle)); `as_of` is the instant it was computed
@@ -370,8 +387,8 @@ again shows the judge the same line. The constants are in
 
 The engine acts on her state in three places: the weights of the event draw
 ([below](#1-needs-weight-the-kind-pick)), the two tone draws and the reply length. No ghost rule
-and no image rule reads it. A persona who wants no company is not ghosting-prone by rule;
-the judge sees the levels and decides.
+and no image rule reads it. A persona who wants no company is not ghosting-prone by rule; the
+judge sees the levels when it is asked, and under `legacy` it chooses whether she answers.
 
 ## Sleep
 
@@ -756,15 +773,15 @@ a dish, a dessert or an ice treat, and a turn rolls once
 whichever reason applies. A `soup` and every drink, `milk_tea` included, pass a diet. One time in three the turn goes on as usual.
 Otherwise she refuses this give:
 
-- the judge's `[用户动作]` line ends with `，这次你不会收下`, so its `inner_state` is written for
-  a refusal; the line states the outcome, not a reason;
-- the response in effect is `refuse`, whatever the judge answers, and without the LLM judge the
-  rule engine's accept becomes `refuse` too.
+- under `mode = "legacy"` the judge's `[用户动作]` line ends with `，这次你不会收下`, so its
+  `inner_state` is written for a refusal; the line states the outcome, not a reason. Under
+  `decisions` the judge is not asked about an action a rule or a roll has settled;
+- the response in effect is `refuse`, whatever the judge answers, and without the LLM judge too.
 
 It is an ordinary refusal from there: the `action_response` frame and the stored `response`
 say `refuse`, the give leaves no lingering effect, the bond line drops up to one tier
 ([refused actions](affinity-model.md#refused-actions)), and the reply is written for a
-refusal. The judge's own answer stays in its audit payload. A habit key that is `true` or absent
+refusal. Under `legacy` the judge's own answer stays in its audit payload. A habit key that is `true` or absent
 never rolls, nor does a `diet` that is `false` or absent, nor any other item. A re-driven turn rolls again, as the judge decides again.
 
 A `smoke_together`, `smoke_weed_together` or `drink_together` is rolled the same way, as a give
@@ -775,7 +792,7 @@ which a diet lets pass; a `hotpot_together` on the `hotpot` key, `diet` and `fea
 `cook_together` on the `cooking` key and `diet` (`gluttony` reads neither); and an
 `ask_treat_meal` or `ask_treat_milk_tea` on `loves_money` too, still once whichever reasons apply
 ([what she loves and dislikes](#what-she-loves-and-dislikes)). Refused,
-the `[用户动作]` line ends with `，这次你不会答应` instead, and the chemistry line drops,
+the `legacy` judge's `[用户动作]` line ends with `，这次你不会答应` instead, and the chemistry line drops,
 not bond; but a `smoke_weed_together` is a thrill action, so its refusal drops bond. No other
 action rolls.
 
@@ -907,8 +924,8 @@ added around it. Three cue variants:
 **In the emotional tone.** While the deployment has
 [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, twenty-five kinds
 are told in the `emotional` tone: the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`), `got_bumped`, `police_encounter`, `ex_wants_back`, `irritable`, `want_to_quit_job`, `unwell`, `sick`, `period`, `sudden_desire`, `drinking`, `smoking_weed` and `just_have_sex`. Their request is then the emotional system prompt
-and the cue alone: no history window, no memory recall, no user profile and no affinity
-conclusions; `[shared_memories]` holds the relationship's three latest episodes, and `[now]`
+and the cue alone: no history window, no memory recall, no `[user_profile]` (so no views) and no
+affinity conclusions; `[relationship_memories]` holds the relationship's three latest episodes, and `[now]`
 keeps the events under way. The message's row carries `metadata.tone = "emotional"`. Every
 other kind, and every kind while the tone is off, is told as above. `sudden_desire`'s message
 is `erotic` instead when [that tone](#when-she-wants-you) wins its roll.
@@ -1022,8 +1039,8 @@ neither is offline, so only a persona whose world has one of them is ever at wor
 | any other | none |
 
 Only a 1:1 text turn without a user action draws, and a turn that comes up `emotional` stays
-`emotional`. A `focused` reply keeps the chat history, the user profile, the memories and the
-relationship (`[relationship]`, `[mood]`, `[inner_state]`); it drops `[feelings]` and
+`emotional`. A `focused` reply keeps the chat history, `[user_profile]`, the memories and the
+relationship (`[relationship]`, `[mood]`, the `legacy` judge's `[inner_state]`); it drops `[feelings]` and
 `[emotional_context]` and is held to one sentence of at most 40 characters. No nudge dice are
 rolled: its `[this_turn]` holds this one line and nothing else:
 
@@ -1166,10 +1183,10 @@ silences the persona's turns in every session. The offline kinds also share one 
 **While it lasts.** Every 1:1 text turn of the persona, in any session, ghosts without the
 judge and without the ghost score. An announced `busy`, `in_battle` or `out_shopping` still ghosts.
 
-- The user's row is marked ghosted. It carries no read receipt, because no judge read it, and
-  still carries none after she explains.
+- The user's row is marked ghosted. It carries no read receipt, because she never had the message in hand,
+  and still carries none after she explains.
 - `record_ghost` is not called: `ghost_streak`, `total_ghosts` and `last_ghost_at` stay put,
-  and the judge's own ghost vetoes are untouched. The silence is circumstance, not her reading
+  and the ghost rule's own vetoes are untouched. The silence is circumstance, not her reading
   of the user.
 - The turn is three frames, `meta(ghost)`, `done`, `final`. No judge ran, so there is no
   `reasoning` frame and no `body_state` frame, and her state is not stored.
@@ -1485,7 +1502,7 @@ scopes, her status). The `dislike` side is the roll of
 
 | the key | the roll | then |
 |---|---|---|
-| `love` | 2 times in 3 she takes it | the judge's `[用户动作]` line ends `，这次你会答应`, and the response in effect is `accept` whatever the judge answers |
+| `love` | 2 times in 3 she takes it | the `legacy` judge's `[用户动作]` line ends `，这次你会答应`, and the response in effect is `accept` whatever the judge answers |
 | `love` | 1 time in 3 | the judge decides |
 | `dislike` | 2 times in 3 she turns it down | the line ends `，这次你不会答应`, and the response in effect is `refuse` whatever the judge answers, with or without the LLM judge |
 | `dislike` | 1 time in 3 | the judge decides |
@@ -1521,7 +1538,7 @@ takes it with a chance of `0.6 × goodwill` above 0 and turns it down with a cha
 takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds from tier 3, whatever
 the goodwill ([goodwill](affinity-model.md#goodwill)). Any other `sex_together`, the protected
 one among them, takes `0.3 × goodwill` above 0 and `0.3 × |goodwill|` below. A decided outcome
-reaches the judge's `[用户动作]` line as the taste roll's does, and a refusal costs what a refusal
+reaches the `legacy` judge's `[用户动作]` line as the taste roll's does, and a refusal costs what a refusal
 of that action costs. `break_up` and `propose` are the judge's alone.
 
 **The fears.** A fear is not a taste of its own: it moves the taste an action is read by, and an
@@ -1552,13 +1569,13 @@ consumable.
 
 `ask_strip` is the passive form of the `strip` action: the user asks her to undress, and she does
 it herself. It has every rule of `strip`: a pair that is not romance-compatible is refused before
-the judge (the line ends `，这次你不会答应`; [at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)), the judge decides otherwise, a refusal drops chemistry,
+the judge (the `legacy` judge's line ends `，这次你不会答应`; [at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)), the judge decides otherwise, a refusal drops chemistry,
 her reply is `emotional` while that tone is on, and an accept with the composer shows her picture.
 It places no event and is no fixed moment of the `erotic` tone. In `unclothed`, as `strip` is, it is
 refused before the judge and costs nothing ([a world without clothes](#a-world-without-clothes)).
 
 Accepted, how far she goes is set by the pair's chemistry tier, and is her clothing for this turn,
-in her reply and in the picture, over the judge's `clothing` and a named `outfit`:
+in her reply and in the picture, over the `legacy` judge's `clothing` and a named `outfit`:
 
 | chemistry tier | her clothing this turn |
 |---|---|
@@ -1674,7 +1691,7 @@ composer's user line:
 The judge's line says what each answer means:
 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, for `topless`
 `（accept：上身脱光，下身不动；refuse：不脱）`, and for `leaf`
-`（accept：只用几片树叶遮着；refuse：不换）`. A rule that decided before the judge ends it with
+`（accept：只用几片树叶遮着；refuse：不换）`. Under `legacy`, a rule that decided before the judge ends it with
 `，这次你不会答应` or `，这次你会答应`.
 
 **The picture.** Accepted, on a turn whose request carries `image` in a deployment with the
@@ -1696,7 +1713,7 @@ with the director off the composer sets the background of this picture itself. W
 | `towel` | 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
 | `leaf` | 身上只用几片树叶遮着, for any pair. The steward is not asked | the same |
 | `topless` | the steward's answer; it reads what she had on in `[上次穿着]` | 上身什么都没穿，下半身还是原来的：{her last picture's clothing}; over a last picture that was itself `topless`, that picture's line; with no last picture, or one whose slot was empty, 上身什么都没穿 |
-| `favorite`, or no style | the steward's answer | the judge's `clothing`, else `（无）` |
+| `favorite`, or no style | the steward's answer | `（无）`; under `legacy`, the judge's `clothing` when it wrote one |
 | any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
 
 Her last picture is her newest picture of the 45 minutes before the turn whose slot had clothing
@@ -1704,13 +1721,13 @@ or that carried `wear`, whatever dressed it, a picture taken for an event includ
 ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
 So after a maid outfit, `topless` keeps the maid outfit's lower half; the line is the same for every
 gender. A steward chain that gives no answer falls back to the right-hand column, except that
-`favorite` and no style are `（无）`: with the steward on the judge's `clothing` is not used.
+`favorite` and no style are `（无）`: with the steward on the `legacy` judge's `clothing` is not used.
 
 **Her reply on that turn.** An accepted ask dresses her reply's outfit line too, with or without a
 picture, and the outfit from before is not carried on that turn. With the steward off, the line is
 the right-hand column, and no line where it reads `（无）`. With the steward on, it is the left-hand
 column on the rows where the steward is not asked and the right-hand column on the others, except
-that `favorite` and no style have no line: the judge's `clothing` is not used, and the steward's
+that `favorite` and no style have no line: the `legacy` judge's `clothing` is not used, and the steward's
 answer reaches only the picture.
 
 **Half undressed.** `fkk: true` on an `ask_wear` asks for the outfit half undressed
@@ -1775,7 +1792,7 @@ words, `{base}，{on her}`: `女仆装，戴着项链`. The base is the first of
    the water or a naked event, with the coat of a persona who fears the cold;
 2. her stored outfit, when it was stored in the last 45 minutes and is not blank, whoever dressed
    her;
-3. the judge's `clothing`;
+3. the `legacy` judge's `clothing`;
 4. the wardrobe steward's answer, on a picture turn that reaches the steward.
 
 With her stored outfit as the base the steward is not asked, so her clothes do not change on this
@@ -1832,7 +1849,7 @@ weapons, has no `fighting_together`), and a `toilet_together` in
 `no_toilets`, which has no toilets ([world rules](#world-rules)). She refuses whatever
 the judge answers, with or without the LLM judge. No other together action is ruled out for the
 pair's scopes, the other naturism ones included: naturism is not a romantic act. Without
-the LLM judge, or when its call fails, the rule engine accepts such an action, an incompatible
+the LLM judge, or when its call fails, such an action is accepted, an incompatible
 pair's other naturism actions included. `smoke_together`, `smoke_weed_together`, `drink_together`,
 `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
 `cook_together`, `bbq_together` and `seafood_together` take the habit roll (below). A refusal places nothing and drops the lines
@@ -1851,7 +1868,7 @@ During her period ([her cycle](#her-cycle)), a `sex_together`, or a together act
 happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
 `bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above have
 not refused is rolled before the judge. Two times in three she refuses, whatever the judge answers
-and with or without the LLM judge: the judge's `[用户动作]` line ends with `，这次你不会答应`,
+and with or without the LLM judge (the `legacy` judge's `[用户动作]` line ends with `，这次你不会答应`),
 and the refusal places nothing and drops no line. The other third goes to the judge as on any
 day, and a refusal it decides costs as usual. A late period rolls nothing.
 
@@ -2185,7 +2202,7 @@ ones. No thrill or passion kind does.
 | her reply `emotional` (when the tone is on) | no, but `quarrel_together` | yes | no | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes, except for `showering_together` and `bathing_together` | no | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | yes | no |
-| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | the judge's, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise the judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
+| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise the `legacy` judge's, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | the `legacy` judge's, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise the `legacy` judge's, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
 | `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
 
 The first two rows, the taste keys and [what a refusal costs](#what-a-refusal-costs) read an
@@ -2257,7 +2274,7 @@ carries it into the prompts and the picture and nowhere else. In an example such
 `{"type": "sex_together", "name": "姿势甲", "active": "persona"}`, `"姿势甲"` is a placeholder.
 
 - **The gate.** A `sex_together` from a pair that is not romance-compatible is refused before the
-  judge, as `strip` is, unless `ignore_orientation` is `true`; the judge's `[用户动作]` line then
+  judge, as `strip` is, unless `ignore_orientation` is `true`; the `legacy` judge's `[用户动作]` line then
   ends with `，这次你不会答应`. [A pair at chemistry tier 5](#a-pair-at-chemistry-tier-5) is not
   refused.
 - **A refusal**, the gate's included, drops bond and chemistry when the action names its act, and
@@ -2300,7 +2317,7 @@ carries it into the prompts and the picture and nowhere else. In an example such
   used and never stored.
 - **Words.** The action marker the history, the judge and the reply read is 想和你上床, or
   想和你上床：「{name}」 with a name; without protection it is 想和你上床，不戴套, or
-  想和你上床，不戴套：「{name}」, and a roll's outcome follows it on the judge's line
+  想和你上床，不戴套：「{name}」, and a roll's outcome follows it on the `legacy` judge's line
   (`[用户动作] 对方想和你上床，不戴套，这次你会答应`). With protection nothing says so. On a 1:1 chat picture `[此刻状态]` reads 和对方上床：「{name}」;
   `正在经历` and the judge's `[近期事件]` read the plain 和对方上床, and the event view's `text` is
   `null`: no act leaves the engine there.
@@ -2395,8 +2412,8 @@ its own gate, which works the same way, and [`ask_strip`](#asking-her-to-strip) 
 gate.
 
 - **The gate.** One from a pair that is not romance-compatible is refused before the judge, as a
-  `sex_together` is, whatever the judge answers and with or without the LLM judge; the judge's
-  `[用户动作]` line then ends with `，这次你不会答应`. [A pair at chemistry tier 5](#a-pair-at-chemistry-tier-5) is not
+  `sex_together` is, whatever the judge answers and with or without the LLM judge; the `legacy`
+  judge's `[用户动作]` line then ends with `，这次你不会答应`. [A pair at chemistry tier 5](#a-pair-at-chemistry-tier-5) is not
   refused; nothing else takes it past the gate: `ignore_orientation` is `sex_together`'s alone. The refusal drops chemistry, as the judge's would.
 - **Her reply.** Accepted, her reply is a fixed moment of the `erotic` tone
   ([when she wants you](#when-she-wants-you)). Refused, or with the roll lost or a condition
@@ -2452,7 +2469,7 @@ no `erotic` moment when she accepts it.
 ### What she wears in the water
 
 While the foreground of a picture is one of these kinds, the engine writes the composer's
-`[此刻穿着]` itself, over the judge's `clothing` and a named `outfit`:
+`[此刻穿着]` itself, over the `legacy` judge's `clothing` and a named `outfit`:
 
 | foreground | `[此刻穿着]` |
 |---|---|
@@ -2496,7 +2513,7 @@ A male persona of a romance-compatible pair:
 A pair that is not romance-compatible: `plain one-piece swimsuit` for a female persona and
 `board shorts` for a male one, at any chemistry below tier 5; at tier 5, the romance-compatible
 tier-3 row ([a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5)). Any other `gender`, or
-none: a swim writes nothing and the composer reads the judge's clothing, or the
+none: a swim writes nothing and the composer reads the `legacy` judge's clothing, or the
 [wardrobe steward's](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) when it is on; a hot spring wears a towel, loose
 for a compatible pair.
 
@@ -2534,7 +2551,7 @@ for a compatible pair.
   that turn only.
 - **The composer's slot and her reply.** On a 1:1 chat turn the same line is also her reply's
   outfit line, on every turn of the event, whether it draws or not; a group speaker's reply and an
-  event message's text keep their own. The judge's `clothing` and her wardrobe are not touched, and
+  event message's text keep their own. The `legacy` judge's `clothing` and her wardrobe are not touched, and
   the composer's audit row carries the clothing as sent in `inputs.clothing`. The line is not
   stored as her outfit: inside the 45 minutes, later replies carry the outfit from before the event
   ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)), and the
@@ -3222,8 +3239,8 @@ In `unclothed` no one has ever worn anything. Its list is the `modern` class's b
 drawn there either, so none of the four life events about clothes comes up.
 
 **She wears nothing.** Every picture, a 1:1 turn's, a group speaker's and an event message's, reads
-什么都没穿 as the engine's line, over every other source: the request's `outfit`, the judge's
-`clothing`, an event under way and the wardrobe steward, which is never asked. Every reply prompt
+什么都没穿 as the engine's line, over every other source: the request's `outfit`, the `legacy`
+judge's `clothing`, an event under way and the wardrobe steward, which is never asked. Every reply prompt
 that carries her outfit line reads `- 此刻的穿着：什么都没穿`, a group speaker's and a message she
 sends on her own included. No other line the engine writes applies: no swimsuit or sauna ladder, no
 towel, no coat, no half undress, no outfit kept into the water, and a `sex_together` with
@@ -3233,8 +3250,8 @@ left as it is, as for every line the engine writes.
 
 **What the user cannot ask.** An `ask_wear`, of any style or none, `strip`, `ask_strip` and a
 `gift` of `kind: clothing` are refused before the judge, whatever it answers and with or without the
-LLM judge, and cost nothing, as a together action her world lacks does; the judge's `[用户动作]`
-line ends with the refusal. A `give` is not refused: no give item is clothing.
+LLM judge, and cost nothing, as a together action her world lacks does; the `legacy` judge's
+`[用户动作]` line ends with the refusal. A `give` is not refused: no give item is clothing.
 
 **Naturism.** The `naturism` key reads no action in this world: a naturism together action makes
 no taste roll, and the judge decides. Her fears still apply: with `fear_cold` a
@@ -3287,7 +3304,7 @@ hers costs what it costs anywhere.
 | `no_underwear`, `no_outerwear`, `leaf_clothes` | kinds of clothes | the clothing lines, below |
 
 A give the world refuses is refused whatever the judge answers and with or without the LLM judge:
-the judge's `[用户动作]` line ends with `，这次你不会收下`, the response in effect is `refuse`, the
+the `legacy` judge's `[用户动作]` line ends with `，这次你不会收下`, the response in effect is `refuse`, the
 give leaves nothing, and no line drops. A `knife` is given freely in `no_firearms`, and every other
 item in both worlds. `no_toilets` is the only world without toilets: `paleolithic`, `rainforest` and
 `dawn_of_creation` keep theirs.
@@ -3335,7 +3352,7 @@ only some `ask_wear` styles ([asking her to change](#asking-her-to-change)):
 | a place of the nature class, and `nature` | 她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走 | every style |
 
 - **The refusal.** An `ask_wear` of a style that does not remain is refused before the judge,
-  whatever it answers and with or without the LLM judge, and costs nothing: the judge's
+  whatever it answers and with or without the LLM judge, and costs nothing: the `legacy` judge's
   `[用户动作]` line ends with `，这次你不会答应`, and no gate or roll of the style's group is
   reached. An ask with no style is never refused by a clothing rule. `custom` is refused under
   `no_outerwear` and `leaf_clothes` and allowed under `no_underwear`.
@@ -3592,7 +3609,7 @@ lines, for everything it decides; it rates none of this.
 
 A turn silenced by an offline kind runs no judge, so it stores nothing and its message is no
 input: no label, no contact, and no end to a wait for an answer. Through the stretch the fold
-goes on from the last stored state, and the first judged turn afterwards is shown the result:
+goes on from the last stored state, and the first turn that stores a state afterwards reads the result:
 after a long stretch she reads lonelier than before.
 
 Put together, the two form a loop: a persona who wants to go out
@@ -3932,7 +3949,7 @@ once its status qualifies.
 **The user's `propose` and `break_up`.** Both carry no field and are not together actions: they
 place no event and are not picture turns of their own. Before the judge, the user's `propose` is
 refused unless the status is `dating`, `fwb` or `situationship`, and the user's `break_up` unless
-the status is breakable; such a refusal has no effect, and the judge is told the outcome.
+the status is breakable; such a refusal has no effect, and the `legacy` judge is told the outcome.
 Otherwise the judge decides: an accepted `propose` makes the pair `engaged`; an accepted
 `break_up` makes them `ex`, ends a cold war and lands chemistry in tier −1
 ([below](#what-a-break-up-costs)), and a refused one keeps the status and starts a
@@ -4380,12 +4397,12 @@ choice's session with the two wordings in
 | `正在经历` and `刚才` | reach replies, `/open` greetings and event messages |
 | `[近期事件]` | not rendered: there is no judge to read it |
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
-| The life choices and the cold war | the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. With no state, every condition on what she wants counts as met: `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` are asked on their other conditions, the card's clock, her bedtime and sex together included ([what she wants](#when-she-asks)); her offer to step the bath up reads no state and is asked as with the judge. The user's `propose` and `break_up` keep their status gate, and past it the rule engine accepts |
-| Together actions | the rules before the judge still refuse (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, her period, the habit roll); past them the rule engine accepts, an incompatible pair's other naturism actions included |
+| The life choices and the cold war | the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. With no state, every condition on what she wants counts as met: `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` are asked on their other conditions, the card's clock, her bedtime and sex together included ([what she wants](#when-she-asks)); her offer to step the bath up reads no state and is asked as with the judge. The user's `propose` and `break_up` keep their status gate, and past it they are accepted |
+| Together actions | the rules before the judge still refuse (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, her period, the habit roll); past them the action is accepted, an incompatible pair's other naturism actions included |
 | Goodwill | its rolls run before the judge, so they act as with it: an action, an offline text turn and a text turn that may go unanswered are rolled as usual, and it sets the chance of her offer to step the bath up ([goodwill](affinity-model.md#goodwill)) |
 | Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
-| A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll still rolls; past them the rule engine accepts |
-| `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the rule engine accepts |
+| A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll still rolls; past them the give is accepted |
+| `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the ask is accepted |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to return, name or weigh them |
 
 ## Code pointers
@@ -4480,6 +4497,9 @@ choice's session with the two wordings in
   `[需求]` and `[近期事件]` lines
   (`build_pde_ctx`), the offline branch ahead of the judge, the give roll's refusal
   (`apply_forced_refusal`), `body_state_frame`.
+- `crates/eros-engine-server/src/pipeline/signal.rs` and
+  `crates/eros-engine-store/src/chat.rs::label_needs`: the label call after the reply and the
+  write of the label onto the stored state.
 - `crates/eros-engine-server/src/pipeline/handlers.rs::load_state`: the fold of the newest stored
   state to the reader's moment, with the events and the nights since; `load_state_through`, the
   same from the newest stored state at or before a given row.

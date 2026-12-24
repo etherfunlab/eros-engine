@@ -50,8 +50,9 @@ Routes that take a card, on a BYOC instance:
 Routes that work on a BYOC instance with no card and no caller secret, because
 they read only rows the engine owns: `POST /comp/chat/start` with an
 `instance_id`, history, session lists, read receipts, reactions, session
-effects, `GET …/image-request`, the video prompt routes, character and user
-insight, the character profile, items, and archive. They keep working if the secret is later unset.
+effects, `GET …/image-request`, the video prompt routes, items, archive, and the
+user's [memories](memory-layers.md) and [views](insights.md), which are keyed by the user.
+They keep working if the secret is later unset.
 `GET /v2/comp/instance/{instance_id}/items` lists the instance's own rows only;
 the preset `possessions` and `wardrobe` live in the card, which the downstream
 already holds. `POST` and `DELETE` on items are unchanged.
@@ -173,7 +174,7 @@ Every request that needs the character carries it. The key is the card's only
 identity: whatever opens under the instance's key is that instance's character
 for that request, and the engine never compares a card with an earlier one.
 Changing the card between requests is the downstream's business; the memories,
-insights and affinity built under the earlier card carry over unchanged.
+views and affinity built under the earlier card carry over unchanged.
 
 A card is checked after the session and its instance are resolved and
 ownership is confirmed, and before any row is written:
@@ -220,7 +221,7 @@ reply in the same process. Per instance the engine stores the 32-byte key and
 nothing else of the character.
 
 - What the conversation produces is stored as on any turn, even where it quotes
-  the card: reply text, memories, insights, PDE verdicts, affinity.
+  the card: reply text, memories, views, PDE verdicts, affinity.
 - Audit tables and logs record a BYOC request as they record any other. Apart
   from the image audit fields below, they are backups the engine never reads
   back to drive generation.

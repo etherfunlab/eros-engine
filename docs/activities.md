@@ -22,7 +22,7 @@ about how a date works, from the invitation to the memory it leaves.
 | | |
 |---|---|
 | Asked by | the user, with a `date` action on a turn in a 1:1 text session |
-| Decided by | an engine gate, then the PDE judge (the rule engine accepts whatever passes the gate) |
+| Decided by | an engine gate, then the PDE judge (without a judge prompt, whatever passes the gate is accepted) |
 | Lasts | 1 hour (`short`) or 4 hours (`mid`) from her accepting reply, or until the user ends it |
 | Played in | a sub-session, whose id the turn's `final` frame, the invitation's history row and `GET …/effects` carry |
 | Meanwhile | every 1:1 text session of the persona is paused; voice and group sessions are not |
@@ -86,14 +86,15 @@ invitation queued or sent while the turn that opened the other date was still be
 once a date is open, the send routes turn invitations away. The pair's `affinity_scope` and the
 chemistry line are not read.
 
-A failed gate refuses the invitation the way the habit roll refuses a give: the judge's
-`[用户动作]` line gains `，这次你不会答应`, so the judge writes for that outcome, and the response
-in effect is `refuse` whatever it answers. Without the LLM judge, the rule engine's accept
-becomes `refuse`.
+A failed gate refuses the invitation the way the habit roll refuses a give: the response
+in effect is `refuse`. Under `mode = "legacy"` the judge's `[用户动作]` line gains
+`，这次你不会答应`, so the judge writes for that outcome, and its answer is not used; under
+`decisions` the judge is not asked.
 
 ### Her answer
 
-Past the gate, the PDE judge decides as it does for any action. Its context carries
+Past the gate, the PDE judge decides as it does for any action; under `decisions` this is the
+question it is asked on the turn. Its context carries
 
 ```
 [用户动作] 对方邀请你去约会：地点「{place}」，安排「{content}」，大约 {1|4} 小时
@@ -152,7 +153,8 @@ date is `ongoing`. A date turn is a text turn with these differences:
   evaluation (`eval_skip_reason = "activity"`) with no rule nudges: the long-message and
   long-gap nudges a skipped turn otherwise applies are zeroed too. The per-turn delta route
   shows it moving nothing. The date is judged once, at [settlement](#settlement).
-- **Never ghosted.** She is with the user: a ghost verdict becomes a reply.
+- **Never ghosted.** She is with the user: no ghost is rolled, and under `legacy` a ghost verdict
+  becomes a reply.
 - **Not asleep.** A date is an incident, so she does not fall asleep while it is on, whatever
   the hour on her clock.
 - **No life choice.** A date turn neither triggers one nor answers one. Skipped turns neither
@@ -167,13 +169,13 @@ date is `ongoing`. A date turn is a text turn with these differences:
   action as her state for that turn only
   ([life-events-needs.md](life-events-needs.md#showering-bathing-and-the-sauna-together)). A `date`
   action inside a date is `409 activity_in_progress`.
-- **No verbatim memory.** The user's line is not embedded into either memory layer.
+- **No verbatim memory.** The user's line is not embedded into memory.
 - **No dreaming.** The turn does not count toward the relationship scan, and the scan never
   reads the sub-session's rows ([Memory](#memory)).
 - **Not story evidence.** The World Stories director never reads the sub-session's rows.
 
-Her needs and feelings move (with the LLM judge) and insight extraction runs, as on any text turn: what the
-user says about themselves on a date still reaches the profile.
+Her needs and feelings move (with a judge prompt) and the views reader reads the line, as on any
+text turn: what the user says on a date still counts toward their [views](insights.md).
 
 **The relationship lives on the parent.** Everything the turn pipeline keys by session, other
 than the messages, is read and written on the parent: the affinity row and its ghost streak, the
@@ -199,7 +201,7 @@ and feelings are per persona instance already.
   the queue or still generating, is not told that the date is under way.
 - **The judge** reads the event in `[近期事件]` like any incident:
   `和对方约会（不到 1 小时前开始，约 3 小时后结束）`.
-- Persona, memory recall, `[shared_memories]` and the rest are the relationship's, unchanged.
+- Persona, memory recall, `[relationship_memories]` and the rest are the relationship's, unchanged.
 
 ### What pauses
 
@@ -377,9 +379,9 @@ transaction that writes its affinity event:
 - The rows are written without a vector and embedded later, as the engine's other journal rows
   are ([memory-layers.md](memory-layers.md#the-journal)).
 - The episode is an episode like any other: it is among the latest three in
-  `[shared_memories]`, and a later arc rewrite folds it in. Settlement runs no rewrite.
-- A date writes no profile-layer memory. What the user says about themselves on a date reaches
-  the profile through insight extraction.
+  `[relationship_memories]`, and a later arc rewrite folds it in. Settlement runs no rewrite.
+- A date writes no memory row. What the user types on a date is read by the views reader
+  ([insights.md](insights.md)).
 
 None of this needs `[tasks.dreaming_scan]`.
 
@@ -388,7 +390,7 @@ None of this needs `[tasks.dreaming_scan]`.
 The main chat's history window holds only its own rows: the invitation and her answer, then
 whatever follows the date. What she knows of the date comes from memory. A send or `/open`
 settles the date before the main chat says anything, so its episode and journal rows are in
-`[shared_memories]` by then.
+`[relationship_memories]` by then.
 
 In the parent session, from the date's end until her first message with text after it:
 
@@ -463,7 +465,7 @@ row are chat data, which neither touches.
 | | Without `[tasks.pde_decision].filter_prompt` |
 |---|---|
 | The gate | unchanged |
-| Accept or refuse | the rule engine accepts whatever passes the gate |
+| Accept or refuse | whatever passes the gate is accepted, unless a rule or a roll refuses it |
 | Date turns | unchanged, without her needs and feelings |
 | Settlement | unchanged: the activity judge belongs with the affinity evaluator, not the PDE judge |
 

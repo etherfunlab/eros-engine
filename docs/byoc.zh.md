@@ -24,7 +24,7 @@ BYOC 实例上接受卡片的路由：
 - `POST /persona/{instance_id}/image/compose`——composer 的角色输入。
 - `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`——图片编辑的角色输入。
 
-不需要卡片、也不需要 caller secret 就能在 BYOC 实例上工作的路由，因为它们只读引擎自己拥有的行：带 `instance_id` 的 `POST /comp/chat/start`、历史、会话列表、已读回执、reaction、会话 effects、`GET …/image-request`、视频提示词路由、角色与用户 insight、角色 profile、物品，以及归档。之后即使撤掉 secret，它们照常工作。`GET /v2/comp/instance/{instance_id}/items` 只列出实例自己的行；预设的 `possessions` 和 `wardrobe` 在卡片里，下游本来就持有。物品的 `POST` 和 `DELETE` 不变。
+不需要卡片、也不需要 caller secret 就能在 BYOC 实例上工作的路由，因为它们只读引擎自己拥有的行：带 `instance_id` 的 `POST /comp/chat/start`、历史、会话列表、已读回执、reaction、会话 effects、`GET …/image-request`、视频提示词路由、物品、归档，以及按用户取键的用户[记忆](memory-layers.zh.md)和[观念](insights.zh.md)。之后即使撤掉 secret，它们照常工作。`GET /v2/comp/instance/{instance_id}/items` 只列出实例自己的行；预设的 `possessions` 和 `wardrobe` 在卡片里，下游本来就持有。物品的 `POST` 和 `DELETE` 不变。
 
 拒绝 BYOC 实例的路由，在写入任何内容之前返回 `400 byoc_unsupported`，message 里写明路由名：
 
@@ -118,7 +118,7 @@ curl -N -X POST \
   http://localhost:8080/comp/chat/<session_id>/message/stream
 ```
 
-每个需要角色的请求都要带上它。key 是卡片唯一的身份：能在实例的 key 下打开的，就是这一次请求里该实例的角色，引擎从不拿一张卡片与更早的卡片做比较。两次请求之间换卡片是下游自己的事；在更早那张卡片下积累的记忆、insight 和亲密度原样延续。
+每个需要角色的请求都要带上它。key 是卡片唯一的身份：能在实例的 key 下打开的，就是这一次请求里该实例的角色，引擎从不拿一张卡片与更早的卡片做比较。两次请求之间换卡片是下游自己的事；在更早那张卡片下积累的记忆、观念和亲密度原样延续。
 
 卡片在会话及其实例解析完成、归属确认之后、写入任何行之前检查：
 
@@ -148,7 +148,7 @@ BYOC 实例上的 stream 轮次如果被一次部署打断，就无法再被驱�
 
 引擎用来驱动请求而回读的行里，没有任何一行含有卡片的任何部分：`chat_messages`、`chat_turn_queue`（包括 `params` 和 `last_error`）、`persona_instances`、`persona_instance_items`、`chat_scene_state`（见下）都没有。不论开不开[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)，引擎还会回读图片审计行，读的是不属于卡片的字段（见下）。卡片只存在于携带它的那次请求的内存里，包括同一进程中回复之后运行的工作。每个实例，引擎只存 32 字节的 key，不存角色的其他任何内容。
 
-- 对话产生的内容与任何一轮一样照常存储，即使其中引用了卡片：回复正文、记忆、insight、PDE 判定、亲密度。
+- 对话产生的内容与任何一轮一样照常存储，即使其中引用了卡片：回复正文、记忆、观念、PDE 判定、亲密度。
 - 审计表和日志对 BYOC 请求的记录与任何其他请求一样。除了下面那几个图片审计字段，它们是引擎从不回读来驱动生成的备份。
   - prompt log（`PROMPT_LOG_DIR`，不设置则关闭）会写入 BYOC 轮次的完整条目，包括卡片。
   - `engine.chat_images_events` 在 `composed_prompt` 里保留最终的图片 prompt——风格预设、原样的卡片 `appearance` 和 composer 的主体——并在它的 `inputs` 快照里再记一次 `appearance`，stream、compose 和图片编辑三条路由都是如此。为某张图调用过服装管家时，这一行还保留卡片的 `clothing` 穿搭设定、衣柜清单、`lucky_color`，发出去的 `fear_cold`、`fear_heat`、`decorum` 和 `underwear`，以及她 `setting` 写的世界给穿着的那几行，即 `inputs.wardrobe.brief`、`inputs.wardrobe.items`、`inputs.wardrobe.lucky_color`、`inputs.wardrobe.fear_cold`、`inputs.wardrobe.fear_heat`、`inputs.wardrobe.decorum`、`inputs.wardrobe.underwear` 和 `inputs.wardrobe.world_rules`。

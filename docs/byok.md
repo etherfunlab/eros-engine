@@ -26,7 +26,7 @@ the downstream's server and add the header there; never send it to a client.
 Only the reply on `POST /comp/chat/{session_id}/message/stream`, the text half of
 `reply_text_image` included. The PDE judge, the input and
 output filters, vision, image prompt composition, product QA, affinity,
-insight and memory extraction, and embeddings keep running on the deployment's
+view and memory extraction, and embeddings keep running on the deployment's
 own chains and keys.
 
 The async route refuses a `byok` block with `400 invalid_payload`. `/open`
@@ -169,6 +169,6 @@ the block: it fails the turn (`last_error = 'byok_unavailable'`), or, with
 ## Security
 
 A BYOK turn sends the whole reply prompt — persona definition, recalled
-memories, insights, world state — to an endpoint the end user controls. The
+memories, the user's views, situation lines and limits, world state — to an endpoint the end user controls. The
 end user can read all of it. Which personas, tiers and end users may use
 BYOK is the downstream's decision.

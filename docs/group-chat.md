@@ -188,9 +188,9 @@ POST /v2/comp/group/{gid}/message/stream
             │     persist assistant rows (speaker_session_id)
             ├─ final
             ├─ settle the queue row
-            └─ spawn post-process: memory (every seated member), human insight (once),
-                                   character/user insight (per speaker), reactions
-                                   (every seated member rolls, opt-in); no affinity
+            └─ spawn post-process: memory (every seated member), reactions
+                                   (every seated member rolls, opt-in), then the views
+                                   reader (once, when due); no affinity
 ```
 
 The turn runs detached: a client that disconnects does not cancel it, and reads
@@ -209,8 +209,9 @@ The snapshot is fixed for the turn, so a member kicked mid-turn may finish it.
 
 **Speakers run one after another.** Each finishes, and its rows are persisted,
 before the next starts. Every request is the 1:1 reply request, built with that
-member's own keys: affinity and feeling clause, relationship and profile
-memory recall, insights, world and stories context, items and wardrobe, the
+member's own keys: affinity and feeling clause, private and shared
+memory recall, the user's [views](insights.md) as that member's affinity admits them,
+[`[limits]`](memory-layers.md), world and stories context, items and wardrobe, the
 local time and holiday, `prompt_traits` filtered by the tier, the 1:1 reply
 plan and `TurnNudges` rolled from that member's affinity. Clothing comes from
 the director's entry; with the
@@ -223,7 +224,8 @@ into for an accepted `ask_wear`. The stored outfit is one per persona instance,
 shared with her 1:1 chat: her group picture stores what it dressed her in as a
 1:1 picture does, written only while her own 1:1 session is live. `chat_companion` keeps its tier routing, retry chain,
 fallback phrase, output filter and multi-bubble chaining. Every assistant row
-a speaker writes carries `speaker_session_id`.
+a speaker writes carries `speaker_session_id`. A seat gets none of the situation
+lines (what the user told a persona about their work, health and the like).
 
 **The `[群聊]` block** is appended to each speaker's system prompt:
 
@@ -298,7 +300,7 @@ as a "thinking" indicator is the client's decision.
 | A speaker's request cannot be built, or its image row cannot be persisted | A bare `speaker_error`; the relay continues with the next speaker |
 | The composer fails | The text half lands; the `image_request` carries the speaker's portrait fallback and no `companion` |
 | No speaker produced a reply | The stream ends with an `error` frame instead of `final`, and no post-process runs |
-| `CHAT_QUEUE_GEN_TIMEOUT_SECS` expires | One budget covers the director and every speaker. Speakers who finished stay persisted, the rest are skipped, and the terminal frame is `error generation_timeout`. No post-process runs: the finished speakers' lines stay, but the user's line reaches no member's memory or insights for that turn |
+| `CHAT_QUEUE_GEN_TIMEOUT_SECS` expires | One budget covers the director and every speaker. Speakers who finished stay persisted, the rest are skipped, and the terminal frame is `error generation_timeout`. No post-process runs: the finished speakers' lines stay, but the user's line reaches no member's memory for that turn |
 | Settle | The turn settles `done` if any assistant row landed. A `system_error` notice, which carries no speaker, is written only when none did |
 | Client disconnect | The turn completes and persists |
 | The process dies mid-turn | The stale-claim reaper releases the claim, and the chat-queue worker settles a released group turn as unservable: failed, with one notice. A group turn is never re-driven in the background |
@@ -379,8 +381,10 @@ with `\n`.
 
 `member` is an enum over the handles present. `action` is `reply_text`,
 `reply_image` or `reply_text_image`. `inner_state`, `reply_mode` and `clothing`
-are optional, with the 1:1 judge's semantics; with the wardrobe steward on,
-`clothing` is not used. `with` is the handle of the one
+are optional: `inner_state` is a short mood folded into that speaker's prompt as
+`[inner_state]`, `reply_mode` is `listen`, `follow`, `ask` or `judge`, and `clothing`
+is her outfit; with the wardrobe steward on, `clothing` is not used. The 1:1 judge
+writes these three under `mode = "legacy"` only. `with` is the handle of the one
 member who is in the picture with the speaker, or `null`: a group picture
 holds at most two people, the speaker and one companion.
 
@@ -441,18 +445,14 @@ Post-process is spawned once after `final` and never blocks the stream. A
 turn that ends without `final` (no reply, or the generation timeout) runs
 none.
 
-- **Memory.** The user's message is embedded once. The profile layer gets one
-  row (`instance_id` NULL). The relationship layer gets one row for **every
-  seated member**, whether or not it spoke, with the content
-  `（群聊）用户：{message}` and `session_id` = the group. Each member write
-  rechecks that the member session is not archived. See
+- **Memory.** The user's message is embedded once. **Every seated member**, whether
+  or not it spoke, gets one private-layer row with the content
+  `（群聊）用户：{message}` and `session_id` = the group. No shared row is written.
+  Each member write rechecks that the member session is not archived. See
   [memory-layers.md](memory-layers.md).
-- **Insights.** Fact extraction for the user's profile ([insights.md](insights.md)) runs once per turn, over the user's message and
-  each produced reply as `{name}：{full_text}`. `character_insights` and
-  `user_insights` run once per speaker, from the user's message and that
-  speaker's reply, keyed by that speaker's instance. Before it writes, each
-  rechecks that the speaker's member session is not archived. A turn with N
-  speakers makes 1 + 2N extraction calls.
+- **Views.** The user's line counts for the views reader, which runs at most once
+  after the turn, when enough lines wait ([insights.md](insights.md)). There is no
+  extraction call per speaker.
 - **Not run:** affinity evaluation, the feeling-clause summary and ghost-streak
   updates.
 
