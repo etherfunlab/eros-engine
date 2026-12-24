@@ -12,17 +12,14 @@
 //!
 //! - `user_id` is exclusively sourced from the JWT via the `AuthUser`
 //!   request extension. Request DTOs no longer carry `user_id`.
-//! - Path-supplied `user_id` (on `/sessions` + `/profile`) MUST equal the
-//!   JWT's user_id; mismatch returns 403 Forbidden.
+//! - Path-supplied `user_id` (on `/sessions`) MUST equal the JWT's user_id;
+//!   mismatch returns 403 Forbidden.
 //! - Routes that operate on a `session_id` verify that the session belongs
 //!   to the JWT user; otherwise 403 Forbidden.
 //! - All DB I/O routes through the `eros-engine-store` repos
-//!   (`ChatRepo` / `AffinityRepo` / `PersonaRepo` / `HumanInsightRepo`).
+//!   (`ChatRepo` / `AffinityRepo` / `PersonaRepo`).
 //! - The credit ledger is gone in OSS — a tip is a `tip` user action on the
 //!   send routes, not a separate credit-spending endpoint.
-//! - `/comp/user/{user_id}/profile` returns the flat, typed `human_insights`
-//!   row (occupation/interests/... — see `ProfileResponse`), not the
-//!   legacy freeform `companion_insights` JSON blob.
 
 use axum::{
     extract::{Extension, Path, Query, State},
@@ -37,7 +34,6 @@ use eros_engine_core::affinity::AffinityDeltas;
 use eros_engine_core::types::LlmAudit;
 use eros_engine_core::types::PromptTrait;
 use eros_engine_store::chat::{ChatRepo, ChatSession};
-use eros_engine_store::human_insight::HumanInsightRepo;
 use eros_engine_store::persona::PersonaRepo;
 
 use crate::auth::middleware::AuthUser;
@@ -235,148 +231,6 @@ pub struct ArchiveSessionsResponse {
     pub instance_id: Uuid,
     /// Sessions flipped by THIS call. A repeat call reports 0.
     pub archived_sessions: i64,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct ProfileResponse {
-    pub user_id: Uuid,
-    pub occupation: Option<String>,
-    pub mbti_guess: Option<String>,
-    pub love_values: Option<String>,
-    pub emotional_needs: Option<String>,
-    pub life_rhythm: Option<String>,
-    pub interests: Vec<String>,
-    pub personality_traits: Vec<String>,
-    pub deal_breakers: Vec<String>,
-    pub education: Option<String>,
-    /// One of `secondary_or_below` / `associate` / `bachelor` / `master` /
-    /// `doctorate`.
-    pub education_level: Option<String>,
-    /// `enrolled` or `graduated`.
-    pub education_status: Option<String>,
-    pub family: Option<String>,
-    pub relationship_history: Option<String>,
-    pub social_pattern: Option<String>,
-    pub future_plans: Option<String>,
-    pub finance_status: Option<String>,
-    pub kinks: Vec<String>,
-    pub ideology: Option<String>,
-    pub mental_health: Option<String>,
-    /// None when the user has no insights row yet.
-    pub updated_at: Option<DateTime<Utc>>,
-}
-
-impl ProfileResponse {
-    fn from_row(
-        user_id: Uuid,
-        row: Option<eros_engine_store::human_insight::HumanInsightsRow>,
-    ) -> Self {
-        match row {
-            Some(r) => Self {
-                user_id,
-                occupation: r.occupation,
-                mbti_guess: r.mbti_guess,
-                love_values: r.love_values,
-                emotional_needs: r.emotional_needs,
-                life_rhythm: r.life_rhythm,
-                interests: r.interests,
-                personality_traits: r.personality_traits,
-                deal_breakers: r.deal_breakers,
-                education: r.education,
-                education_level: r.education_level,
-                education_status: r.education_status,
-                family: r.family,
-                relationship_history: r.relationship_history,
-                social_pattern: r.social_pattern,
-                future_plans: r.future_plans,
-                finance_status: r.finance_status,
-                kinks: r.kinks,
-                ideology: r.ideology,
-                mental_health: r.mental_health,
-                updated_at: Some(r.updated_at),
-            },
-            None => Self {
-                user_id,
-                occupation: None,
-                mbti_guess: None,
-                love_values: None,
-                emotional_needs: None,
-                life_rhythm: None,
-                interests: vec![],
-                personality_traits: vec![],
-                deal_breakers: vec![],
-                education: None,
-                education_level: None,
-                education_status: None,
-                family: None,
-                relationship_history: None,
-                social_pattern: None,
-                future_plans: None,
-                finance_status: None,
-                kinks: vec![],
-                ideology: None,
-                mental_health: None,
-                updated_at: None,
-            },
-        }
-    }
-}
-
-/// Typed `character_insights` profile for one relationship. All fields are
-/// null/empty until the character chain has produced its first extraction.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct CharacterProfileResponse {
-    pub instance_id: Uuid,
-    pub location: Option<String>,
-    pub occupation: Option<String>,
-    pub current_situation: Option<String>,
-    pub desires: Option<String>,
-    pub vulnerabilities: Option<String>,
-    pub habits: Option<String>,
-    pub personal_values: Option<String>,
-    pub likes: Vec<String>,
-    pub dislikes: Vec<String>,
-    pub relationships: Vec<String>,
-    /// None when the character has no insights row yet.
-    pub updated_at: Option<DateTime<Utc>>,
-}
-
-impl CharacterProfileResponse {
-    fn from_row(
-        instance_id: Uuid,
-        row: Option<eros_engine_store::character_insight::CharacterInsightsRow>,
-    ) -> Self {
-        match row {
-            Some(r) => Self {
-                instance_id,
-                location: r.location,
-                occupation: r.occupation,
-                current_situation: r.current_situation,
-                desires: r.desires,
-                vulnerabilities: r.vulnerabilities,
-                habits: r.habits,
-                personal_values: r.personal_values,
-                likes: r.likes,
-                dislikes: r.dislikes,
-                relationships: r.relationships,
-                updated_at: Some(r.updated_at),
-            },
-            None => Self {
-                instance_id,
-                location: None,
-                occupation: None,
-                current_situation: None,
-                desires: None,
-                vulnerabilities: None,
-                habits: None,
-                personal_values: None,
-                likes: vec![],
-                dislikes: vec![],
-                relationships: vec![],
-                updated_at: None,
-            },
-        }
-    }
 }
 
 /// Mirror of `eros_engine_core::affinity::AffinityDeltas` with `ToSchema`
@@ -1008,77 +862,12 @@ async fn list_sessions(
     }))
 }
 
-/// Typed human_insights profile for the JWT user. The path `user_id` MUST
-/// match the JWT's user_id; mismatch returns 403.
-#[utoipa::path(
-    get,
-    path = "/comp/user/{user_id}/profile",
-    tag = "companion",
-    params(("user_id" = Uuid, Path, description = "Owner user id (must equal JWT sub)")),
-    responses(
-        (status = 200, body = ProfileResponse),
-        (status = 401, description = "missing or invalid bearer"),
-        (status = 403, description = "user_id does not match JWT")
-    ),
-    security(("bearer" = []))
-)]
-async fn get_profile(
-    State(state): State<AppState>,
-    Path(user_id): Path<Uuid>,
-    Extension(AuthUser(jwt_user)): Extension<AuthUser>,
-) -> Result<Json<ProfileResponse>, AppError> {
-    if user_id != jwt_user {
-        return Err(AppError::Forbidden("not your data".into()));
-    }
-    let repo = HumanInsightRepo { pool: &state.pool };
-    let row = repo.load(user_id).await?;
-    Ok(Json(ProfileResponse::from_row(user_id, row)))
-}
-
-/// Typed `character_insights` profile for one relationship. The instance's
-/// `owner_uid` MUST match the JWT's user_id; mismatch returns 403, and an
-/// unknown or archived instance returns 404.
-#[utoipa::path(
-    get,
-    path = "/comp/instance/{instance_id}/profile",
-    tag = "companion",
-    params(("instance_id" = Uuid, Path, description = "Persona instance id owned by the JWT user")),
-    responses(
-        (status = 200, body = CharacterProfileResponse),
-        (status = 401, description = "missing or invalid bearer"),
-        (status = 403, description = "instance is not owned by the JWT user"),
-        (status = 404, description = "no such active instance")
-    ),
-    security(("bearer" = []))
-)]
-async fn get_character_profile(
-    State(state): State<AppState>,
-    Path(instance_id): Path<Uuid>,
-    Extension(AuthUser(jwt_user)): Extension<AuthUser>,
-) -> Result<Json<CharacterProfileResponse>, AppError> {
-    // The path key is an instance, not a user, so ownership is read through
-    // the instance rather than compared against the path.
-    let gate = PersonaRepo { pool: &state.pool }
-        .load_instance_gate(instance_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("no such instance".into()))?;
-    if gate.owner_uid != jwt_user {
-        return Err(AppError::Forbidden("not your data".into()));
-    }
-
-    let row = eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-        .load(instance_id)
-        .await?;
-    Ok(Json(CharacterProfileResponse::from_row(instance_id, row)))
-}
-
 /// Soft-delete every session this user holds with one persona instance.
 ///
 /// The conversation stops being visible and stops being resumable, and the
-/// relationship state — affinity, relationship-layer memories, character
-/// insights, user insights, and the relationship scanner's scan state,
-/// episodes, arc and journal — is deleted so the next conversation starts
-/// genuinely cold. The transcript in `chat_messages` is NOT deleted: it is
+/// relationship state — affinity, relationship-layer memories, her place and
+/// outfit, and the relationship scanner's scan state, episodes, arc and
+/// journal — is deleted so the next conversation starts genuinely cold. The transcript in `chat_messages` is NOT deleted: it is
 /// evidence, and the audit tables that reference a session by id finally
 /// point at something readable.
 ///
@@ -1109,9 +898,8 @@ async fn archive_instance_sessions(
     Path(instance_id): Path<Uuid>,
     Extension(AuthUser(jwt_user)): Extension<AuthUser>,
 ) -> Result<Json<ArchiveSessionsResponse>, AppError> {
-    // Ownership is read through the instance, not compared against the path —
-    // same shape as `get_character_profile`. Unlike that route this ignores
-    // `status`: see `PersonaRepo::instance_owner`.
+    // Ownership is read through the instance, not compared against the path.
+    // `status` is ignored: see `PersonaRepo::instance_owner`.
     let owner = PersonaRepo { pool: &state.pool }
         .instance_owner(instance_id)
         .await?
@@ -1191,8 +979,6 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_history))
         .routes(routes!(get_image_request_payload))
         .routes(routes!(list_sessions))
-        .routes(routes!(get_profile))
-        .routes(routes!(get_character_profile))
         .routes(routes!(archive_instance_sessions))
         .routes(routes!(mark_session_read))
 }
@@ -1234,7 +1020,6 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         byoc: crate::state::ByocConfig::default(),
         caller_secret: crate::state::CallerSecretConfig::default(),
         insights_export: crate::state::InsightsExportConfig::default(),
-        facts_export: crate::state::FactsExportConfig::default(),
         views_export: crate::state::ViewsExportConfig::default(),
         user_erase: crate::state::UserEraseConfig::default(),
         genome_write: crate::state::GenomeWriteConfig::default(),
@@ -2415,219 +2200,6 @@ mod tests {
         assert!(matches!(err, AppError::NotFound(_)), "got {err:?}");
     }
 
-    // ─── Test 5: ProfileResponse::from_row pins the column mapping ──
-    //
-    // Pure unit test (no DB): every Option<String> field gets a distinct
-    // value (its own field name), so any accidental transposition between
-    // `HumanInsightsRow` and `ProfileResponse` fails an assertion here.
-
-    #[test]
-    fn profile_response_from_row_maps_fields_by_name() {
-        use eros_engine_store::human_insight::HumanInsightsRow;
-
-        let user_id = Uuid::new_v4();
-        let updated_at = Utc::now();
-        let row = HumanInsightsRow {
-            user_id,
-            occupation: Some("occupation".into()),
-            mbti_guess: Some("mbti_guess".into()),
-            love_values: Some("love_values".into()),
-            emotional_needs: Some("emotional_needs".into()),
-            life_rhythm: Some("life_rhythm".into()),
-            interests: vec!["interests_0".into(), "interests_1".into()],
-            personality_traits: vec!["personality_traits_0".into()],
-            deal_breakers: vec!["deal_breakers_0".into(), "deal_breakers_1".into()],
-            education: Some("education".into()),
-            education_level: Some("education_level".into()),
-            education_status: Some("education_status".into()),
-            family: Some("family".into()),
-            relationship_history: Some("relationship_history".into()),
-            social_pattern: Some("social_pattern".into()),
-            future_plans: Some("future_plans".into()),
-            finance_status: Some("finance_status".into()),
-            kinks: vec!["kinks_0".into(), "kinks_1".into()],
-            ideology: Some("ideology".into()),
-            mental_health: Some("mental_health".into()),
-            updated_at,
-        };
-
-        let resp = ProfileResponse::from_row(user_id, Some(row.clone()));
-        assert_eq!(resp.user_id, user_id);
-        assert_eq!(resp.occupation.as_deref(), Some("occupation"));
-        assert_eq!(resp.mbti_guess.as_deref(), Some("mbti_guess"));
-        assert_eq!(resp.love_values.as_deref(), Some("love_values"));
-        assert_eq!(resp.emotional_needs.as_deref(), Some("emotional_needs"));
-        assert_eq!(resp.life_rhythm.as_deref(), Some("life_rhythm"));
-        assert_eq!(resp.interests, vec!["interests_0", "interests_1"]);
-        assert_eq!(resp.personality_traits, vec!["personality_traits_0"]);
-        assert_eq!(
-            resp.deal_breakers,
-            vec!["deal_breakers_0", "deal_breakers_1"]
-        );
-        assert_eq!(resp.education.as_deref(), Some("education"));
-        assert_eq!(resp.education_level.as_deref(), Some("education_level"));
-        assert_eq!(resp.education_status.as_deref(), Some("education_status"));
-        assert_eq!(resp.family.as_deref(), Some("family"));
-        assert_eq!(
-            resp.relationship_history.as_deref(),
-            Some("relationship_history")
-        );
-        assert_eq!(resp.social_pattern.as_deref(), Some("social_pattern"));
-        assert_eq!(resp.future_plans.as_deref(), Some("future_plans"));
-        assert_eq!(resp.finance_status.as_deref(), Some("finance_status"));
-        assert_eq!(resp.kinks, vec!["kinks_0", "kinks_1"]);
-        assert_eq!(resp.ideology.as_deref(), Some("ideology"));
-        assert_eq!(resp.mental_health.as_deref(), Some("mental_health"));
-        assert_eq!(resp.updated_at, Some(row.updated_at));
-
-        // The user reading their own profile sees the sensitive three; the
-        // retired geo / matching columns are gone from the wire shape.
-        let wire = serde_json::to_value(&resp).unwrap();
-        for key in [
-            "kinks",
-            "ideology",
-            "mental_health",
-            "education_level",
-            "education_status",
-        ] {
-            assert!(wire.get(key).is_some(), "{key} serialised");
-        }
-        for key in [
-            "city",
-            "location",
-            "hometown",
-            "nationality",
-            "preferred_gender",
-            "age_min",
-            "age_max",
-        ] {
-            assert!(wire.get(key).is_none(), "{key} must not serialise");
-        }
-
-        // None row: every field falls back to its empty/None default.
-        let empty = ProfileResponse::from_row(user_id, None);
-        assert_eq!(empty.user_id, user_id);
-        assert_eq!(empty.occupation, None);
-        assert_eq!(empty.mbti_guess, None);
-        assert_eq!(empty.love_values, None);
-        assert_eq!(empty.emotional_needs, None);
-        assert_eq!(empty.life_rhythm, None);
-        assert_eq!(empty.interests, Vec::<String>::new());
-        assert_eq!(empty.personality_traits, Vec::<String>::new());
-        assert_eq!(empty.deal_breakers, Vec::<String>::new());
-        assert_eq!(empty.education, None);
-        assert_eq!(empty.education_level, None);
-        assert_eq!(empty.education_status, None);
-        assert_eq!(empty.family, None);
-        assert_eq!(empty.relationship_history, None);
-        assert_eq!(empty.social_pattern, None);
-        assert_eq!(empty.future_plans, None);
-        assert_eq!(empty.finance_status, None);
-        assert_eq!(empty.kinks, Vec::<String>::new());
-        assert_eq!(empty.ideology, None);
-        assert_eq!(empty.mental_health, None);
-        assert_eq!(empty.updated_at, None);
-    }
-
-    // ─── Test 6: GET /comp/instance/{instance_id}/profile ───────────
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_profile_returns_the_row_for_its_owner(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let genome_id = seed_genome(&pool, "Vita").await;
-        let instance_id = seed_instance(&pool, genome_id, owner).await;
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({ "location": "公司", "likes": ["雨天"] }),
-            )
-            .await
-            .unwrap();
-
-        let state = test_state(pool.clone());
-        let mut router = testutil::build_router(state);
-        let req = Request::builder()
-            .uri(format!("/comp/instance/{instance_id}/profile"))
-            .header(
-                "authorization",
-                format!("Bearer {}", testutil::mint_test_jwt(owner)),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let (status, body) = testutil::send_request(&mut router, req).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["location"], "公司");
-        assert_eq!(body["likes"][0], "雨天");
-        assert!(body["updated_at"].is_string());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_profile_403s_for_a_non_owner(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let intruder = Uuid::new_v4();
-        let genome_id = seed_genome(&pool, "Vita").await;
-        let instance_id = seed_instance(&pool, genome_id, owner).await;
-
-        let state = test_state(pool.clone());
-        let mut router = testutil::build_router(state);
-        let req = Request::builder()
-            .uri(format!("/comp/instance/{instance_id}/profile"))
-            .header(
-                "authorization",
-                format!("Bearer {}", testutil::mint_test_jwt(intruder)),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let (status, _) = testutil::send_request(&mut router, req).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_profile_404s_for_an_unknown_instance(pool: PgPool) {
-        let user_id = Uuid::new_v4();
-        let state = test_state(pool.clone());
-        let mut router = testutil::build_router(state);
-        let req = Request::builder()
-            .uri(format!("/comp/instance/{}/profile", Uuid::new_v4()))
-            .header(
-                "authorization",
-                format!("Bearer {}", testutil::mint_test_jwt(user_id)),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let (status, body) = testutil::send_request(&mut router, req).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(
-            body["error"], "not_found",
-            "must be the handler's gate 404, not axum's unmatched-route 404"
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_profile_is_all_null_before_the_first_extraction(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let genome_id = seed_genome(&pool, "Vita").await;
-        let instance_id = seed_instance(&pool, genome_id, owner).await;
-
-        let state = test_state(pool.clone());
-        let mut router = testutil::build_router(state);
-        let req = Request::builder()
-            .uri(format!("/comp/instance/{instance_id}/profile"))
-            .header(
-                "authorization",
-                format!("Bearer {}", testutil::mint_test_jwt(owner)),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let (status, body) = testutil::send_request(&mut router, req).await;
-
-        assert_eq!(status, StatusCode::OK);
-        assert!(body["location"].is_null());
-        assert_eq!(body["likes"], serde_json::json!([]));
-        assert!(body["updated_at"].is_null(), "no row yet ⇒ null stamp");
-    }
-
     fn archive_request(instance_id: Uuid, jwt: &str) -> Request<Body> {
         Request::builder()
             .method("DELETE")
@@ -3615,7 +3187,7 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn engine_owned_reads_serve_a_byoc_instance(pool: PgPool) {
         let owner = Uuid::new_v4();
-        let (instance_id, session_id) = testutil::seed_byoc_session(&pool, owner).await;
+        let (_, session_id) = testutil::seed_byoc_session(&pool, owner).await;
         let (message_id, _) = seed_image_turn(&pool, session_id, owner, Some("黄昏天台")).await;
         let jwt = mint_test_jwt(owner);
         let mut router = build_router(test_state(pool.clone()));
@@ -3629,8 +3201,6 @@ mod tests {
 
         for uri in [
             format!("/comp/chat/{session_id}/history"),
-            format!("/comp/instance/{instance_id}/profile"),
-            format!("/v2/comp/instance/{instance_id}/insight/character"),
             format!("/comp/chat/{session_id}/messages/{message_id}/image-request"),
         ] {
             let (status, body) = send_request(&mut router, get(uri.clone())).await;
