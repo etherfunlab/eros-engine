@@ -625,12 +625,13 @@ pub struct ViewChangesQuery {
 
 /// Views changed since a keyset cursor, for a downstream service that mirrors
 /// how each user regards people and things. A view reappears whenever its
-/// statement or its evidence changes. `level` is computed as the page is read.
-/// Two changes to it do not move `updated_at`: evidence lost with a deleted
-/// message, after which a mirrored level can lag until the view next changes,
-/// and a changed confidence rule (thresholds changed, the task section added or
-/// removed), after which a mirror re-reads the stream from the start. A view
-/// its owner deletes, or the engine evicts or merges away, is named in
+/// statement changes or evidence is added to it. `level` is computed as the
+/// page is read. Three changes to it do not move `updated_at`: evidence lost
+/// with a deleted message or with an archived relationship, after either of
+/// which a mirrored level can lag until the view next changes, and a changed
+/// confidence rule (thresholds changed, the task section added or removed),
+/// after which a mirror re-reads the stream from the start. A view its owner
+/// deletes, or the engine evicts or merges away, is named in
 /// `GET /svc/v1/rows/deletions`; a whole user's views go with erasure, see
 /// `/svc/v1/views/deletions`. `world` views hold political and religious
 /// positions, which is why this stream has a secret of its own. `updated_at`
