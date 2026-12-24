@@ -32964,7 +32964,9 @@ data: [DONE]\n\n"
         use wiremock::matchers::{body_string_contains, path as wm_path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let mock = MockServer::start().await;
+        // Not from the pool: post-reply work of a finished turn may still send
+        // here, and a pooled server would by then be another test's.
+        let mock = MockServer::builder().start().await;
         if let Some(ruling) = &case.ruling {
             let judge_body = serde_json::json!({
                 "id": "gj", "model": "pde/judge",
@@ -34297,7 +34299,7 @@ data: [DONE]\n\n"
         use wiremock::matchers::{body_string_contains, path as wm_path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let mock = MockServer::start().await;
+        let mock = MockServer::builder().start().await;
         for model in ["pde/a", "pde/b"] {
             Mock::given(wm_path("/api/v1/chat/completions"))
                 .and(body_string_contains(model))
@@ -34337,13 +34339,15 @@ data: [DONE]\n\n"
             ),
         );
         let state = std::sync::Arc::new(state);
-        let user_id = Uuid::new_v4();
-        let (_, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
         for (key, action) in [
             ("01JRESOLVED000000000000001", None),
             ("01JRESOLVED000000000000002", Some(UserAction::Kiss)),
             ("01JRESOLVED000000000000003", Some(UserAction::Kiss)),
         ] {
+            // A user of its own: an accepted action earns fame, and fame may
+            // settle the next one before the judge.
+            let user_id = Uuid::new_v4();
+            let (_, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
             let meta = action
                 .as_ref()
                 .map(|a| serde_json::json!({"action": serde_json::to_value(a).unwrap()}));
