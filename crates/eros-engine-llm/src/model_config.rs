@@ -3423,11 +3423,12 @@ impl ModelConfig {
             return refuse("high_from", &high_from, "must be at least mid_from");
         }
         // A NaN is in no range.
-        if !(0.0..=1.0).contains(&high_strong_share) {
+        // At 0 weak evidence alone, presses included, reaches high.
+        if high_strong_share.is_nan() || high_strong_share <= 0.0 || high_strong_share > 1.0 {
             return refuse(
                 "high_strong_share",
                 &high_strong_share,
-                "must be within 0.0..=1.0",
+                "must be above 0 and at most 1",
             );
         }
         let stated_floor = match Level::parse(&stated_floor) {
@@ -7749,6 +7750,20 @@ prompt_chars = 600
             let cfg = views_with(key, &format!("{key} = 0"));
             assert_eq!(cfg.validate_view_extraction(), Ok(()), "{key}");
         }
+    }
+
+    #[test]
+    fn a_high_strong_share_of_zero_is_refused() {
+        let cfg = views_with("high_strong_share", "high_strong_share = 0.0");
+        let err = cfg.validate_view_extraction().expect_err("0.0");
+        assert!(
+            err.starts_with("[tasks.view_extraction].high_strong_share = 0: "),
+            "{err}"
+        );
+        assert!(err.ends_with("must be above 0 and at most 1"), "{err}");
+        assert_eq!(cfg.view_settings(), None);
+        let whole = views_with("high_strong_share", "high_strong_share = 1.0");
+        assert_eq!(whole.validate_view_extraction(), Ok(()));
     }
 
     #[test]
