@@ -9,6 +9,7 @@ use eros_engine_core::affinity::{
     grade_turn, grade_weighted, scale_positive_line_deltas, Affinity, AffinityDeltas, AffinityLine,
     AffinityTuning, AxisGrades, EndpointLevelReads, PendingDeltas, TurnLabelChanges,
 };
+use eros_engine_core::affinity_window::{grade_windowed, LineTurn};
 use eros_engine_core::relationship::{Relationship, RelationshipStatus};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -262,6 +263,33 @@ pub struct ActivityVerdict<'a> {
     pub journal_tz: Option<chrono_tz::Tz>,
 }
 
+/// One turn whose lines are judged over several turns, as
+/// [`AffinityRepo::persist_windowed_turn`] takes it (spec
+/// 2026-12-24-affinity-52-design.md §4–§6). The fields it shares with
+/// [`AffinityRepo::persist_with_event`] mean the same there.
+#[derive(Debug, Clone)]
+pub struct WindowedTurn<'a> {
+    /// `None`: no verdict (skipped, failed, malformed). Both lines are then held.
+    pub grades: Option<AxisGrades>,
+    pub bond: LineTurn,
+    pub chemistry: LineTurn,
+    /// The closes the caller planned from, checked again under the lock.
+    pub closes: LastCloses,
+    /// The engine's rule deltas, without those the window has already taken.
+    pub nudges: &'a AffinityDeltas,
+    pub boost: f64,
+    pub growth_scale: f64,
+    pub levels: EndpointLevelReads,
+    pub event_type: &'a str,
+    pub context: serde_json::Value,
+    pub generation_id: Option<&'a str>,
+    pub llm_attempts: Option<serde_json::Value>,
+    pub gateway_errors: Option<serde_json::Value>,
+    pub user_message_id: Option<Uuid>,
+    pub tier_drop: &'a [AffinityLine],
+    pub journal_tz: Option<chrono_tz::Tz>,
+}
+
 /// One event's exact per-line delta, from the floored before/after scores:
 /// the `effective_line_deltas` column.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -393,9 +421,18 @@ enum Grading<'a> {
     /// A date's verdict worth `weight` turns, with no rule nudges; each line
     /// moves at most one tier.
     Activity { weight: f64 },
+    /// One chat turn, each line by what the turn does to it. A refused
+    /// action's lines land as in `Turn`.
+    Windowed {
+        bond: LineTurn,
+        chemistry: LineTurn,
+        nudges: &'a AffinityDeltas,
+        tier_drop: &'a [AffinityLine],
+    },
 }
 
-/// One graded write, as [`AffinityRepo::persist_with_event`] and
+/// One graded write, as [`AffinityRepo::persist_with_event`],
+/// [`AffinityRepo::persist_windowed_turn`] and
 /// [`AffinityRepo::persist_activity_in_tx`] hand it to [`write_graded`].
 struct GradedWrite<'a> {
     grades: &'a AxisGrades,
@@ -412,7 +449,70 @@ struct GradedWrite<'a> {
     journal_tz: Option<chrono_tz::Tz>,
 }
 
-/// The graded write behind [`AffinityRepo::persist_with_event`] and
+/// Set the `context` keys a windowed turn owns, and take out the ones that do
+/// not apply to it: `grades` holds only the axes of the lines the turn judged,
+/// `window` each line it closed, `graded_alone` marks a verdict outside the
+/// windows, and `nudged` names the axes the engine nudged.
+fn set_window_keys(
+    context: &mut serde_json::Map<String, serde_json::Value>,
+    grades: &AxisGrades,
+    bond: LineTurn,
+    chemistry: LineTurn,
+    nudges: &AffinityDeltas,
+) {
+    let mut judged = serde_json::Map::new();
+    let mut window = serde_json::Map::new();
+    let mut alone = false;
+    for (line, turn, axes) in [
+        (
+            AffinityLine::Bond,
+            bond,
+            [("trust", grades.trust), ("intrigue", grades.intrigue)],
+        ),
+        (
+            AffinityLine::Chemistry,
+            chemistry,
+            [("intimacy", grades.intimacy), ("tension", grades.tension)],
+        ),
+    ] {
+        match turn {
+            LineTurn::Held => continue,
+            LineTurn::Close { turns, weight } => {
+                window.insert(
+                    line.as_str().into(),
+                    serde_json::json!({ "turns": turns, "weight": weight }),
+                );
+            }
+            LineTurn::Alone { .. } => alone = true,
+        }
+        judged.extend(axes.map(|(axis, g)| (axis.to_string(), g.into())));
+    }
+    let nudged: Vec<&str> = [
+        ("trust", nudges.trust),
+        ("intrigue", nudges.intrigue),
+        ("intimacy", nudges.intimacy),
+        ("tension", nudges.tension),
+    ]
+    .into_iter()
+    .filter_map(|(axis, nudge)| (nudge != 0.0).then_some(axis))
+    .collect();
+
+    for (key, applies, value) in [
+        ("grades", !judged.is_empty(), judged.into()),
+        ("window", !window.is_empty(), window.into()),
+        ("graded_alone", alone, true.into()),
+        ("nudged", !nudged.is_empty(), nudged.into()),
+    ] {
+        if applies {
+            context.insert(key.into(), value);
+        } else {
+            context.remove(key);
+        }
+    }
+}
+
+/// The graded write behind [`AffinityRepo::persist_with_event`],
+/// [`AffinityRepo::persist_windowed_turn`] and
 /// [`AffinityRepo::persist_activity_in_tx`], on the row the caller locked:
 /// time decay, the grade pipeline, the row UPDATE, the event INSERT and the
 /// journal's label moves, all on `conn`; nothing here commits. Returns the
@@ -462,6 +562,14 @@ async fn write_graded(
         Grading::Activity { weight } => {
             grade_weighted(&current, w.grades, &pending, w.boost, tuning, weight)
         }
+        Grading::Windowed {
+            bond,
+            chemistry,
+            nudges,
+            ..
+        } => grade_windowed(
+            &current, w.grades, bond, chemistry, nudges, &pending, w.boost, tuning,
+        ),
     };
     // The damper trims growth that would land, it does not defer it: the
     // cut part is gone, not parked in the gate's balance.
@@ -477,7 +585,7 @@ async fn write_graded(
         // goodwill, and on the chemistry line the pre-turn bond tier, take a
         // share of that drop off (spec 2026-12-19-goodwill-and-bond-soften-
         // a-refusals-drop-design.md §3).
-        Grading::Turn { tier_drop, .. } => {
+        Grading::Turn { tier_drop, .. } | Grading::Windowed { tier_drop, .. } => {
             for &line in tier_drop {
                 let relief = eros_engine_core::goodwill::drop_relief(
                     before_affinity.goodwill,
@@ -584,7 +692,15 @@ async fn write_graded(
         other => serde_json::json!({ "caller": other }),
     };
     if let Some(obj) = context.as_object_mut() {
-        if let Ok(g) = serde_json::to_value(w.grades) {
+        if let Grading::Windowed {
+            bond,
+            chemistry,
+            nudges,
+            ..
+        } = w.grading
+        {
+            set_window_keys(obj, w.grades, bond, chemistry, nudges);
+        } else if let Ok(g) = serde_json::to_value(w.grades) {
             obj.insert("grades".into(), g);
         }
         // The 3.1 ladder is retired: no key may claim a steered grade.
@@ -1218,6 +1334,89 @@ impl<'a> AffinityRepo<'a> {
                 gateway_errors,
                 user_message_id,
                 journal_tz,
+            },
+            tuning,
+        )
+        .await?;
+        tx.commit().await?;
+
+        // Reflect the persisted state back to the caller.
+        *affinity = current;
+        Ok(chem_fell)
+    }
+
+    /// Commit one turn whose lines are judged over several turns: the write of
+    /// [`Self::persist_with_event`], under the same row lock, with each line
+    /// moved by what `turn` does to it and the nudges of a line that is not
+    /// closing held in `pending_deltas`.
+    ///
+    /// A turn with no verdict holds both lines. A line planned as a close is
+    /// held too when its last close is no longer the one in `turn.closes`:
+    /// another turn closed that window first, and this one's grades for the
+    /// line are discarded. The levels, the nudges and a refusal's `tier_drop`
+    /// land in either case.
+    ///
+    /// In `context`, `grades` holds only the axes of the lines that were judged
+    /// and is absent when none was, which is what [`Self::last_closes`] reads a
+    /// close by; `window`, `graded_alone` and `nudged` are written where they
+    /// apply.
+    ///
+    /// Same return as [`Self::persist_with_event`]: whether the chemistry tier
+    /// fell.
+    pub async fn persist_windowed_turn(
+        &self,
+        affinity: &mut Affinity,
+        turn: WindowedTurn<'_>,
+        tuning: &AffinityTuning,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        // Lock the row and read the freshest committed values inside the tx.
+        let locked = sqlx::query_as::<_, AffinityRow>(
+            "SELECT * FROM engine.companion_affinity WHERE id = $1 FOR UPDATE",
+        )
+        .bind(affinity.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let (mut bond, mut chemistry) = match turn.grades {
+            Some(_) => (turn.bond, turn.chemistry),
+            None => (LineTurn::Held, LineTurn::Held),
+        };
+        let closing = |line: LineTurn| matches!(line, LineTurn::Close { .. });
+        if closing(bond) || closing(chemistry) {
+            let now = last_closes_on(&mut tx, locked.session_id).await?;
+            for (line, planned, now) in [
+                (&mut bond, turn.closes.bond, now.bond),
+                (&mut chemistry, turn.closes.chemistry, now.chemistry),
+            ] {
+                if closing(*line) && planned.map(|c| c.event_id) != now.map(|c| c.event_id) {
+                    *line = LineTurn::Held;
+                }
+            }
+        }
+
+        let (current, _, chem_fell) = write_graded(
+            &mut tx,
+            locked,
+            GradedWrite {
+                grades: &turn.grades.unwrap_or_default(),
+                grading: Grading::Windowed {
+                    bond,
+                    chemistry,
+                    nudges: turn.nudges,
+                    tier_drop: turn.tier_drop,
+                },
+                boost: turn.boost,
+                growth_scale: turn.growth_scale,
+                levels: turn.levels,
+                event_type: turn.event_type,
+                context: turn.context,
+                generation_id: turn.generation_id,
+                llm_attempts: turn.llm_attempts,
+                gateway_errors: turn.gateway_errors,
+                user_message_id: turn.user_message_id,
+                journal_tz: turn.journal_tz,
             },
             tuning,
         )
@@ -7369,5 +7568,481 @@ mod tests {
         let all = repo.window_events(session_id, None, None).await.unwrap();
         let ats: Vec<_> = all.iter().map(|e| e.at).collect();
         assert_eq!(ats, [stamp(0), stamp(10), stamp(20), stamp(30)]);
+    }
+
+    // --- windowed turns (spec 2026-12-24-affinity-52-design.md §4–§6) ---
+
+    static NO_NUDGES: AffinityDeltas = AffinityDeltas {
+        warmth: 0.0,
+        trust: 0.0,
+        intrigue: 0.0,
+        intimacy: 0.0,
+        patience: 0.0,
+        tension: 0.0,
+    };
+
+    const CHEM_CLOSE: LineTurn = LineTurn::Close {
+        turns: 3,
+        weight: 2.0,
+    };
+
+    /// A `message` turn with both lines held, nothing else set.
+    fn windowed(grades: Option<AxisGrades>, closes: LastCloses) -> WindowedTurn<'static> {
+        WindowedTurn {
+            grades,
+            bond: LineTurn::Held,
+            chemistry: LineTurn::Held,
+            closes,
+            nudges: &NO_NUDGES,
+            boost: 1.0,
+            growth_scale: 1.0,
+            levels: EndpointLevelReads::default(),
+            event_type: "message",
+            context: serde_json::json!({}),
+            generation_id: None,
+            llm_attempts: None,
+            gateway_errors: None,
+            user_message_id: None,
+            tier_drop: &[],
+            journal_tz: None,
+        }
+    }
+
+    /// Persist `turn` with the default tuning; returns its event and the
+    /// event's `context`.
+    async fn persist_windowed(
+        pool: &PgPool,
+        a: &mut Affinity,
+        turn: WindowedTurn<'_>,
+    ) -> (AffinityEventRow, serde_json::Value) {
+        let repo = AffinityRepo { pool };
+        repo.persist_windowed_turn(a, turn, &AffinityTuning::default())
+            .await
+            .unwrap();
+        let event = repo.latest_turn_event(a.session_id).await.unwrap().unwrap();
+        let context = event_context(pool, event.id).await;
+        (event, context)
+    }
+
+    /// The four line axes the row holds: trust, intrigue, intimacy, tension.
+    async fn stored_axes(pool: &PgPool, session: Uuid) -> [f64; 4] {
+        let a = AffinityRepo { pool }.load(session).await.unwrap().unwrap();
+        [a.trust, a.intrigue, a.intimacy, a.tension]
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_turn_that_asks_nothing_moves_no_line(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+        let nudges = AffinityDeltas {
+            intrigue: 0.02,
+            ..Default::default()
+        };
+
+        let (event, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                nudges: &nudges,
+                levels: EndpointLevelReads {
+                    warmth: Some(3),
+                    patience: Some(3),
+                },
+                ..windowed(Some(AxisGrades::default()), LastCloses::default())
+            },
+        )
+        .await;
+
+        assert_eq!(stored_axes(&pool, session).await, [0.05; 4]);
+        assert_eq!(a.warmth_grade, 3);
+        assert!((a.goodwill - 0.01).abs() < 1e-12, "{}", a.goodwill);
+        assert_eq!(event.label_changes, None);
+        assert_eq!(
+            event.effective_line_deltas,
+            Some(serde_json::json!({ "bond": 0.0, "chemistry": 0.0 }))
+        );
+        for key in ["grades", "window", "graded_alone"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
+        assert_eq!(context["nudged"], serde_json::json!(["intrigue"]));
+        assert_eq!(context["pending_after"]["intrigue"], 0.02);
+        assert_eq!(stored_pending(&pool, session).await["intrigue"], 0.02);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_close_writes_only_its_own_axes(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+
+        let (event, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                chemistry: CHEM_CLOSE,
+                ..windowed(
+                    Some(AxisGrades {
+                        tension: 2,
+                        ..Default::default()
+                    }),
+                    LastCloses::default(),
+                )
+            },
+        )
+        .await;
+
+        assert_eq!(
+            context["grades"],
+            serde_json::json!({ "intimacy": 0, "tension": 2 })
+        );
+        assert_eq!(
+            context["window"],
+            serde_json::json!({ "chemistry": { "turns": 3, "weight": 2.0 } })
+        );
+        for key in ["graded_alone", "nudged"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
+        // Tier 1, no counterpart to tax it: weight × grade × unit.
+        let gained = 2.0 * 2.0 * AffinityTuning::default().grade_unit_chem;
+        assert!((a.tension - (0.05 + gained)).abs() < 1e-9, "{}", a.tension);
+        assert_eq!([a.trust, a.intrigue, a.intimacy], [0.05; 3]);
+
+        let closes = AffinityRepo { pool: &pool }
+            .last_closes(session)
+            .await
+            .unwrap();
+        assert_eq!(closes.chemistry.map(|c| c.event_id), Some(event.id));
+        assert_eq!(closes.bond, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn grades_for_a_line_not_asked_are_dropped(pool: PgPool) {
+        let (_, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+
+        let (_, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                chemistry: CHEM_CLOSE,
+                ..windowed(
+                    Some(AxisGrades {
+                        trust: 4,
+                        intimacy: 1,
+                        ..Default::default()
+                    }),
+                    LastCloses::default(),
+                )
+            },
+        )
+        .await;
+
+        assert_eq!(a.trust, 0.05);
+        assert!(a.intimacy > 0.05, "{}", a.intimacy);
+        assert_eq!(
+            context["grades"],
+            serde_json::json!({ "intimacy": 1, "tension": 0 })
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn no_verdict_closes_nothing(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+        event_at(&pool, a.id, "message", graded(&["intimacy"]), None, 0).await;
+        let repo = AffinityRepo { pool: &pool };
+        let closes = repo.last_closes(session).await.unwrap();
+
+        let (_, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                chemistry: CHEM_CLOSE,
+                ..windowed(None, closes)
+            },
+        )
+        .await;
+
+        assert_eq!(stored_axes(&pool, session).await, [0.05; 4]);
+        for key in ["grades", "window"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
+        assert_eq!(repo.last_closes(session).await.unwrap(), closes);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_explicit_zero_closes(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+
+        let (event, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                chemistry: CHEM_CLOSE,
+                ..windowed(Some(AxisGrades::default()), LastCloses::default())
+            },
+        )
+        .await;
+
+        assert_eq!(context["grades"]["intimacy"], 0);
+        let closes = AffinityRepo { pool: &pool }
+            .last_closes(session)
+            .await
+            .unwrap();
+        assert_eq!(closes.chemistry.map(|c| c.event_id), Some(event.id));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_turns_reading_one_window_close_it_once(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+        let mut other = a.clone();
+        let closes = AffinityRepo { pool: &pool }
+            .last_closes(session)
+            .await
+            .unwrap();
+        let turn = |warmth: i16| WindowedTurn {
+            chemistry: CHEM_CLOSE,
+            levels: EndpointLevelReads {
+                warmth: Some(warmth),
+                patience: Some(1),
+            },
+            ..windowed(
+                Some(AxisGrades {
+                    tension: 1,
+                    ..Default::default()
+                }),
+                closes,
+            )
+        };
+
+        let (first, _) = persist_windowed(&pool, &mut a, turn(2)).await;
+        let (second, context) = persist_windowed(&pool, &mut other, turn(3)).await;
+
+        assert_ne!(first.id, second.id);
+        let once = 2.0 * AffinityTuning::default().grade_unit_chem;
+        let [_, _, _, tension] = stored_axes(&pool, session).await;
+        assert!((tension - (0.05 + once)).abs() < 1e-9, "{tension}");
+        for key in ["grades", "window"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
+        assert_eq!((other.warmth_grade, other.patience_grade), (3, 1));
+        assert_eq!(context["warmth_grade"], 3);
+        assert_eq!(
+            AffinityRepo { pool: &pool }
+                .last_closes(session)
+                .await
+                .unwrap()
+                .chemistry
+                .map(|c| c.event_id),
+            Some(first.id)
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_line_closed_meanwhile_is_held_while_the_other_closes(pool: PgPool) {
+        let (session, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+        let grades = Some(AxisGrades {
+            trust: 1,
+            tension: 1,
+            ..Default::default()
+        });
+        let chem_only = WindowedTurn {
+            chemistry: CHEM_CLOSE,
+            ..windowed(grades, LastCloses::default())
+        };
+        let both = WindowedTurn {
+            bond: LineTurn::Close {
+                turns: 5,
+                weight: 1.0,
+            },
+            ..chem_only.clone()
+        };
+        persist_windowed(&pool, &mut a, chem_only).await;
+        let tension = a.tension;
+
+        let (event, context) = persist_windowed(&pool, &mut a, both).await;
+
+        assert_eq!(a.tension, tension);
+        assert!(a.trust > 0.05, "{}", a.trust);
+        assert_eq!(
+            context["grades"],
+            serde_json::json!({ "trust": 1, "intrigue": 0 })
+        );
+        assert_eq!(
+            context["window"],
+            serde_json::json!({ "bond": { "turns": 5, "weight": 1.0 } })
+        );
+        let closes = AffinityRepo { pool: &pool }
+            .last_closes(session)
+            .await
+            .unwrap();
+        assert_eq!(closes.bond.map(|c| c.event_id), Some(event.id));
+    }
+
+    /// Both lines at tier 3 with a balance held on each, after one close of
+    /// both at `stamp(0)`.
+    async fn seed_refusal(pool: &PgPool) -> (Affinity, LastCloses) {
+        let (session, a) = seed_axes(pool, 0.5, 0.4, 0.5, 0.4).await;
+        sqlx::query(
+            "UPDATE engine.companion_affinity SET \
+             pending_deltas='{\"trust\":0.01,\"intrigue\":0.01,\"intimacy\":0.02,\"tension\":0.02}'::jsonb \
+             WHERE id=$1",
+        )
+        .bind(a.id)
+        .execute(pool)
+        .await
+        .unwrap();
+        let both = graded(&["trust", "intrigue", "intimacy", "tension"]);
+        event_at(pool, a.id, "message", both, None, 0).await;
+        assert_eq!((a.bond_tier(), a.chem_tier()), (3, 3));
+        let closes = AffinityRepo { pool }.last_closes(session).await.unwrap();
+        (a, closes)
+    }
+
+    /// `before` with its chemistry dropped as a refusal drops it.
+    fn chemistry_dropped(before: &Affinity) -> Affinity {
+        let mut after = before.clone();
+        let relief = eros_engine_core::goodwill::drop_relief(
+            before.goodwill,
+            before.bond_tier(),
+            AffinityLine::Chemistry,
+        );
+        after.drop_line_tier(before, AffinityLine::Chemistry, relief);
+        after
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refusal_is_graded_alone_and_lands_its_drop(pool: PgPool) {
+        let (mut a, closes) = seed_refusal(&pool).await;
+        let landed = chemistry_dropped(&a);
+
+        let (_, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                bond: LineTurn::Alone { gains: true },
+                chemistry: LineTurn::Alone { gains: true },
+                tier_drop: &[AffinityLine::Chemistry],
+                ..windowed(
+                    Some(AxisGrades {
+                        trust: 1,
+                        ..Default::default()
+                    }),
+                    closes,
+                )
+            },
+        )
+        .await;
+
+        assert!((a.intimacy - landed.intimacy).abs() < 1e-9);
+        assert!((a.tension - landed.tension).abs() < 1e-9);
+        assert!(a.trust > 0.5, "{}", a.trust);
+        assert_eq!(context["graded_alone"], true);
+        assert_eq!(context["tier_drop"], "chemistry");
+        assert_eq!(
+            context["grades"],
+            serde_json::json!({ "trust": 1, "intrigue": 0, "intimacy": 0, "tension": 0 })
+        );
+        assert!(context.get("window").is_none(), "{context}");
+        assert_eq!(
+            stored_pending(&pool, a.session_id).await,
+            serde_json::json!({ "trust": 0.01, "intrigue": 0.01, "intimacy": 0.0, "tension": 0.0 })
+        );
+        assert_eq!(
+            AffinityRepo { pool: &pool }
+                .last_closes(a.session_id)
+                .await
+                .unwrap(),
+            closes
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refusal_without_a_verdict_lands_its_drop_and_owns_its_keys(pool: PgPool) {
+        let (mut a, closes) = seed_refusal(&pool).await;
+        let landed = chemistry_dropped(&a);
+
+        let (_, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                bond: LineTurn::Alone { gains: true },
+                chemistry: LineTurn::Alone { gains: true },
+                tier_drop: &[AffinityLine::Chemistry],
+                context: serde_json::json!({
+                    "grades": { "trust": 4 },
+                    "window": { "bond": {} },
+                    "graded_alone": true,
+                    "nudged": null,
+                    "reason": "kept",
+                }),
+                ..windowed(None, closes)
+            },
+        )
+        .await;
+
+        assert!((a.intimacy - landed.intimacy).abs() < 1e-9);
+        assert!((a.tension - landed.tension).abs() < 1e-9);
+        assert_eq!((a.trust, a.intrigue), (0.5, 0.4));
+        assert_eq!(context["tier_drop"], "chemistry");
+        for key in ["grades", "window", "graded_alone", "nudged"] {
+            assert!(context.get(key).is_none(), "{key}: {context}");
+        }
+        assert_eq!(context["reason"], "kept");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_refused_press_commits_no_gain(pool: PgPool) {
+        let (_, mut a) = seed_axes(&pool, 0.2, 0.2, 0.2, 0.2).await;
+
+        let (_, context) = persist_windowed(
+            &pool,
+            &mut a,
+            WindowedTurn {
+                bond: LineTurn::Alone { gains: false },
+                chemistry: LineTurn::Alone { gains: false },
+                ..windowed(
+                    Some(AxisGrades {
+                        trust: 2,
+                        intrigue: -1,
+                        ..Default::default()
+                    }),
+                    LastCloses::default(),
+                )
+            },
+        )
+        .await;
+
+        assert_eq!(a.trust, 0.2);
+        assert!(a.intrigue < 0.2, "{}", a.intrigue);
+        assert_eq!(context["grades"]["trust"], 2);
+        assert!(context.get("tier_drop").is_none(), "{context}");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn cold_war_halves_a_close(pool: PgPool) {
+        let mut gained = [0.0; 2];
+        for (gain, growth_scale) in gained.iter_mut().zip([1.0, 0.5]) {
+            let (_, mut a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+            let (event, context) = persist_windowed(
+                &pool,
+                &mut a,
+                WindowedTurn {
+                    chemistry: CHEM_CLOSE,
+                    growth_scale,
+                    ..windowed(
+                        Some(AxisGrades {
+                            tension: 2,
+                            ..Default::default()
+                        }),
+                        LastCloses::default(),
+                    )
+                },
+            )
+            .await;
+            *gain = event.effective_deltas.unwrap()["tension"].as_f64().unwrap();
+            assert_eq!(
+                context.get("growth_scale").and_then(|v| v.as_f64()),
+                (growth_scale != 1.0).then_some(growth_scale)
+            );
+        }
+        let [full, halved] = gained;
+        assert!(full > 0.0);
+        assert!((halved - full / 2.0).abs() < 1e-9, "{full} {halved}");
     }
 }
