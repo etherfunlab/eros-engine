@@ -1,7 +1,7 @@
 # Insight 3.0: Views — Design
 
 - **Date:** 2026-12-24
-- **Status:** Draft, awaiting the owner's approval.
+- **Status:** Approved by the owner, 2026-12-24. Ships in v3.3.
 - **Type:** Pipeline, store, HTTP surface and model-config change for v3.3.
   Breaking: the fact ledger, the user profile and the per-relationship user
   profile are removed with their tasks, routes and export streams.
@@ -202,10 +202,15 @@ key below are required, and boot is refused when one is missing.
 | `prompt_chars` | budget of the views group in a chat prompt |
 | `only_users` | optional list of user ids; when set, nobody else is read |
 
+Boot also refuses `idle_min_lines` over `batch_lines`, `high_from` under
+`mid_from`, a `high_strong_share` of 0, and a `prompt_chars` under
+`statement_max_chars` + 5.
+
 The example config carries the set that was replayed (60 lines, 60 views, 60
 characters, 2 scenes per persona, mid from 2, high from 4 with half strong)
-and says it is a starting point; its `stated_floor` and `context_chars` were
-not part of the replay and say so. `timeout_secs` applies as for every task
+and says it is a starting point; its `stated_floor`, `context_chars`,
+`idle_secs`, `idle_min_lines` and `prompt_chars` were not part of the replay
+and say so. `timeout_secs` applies as for every task
 (reasoning-readiness design §6).
 
 ### 6.2 What a line is
@@ -213,13 +218,13 @@ not part of the replay and say so. `timeout_secs` applies as for every task
 A row of `chat_messages` with `role = 'user'` and non-blank `content`, in any
 session of the user, except:
 
+- a row of an archived session;
 - a row on the `product_qa` channel;
 - an image-edit instruction. Such a row is stored like a typed line and tells
   an image model how to change a picture. From this release
   `insert_instruction_row` and `insert_instruction_turn` write
   `"image_edit": true` into its metadata, and the migration marks the stored
-  ones: a user row that quotes a message, has no `client_msg_id`, and is the
-  `user_message_id` of an assistant row whose `metadata.image.edit_of` is set.
+  ones: a user row that quotes a message and has no `client_msg_id`.
 
 A row with an action and typed text is a line; a press with no text is not.
 Text inside an action's own fields is not read.
@@ -232,9 +237,10 @@ Text inside an action's own fields is not read.
 - **Idle.** A sweeper (`VIEW_EXTRACTION_{DISABLED,TICK_SECS,BATCH}`, tick 300
   s) takes users whose newest session activity is after their cursor and
   older than `idle_secs`, and runs those with `idle_min_lines` unread.
-- **Claim.** `views_claimed_at` is the token, taken `FOR UPDATE SKIP LOCKED`,
-  stale after 600 s. Three failures in a row stop the user until a new line
-  arrives, as the profile rebuild did.
+- **Claim.** `views_claimed_at` is the token, taken by one upsert whose
+  conflict arm re-checks it, stale after 600 s. The third failure in a row
+  moves the cursor past the failed batch and the streak restarts, as the
+  relationship scan does.
 
 A run reads the oldest `batch_lines` unread lines, so a user whose history
 predates the task is read from the start, one batch per turn, until the
@@ -253,7 +259,7 @@ cursor catches up. `backfill-views` (§10) does the same at once or skips it.
 [2] 2026-12-24 角色A（AI 刚拒绝了用户） 用户：…
 
 【按钮习惯】
-[61] 60 天内按下「…」9 次，分布在 4 天
+[61] 和 AI 舌吻：提出 9 次，分 4 天；AI 答应 7 次，没答应 2 次；最近 2026-12-20
 ```
 
 - Existing views appear under a bare number. A prefixed id was copied by the
@@ -263,7 +269,7 @@ cursor catches up. `backfill-views` (§10) does the same at once or skips it.
   before the first user line that follows it.
 - `（AI 刚拒绝了用户）` marks a line whose preceding user row, typed or
   pressed, was answered with a refusal (`metadata.action.response`).
-- `【按钮习惯】` holds the lines of `press_habits::habit_lines`, numbered on
+- `【按钮习惯】` holds the lines of `press_habits::habits`, numbered on
   from the typed lines, and is absent when there is none (§8).
 
 ### 6.5 Output
@@ -297,6 +303,7 @@ the rest apply.
 | `category` | `add` outside the seven |
 | `view` / `merge` | the number names no view, or `merge` names the same one |
 | `full` | `add` at `max_views` with nothing to evict |
+| `duplicate` | `add` of a sentence the category already holds |
 
 - **Eviction.** At `max_views` an `add` removes the view whose level is low
   or past and whose newest evidence is oldest. With none, the `add` is
@@ -359,7 +366,8 @@ The views group replaces the profile group at the head of `[user_profile]`:
 - 似乎：用户…
 ```
 
-High views first, then mid, each newest evidence first, until `prompt_chars`.
+High views first, then mid, each newest evidence first, within
+`prompt_chars`; a line that does not fit is skipped and the next one tried.
 Mid views carry `似乎：`. Low and past views never appear.
 
 | Category | `memory_scope` | Gate |
@@ -370,8 +378,8 @@ Mid views carry `似乎：`. Low and past views never appear.
 
 This is the gate `love_values`, `kinks`, `ideology` and `social_pattern` had.
 Tones that send no `[user_profile]` today send no views. Voice freezes the
-group in the session's bootstrap on the first turn and re-gates each turn, as
-it did with the profile. The judge reads no views (PDE 2.0 design §4).
+group in the session's bootstrap on the first turn and re-gates each turn by
+that turn's scope and affinity. The judge reads no views (PDE 2.0 design §4).
 
 ### 9.2 Routes
 
@@ -383,8 +391,9 @@ it did with the profile. The judge reads no views (PDE 2.0 design §4).
   lines already read; shown again in a later scene, it starts at low.
 - `GET /svc/v1/views/changes`: views ordered by `(updated_at, id)` with their
   level, behind `VIEWS_EXPORT_SECRET` (`x-views-export-secret`), unmounted
-  without it. `world` holds political and religious positions, which the old
-  profile stream left out on purpose; hence a stream and a secret of its own.
+  without it or a master secret. `world` holds political and religious
+  positions, which the old profile stream left out on purpose; hence a stream
+  and a secret of its own.
 - `GET /svc/v1/views/deletions`: the user-erasure stream, under the views
   secret, as `/svc/v1/facts/deletions` served it under the facts secret.
 - `GET /svc/v1/rows/deletions` also opens to the views secret and serves
@@ -407,11 +416,12 @@ scenes they came from, so no level can be computed for them.
 - **Tables:** `human_facts`, `human_insights`, `human_insights_events`,
   `human_insights_snapshot`, `human_profile_state`, `user_insights`,
   `user_insights_events`, `user_insights_snapshot`. Migration
-  `0107_retire_ledger_and_profiles.sql` drops them; the data is not kept.
+  `0107_retire_ledger_and_profiles.sql` drops them with the function
+  `engine.fact_norm`; the data is not kept.
 - **Tasks:** `insight_extraction`, `profile_rebuild`,
   `user_insight_extraction`, `user_insight_structuring`. A config that still
   has one of these sections boots, with a notice from the existing
-  retired-task list (`retired_task_notices`).
+  retired-task list (`retired_notices`).
 - **Background work:** the profile-rebuild sweeper, the fact-group sweeper,
   the daily profile snapshot, with their environment variables.
 - **Routes:** `GET /comp/user/{id}/profile`; `/v2/comp/user/{id}/facts` and
@@ -445,10 +455,10 @@ Each step is one pull request into `dev`.
 
 A deployment upgrading to v3.3 loses the profile group at once and has views
 only after extraction has read enough; the guide says to run
-`backfill-views --dry-run`, then the backfill, before or right after the
-upgrade's first traffic. A deployment cannot return to a v3.2 image once
-`0107` has run: the guide tells it to back up the dropped tables first, and
-to move every instance that shares the database in one step, since a v3.2
+`backfill-views --dry-run`, then the backfill, after `migrate` and before the
+first traffic, or right after it. A deployment cannot return to a v3.2 image
+once `0107` has run: the guide tells it to back up the dropped tables first,
+and to move every instance that shares the database in one step, since a v3.2
 instance fails on the first query against a dropped table.
 
 ## 13. Tests

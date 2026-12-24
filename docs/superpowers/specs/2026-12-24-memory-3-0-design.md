@@ -1,7 +1,7 @@
 # Memory 3.0: Shared and Private Memory — Design
 
 - **Date:** 2026-12-24
-- **Status:** Draft, awaiting the owner's approval.
+- **Status:** Approved by the owner, 2026-12-24. Ships in v3.3.
 - **Type:** Pipeline, store, prompt and HTTP surface change for v3.3. One
   migration. The scan, episodes, the journal, the arc and recall keep their
   shape.
@@ -158,14 +158,16 @@ means from now on. Its first group is new:
 ```
 
 - Every `circumstance` and `health` row of this instance, newest first, up to
-  600 characters; the oldest are left out beyond that.
+  600 characters; a row that does not fit in what is left is skipped.
 - Not a similarity search: a user who says they are tired should meet a
   persona who knows about the night shifts.
 - Not gated. She was told.
 - It has a budget of its own and is outside the block's 1,200-character
   budget.
 - It renders wherever the block renders today, and in the voice bootstrap
-  beside the arc. Tones that send only the latest episodes are unchanged.
+  beside the arc. Tones that send only the latest episodes are unchanged. A
+  group seat gets none: what the user told one persona is not voiced in front
+  of the others.
 
 ### 7.2 Limits
 
@@ -179,11 +181,13 @@ bootstrap:
 - …
 ```
 
-Every `limit` row of the user, newest first, up to 400 characters. No gate
-and no similarity search: a persona met yesterday reads it too, and the line
+Every `limit` row of the user, newest first, up to 400 characters, a row that
+does not fit skipped. No gate and no
+similarity search: a persona met yesterday reads it too, and the line
 above the list tells her to act on it without bringing it up. It follows the
 request's `memory_scope` like the rest of shared memory: a request that turns
-the shared layer off gets no block.
+the shared layer off gets no block. A group seat gets the block. A voice call
+sends it on the turns whose scope keeps the shared layer.
 
 ### 7.3 Recall
 
@@ -245,7 +249,9 @@ to a mirror that never held them.
 
 3. Write a `memory` tombstone for every row step 2 moved or deleted. Those
    rows were served by the export stream while they were shared, and a mirror
-   must drop them. Step 1's rows were never exported and need none.
+   must drop them. Step 1's rows were never exported and need none. A row the
+   migration moved keeps its id and its tombstone, and deleting it later
+   writes no second one.
 
 Labels are not rewritten. An allergy stored under `health` moves with the
 rest; the scan writes the next one as `everyday`.
