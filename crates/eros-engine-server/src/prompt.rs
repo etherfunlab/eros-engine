@@ -515,12 +515,22 @@ pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
     if styles.is_empty() {
         return;
     }
-    for tier in LENGTH_TIERS {
-        let long = format!("[reply_length]\n{tier}");
-        if let (Some(at), Some((_, chars))) = (system_prompt.find(&long), tier.split_once('，')) {
-            system_prompt.replace_range(at..at + long.len(), &format!("[reply_length]\n{chars}"));
-            break;
-        }
+    // The block is the earliest `[reply_length]` whose next line is a tier and
+    // nothing more; later text may quote one.
+    let block = LENGTH_TIERS
+        .iter()
+        .filter_map(|tier| {
+            let long = format!("[reply_length]\n{tier}");
+            let (at, _) = system_prompt.match_indices(&long).find(|(at, _)| {
+                let rest = &system_prompt[at + long.len()..];
+                rest.is_empty() || rest.starts_with('\n')
+            })?;
+            let (_, chars) = tier.split_once('，')?;
+            Some((at, long.len(), chars))
+        })
+        .min_by_key(|(at, ..)| *at);
+    if let Some((at, len, chars)) = block {
+        system_prompt.replace_range(at..at + len, &format!("[reply_length]\n{chars}"));
     }
     for style in styles {
         system_prompt.push('\n');
@@ -6899,6 +6909,53 @@ mod tests {
         apply_styles(&mut p, &["甲"]);
         assert_eq!(p.matches("最多 3 句，不超过 120 字").count(), 1, "{p}");
         assert!(p.contains("[reply_length]\n不超过 120 字"), "{p}");
+    }
+
+    #[test]
+    fn the_rewrite_takes_the_block_and_not_a_later_copy() {
+        let copy = "[reply_length]\n最多 1 句，不超过 40 字";
+        let message = quoted("user", copy, 0);
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let mut p = build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            Some(&a),
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::bond(),
+            &[],
+            None,
+            None,
+            Some(&message),
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        let block = "[reply_length]\n最多 2 句，不超过 80 字";
+        assert!(p.find(block).unwrap() < p.find(copy).unwrap(), "{p}");
+        apply_styles(&mut p, &["甲"]);
+        assert!(p.contains("[reply_length]\n不超过 80 字\n"), "{p}");
+        assert!(!p.contains(block), "{p}");
+        assert!(p.contains(copy), "{p}");
+    }
+
+    #[test]
+    fn a_line_that_only_starts_like_a_tier_is_left_alone() {
+        let mut p = String::from("x\n[reply_length]\n最多 1 句，不超过 40 字（含标点）\n[output]y");
+        apply_styles(&mut p, &["甲"]);
+        assert_eq!(
+            p,
+            "x\n[reply_length]\n最多 1 句，不超过 40 字（含标点）\n[output]y\n甲"
+        );
     }
 
     fn persona_with_gender(gender: &str) -> CompanionPersona {
