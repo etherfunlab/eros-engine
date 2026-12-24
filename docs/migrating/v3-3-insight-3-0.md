@@ -21,7 +21,9 @@ The rules are in:
 
 ## The upgrade, in order
 
-This is the order for the whole release; the other two guides link here. The commands are subcommands of the `eros-engine` binary. With the image they are its arguments, as in `docker compose run --rm engine migrate`.
+This is the order for the whole release; the other two guides link here. The commands are subcommands of the `eros-engine` binary. With the image, tag `:3.3`, they are its arguments, as in `docker compose run --rm engine migrate`.
+
+**If your deploy pipeline runs `migrate` as a release step before it starts the new image, take it out for this upgrade** and run steps 5 to 9 by hand. Left in, it changes the schema while v3.2 still serves, which step 5 is there to prevent, and starts v3.3 right after, which skips step 8 and begins the paid reading. If it cannot be taken out, stop v3.2 and back up (steps 5 and 6) before you deploy, and leave `[tasks.view_extraction]` out of the deployed configuration until you have run step 8 with one that has it.
 
 1. **Prepare the configuration v3.3 will start with.** Four things in it need a decision:
    - A judge prompt of your own (`[tasks.pde_decision].filter_prompt`): rewrite it, or set `mode = "legacy"` ([the judge prompt](v3-3-pde-2-0.md#the-judge-prompt-rewrite-it-or-set-mode--legacy)). A deployment with no judge prompt changes too ([without a judge prompt](v3-3-pde-2-0.md#without-a-judge-prompt)).
@@ -30,8 +32,8 @@ This is the order for the whole release; the other two guides link here. The com
    - Every `timeout_secs`: the key is read on every LLM task from here on, and a value out of range refuses to boot ([deadlines](v3-3-pde-2-0.md#a-deadline-on-every-task)).
 
    The [task sections and variables that are gone](#task-sections-and-variables) can be removed now or later. They do not stop the engine from starting.
-2. **Decide what happens to the history**, if the section is in the configuration. A user whose messages are older than the section is read from the beginning, one paid call per `batch_lines` lines (60 in the example). The choices are to read it, to leave it unread, or to read only the users named in `only_users`. Leaving it unread is final: the engine never moves a user's reading position back.
-3. **Move clients and mirrors off the [eleven routes](#eleven-routes).** They answer `404` as soon as v3.3 serves.
+2. **Decide what happens to the history**, if the section is in the configuration. A user whose messages are older than the section is read from the beginning, one paid call per `batch_lines` lines (60 in the example). The choices are to read it, to leave it unread, or to read only the users named in `only_users`. Leaving it unread is final: the engine never moves a user's reading position back. `only_users` puts the choice off for everyone it leaves out ([step 8](#the-upgrade-in-order)).
+3. **Move clients and mirrors off the [eleven routes](#eleven-routes).** They answer `404` as soon as v3.3 serves. `FACTS_EXPORT_SECRET` goes with them: a mirror that read `rows/deletions` with it needs the insights or the views secret ([mirrors](#mirrors)).
 4. **Look for objects of your own that depend on what is dropped.** `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
 
    ```sql
@@ -67,9 +69,15 @@ This is the order for the whole release; the other two guides link here. The com
     ORDER BY depends_on, dependent;
    ```
 
-   No rows means nothing stands in the way. Drop or rewrite whatever it lists before step 7. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
-5. **Back up.** Two migrations delete rows, and the engine keeps no copy:
-   - `0107` drops the eleven tables: `human_facts`, `human_insights`, `human_insights_events`, `human_insights_snapshot`, `human_profile_state`, `user_insights`, `user_insights_events`, `user_insights_snapshot`, `character_insights`, `character_insights_events` and `character_insights_snapshot`.
+   No rows means nothing stands in the way. What blocks is an object outside the eleven tables: a view or materialized view, a foreign key or a generated column of another table, a function, a policy on another table. Drop or rewrite those before step 7. An index, a policy or a trigger that sits on one of the eleven tables can be listed too; it goes with its table and needs nothing. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
+5. **Stop every v3.2 instance that shares the database**, a test server included. Do not roll instances over one at a time. From here to step 9 the service is down. On the migrated schema a v3.2 instance still answers, and does damage:
+   - it writes shared copies of what users type, and shared rows about their situation and health, which nothing cleans up later;
+   - its replies carry no profile and no `[character_state]` lines, and take the widest history window;
+   - its voice calls never freeze their bootstrap;
+   - archiving a relationship fails;
+   - the erase route fails after it has committed the user's tombstone.
+6. **Back up**, now that nothing writes. Two migrations delete rows, and the engine keeps no copy:
+   - `0107` drops the eleven tables: `human_facts`, `human_insights`, `human_insights_events`, `human_insights_snapshot`, `human_profile_state`, `user_insights`, `user_insights_events`, `user_insights_snapshot`, `character_insights`, `character_insights_events` and `character_insights_snapshot`. It also deletes the `fact` rows of `row_deletions`, the ids of facts their owners had deleted.
    - `0105` deletes rows of `companion_memories`: the shared copy of each line a user typed, and the stored situation and health memories whose session is archived.
 
    A dump of the whole database is the only way back to v3.2 ([rolling back](#rolling-back)):
@@ -89,20 +97,18 @@ This is the order for the whole release; the other two guides link here. The com
      -t engine.character_insights_snapshot -t engine.companion_memories
    ```
 
-   A dump taken while v3.2 runs does not hold what is written after it. Take it after step 6 if that matters.
-6. **Stop every v3.2 instance that shares the database**, a test server included. Do not roll instances over one at a time. On the migrated schema a v3.2 instance still answers, and does damage:
-   - it writes shared copies of what users type, and shared rows about their situation and health, which nothing cleans up later;
-   - its replies carry no profile and no `[character_state]` lines, and take the widest history window;
-   - its voice calls never freeze their bootstrap;
-   - archiving a relationship fails;
-   - the erase route fails after it has committed the user's tombstone.
+   A dump taken before step 5 does not hold what v3.2 wrote after it.
 7. **Run the migrations** and check that the command exits with status 0:
 
    ```bash
    eros-engine migrate
    ```
 
-   They take brief exclusive locks on `chat_messages`, `chat_sessions`, `llm_generations` and `persona_instances`, scan `companion_decision_events` once under an exclusive lock, and build an index on `companion_memories`. A transaction another service holds open on one of these tables makes them wait. Each migration is a transaction of its own: if `0107` stops on a dependent object, `0104` to `0106` stay applied and nothing of `0107` does. Remove the object and run `migrate` again. Start neither version in between.
+   They take brief exclusive locks on `chat_messages`, `chat_sessions`, `llm_generations` and `persona_instances`, scan `companion_decision_events` once under an exclusive lock, and build an index on `companion_memories`. A transaction another service holds open on one of these tables makes them wait.
+
+   On a large database allow time for `0105`, which deletes one row for every shared copy of a typed line, and for `0106`, which looks through `chat_messages` and marks the image-edit instructions stored there (`metadata.image_edit = true`), so that they are not read as the user's words.
+
+   **If `migrate` stops**, on an object that depends on a dropped table or on a statement timeout of the server's, the file it was in is rolled back and the ones before it stay applied. Remove the cause and run `migrate` again: it goes on from the file that failed. Do not start v3.2 in the meantime, since `0105` may already have moved and deleted memories, and do not start v3.3 either.
 8. **Settle the history, before any v3.3 instance serves.** Skip this step if the configuration has no `[tasks.view_extraction]`. These commands need the migrated schema, so they cannot come earlier, and they need the configuration of step 1. First see what there is to read; this calls no model and needs no API key:
 
    ```bash
@@ -113,7 +119,9 @@ This is the order for the whole release; the other two guides link here. The com
    users: N; unread lines: N; calls: N (at most N for one user)
    ```
 
-   With `only_users` set, check that the number of users is the one you expect: a misspelled key is ignored and everybody is read. Then do one of these:
+   With `only_users` set, check that the number of users is the one you expect: a misspelled key is ignored and everybody is read. What you do next reaches the users in `only_users` and nobody else. The others stay at the beginning of their history, `--skip-history` included, so widening or removing the key later has all of it read, in paid calls. Make the choice again then, with `--dry-run` first.
+
+   Then do one of these:
 
    - **Leave the history unread.** Only lines typed from now on are read. It calls no model:
 
@@ -144,7 +152,7 @@ This is the order for the whole release; the other two guides link here. The com
 - **What a user types to one persona shapes all of them.** A view belongs to the user. One read from a chat with one persona is used by every persona of that user, within the [scope and affinity gates](../insights.md#chat-prompt): `love` from chemistry tier 2, `kink` from chemistry tier 4, both only under a full scope, the other five categories with no affinity gate. `world` holds political and religious positions.
 - **Everything typed counts as roleplay.** The reader does not sort what is meant from what is played.
 - **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup.
-- **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. To remove them all:
+- **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. To remove them all, run this after step 9. A v3.2 instance cannot read a bootstrap without the key:
 
   ```sql
   UPDATE engine.chat_sessions
@@ -181,7 +189,7 @@ All of them answer `404`, as any unknown path does.
 
 ### Eleven tables and a function
 
-The tables of step 5 and `engine.fact_norm(text)` do not exist after `0107`. The stored `fact` rows of `engine.row_deletions` are deleted, and its `kind` accepts `memory` and `view` only.
+The tables of step 6 and `engine.fact_norm(text)` do not exist after `0107`. The stored `fact` rows of `engine.row_deletions` are deleted, and its `kind` accepts `memory` and `view` only.
 
 ### Task sections and variables
 
@@ -249,12 +257,12 @@ Paging is that of the other streams: pass both fields of `next` back as they cam
 
 ## Deployments
 
-[The upgrade, in order](#the-upgrade-in-order) is the whole list. To run v3.3 without views, leave `[tasks.view_extraction]` out; to stop reading later, remove it. The stored views stay, are listed without a level and enter no prompt. Adding the section later meets the same choice about the history as step 8.
+[The upgrade, in order](#the-upgrade-in-order) is the whole list. To run v3.3 without views, leave `[tasks.view_extraction]` out; to stop reading later, remove it. The stored views stay, are listed without a level and enter no prompt. Adding the section later meets the same choice about the history as step 8, and so does widening or removing `only_users`: run `eros-engine backfill-views --dry-run` before `serve` starts with the new configuration.
 
 ### Rolling back
 
 - **Before step 7** nothing has changed: start v3.2 again.
-- **After `0107` there is no way back to a v3.2 image without restoring the tables from a backup.** Restore the full dump of step 5 and start v3.2 on it; what was written since the dump is lost. The dump of the tables alone keeps their rows for you to read. It is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
+- **Once step 7 has started there is no way back to a v3.2 image without a restore from backup**, also when it stopped halfway: `0105` moves and deletes memories before `0107` drops the tables. If it stopped, the way forward is to fix the cause and run `migrate` again. To go back, restore the full dump of step 6 and start v3.2 on it; what was written since the dump is lost. The dump of the tables alone keeps their rows for you to read. It is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
 - **To undo only part of it**, stay on v3.3: remove `[tasks.view_extraction]` for a deployment without views, and set `mode = "legacy"` for the [old judge contract](v3-3-pde-2-0.md#rolling-back).
 
 ## Crate users

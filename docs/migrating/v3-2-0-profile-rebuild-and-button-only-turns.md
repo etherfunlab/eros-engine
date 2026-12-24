@@ -20,8 +20,8 @@ key. The other notes for this release:
   fact group; long-term real-life facts first, within 16,000 characters. A
   profile whose real-life fields had gone empty on a heavy ledger fills
   again at that user's next rebuild. A user with no new facts is not
-  rebuilt: to rebuild one by hand, see the operator notes in
-  [Insights](../superpowers/specs/2026-12-21-rebuild-selection-two-calls-and-button-only-turns-design.md).
+  rebuilt: to rebuild one by hand, see
+  [the operator notes of v3.2.2](https://github.com/etherfunlab/eros-engine/blob/v3.2.2/docs/insights.md#operator-notes).
 - **Roleplay cannot reach a real-life field.** Before, that was one sentence
   of the prompt. Now no roleplay fact is in the input of the call that
   writes those fields.

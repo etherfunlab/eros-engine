@@ -47,7 +47,8 @@ Take the prompt of [`examples/model_config.d/memory.toml`](../../examples/model_
 - no `evidence_type`;
 - allergies and food under `everyday`, not `health`;
 - each stated limit as a memory of its own, under `limit`;
-- opinions, beliefs and sexual preferences are not memories and are not to be written.
+- opinions, beliefs and sexual preferences are not memories and are not to be written, and the line that had adult content recorded like any other is gone;
+- events of a roleplay's plot are not recorded, while the identity and situation a user states in play are, by `domain` like any other. The v3.2 prompt took neither as fact and recorded a tendency, labelled `roleplay_expression`.
 
 **An old prompt still works, through a map, and loses something:**
 
@@ -65,15 +66,15 @@ It never writes `limit`, so `[limits]` stays empty.
 ## What changes for a deployment nobody touches
 
 - **What the user tells a persona about their situation or health stays with her.** Work, education, family, money, identity, what is going on in their life, body and mind: as memory, these are kept by the persona who heard them. A user may notice that another persona no longer knows their job. Before, every persona could recall it.
-- **She has all of it, not a search result.** `[relationship_memories]` opens with `他告诉过你的事：` and what the user told her, newest first, up to 600 characters, whatever the affinity. A group seat gets none of it, and neither does a reply in the `emotional`, `erotic` or `drowsy` tone.
+- **She has it without a search.** `[relationship_memories]` opens with `他告诉过你的事：` and what the user told her, whatever the message is about and whatever the affinity: the newest first, as many as fit in 600 characters. A group seat gets none of it, and neither does a reply in the `emotional`, `erotic` or `drowsy` tone.
 - **A stated limit reaches every persona, on every turn.** It no longer depends on the similarity of the message or on affinity. The block `[limits]` closes the prompt of a reply in every tone, of a message she sends on her own and of a group seat, and is part of a voice call, under a `memory_scope` that keeps shared memory. A limit told to one persona in private is therefore known to all of them. Limits heard before the upgrade keep the label they were stored with and are not in the block until a scan hears them again.
 - **Raw lines are private.** What the user typed is kept once, for the persona it was typed to, and in a group once for every seated member. Before, a second copy could be recalled by every persona, and stood in for memory when there was none. A user whom no scan has read yet has no shared memory at all.
-- **Three paths remain by which something told to one persona can show elsewhere.** A group seat still recalls the lines the user typed to her one to one. With World Stories on, a persona's story is written from her chat with the user and can colour what the others are told. And the scan's label alone decides the layer, so a situation the model files under `other` is shared. See [who else reads the shared layer](../memory-layers.md#who-else-reads-the-shared-layer).
+- **What is typed to one persona can still reach the others.** The main way is [views](v3-3-insight-3-0.md#what-changes-for-a-deployment-nobody-touches): with `[tasks.view_extraction]` on, how the user regards people and things is read from what they type to any persona, and every persona uses it ([where views are read](../insights.md#where-views-are-read)). A group seat still recalls the lines the user typed to her one to one. With World Stories on, a persona's story is written from her chat with the user and can colour what the others are told. And the scan's label alone decides the layer, so a situation the model files under `other` is shared. See [who else reads the shared layer](../memory-layers.md#who-else-reads-the-shared-layer).
 - **Fewer gates.** The bond line gates no kind of memory. `family` opened from bond tier 3, and `finance` and `health` from tier 4; those memories are private now and are not gated. `romance` still waits for chemistry tier 2, and stored `sexuality` and `kink` rows for tier 4. How much shared memory a turn recalls still follows the higher tier.
 - **Repeats are not stored.** A `circumstance`, `health` or `limit` memory at a similarity of 0.96 or more to a stored one of the same layer and domain is not written.
 - **More arcs are accepted.** A rewrite of the relationship's arc is told the length it must have, and one the engine refuses is asked for once more in the same run. An arc run can bill two calls. `relationship_scan_events.reject` keeps the first refusal, also when the second reply was accepted.
 
-Tell your users the first and the third: who learns what they say about their life, and that a limit is passed on.
+Tell your users who learns what they say about their life, that a limit is passed on, and that views are read from everything they type and used by every persona. The insight guide lists [what to tell them about views](v3-3-insight-3-0.md#what-changes-for-a-deployment-nobody-touches).
 
 ## What `0105` does to stored memories
 
@@ -85,22 +86,7 @@ Tell your users the first and the third: who learns what they say about their li
 | The same, when that session has no persona (a group's) | Left shared. | none |
 | Every other shared row | Left as it is. Stored opinions stay recallable; no new ones are written. | none |
 
-Labels are not rewritten, so a stored allergy labelled `health` moves too, and the other personas no longer know of it until a scan hears it again. If that is a danger for your users, look at those rows before `migrate`:
-
-```sql
-SELECT id, user_id, content
-  FROM engine.companion_memories
- WHERE instance_id IS NULL AND category IS NOT NULL
-   AND lower(btrim(metadata ->> 'domain')) = 'health';
-```
-
-A row whose `metadata.domain` is set to `everyday` before the migration stays shared:
-
-```sql
-UPDATE engine.companion_memories
-   SET metadata = jsonb_set(metadata, '{domain}', '"everyday"')
- WHERE id = '<memory id>';
-```
+Labels are not rewritten, so a stored allergy labelled `health` moves too: it becomes private to the persona it was said to, and the others no longer know of it until the user mentions it again and a scan with the new prompt files it under `everyday`.
 
 ## Added
 
@@ -130,7 +116,7 @@ The steps are in [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-orde
 
 ### Rolling back
 
-There is no way back to a v3.2 image without a restore from backup, because of `0107` ([rolling back](v3-3-insight-3-0.md#rolling-back)). Returning to an old scan prompt needs no image change: the map above reads it.
+There is no way back to a v3.2 image without a restore from backup, because `0105` and `0107` delete rows ([rolling back](v3-3-insight-3-0.md#rolling-back)). Returning to an old scan prompt needs no image change: the map above reads it.
 
 ## Crate users
 

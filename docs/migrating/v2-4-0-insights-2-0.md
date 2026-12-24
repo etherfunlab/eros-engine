@@ -30,7 +30,7 @@ not repair the old shape. Ship the new prompt with the new image.
 
 The vocabularies are validated by the engine: a label outside its list folds to
 `other` (`category`, `domain`) or `unknown` (the rest) and the fact is kept; the
-six lists are in [insights.md](../superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md). Three changes to
+six lists are in [the insights page of v3.2.2](https://github.com/etherfunlab/eros-engine/blob/v3.2.2/docs/insights.md#vocabularies). Three changes to
 the shipped prompt, to copy into a customized one (a deployment on the shipped
 prompt copies the whole `[tasks.insight_extraction]` block from
 `examples/model_config.toml`):
