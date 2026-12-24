@@ -83,8 +83,9 @@ the effects route, no needs factor in the event draw, nothing in a voice call.
 
 No model rates the state. One label names the user's message: under `mode = "decisions"`, the
 default, it comes from [`[tasks.turn_signal]`](model-config.md#tasksturn_signal--the-label-on-the-users-message-opt-in)
-after the reply; under `mode = "legacy"`, from the judge. The judge, when it is asked, is shown
-the state on its `[需求]` line. The engine moves the state:
+after the reply. That task is opt-in, and without it no label is applied. Under `mode = "legacy"`
+the label comes from the judge. The judge, when it is asked, is shown the state on its `[需求]`
+line. The engine moves the state:
 
 | what moves it | applied | |
 |---|---|---|
@@ -1201,7 +1202,7 @@ Two kinds of turn are exempt and take the normal path:
 
 And a text turn may be answered anyway: while the relationship's
 [goodwill](affinity-model.md#goodwill) is above 0, a roll lets it through with a chance of
-`0.5 × goodwill`. That turn takes the normal path, judge and reply (which may itself be a ghost);
+`0.5 × goodwill`. That turn runs as a normal one; under `mode = "legacy"` its reply may itself be a ghost;
 its `正在经历` line still lists the offline stretch, so she answers as someone who is busy.
 
 With the ghosting switch off, a stretch that is under way silences no turn; turns take the
@@ -1510,8 +1511,8 @@ scopes, her status). The `dislike` side is the roll of
 
 The line states the outcome, not a reason. From there the turn is an ordinary accept or refusal:
 an accept places the event and shows the picture as any accept does, a refusal costs what a
-refusal of that action costs (a bet's or a game's costs nothing) and places nothing. The judge's own answer
-stays in its audit payload, and a re-driven turn rolls again. A `smoke_weed_together` takes the
+refusal of that action costs (a bet's or a game's costs nothing) and places nothing. Under `legacy` the judge's own answer
+stays in its audit payload. A re-driven turn rolls again. A `smoke_weed_together` takes the
 habit roll on `drug` first ([persona settings](#persona-settings)); the `risky` roll follows only
 when that did not refuse. Her world comes first too: in a world without `fighting_together`, `atlantis` among them, a
 `fight_together` is refused before the judge whatever `fighting` says, and she still spars, since
@@ -1713,7 +1714,7 @@ with the director off the composer sets the background of this picture itself. W
 | `towel` | 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
 | `leaf` | 身上只用几片树叶遮着, for any pair. The steward is not asked | the same |
 | `topless` | the steward's answer; it reads what she had on in `[上次穿着]` | 上身什么都没穿，下半身还是原来的：{her last picture's clothing}; over a last picture that was itself `topless`, that picture's line; with no last picture, or one whose slot was empty, 上身什么都没穿 |
-| `favorite`, or no style | the steward's answer | `（无）`; under `legacy`, the judge's `clothing` when it wrote one |
+| `favorite`, or no style | the steward's answer | the request's `outfit` when it names one, else `（无）`; under `legacy`, the judge's `clothing` also dresses her |
 | any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
 
 Her last picture is her newest picture of the 45 minutes before the turn whose slot had clothing

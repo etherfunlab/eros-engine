@@ -17,7 +17,7 @@ chat session（`channel = 'activity'`），隶属于发出邀约的那条 1:1 �
 | | |
 |---|---|
 | 谁发起 | 用户，在 1:1 文字会话的一个回合上带 `date` 动作 |
-| 谁决定 | 先过 engine 的门槛，再由 PDE 判官决定（没配判官 prompt 时，过了门槛的一律接受） |
+| 谁决定 | 先过 engine 的门槛，再掷 goodwill，掷骰没定下来的由 PDE 判官决定（没配判官 prompt 时，没定下来的一律接受） |
 | 持续多久 | 从她答应的那条回复起 1 小时（`short`）或 4 小时（`mid`），或到用户提前结束 |
 | 在哪进行 | 一个子会话；它的 id 出现在该回合的 `final` 帧、邀约那一行的历史记录和 `GET …/effects` 上 |
 | 期间 | 角色的所有 1:1 文字会话都暂停；语音和群聊不暂停 |
@@ -79,7 +79,7 @@ chat session（`channel = 'activity'`），隶属于发出邀约的那条 1:1 �
 
 ### 她的回答
 
-过了门槛，PDE 判官像对待任何动作一样来决定；`decisions` 下，这就是这一回合问它的那个问题。它的上下文带着
+过了门槛，和任何动作一样，[goodwill](affinity-model.zh.md#goodwill) 掷骰可能直接定下接受或拒绝；否则由 PDE 判官决定。`decisions` 下，这就是这一回合问它的那个问题，掷骰已经定了的邀约不再问它。判官的上下文带着
 
 ```
 [用户动作] 对方邀请你去约会：地点「{place}」，安排「{content}」，大约 {1|4} 小时
@@ -278,7 +278,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
   带 `due_on` 的时刻像任何 `promise` 或 `shared_plan` 一样在那天回来；`date` 那一行不会回来。
 - 这些行写入时不带向量，之后再 embed，和 engine 自己写的其他纪事一样（见 [memory-layers.zh.md](memory-layers.zh.md#纪事)）。
 - 这个片段和其他片段没有区别：它在 `[relationship_memories]` 的最新三个片段里，之后的弧线改写会把它折入。结算不跑改写。
-- 约会不写记忆行。用户在约会里打的字由观念读取来读（见 [insights.zh.md](insights.zh.md)）。
+- 约会不往共享层写任何东西，也不写原文行。它在记忆里留下的是上面的片段和纪事。用户在约会里打的字由观念读取来读（见 [insights.zh.md](insights.zh.md)）。
 
 这些都不需要 `[tasks.dreaming_scan]`。
 

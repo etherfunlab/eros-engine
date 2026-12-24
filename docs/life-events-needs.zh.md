@@ -72,7 +72,7 @@ engine 的运算之外，所有读取方读到的都是由数值读出的水平�
 
 没有模型给这份状态打分。给用户消息定性的是一个标签：默认的 `mode = "decisions"` 下，它在回复之后来自
 [`[tasks.turn_signal]`](model-config.zh.md#tasksturn_signal--用户消息的标签opt-in)；`mode = "legacy"` 下来自判官。
-判官被问到时，在 `[需求]` 行上看到这份状态。改动状态的是 engine：
+判官被问到时，在 `[需求]` 行上看到这份状态。`[tasks.turn_signal]` 是 opt-in 任务，不配时不加任何标签。改动状态的是 engine：
 
 | 什么改动它 | 何时生效 | |
 |---|---|---|
@@ -898,7 +898,7 @@ chemistry 在档 4 及以上。有一条不满足，消息就和没有这个键�
   仍然列出这段离线。
 - **强制出图的轮次**（`image.force = true`），永远是出图。
 
-文字轮次也可能照样得到回复：这段关系的 [goodwill](affinity-model.zh.md#goodwill) 高于 0 时，engine 掷一次，以 `0.5 × goodwill` 的概率放行。放行的轮次走正常路径，经过判官、生成回复（回复本身也可能是 ghost）；它的 `正在经历` 一行仍然列出这段离线，所以她是以正在忙的口吻回复。
+文字轮次也可能照样得到回复：这段关系的 [goodwill](affinity-model.zh.md#goodwill) 高于 0 时，engine 掷一次，以 `0.5 × goodwill` 的概率放行。放行的轮次按正常轮次处理；`mode = "legacy"` 下回复本身也可能是 ghost；它的 `正在经历` 一行仍然列出这段离线，所以她是以正在忙的口吻回复。
 
 ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默；轮次走正常路径，`正在经历` 一行仍然列出它。`/open` 在它持续期间仍然不返回问候。其余机制见
 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
@@ -1141,7 +1141,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 | `neutral`，或没有这个键 | 不掷 | 由判官决定 |
 
 这一行只陈述结果，不给理由。此后它就是一次普通的接受或拒绝：接受照常写入事件、回图；拒绝按该动作被拒的代价算（打赌和牌局被拒没有代价），
-什么都不写入。判官自己的回答留在它的审计 payload 里，被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
+什么都不写入。`legacy` 下判官自己的回答留在它的审计 payload 里。被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
 它没有拒绝时才掷 `risky`。她的世界也排在前面：在没有 `fighting_together` 的世界里（`atlantis` 也是），`fight_together` 不管 `fighting` 怎么写都在判官之前被拒，
 而她照样会切磋，因为 `spar_together` 每个世界都适用。`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及她的世界不让穿的款式的 `ask_wear` 也一样：
 都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.4.md#the-trait-sentences)），掷的时候和其他键一样读。

@@ -22,7 +22,7 @@ about how a date works, from the invitation to the memory it leaves.
 | | |
 |---|---|
 | Asked by | the user, with a `date` action on a turn in a 1:1 text session |
-| Decided by | an engine gate, then the PDE judge (without a judge prompt, whatever passes the gate is accepted) |
+| Decided by | an engine gate, then the goodwill roll, then the PDE judge for what the roll leaves open (without a judge prompt, what is left open is accepted) |
 | Lasts | 1 hour (`short`) or 4 hours (`mid`) from her accepting reply, or until the user ends it |
 | Played in | a sub-session, whose id the turn's `final` frame, the invitation's history row and `GET …/effects` carry |
 | Meanwhile | every 1:1 text session of the persona is paused; voice and group sessions are not |
@@ -93,8 +93,10 @@ in effect is `refuse`. Under `mode = "legacy"` the judge's `[用户动作]` line
 
 ### Her answer
 
-Past the gate, the PDE judge decides as it does for any action; under `decisions` this is the
-question it is asked on the turn. Its context carries
+Past the gate, the [goodwill](affinity-model.md#goodwill) roll may settle the invitation either
+way, as for any action. Otherwise the PDE judge decides; under `decisions` this is the question it
+is asked on the turn, and an invitation the roll settled is not put to it. The judge's context
+carries
 
 ```
 [用户动作] 对方邀请你去约会：地点「{place}」，安排「{content}」，大约 {1|4} 小时
@@ -380,7 +382,8 @@ transaction that writes its affinity event:
   are ([memory-layers.md](memory-layers.md#the-journal)).
 - The episode is an episode like any other: it is among the latest three in
   `[relationship_memories]`, and a later arc rewrite folds it in. Settlement runs no rewrite.
-- A date writes no memory row. What the user types on a date is read by the views reader
+- A date writes nothing to the shared layer and no raw line. What it leaves in memory is the
+  episode and the journal rows above. What the user types on a date is read by the views reader
   ([insights.md](insights.md)).
 
 None of this needs `[tasks.dreaming_scan]`.
