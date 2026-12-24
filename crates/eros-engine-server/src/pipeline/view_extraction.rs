@@ -748,7 +748,6 @@ pub(crate) mod tests {
             crate::pipeline::dreaming::SYSTEM_AUDIT_USER,
             crate::pipeline::world::WORLD_AUDIT_USER,
             crate::pipeline::story::STORY_AUDIT_USER,
-            crate::pipeline::profile_rebuild::PROFILE_REBUILD_AUDIT_USER,
         ] {
             assert_ne!(VIEW_EXTRACTION_AUDIT_USER, other);
         }
