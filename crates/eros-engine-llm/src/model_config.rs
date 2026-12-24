@@ -1156,14 +1156,16 @@ pub struct ResolvedEmbedding {
 }
 
 /// `[tasks.embedding.recall_floors]` (spec 2026-12-22-memory-recall-cleanup-design.md
-/// §5.3). Every key is required.
+/// §5.3). `calibrated_for`, `profile` and `relationship` are required.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecallFloorsConfig {
     /// The models the floors were measured with.
     pub calibrated_for: CalibratedFor,
     pub profile: f64,
-    pub profile_raw: f64,
+    /// Retired: read by nothing but `ModelConfig::retired_notices`.
+    #[serde(default)]
+    pub profile_raw: Option<f64>,
     pub relationship: f64,
 }
 
@@ -1181,8 +1183,6 @@ pub struct CalibratedFor {
 pub struct RecallFloors {
     /// Categorised profile rows.
     pub profile: f64,
-    /// Uncategorised profile rows, stored as the user typed them.
-    pub profile_raw: f64,
     /// Relationship rows, stored with a speaker prefix.
     pub relationship: f64,
 }
@@ -2819,7 +2819,6 @@ impl ModelConfig {
         let r = self.tasks.get("embedding")?.recall_floors.as_ref()?;
         Some(RecallFloors {
             profile: r.profile,
-            profile_raw: r.profile_raw,
             relationship: r.relationship,
         })
     }
@@ -2846,11 +2845,7 @@ impl ModelConfig {
         else {
             return Ok(());
         };
-        for (key, floor) in [
-            ("profile", r.profile),
-            ("profile_raw", r.profile_raw),
-            ("relationship", r.relationship),
-        ] {
+        for (key, floor) in [("profile", r.profile), ("relationship", r.relationship)] {
             if !(floor > 0.0 && floor < 1.0) {
                 return Err(format!(
                     "[tasks.embedding.recall_floors].{key}: must be above 0 and below 1, got {floor}"
@@ -3922,13 +3917,25 @@ fn body_rule_task_warning(task: &str) -> Option<BodyTaskWarning> {
 }
 
 impl ModelConfig {
-    /// Boot warnings for present task blocks the engine no longer reads.
-    fn retired_task_notices(&self) -> Vec<&'static str> {
-        RETIRED_TASKS
+    /// Boot warnings for present task blocks and keys the engine no longer
+    /// reads.
+    fn retired_notices(&self) -> Vec<&'static str> {
+        let mut notices: Vec<&'static str> = RETIRED_TASKS
             .iter()
             .filter(|(task, _)| self.tasks.contains_key(*task))
             .map(|(_, notice)| *notice)
-            .collect()
+            .collect();
+        let floors = self
+            .tasks
+            .get("embedding")
+            .and_then(|t| t.recall_floors.as_ref());
+        if floors.is_some_and(|f| f.profile_raw.is_some()) {
+            notices.push(
+                "[tasks.embedding.recall_floors].profile_raw is retired and ignored; \
+                 remove the key",
+            );
+        }
+        notices
     }
 
     /// Boot gate for the `[providers]` block and every `@provider` model slug
@@ -4068,9 +4075,9 @@ impl ModelConfig {
             }
         }
 
-        // Retired task blocks warn here, beside the unknown-task typo warning
-        // above: present-but-ignored config the operator should clean up.
-        for notice in self.retired_task_notices() {
+        // Retired task blocks and keys warn here, beside the unknown-task typo
+        // warning above: present-but-ignored config the operator should clean up.
+        for notice in self.retired_notices() {
             tracing::warn!("{notice}");
         }
 
@@ -5249,10 +5256,28 @@ fallback = ""
             .resolve_dreaming_scan()
             .expect("dreaming_scan task present");
         assert_eq!(mem.max_tokens, 1024);
-        assert!(
-            mem.extract_prompt.contains("evidence_type"),
-            "scan prompt must carry the memory metadata taxonomy"
-        );
+        for domain in eros_engine_core::memory_domain::Domain::ALL {
+            let line = format!("- {}:", domain.as_str());
+            assert!(
+                mem.extract_prompt.contains(&line),
+                "scan prompt must list {line}"
+            );
+        }
+        for wanted in ["\"domain\": \"circumstance\"", "过敏", "domain=limit"] {
+            assert!(
+                mem.extract_prompt.contains(wanted),
+                "scan prompt must carry {wanted}"
+            );
+        }
+        for unread in ["evidence_type"]
+            .into_iter()
+            .chain(eros_engine_core::memory_domain::DROPPED_LABELS)
+        {
+            assert!(
+                !mem.extract_prompt.contains(unread),
+                "scan prompt must not ask for {unread}"
+            );
+        }
     }
 
     #[test]
@@ -6583,7 +6608,7 @@ retry_depth = 0
         assert!(!KNOWN_CHAT_TASKS.contains(&"memory_extraction"));
         // One boot warning, in the exact words the operator should act on.
         assert_eq!(
-            cfg.retired_task_notices(),
+            cfg.retired_notices(),
             vec![
                 "[tasks.memory_extraction] is retired and ignored; configure \
                  [tasks.dreaming_scan] instead"
@@ -6591,7 +6616,7 @@ retry_depth = 0
         );
         // A config without the block says nothing.
         let clean = ModelConfig::from_toml_str("[tasks.dreaming_scan]\nmodel = \"m\"\n").unwrap();
-        assert!(clean.retired_task_notices().is_empty());
+        assert!(clean.retired_notices().is_empty());
     }
 
     #[test]
@@ -7984,7 +8009,7 @@ temperature = 0.8
         format!(
             "[tasks.embedding]\n{task}\n[tasks.embedding.recall_floors]\n\
              calibrated_for = {{ read = \"{read}\", write = \"{write}\" }}\n\
-             profile = {profile}\nprofile_raw = 0.6\nrelationship = 0.7\n"
+             profile = {profile}\nrelationship = 0.7\n"
         )
     }
 
@@ -8013,7 +8038,6 @@ temperature = 0.8
                 cfg.recall_floors(),
                 Some(RecallFloors {
                     profile: 0.5,
-                    profile_raw: 0.6,
                     relationship: 0.7
                 })
             );
@@ -8049,7 +8073,7 @@ temperature = 0.8
     #[test]
     fn recall_floors_are_all_required_and_in_range() {
         let whole = floors_config(SPLIT, "voyage-4-lite", "voyage-4-large", "0.5");
-        for key in ["calibrated_for", "profile", "profile_raw", "relationship"] {
+        for key in ["calibrated_for", "profile", "relationship"] {
             let without: String = whole
                 .lines()
                 .filter(|l| !l.starts_with(&format!("{key} =")))
@@ -8072,6 +8096,32 @@ temperature = 0.8
             let err = cfg.validate_recall_floors().unwrap_err();
             assert!(err.contains("].profile:"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn a_profile_raw_floor_is_ignored_with_a_notice() {
+        let whole = floors_config(SPLIT, "voyage-4-lite", "voyage-4-large", "0.5");
+        for floor in ["0.6", "7.0"] {
+            let cfg =
+                ModelConfig::from_toml_str(&format!("{whole}profile_raw = {floor}\n")).unwrap();
+            cfg.validate_recall_floors().unwrap();
+            assert_eq!(
+                cfg.recall_floors(),
+                Some(RecallFloors {
+                    profile: 0.5,
+                    relationship: 0.7
+                })
+            );
+            assert_eq!(
+                cfg.retired_notices(),
+                vec![
+                    "[tasks.embedding.recall_floors].profile_raw is retired and ignored; \
+                     remove the key"
+                ]
+            );
+        }
+        let clean = ModelConfig::from_toml_str(&whole).unwrap();
+        assert!(clean.retired_notices().is_empty());
     }
 
     #[test]

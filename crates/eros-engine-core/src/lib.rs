@@ -10,6 +10,7 @@ pub mod fame;
 pub mod ghost;
 pub mod goodwill;
 pub mod group;
+pub mod memory_domain;
 pub mod needs;
 pub mod pde;
 pub mod persona;

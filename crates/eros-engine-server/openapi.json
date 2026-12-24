@@ -1790,7 +1790,7 @@
         "tags": [
           "svc"
         ],
-        "summary": "Single rows their owner deleted: an extracted profile memory or a ledger\nfact, ids only. A deleted id never reappears in a changes stream; the same\nstatement extracted again later is a new row. User erasure is not reported\nhere: see `/svc/v1/insights/deletions` (or `/svc/v1/facts/deletions`).\n`deleted_at` is the deleting transaction's start, so re-read with the same\noverlap the other streams advise. Opened by either read secret.",
+        "summary": "Single rows their owner deleted: an extracted memory or a ledger fact, ids\nonly. A deleted id never reappears in a changes stream; the same\nstatement extracted again later is a new row. User erasure is not reported\nhere: see `/svc/v1/insights/deletions` (or `/svc/v1/facts/deletions`).\n`deleted_at` is the deleting transaction's start, so re-read with the same\noverlap the other streams advise. Opened by either read secret.",
         "operationId": "rows_deletions",
         "parameters": [
           {
@@ -4154,7 +4154,7 @@
         "tags": [
           "companion"
         ],
-        "summary": "The user's extracted profile memories, newest first. These are the rows\n`GET /svc/v1/memories/changes` exports.",
+        "summary": "The user's extracted memories of both layers, newest first.",
         "operationId": "list_memories",
         "parameters": [
           {
@@ -4231,7 +4231,7 @@
         "tags": [
           "companion"
         ],
-        "summary": "Delete one extracted profile memory. Its tombstone goes to\n`GET /svc/v1/rows/deletions`.",
+        "summary": "Delete one extracted memory, shared or private. Its tombstone goes to\n`GET /svc/v1/rows/deletions`.",
         "operationId": "delete_memory",
         "parameters": [
           {
@@ -4266,7 +4266,7 @@
             "description": "user_id does not match JWT"
           },
           "404": {
-            "description": "no such extracted profile memory of this user (including one already deleted)"
+            "description": "no such extracted memory of this user (including one already deleted)"
           }
         },
         "security": [
@@ -8583,11 +8583,12 @@
       },
       "OwnedMemory": {
         "type": "object",
-        "description": "One extracted profile memory, as `GET /svc/v1/memories/changes` exports\nit, without the owner's id.",
+        "description": "One extracted memory of the user.",
         "required": [
           "id",
           "content",
           "category",
+          "domain",
           "created_at"
         ],
         "properties": {
@@ -8601,9 +8602,21 @@
             "type": "string",
             "format": "date-time"
           },
+          "domain": {
+            "type": "string",
+            "description": "`romance`, `everyday`, `limit`, `circumstance`, `health` or `other`,\nas the engine reads the stored label. A memory written before v3.3\nunder a label the engine no longer writes (`kink`, `politics` and the\nlike) carries that label."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The persona this memory is private to; `null` for a memory every\npersona of the user reads."
           },
           "metadata": {
             "type": [
@@ -9116,7 +9129,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`memory` (a row `memories/changes` exported) or `fact` (a row\n`facts/changes` exported). Skip a kind you do not know."
+            "description": "`memory` (an extracted memory: a row `memories/changes` exported, or a\nprivate one it never did) or `fact` (a row `facts/changes` exported).\nSkip a kind you do not know, and an id you never held."
           }
         }
       },

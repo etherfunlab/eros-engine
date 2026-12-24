@@ -26,9 +26,8 @@ use crate::pipeline::turn::{with_image, TurnFacts, UserImage};
 use crate::prompt::build_prompt;
 use crate::state::AppState;
 
-/// Memory recall fan-out sizes — mirror the gateway's Mem0 era defaults
-/// (`profile=4`, `relationship=3`). Tunable later if recall quality drifts.
-const PROFILE_RECALL_K: i32 = 4;
+/// Memory recall fan-out size — mirrors the gateway's Mem0 era default
+/// (`relationship=3`). Tunable later if recall quality drifts.
 const RELATIONSHIP_RECALL_K: i32 = 3;
 /// Per-category top-K for the categorised profile rows the dreaming scan
 /// writes. Five categories × 2 = at most 10 lines of grouped profile context;
@@ -51,7 +50,6 @@ pub(crate) struct RecallTier {
     pub grouped_k: i32,
     /// Categorised profile rows in all, with recall floors configured.
     pub ranked_k: i32,
-    pub raw_k: i32,
     pub relationship_k: i32,
 }
 
@@ -60,7 +58,6 @@ pub(crate) struct RecallTier {
 pub(crate) const TEXT_RECALL_TIER: RecallTier = RecallTier {
     grouped_k: K_PER_CATEGORY,
     ranked_k: RANKED_RECALL_K,
-    raw_k: PROFILE_RECALL_K,
     relationship_k: RELATIONSHIP_RECALL_K,
 };
 
@@ -456,18 +453,16 @@ pub(crate) struct Recalled {
     /// A search ran. Without one there is nothing to report.
     searched: bool,
     categorised: Vec<MemoryRow>,
-    raw: Vec<MemoryRow>,
     relationship: Vec<MemoryRow>,
 }
 
 /// A recall shaped for the prompt.
 #[derive(Debug, Default)]
 pub(crate) struct Rendered {
-    /// `(label, bullets)`: the categorised rows grouped by `category`, else a
-    /// single `("近况", raw rows)` group.
+    /// `(label, bullets)`: the categorised rows grouped by `category`.
     pub profile_groups: Vec<(String, Vec<String>)>,
     pub relationship: Vec<String>,
-    /// The search of the layer found rows, kept or not. An empty result then
+    /// The layer's search found rows, kept or not. An empty result then
     /// says that nothing fits this line, not that nothing is known.
     pub profile_found: bool,
     pub relationship_found: bool,
@@ -560,78 +555,63 @@ impl Recalled {
             floors: plan.floors,
             searched: false,
             categorised: vec![],
-            raw: vec![],
             relationship: vec![],
         }
     }
 
     /// Gate the fetched rows and shape them for the prompt:
-    /// - profile: the categorised rows if the search found any, else the raw
-    ///   ones, so users with no classified sessions yet still get profile
-    ///   context. Rows whose `domain` the gate withholds are dropped. Without
-    ///   floors each category keeps `gate.profile_k(grouped_k)`; with them the
-    ///   nearest `gate.profile_k(ranked_k)` that reach the floor are kept,
-    ///   whatever their category.
+    /// - profile: the categorised rows, less those whose `domain` the gate
+    ///   withholds. Without floors each category keeps
+    ///   `gate.profile_k(grouped_k)`; with them the nearest
+    ///   `gate.profile_k(ranked_k)` that reach the floor are kept, whatever
+    ///   their category.
     /// - relationship: at most `gate.relationship_k(relationship_k)` — never
     ///   domain-filtered: it is what the user said to this persona.
     ///
-    /// Raw rows, of either layer, also answer to `lines`.
+    /// The relationship's raw lines also answer to `lines`.
     pub(crate) fn render(self, gate: RecallGate, mut lines: RawLines) -> Rendered {
         let grouped_k = gate.profile_k(self.tier.grouped_k);
         let ranked_k = gate.profile_k(self.tier.ranked_k);
-        let raw_k = gate.profile_k(self.tier.raw_k);
         let relationship_k = gate.relationship_k(self.tier.relationship_k);
         let allowed = |row: &MemoryRow| gate.allows_memory_domain(memory_domain(row));
 
         let mut categorised = Tally::of(&self.categorised);
-        let mut raw = Tally::of(&self.raw);
         let mut relationship = Tally::of(&self.relationship);
-        let profile_found = categorised.found > 0 || raw.found > 0;
+        let profile_found = categorised.found > 0;
 
-        // The fallback is decided on what the search found, not on what
-        // survives: the raw search returns categorised rows too, so a user
-        // whose categorised rows are all withheld or below the floor must not
-        // fall through to it.
-        let profile_groups = if self.categorised.is_empty() {
-            let rows: Vec<MemoryRow> = self.raw.into_iter().filter(|r| allowed(r)).collect();
-            raw.withheld = raw.found - rows.len();
-            let floor = self.floors.map(|f| f.profile_raw);
-            build_profile_groups(vec![], keep_raw(rows, raw_k, floor, &mut lines, &mut raw))
-        } else {
-            let rows: Vec<MemoryRow> = self
-                .categorised
-                .into_iter()
-                .filter(|r| allowed(r))
-                .collect();
-            categorised.withheld = categorised.found - rows.len();
-            let mut kept: Vec<MemoryRow> = Vec::new();
-            match self.floors {
-                Some(f) => {
-                    kept.extend(
-                        rows.into_iter()
-                            .filter(|r| categorised.reaches(r, Some(f.profile)))
-                            .take(ranked_k as usize),
-                    );
-                    // The order the per-category search returns: by category,
-                    // nearest first inside one.
-                    kept.sort_by(|a, b| a.category.cmp(&b.category));
-                }
-                None => {
-                    let mut taken = 0;
-                    for row in rows {
-                        if kept.last().is_none_or(|k| k.category != row.category) {
-                            taken = 0;
-                        }
-                        if taken < grouped_k {
-                            kept.push(row);
-                            taken += 1;
-                        }
+        let rows: Vec<MemoryRow> = self
+            .categorised
+            .into_iter()
+            .filter(|r| allowed(r))
+            .collect();
+        categorised.withheld = categorised.found - rows.len();
+        let mut kept: Vec<MemoryRow> = Vec::new();
+        match self.floors {
+            Some(f) => {
+                kept.extend(
+                    rows.into_iter()
+                        .filter(|r| categorised.reaches(r, Some(f.profile)))
+                        .take(ranked_k as usize),
+                );
+                // The order the per-category search returns: by category,
+                // nearest first inside one.
+                kept.sort_by(|a, b| a.category.cmp(&b.category));
+            }
+            None => {
+                let mut taken = 0;
+                for row in rows {
+                    if kept.last().is_none_or(|k| k.category != row.category) {
+                        taken = 0;
+                    }
+                    if taken < grouped_k {
+                        kept.push(row);
+                        taken += 1;
                     }
                 }
             }
-            categorised.kept = kept.len();
-            build_profile_groups(kept, vec![])
-        };
+        }
+        categorised.kept = kept.len();
+        let profile_groups = build_profile_groups(kept);
         let relationship_rows = keep_raw(
             self.relationship,
             relationship_k,
@@ -646,7 +626,6 @@ impl Recalled {
                 bond_tier = gate.bond_tier,
                 chem_tier = gate.chem_tier,
                 %categorised,
-                %raw,
                 %relationship,
                 "memory recall"
             );
@@ -724,12 +703,12 @@ pub(crate) async fn recall_memory(
 
 /// Pure-DB inner half of memory recall. Takes a pre-computed embedding and
 /// layer-enable flags and returns the rows found, ungated: the profile
-/// layer's categorised and raw searches (empty when `x_on` is false) and the
-/// relationship layer's (empty when `y_on` is false). Relationship rows are
-/// the user's raw lines and never categorised.
+/// layer's categorised search (empty when `x_on` is false) and the
+/// relationship layer's (empty when `y_on` is false). The relationship search
+/// returns the user's raw lines only; her categorised rows are read whole.
 ///
-/// The enabled searches run in parallel, one per layer and kind of row. A
-/// search that fails is logged and reads as empty.
+/// The enabled searches run in parallel, one per layer. A search that fails
+/// is logged and reads as empty.
 pub(crate) async fn recall_memory_with_embedding(
     pool: &PgPool,
     user_id: Uuid,
@@ -764,29 +743,19 @@ pub(crate) async fn recall_memory_with_embedding(
         };
         or_none("profile-layer categorised", res)
     };
-    let raw = async {
-        if !x_on {
-            return vec![];
-        }
-        let res = repo
-            .search(user_id, None, embedding, RECALL_CANDIDATES)
-            .await;
-        or_none("profile-layer raw", res)
-    };
     let relationship = async {
         if !y_on {
             return vec![];
         }
         let res = repo
-            .search(user_id, Some(instance_id), embedding, RECALL_CANDIDATES)
+            .search(user_id, instance_id, embedding, RECALL_CANDIDATES)
             .await;
         or_none("relationship-layer", res)
     };
-    let (categorised, raw, relationship) = tokio::join!(categorised, raw, relationship);
+    let (categorised, relationship) = tokio::join!(categorised, relationship);
     Recalled {
         searched: x_on || y_on,
         categorised,
-        raw,
         relationship,
         ..Recalled::empty(plan)
     }
@@ -807,37 +776,20 @@ fn category_label(category: &str) -> &'static str {
     }
 }
 
-/// Turn the SQL outputs into the grouped shape `build_prompt` expects.
-///
-/// - If any categorised rows exist: render only those, grouped by
-///   category, in the order returned by SQL (already sorted by category
-///   then per-category proximity).
-/// - Otherwise: fall back to the flat top-K raw rows under a single
-///   "近况" label so newly-onboarded users still get profile context
-///   before their first dreaming sweep runs.
-fn build_profile_groups(
-    grouped_rows: Vec<MemoryRow>,
-    raw_rows: Vec<MemoryRow>,
-) -> Vec<(String, Vec<String>)> {
-    if !grouped_rows.is_empty() {
-        let mut out: Vec<(String, Vec<String>)> = Vec::new();
-        for row in grouped_rows {
-            let cat = row.category.clone().unwrap_or_default();
-            let label = category_label(&cat).to_string();
-            match out.last_mut() {
-                Some((existing, items)) if existing == &label => items.push(row.content),
-                _ => out.push((label, vec![row.content])),
-            }
+/// Turn the categorised rows into the grouped shape `build_prompt` expects:
+/// grouped by category, in the order given (by category, then nearest first
+/// inside one).
+fn build_profile_groups(rows: Vec<MemoryRow>) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for row in rows {
+        let cat = row.category.clone().unwrap_or_default();
+        let label = category_label(&cat).to_string();
+        match out.last_mut() {
+            Some((existing, items)) if existing == &label => items.push(row.content),
+            _ => out.push((label, vec![row.content])),
         }
-        return out;
     }
-    if !raw_rows.is_empty() {
-        return vec![(
-            "近况".into(),
-            raw_rows.into_iter().map(|r| r.content).collect(),
-        )];
-    }
-    vec![]
+    out
 }
 
 /// Render a `human_insights` row as 基础画像 bullets in a fixed label order.
@@ -1495,6 +1447,8 @@ pub(crate) async fn build_reply_request_with(
         _ => (MemoryScope::default(), AffinityScope::default()),
     };
     let (mem_mode, x_on, y_on) = memory_scope.resolve();
+    // `[limits]` follows the scope alone: the gate below does not narrow it.
+    let shared_on = x_on;
     // The scope is the ceiling; this turn's affinity narrows within it (spec
     // 2026-10-27-affinity-gated-profile-recall). Group seats arrive here with
     // their own decayed affinity.
@@ -1653,7 +1607,7 @@ pub(crate) async fn build_reply_request_with(
     // Rows were found and none fits this line: an empty group keeps
     // `build_prompt` from saying she has just met him.
     if profile_groups.is_empty() && profile_found {
-        profile_groups.push(("近况".into(), vec![]));
+        profile_groups.push((String::new(), vec![]));
     }
 
     let tier = match &input.event {
@@ -1719,31 +1673,40 @@ pub(crate) async fn build_reply_request_with(
 
     // Spec 2026-10-28 memory-2-dreaming-plus §6: the relationship's arc,
     // latest episodes and journal moments join the already gated and pruned
-    // raw rows in [shared_memories]. 1:1 prompts only. A group seat, a turn
+    // raw rows in [relationship_memories]. 1:1 prompts only. A group seat, a turn
     // with the layer off, or a relationship with none of the three yet gets
     // `None` and renders the block as before.
-    let relationship_ctx = match group {
-        Some(_) => None,
-        None => {
-            crate::relationship_context::load_relationship_context(
-                state,
-                instance_id,
-                query_embedding.as_deref(),
-                y_on,
-            )
-            .await
-        }
-    };
-    let shared_memories = crate::relationship_context::render_shared_memories(
+    let (relationship_ctx, situation, limits) = tokio::join!(
+        async {
+            match group {
+                Some(_) => None,
+                None => {
+                    crate::relationship_context::load_relationship_context(
+                        state,
+                        instance_id,
+                        query_embedding.as_deref(),
+                        y_on,
+                    )
+                    .await
+                }
+            }
+        },
+        // What the user told this persona about their situation, read whole. A
+        // group seat reads none: it is not voiced in front of the others.
+        read_situation(&state.pool, user_id, instance_id, y_on && group.is_none()),
+        read_limits(&state.pool, user_id, shared_on),
+    );
+    let relationship_memories = crate::relationship_context::render_relationship_memories(
+        &situation,
         relationship_ctx.as_ref(),
         &relationship_facts,
         now.user_timezone.unwrap_or(chrono_tz::UTC),
-        crate::relationship_context::SHARED_MEMORIES_BUDGET_CHARS,
+        crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
     )
     // Likewise for the relationship: empty text leaves the block out.
     .or_else(|| (relationship_found && relationship_facts.is_empty()).then(String::new));
     // Spec §5.4: the recurring journal rows that fall on the user's local
-    // day, under `[now]` whether or not `[shared_memories]` has new content.
+    // day, under `[now]` whether or not `[relationship_memories]` has new content.
     // Needs the request timezone, like the holiday line.
     let today = now
         .user_timezone
@@ -1809,7 +1772,7 @@ pub(crate) async fn build_reply_request_with(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &anniversaries,
             facts.own,
         )
@@ -1834,11 +1797,13 @@ pub(crate) async fn build_reply_request_with(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &anniversaries,
             facts.own,
         )
     };
+
+    push_limits(&mut system_prompt, &limits);
 
     if render_reactions {
         // Reactions set since the user's previous message, theirs and hers
@@ -1914,10 +1879,46 @@ pub(crate) async fn build_reply_request_with(
     ))
 }
 
+/// The situation lines of a turn, read with `on`. A failed read is no line.
+async fn read_situation(pool: &PgPool, user_id: Uuid, instance_id: Uuid, on: bool) -> Vec<String> {
+    if !on {
+        return Vec::new();
+    }
+    crate::relationship_context::situation_lines(pool, user_id, instance_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, instance_id = %instance_id, "situation load failed; situation omitted");
+            Vec::new()
+        })
+}
+
+/// The limit lines of a turn, read with the shared layer on. A failed read is
+/// no line.
+async fn read_limits(pool: &PgPool, user_id: Uuid, shared_on: bool) -> Vec<String> {
+    if !shared_on {
+        return Vec::new();
+    }
+    crate::relationship_context::limit_lines(pool, user_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, user_id = %user_id, "limits load failed; [limits] omitted");
+            Vec::new()
+        })
+}
+
+/// Append `[limits]` to a finished system prompt, when there is a line.
+fn push_limits(system_prompt: &mut String, lines: &[String]) {
+    if let Some(block) = crate::prompt::limits_block(lines) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&block);
+    }
+}
+
 /// The `emotional` request without its user line (spec
 /// 2026-11-12-chat-tone-emotional-design.md §4): the least-hint system prompt
 /// alone. It reads no profile, recalls no memory and makes no embedding call;
-/// what it shows of the relationship is its latest episodes. The caller adds
+/// what it shows of the relationship is its latest episodes, and of shared
+/// memory the `[limits]` block. The caller adds
 /// the one user message: the driving line of a chat turn, or an event's cue
 /// (spec 2026-11-12-emotional-event-messages-design.md §4).
 ///
@@ -1980,14 +1981,17 @@ pub(crate) async fn build_emotional_system_request(
         );
     }
 
-    let (_, _, y_on) = memory_scope.resolve();
-    let episodes =
-        crate::relationship_context::load_recent_episodes(state, instance_id, y_on).await;
-    let shared_memories = crate::relationship_context::render_shared_memories(
+    let (_, shared_on, y_on) = memory_scope.resolve();
+    let (episodes, limits) = tokio::join!(
+        crate::relationship_context::load_recent_episodes(state, instance_id, y_on),
+        read_limits(&state.pool, user_id, shared_on),
+    );
+    let relationship_memories = crate::relationship_context::render_relationship_memories(
+        &[],
         episodes.as_ref(),
         &[],
         now.user_timezone.unwrap_or(chrono_tz::UTC),
-        crate::relationship_context::SHARED_MEMORIES_BUDGET_CHARS,
+        crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
     );
 
     // Digest only: fragment and episode recall ride on a query embedding,
@@ -2029,7 +2033,7 @@ pub(crate) async fn build_emotional_system_request(
     let outfit = facts.reply_outfit(plan, carried);
     let event_lines = facts.event_lines();
 
-    let system_prompt = if matches!(
+    let mut system_prompt = if matches!(
         tone,
         eros_engine_core::tone::Tone::Erotic | eros_engine_core::tone::Tone::Drowsy
     ) {
@@ -2051,7 +2055,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &input.affinity,
             affinity_scope,
             facts.own.woken,
@@ -2070,10 +2074,11 @@ pub(crate) async fn build_emotional_system_request(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             facts.own.woken,
         )
     };
+    push_limits(&mut system_prompt, &limits);
 
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
     Ok((
@@ -2260,9 +2265,8 @@ mod tests {
         let repo = MemoryRepo { pool: &pool };
 
         // Same content text + same seed embedding written to BOTH layers
-        // — differentiated only by instance_id presence. Both have
-        // category=NULL so the profile side hits the raw-fallback branch,
-        // surfacing under the "近况" group label.
+        // — differentiated by instance_id and category: the shared row is an
+        // extracted one, the private row a raw line.
         repo.upsert(
             MemoryLayer::Profile,
             session_id,
@@ -2270,7 +2274,7 @@ mod tests {
             None,
             "profile fact",
             &unit_embedding(11),
-            None,
+            Some("fact"),
             None,
         )
         .await
@@ -2301,7 +2305,7 @@ mod tests {
         .rendered(OPEN_GATE);
         assert_eq!(
             profile_groups,
-            vec![("近况".to_string(), vec!["profile fact".to_string()])]
+            vec![("客观事实".to_string(), vec!["profile fact".to_string()])]
         );
         assert_eq!(relationship, vec!["relationship fact".to_string()]);
     }
@@ -2313,9 +2317,7 @@ mod tests {
         let session_id = make_session(&pool, user_id, Some(instance_id)).await;
         let repo = MemoryRepo { pool: &pool };
 
-        // A categorised profile row trumps the raw-fallback branch.
-        // Mix categorised + raw to confirm the raw row is excluded once
-        // any categorised row exists.
+        // Mix categorised + raw to confirm the shared raw row is not read.
         repo.upsert(
             MemoryLayer::Profile,
             session_id,
@@ -2365,11 +2367,9 @@ mod tests {
         .await
         .rendered(OPEN_GATE);
 
-        // Categorised rows surfaced; raw row dropped because grouped path won.
+        // Categorised rows surfaced; the raw row did not.
         let labels: Vec<&str> = profile_groups.iter().map(|(l, _)| l.as_str()).collect();
-        assert!(labels.contains(&"客观事实"));
-        assert!(labels.contains(&"偏好"));
-        assert!(!labels.contains(&"近况"));
+        assert_eq!(labels, ["客观事实", "偏好"]);
         let all_contents: Vec<&String> = profile_groups
             .iter()
             .flat_map(|(_, items)| items.iter())
@@ -2388,7 +2388,7 @@ mod tests {
         let session_id = make_session(&pool, user_id, Some(instance_id)).await;
         let repo = MemoryRepo { pool: &pool };
 
-        // Insert 6 profile rows (K=4) and 5 relationship rows (K=3) with
+        // Insert 6 profile rows of one category (K=2) and 5 relationship rows (K=3) with
         // distinct embeddings so cosine ordering is well-defined.
         for i in 0..6 {
             repo.upsert(
@@ -2398,7 +2398,7 @@ mod tests {
                 None,
                 &format!("profile-{i}"),
                 &unit_embedding(100 + i),
-                None,
+                Some("fact"),
                 None,
             )
             .await
@@ -2431,11 +2431,9 @@ mod tests {
         .await
         .rendered(OPEN_GATE);
 
-        // No categorised rows exist → raw fallback fires under "近况"
-        // with PROFILE_RECALL_K entries from the cosine top-K.
         assert_eq!(profile_groups.len(), 1);
-        assert_eq!(profile_groups[0].0, "近况");
-        assert_eq!(profile_groups[0].1.len(), PROFILE_RECALL_K as usize);
+        assert_eq!(profile_groups[0].0, "客观事实");
+        assert_eq!(profile_groups[0].1.len(), K_PER_CATEGORY as usize);
         assert_eq!(relationship.len(), RELATIONSHIP_RECALL_K as usize);
     }
 
@@ -2454,7 +2452,7 @@ mod tests {
             None,
             "profile target",
             &unit_embedding(42),
-            None,
+            Some("fact"),
             None,
         )
         .await
@@ -2467,7 +2465,7 @@ mod tests {
                 None,
                 &format!("profile decoy-{i}"),
                 &unit_embedding(300 + i),
-                None,
+                Some("fact"),
                 None,
             )
             .await
@@ -2500,9 +2498,8 @@ mod tests {
         .await
         .unwrap();
 
-        // Query embedding hits the profile target seed exactly. All rows
-        // here are uncategorised, so the raw fallback fires under "近况"
-        // and its first item is the cosine-nearest one.
+        // Query embedding hits the profile target seed exactly: the group's
+        // first item is the cosine-nearest one.
         let (profile_groups, _relationship) = recall_memory_with_embedding(
             &pool,
             user_id,
@@ -2515,7 +2512,7 @@ mod tests {
         .await
         .rendered(OPEN_GATE);
         assert_eq!(profile_groups.len(), 1);
-        assert_eq!(profile_groups[0].0, "近况");
+        assert_eq!(profile_groups[0].0, "客观事实");
         assert_eq!(
             profile_groups[0].1.first().map(String::as_str),
             Some("profile target"),
@@ -2552,7 +2549,7 @@ mod tests {
             None,
             "profile fact",
             &unit_embedding(11),
-            None,
+            Some("fact"),
             None,
         )
         .await
@@ -2702,64 +2699,6 @@ mod tests {
         assert_eq!(relationship.len(), 2);
     }
 
-    /// `recall_memory_with_embedding_voice_tier_respects_k` above seeds only
-    /// categorised profile rows, so `build_profile_groups` always takes the
-    /// grouped branch and the raw-fallback `raw_res` — though computed with
-    /// `tier.raw_k` — is discarded unread. That test alone never observes
-    /// whether `raw_k` is actually threaded through. Grouped and raw are
-    /// mutually-exclusive fallback paths (`build_profile_groups` returns the
-    /// grouped rows whenever any exist), so a single seeded scenario can't
-    /// exercise both; this sibling test seeds *only* uncategorised rows to
-    /// force the raw-fallback branch and assert its cap directly.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn recall_memory_with_embedding_voice_tier_raw_fallback_cap(pool: PgPool) {
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        let session_id = make_session(&pool, user_id, Some(instance_id)).await;
-        let repo = MemoryRepo { pool: &pool };
-
-        // Three uncategorised profile rows, zero categorised — forces the
-        // "近况" raw-fallback branch, more than the voice tier's raw_k=2.
-        for i in 0..3 {
-            repo.upsert(
-                MemoryLayer::Profile,
-                session_id,
-                user_id,
-                None,
-                &format!("raw-fact-{i}"),
-                &unit_embedding(700 + i),
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-        }
-
-        let voice_tier = crate::pipeline::voice::VOICE_RECALL_TIER;
-
-        let (profile_groups, _relationship) = recall_memory_with_embedding(
-            &pool,
-            user_id,
-            instance_id,
-            &unit_embedding(700),
-            true,
-            true,
-            &quota_plan(voice_tier),
-        )
-        .await
-        .rendered(OPEN_GATE);
-
-        // No categorised rows exist ⇒ raw fallback fires under "近况",
-        // capped to raw_k=2 even though 3 rows were seeded.
-        assert_eq!(profile_groups.len(), 1);
-        assert_eq!(profile_groups[0].0, "近况");
-        assert_eq!(
-            profile_groups[0].1.len(),
-            2,
-            "raw_k=2 must cap the 近况 fallback group to 2 rows"
-        );
-    }
-
     // ─── recall gate: memory layers (spec 2026-10-27 §2.5–2.7) ─────────
 
     fn gate(bond_tier: u8, chem_tier: u8) -> RecallGate {
@@ -2905,34 +2844,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn render_raw_fallback_follows_the_ramp(pool: PgPool) {
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        let session_id = make_session(&pool, user_id, Some(instance_id)).await;
-        for i in 0..5 {
-            seed_profile_row(
-                &pool,
-                session_id,
-                user_id,
-                &format!("raw line {i}"),
-                7 + i,
-                None,
-                None,
-            )
-            .await;
-        }
-        let (groups, _) = recall_through(&pool, user_id, instance_id, gate(1, 1)).await;
-        assert!(groups.is_empty(), "{groups:?}");
-        let (groups, _) = recall_through(&pool, user_id, instance_id, gate(1, 2)).await;
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].0, "近况");
-        assert_eq!(groups[0].1.len(), 2);
-        let (groups, _) = recall_through(&pool, user_id, instance_id, gate(3, 3)).await;
-        assert_eq!(groups[0].1.len(), 4);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn withheld_only_grouped_rows_do_not_fall_through_to_raw(pool: PgPool) {
+    async fn withheld_only_rows_leave_no_group(pool: PgPool) {
         let user_id = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, user_id).await;
         let session_id = make_session(&pool, user_id, Some(instance_id)).await;
@@ -3021,7 +2933,6 @@ mod tests {
 
     const FLOORS: RecallFloors = RecallFloors {
         profile: 0.5,
-        profile_raw: 0.6,
         relationship: 0.7,
     };
 
@@ -3129,7 +3040,7 @@ mod tests {
     }
 
     /// Withheld rows take neither one of the kept places nor one of the
-    /// candidates, and a user who has nothing else does not fall back to raw.
+    /// candidates, and a user who has nothing else is shown no shared raw line.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_withheld_row_takes_no_place_in_the_ranking(pool: PgPool) {
         let mut rows: Vec<Seed> = (0..RECALL_CANDIDATES)
@@ -3173,31 +3084,6 @@ mod tests {
         assert_eq!(out.profile_groups, vec![group("客观事实", &["above"])]);
         assert_eq!(out.relationship, ["relationship above"]);
 
-        let raw = vec![
-            (Profile, "raw line above", 0.62, None, None),
-            (Profile, "raw line below", 0.58, None, None),
-        ];
-        let out = recall(raw.clone(), Some(FLOORS)).await;
-        assert_eq!(out.profile_groups, vec![group("近况", &["raw line above"])]);
-        let out = recall(raw, None).await;
-        assert_eq!(
-            out.profile_groups,
-            vec![group("近况", &["raw line above", "raw line below"])]
-        );
-
-        // A raw line dropped by its own floor does not stand in the way of the
-        // same line in the other layer.
-        let out = recall(
-            vec![
-                (Profile, "同一句话在两层", 0.58, None, None),
-                (Relationship, "用户：同一句话在两层", 0.72, None, None),
-            ],
-            Some(FLOORS),
-        )
-        .await;
-        assert!(out.profile_groups.is_empty(), "{out:?}");
-        assert_eq!(out.relationship, ["用户：同一句话在两层"]);
-
         // Categorised rows that all fall below are not replaced by raw ones.
         let out = recall(
             vec![
@@ -3234,16 +3120,13 @@ mod tests {
         );
     }
 
-    /// A skipped raw line gives its place to the next one, and a line the
-    /// profile layer took is not taken again from the relationship layer.
+    /// A skipped raw line gives its place to the next one.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_skipped_raw_line_gives_its_place_to_the_next(pool: PgPool) {
         let out = recall_seeded(
             &pool,
             &[
-                (Profile, "昨天去看了海", 0.99, None, None),
                 (Relationship, "用户：Unrelated, query!", 0.99, None, None),
-                (Relationship, "用户：昨天去看了海。", 0.98, None, None),
                 (Relationship, "用户：哈哈", 0.97, None, None),
                 (Relationship, "用户：我分手了", 0.96, None, None),
                 (Relationship, "（群聊）用户：我分手了！", 0.95, None, None),
@@ -3256,11 +3139,182 @@ mod tests {
             OPEN_GATE,
         )
         .await;
-        assert_eq!(out.profile_groups, vec![group("近况", &["昨天去看了海"])]);
+        assert!(out.profile_groups.is_empty(), "{out:?}");
         assert_eq!(
             out.relationship,
             ["用户：我分手了", "用户：想换工作", "用户：周末去爬山"]
         );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_input_yields_a_recent_news_group(pool: PgPool) {
+        // No row; shared raw lines only; categorised rows all withheld by the
+        // gate; categorised rows all below the floor.
+        // `(similarity, category, domain)` of each user's shared rows.
+        type Row = (f32, Option<&'static str>, Option<&'static str>);
+        let users: [Vec<Row>; 4] = [
+            vec![],
+            vec![(0.99, None, None), (0.9, None, None)],
+            vec![(0.9, Some("preference"), Some("sexuality"))],
+            vec![(0.1, Some("fact"), None)],
+        ];
+        for (user, rows) in users.iter().enumerate() {
+            let user_id = Uuid::new_v4();
+            let instance_id = seed_persona_instance(&pool, user_id).await;
+            let session_id = make_session(&pool, user_id, Some(instance_id)).await;
+            for (sim, category, domain) in rows {
+                let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+                sqlx::query(
+                    "INSERT INTO engine.companion_memories \
+                     (session_id, user_id, content, embedding, category, metadata) \
+                     VALUES ($1, $2, '一条共用记忆', $3::real[]::vector, $4, $5)",
+                )
+                .bind(session_id)
+                .bind(user_id)
+                .bind(at_similarity(*sim))
+                .bind(category)
+                .bind(metadata)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            for floors in [Some(FLOORS), None] {
+                for g in [gate(5, 5), RecallGate::STRANGER] {
+                    let plan = RecallPlan {
+                        tier: TEXT_RECALL_TIER,
+                        floors,
+                        withheld_domains: g.withheld_memory_domains(),
+                    };
+                    let emb = unit_embedding(7);
+                    let out = recall_memory_with_embedding(
+                        &pool,
+                        user_id,
+                        instance_id,
+                        &emb,
+                        true,
+                        true,
+                        &plan,
+                    )
+                    .await
+                    .render(g, no_lines());
+                    assert!(
+                        out.profile_groups.iter().all(|(l, _)| l != "近况"),
+                        "user {user}: {out:?}"
+                    );
+                    if user == 2 && g == gate(5, 5) {
+                        assert_eq!(
+                            out.profile_groups,
+                            [("偏好".to_string(), vec!["一条共用记忆".to_string()])],
+                            "{out:?}"
+                        );
+                    }
+                    if user == 1 {
+                        assert!(out.profile_groups.is_empty(), "{out:?}");
+                        assert!(!out.profile_found, "{out:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_personas_private_rows_are_never_recalled(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user_id).await;
+        let b = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, Some(a)).await;
+        let circumstance = serde_json::json!({ "domain": "circumstance" });
+        for (content, category, metadata) in [
+            ("用户：我分手了", None, None),
+            ("刚搬了家", Some("fact"), Some(&circumstance)),
+        ] {
+            MemoryRepo { pool: &pool }
+                .upsert(
+                    MemoryLayer::Relationship,
+                    session_id,
+                    user_id,
+                    Some(a),
+                    content,
+                    &unit_embedding(7),
+                    category,
+                    metadata,
+                )
+                .await
+                .unwrap();
+        }
+        let out = recall_memory_with_embedding(
+            &pool,
+            user_id,
+            b,
+            &unit_embedding(7),
+            true,
+            true,
+            &quota_plan(TEXT_RECALL_TIER),
+        )
+        .await
+        .render(gate(5, 5), no_lines());
+        assert!(out.profile_groups.is_empty(), "{out:?}");
+        assert!(out.relationship.is_empty(), "{out:?}");
+        assert!(!out.relationship_found, "{out:?}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_gate_table(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, Some(instance_id)).await;
+        let labels = [
+            "romance",
+            "sexuality",
+            "kink",
+            "family",
+            "finance",
+            "mental_health",
+            "everyday",
+            "unlabelled",
+        ];
+        for (i, label) in labels.into_iter().enumerate() {
+            let metadata = (label != "unlabelled").then(|| serde_json::json!({ "domain": label }));
+            seed_profile_row(
+                &pool,
+                session_id,
+                user_id,
+                label,
+                7 + i,
+                Some("fact"),
+                metadata,
+            )
+            .await;
+        }
+        let ungated = &labels[3..];
+        let with_romance: Vec<&str> = [&labels[..1], ungated].concat();
+        for (g, want) in [
+            (gate(5, 1), ungated),
+            (gate(5, 2), with_romance.as_slice()),
+            (gate(5, 4), &labels[..]),
+            (gate(1, 1), &[]),
+        ] {
+            let tier = RecallTier {
+                grouped_k: 8,
+                ..TEXT_RECALL_TIER
+            };
+            let (groups, _) = recall_memory_with_embedding(
+                &pool,
+                user_id,
+                instance_id,
+                &unit_embedding(7),
+                true,
+                true,
+                &quota_plan(tier),
+            )
+            .await
+            .rendered(g);
+            let mut got = profile_items(&groups);
+            got.sort_unstable();
+            let mut want = want.to_vec();
+            want.sort_unstable();
+            assert_eq!(got, want, "{g:?}");
+        }
     }
 
     // ─── human_insights_to_bullets ──────────────────────────────────────
@@ -6308,9 +6362,9 @@ mod tests {
         );
     }
 
-    // ─── build_reply_request: relationship memory in [shared_memories] ───
+    // ─── build_reply_request: relationship memory in [relationship_memories] ───
 
-    /// One turn on a relationship, for the [shared_memories] tests.
+    /// One turn on a relationship, for the [relationship_memories] tests.
     #[derive(Default)]
     struct RelationshipTurn<'a> {
         memory_scope: MemoryScope,
@@ -6336,6 +6390,78 @@ mod tests {
         met_a_month_ago: bool,
         /// Run the turn as a group seat.
         group: bool,
+        /// Seed these extracted private rows of the turn's instance, the
+        /// first the newest.
+        situation: &'a [&'a str],
+        /// Seed them under a second instance of the same owner instead.
+        situation_elsewhere: bool,
+        /// Seed these extracted shared `limit` rows of the owner, the first
+        /// the newest.
+        limits: &'a [&'a str],
+        /// File them under another user instead.
+        limits_of_another_user: bool,
+    }
+
+    /// Extracted shared `limit` rows of `owner`, the first the newest, a
+    /// minute apart from 2026-10-01 backwards.
+    async fn seed_limits(pool: &PgPool, session_id: Uuid, owner: Uuid, rows: &[&str]) {
+        let newest: chrono::DateTime<chrono::Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        let metadata = serde_json::json!({ "domain": "limit" });
+        for (i, content) in (0..).zip(rows) {
+            let id = MemoryRepo { pool }
+                .upsert(
+                    MemoryLayer::Profile,
+                    session_id,
+                    owner,
+                    None,
+                    content,
+                    &unit_embedding(401),
+                    Some("preference"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(newest - chrono::Duration::minutes(i))
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    /// Extracted private rows of `instance_id`, the first the newest, a
+    /// minute apart from 2026-10-01 backwards.
+    async fn seed_situation(
+        pool: &PgPool,
+        session_id: Uuid,
+        owner: Uuid,
+        instance_id: Uuid,
+        rows: &[&str],
+    ) {
+        let newest: chrono::DateTime<chrono::Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        let metadata = serde_json::json!({ "domain": "circumstance" });
+        for (i, content) in (0..).zip(rows) {
+            let id = MemoryRepo { pool }
+                .upsert(
+                    MemoryLayer::Relationship,
+                    session_id,
+                    owner,
+                    Some(instance_id),
+                    content,
+                    &unit_embedding(400),
+                    Some("fact"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(newest - chrono::Duration::minutes(i))
+                .execute(pool)
+                .await
+                .unwrap();
+        }
     }
 
     /// The request's instant: 2026-10-29 04:00 in Taipei, still the 28th in
@@ -6414,7 +6540,7 @@ mod tests {
                     "[tasks.chat_companion]\nmodel = \"x/y\"\n\
                      [tasks.embedding.recall_floors]\n\
                      calibrated_for = { read = \"voyage-4-lite\", write = \"voyage-4-lite\" }\n\
-                     profile = 0.5\nprofile_raw = 0.5\nrelationship = 0.5\n",
+                     profile = 0.5\nrelationship = 0.5\n",
                 )
                 .unwrap(),
             );
@@ -6472,6 +6598,19 @@ mod tests {
                 Some(server)
             }
         };
+
+        let situation_instance = if turn.situation_elsewhere {
+            seed_persona_instance(pool, owner).await
+        } else {
+            instance_id
+        };
+        seed_situation(pool, session_id, owner, situation_instance, turn.situation).await;
+        let limits_owner = if turn.limits_of_another_user {
+            Uuid::new_v4()
+        } else {
+            owner
+        };
+        seed_limits(pool, session_id, limits_owner, turn.limits).await;
 
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -6569,11 +6708,11 @@ mod tests {
     /// Today's block for `raw`: every row, in recall order, unbudgeted.
     fn todays_block(raw: &[String]) -> String {
         let lines: Vec<String> = raw.iter().map(|r| format!("- {r}")).collect();
-        format!("[shared_memories]\n{}\n", lines.join("\n"))
+        format!("[relationship_memories]\n{}\n", lines.join("\n"))
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn shared_memories_block_carries_arc_for_text_turn(pool: PgPool) {
+    async fn relationship_memories_block_carries_arc_for_text_turn(pool: PgPool) {
         let system = relationship_turn_system(
             &pool,
             RelationshipTurn {
@@ -6584,7 +6723,7 @@ mod tests {
         .await;
         assert!(
             system.contains(
-                "[shared_memories]\n在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
+                "[relationship_memories]\n在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
             ),
             "the arc paragraph, then the episode dated in the user's timezone: {system}"
         );
@@ -6606,7 +6745,7 @@ mod tests {
         )
         .await;
         assert!(
-            system.contains("[shared_memories]\n在咖啡店认识\n后来常常聊到深夜"),
+            system.contains("[relationship_memories]\n在咖啡店认识\n后来常常聊到深夜"),
             "{system}"
         );
         assert!(!system.contains(NO_MEMORY_YET), "{system}");
@@ -6626,7 +6765,7 @@ mod tests {
         assert!(!system.contains("在咖啡店认识"), "{system}");
         assert!(!system.contains("一起挑了猫粮"), "{system}");
         assert!(
-            system.contains(&format!("[shared_memories]\n{NO_MEMORY_YET}")),
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
             "{system}"
         );
     }
@@ -6652,7 +6791,7 @@ mod tests {
     /// A group seat loads no relationship context: its raw rows render as
     /// before, unbudgeted, and the seat's arc stays out.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn group_seat_shared_memories_unchanged(pool: PgPool) {
+    async fn group_seat_relationship_memories_unchanged(pool: PgPool) {
         let raw = raw_rows_over_budget();
         let system = relationship_turn_system(
             &pool,
@@ -6702,7 +6841,7 @@ mod tests {
             },
         )
         .await;
-        assert!(!system.contains("[shared_memories]"), "{system}");
+        assert!(!system.contains("[relationship_memories]"), "{system}");
         assert!(!system.contains(NO_MEMORY_YET), "{system}");
     }
 
@@ -6728,14 +6867,391 @@ mod tests {
         let short = vec!["用户：好呀～".to_string()];
         for turn in [of_group, turn(&short)] {
             let system = relationship_turn_system(&pool, turn).await;
-            assert!(!system.contains("[shared_memories]"), "{system}");
+            assert!(!system.contains("[relationship_memories]"), "{system}");
             assert!(!system.contains(NO_MEMORY_YET), "{system}");
+        }
+    }
+
+    const SITUATION_HEADER: &str = "他告诉过你的事：";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_reaches_a_stranger(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.0),
+                situation: &["在医院上夜班", "妈妈住院了"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            system.contains(
+                "[relationship_memories]\n他告诉过你的事：\n- 在医院上夜班\n- 妈妈住院了\n"
+            ),
+            "{system}"
+        );
+        assert!(!system.contains(NO_MEMORY_YET), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_sits_above_the_arc(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                arc: true,
+                situation: &["在医院上夜班"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            system.contains(
+                "[relationship_memories]\n他告诉过你的事：\n- 在医院上夜班\n\
+                 在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
+            ),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_stops_at_600_characters(pool: PgPool) {
+        let rows: Vec<String> = "一二三四五六七八九十甲乙"
+            .chars()
+            .map(|c| c.to_string().repeat(58))
+            .collect();
+        let situation: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                situation: &situation,
+                ..Default::default()
+            },
+        )
+        .await;
+        let lines: Vec<String> = rows[..9].iter().map(|r| format!("- {r}")).collect();
+        let lines = lines.join("\n");
+        assert_eq!(lines.chars().count(), 548);
+        assert!(
+            system.contains(&format!("{SITUATION_HEADER}\n{lines}\n")),
+            "{system}"
+        );
+        for left_out in &rows[9..] {
+            assert!(!system.contains(left_out.as_str()), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_personas_situation_is_not_in_the_block(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                situation: &["在医院上夜班"],
+                situation_elsewhere: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("在医院上夜班"), "{system}");
+        assert!(
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_follows_the_relationship_layer(pool: PgPool) {
+        for (memory_scope, present) in [
+            (MemoryScope::NeutralOnly, false),
+            (MemoryScope::RelationshipOnly, true),
+        ] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope,
+                    situation: &["在医院上夜班"],
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(system.contains(SITUATION_HEADER), present, "{system}");
+        }
+    }
+
+    /// What the user told one persona is not voiced in front of the others.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_no_situation_group(pool: PgPool) {
+        let raw = vec!["用户：昨天聊到的那本书".to_string()];
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.9),
+                raw: &raw,
+                group: true,
+                situation: &["在医院上夜班"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.contains(&todays_block(&raw)), "{system}");
+        assert!(!system.contains(SITUATION_HEADER), "{system}");
+        assert!(!system.contains("在医院上夜班"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_carries_no_situation_group(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
+        emotional_episodes(&pool, instance_id).await;
+        seed_situation(&pool, session_id, owner, instance_id, &["在医院上夜班"]).await;
+
+        let state = crate::routes::companion::test_state(pool.clone());
+        let req = emotional_request(
+            &state,
+            session_id,
+            owner,
+            instance_id,
+            driving,
+            "在吗",
+            MemoryScope::default(),
+        )
+        .await;
+        let system = &req.messages[0].content;
+        assert!(!system.contains(SITUATION_HEADER), "{system}");
+        assert!(!system.contains("在医院上夜班"), "{system}");
+        assert!(system.contains("EP-2"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_private_raw_search_returns_no_categorised_row(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        for (content, category) in [("用户：我在医院上班", None), ("在医院上夜班", Some("fact"))]
+        {
+            MemoryRepo { pool: &pool }
+                .upsert(
+                    MemoryLayer::Relationship,
+                    session_id,
+                    owner,
+                    Some(instance_id),
+                    content,
+                    &unit_embedding(3),
+                    category,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let (_, relationship) = recall_memory_with_embedding(
+            &pool,
+            owner,
+            instance_id,
+            &unit_embedding(3),
+            true,
+            true,
+            &quota_plan(TEXT_RECALL_TIER),
+        )
+        .await
+        .rendered(gate(5, 5));
+        assert_eq!(relationship, ["用户：我在医院上班"]);
+    }
+
+    const LIMITS: &[&str] = &["不要叫他宝宝", "不要提他的前任"];
+    const LIMITS_BLOCK: &str =
+        "\n\n[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_reach_a_stranger_whole(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.0),
+                limits: LIMITS,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.ends_with(LIMITS_BLOCK), "{system}");
+        assert!(
+            system.contains("[user_profile]\n（刚认识，还不了解他）"),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_stop_at_400_characters(pool: PgPool) {
+        let rows: Vec<String> = "一二三四五六七八九十甲乙"
+            .chars()
+            .map(|c| c.to_string().repeat(38))
+            .collect();
+        let limits: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                limits: &limits,
+                ..Default::default()
+            },
+        )
+        .await;
+        let lines: Vec<String> = rows[..9].iter().map(|r| format!("- {r}")).collect();
+        let lines = lines.join("\n");
+        assert_eq!(lines.chars().count(), 368);
+        assert!(
+            system.ends_with(&format!("（照着做，不要主动提起）：\n{lines}")),
+            "{system}"
+        );
+        for left_out in &rows[9..] {
+            assert!(!system.contains(left_out.as_str()), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn limits_follow_the_shared_layer(pool: PgPool) {
+        for (memory_scope, present) in [
+            (MemoryScope::Full, true),
+            (MemoryScope::NeutralAndRelationship, true),
+            (MemoryScope::RelationshipOnly, false),
+            (MemoryScope::NeutralOnly, false),
+            (MemoryScope::InsightsOnly, false),
+            (MemoryScope::None, false),
+        ] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope,
+                    limits: LIMITS,
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(
+                system.contains(LIMITS_BLOCK),
+                present,
+                "{memory_scope:?}: {system}"
+            );
+            assert_eq!(
+                system.contains("[limits]"),
+                present,
+                "{memory_scope:?}: {system}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_the_limits(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                group: true,
+                limits: LIMITS,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.contains(LIMITS_BLOCK), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_users_limits_are_not_read(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                limits: LIMITS,
+                limits_of_another_user: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("[limits]"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_carries_the_limits_and_no_profile(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
+        seed_limits(&pool, session_id, owner, LIMITS).await;
+        let state = crate::routes::companion::test_state(pool.clone());
+
+        for (memory_scope, present) in [
+            (MemoryScope::default(), true),
+            (MemoryScope::RelationshipOnly, false),
+        ] {
+            let req = emotional_request(
+                &state,
+                session_id,
+                owner,
+                instance_id,
+                driving,
+                "在吗",
+                memory_scope,
+            )
+            .await;
+            let system = &req.messages[0].content;
+            assert_eq!(system.ends_with(LIMITS_BLOCK), present, "{system}");
+            assert_eq!(system.contains("[limits]"), present, "{system}");
+            assert!(!system.contains("[user_profile]"), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_shared_search_returns_no_limit_row(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let mut further = unit_embedding(3);
+        further[3] = 0.8;
+        further[4] = 0.6;
+        for (content, domain, embedding) in [
+            ("不要叫他宝宝", "limit", unit_embedding(3)),
+            ("喜欢爬山", "everyday", further),
+        ] {
+            let metadata = serde_json::json!({ "domain": domain });
+            MemoryRepo { pool: &pool }
+                .upsert(
+                    MemoryLayer::Profile,
+                    session_id,
+                    owner,
+                    None,
+                    content,
+                    &embedding,
+                    Some("preference"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+        }
+        let floors = RecallFloors {
+            profile: 0.5,
+            relationship: 0.5,
+        };
+        for floors in [None, Some(floors)] {
+            let plan = RecallPlan {
+                floors,
+                ..quota_plan(TEXT_RECALL_TIER)
+            };
+            let (profile_groups, _) = recall_memory_with_embedding(
+                &pool,
+                owner,
+                instance_id,
+                &unit_embedding(3),
+                true,
+                true,
+                &plan,
+            )
+            .await
+            .rendered(gate(5, 5));
+            assert_eq!(profile_items(&profile_groups), ["喜欢爬山"]);
         }
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the
     /// birthday line, on the user's local date, with no relationship memory
-    /// to put in `[shared_memories]`.
+    /// to put in `[relationship_memories]`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn anniversary_line_renders_under_now(pool: PgPool) {
         let system = relationship_turn_system(
@@ -6752,7 +7268,7 @@ mod tests {
             "{now_block}"
         );
         assert!(
-            system.contains(&format!("[shared_memories]\n{NO_MEMORY_YET}")),
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
             "{system}"
         );
     }
@@ -7353,7 +7869,7 @@ mod tests {
                 .find(needle)
                 .unwrap_or_else(|| panic!("{needle} must render: {system}"))
         };
-        assert!(at("[shared_memories]") < at("EP-2"));
+        assert!(at("[relationship_memories]") < at("EP-2"));
         assert!(at("EP-2") < at("EP-3") && at("EP-3") < at("EP-4"));
         for gone in ["EP-1", "ARC-OPENING", "ARC-BODY", "RAW-ROW"] {
             assert!(!system.contains(gone), "{gone} must not render: {system}");
@@ -7382,7 +7898,7 @@ mod tests {
         let system = &req.messages[0].content;
         assert!(!system.contains("EP-"), "{system}");
         assert!(
-            system.contains("[shared_memories]\n（还没有专属记忆，慢慢来）"),
+            system.contains("[relationship_memories]\n（还没有专属记忆，慢慢来）"),
             "{system}"
         );
     }

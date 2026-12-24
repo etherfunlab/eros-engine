@@ -647,8 +647,9 @@ pub fn facts_router() -> OpenApiRouter<AppState> {
 /// One tombstone of `GET /svc/v1/rows/deletions`.
 #[derive(Serialize, ToSchema)]
 pub struct RowDeletionExportRow {
-    /// `memory` (a row `memories/changes` exported) or `fact` (a row
-    /// `facts/changes` exported). Skip a kind you do not know.
+    /// `memory` (an extracted memory: a row `memories/changes` exported, or a
+    /// private one it never did) or `fact` (a row `facts/changes` exported).
+    /// Skip a kind you do not know, and an id you never held.
     pub kind: String,
     /// The id the deleted row had in its changes stream.
     pub id: Uuid,
@@ -680,8 +681,8 @@ pub struct RowDeletionsQuery {
     pub limit: Option<i64>,
 }
 
-/// Single rows their owner deleted: an extracted profile memory or a ledger
-/// fact, ids only. A deleted id never reappears in a changes stream; the same
+/// Single rows their owner deleted: an extracted memory or a ledger fact, ids
+/// only. A deleted id never reappears in a changes stream; the same
 /// statement extracted again later is a new row. User erasure is not reported
 /// here: see `/svc/v1/insights/deletions` (or `/svc/v1/facts/deletions`).
 /// `deleted_at` is the deleting transaction's start, so re-read with the same

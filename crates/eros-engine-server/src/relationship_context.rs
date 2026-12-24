@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The relationship's own memory in the chat prompt (spec 2026-10-28
 //! memory-2-dreaming-plus §6): the arc, the latest episodes and the journal
-//! moments of one persona instance, loaded per 1:1 turn and rendered into the
-//! relationship part of `[shared_memories]`.
+//! moments of one persona instance, loaded per 1:1 turn and rendered into
+//! `[relationship_memories]`, under what the user told this persona about their
+//! situation.
 
 use chrono_tz::Tz;
 use eros_engine_store::arc::{ArcRepo, ArcRow};
 use eros_engine_store::episode::{EpisodeRepo, EpisodeRow};
 use eros_engine_store::journal::{JournalRepo, JournalRow};
+use eros_engine_store::memory::MemoryRepo;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::state::AppState;
 
-/// Characters the relationship part of `[shared_memories]` may take (§6.2).
-pub(crate) const SHARED_MEMORIES_BUDGET_CHARS: usize = 1_200;
+/// Characters the arc, episodes, journal hits and raw rows of
+/// `[relationship_memories]` may take (§6.2).
+pub(crate) const RELATIONSHIP_MEMORIES_BUDGET_CHARS: usize = 1_200;
+/// Characters the situation lines may take, outside the budget above.
+pub(crate) const SITUATION_BUDGET_CHARS: usize = 600;
+/// Characters the lines of `[limits]` may take.
+pub(crate) const LIMITS_BUDGET_CHARS: usize = 400;
+/// Rows read for a pinned list: a bullet line and its line break take at least
+/// four characters, so 150 lines fill the largest budget.
+const PINNED_READ_ROWS: i64 = 150;
 /// Episodes rendered per turn, the newest by `ended_at`.
 const RECENT_EPISODES: i64 = 3;
 /// Journal rows recalled per turn by cosine over the turn's query embedding.
@@ -116,7 +127,78 @@ pub(crate) async fn load_recent_episodes(
     })
 }
 
-/// Render the relationship part of `[shared_memories]` (§6.2): the arc
+/// `rows`, newest first, as `- {row}` lines, one line each, the lines joined
+/// by `\n` staying within `budget` characters. A blank row is skipped, and so
+/// is a line that does not fit in what is left of the budget.
+pub(crate) fn pinned_lines(rows: Vec<String>, budget: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut used = 0;
+    for row in rows {
+        let row = row.trim().replace("\r\n", " ").replace(['\n', '\r'], " ");
+        if row.is_empty() {
+            continue;
+        }
+        let line = format!("- {row}");
+        let cost = line.chars().count() + usize::from(!lines.is_empty());
+        if used + cost > budget {
+            continue;
+        }
+        used += cost;
+        lines.push(line);
+    }
+    lines
+}
+
+/// What the user told this persona about their situation, as pinned lines.
+pub(crate) async fn situation_lines(
+    pool: &PgPool,
+    user_id: Uuid,
+    instance_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows = MemoryRepo { pool }
+        .situation(user_id, instance_id, PINNED_READ_ROWS)
+        .await?;
+    Ok(pinned_lines(rows, SITUATION_BUDGET_CHARS))
+}
+
+/// The limits the user stated, to any of their personas, as pinned lines.
+pub(crate) async fn limit_lines(pool: &PgPool, user_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
+    let rows = MemoryRepo { pool }
+        .limits(user_id, PINNED_READ_ROWS)
+        .await?;
+    Ok(pinned_lines(rows, LIMITS_BUDGET_CHARS))
+}
+
+/// Render `[relationship_memories]`: the `situation` lines under their own
+/// heading, outside `budget`, then the history of the relationship (§6.2).
+///
+/// `None` with no situation line and a context that adds nothing of its own:
+/// the caller then renders the raw rows as it always has, unbudgeted,
+/// placeholder included.
+pub(crate) fn render_relationship_memories(
+    situation: &[String],
+    ctx: Option<&RelationshipContext>,
+    raw: &[String],
+    date_tz: Tz,
+    budget: usize,
+) -> Option<String> {
+    let history = render_history(ctx, raw, date_tz, budget);
+    if situation.is_empty() {
+        return history;
+    }
+    let history = history.or_else(|| {
+        let lines: Vec<String> = raw.iter().map(|f| format!("- {f}")).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    });
+    let mut text = format!("他告诉过你的事：\n{}", situation.join("\n"));
+    if let Some(history) = history {
+        text.push('\n');
+        text.push_str(&history);
+    }
+    Some(text)
+}
+
+/// The history of the relationship: the arc
 /// paragraph (`{opening}\n{arc}`), then one `- {date}：{summary}` line per
 /// episode (oldest first, dated by `started_at` in `date_tz`), then the
 /// journal hits (`（扮演）` marks a roleplay row), then the raw recalled rows
@@ -127,9 +209,8 @@ pub(crate) async fn load_recent_episodes(
 /// first. The arc paragraph always stays.
 ///
 /// `None` when the context adds nothing of its own (no context, or one with
-/// no arc row, episode or journal hit): the caller then renders the raw rows
-/// as it always has, unbudgeted, placeholder included.
-pub(crate) fn render_shared_memories(
+/// no arc row, episode or journal hit).
+fn render_history(
     ctx: Option<&RelationshipContext>,
     raw: &[String],
     date_tz: Tz,
@@ -263,11 +344,12 @@ mod tests {
             recurring: vec![],
         };
         let raw = vec!["用户：今天好累".to_string(), "一起看过电影".to_string()];
-        let text = render_shared_memories(
+        let text = render_relationship_memories(
+            &[],
             Some(&ctx),
             &raw,
             chrono_tz::Asia::Taipei,
-            SHARED_MEMORIES_BUDGET_CHARS,
+            RELATIONSHIP_MEMORIES_BUDGET_CHARS,
         );
         assert_eq!(
             text.as_deref(),
@@ -287,7 +369,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_shared_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
+            render_relationship_memories(&[], Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
             Some("后来常常聊到深夜")
         );
     }
@@ -302,7 +384,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_shared_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
+            render_relationship_memories(&[], Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
             Some("- 2026-08-15（扮演）：在城堡里求婚\n- 2026-09-01：说好一起去海边")
         );
     }
@@ -336,7 +418,8 @@ mod tests {
         let r1 = format!("- {}", "x".repeat(100));
         let r2 = format!("- {}", "y".repeat(100));
         let r3 = format!("- {}", "z".repeat(100));
-        let render = |budget| render_shared_memories(Some(&ctx), &raw, chrono_tz::UTC, budget);
+        let render =
+            |budget| render_relationship_memories(&[], Some(&ctx), &raw, chrono_tz::UTC, budget);
 
         // 1,999 chars in all. The two oldest episodes go first; the newest
         // stays.
@@ -354,7 +437,7 @@ mod tests {
         let survivors = [paragraph.as_str(), &j1, &j2, &r1].join("\n");
         assert_eq!(survivors.chars().count(), 1_151);
         assert_eq!(
-            render(SHARED_MEMORIES_BUDGET_CHARS).as_deref(),
+            render(RELATIONSHIP_MEMORIES_BUDGET_CHARS).as_deref(),
             Some(survivors.as_str())
         );
 
@@ -375,12 +458,12 @@ mod tests {
     #[test]
     fn render_none_when_empty() {
         assert_eq!(
-            render_shared_memories(None, &[], chrono_tz::UTC, 1_200),
+            render_relationship_memories(&[], None, &[], chrono_tz::UTC, 1_200),
             None
         );
         let empty = RelationshipContext::default();
         assert_eq!(
-            render_shared_memories(Some(&empty), &[], chrono_tz::UTC, 1_200),
+            render_relationship_memories(&[], Some(&empty), &[], chrono_tz::UTC, 1_200),
             None
         );
 
@@ -394,9 +477,147 @@ mod tests {
         };
         for ctx in [None, Some(&empty), Some(&recurring_only)] {
             assert_eq!(
-                render_shared_memories(ctx, &raw, chrono_tz::UTC, 1_200),
+                render_relationship_memories(&[], ctx, &raw, chrono_tz::UTC, 1_200),
                 None
             );
         }
+    }
+
+    #[test]
+    fn pinned_lines_keep_the_newest_that_fit() {
+        let rows = |n: usize| vec!["事".repeat(10); n];
+        let line = format!("- {}", "事".repeat(10));
+        assert_eq!(pinned_lines(rows(3), 25), vec![line.clone(); 2]);
+        assert_eq!(pinned_lines(rows(3), 24), vec![line.clone()]);
+        let lines = pinned_lines(rows(60), 600);
+        assert_eq!(lines.len(), 46);
+        assert_eq!(lines.join("\n").chars().count(), 597);
+
+        // A line that does not fit is left out.
+        assert_eq!(
+            pinned_lines(vec!["x".repeat(700), "y".into()], 600),
+            ["- y"]
+        );
+        // A line break becomes a space; a blank row is skipped.
+        assert_eq!(
+            pinned_lines(vec!["  多\n行  ".into(), " \n ".into(), "后".into()], 600),
+            ["- 多 行", "- 后"]
+        );
+    }
+
+    #[test]
+    fn a_line_over_the_budget_is_skipped_and_older_lines_still_render() {
+        for (budget, newest) in [(LIMITS_BUDGET_CHARS, 500), (SITUATION_BUDGET_CHARS, 700)] {
+            let rows = vec!["长".repeat(newest), "较早".into(), "更早".into()];
+            assert_eq!(
+                pinned_lines(rows, budget),
+                ["- 较早", "- 更早"],
+                "budget {budget}"
+            );
+        }
+    }
+
+    fn situation() -> Vec<String> {
+        vec!["- 在医院上夜班".into(), "- 妈妈住院了".into()]
+    }
+
+    #[test]
+    fn the_situation_group_leads_the_block() {
+        let ctx = RelationshipContext {
+            arc: Some(arc_row("在咖啡店认识", "后来常常聊到深夜")),
+            episodes: vec![
+                episode(
+                    Utc.with_ymd_and_hms(2026, 10, 11, 20, 0, 0).unwrap(),
+                    "一起挑了猫粮",
+                ),
+                episode(
+                    Utc.with_ymd_and_hms(2026, 10, 20, 3, 0, 0).unwrap(),
+                    "吵了一架又和好",
+                ),
+            ],
+            journal_hits: vec![journal(day(2026, 8, 15), "real", "第一次送花")],
+            recurring: vec![],
+        };
+        let raw = vec!["用户：今天好累".to_string(), "一起看过电影".to_string()];
+        assert_eq!(
+            render_relationship_memories(
+                &situation(),
+                Some(&ctx),
+                &raw,
+                chrono_tz::Asia::Taipei,
+                RELATIONSHIP_MEMORIES_BUDGET_CHARS,
+            )
+            .as_deref(),
+            Some(
+                "他告诉过你的事：\n- 在医院上夜班\n- 妈妈住院了\n\
+                 在咖啡店认识\n后来常常聊到深夜\n\
+                 - 2026-10-12：一起挑了猫粮\n\
+                 - 2026-10-20：吵了一架又和好\n\
+                 - 2026-08-15：第一次送花\n\
+                 - 用户：今天好累\n\
+                 - 一起看过电影"
+            )
+        );
+    }
+
+    #[test]
+    fn the_situation_group_is_outside_the_blocks_budget() {
+        let opening = "o".repeat(99);
+        let arc = "a".repeat(800);
+        let ctx = RelationshipContext {
+            arc: Some(arc_row(&opening, &arc)),
+            episodes: (1..=3)
+                .map(|d| {
+                    episode(
+                        Utc.with_ymd_and_hms(2026, 10, d, 12, 0, 0).unwrap(),
+                        &d.to_string().repeat(200),
+                    )
+                })
+                .collect(),
+            journal_hits: vec![
+                journal(day(2026, 8, 1), "real", &"j".repeat(60)),
+                journal(day(2026, 8, 2), "real", &"k".repeat(60)),
+            ],
+            recurring: vec![],
+        };
+        let raw: Vec<String> = ["x", "y", "z"].iter().map(|c| c.repeat(100)).collect();
+        let situation = vec![format!("- {}", "事".repeat(58)); 9];
+        let survivors = [
+            format!("{opening}\n{arc}"),
+            format!("- 2026-08-01：{}", "j".repeat(60)),
+            format!("- 2026-08-02：{}", "k".repeat(60)),
+            format!("- {}", "x".repeat(100)),
+        ]
+        .join("\n");
+        assert_eq!(survivors.chars().count(), 1_151);
+        assert_eq!(
+            render_relationship_memories(&situation, Some(&ctx), &raw, chrono_tz::UTC, 1_200),
+            Some(format!(
+                "他告诉过你的事：\n{}\n{survivors}",
+                situation.join("\n")
+            ))
+        );
+    }
+
+    #[test]
+    fn the_situation_group_renders_without_a_context() {
+        let one = vec!["- 在医院上夜班".to_string()];
+        let render = |situation: &[String], ctx, raw: &[String]| {
+            render_relationship_memories(situation, ctx, raw, chrono_tz::UTC, 1_200)
+        };
+        assert_eq!(
+            render(&one, None, &[]).as_deref(),
+            Some("他告诉过你的事：\n- 在医院上夜班")
+        );
+        let raw = vec!["x".repeat(2_000)];
+        assert_eq!(
+            render(&one, None, &raw),
+            Some(format!("他告诉过你的事：\n- 在医院上夜班\n- {}", raw[0]))
+        );
+
+        let empty = RelationshipContext::default();
+        assert_eq!(render(&[], None, &[]), None);
+        assert_eq!(render(&[], Some(&empty), &[]), None);
+        assert_eq!(render(&[], Some(&empty), &raw), None);
     }
 }

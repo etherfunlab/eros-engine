@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One relationship scan: read the stretch of chat after the cursor, ask the
-//! model for profile memories, an episode and journal moments, write them and
+//! model for memories about the user, an episode and journal moments, write them and
 //! move the cursor. Every `ARC_FOLD_EVERY` episodes the same job rewrites the
 //! relationship arc.
 
@@ -25,12 +25,15 @@ use eros_engine_store::scan_state::{
 
 use super::parse::{arc_guard, arc_window, parse_scan_output, validate_journal, ArcReject};
 use super::render::render_transcript;
-use super::{candidate_metadata, normalise_category, MemoryCandidate, SYSTEM_AUDIT_USER};
+use super::{candidate_metadata, normalise_category, route_candidates, Routed, SYSTEM_AUDIT_USER};
 use crate::pipeline::{record_generation, GenerationRecord};
 use crate::state::AppState;
 
 /// Rows one scan reads at most.
 pub(crate) const MAX_ROWS_PER_SCAN: i64 = 60;
+/// Cosine similarity at which a memory of a pinned domain repeats a stored row
+/// and is not written.
+pub(crate) const PINNED_DUPLICATE_SIMILARITY: f64 = 0.96;
 /// Written episodes that trigger an arc rewrite.
 pub(crate) const ARC_FOLD_EVERY: i32 = 4;
 
@@ -51,8 +54,8 @@ pub(crate) enum ScanMode {
     Live,
     /// The operator's backfill of history before the live cursor: settles on
     /// `backfilled_through_at` only and leaves the live cursor, the pending
-    /// count and the failure streak alone. Profile memories are written only
-    /// with `write_memories`.
+    /// count and the failure streak alone. Memories are written only with
+    /// `write_memories`.
     Backfill { write_memories: bool },
 }
 
@@ -244,7 +247,7 @@ pub(crate) async fn scan_segment(
     // database round trips apart. An owner read or an embedding call that
     // fails fails the scan: settling past it would drop what the segment
     // yielded for good. A backfill segment the retired sweeper already
-    // extracted keeps its memories out: they are in the profile layer once.
+    // extracted keeps its memories out: they are stored once already.
     let keep_memories = !matches!(
         seg.mode,
         ScanMode::Backfill {
@@ -262,19 +265,14 @@ pub(crate) async fn scan_segment(
     } else {
         None
     };
-    let memories: Vec<(&MemoryCandidate, &str)> = match owner {
-        Some(_) => out
-            .memories
-            .iter()
-            .map(|c| (c, c.content.trim()))
-            .filter(|(_, content)| !content.is_empty())
-            .collect(),
-        None => Vec::new(),
+    let (memories, dropped) = match owner {
+        Some(_) => route_candidates(&out.memories),
+        None => (Vec::new(), 0),
     };
     let mut journal_rows = validate_journal(&out.journal, &rows, tz, instance_id);
     let texts: Vec<&str> = memories
         .iter()
-        .map(|(_, content)| *content)
+        .map(|m| m.content)
         .chain(journal_rows.iter().map(|j| j.summary.as_str()))
         .collect();
     let Some(mut vectors) = embed_all(state, instance_id, &texts).await else {
@@ -287,7 +285,7 @@ pub(crate) async fn scan_segment(
         row.embedding = Some(v);
     }
 
-    // Profile memories have no claim guard of their own, so the claim is
+    // Memories have no claim guard of their own, so the claim is
     // checked (and its clock restarted) before anything is written, and the
     // episode, which is guarded, goes in ahead of them.
     match scan.refresh_claim(instance_id).await {
@@ -324,7 +322,7 @@ pub(crate) async fn scan_segment(
     // After the episode, whose claim guard is the first to hold: a lost claim
     // or a failed insert leaves no memory behind to be written twice on retry.
     if let Some(owner) = owner {
-        event.memories_written = write_memories(
+        let writes = write_memories(
             pool,
             instance_id,
             last.session_id,
@@ -333,6 +331,22 @@ pub(crate) async fn scan_segment(
             vectors,
         )
         .await;
+        event.memories_written = writes.written;
+        if !memories.is_empty() || dropped > 0 {
+            let MemoryWrites {
+                written,
+                private,
+                duplicates,
+            } = writes;
+            tracing::info!(
+                %instance_id,
+                written,
+                private,
+                duplicates,
+                dropped,
+                "dreaming scan: memories"
+            );
+        }
     }
     let journal = JournalRepo { pool };
     for row in &journal_rows {
@@ -726,38 +740,96 @@ async fn embed_all(state: &AppState, instance_id: Uuid, texts: &[&str]) -> Optio
     }
 }
 
-/// Profile-layer memories from one scan, `(candidate, trimmed content)`, filed
-/// on `session_id` under `owner`, each with its vector from `vectors` in the
-/// same order. Returns how many were written.
+/// What `write_memories` did. `written` counts both layers, `private` the
+/// relationship's share of it, `duplicates` the rows skipped as repeats.
+#[derive(Debug, Default, PartialEq)]
+struct MemoryWrites {
+    written: i32,
+    private: i32,
+    duplicates: i32,
+}
+
+/// One scan's memories, filed on `session_id` under `owner`, each with its
+/// vector from `vectors` in the same order. A private domain goes to the
+/// relationship `instance_id`, written only while the session is live; the
+/// others are shared. A pinned domain within `PINNED_DUPLICATE_SIMILARITY` of
+/// a row of its own layer and domain is not written.
 async fn write_memories(
     pool: &sqlx::PgPool,
     instance_id: Uuid,
     session_id: Uuid,
     owner: Uuid,
-    cands: &[(&MemoryCandidate, &str)],
+    cands: &[Routed<'_>],
     vectors: Vec<Vec<f32>>,
-) -> i32 {
+) -> MemoryWrites {
     let repo = MemoryRepo { pool };
-    let mut written = 0;
-    for (&(cand, content), embedding) in cands.iter().zip(vectors) {
-        match repo
-            .upsert(
+    let mut writes = MemoryWrites::default();
+    for (
+        &Routed {
+            cand,
+            domain,
+            content,
+        },
+        embedding,
+    ) in cands.iter().zip(vectors)
+    {
+        let private = domain.is_private();
+        if domain.is_pinned() {
+            let layer_instance = private.then_some(instance_id);
+            match repo
+                .nearest_extracted(owner, layer_instance, domain.labels(), &embedding)
+                .await
+            {
+                Ok(Some(similarity)) if similarity >= PINNED_DUPLICATE_SIMILARITY => {
+                    writes.duplicates += 1;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(%instance_id, "dreaming scan: duplicate read failed: {e}")
+                }
+            }
+        }
+        let category = normalise_category(&cand.category);
+        let metadata = candidate_metadata(cand, domain);
+        let wrote = if private {
+            repo.upsert_if_live(
+                session_id,
+                MemoryLayer::Relationship,
+                session_id,
+                owner,
+                Some(instance_id),
+                content,
+                &embedding,
+                Some(&category),
+                Some(&metadata),
+            )
+            .await
+            .map(|id| id.is_some())
+        } else {
+            repo.upsert(
                 MemoryLayer::Profile,
                 session_id,
                 owner,
                 None,
                 content,
                 &embedding,
-                Some(&normalise_category(&cand.category)),
-                candidate_metadata(cand).as_ref(),
+                Some(&category),
+                Some(&metadata),
             )
             .await
-        {
-            Ok(_) => written += 1,
+            .map(|_| true)
+        };
+        match wrote {
+            Ok(true) => {
+                writes.written += 1;
+                writes.private += i32::from(private);
+            }
+            Ok(false) => {}
             Err(e) => tracing::warn!(%instance_id, "dreaming scan: memory write failed: {e}"),
         }
     }
-    written
+    writes
 }
 
 /// The state's timezone, UTC when it has none or an unreadable one.
@@ -872,11 +944,13 @@ fn date_range(started: DateTime<Utc>, ended: DateTime<Utc>, tz: Tz) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::MemoryCandidate;
     use super::*;
     use crate::routes::companion::testutil::seed_persona_instance;
     use eros_engine_store::arc::ArcRepo;
     use eros_engine_store::episode::EpisodeRepo;
     use eros_engine_store::scan_state::ScanStateRepo;
+    use eros_engine_store::session_archive::SessionArchiveRepo;
     use serde_json::json;
     use sqlx::PgPool;
     use std::time::Duration;
@@ -1165,9 +1239,9 @@ pub(crate) mod tests {
                 Some("event".to_string()),
                 rel.session,
                 None,
-                Some(json!({"persistence": "ongoing"})),
+                Some(json!({"persistence": "ongoing", "domain": "other"})),
             )],
-            "profile layer, owned by the instance owner, on the last row's session"
+            "shared layer, owned by the instance owner, on the last row's session"
         );
 
         let episodes = EpisodeRepo { pool: &pool }
@@ -1238,6 +1312,216 @@ pub(crate) mod tests {
                 Some("gen-scan".to_string()),
             )]
         );
+    }
+
+    /// The unit vector along axis `i`.
+    fn basis(i: usize) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 512];
+        v[i] = 1.0;
+        v
+    }
+
+    /// A unit vector whose cosine with `unit_embedding()` is `cos`.
+    fn near(cos: f32) -> Vec<f32> {
+        let mut v = vec![0.0_f32; 512];
+        v[0] = cos;
+        v[1] = (1.0 - cos * cos).sqrt();
+        v
+    }
+
+    fn candidate(content: &str, domain: Option<&str>) -> MemoryCandidate {
+        let mut raw = json!({ "content": content, "category": "fact" });
+        if let Some(domain) = domain {
+            raw["domain"] = json!(domain);
+        }
+        serde_json::from_value(raw).unwrap()
+    }
+
+    async fn write(
+        pool: &PgPool,
+        rel: &Rel,
+        cands: &[MemoryCandidate],
+        vectors: Vec<Vec<f32>>,
+    ) -> MemoryWrites {
+        let (routed, _) = route_candidates(cands);
+        write_memories(pool, rel.instance, rel.session, rel.owner, &routed, vectors).await
+    }
+
+    /// An extracted row already stored, at `unit_embedding()`.
+    async fn stored(pool: &PgPool, rel: &Rel, instance: Option<Uuid>, label: &str) {
+        let layer = match instance {
+            Some(_) => MemoryLayer::Relationship,
+            None => MemoryLayer::Profile,
+        };
+        MemoryRepo { pool }
+            .upsert(
+                layer,
+                rel.session,
+                rel.owner,
+                instance,
+                "stored",
+                &unit_embedding(),
+                Some("fact"),
+                Some(&json!({ "domain": label })),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// `(content, instance_id)` of the owner's rows other than `stored` ones.
+    async fn written_rows(pool: &PgPool, owner: Uuid) -> Vec<(String, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT content, instance_id FROM engine.companion_memories \
+             WHERE user_id = $1 AND content <> 'stored' ORDER BY content",
+        )
+        .bind(owner)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_scanned_memory_lands_in_its_domains_layer(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        let cands = [
+            candidate("1", Some("circumstance")),
+            candidate("2", Some("health")),
+            candidate("3", Some("career")),
+            candidate("4", Some("romance")),
+            candidate("5", Some("everyday")),
+            candidate("6", Some("limit")),
+            candidate("7", None),
+        ];
+        let vectors = (0..cands.len()).map(basis).collect();
+
+        assert_eq!(
+            write(&pool, &rel, &cands, vectors).await,
+            MemoryWrites {
+                written: 7,
+                private: 3,
+                duplicates: 0
+            }
+        );
+
+        let rows: Vec<(String, Uuid, Option<Uuid>, String)> = sqlx::query_as(
+            "SELECT content, user_id, instance_id, metadata ->> 'domain' \
+             FROM engine.companion_memories ORDER BY content",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = |content: &str, instance, domain: &str| {
+            (content.to_string(), rel.owner, instance, domain.to_string())
+        };
+        let private = Some(rel.instance);
+        assert_eq!(
+            rows,
+            vec![
+                row("1", private, "circumstance"),
+                row("2", private, "health"),
+                row("3", private, "circumstance"),
+                row("4", None, "romance"),
+                row("5", None, "everyday"),
+                row("6", None, "limit"),
+                row("7", None, "other"),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_near_duplicate_of_a_pinned_row_is_skipped(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        stored(&pool, &rel, Some(rel.instance), "career").await;
+        stored(&pool, &rel, None, "limit").await;
+        let cands = [
+            candidate("1", Some("circumstance")),
+            candidate("2", Some("circumstance")),
+            candidate("3", Some("limit")),
+            candidate("4", Some("health")),
+            candidate("5", Some("everyday")),
+        ];
+        let vectors = vec![near(0.97), near(0.95), near(0.97), near(0.97), near(1.0)];
+
+        assert_eq!(
+            write(&pool, &rel, &cands, vectors).await,
+            MemoryWrites {
+                written: 3,
+                private: 2,
+                duplicates: 2
+            }
+        );
+        assert_eq!(
+            written_rows(&pool, rel.owner).await,
+            vec![
+                ("2".to_string(), Some(rel.instance)),
+                ("4".to_string(), Some(rel.instance)),
+                ("5".to_string(), None),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_situation_row_of_another_instance_is_no_duplicate(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        let other = seed_persona_instance(&pool, rel.owner).await;
+        stored(&pool, &rel, Some(other), "circumstance").await;
+        let cands = [candidate("1", Some("circumstance"))];
+
+        let writes = write(&pool, &rel, &cands, vec![unit_embedding()]).await;
+
+        assert_eq!((writes.written, writes.duplicates), (1, 0));
+        assert_eq!(
+            written_rows(&pool, rel.owner).await,
+            vec![("1".to_string(), Some(rel.instance))]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_private_row_is_not_written_into_an_archived_relationship(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(rel.owner, rel.instance)
+            .await
+            .unwrap();
+        let cands = [candidate("1", Some("circumstance"))];
+
+        let writes = write(&pool, &rel, &cands, vec![unit_embedding()]).await;
+
+        assert_eq!(writes, MemoryWrites::default());
+        assert_eq!(written_rows(&pool, rel.owner).await, vec![]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_scan_writes_private_rows_and_drops_insights_ground(pool: PgPool) {
+        let rel = seed_rel(&pool).await;
+        open_claim(&pool, rel.instance).await;
+        let llm = MockServer::start().await;
+        let reply = json!({
+            "memories": [
+                {"content": "1 在医院上夜班", "category": "fact", "domain": "circumstance"},
+                {"content": "2 喜欢爬山", "category": "preference", "domain": "everyday"},
+                {"content": "3 喜欢被绑", "category": "preference", "domain": "kink"},
+            ],
+        })
+        .to_string();
+        answer(&llm, SCAN_MODEL, "gen-scan", &reply).await;
+        let (state, _embed) = state_with(pool.clone(), &llm, "").await;
+
+        assert_eq!(
+            scan_instance(&state, rel.instance, at(T4)).await,
+            ScanOutcome::Ok
+        );
+
+        assert_eq!(
+            written_rows(&pool, rel.owner).await,
+            vec![
+                ("1 在医院上夜班".to_string(), Some(rel.instance)),
+                ("2 喜欢爬山".to_string(), None),
+            ]
+        );
+        let events = events(&pool, rel.instance).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].5, 2, "memories_written counts both layers");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

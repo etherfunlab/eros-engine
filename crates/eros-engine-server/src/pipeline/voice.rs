@@ -60,13 +60,12 @@ const VOICE_RECALL_BUDGET: Duration = if cfg!(test) {
     Duration::from_millis(300)
 };
 
-/// Voice K tier — deliberately far below the text path's (2 or 6 / 4 / 3): a spoken
+/// Voice K tier — deliberately far below the text path's (2 or 6 / 3): a spoken
 /// turn can absorb a couple of recalled lines, not a wall of them, and every
 /// row is prompt latency. Spec §5.
 pub(crate) const VOICE_RECALL_TIER: RecallTier = RecallTier {
     grouped_k: 1,
     ranked_k: 3,
-    raw_k: 2,
     relationship_k: 2,
 };
 
@@ -86,7 +85,7 @@ fn render_recall_block(
         parts.push(format!("[user_profile]\n{p}"));
     }
     if let Some(r) = rel_sec {
-        parts.push(format!("[shared_memories]\n{r}"));
+        parts.push(format!("[relationship_memories]\n{r}"));
     }
     if parts.is_empty() {
         None
@@ -172,6 +171,15 @@ pub struct VoiceBootstrap {
     /// it is stored rendered like the parts above.
     #[serde(default)]
     pub story: Option<String>,
+    /// What the user told this persona about their situation at the call's
+    /// first turn, as the rendered lines. Empty with the relationship layer
+    /// off.
+    #[serde(default)]
+    pub situation: Vec<String>,
+    /// The limits the user stated, as the rendered lines at the call's first
+    /// turn. Empty with the shared layer off.
+    #[serde(default)]
+    pub limits: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -198,8 +206,9 @@ fn plan_bootstrap(session_metadata: &serde_json::Value) -> BootstrapPlan {
     }
 }
 
-/// Render the bootstrap block: `[关于他]` bullets, the `[你们的故事]` arc, the
-/// `[上次通话]` transcript, then the `[身体状态]` lines (effects, then needs). Each
+/// Render the bootstrap block: `[关于他]` bullets, the `[他告诉过你的事]`
+/// lines, the `[你们的故事]` arc, the `[上次通话]` transcript, the `[身体状态]`
+/// lines (effects, then needs), then the `[limits]` block. Each
 /// sub-block is omitted when its part is empty; `None` when all are — the
 /// caller then emits no block at all (no stray blank lines). `habits` word a
 /// craving, picked by the snapshot's `created_at` so the block stays
@@ -231,7 +240,13 @@ fn render_bootstrap(
                 .map(|l| format!("此刻的需要：{l}")),
         )
         .collect();
-    if bullets.is_empty() && story.is_none() && prev.is_none() && body.is_empty() {
+    if bullets.is_empty()
+        && b.situation.is_empty()
+        && story.is_none()
+        && prev.is_none()
+        && body.is_empty()
+        && b.limits.is_empty()
+    {
         return None;
     }
     let mut s = String::new();
@@ -241,6 +256,13 @@ fn render_bootstrap(
             s.push_str("\n- ");
             s.push_str(b);
         }
+    }
+    if !b.situation.is_empty() {
+        if !s.is_empty() {
+            s.push_str("\n\n");
+        }
+        s.push_str("[他告诉过你的事]\n");
+        s.push_str(&b.situation.join("\n"));
     }
     if let Some(t) = story {
         if !s.is_empty() {
@@ -262,6 +284,12 @@ fn render_bootstrap(
         }
         s.push_str("[身体状态]\n");
         s.push_str(&body.join("\n"));
+    }
+    if let Some(block) = crate::prompt::limits_block(&b.limits) {
+        if !s.is_empty() {
+            s.push_str("\n\n");
+        }
+        s.push_str(&block);
     }
     Some(s)
 }
@@ -397,10 +425,38 @@ async fn load_bootstrap_story(
         .and_then(|row| story_from_arc(&row.opening, &row.arc)))
 }
 
-/// Assemble a first-turn snapshot. The five parts degrade independently; the
+/// The situation lines for the snapshot. With the relationship layer off
+/// nothing is read.
+async fn load_bootstrap_situation(
+    pool: &PgPool,
+    user_id: Uuid,
+    instance_id: Uuid,
+    relationship_on: bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    if !relationship_on {
+        return Ok(Vec::new());
+    }
+    crate::relationship_context::situation_lines(pool, user_id, instance_id).await
+}
+
+/// The limit lines for the snapshot. With the shared layer off nothing is
+/// read.
+async fn load_bootstrap_limits(
+    pool: &PgPool,
+    user_id: Uuid,
+    shared_on: bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    if !shared_on {
+        return Ok(Vec::new());
+    }
+    crate::relationship_context::limit_lines(pool, user_id).await
+}
+
+/// Assemble a first-turn snapshot. The seven parts degrade independently; the
 /// returned flag is `true` only when every part succeeded — a partial snapshot is
 /// injected in memory for this turn but must not be frozen, so the next turn
 /// retries.
+#[allow(clippy::too_many_arguments)]
 async fn assemble_bootstrap(
     pool: &PgPool,
     user_id: Uuid,
@@ -409,13 +465,16 @@ async fn assemble_bootstrap(
     insight_mode: InsightMode,
     needs_enabled: bool,
     relationship_on: bool,
+    shared_on: bool,
 ) -> (VoiceBootstrap, bool) {
-    let (insights_res, prev_res, effects_res, needs_res, story_res) = tokio::join!(
+    let (insights_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
         load_bootstrap_insights(pool, user_id, insight_mode),
         load_bootstrap_prev_call(pool, user_id, instance_id, session_id),
         load_bootstrap_effects(pool, user_id, instance_id),
         load_bootstrap_needs(pool, instance_id, needs_enabled),
         load_bootstrap_story(pool, instance_id, relationship_on),
+        load_bootstrap_situation(pool, user_id, instance_id, relationship_on),
+        load_bootstrap_limits(pool, user_id, shared_on),
     );
     let mut complete = true;
     let insights = match insights_res {
@@ -458,6 +517,22 @@ async fn assemble_bootstrap(
             None
         }
     };
+    let situation = match situation_res {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "voice: bootstrap situation read failed");
+            complete = false;
+            Vec::new()
+        }
+    };
+    let limits = match limits_res {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "voice: bootstrap limits read failed");
+            complete = false;
+            Vec::new()
+        }
+    };
     (
         VoiceBootstrap {
             insights,
@@ -466,6 +541,8 @@ async fn assemble_bootstrap(
             effects,
             needs,
             story,
+            situation,
+            limits,
             created_at: Utc::now(),
         },
         complete,
@@ -632,10 +709,11 @@ pub fn run_voice_turn(
             );
         }
         let assemble_bootstrap_now = matches!(plan, BootstrapPlan::Assemble);
-        // The FIRST turn's scope decides the snapshot's insight tier and
-        // whether it carries the relationship's story (`y_on`); later turns
-        // can't change either (the snapshot is frozen). `x_on`/`y_on` are
-        // also per-turn and drive the recall gate below.
+        // The FIRST turn's scope decides the snapshot's insight tier, whether it
+        // carries the relationship's story (`y_on`) and whether it carries
+        // `[limits]` (`x_on`); later turns can't change what it holds (the
+        // snapshot is frozen). `x_on`/`y_on` are also per-turn and drive the
+        // recall gate below, and `x_on` whether this turn sends `[limits]`.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -683,6 +761,7 @@ pub fn run_voice_turn(
                         insight_mode,
                         state.model_config.pde_enabled(),
                         y_on,
+                        x_on,
                     ).await)
                 } else {
                     None
@@ -807,6 +886,12 @@ pub fn run_voice_turn(
                 None => None,
             },
         };
+        // `[limits]` follows this turn's shared-layer flag; the frozen lines
+        // stay in the snapshot.
+        let mut bootstrap = bootstrap;
+        if let Some(b) = bootstrap.as_mut().filter(|_| !x_on) {
+            b.limits.clear();
+        }
         let habits = crate::prompt::persona_habits(&persona);
         let bootstrap_block = bootstrap
             .as_ref()
@@ -1230,6 +1315,8 @@ mod tests {
             prev_session_id: None,
             effects: Vec::new(),
             needs: None,
+            situation: Vec::new(),
+            limits: Vec::new(),
             story: None,
             created_at: Utc::now(),
         }
@@ -1360,6 +1447,130 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_renders_the_situation_before_the_story() {
+        let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
+        s.situation = vec!["- 在医院上夜班".into()];
+        s.story = Some("开场。\n弧线。".into());
+        assert_eq!(
+            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            Some(
+                "[关于他]\n- 城市：上海\n\n\
+                 [他告诉过你的事]\n- 在医院上夜班\n\n\
+                 [你们的故事]\n开场。\n弧线。\n\n\
+                 [上次通话]\n用户：你好"
+            )
+        );
+
+        let mut alone = snapshot(&[], None);
+        alone.situation = vec!["- 在医院上夜班".into()];
+        assert_eq!(
+            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            Some("[他告诉过你的事]\n- 在医院上夜班")
+        );
+    }
+
+    #[test]
+    fn bootstrap_renders_the_limits_last() {
+        let block = "[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝";
+        let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
+        s.effects = vec![cigarette()];
+        s.limits = vec!["- 不要叫他宝宝".into()];
+        let rendered = render_bootstrap(&s, OPEN_GATE, Habits::default()).unwrap();
+        assert!(rendered.contains("\n\n[身体状态]\n"), "{rendered}");
+        assert!(rendered.ends_with(&format!("\n\n{block}")), "{rendered}");
+
+        let mut alone = snapshot(&[], None);
+        alone.limits = vec!["- 不要叫他宝宝".into()];
+        assert_eq!(
+            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            Some(block)
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn assemble_bootstrap_reads_the_limits_with_the_shared_layer_on(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        let metadata = serde_json::json!({ "domain": "limit" });
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Profile,
+                voice,
+                user_id,
+                None,
+                "不要叫他宝宝",
+                &[0.5_f32; 512],
+                Some("preference"),
+                Some(&metadata),
+            )
+            .await
+            .unwrap();
+
+        for (shared_on, expected) in [(true, vec!["- 不要叫他宝宝"]), (false, vec![])] {
+            let (snapshot, complete) = assemble_bootstrap(
+                &pool,
+                user_id,
+                instance_id,
+                voice,
+                InsightMode::Off,
+                true,
+                true,
+                shared_on,
+            )
+            .await;
+            assert!(complete);
+            assert_eq!(snapshot.limits, expected);
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_voice_turn_with_the_shared_layer_off_sends_no_limits(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        let metadata = serde_json::json!({ "domain": "limit" });
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Profile,
+                session_id,
+                user_id,
+                None,
+                "不要叫他宝宝",
+                &[0.5_f32; 512],
+                Some("preference"),
+                Some(&metadata),
+            )
+            .await
+            .unwrap();
+
+        for (client_msg_id, scope, sent) in [
+            ("01J9BOOT0000000000000001", MemoryScope::Full, true),
+            (
+                "01J9BOOT0000000000000002",
+                MemoryScope::RelationshipOnly,
+                false,
+            ),
+            ("01J9BOOT0000000000000003", MemoryScope::Full, true),
+        ] {
+            let frames = run_bootstrap_turn(
+                &pool,
+                &mock,
+                session_id,
+                instance_id,
+                user_id,
+                client_msg_id,
+                scope,
+            )
+            .await;
+            assert_no_error_frame(&frames);
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert_eq!(sys.contains("[limits]"), sent, "{scope:?}: {sys}");
+        }
+    }
+
+    #[test]
     fn bootstrap_without_arc_is_byte_identical() {
         let pinned = "[关于他]\n- 城市：上海\n- 职业：设计师\n\n[上次通话]\n用户：你好\n她：嗨呀";
         let base = snapshot(
@@ -1398,6 +1609,7 @@ mod tests {
         match plan_bootstrap(&meta) {
             BootstrapPlan::Frozen(b) => {
                 assert_eq!(b.story, None);
+                assert!(b.situation.is_empty());
                 assert_eq!(b.insights, vec!["职业：设计师".to_string()]);
             }
             other => panic!("a pre-story snapshot stays Frozen, got {other:?}"),
@@ -1671,7 +1883,7 @@ mod tests {
         .expect("both sections present");
         assert_eq!(
             block,
-            "[user_profile]\n[客观事实]\n- 住在上海\n\n[shared_memories]\n- 一起看过电影"
+            "[user_profile]\n[客观事实]\n- 住在上海\n\n[relationship_memories]\n- 一起看过电影"
         );
     }
 
@@ -1700,10 +1912,10 @@ mod tests {
              You two are still getting to know each other; keep it light and natural. \
              A faint, unspoken spark exists between you. Keep it subtle — light teasing \
              is allowed, but do not lean into romance or seduction yet.\n\n\
-             [user_profile]\n[偏好]\n- 喜欢猫\n\n[shared_memories]\n- 聊到深夜"
+             [user_profile]\n[偏好]\n- 喜欢猫\n\n[relationship_memories]\n- 聊到深夜"
         );
         assert!(
-            p.ends_with("[shared_memories]\n- 聊到深夜"),
+            p.ends_with("[relationship_memories]\n- 聊到深夜"),
             "the recall block must be the final segment: {p}"
         );
     }
@@ -1719,7 +1931,7 @@ mod tests {
         .expect("profile only");
         assert_eq!(only_profile, "[user_profile]\n[偏好]\n- 喜欢猫");
         let only_rel = render_recall_block(vec![], vec!["聊到深夜".to_string()]).expect("rel only");
-        assert_eq!(only_rel, "[shared_memories]\n- 聊到深夜");
+        assert_eq!(only_rel, "[relationship_memories]\n- 聊到深夜");
     }
 
     /// Both sections empty ⇒ no block at all, and the prompt is BYTE-identical
@@ -1840,7 +2052,7 @@ mod tests {
     }
 
     /// Deduplication runs before rendering: a fact present in both layers is
-    /// kept in the profile section and dropped from `[shared_memories]`.
+    /// kept in the profile section and dropped from `[relationship_memories]`.
     #[test]
     fn recall_block_prunes_cross_layer_duplicates() {
         let block = render_recall_block(
@@ -1850,7 +2062,7 @@ mod tests {
         .expect("a block");
         assert_eq!(
             block,
-            "[user_profile]\n[偏好]\n- 喜欢猫\n\n[shared_memories]\n- 聊到深夜"
+            "[user_profile]\n[偏好]\n- 喜欢猫\n\n[relationship_memories]\n- 聊到深夜"
         );
     }
 
@@ -3808,6 +4020,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
+            true,
         )
         .await;
         assert!(complete);
@@ -3819,6 +4032,7 @@ data: [DONE]\n\n";
             voice,
             InsightMode::Off,
             false,
+            true,
             true,
         )
         .await;
@@ -3852,6 +4066,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
+            true,
         )
         .await;
         assert!(complete);
@@ -3862,6 +4077,7 @@ data: [DONE]\n\n";
             instance_id,
             voice,
             InsightMode::Off,
+            true,
             true,
             true,
         )
@@ -3877,6 +4093,7 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
+            true,
         )
         .await;
         assert!(complete);
@@ -3889,10 +4106,49 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
+            true,
         )
         .await;
         assert!(complete, "a skipped layer is still a success");
         assert_eq!(off.story, None, "relationship layer off ⇒ no story");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn assemble_bootstrap_reads_the_situation_with_the_relationship_layer_on(
+        pool: sqlx::PgPool,
+    ) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Relationship,
+                voice,
+                user_id,
+                Some(instance_id),
+                "在医院上夜班",
+                &[0.5_f32; 512],
+                Some("fact"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        for (relationship_on, expected) in [(true, vec!["- 在医院上夜班"]), (false, vec![])] {
+            let (snapshot, complete) = assemble_bootstrap(
+                &pool,
+                user_id,
+                instance_id,
+                voice,
+                InsightMode::Off,
+                true,
+                relationship_on,
+                true,
+            )
+            .await;
+            assert!(complete);
+            assert_eq!(snapshot.situation, expected);
+        }
     }
 
     /// The story freezes into the session marker on the first turn and reaches
@@ -4949,7 +5205,7 @@ data: [DONE]\n\n";
             "recall block present: {sys}"
         );
         assert!(
-            !sys.contains("[shared_memories]"),
+            !sys.contains("[relationship_memories]"),
             "recall block present: {sys}"
         );
         // …and never the text path's placeholders in its place.
@@ -4958,7 +5214,7 @@ data: [DONE]\n\n";
     }
 
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
-    /// rendered under `[user_profile]` / `[shared_memories]`, and the block is
+    /// rendered under `[user_profile]` / `[relationship_memories]`, and the block is
     /// the LAST thing in the system prompt — after the relationship line.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_voice_turn_recall_snippets_appear_in_wire_prompt(pool: sqlx::PgPool) {
@@ -4993,7 +5249,7 @@ data: [DONE]\n\n";
             "profile section missing: {sys}"
         );
         assert!(
-            sys.contains("[shared_memories]\n- 上次约好一起去东京"),
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
             "relationship section missing: {sys}"
         );
         // Dynamic content last: after the relationship line, and at the very
@@ -5007,7 +5263,7 @@ data: [DONE]\n\n";
             "the recall block must follow the relationship line: {sys}"
         );
         assert!(
-            sys.ends_with("[shared_memories]\n- 上次约好一起去东京"),
+            sys.ends_with("[relationship_memories]\n- 上次约好一起去东京"),
             "the recall block must be the final segment: {sys}"
         );
     }
@@ -5041,7 +5297,7 @@ data: [DONE]\n\n";
 
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
-            sys.contains("[shared_memories]\n- 上次约好一起去东京"),
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
             "relationship memory missing: {sys}"
         );
         assert!(!sys.contains("[user_profile]"), "{sys}");

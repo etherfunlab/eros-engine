@@ -91,27 +91,16 @@ impl IntimateField {
 
     /// The `metadata.domain` labels that mirror a field, as
     /// `from_memory_domain` matches them.
-    pub const MEMORY_DOMAINS: [&'static str; 7] = [
-        "sexuality",
-        "kink",
-        "romance",
-        "family",
-        "finance",
-        "health",
-        "mental_health",
-    ];
+    pub const MEMORY_DOMAINS: [&'static str; 3] = ["sexuality", "kink", "romance"];
 
     /// The field a profile-layer memory's `metadata.domain` label mirrors
     /// (spec §2.6). The label is prompt-owned, so it is matched trimmed and
-    /// case-folded; anything else is unrouted (`None`). `kink` and
-    /// `mental_health` are the fact ledger's names for the same split.
+    /// case-folded; anything else is unrouted (`None`). `kink` is the fact
+    /// ledger's name for the same split.
     pub fn from_memory_domain(domain: &str) -> Option<IntimateField> {
         Some(match domain.trim().to_ascii_lowercase().as_str() {
             "sexuality" | "kink" => IntimateField::Kinks,
             "romance" => IntimateField::LoveValues,
-            "family" => IntimateField::Family,
-            "finance" => IntimateField::FinanceStatus,
-            "health" | "mental_health" => IntimateField::MentalHealth,
             _ => return None,
         })
     }
@@ -481,18 +470,26 @@ mod tests {
             ("sexuality", Kinks),
             ("kink", Kinks),
             ("romance", LoveValues),
-            ("family", Family),
-            ("finance", FinanceStatus),
-            ("health", MentalHealth),
-            ("mental_health", MentalHealth),
             ("Sexuality", Kinks),
             (" sexuality ", Kinks),
         ] {
             assert_eq!(IntimateField::from_memory_domain(d), Some(f), "{d:?}");
         }
-        for d in ["career", "communication", "", "sexual"] {
+        for d in [
+            "family",
+            "finance",
+            "health",
+            "mental_health",
+            "career",
+            "communication",
+            "sexual",
+            "limit",
+            "circumstance",
+            "",
+        ] {
             assert_eq!(IntimateField::from_memory_domain(d), None, "{d:?}");
         }
+        assert_eq!(IntimateField::MEMORY_DOMAINS.len(), 3);
         for d in IntimateField::MEMORY_DOMAINS {
             assert!(IntimateField::from_memory_domain(d).is_some(), "{d:?}");
         }
@@ -502,20 +499,29 @@ mod tests {
     fn withheld_memory_domains_are_those_the_gate_turns_away() {
         assert_eq!(
             gate(1, 1).withheld_memory_domains(),
-            IntimateField::MEMORY_DOMAINS
+            ["sexuality", "kink", "romance"]
         );
-        assert_eq!(gate(5, 5).withheld_memory_domains(), [""; 0]);
         assert_eq!(gate(5, 3).withheld_memory_domains(), ["sexuality", "kink"]);
+        assert_eq!(gate(1, 4).withheld_memory_domains(), [""; 0]);
     }
 
     #[test]
     fn memory_domain_gate() {
-        assert!(RecallGate::STRANGER.allows_memory_domain(None));
-        assert!(RecallGate::STRANGER.allows_memory_domain(Some("career")));
-        assert!(!gate(1, 3).allows_memory_domain(Some("sexuality")));
-        assert!(gate(1, 4).allows_memory_domain(Some("sexuality")));
-        assert!(gate(1, 2).allows_memory_domain(Some("romance")));
         assert!(!gate(5, 1).allows_memory_domain(Some("romance")));
+        assert!(gate(1, 2).allows_memory_domain(Some("romance")));
+        assert!(!gate(5, 3).allows_memory_domain(Some("kink")));
+        assert!(gate(1, 4).allows_memory_domain(Some("kink")));
+        for d in [
+            "family",
+            "finance",
+            "health",
+            "mental_health",
+            "everyday",
+            "other",
+        ] {
+            assert!(RecallGate::STRANGER.allows_memory_domain(Some(d)), "{d:?}");
+        }
+        assert!(RecallGate::STRANGER.allows_memory_domain(None));
     }
 
     #[test]

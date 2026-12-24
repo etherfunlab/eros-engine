@@ -44,10 +44,9 @@ pub struct MemoryRow {
     /// `None` for rows written by the raw-turn writer; populated once the
     /// classifier extraction step lands.
     pub category: Option<String>,
-    /// Opaque extraction metadata (domain / evidence_type / temporality /
-    /// persistence / confidence). Vocabulary is owned by the extraction
-    /// prompt; the engine stores it verbatim and does not read it yet.
-    /// `None` for raw-turn / relationship rows and old-prompt deployments.
+    /// Extraction metadata. The engine reads `domain`; the other keys are the
+    /// extraction prompt's and are stored as written. `None` for raw-turn
+    /// rows.
     pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     /// Cosine similarity to the query of the search that returned the row.
@@ -60,6 +59,17 @@ pub struct MemoryRow {
 pub struct ProfileMemoryChange {
     pub id: Uuid,
     pub user_id: Uuid,
+    pub content: String,
+    pub category: String,
+    pub metadata: Option<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// An extracted row of either layer (`category` set), as its owner lists it.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ExtractedMemory {
+    pub id: Uuid,
+    pub instance_id: Option<Uuid>,
     pub content: String,
     pub category: String,
     pub metadata: Option<serde_json::Value>,
@@ -178,11 +188,77 @@ impl<'a> MemoryRepo<'a> {
         Ok(Some(id))
     }
 
+    /// The highest cosine similarity between `embedding` and the extracted rows
+    /// of one layer (`instance_id = None` → profile layer) whose stored domain
+    /// label, trimmed and lower-cased, is one of `labels`. `None` when there is
+    /// no such row.
+    pub async fn nearest_extracted(
+        &self,
+        user_id: Uuid,
+        instance_id: Option<Uuid>,
+        labels: &[&str],
+        embedding: &[f32],
+    ) -> Result<Option<f64>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT max(1 - (embedding <=> $4::vector)) \
+             FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NOT DISTINCT FROM $2 \
+               AND category IS NOT NULL \
+               AND lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($3)",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind(labels)
+        .bind(format_vector(embedding))
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// The contents of the extracted rows of one relationship, newest first.
+    /// Every extracted private row is a situation or health row, which the
+    /// prompt reads whole, so the read takes no label list.
+    pub async fn situation(
+        &self,
+        user_id: Uuid,
+        instance_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT content FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id = $2 AND category IS NOT NULL \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT $3",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
+    /// The contents of the user's shared `limit` rows, newest first. The label
+    /// is matched as stored: the scan writes it normalised.
+    pub async fn limits(&self, user_id: Uuid, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT content FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+               AND metadata ->> 'domain' = 'limit' \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT $2",
+        )
+        .bind(user_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Top-K profile-layer rows per category, for rows with `category` set
     /// (i.e. written by the dreaming scan — not raw write_turn
     /// rows). Single SQL using `ROW_NUMBER() OVER (PARTITION BY category
     /// ORDER BY embedding <=> $emb)` so the database picks the per-category
     /// nearest neighbours in one round-trip.
+    ///
+    /// `limit` rows are left out: the prompt reads them whole (`limits`).
     ///
     /// Result is ordered by `(category ASC, rn ASC)`, so callers can group
     /// by streaming through the vector — no hash needed to preserve
@@ -208,6 +284,7 @@ impl<'a> MemoryRepo<'a> {
                  WHERE user_id = $1 \
                    AND instance_id IS NULL \
                    AND category IS NOT NULL \
+                   AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
              ) ranked \
              WHERE rn <= $3 \
              ORDER BY category, rn",
@@ -224,7 +301,8 @@ impl<'a> MemoryRepo<'a> {
     /// design.md §4). Rows whose `metadata.domain` is in `withheld_domains`
     /// (lower case) sort behind all others, so they take none of the `limit`
     /// places another row could have, and a user whose rows are all withheld
-    /// still reads as one who has rows. The caller drops them.
+    /// still reads as one who has rows. The caller drops them. `limit` rows
+    /// are left out: the prompt reads them whole (`limits`).
     ///
     /// Exact: see `search`.
     pub async fn search_profile_ranked(
@@ -238,10 +316,11 @@ impl<'a> MemoryRepo<'a> {
             "WITH owned AS MATERIALIZED ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
                         created_at, embedding <=> $2::vector AS distance, \
-                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3), \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($3), \
                                  false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+                   AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
              ) \
              SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
                     1 - distance AS similarity \
@@ -283,20 +362,20 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
-    /// The user's extracted profile memories (the rows `list_profile_changes`
-    /// exports), newest first, strictly before the `before` keyset tuple
-    /// when given. `created_at` never changes, so pages are stable.
-    pub async fn list_profile_owned(
+    /// The user's extracted memories of both layers, newest first, strictly
+    /// before the `before` keyset tuple when given. `created_at` never
+    /// changes, so pages are stable.
+    pub async fn list_extracted_owned(
         &self,
         user_id: Uuid,
         before: Option<(DateTime<Utc>, Uuid)>,
         limit: i64,
-    ) -> Result<Vec<ProfileMemoryChange>, sqlx::Error> {
+    ) -> Result<Vec<ExtractedMemory>, sqlx::Error> {
         let (at, id) = before.unzip();
-        sqlx::query_as::<_, ProfileMemoryChange>(
-            "SELECT id, user_id, content, category, metadata, created_at \
+        sqlx::query_as::<_, ExtractedMemory>(
+            "SELECT id, instance_id, content, category, metadata, created_at \
              FROM engine.companion_memories \
-             WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+             WHERE user_id = $1 AND category IS NOT NULL \
                AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3)) \
              ORDER BY created_at DESC, id DESC \
              LIMIT $4",
@@ -309,11 +388,11 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
-    /// Delete one of the user's extracted profile memories and record its
-    /// tombstone, in one transaction (spec 2026-11-10-row-deletion §3.2).
-    /// `false` when the user has no such row: the raw-turn row and the
-    /// relationship layer are not deletable here.
-    pub async fn delete_profile_owned(
+    /// Delete one of the user's extracted memories, of either layer, and
+    /// record its tombstone, in one transaction (spec 2026-11-10-row-deletion
+    /// §3.2). `false` when the user has no such row: a raw-turn row is not
+    /// deletable here.
+    pub async fn delete_extracted_owned(
         &self,
         user_id: Uuid,
         memory_id: Uuid,
@@ -321,7 +400,7 @@ impl<'a> MemoryRepo<'a> {
         let mut tx = self.pool.begin().await?;
         let deleted = sqlx::query(
             "DELETE FROM engine.companion_memories \
-             WHERE id = $1 AND user_id = $2 AND instance_id IS NULL AND category IS NOT NULL",
+             WHERE id = $1 AND user_id = $2 AND category IS NOT NULL",
         )
         .bind(memory_id)
         .bind(user_id)
@@ -342,10 +421,8 @@ impl<'a> MemoryRepo<'a> {
         Ok(true)
     }
 
-    /// Cosine-distance nearest-neighbour search.
-    ///
-    /// `instance_id = None` → profile layer (cross-persona).
-    /// `instance_id = Some(_)` → relationship layer for that user×persona.
+    /// Cosine-distance nearest-neighbour search over the raw lines of one
+    /// relationship: the extracted rows there are read by `situation`.
     ///
     /// The ranking is exact over the owner's rows: the materialized CTE
     /// filters by owner before anything is sorted. A distance order directly
@@ -354,57 +431,32 @@ impl<'a> MemoryRepo<'a> {
     pub async fn search(
         &self,
         user_id: Uuid,
-        instance_id: Option<Uuid>,
+        instance_id: Uuid,
         query_embedding: &[f32],
         k: i32,
     ) -> Result<Vec<MemoryRow>, sqlx::Error> {
-        let vec_text = format_vector(query_embedding);
-
-        match instance_id {
-            Some(pid) => {
-                sqlx::query_as::<_, MemoryRow>(
-                    "WITH owned AS MATERIALIZED ( \
-                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                                created_at, embedding <=> $4::vector AS distance \
-                         FROM engine.companion_memories \
-                         WHERE user_id = $1 AND instance_id = $2 \
-                           AND content NOT LIKE $3 \
-                     ) \
-                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                            created_at, 1 - distance AS similarity \
-                     FROM owned \
-                     ORDER BY distance \
-                     LIMIT $5",
-                )
-                .bind(user_id)
-                .bind(pid)
-                .bind("%\nAI：%") // #113: exclude legacy "用户：…\nAI：…" transcript rows
-                .bind(vec_text)
-                .bind(k as i64)
-                .fetch_all(self.pool)
-                .await
-            }
-            None => {
-                sqlx::query_as::<_, MemoryRow>(
-                    "WITH owned AS MATERIALIZED ( \
-                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                                created_at, embedding <=> $2::vector AS distance \
-                         FROM engine.companion_memories \
-                         WHERE user_id = $1 AND instance_id IS NULL \
-                     ) \
-                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                            created_at, 1 - distance AS similarity \
-                     FROM owned \
-                     ORDER BY distance \
-                     LIMIT $3",
-                )
-                .bind(user_id)
-                .bind(vec_text)
-                .bind(k as i64)
-                .fetch_all(self.pool)
-                .await
-            }
-        }
+        sqlx::query_as::<_, MemoryRow>(
+            "WITH owned AS MATERIALIZED ( \
+                 SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                        created_at, embedding <=> $4::vector AS distance \
+                 FROM engine.companion_memories \
+                 WHERE user_id = $1 AND instance_id = $2 \
+                   AND content NOT LIKE $3 \
+                   AND category IS NULL \
+             ) \
+             SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                    created_at, 1 - distance AS similarity \
+             FROM owned \
+             ORDER BY distance \
+             LIMIT $5",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind("%\nAI：%") // #113: exclude legacy "用户：…\nAI：…" transcript rows
+        .bind(format_vector(query_embedding))
+        .bind(i64::from(k))
+        .fetch_all(self.pool)
+        .await
     }
 }
 
@@ -455,10 +507,7 @@ mod tests {
             .unwrap();
 
         // Search with the same embedding → that row should come back first.
-        let hits = repo
-            .search(user_id, Some(instance_id), &emb, 5)
-            .await
-            .unwrap();
+        let hits = repo.search(user_id, instance_id, &emb, 5).await.unwrap();
         assert!(!hits.is_empty());
         assert_eq!(hits[0].id, id);
         assert_eq!(hits[0].content, "user lives in shanghai");
@@ -524,10 +573,7 @@ mod tests {
         let repo = MemoryRepo { pool: &pool };
         let q = unit_embedding(80);
         for hits in [
-            repo.search(user_id, None, &q, 10).await.unwrap(),
-            repo.search(user_id, Some(instance_id), &q, 10)
-                .await
-                .unwrap(),
+            repo.search(user_id, instance_id, &q, 10).await.unwrap(),
             repo.search_profile_ranked(user_id, &q, &[], 10)
                 .await
                 .unwrap(),
@@ -585,7 +631,7 @@ mod tests {
         .unwrap();
 
         let hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(42), 1)
+            .search(user_id, instance_id, &unit_embedding(42), 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -630,7 +676,7 @@ mod tests {
             .unwrap();
 
         let hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(7), 1)
+            .search(user_id, instance_id, &unit_embedding(7), 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1, "filter must run before LIMIT");
@@ -725,10 +771,10 @@ mod tests {
         let session_id = make_session(&pool, user_id, Some(instance_id)).await;
 
         repo.upsert(
-            MemoryLayer::Relationship,
+            MemoryLayer::Profile,
             session_id,
             user_id,
-            Some(instance_id),
+            None,
             "tagged",
             &unit_embedding(33),
             Some("preference"),
@@ -737,10 +783,10 @@ mod tests {
         .await
         .unwrap();
         repo.upsert(
-            MemoryLayer::Relationship,
+            MemoryLayer::Profile,
             session_id,
             user_id,
-            Some(instance_id),
+            None,
             "untagged",
             &unit_embedding(34),
             None,
@@ -749,16 +795,13 @@ mod tests {
         .await
         .unwrap();
 
-        let mut hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(33), 10)
+        let hits = repo
+            .search_profile_ranked(user_id, &unit_embedding(33), &[], 10)
             .await
             .unwrap();
-        hits.sort_by_key(|r| r.content.clone());
-        assert_eq!(hits.len(), 2);
+        assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].content, "tagged");
         assert_eq!(hits[0].category.as_deref(), Some("preference"));
-        assert_eq!(hits[1].content, "untagged");
-        assert_eq!(hits[1].category, None);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -776,7 +819,7 @@ mod tests {
             Some(instance_id), // ignored
             "profile fact",
             &unit_embedding(11),
-            None,
+            Some("fact"),
             None,
         )
         .await
@@ -796,7 +839,7 @@ mod tests {
         .unwrap();
 
         let profile_hits = repo
-            .search(user_id, None, &unit_embedding(11), 10)
+            .search_profile_ranked(user_id, &unit_embedding(11), &[], 10)
             .await
             .unwrap();
         assert_eq!(profile_hits.len(), 1);
@@ -804,7 +847,7 @@ mod tests {
         assert_eq!(profile_hits[0].instance_id, None);
 
         let rel_hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(11), 10)
+            .search(user_id, instance_id, &unit_embedding(11), 10)
             .await
             .unwrap();
         assert_eq!(rel_hits.len(), 1);
@@ -988,7 +1031,7 @@ mod tests {
 
         // MemoryRow surfaces the column through the search path too.
         let hits = repo
-            .search(user_id, None, &unit_embedding(1), 1)
+            .search_profile_ranked(user_id, &unit_embedding(1), &[], 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -998,7 +1041,7 @@ mod tests {
     // ── The owner's list and delete (spec 2026-11-10-row-deletion) ──
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn profile_memories_list_and_delete_for_their_owner_only(pool: PgPool) {
+    async fn extracted_memories_of_both_layers_list_and_delete_for_their_owner_only(pool: PgPool) {
         let repo = MemoryRepo { pool: &pool };
         let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
         let instance_id = seed_persona_instance(&pool, user).await;
@@ -1037,6 +1080,19 @@ mod tests {
             )
             .await
             .unwrap();
+        let relationship_raw = repo
+            .upsert(
+                MemoryLayer::Relationship,
+                session_id,
+                user,
+                Some(instance_id),
+                "用户：今天下雨了",
+                &unit_embedding(2),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         let theirs = repo
             .upsert(
                 MemoryLayer::Profile,
@@ -1056,34 +1112,298 @@ mod tests {
             .await
             .unwrap();
 
-        let page = repo.list_profile_owned(user, None, 1).await.unwrap();
-        assert_eq!(page.iter().map(|m| m.id).collect::<Vec<_>>(), vec![newer]);
+        // The relationship's row is the newest of the three.
+        sqlx::query("UPDATE engine.companion_memories SET created_at = now() + interval '1 hour' WHERE id = $1")
+            .bind(relationship)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let page = repo.list_extracted_owned(user, None, 1).await.unwrap();
+        assert_eq!(
+            page.iter()
+                .map(|m| (m.id, m.instance_id))
+                .collect::<Vec<_>>(),
+            vec![(relationship, Some(instance_id))]
+        );
         let last = page.last().unwrap();
         let rest = repo
-            .list_profile_owned(user, Some((last.created_at, last.id)), 10)
+            .list_extracted_owned(user, Some((last.created_at, last.id)), 10)
             .await
             .unwrap();
         assert_eq!(
-            rest.iter().map(|m| m.id).collect::<Vec<_>>(),
-            vec![older],
-            "only extracted profile rows, the owner's"
+            rest.iter()
+                .map(|m| (m.id, m.instance_id))
+                .collect::<Vec<_>>(),
+            vec![(newer, None), (older, None)],
+            "only extracted rows, the owner's"
         );
 
-        for refused in [raw, relationship, theirs] {
-            assert!(!repo.delete_profile_owned(user, refused).await.unwrap());
+        for refused in [raw, relationship_raw, theirs] {
+            assert!(!repo.delete_extracted_owned(user, refused).await.unwrap());
         }
-        assert!(repo.delete_profile_owned(user, newer).await.unwrap());
-        assert!(!repo.delete_profile_owned(user, newer).await.unwrap());
+        for deleted in [relationship, newer] {
+            assert!(repo.delete_extracted_owned(user, deleted).await.unwrap());
+            assert!(!repo.delete_extracted_owned(user, deleted).await.unwrap());
+        }
         let tombs: Vec<(String, Uuid)> =
-            sqlx::query_as("SELECT kind, id FROM engine.row_deletions")
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY deleted_at")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(tombs, vec![("memory".to_string(), newer)]);
+        assert_eq!(
+            tombs,
+            vec![
+                ("memory".to_string(), relationship),
+                ("memory".to_string(), newer)
+            ]
+        );
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.companion_memories")
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(left, 4);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn nearest_extracted_reads_one_layer_and_the_given_labels(pool: PgPool) {
+        use eros_engine_core::memory_domain::Domain;
+
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(a)).await;
+        for (instance, seed, label) in [
+            (Some(a), 0, Some("career")),
+            (Some(a), 1, None),
+            (Some(b), 1, Some("circumstance")),
+            (None, 2, Some("limit")),
+            (None, 3, Some("everyday")),
+            (Some(a), 4, Some("\u{0C}health")),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let metadata = label.map(|l| serde_json::json!({ "domain": l }));
+            repo.upsert(
+                layer,
+                session,
+                user,
+                instance,
+                "row",
+                &unit_embedding(seed),
+                label.map(|_| "fact"),
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+        let nearest = |user: Uuid, instance, labels: &'static [&'static str], seed| {
+            let repo = MemoryRepo { pool: &pool };
+            async move {
+                repo.nearest_extracted(user, instance, labels, &unit_embedding(seed))
+                    .await
+                    .unwrap()
+            }
+        };
+        let circumstance = Domain::Circumstance.labels();
+
+        let old_label = nearest(user, Some(a), circumstance, 0).await;
+        assert!(old_label.unwrap() > 0.99, "{old_label:?}");
+        let other_rows = nearest(user, Some(a), circumstance, 1).await;
+        assert!(other_rows.unwrap() < 0.01, "{other_rows:?}");
+        let padded = nearest(user, Some(a), Domain::Health.labels(), 4).await;
+        assert!(padded.unwrap() > 0.99, "{padded:?}");
+        let shared = nearest(user, None, &["limit"], 2).await;
+        assert!(shared.unwrap() > 0.99, "{shared:?}");
+        let other_domain = nearest(user, None, &["limit"], 3).await;
+        assert!(other_domain.unwrap() < 0.01, "{other_domain:?}");
+        assert_eq!(nearest(Uuid::new_v4(), None, &["limit"], 2).await, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn situation_reads_the_instances_extracted_rows_newest_first(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let theirs = seed_persona_instance(&pool, other).await;
+        let session = make_session(&pool, user, Some(a)).await;
+        for (owner, instance, content, category, hour) in [
+            (user, Some(a), "career", Some("fact"), 10),
+            (user, Some(a), "health", Some("fact"), 11),
+            (user, Some(a), "circumstance", Some("fact"), 12),
+            (user, Some(a), "raw", None, 13),
+            (user, Some(b), "of b", Some("fact"), 14),
+            (user, None, "shared", Some("fact"), 15),
+            (other, Some(theirs), "theirs", Some("fact"), 16),
+            (other, Some(a), "their row under a", Some("fact"), 17),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let id = repo
+                .upsert(
+                    layer,
+                    session,
+                    owner,
+                    instance,
+                    content,
+                    &unit_embedding(1),
+                    category,
+                    None,
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(
+                    format!("2026-10-01T{hour}:00:00Z")
+                        .parse::<DateTime<Utc>>()
+                        .unwrap(),
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            repo.situation(user, a, 10).await.unwrap(),
+            ["circumstance", "health", "career"]
+        );
+        assert_eq!(
+            repo.situation(user, a, 2).await.unwrap(),
+            ["circumstance", "health"]
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_relationship_search_returns_raw_lines_only(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(instance)).await;
+        for (content, category) in [("raw line", None), ("extracted", Some("fact"))] {
+            repo.upsert(
+                MemoryLayer::Relationship,
+                session,
+                user,
+                Some(instance),
+                content,
+                &unit_embedding(5),
+                category,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let hits = repo
+            .search(user, instance, &unit_embedding(5), 10)
+            .await
+            .unwrap();
+        let contents: Vec<&str> = hits.iter().map(|r| r.content.as_str()).collect();
+        assert_eq!(contents, ["raw line"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn limits_reads_the_users_shared_limit_rows_newest_first(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(instance)).await;
+        for (owner, instance, content, domain, hour) in [
+            (user, None, "older limit", Some("limit"), 10),
+            (user, None, "newer limit", Some("limit"), 11),
+            (user, None, "everyday", Some("everyday"), 12),
+            (user, None, "raw", None, 13),
+            (user, Some(instance), "private", Some("limit"), 14),
+            (other, None, "theirs", Some("limit"), 15),
+            (user, None, "raw limit", Some("limit"), 16),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            let id = repo
+                .upsert(
+                    layer,
+                    session,
+                    owner,
+                    instance,
+                    content,
+                    &unit_embedding(1),
+                    domain
+                        .filter(|_| !content.starts_with("raw"))
+                        .map(|_| "preference"),
+                    metadata.as_ref(),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(
+                    format!("2026-10-01T{hour}:00:00Z")
+                        .parse::<DateTime<Utc>>()
+                        .unwrap(),
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            repo.limits(user, 10).await.unwrap(),
+            ["newer limit", "older limit"]
+        );
+        assert_eq!(repo.limits(user, 1).await.unwrap(), ["newer limit"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_shared_searches_leave_limit_rows_out(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let session = make_session(&pool, user, None).await;
+        let mut near = unit_embedding(1);
+        near[2] = 0.5;
+        let mut far = unit_embedding(1);
+        far[2] = 2.0;
+        for (content, domain, embedding) in [
+            ("limit", Some("limit"), unit_embedding(1)),
+            ("everyday", Some("everyday"), near),
+            ("unlabelled", None, far),
+        ] {
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            repo.upsert(
+                MemoryLayer::Profile,
+                session,
+                user,
+                None,
+                content,
+                &embedding,
+                Some("preference"),
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let ranked = repo
+            .search_profile_ranked(user, &unit_embedding(1), &[], 10)
+            .await
+            .unwrap();
+        let grouped = repo
+            .search_profile_grouped(user, &unit_embedding(1), 10)
+            .await
+            .unwrap();
+        for rows in [ranked, grouped] {
+            let contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
+            assert_eq!(contents, ["everyday", "unlabelled"]);
+        }
     }
 }

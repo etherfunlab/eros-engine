@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The owner's ledger facts and extracted profile memories: list them, and
+//! The owner's ledger facts and extracted memories: list them, and
 //! delete one at a time (spec
 //! 2026-11-10-row-deletion-and-deletion-stream-design.md §3); and the facts
 //! as fact groups, listed and deleted a group at a time (spec
@@ -14,8 +14,9 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use eros_engine_core::memory_domain;
 use eros_engine_store::human_fact::{FactGroup, HumanFactRepo, HumanFactRow};
-use eros_engine_store::memory::{MemoryRepo, ProfileMemoryChange};
+use eros_engine_store::memory::{ExtractedMemory, MemoryRepo};
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
@@ -175,25 +176,36 @@ pub struct OwnedFactsResponse {
     pub next: Option<OwnedFactsCursor>,
 }
 
-/// One extracted profile memory, as `GET /svc/v1/memories/changes` exports
-/// it, without the owner's id.
+/// One extracted memory of the user.
 #[derive(Serialize, ToSchema)]
 pub struct OwnedMemory {
     pub id: Uuid,
+    /// The persona this memory is private to; `null` for a memory every
+    /// persona of the user reads.
+    pub instance_id: Option<Uuid>,
     pub content: String,
     pub category: String,
+    /// `romance`, `everyday`, `limit`, `circumstance`, `health` or `other`,
+    /// as the engine reads the stored label. A memory written before v3.3
+    /// under a label the engine no longer writes (`kink`, `politics` and the
+    /// like) carries that label.
+    pub domain: String,
     /// The extraction metadata, verbatim; `null` when the extraction wrote none.
     #[schema(value_type = Option<Object>)]
     pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
 }
 
-impl From<ProfileMemoryChange> for OwnedMemory {
-    fn from(r: ProfileMemoryChange) -> Self {
+impl From<ExtractedMemory> for OwnedMemory {
+    fn from(r: ExtractedMemory) -> Self {
+        let label = r.metadata.as_ref().and_then(|m| m.get("domain"));
+        let domain = memory_domain::listed(label.and_then(|l| l.as_str()));
         Self {
             id: r.id,
+            instance_id: r.instance_id,
             content: r.content,
             category: r.category,
+            domain,
             metadata: r.metadata,
             created_at: r.created_at,
         }
@@ -298,8 +310,7 @@ async fn list_fact_groups(
     }))
 }
 
-/// The user's extracted profile memories, newest first. These are the rows
-/// `GET /svc/v1/memories/changes` exports.
+/// The user's extracted memories of both layers, newest first.
 #[utoipa::path(
     get,
     path = "/v2/comp/user/{user_id}/memories",
@@ -322,7 +333,7 @@ async fn list_memories(
     owner_only(user_id, jwt_user)?;
     let (limit, before) = q.page()?;
     let rows = MemoryRepo { pool: &state.pool }
-        .list_profile_owned(user_id, before, limit)
+        .list_extracted_owned(user_id, before, limit)
         .await?;
     let next = if rows.len() as i64 == limit {
         rows.last().map(|r| OwnedMemoriesCursor {
@@ -411,7 +422,7 @@ async fn delete_fact_group(
     }
 }
 
-/// Delete one extracted profile memory. Its tombstone goes to
+/// Delete one extracted memory, shared or private. Its tombstone goes to
 /// `GET /svc/v1/rows/deletions`.
 #[utoipa::path(
     delete,
@@ -425,7 +436,7 @@ async fn delete_fact_group(
         (status = 204, description = "deleted"),
         (status = 401, description = "missing or invalid bearer"),
         (status = 403, description = "user_id does not match JWT"),
-        (status = 404, description = "no such extracted profile memory of this user \
+        (status = 404, description = "no such extracted memory of this user \
             (including one already deleted)")
     ),
     security(("bearer" = []))
@@ -437,7 +448,7 @@ async fn delete_memory(
 ) -> Result<StatusCode, AppError> {
     owner_only(user_id, jwt_user)?;
     if (MemoryRepo { pool: &state.pool })
-        .delete_profile_owned(user_id, memory_id)
+        .delete_extracted_owned(user_id, memory_id)
         .await?
     {
         Ok(StatusCode::NO_CONTENT)
@@ -468,7 +479,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::routes::companion::test_state;
-    use crate::routes::companion::testutil::{build_router, mint_test_jwt};
+    use crate::routes::companion::testutil::{build_router, mint_test_jwt, seed_persona_instance};
 
     async fn call(app: &Router, method: Method, uri: &str, as_user: Uuid) -> (StatusCode, Value) {
         let resp = app
@@ -537,13 +548,54 @@ mod tests {
             )
             .await
             .unwrap();
+        set_created_at(pool, id, at).await;
+        id
+    }
+
+    /// An extracted memory private to the user's relationship with `instance`,
+    /// labelled `domain`, created at `at`.
+    async fn seed_private_memory(
+        pool: &PgPool,
+        user: Uuid,
+        instance: Uuid,
+        content: &str,
+        domain: &str,
+        at: DateTime<Utc>,
+    ) -> Uuid {
+        let session: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(user)
+        .bind(instance)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let mut embedding = vec![0.0_f32; 512];
+        embedding[0] = 1.0;
+        let id = eros_engine_store::memory::MemoryRepo { pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Relationship,
+                session,
+                user,
+                Some(instance),
+                content,
+                &embedding,
+                Some("fact"),
+                Some(&serde_json::json!({ "domain": domain })),
+            )
+            .await
+            .unwrap();
+        set_created_at(pool, id, at).await;
+        id
+    }
+
+    async fn set_created_at(pool: &PgPool, memory: Uuid, at: DateTime<Utc>) {
         sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
-            .bind(id)
+            .bind(memory)
             .bind(at)
             .execute(pool)
             .await
             .unwrap();
-        id
     }
 
     fn t(h: u32) -> DateTime<Utc> {
@@ -628,6 +680,68 @@ mod tests {
         assert_eq!(ids, vec![new.to_string(), old.to_string()]);
         assert_eq!(body["memories"][0]["category"], "fact");
         assert!(body["next"].is_null());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn memories_list_carries_both_layers_with_instance_and_domain(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let unlabelled = seed_memory(&pool, user, "养了一只猫", t(1)).await;
+        let dropped = seed_memory(&pool, user, "喜欢爬山", t(2)).await;
+        sqlx::query("UPDATE engine.companion_memories SET metadata = $2 WHERE id = $1")
+            .bind(dropped)
+            .bind(serde_json::json!({ "domain": "kink" }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let private = seed_private_memory(&pool, user, instance, "在上夜班", "career", t(3)).await;
+        let app = build_router(test_state(pool.clone()));
+
+        let (status, body) = call(
+            &app,
+            Method::GET,
+            &format!("/v2/comp/user/{user}/memories"),
+            user,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got: Vec<Value> = body["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| serde_json::json!([m["id"], m["instance_id"], m["domain"], m["metadata"]]))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                serde_json::json!([private, instance, "circumstance", { "domain": "career" }]),
+                serde_json::json!([dropped, null, "kink", { "domain": "kink" }]),
+                serde_json::json!([unlabelled, null, "other", null]),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_private_memory_is_deleted_with_a_tombstone(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let memory = seed_private_memory(&pool, user, instance, "在上夜班", "career", t(1)).await;
+        let app = build_router(test_state(pool.clone()));
+        let uri = format!("/v2/comp/user/{user}/memories/{memory}");
+
+        let (status, _) = call(&app, Method::DELETE, &uri, Uuid::new_v4()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, Method::DELETE, &uri, user).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = call(&app, Method::DELETE, &uri, user).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "already gone");
+
+        let tombs: Vec<(String, Uuid)> =
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tombs, vec![("memory".to_string(), memory)]);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

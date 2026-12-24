@@ -17,6 +17,7 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use eros_engine_core::memory_domain::{self, Domain};
 use eros_engine_store::journal::{first_meet, local_date, JournalRepo};
 use eros_engine_store::scan_state::{Bumped, ScanStateRepo, SCAN_K};
 
@@ -44,10 +45,8 @@ const EMBED_BATCH: i64 = 100;
 pub(crate) struct MemoryCandidate {
     pub(crate) content: String,
     pub(crate) category: String,
-    /// Everything else the extraction prompt emitted per memory (domain /
-    /// evidence_type / temporality / persistence / confidence, plus whatever
-    /// future prompts add). Captured opaquely — the engine never validates
-    /// the vocabulary; all of it but `BASIS_KEY` lands verbatim in
+    /// Everything else the extraction prompt emitted per memory. The engine
+    /// reads `domain` and stores the rest, except `BASIS_KEY`, as written in
     /// companion_memories.metadata.
     #[serde(flatten)]
     pub(crate) metadata: serde_json::Map<String, serde_json::Value>,
@@ -58,13 +57,49 @@ pub(crate) struct MemoryCandidate {
 /// name nothing outside it, so the key is never stored.
 const BASIS_KEY: &str = "basis";
 
-/// Flattened remainder, without `BASIS_KEY` → the JSONB value to persist.
-/// Nothing left ⇒ `None` ⇒ NULL column (old-prompt deployments keep writing
-/// NULL, not `{}`).
-fn candidate_metadata(cand: &MemoryCandidate) -> Option<serde_json::Value> {
+/// The domain of the candidate's `domain` label; `None` drops the memory. A
+/// missing or non-string label reads as an empty one.
+fn candidate_domain(cand: &MemoryCandidate) -> Option<Domain> {
+    let label = cand.metadata.get("domain").and_then(|v| v.as_str());
+    memory_domain::normalise(label.unwrap_or_default())
+}
+
+/// Flattened remainder, without `BASIS_KEY`, with `domain` set to the domain's
+/// name → the JSONB value to persist.
+fn candidate_metadata(cand: &MemoryCandidate, domain: Domain) -> serde_json::Value {
     let mut metadata = cand.metadata.clone();
     metadata.remove(BASIS_KEY);
-    (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata))
+    metadata.insert("domain".into(), domain.as_str().into());
+    serde_json::Value::Object(metadata)
+}
+
+/// A memory one scan keeps, with its domain and trimmed content.
+pub(crate) struct Routed<'a> {
+    pub cand: &'a MemoryCandidate,
+    pub domain: Domain,
+    pub content: &'a str,
+}
+
+/// The candidates with content and a domain, in order, and how many of those
+/// with content have no domain.
+fn route_candidates(cands: &[MemoryCandidate]) -> (Vec<Routed<'_>>, usize) {
+    let mut routed = Vec::new();
+    let mut dropped = 0;
+    for cand in cands {
+        let content = cand.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        match candidate_domain(cand) {
+            Some(domain) => routed.push(Routed {
+                cand,
+                domain,
+                content,
+            }),
+            None => dropped += 1,
+        }
+    }
+    (routed, dropped)
 }
 
 /// Count one 1:1 user turn toward its relationship's scan. Reads the user
@@ -488,8 +523,8 @@ mod tests {
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].content, "用户目前正在找工作");
         assert_eq!(cands[0].category, "fact");
-        let meta = candidate_metadata(&cands[0]).expect("metadata present");
-        assert_eq!(meta["domain"], "career");
+        let meta = candidate_metadata(&cands[0], Domain::Circumstance);
+        assert_eq!(meta["domain"], "circumstance");
         assert_eq!(meta["confidence"], "high");
         // Named fields are NOT duplicated into the flattened remainder.
         assert!(meta.get("content").is_none());
@@ -497,46 +532,85 @@ mod tests {
     }
 
     #[test]
-    fn candidate_metadata_is_none_for_bare_candidates() {
-        let cands = memories(r#"{"memories":[{"content":"养了一只猫","category":"fact"}]}"#);
-        assert_eq!(cands.len(), 1);
-        assert!(
-            candidate_metadata(&cands[0]).is_none(),
-            "no extra keys ⇒ None ⇒ NULL column"
+    fn candidate_metadata_stores_the_normalised_domain() {
+        let cands = memories(
+            r##"{"memories":[
+                {"content":"在医院上夜班","category":"fact","domain":" Career ",
+                 "evidence_type":"explicit_statement","basis":["#3"]},
+                {"content":"养了一只猫","category":"fact"}
+            ]}"##,
         );
+        let stored = |cand: &MemoryCandidate| {
+            candidate_metadata(cand, candidate_domain(cand).expect("kept"))
+        };
+        assert_eq!(
+            stored(&cands[0]),
+            serde_json::json!({"domain": "circumstance", "evidence_type": "explicit_statement"})
+        );
+        assert_eq!(stored(&cands[1]), serde_json::json!({"domain": "other"}));
+    }
+
+    #[test]
+    fn candidates_are_routed_and_the_dropped_ones_counted() {
+        let cands = memories(
+            r#"{"memories":[
+                {"content":"在医院上夜班","category":"fact","domain":"career"},
+                {"content":"喜欢爬山","category":"preference"},
+                {"content":"  ","category":"fact","domain":"career"},
+                {"content":"喜欢被绑","category":"preference","domain":"kink"},
+                {"content":"左派","category":"fact","domain":"politics"},
+                {"content":" 不吃香菜 ","category":"preference","domain":7}
+            ]}"#,
+        );
+        let (routed, dropped) = route_candidates(&cands);
+        assert_eq!(
+            routed
+                .iter()
+                .map(|r| (r.domain, r.content))
+                .collect::<Vec<_>>(),
+            vec![
+                (Domain::Circumstance, "在医院上夜班"),
+                (Domain::Other, "喜欢爬山"),
+                (Domain::Other, "不吃香菜"),
+            ]
+        );
+        assert_eq!(dropped, 2);
     }
 
     #[test]
     fn candidate_metadata_drops_basis_and_keeps_the_rest() {
         let cands = memories(
             r##"{"memories":[{"basis":["#3","#7"],"content":"养了一只猫","category":"fact",
-                "domain":"lifestyle","novel_key":["#3"]}]}"##,
+                "domain":"everyday","novel_key":["#3"]}]}"##,
         );
         assert_eq!(
-            candidate_metadata(&cands[0]),
-            Some(serde_json::json!({"domain": "lifestyle", "novel_key": ["#3"]}))
+            candidate_metadata(&cands[0], Domain::Everyday),
+            serde_json::json!({"domain": "everyday", "novel_key": ["#3"]})
         );
     }
 
     #[test]
-    fn candidate_metadata_is_none_when_basis_is_the_only_extra_key() {
+    fn candidate_metadata_holds_only_the_domain_when_basis_is_the_only_extra_key() {
         let cands = memories(
             r##"{"memories":[{"basis":["#3"],"content":"养了一只猫","category":"fact"}]}"##,
         );
         assert_eq!(cands.len(), 1);
-        assert_eq!(candidate_metadata(&cands[0]), None);
+        assert_eq!(
+            candidate_metadata(&cands[0], Domain::Other),
+            serde_json::json!({"domain": "other"})
+        );
     }
 
     #[test]
     fn a_basis_of_the_wrong_shape_is_dropped_and_the_memory_kept() {
         for basis in [r##""#3""##, "3", "null", r#"{"rows":[3]}"#] {
             let cands = memories(&format!(
-                r#"{{"memories":[{{"basis":{basis},"content":"养了一只猫","category":"fact","domain":"lifestyle"}}]}}"#
+                r#"{{"memories":[{{"basis":{basis},"content":"养了一只猫","category":"fact","domain":"everyday"}}]}}"#
             ));
             assert_eq!(cands.len(), 1, "{basis}");
             assert_eq!(
-                candidate_metadata(&cands[0]),
-                Some(serde_json::json!({"domain": "lifestyle"})),
+                candidate_metadata(&cands[0], Domain::Everyday),
+                serde_json::json!({"domain": "everyday"}),
                 "{basis}"
             );
         }

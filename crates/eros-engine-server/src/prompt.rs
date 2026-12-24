@@ -2165,6 +2165,18 @@ pub(crate) fn user_action_context(
     )
 }
 
+/// `[limits]`: what the user told any of their personas not to do, and how
+/// they want to be addressed. `None` with no line. Appended to a finished
+/// system prompt, so every template carries it.
+pub(crate) fn limits_block(lines: &[String]) -> Option<String> {
+    (!lines.is_empty()).then(|| {
+        format!(
+            "[limits]\n他说过的界限（照着做，不要主动提起）：\n{}",
+            lines.join("\n")
+        )
+    })
+}
+
 // ── Message reactions (spec 2026-10-05-message-reactions-design.md §6) ─────
 
 /// One reacted message as `[reactions]` renders it: her own message the
@@ -3255,7 +3267,7 @@ fn origin_sentence(persona: &CompanionPersona) -> String {
     }
 }
 
-/// Render the `[user_profile]` and `[shared_memories]` recall sections shared
+/// Render the `[user_profile]` and `[relationship_memories]` recall sections shared
 /// by every prompt builder. `None` means the respective input had no content
 /// to render (for `profile_groups`, no group with a non-empty item list);
 /// callers decide what an empty section becomes — `build_prompt` substitutes
@@ -3382,12 +3394,12 @@ fn render_prompt(
     // The persona's events (spec 2026-10-15-life-events-v2-design.md §8.2).
     // `None` ⇒ no line.
     event: Option<&EventLines>,
-    // The relationship part of `[shared_memories]`, rendered by
-    // `relationship_context::render_shared_memories` (spec 2026-10-28
+    // The relationship part of `[relationship_memories]`, rendered by
+    // `relationship_context::render_relationship_memories` (spec 2026-10-28
     // memory-2-dreaming-plus §6.2). `None` ⇒ `relationship_facts` render as
     // plain lines, or the placeholder when there are none. `Some("")` ⇒ there
     // are memories and none fits this turn: the block is left out.
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     // Anniversary lines (spec 2026-10-28 §5.4), each its own line in `[now]`
     // right after the birthday line. Empty ⇒ no line.
     anniversaries: &[String],
@@ -3488,12 +3500,12 @@ fn render_prompt(
     } else {
         String::new()
     };
-    let shared_section = match shared_memories {
+    let relationship_section = match relationship_memories {
         Some("") => None,
         Some(text) => Some(text.to_string()),
         None => Some(rel_sec.unwrap_or_else(|| "（还没有专属记忆，慢慢来）".to_string())),
     }
-    .map(|text| format!("[shared_memories]\n{text}"));
+    .map(|text| format!("[relationship_memories]\n{text}"));
 
     let relationship = match erotic {
         Some((a, scope, _)) => relationship_ground(Some(a), scope, persona),
@@ -3805,7 +3817,7 @@ fn render_prompt(
     // Each of these after the first opens with its own blank line.
     let memory_sections = {
         let rest = format!("{world_section}{stories_section}{character_section}");
-        match shared_section {
+        match relationship_section {
             Some(shared) => format!("{shared}{rest}\n"),
             None if rest.is_empty() => String::new(),
             None => format!("{}\n", rest.trim_start_matches('\n')),
@@ -3866,7 +3878,7 @@ pub fn build_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     anniversaries: &[String],
     own: OwnState,
 ) -> String {
@@ -3890,7 +3902,7 @@ pub fn build_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         anniversaries,
         true,
         None,
@@ -3905,7 +3917,7 @@ pub fn build_prompt(
 /// No `[user_profile]`; no affinity, so `[reply_length]` is the lowest tier
 /// and `[relationship]`, `[mood]` and `[feelings]` are absent; no judge
 /// hints, no `[emotional_context]`, no nudges, no anniversary line.
-/// `shared_memories` is the block's whole body; `None` renders its
+/// `relationship_memories` is the block's whole body; `None` renders its
 /// placeholder.
 #[allow(clippy::too_many_arguments)]
 pub fn build_emotional_prompt(
@@ -3921,7 +3933,7 @@ pub fn build_emotional_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     woken: bool,
 ) -> String {
     emotional_template(
@@ -3937,7 +3949,7 @@ pub fn build_emotional_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         None,
         woken,
     )
@@ -3961,7 +3973,7 @@ pub fn build_erotic_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     affinity: &Affinity,
     affinity_scope: AffinityScope,
     woken: bool,
@@ -3979,7 +3991,7 @@ pub fn build_erotic_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         Some((affinity, affinity_scope, erotic_line(affinity.chem_tier()))),
         woken,
     )
@@ -4003,7 +4015,7 @@ pub fn build_drowsy_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     affinity: &Affinity,
     affinity_scope: AffinityScope,
     woken: bool,
@@ -4021,7 +4033,7 @@ pub fn build_drowsy_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         Some((affinity, affinity_scope, drowsy_line(affinity.chem_tier()))),
         woken,
     )
@@ -4042,7 +4054,7 @@ fn emotional_template(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     erotic: Option<(&Affinity, AffinityScope, &'static str)>,
     woken: bool,
 ) -> String {
@@ -4066,7 +4078,7 @@ fn emotional_template(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         &[],
         false,
         None,
@@ -4103,7 +4115,7 @@ fn focused_template(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     anniversaries: &[String],
     line: &'static str,
     own: OwnState,
@@ -4128,7 +4140,7 @@ fn focused_template(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         anniversaries,
         true,
         Some(line),
@@ -4161,7 +4173,7 @@ pub fn build_focused_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     anniversaries: &[String],
     own: OwnState,
 ) -> String {
@@ -4183,7 +4195,7 @@ pub fn build_focused_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         anniversaries,
         FOCUSED_WORK_LINE,
         own,
@@ -4213,7 +4225,7 @@ pub fn build_mean_prompt(
     body_state: Option<&str>,
     needs: Option<&str>,
     event: Option<&EventLines>,
-    shared_memories: Option<&str>,
+    relationship_memories: Option<&str>,
     anniversaries: &[String],
     own: OwnState,
 ) -> String {
@@ -4235,7 +4247,7 @@ pub fn build_mean_prompt(
         body_state,
         needs,
         event,
-        shared_memories,
+        relationship_memories,
         anniversaries,
         mean_line(
             own.mean
@@ -4733,7 +4745,7 @@ mod tests {
     }
 
     // render_recall_sections — unit tests for the extracted recall renderer.
-    // `build_prompt`'s [user_profile]/[shared_memories] sections must stay
+    // `build_prompt`'s [user_profile]/[relationship_memories] sections must stay
     // byte-identical to today's output; these tests pin the helper's exact
     // formatting independent of that placeholder-substitution wiring.
 
@@ -5314,7 +5326,7 @@ mod tests {
             "[quirks]",
             "[topics]",
             "[user_profile]",
-            "[shared_memories]",
+            "[relationship_memories]",
             "[character_state]",
             "[reply_length]",
             "[emotional_context]",
@@ -5952,8 +5964,8 @@ mod tests {
         assert!(p.contains("你最近和 Kenji 闹了别扭"));
         assert!(p.contains("- 昨天你把咖啡机弄坏了"));
         assert!(p.contains("- Aria 帮你圆了场"));
-        // Placement: after [shared_memories], before [now] (spec §3.3).
-        assert!(p.find("[shared_memories]").unwrap() < block_at);
+        // Placement: after [relationship_memories], before [now] (spec §3.3).
+        assert!(p.find("[relationship_memories]").unwrap() < block_at);
         assert!(block_at < p.find("[now]").unwrap());
     }
 
@@ -13413,13 +13425,13 @@ mod tests {
                 OwnState::default(),
             )
         };
-        let unfit = [("近况".to_string(), vec![])];
+        let unfit = [(String::new(), vec![])];
         assert!(call(&[], None, None).contains(
             "[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n\
-             [shared_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
+             [relationship_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
         ));
         assert!(call(&unfit, None, None).contains(
-            "[topics]t1\n\n[shared_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
+            "[topics]t1\n\n[relationship_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
         ));
         assert!(call(&[], Some(""), None)
             .contains("[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n[reply_length]"));
@@ -13434,7 +13446,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_memories_text_replaces_raw_rows_and_anniversaries_follow_the_birthday() {
+    fn relationship_memories_text_replaces_raw_rows_and_anniversaries_follow_the_birthday() {
         let now = NowContext {
             now: Utc.with_ymd_and_hms(2026, 9, 24, 20, 0, 0).unwrap(),
             user_timezone: Some(chrono_tz::Asia::Taipei),
@@ -13476,7 +13488,7 @@ mod tests {
 
         let s = call(Some("在咖啡店认识\n- 用户：聊到深夜"), &anniversaries);
         assert!(
-            s.contains("[shared_memories]\n在咖啡店认识\n- 用户：聊到深夜\n"),
+            s.contains("[relationship_memories]\n在咖啡店认识\n- 用户：聊到深夜\n"),
             "{s}"
         );
         assert!(
@@ -13490,7 +13502,7 @@ mod tests {
         );
 
         let s = call(None, &[]);
-        assert!(s.contains("[shared_memories]\n- 聊到深夜\n"), "{s}");
+        assert!(s.contains("[relationship_memories]\n- 聊到深夜\n"), "{s}");
         assert!(!now_block(&s).contains("认识一个月"), "{s}");
     }
 
@@ -13910,7 +13922,7 @@ mod tests {
             "[backstory]",
             "[speech_style]",
             "[additional_guidance]\n- TRAIT-TEXT",
-            "[shared_memories]\n- 2026-11-01：EPISODE-A",
+            "[relationship_memories]\n- 2026-11-01：EPISODE-A",
             "WORLD-DIGEST",
             "STORY-DIGEST",
             "- 此刻的穿着：白衬衫",
@@ -13922,7 +13934,9 @@ mod tests {
         ] {
             assert!(p.contains(kept), "{kept} must render: {p}");
         }
-        assert!(emotional(None, None).contains("[shared_memories]\n（还没有专属记忆，慢慢来）"));
+        assert!(
+            emotional(None, None).contains("[relationship_memories]\n（还没有专属记忆，慢慢来）")
+        );
     }
 
     #[test]
@@ -13979,7 +13993,11 @@ mod tests {
             .find("[user_profile]")
             .expect("the default prompt has the block");
         assert_eq!(&e[..cut], &d[..cut]);
-        assert!(e[cut..].starts_with("[shared_memories]"), "{}", &e[cut..]);
+        assert!(
+            e[cut..].starts_with("[relationship_memories]"),
+            "{}",
+            &e[cut..]
+        );
     }
 
     #[test]
@@ -14124,7 +14142,7 @@ mod tests {
         let f = focused_prompt_of(&warm, None);
         for kept in [
             "[user_profile]\n[基础画像]\n- 住在上海",
-            "[shared_memories]\n- FACT-LINE",
+            "[relationship_memories]\n- FACT-LINE",
             "[relationship]",
             "[mood]",
             "[inner_state]\n- HINT-LINE",
@@ -15414,6 +15432,15 @@ mod tests {
         assert_eq!(
             ask_strip_outcomes(2, Wearer::Female),
             ("脱到只剩内衣", "不脱")
+        );
+    }
+
+    #[test]
+    fn the_limits_block_is_pinned() {
+        assert_eq!(limits_block(&[]), None);
+        assert_eq!(
+            limits_block(&["- 不要叫他宝宝".into(), "- 不要提他的前任".into()]).as_deref(),
+            Some("[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任")
         );
     }
 }
