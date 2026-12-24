@@ -874,6 +874,19 @@ pub struct Tones {
     pub drowsy: f64,
 }
 
+/// One of the deployment's own lines for a chat reply's system prompt
+/// (an entry of `styles` on `[tasks.chat_companion]`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StyleRule {
+    /// The reply tones the line is for, by `Tone::as_str` name. Omitted ⇒
+    /// every tone. Checked by `validate_styles`.
+    #[serde(default)]
+    pub tones: Option<Vec<String>>,
+    /// The line, used with surrounding whitespace trimmed.
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct TaskConfig {
     #[serde(default = "default_model_spec")]
@@ -1084,6 +1097,11 @@ pub struct TaskConfig {
     /// `input_filter`. Absent ⇒ no turn draws. See `Tones`.
     #[serde(default)]
     pub tones: Option<Tones>,
+    /// Lines of the deployment's own for a chat reply's system prompt, by
+    /// reply tone. Read ONLY on `[tasks.chat_companion]`; task-level, no
+    /// per-tier override, like `tones`. See `StyleRule`.
+    #[serde(default)]
+    pub styles: Option<Vec<StyleRule>>,
     // The settings from here to `only_users` are read only on
     // `[tasks.view_extraction]`, where every one but `only_users` is required
     // and none has a default. See `ViewSettings`.
@@ -2426,6 +2444,23 @@ impl ModelConfig {
             .and_then(|t| t.tones)
             .map(|t| t.drowsy)
             .unwrap_or(0.0)
+    }
+
+    /// The trimmed text of each chat_companion task-level `styles` entry
+    /// that is for `tone`, in configuration order. Empty when unset.
+    pub fn chat_styles(&self, tone: eros_engine_core::tone::Tone) -> Vec<&str> {
+        self.tasks
+            .get("chat_companion")
+            .and_then(|t| t.styles.as_deref())
+            .unwrap_or_default()
+            .iter()
+            .filter(|rule| {
+                rule.tones
+                    .as_ref()
+                    .is_none_or(|tones| tones.iter().any(|t| t == tone.as_str()))
+            })
+            .map(|rule| rule.text.trim())
+            .collect()
     }
 
     /// True when the input filter can ever fire (probability > 0.0).
@@ -4101,6 +4136,44 @@ impl ModelConfig {
                 if !v.is_finite() || !(0.0..=1.0).contains(&v) {
                     return Err(format!(
                         "[tasks].{name}.tones.{key}: must be in [0.0, 1.0], got {v}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Boot gate for `styles`: every entry needs a non-blank `text`, and a
+    /// `tones` list, where given, must be non-empty and name known tones.
+    /// Checked on every task that carries the key, in sorted name order, like
+    /// `validate_tones`.
+    pub fn validate_styles(&self) -> Result<(), String> {
+        let mut names: Vec<&String> = self.tasks.keys().collect();
+        names.sort();
+        for name in names {
+            let Some(styles) = &self.tasks[name].styles else {
+                continue;
+            };
+            for (i, rule) in styles.iter().enumerate() {
+                if rule.text.trim().is_empty() {
+                    return Err(format!(
+                        "[tasks].{name}.styles[{i}].text: must not be blank"
+                    ));
+                }
+                let Some(tones) = &rule.tones else {
+                    continue;
+                };
+                if tones.is_empty() {
+                    return Err(format!(
+                        "[tasks].{name}.styles[{i}].tones: empty array — omit the key to mean \"every tone\""
+                    ));
+                }
+                if let Some(t) = tones
+                    .iter()
+                    .find(|t| eros_engine_core::tone::Tone::from_name(t).is_none())
+                {
+                    return Err(format!(
+                        "[tasks].{name}.styles[{i}].tones: unknown tone `{t}`"
                     ));
                 }
             }
@@ -8297,6 +8370,48 @@ prompt_chars = 600
     }
 
     #[test]
+    fn the_example_styles_block_resolves() {
+        use eros_engine_core::tone::Tone;
+        for (file, text) in [
+            (
+                "model_config.d/chat.toml",
+                include_str!("../../../examples/model_config.d/chat.toml"),
+            ),
+            (
+                "model_config.toml",
+                include_str!("../../../examples/model_config.toml"),
+            ),
+        ] {
+            let start = text.find("#styles = [").expect("the example block");
+            let mut block = String::from("[tasks.chat_companion]\nmodel = \"m\"\n");
+            for line in text[start..].lines() {
+                let uncommented = line
+                    .strip_prefix('#')
+                    .unwrap_or_else(|| panic!("{file}: not a comment line: {line:?}"));
+                block.push_str(uncommented);
+                block.push('\n');
+                if line == "#]" {
+                    break;
+                }
+            }
+            let cfg = ModelConfig::from_toml_str(&block)
+                .unwrap_or_else(|e| panic!("{file}: the uncommented block parses: {e}"));
+            assert!(cfg.validate_styles().is_ok(), "{file}");
+            for tone in [Tone::Default, Tone::Emotional] {
+                let styles = cfg.chat_styles(tone);
+                assert_eq!(styles.len(), 1, "{file}: {tone:?}");
+                assert!(
+                    styles[0].starts_with("这是手机上的文字聊天"),
+                    "{file}: {tone:?}"
+                );
+            }
+            for tone in [Tone::Focused, Tone::Erotic, Tone::Mean, Tone::Drowsy] {
+                assert!(cfg.chat_styles(tone).is_empty(), "{file}: {tone:?}");
+            }
+        }
+    }
+
+    #[test]
     fn scene_tasks_are_on_with_a_prompt_alone() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\", \"d3\"]\nretry_depth = 1\nfilter_prompt = \"place her\"\n\
@@ -8908,6 +9023,89 @@ temperature = 0.8
         assert_eq!(cfg.tone_emotional_probability(), 0.0);
         assert_eq!(cfg.tone_focused_probability(), 0.0);
         assert_eq!(cfg.tone_erotic_probability(), 0.0);
+    }
+
+    #[test]
+    fn chat_styles_are_the_entries_for_the_tone_in_order() {
+        use eros_engine_core::tone::Tone;
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\nstyles = [\n\
+             { tones = [\"default\", \"emotional\"], text = \"  A  \" },\n\
+             { text = \"ALL\" },\n\
+             { tones = [\"mean\"], text = \"M\" },\n]\n",
+        )
+        .unwrap();
+        cfg.validate_styles().unwrap();
+        assert_eq!(cfg.chat_styles(Tone::Default), ["A", "ALL"]);
+        assert_eq!(cfg.chat_styles(Tone::Emotional), ["A", "ALL"]);
+        assert_eq!(cfg.chat_styles(Tone::Mean), ["ALL", "M"]);
+        for tone in [Tone::Focused, Tone::Erotic, Tone::Drowsy] {
+            assert_eq!(cfg.chat_styles(tone), ["ALL"], "{tone:?}");
+        }
+    }
+
+    #[test]
+    fn chat_styles_are_empty_without_the_key() {
+        use eros_engine_core::tone::Tone;
+        for src in [
+            "[tasks.pde_decision]\nmodel = \"j\"\n",
+            "[tasks.chat_companion]\nmodel = \"m\"\n",
+            "[tasks.chat_companion]\nmodel = \"m\"\nstyles = []\n",
+        ] {
+            let cfg = ModelConfig::from_toml_str(src).unwrap();
+            cfg.validate_styles().unwrap();
+            for tone in [
+                Tone::Default,
+                Tone::Emotional,
+                Tone::Focused,
+                Tone::Erotic,
+                Tone::Mean,
+                Tone::Drowsy,
+            ] {
+                assert!(cfg.chat_styles(tone).is_empty(), "{src}: {tone:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn styles_on_another_task_are_not_read() {
+        use eros_engine_core::tone::Tone;
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\n\
+             [tasks.chat_voice]\nmodel = \"v\"\nstyles = [{ text = \"V\" }]\n",
+        )
+        .unwrap();
+        assert!(cfg.chat_styles(Tone::Default).is_empty());
+    }
+
+    #[test]
+    fn validate_styles_refuses_blank_text_unknown_and_empty_tones() {
+        let parse = |styles: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"m\"\nstyles = [{styles}]\n"
+            ))
+        };
+        for (styles, want) in [
+            ("{ text = \"  \" }", "chat_companion.styles[0].text"),
+            (
+                "{ tones = [], text = \"A\" }",
+                "styles[0].tones: empty array",
+            ),
+            (
+                "{ text = \"A\" }, { tones = [\"calm\"], text = \"B\" }",
+                "styles[1].tones: unknown tone `calm`",
+            ),
+        ] {
+            let err = parse(styles).unwrap().validate_styles().unwrap_err();
+            assert!(err.contains(want), "{styles}: {err}");
+        }
+        assert!(parse("{ tone = \"default\", text = \"A\" }").is_err());
+        let other = ModelConfig::from_toml_str(
+            "[tasks.chat_voice]\nmodel = \"m\"\nstyles = [{ text = \" \" }]\n",
+        )
+        .unwrap();
+        let err = other.validate_styles().unwrap_err();
+        assert!(err.contains("chat_voice.styles[0].text"), "{err}");
     }
 
     #[test]

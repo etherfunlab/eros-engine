@@ -476,6 +476,14 @@ pub fn roll_nudges(
     }
 }
 
+/// The `[reply_length]` line of each tier, the strictest first: a sentence
+/// ceiling, then after the `，` a character ceiling.
+const LENGTH_TIERS: [&str; 3] = [
+    "最多 1 句，不超过 40 字",
+    "最多 2 句，不超过 80 字",
+    "最多 3 句，不超过 120 字",
+];
+
 /// Reply-length ceilings, rendered as the `[reply_length]` section —
 /// graduated by the affinity-scope composite score (0~1), fixed ceilings
 /// per tier (no ranges: the model reads ordinals, not judgment calls).
@@ -486,11 +494,6 @@ fn length_rule(
     scope: AffinityScope,
     reply_mode: Option<ReplyMode>,
 ) -> &'static str {
-    const TIERS: [&str; 3] = [
-        "最多 1 句，不超过 40 字",
-        "最多 2 句，不超过 80 字",
-        "最多 3 句，不超过 120 字",
-    ];
     let score = affinity.and_then(|a| scope.length_score(a)).unwrap_or(0.0);
     let mut tier: usize = if score < 0.25 {
         0
@@ -502,7 +505,37 @@ fn length_rule(
     if reply_mode == Some(ReplyMode::Listen) {
         tier = tier.saturating_sub(1);
     }
-    TIERS[tier]
+    LENGTH_TIERS[tier]
+}
+
+/// Append the deployment's style lines for the reply's tone, each on its own
+/// line, to a built system prompt that still ends on its `[output]` line.
+/// With at least one, `[reply_length]` keeps its character ceiling only.
+pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
+    if styles.is_empty() {
+        return;
+    }
+    // The block is the earliest `[reply_length]` whose next line is a tier and
+    // nothing more; later text may quote one.
+    let block = LENGTH_TIERS
+        .iter()
+        .filter_map(|tier| {
+            let long = format!("[reply_length]\n{tier}");
+            let (at, _) = system_prompt.match_indices(&long).find(|(at, _)| {
+                let rest = &system_prompt[at + long.len()..];
+                rest.is_empty() || rest.starts_with('\n')
+            })?;
+            let (_, chars) = tier.split_once('，')?;
+            Some((at, long.len(), chars))
+        })
+        .min_by_key(|(at, ..)| *at);
+    if let Some((at, len, chars)) = block {
+        system_prompt.replace_range(at..at + len, &format!("[reply_length]\n{chars}"));
+    }
+    for style in styles {
+        system_prompt.push('\n');
+        system_prompt.push_str(style);
+    }
 }
 
 /// Iron rule ① per reply mode (spec 2026-09-13 §3.4). One move named per
@@ -6741,6 +6774,188 @@ mod tests {
         let mut a = fixture_affinity();
         (a.trust, a.intrigue, a.intimacy, a.tension) = (trust, trust, intimacy, intimacy);
         a
+    }
+
+    fn styled_default(persona: &CompanionPersona, a: &Affinity, scope: AffinityScope) -> String {
+        build_prompt(
+            persona,
+            &[],
+            &[],
+            Some(a),
+            &[],
+            None,
+            None,
+            &[],
+            scope,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        )
+    }
+
+    fn output_line(prompt: &str) -> &str {
+        prompt
+            .lines()
+            .find(|l| l.starts_with("[output]"))
+            .expect("the prompt has an [output] line")
+    }
+
+    #[test]
+    fn no_style_leaves_the_prompt_as_built() {
+        let built = [
+            styled_default(
+                &fixture_persona(),
+                &fixture_affinity(),
+                AffinityScope::full(),
+            ),
+            emotional(None, None),
+        ];
+        for prompt in built {
+            let mut p = prompt.clone();
+            apply_styles(&mut p, &[]);
+            assert_eq!(p, prompt);
+        }
+    }
+
+    #[test]
+    fn styles_follow_the_output_line_in_order() {
+        let mut p = styled_default(
+            &fixture_persona(),
+            &fixture_affinity(),
+            AffinityScope::full(),
+        );
+        let output = output_line(&p).to_string();
+        assert!(p.ends_with(&output), "{p}");
+        apply_styles(&mut p, &["甲", "乙"]);
+        assert!(p.ends_with(&format!("{output}\n甲\n乙")), "{p}");
+    }
+
+    #[test]
+    fn a_styled_reply_keeps_the_character_ceiling_only() {
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        for (scope, long, short) in [
+            (
+                AffinityScope::none(),
+                "最多 1 句，不超过 40 字",
+                "不超过 40 字",
+            ),
+            (
+                AffinityScope::bond(),
+                "最多 2 句，不超过 80 字",
+                "不超过 80 字",
+            ),
+            (
+                AffinityScope::chemistry(),
+                "最多 3 句，不超过 120 字",
+                "不超过 120 字",
+            ),
+        ] {
+            let mut p = styled_default(&fixture_persona(), &a, scope);
+            assert!(p.contains(&format!("[reply_length]\n{long}")), "{p}");
+            apply_styles(&mut p, &["甲"]);
+            assert!(p.contains(&format!("[reply_length]\n{short}")), "{p}");
+            assert!(!p.contains("最多 "), "{p}");
+        }
+
+        let focused = build_focused_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::full(),
+            None,
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        for mut p in [emotional(None, None), focused] {
+            apply_styles(&mut p, &["甲"]);
+            assert!(p.contains("[reply_length]\n不超过 40 字"), "{p}");
+        }
+    }
+
+    #[test]
+    fn the_sentence_ceiling_goes_only_from_reply_length() {
+        let mut persona = fixture_persona();
+        set_meta(
+            &mut persona,
+            "backstory",
+            serde_json::json!("最多 3 句，不超过 120 字"),
+        );
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let mut p = styled_default(&persona, &a, AffinityScope::chemistry());
+        assert_eq!(p.matches("最多 3 句，不超过 120 字").count(), 2, "{p}");
+        apply_styles(&mut p, &["甲"]);
+        assert_eq!(p.matches("最多 3 句，不超过 120 字").count(), 1, "{p}");
+        assert!(p.contains("[reply_length]\n不超过 120 字"), "{p}");
+    }
+
+    #[test]
+    fn the_rewrite_takes_the_block_and_not_a_later_copy() {
+        let copy = "[reply_length]\n最多 1 句，不超过 40 字";
+        let message = quoted("user", copy, 0);
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let mut p = build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            Some(&a),
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::bond(),
+            &[],
+            None,
+            None,
+            Some(&message),
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        let block = "[reply_length]\n最多 2 句，不超过 80 字";
+        assert!(p.find(block).unwrap() < p.find(copy).unwrap(), "{p}");
+        apply_styles(&mut p, &["甲"]);
+        assert!(p.contains("[reply_length]\n不超过 80 字\n"), "{p}");
+        assert!(!p.contains(block), "{p}");
+        assert!(p.contains(copy), "{p}");
+    }
+
+    #[test]
+    fn a_line_that_only_starts_like_a_tier_is_left_alone() {
+        let mut p = String::from("x\n[reply_length]\n最多 1 句，不超过 40 字（含标点）\n[output]y");
+        apply_styles(&mut p, &["甲"]);
+        assert_eq!(
+            p,
+            "x\n[reply_length]\n最多 1 句，不超过 40 字（含标点）\n[output]y\n甲"
+        );
     }
 
     fn persona_with_gender(gender: &str) -> CompanionPersona {
