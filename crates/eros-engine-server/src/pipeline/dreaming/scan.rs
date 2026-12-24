@@ -2088,19 +2088,45 @@ pub(crate) mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_shrunk_rewrite_of_a_long_arc_is_retried_inside_its_window(pool: PgPool) {
-        let (short, fits) = (arc_of(500), arc_of(700));
-        let (rel, state, llm) = arc_replies(&pool, &[&short, &fits]).await;
+    /// A stored arc of 890 chars, which puts the lower bound at 623.
+    async fn seed_long_arc(pool: &PgPool, instance: Uuid) {
         sqlx::query(
             "INSERT INTO engine.relationship_arcs (instance_id, opening, arc, folded_through) \
              VALUES ($1, '开场', $2, '2026-08-01T00:00:00Z')",
         )
-        .bind(rel.instance)
+        .bind(instance)
         .bind("旧".repeat(890))
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn two_different_refusals_keep_the_first_reason(pool: PgPool) {
+        let (long, short) = (arc_of(1_000), arc_of(500));
+        let (rel, state, llm) = arc_replies(&pool, &[&long, &short]).await;
+        seed_long_arc(&pool, rel.instance).await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        let arc = ArcRepo { pool: &pool }.load(rel.instance).await.unwrap();
+        assert_eq!(arc.unwrap().arc, "旧".repeat(890));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "rejected".to_string(),
+                Some("too_long".to_string()),
+                Some("gen-arc-2".to_string())
+            )
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_shrunk_rewrite_of_a_long_arc_is_retried_inside_its_window(pool: PgPool) {
+        let (short, fits) = (arc_of(500), arc_of(700));
+        let (rel, state, llm) = arc_replies(&pool, &[&short, &fits]).await;
+        seed_long_arc(&pool, rel.instance).await;
 
         rewrite_arc(&state, rel.instance, false).await;
 

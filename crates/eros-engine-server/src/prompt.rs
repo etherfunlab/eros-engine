@@ -4447,6 +4447,13 @@ pub(crate) fn arc_rewrite_user_message(
     for (range, summary) in episodes {
         out.push_str(&format!("[{range}] {summary}\n"));
     }
+    out.push('\n');
+    out.push_str(&arc_window_line(window));
+    out
+}
+
+/// The sentence that states a call's length window.
+fn arc_window_line(window: (usize, usize)) -> String {
     let (lower, upper) = window;
     let target = arc_target(window);
     let at_least = if lower > 0 {
@@ -4454,10 +4461,7 @@ pub(crate) fn arc_rewrite_user_message(
     } else {
         String::new()
     };
-    out.push_str(&format!(
-        "\n【字数】这一版{at_least}不超过 {upper} 字，尽量写在 {target} 字以内。"
-    ));
-    out
+    format!("【字数】这一版{at_least}不超过 {upper} 字，尽量写在 {target} 字以内。")
 }
 
 /// The length an arc rewrite aims at, inside its `(lower, upper)` window.
@@ -4466,7 +4470,8 @@ fn arc_target((lower, upper): (usize, usize)) -> usize {
 }
 
 /// The one follow-up to an arc rewrite the guard refused: what was wrong, with
-/// its numbers. `arc_len` and `opening_len` measure the refused reply.
+/// its numbers, then the window again. `arc_len` and `opening_len` measure the
+/// refused reply.
 pub(crate) fn arc_retry_message(
     reject: &ArcReject,
     arc_len: usize,
@@ -4474,7 +4479,7 @@ pub(crate) fn arc_retry_message(
     window: (usize, usize),
 ) -> String {
     let (lower, upper) = window;
-    match reject {
+    let correction = match reject {
         ArcReject::TooLong => {
             let target = arc_target(window);
             format!(
@@ -4497,7 +4502,8 @@ pub(crate) fn arc_retry_message(
                  只写这段关系是怎么开始的，重写一版，输出格式不变。"
             )
         }
-    }
+    };
+    format!("{correction}\n{}", arc_window_line(window))
 }
 
 /// Schema description used in `extract_character_insights_prompt`. Mirrors the
@@ -4673,6 +4679,19 @@ mod tests {
         assert!(
             long.contains("opening 有 180 字，超过了 150 字的上限"),
             "{long}"
+        );
+        for message in [too_long, shrunk, missing, long] {
+            assert!(
+                message.ends_with(
+                    "\n【字数】这一版不少于 623 字、不超过 900 字，尽量写在 683 字以内。"
+                ),
+                "{message}"
+            );
+        }
+        let open = arc_retry_message(&ArcReject::TooLong, 1000, None, (0, 900));
+        assert!(
+            open.ends_with("\n【字数】这一版不超过 900 字，尽量写在 600 字以内。"),
+            "{open}"
         );
     }
 
