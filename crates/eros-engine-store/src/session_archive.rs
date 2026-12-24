@@ -74,40 +74,36 @@ impl<'a> SessionArchiveRepo<'a> {
     ///
     /// `companion_affinity_events` goes with its parent through the existing
     /// ON DELETE CASCADE — accepted, not worked around. The audit tables an
-    /// operator needs (`companion_decision_events`, `character_insights_events`,
-    /// `user_insights_events`, `chat_vision_events`, `chat_images_events`) hold
-    /// `session_id` without a foreign key and are untouched; with the
-    /// transcript now surviving too, those records still point at something
-    /// readable.
+    /// operator needs (`companion_decision_events`, `chat_vision_events`,
+    /// `chat_images_events`) hold `session_id` without a foreign key and are
+    /// untouched; with the transcript now surviving too, those records still
+    /// point at something readable.
     ///
     /// `persona_story_insights.digest` is cleared, not the row: the row's
     /// other columns (`occupation`, `city`, `life_rhythm`, ...) are the
     /// persona's own typed life base, live only in this one row, and deleting
     /// it would take them with it. `digest` is the one column that is instead
-    /// conversation-derived and re-injected into every later reply, so it
-    /// gets the same treatment as `character_insights` above without taking
-    /// the rest of the row's life facts with it.
+    /// conversation-derived and injected into every later reply, so it is
+    /// emptied without taking the rest of the row's life facts with it.
     ///
-    /// The `character_insights` delete, the `user_insights` delete, and the
-    /// `persona_story_insights` update are all keyed on `instance_id` alone,
-    /// unlike the two `user_id + instance_id` deletes above them. That's safe:
-    /// `persona_instances.owner_uid` is never updated anywhere in this
-    /// workspace (only ever set once, at INSERT), so the instance identifies
-    /// its owner for the entire life of the row and there is no window in
-    /// which `instance_id` alone could resolve to the wrong relationship.
+    /// The scene state delete, the scanner's deletes and the digest update are
+    /// all keyed on `instance_id` alone, unlike the `user_id + instance_id`
+    /// deletes. That's safe: `persona_instances.owner_uid` is never updated
+    /// anywhere in this workspace (only ever set once, at INSERT), so the
+    /// instance identifies its owner for the entire life of the row and there
+    /// is no window in which `instance_id` alone could resolve to the wrong
+    /// relationship.
     ///
     /// The relationship scanner's products go too: the scan state (cursor,
     /// pending count, claim), the episodes, the arc and the journal, all keyed
-    /// on `instance_id` alone, which is safe for the reason above. The state
-    /// row is deleted
-    /// first: the scanner's claim-guarded writes read it `FOR KEY SHARE`, so a
-    /// write in flight finishes before the deletes after it, and one that comes
-    /// later finds no row and writes nothing. `relationship_scan_events` stays,
-    /// counts and ids only.
+    /// on `instance_id` alone. The state row is deleted first: the scanner's
+    /// claim-guarded writes read it `FOR KEY SHARE`, so a write in flight
+    /// finishes before the deletes after it, and one that comes later finds no
+    /// row and writes nothing. `relationship_scan_events` stays, counts and ids
+    /// only.
     ///
     /// The instance's scene state (`chat_scene_state`: her place and her last
-    /// outfit) goes too, keyed on `instance_id` alone for the same reason; a
-    /// place or outfit write in flight is deleted with the rest, and a later
+    /// outfit) goes too, keyed on `instance_id` alone; a place or outfit write in flight is deleted with the rest, and a later
     /// one finds the session archived and writes nothing.
     ///
     /// The evidence its sessions gave the user's views is deleted
@@ -223,24 +219,10 @@ impl<'a> SessionArchiveRepo<'a> {
         .execute(&mut *tx)
         .await?;
 
-        sqlx::query("DELETE FROM engine.character_insights WHERE instance_id = $1")
-            .bind(instance_id)
-            .execute(&mut *tx)
-            .await?;
-
         // Where she is and what she last wore are this relationship's record
         // too: a new conversation on the instance starts without them (spec
         // 2026-12-04-turn-facts-and-scene-state-design.md §6.5).
         sqlx::query("DELETE FROM engine.chat_scene_state WHERE instance_id = $1")
-            .bind(instance_id)
-            .execute(&mut *tx)
-            .await?;
-
-        // user_insights is character_insights' counterpart: the same
-        // per-relationship, record-only profile but of the real user rather
-        // than the persona. Same key, same treatment, deleted alongside it so
-        // both sides of the relationship go cold together.
-        sqlx::query("DELETE FROM engine.user_insights WHERE instance_id = $1")
             .bind(instance_id)
             .execute(&mut *tx)
             .await?;
@@ -267,8 +249,7 @@ impl<'a> SessionArchiveRepo<'a> {
         // life base (occupation, city, ...), which lives only here — deleting
         // the row would take those with it. Only `digest` is this
         // relationship's record: it is conversation-derived and injected into
-        // every subsequent reply, the same property that justifies deleting
-        // character_insights above. Clearing it is enough on its own:
+        // every subsequent reply. Clearing it is enough on its own:
         // fetch_stories_context returns early on a blank digest before it
         // ever reads persona_story_memories, so the episode recall built up
         // during this relationship stops being injected too.
@@ -288,7 +269,6 @@ mod tests {
     use crate::chat::ChatRepo;
     use crate::scene_state::SceneStateRepo;
     use crate::testutil::{seed_chat_message, seed_erasure, seed_persona_instance, seed_session};
-    use crate::user_insight::{UserInsightEventInsert, UserInsightEventRepo, UserInsightRepo};
     use crate::user_view::UserViewRepo;
     use chrono::{DateTime, TimeZone, Utc};
     use eros_engine_core::views::{Level, Rule};
@@ -421,15 +401,6 @@ mod tests {
         .await
         .unwrap();
 
-        sqlx::query(
-            "INSERT INTO engine.character_insights (instance_id, location) \
-             VALUES ($1, 'the office')",
-        )
-        .bind(instance_id)
-        .execute(pool)
-        .await
-        .unwrap();
-
         session_id
     }
 
@@ -513,14 +484,6 @@ mod tests {
         )
         .await;
         assert_eq!(profile_memories, 1, "profile-layer memories must survive");
-
-        let insights = count(
-            &pool,
-            "SELECT count(*) FROM engine.character_insights WHERE instance_id = $1",
-            instance_id,
-        )
-        .await;
-        assert_eq!(insights, 0, "character insights are deleted");
     }
 
     /// Where she is and what she wore belong to the relationship: archiving
@@ -597,74 +560,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tombs, 0);
-    }
-
-    /// `user_insights` is `character_insights`' counterpart — same key, same
-    /// per-relationship record-only shape, same treatment: archiving deletes
-    /// it too. But `user_insights_events` and `user_insights_snapshot` are
-    /// append-only audit trails, exactly like `character_insights_events` /
-    /// `character_insights_snapshot`, and must survive; this is the assertion
-    /// that catches a future change turning the counterpart delete into
-    /// something broader than it should be.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn deletes_user_insights_but_keeps_its_audit_trail(pool: PgPool) {
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        seed_relationship(&pool, user_id, instance_id).await;
-
-        UserInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({ "occupation": "vet tech" }),
-            )
-            .await
-            .unwrap();
-
-        UserInsightEventRepo { pool: &pool }
-            .record(UserInsightEventInsert {
-                run_id: Uuid::new_v4(),
-                instance_id,
-                session_id: None,
-                message_id: None,
-                stage: "extraction",
-                status: "ok",
-                payload: Some(serde_json::json!({ "facts": [] })),
-                generation_id: None,
-            })
-            .await
-            .unwrap();
-
-        SessionArchiveRepo { pool: &pool }
-            .archive_relationship(user_id, instance_id)
-            .await
-            .unwrap();
-
-        let insights = count(
-            &pool,
-            "SELECT count(*) FROM engine.user_insights WHERE instance_id = $1",
-            instance_id,
-        )
-        .await;
-        assert_eq!(insights, 0, "user insights are deleted");
-
-        let events = count(
-            &pool,
-            "SELECT count(*) FROM engine.user_insights_events WHERE instance_id = $1",
-            instance_id,
-        )
-        .await;
-        assert_eq!(events, 1, "the user insights audit trail must survive");
-
-        let snapshots = count(
-            &pool,
-            "SELECT count(*) FROM engine.user_insights_snapshot WHERE instance_id = $1",
-            instance_id,
-        )
-        .await;
-        assert_eq!(
-            snapshots, 1,
-            "the user insights snapshot history must survive"
-        );
     }
 
     /// One row in each Memory 2.0 table for `instance_id`.
@@ -1042,16 +937,6 @@ mod tests {
             1,
             "the other instance's affinity row must survive"
         );
-        assert_eq!(
-            count(
-                &pool,
-                "SELECT count(*) FROM engine.character_insights WHERE instance_id = $1",
-                instance_b,
-            )
-            .await,
-            1,
-            "the other instance's character insight row must survive"
-        );
     }
 
     /// The API-facing choke point. Every entry-point guard resolves a session
@@ -1126,9 +1011,8 @@ mod tests {
     }
 
     /// The story digest is instance-keyed and injected into every subsequent
-    /// reply, so it survives the archive the same way `character_insights`
-    /// used to — clearing it is the fifth statement. `persona_story_events`
-    /// and `persona_story_memories` are the persona's own life, not this
+    /// reply, so the archive clears it. `persona_story_events` and
+    /// `persona_story_memories` are the persona's own life, not this
     /// relationship's record, so they must survive; that pair is the
     /// assertion that catches someone later "tidying" the UPDATE into a
     /// DELETE.

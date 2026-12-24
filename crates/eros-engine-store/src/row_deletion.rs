@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Row tombstones (`engine.row_deletions`), ids only: one per extracted memory
-//! or ledger fact its owner deleted, and one per view removed. Mirrors read them
+//! its owner deleted, and one per view removed. Mirrors read them
 //! through `GET /svc/v1/rows/deletions` (spec
 //! 2026-11-10-row-deletion-and-deletion-stream-design.md §4).
 
@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 /// The kind of row a tombstone stands for.
 pub const KIND_MEMORY: &str = "memory";
-pub const KIND_FACT: &str = "fact";
 pub const KIND_VIEW: &str = "view";
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
@@ -35,21 +34,6 @@ impl RowDeletionRepo<'_> {
         sqlx::query("INSERT INTO engine.row_deletions (kind, id) VALUES ($1, $2)")
             .bind(kind)
             .bind(id)
-            .execute(&mut **tx)
-            .await?;
-        Ok(())
-    }
-
-    /// Record several deleted rows of one kind inside the transaction that
-    /// deletes them.
-    pub async fn insert_many_in_tx(
-        tx: &mut Transaction<'_, Postgres>,
-        kind: &str,
-        ids: &[Uuid],
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO engine.row_deletions (kind, id) SELECT $1, unnest($2::uuid[])")
-            .bind(kind)
-            .bind(ids)
             .execute(&mut **tx)
             .await?;
         Ok(())
@@ -99,10 +83,10 @@ mod tests {
         let t2 = Utc.with_ymd_and_hms(2026, 11, 10, 9, 0, 0).unwrap();
         let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
         ids.sort();
-        tombstone(&pool, KIND_FACT, ids[1], t1).await;
+        tombstone(&pool, KIND_VIEW, ids[1], t1).await;
         tombstone(&pool, KIND_MEMORY, ids[0], t1).await;
         let late = Uuid::new_v4();
-        tombstone(&pool, KIND_FACT, late, t2).await;
+        tombstone(&pool, KIND_VIEW, late, t2).await;
 
         let repo = RowDeletionRepo { pool: &pool };
         let page = repo

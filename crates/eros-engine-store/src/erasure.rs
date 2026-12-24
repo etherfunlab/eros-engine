@@ -5,8 +5,7 @@
 //!
 //! The tombstone also means the user is gone: every write that derives
 //! something about a user checks it and writes nothing for an erased one
-//! (`session_archive::lock_live_session`, `HumanFactRepo::upsert_run`,
-//! `ProfileStateRepo::bump`, `ScanStateRepo::bump`,
+//! (`session_archive::lock_live_session`, `ScanStateRepo::bump`,
 //! `user_metadata::move_fame_in_tx`, the views reader's claim and history skip
 //! (`user_view`) and the backfill's row selection). Chat history the caller
 //! keeps is therefore never derived from again.
@@ -41,9 +40,9 @@ pub struct EraseReport {
 
 const BY_USER: &str = "user_id = $1";
 const BY_OWNER: &str = "owner_uid = $1";
-/// The insight chains key on the instance alone, so they are reachable only
+/// These rows are keyed on the instance alone, so they are reachable only
 /// while the instance row exists; the engine archives instances rather than
-/// deleting them, and a caller that deletes one first orphans its chain.
+/// deleting them, and a caller that deletes one first orphans its rows.
 const BY_INSTANCE: &str = "instance_id IN (SELECT id FROM engine.persona_instances \
                            WHERE owner_uid = $1)";
 
@@ -61,20 +60,11 @@ const BY_MESSAGE: &str = "message_id IN (SELECT m.id FROM engine.chat_messages m
 /// user. Children precede their parents so a cascade never removes rows the
 /// report should have counted.
 const DERIVED: &[(&str, &str)] = &[
-    // The state row is the lock anchor that serializes this erase against an
-    // in-flight profile write (`HumanInsightRepo::write_halves_if_claimed` and
-    // its siblings write under a `FOR UPDATE` on it). It must be deleted first: the delete
-    // waits for a write that holds the lock, and the `human_insights` delete
-    // below then removes the row that write committed.
-    ("human_profile_state", BY_USER),
     // Fame and every other per-user fact (spec 2026-12-19-fame-design.md §3).
     ("user_metadata", BY_USER),
     // After `user_metadata`: that delete waits for a views run in flight, and
     // this then removes what it wrote. Evidence goes with its view.
     ("user_views", BY_USER),
-    ("human_facts", BY_USER),
-    ("human_insights", BY_USER),
-    ("human_insights_snapshot", BY_USER),
     // Frozen history of the retired profile table; no writer remains, but rows
     // written before it was retired are still attributed to their user.
     ("companion_insights_snapshot", BY_USER),
@@ -93,12 +83,6 @@ const DERIVED: &[(&str, &str)] = &[
     ("persona_philia_events", BY_PAIR),
     ("persona_philias", BY_PAIR),
     ("persona_friths", BY_PAIR),
-    ("user_insights", BY_INSTANCE),
-    ("user_insights_snapshot", BY_INSTANCE),
-    // The persona's side of the same relationship, extracted from the same
-    // conversation.
-    ("character_insights", BY_INSTANCE),
-    ("character_insights_snapshot", BY_INSTANCE),
     // Where she is and what she last wore.
     ("chat_scene_state", BY_INSTANCE),
     // The relationship scanner's products. The state row goes first among
@@ -131,12 +115,6 @@ struct Blank {
 /// generated summary is text.
 const BLANKS: &[Blank] = &[
     Blank {
-        table: "human_insights_events",
-        clear: "payload = NULL",
-        scope: BY_USER,
-        carries_content: "payload IS NOT NULL",
-    },
-    Blank {
         table: "companion_decision_events",
         clear: "payload = NULL",
         scope: BY_USER,
@@ -161,18 +139,6 @@ const BLANKS: &[Blank] = &[
         clear: "vision = NULL, image_url = '', last_failure = NULL",
         scope: BY_USER,
         carries_content: "vision IS NOT NULL OR image_url <> '' OR last_failure IS NOT NULL",
-    },
-    Blank {
-        table: "user_insights_events",
-        clear: "payload = NULL",
-        scope: BY_INSTANCE,
-        carries_content: "payload IS NOT NULL",
-    },
-    Blank {
-        table: "character_insights_events",
-        clear: "payload = NULL",
-        scope: BY_INSTANCE,
-        carries_content: "payload IS NOT NULL",
     },
     Blank {
         table: "chat_scene_events",
@@ -301,21 +267,14 @@ impl ErasureRepo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::human_fact::{FactInput, FactSource, HumanFactRepo};
-    use crate::human_insight::{HumanInsightRepo, ProjectedColumns};
     use crate::memory::{MemoryLayer, MemoryRepo};
-    use crate::profile_state::ProfileStateRepo;
     use crate::testutil::{seed_chat_message, seed_chat_session};
     use chrono::TimeZone;
 
     /// Derived tables an erasure empties, each with the predicate that scopes a
     /// row to user `$1`. Written out here independently of the implementation.
     const ERASED_TABLES: &[(&str, &str)] = &[
-        ("human_facts", "user_id = $1"),
-        ("human_insights", "user_id = $1"),
-        ("human_insights_snapshot", "user_id = $1"),
         ("companion_insights_snapshot", "user_id = $1"),
-        ("human_profile_state", "user_id = $1"),
         ("user_metadata", "user_id = $1"),
         ("user_views", "user_id = $1"),
         ("companion_memories", "user_id = $1"),
@@ -337,22 +296,6 @@ mod tests {
         (
             "persona_friths",
             "a_instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-        ),
-        (
-            "user_insights",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-        ),
-        (
-            "user_insights_snapshot",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-        ),
-        (
-            "character_insights",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-        ),
-        (
-            "character_insights_snapshot",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
         ),
         (
             "chat_scene_state",
@@ -380,11 +323,6 @@ mod tests {
     /// predicate that is true while the row still carries content).
     const KEPT_TABLES: &[(&str, &str, &str)] = &[
         (
-            "human_insights_events",
-            "user_id = $1",
-            "payload IS NOT NULL",
-        ),
-        (
             "companion_decision_events",
             "user_id = $1",
             "payload IS NOT NULL",
@@ -399,16 +337,6 @@ mod tests {
             "chat_vision_events",
             "user_id = $1",
             "vision IS NOT NULL OR image_url <> '' OR last_failure IS NOT NULL",
-        ),
-        (
-            "user_insights_events",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-            "payload IS NOT NULL",
-        ),
-        (
-            "character_insights_events",
-            "instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
-            "payload IS NOT NULL",
         ),
         (
             "chat_scene_events",
@@ -433,13 +361,37 @@ mod tests {
         ),
     ];
 
+    #[test]
+    fn the_erase_lists_name_no_retired_table() {
+        let retired = [
+            "human_facts",
+            "human_insights",
+            "human_profile_state",
+            "user_insights",
+            "character_insights",
+        ];
+        let listed = DERIVED
+            .iter()
+            .map(|(table, _)| *table)
+            .chain(BLANKS.iter().map(|b| b.table));
+        for table in listed {
+            assert!(
+                !retired.iter().any(|prefix| table.starts_with(prefix)),
+                "{table} is retired"
+            );
+        }
+        assert_eq!(DERIVED[0].0, "user_metadata");
+        assert_eq!(DERIVED[1].0, "user_views");
+        assert!(DERIVED
+            .iter()
+            .any(|(table, _)| *table == "companion_insights_snapshot"));
+    }
+
     /// Binds a seed statement's four ids; every statement ends in `FROM p`.
     const IDS: &str = "(SELECT $1::uuid AS u, $2::uuid AS i, $3::uuid AS s, $4::uuid AS m) p";
 
     /// Rows that need no repo: one per table, each carrying content.
     const SEEDS: &[&str] = &[
-        "INSERT INTO engine.human_insights_snapshot (user_id, snapshot, captured_at) \
-         SELECT p.u, '{\"interests\":[\"jazz\"]}', now()",
         "INSERT INTO engine.companion_insights_snapshot (user_id, insights, training_level, captured_at) \
          SELECT p.u, '{\"interests\":[\"jazz\"]}', 0.5, now()",
         "INSERT INTO engine.user_metadata (user_id, fame) SELECT p.u, 0.5",
@@ -481,22 +433,10 @@ mod tests {
          INSERT INTO engine.persona_philia_events \
              (a_instance_id, b_instance_id, content, verdict, state_after) \
          SELECT (SELECT a_instance_id FROM f), (SELECT b_instance_id FROM f), 'tea', '{}', '{}'",
-        "INSERT INTO engine.user_insights (instance_id, location) SELECT p.i, 'Lisbon'",
-        "INSERT INTO engine.character_insights (instance_id, location) SELECT p.i, 'Porto'",
-        "INSERT INTO engine.character_insights_snapshot (instance_id, snapshot, captured_at) \
-         SELECT p.i, '{\"location\":\"Porto\"}', now()",
-        "INSERT INTO engine.user_insights_snapshot (instance_id, snapshot, captured_at) \
-         SELECT p.i, '{\"location\":\"Lisbon\"}', now()",
-        "INSERT INTO engine.user_insights_events (run_id, instance_id, stage, status, payload) \
-         SELECT gen_random_uuid(), p.i, 'extraction', 'ok', '{\"raw\":\"x\"}'",
-        "INSERT INTO engine.character_insights_events (run_id, instance_id, stage, status, payload) \
-         SELECT gen_random_uuid(), p.i, 'extraction', 'ok', '{\"raw\":\"x\"}'",
         "INSERT INTO engine.chat_scene_events (instance_id, role, status, scene, payload) \
          SELECT p.i, 'secretary', 'ok', 'at home', '{\"user\":\"x\"}'",
         "INSERT INTO engine.chat_scene_state (instance_id, place, place_at, place_turn_at) \
          SELECT p.i, 'at home', now(), now()",
-        "INSERT INTO engine.human_insights_events (run_id, user_id, stage, status, payload) \
-         SELECT gen_random_uuid(), p.u, 'facts', 'ok', '{\"facts\":[\"x\"]}'",
         "INSERT INTO engine.companion_decision_events (run_id, user_id, status, payload) \
          SELECT gen_random_uuid(), p.u, 'ok', '{\"action\":\"reply\"}'",
         "INSERT INTO engine.chat_images_events \
@@ -538,52 +478,6 @@ mod tests {
         "INSERT INTO engine.relationship_scan_events (instance_id, kind, status) \
          SELECT p.i, 'scan', 'ok'",
     ];
-
-    /// A profile write that holds the state row's lock when the erase starts is
-    /// not lost to it: the erase waits, then deletes the row the write
-    /// committed.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn erase_waits_for_an_in_flight_profile_write_and_removes_what_it_wrote(pool: PgPool) {
-        let user = Uuid::new_v4();
-        let state = ProfileStateRepo { pool: &pool };
-        state.bump(user, 1).await.unwrap();
-        assert!(state
-            .claim(user, std::time::Duration::from_secs(600))
-            .await
-            .unwrap()
-            .is_some());
-
-        // The rebuild's side: the claimed row locked, the profile not yet committed.
-        let mut write = pool.begin().await.unwrap();
-        sqlx::query("SELECT user_id FROM engine.human_profile_state WHERE user_id = $1 FOR UPDATE")
-            .bind(user)
-            .fetch_one(&mut *write)
-            .await
-            .unwrap();
-
-        let erase = tokio::spawn({
-            let pool = pool.clone();
-            async move { ErasureRepo { pool: &pool }.erase_user(user).await }
-        });
-        crate::testutil::wait_for_lock_wait(&pool).await;
-        assert!(!erase.is_finished(), "the erase waits for the write");
-
-        sqlx::query("INSERT INTO engine.human_insights (user_id, interests) VALUES ($1, '{jazz}')")
-            .bind(user)
-            .execute(&mut *write)
-            .await
-            .unwrap();
-        write.commit().await.unwrap();
-
-        let report = erase.await.unwrap().unwrap();
-        assert_eq!(report.deleted["human_insights"], 1);
-        assert_eq!(report.deleted["human_profile_state"], 1);
-        assert!(HumanInsightRepo { pool: &pool }
-            .load(user)
-            .await
-            .unwrap()
-            .is_none());
-    }
 
     /// A views run that holds the user's `user_metadata` row when the erase
     /// starts is not lost to it: the erase waits, then deletes what the run
@@ -765,37 +659,6 @@ mod tests {
                 .await
                 .unwrap();
 
-        HumanFactRepo { pool }
-            .upsert_run(
-                user,
-                &[FactInput {
-                    content: "likes jazz".into(),
-                    category: "preference".into(),
-                    domain: "hobby".into(),
-                    evidence_type: "explicit_statement".into(),
-                    temporality: "current".into(),
-                    persistence: "stable".into(),
-                    confidence: "high".into(),
-                }],
-                &FactSource {
-                    session_id: Some(session),
-                    message_id: Some(message),
-                    run_id: Some(Uuid::new_v4()),
-                },
-            )
-            .await
-            .unwrap();
-        HumanInsightRepo { pool }
-            .replace_profile(
-                user,
-                &ProjectedColumns {
-                    interests: vec!["jazz".into()],
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        ProfileStateRepo { pool }.bump(user, 1).await.unwrap();
         let memories = MemoryRepo { pool };
         let embedding = vec![0.0f32; 512];
         for (layer, owner_instance) in [
