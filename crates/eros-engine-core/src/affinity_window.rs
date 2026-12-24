@@ -62,8 +62,9 @@ pub enum LineTurn {
 }
 
 /// One turn's line math, each line by its own `LineTurn`. `nudges` are the
-/// engine's rule deltas: they take the line's tier decay and no weight, and
-/// wait in `pending` until the line closes. `raw`, `committed`, `pending` and
+/// engine's rule deltas and take no weight: a close adds them to the weighted
+/// raw score before decay, and any other turn holds them in `pending` under the
+/// line's tier decay. `raw`, `committed`, `pending` and
 /// the penalty mean what they do on `grade_turn`'s outcome. Pure; the caller
 /// owns clamping and persistence.
 #[allow(clippy::too_many_arguments)]
@@ -80,26 +81,22 @@ pub fn grade_windowed(
     let (bond_read, chem_read) = line_reads(a, t);
 
     let axis = |line: &LineRead, turn: LineTurn, g: i8, nudge: f64, pend: f64| -> AxisTurn {
-        // The verdict at one turn's worth: its raw score, real score and
-        // assessed penalty.
-        let judged = |g: i8| {
-            let r = line.judge_raw(g, boost, t);
-            let (rho, charged) = line.real(r, g, t);
-            (r, rho, charged)
-        };
-        // The nudge under the line's decay.
+        // A held nudge, under the line's decay.
         let damped = line.decay * nudge;
         match turn {
             LineTurn::Held => (nudge, 0.0, pend + damped, 0.0),
             LineTurn::Close { weight, .. } => {
-                let (r, rho, charged) = judged(g);
-                let (committed, pend) = gate(weight * rho + damped, pend, t);
-                (weight * r + nudge, committed, pend, weight * charged)
+                let r = weight * line.judge_raw(g, boost, t) + nudge;
+                let p = weight * line.penalty(g, t);
+                let (committed, pend) = gate(line.real(r, p), pend, t);
+                (r, committed, pend, p)
             }
             LineTurn::Alone { gains } => {
-                let (r, rho, charged) = judged(if gains { g } else { g.min(0) });
-                let (committed, held) = gate(rho, 0.0, t);
-                (r + nudge, committed, pend + damped + held, charged)
+                let g = if gains { g } else { g.min(0) };
+                let r = line.judge_raw(g, boost, t);
+                let p = line.penalty(g, t);
+                let (committed, held) = gate(line.real(r, p), 0.0, t);
+                (r + nudge, committed, pend + damped + held, p)
             }
         }
     };
@@ -328,6 +325,28 @@ mod tests {
     }
 
     #[test]
+    fn a_close_nets_its_own_nudge_against_a_loss() {
+        let u_b = AffinityTuning::default().grade_unit_bond;
+        let out = run(
+            AxisGrades {
+                intrigue: -1,
+                ..Default::default()
+            },
+            LineTurn::Close {
+                turns: 5,
+                weight: 1.0,
+            },
+            LineTurn::Held,
+            AffinityDeltas {
+                intrigue: 0.02,
+                ..Default::default()
+            },
+            PendingDeltas::default(),
+        );
+        close(out.committed.intrigue, -u_b * 1.5 + 0.02);
+    }
+
+    #[test]
     fn alone_leaves_held_nudges_held() {
         let u_b = AffinityTuning::default().grade_unit_bond;
         let out = run(
@@ -408,9 +427,9 @@ mod tests {
             ..zeroed()
         };
         let grades = AxisGrades {
-            trust: -2,
-            intrigue: 3,
-            intimacy: -1,
+            trust: 3,
+            intrigue: -1,
+            intimacy: -2,
             tension: 2,
         };
         let nudges = AffinityDeltas {

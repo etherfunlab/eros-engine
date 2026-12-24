@@ -1070,8 +1070,16 @@ impl LineRead {
         }
     }
 
-    /// The real score ρ of raw score `r` under grade `g`, and the cross
-    /// penalty assessed inside it.
+    /// The cross penalty grade `g` assesses on this line.
+    pub(crate) fn penalty(&self, g: i8, t: &AffinityTuning) -> f64 {
+        // κ_line = ratio · u_line, so the break-even below is unit-independent.
+        let kappa = t.cross_penalty_ratio * self.unit;
+        let start = t.cross_penalty_start;
+        let ramp = ((self.counterpart - start).max(0.0) / (1.0 - start)).powi(2);
+        kappa * ramp * f64::from(g.saturating_abs().min(4)) / 4.0
+    }
+
+    /// The real score ρ of raw score `r` under the assessed penalty `p`.
     ///
     /// ρ = D·max(r,0) + min(r,0) − P: positive part damped, negative part full
     /// price, and the cross penalty assessed in PROPORTION to the grade
@@ -1099,13 +1107,8 @@ impl LineRead {
     /// Magnitude, not sign: a negative grade already moves the axis away from
     /// the double-high position the penalty exists to discourage, so it pays
     /// in proportion too rather than at a flat rate.
-    pub(crate) fn real(&self, r: f64, g: i8, t: &AffinityTuning) -> (f64, f64) {
-        // κ_line = ratio · u_line, so the break-even above is unit-independent.
-        let kappa = t.cross_penalty_ratio * self.unit;
-        let start = t.cross_penalty_start;
-        let ramp = ((self.counterpart - start).max(0.0) / (1.0 - start)).powi(2);
-        let p = kappa * ramp * f64::from(g.saturating_abs().min(4)) / 4.0;
-        (self.decay * r.max(0.0) + r.min(0.0) - p, p)
+    pub(crate) fn real(&self, r: f64, p: f64) -> f64 {
+        self.decay * r.max(0.0) + r.min(0.0) - p
     }
 }
 
@@ -1137,8 +1140,8 @@ fn grade_scaled(
     // Rule nudges join the raw score pre-decay.
     let axis = |line: &LineRead, g: i8, rule_d: f64, pend: f64| {
         let r = line.judge_raw(g, boost, t) + rule_d;
-        let (rho, charged) = line.real(r, g, t);
-        let (rho, charged) = (rho * weight, charged * weight);
+        let p = line.penalty(g, t);
+        let (rho, charged) = (line.real(r, p) * weight, p * weight);
         let (committed, pend) = gate(rho, pend, t);
         (r * weight, committed, pend, charged)
     };
