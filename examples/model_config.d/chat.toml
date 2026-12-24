@@ -30,9 +30,9 @@ frequency_penalty = 0.4
 presence_penalty = 0.2
 max_tokens = 1600
 # The rows of history sent, this turn's included; 1 to 60, default 3. The
-# exchange before it is kept whatever the number, as far as the fetch (20 rows,
-# or history_rows when larger) holds it. An emotional, erotic or drowsy reply
-# sends none, and a group seat keeps its own window. Task-level.
+# exchange before it is kept whatever the number, as far as the rows fetched
+# (at least 20) hold it. An emotional, erotic or drowsy reply sends none, and a
+# group seat keeps its own window. Task-level.
 #history_rows = 3
 # Deadlines, in seconds (1 to 3600). `timeout_secs` limits one streamed attempt
 # after it opened, and a reply that is not streamed as a whole call.

@@ -193,9 +193,9 @@ frequency_penalty = 0.4
 presence_penalty = 0.2
 max_tokens = 1600
 # The rows of history sent, this turn's included; 1 to 60, default 3. The
-# exchange before it is kept whatever the number, as far as the fetch (20 rows,
-# or history_rows when larger) holds it. An emotional, erotic or drowsy reply
-# sends none, and a group seat keeps its own window. Task-level.
+# exchange before it is kept whatever the number, as far as the rows fetched
+# (at least 20) hold it. An emotional, erotic or drowsy reply sends none, and a
+# group seat keeps its own window. Task-level.
 #history_rows = 3
 # Deadlines, in seconds (1 to 3600). `timeout_secs` limits one streamed attempt
 # after it opened, and a reply that is not streamed as a whole call.
@@ -650,7 +650,7 @@ model_name_display_override = true
 # This block is OPTIONAL EVEN FOR THE ENDPOINT. With it absent the edit
 # endpoint runs on [tasks.chat_image_prompt_compose]'s chain and parameters,
 # using the engine's built-in EDIT prompt — so configuring image turns is
-# enough to get edits. Only the deadline is not borrowed: the task keeps its own
+# enough to get edits. The deadline is not borrowed: the task keeps its own
 # `timeout_secs`, 15 by default. The chat composer's own filter_prompt is never
 # reused here: it is written to compose from conversation context, not to revise
 # a picture. With BOTH blocks absent the endpoint answers 501.
