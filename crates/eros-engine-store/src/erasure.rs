@@ -11,8 +11,9 @@
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `ScanStateRepo::bump`,
 //! `user_metadata::move_fame_in_tx`, the views reader's claim and history skip
-//! (`user_view`) and the backfill's row selection). Chat history the caller
-//! keeps is therefore never derived from again.
+//! (`user_view`), the voice bootstrap write (`ChatRepo::set_voice_bootstrap`)
+//! and the backfill's row selection). Chat history the caller keeps is
+//! therefore never derived from again.
 //! Readmitting a user is an operator deleting the tombstone row.
 
 use std::collections::BTreeMap;
@@ -908,6 +909,39 @@ mod tests {
 
         let again = repo.erase_user(user).await.unwrap();
         assert_eq!(again.blanked["chat_sessions"], 0);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_bootstrap_written_after_the_erase_does_not_stay(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let session: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'voice') \
+             RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let repo = ErasureRepo { pool: &pool };
+
+        let first = repo.erase_user(user).await.unwrap();
+        crate::chat::ChatRepo { pool: &pool }
+            .set_voice_bootstrap(session, &serde_json::json!({"prev_call": "x"}))
+            .await
+            .unwrap();
+        let again = repo.erase_user(user).await.unwrap();
+
+        assert_eq!(first.blanked["chat_sessions"], 0);
+        assert_eq!(again.blanked["chat_sessions"], 0);
+        let held: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_sessions \
+              WHERE user_id = $1 AND metadata ? 'voice_bootstrap'",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 0);
     }
 
     #[sqlx::test(migrations = "./migrations")]

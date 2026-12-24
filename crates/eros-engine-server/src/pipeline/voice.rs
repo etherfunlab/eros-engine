@@ -568,12 +568,10 @@ async fn assemble_bootstrap(
     )
 }
 
-/// Reload the winner's stored snapshot after THIS turn lost the
-/// `set_voice_bootstrap` write race (`rows_affected == 0`): re-read the
-/// session row and pull `metadata.voice_bootstrap` back out. `None` on ANY
-/// failure in that chain (query error, key missing — shouldn't happen right
-/// after a lost race, but the row could theoretically have moved again;
-/// malformed) — the caller then falls back to its own locally-assembled
+/// Reload the stored snapshot after `set_voice_bootstrap` stored nothing
+/// (`rows_affected == 0`): re-read the session row and pull
+/// `metadata.voice_bootstrap` back out. `None` on ANY failure in that chain
+/// (query error; key missing, as for an erased user; malformed) — the caller then falls back to its own locally-assembled
 /// copy, which is always safe to inject, just possibly not what actually got
 /// frozen.
 async fn reload_bootstrap_winner(
@@ -585,14 +583,14 @@ async fn reload_bootstrap_winner(
         Ok(None) => {
             tracing::warn!(
                 session_id = %session_id,
-                "voice: bootstrap race reload — session vanished; falling back to in-memory copy",
+                "voice: bootstrap reload — session vanished; falling back to in-memory copy",
             );
             return None;
         }
         Err(e) => {
             tracing::warn!(
                 session_id = %session_id, error = %e,
-                "voice: bootstrap race reload — session query failed; falling back to in-memory copy",
+                "voice: bootstrap reload — session query failed; falling back to in-memory copy",
             );
             return None;
         }
@@ -600,7 +598,7 @@ async fn reload_bootstrap_winner(
     let Some(marker) = session.metadata.get(VOICE_BOOTSTRAP_KEY) else {
         tracing::warn!(
             session_id = %session_id,
-            "voice: bootstrap race reload — marker missing after a lost write race; falling back to in-memory copy",
+            "voice: bootstrap reload — no stored marker; falling back to in-memory copy",
         );
         return None;
     };
@@ -609,7 +607,7 @@ async fn reload_bootstrap_winner(
         Err(e) => {
             tracing::warn!(
                 session_id = %session_id, error = %e,
-                "voice: bootstrap race reload — winner's stored snapshot unreadable; falling back to in-memory copy",
+                "voice: bootstrap reload — stored snapshot unreadable; falling back to in-memory copy",
             );
             None
         }
@@ -870,20 +868,22 @@ pub fn run_voice_turn(
                     if complete {
                         match serde_json::to_value(&snapshot) {
                             Ok(v) => match chat_repo.set_voice_bootstrap(turn.session_id, &v).await {
-                                // rows_affected 0 = the key was already there
-                                // — a concurrent first turn won the race.
-                                // That winner's stored snapshot can differ
+                                // rows_affected 0 = the user is erased, or the
+                                // key was already there: a concurrent first
+                                // turn won the race. That winner's stored snapshot can differ
                                 // from ours (e.g. a different `memory_scope`
                                 // on the two requests ⇒ different views), so
                                 // injecting our own would violate the
                                 // frozen-single-snapshot-per-call invariant
                                 // for THIS turn. Reload and use the
                                 // winner's instead; any failure in that
-                                // reload falls back to our in-memory copy.
+                                // reload falls back to our in-memory copy, as
+                                // it does for an erased user, who has no
+                                // stored snapshot.
                                 Ok(0) => {
                                     tracing::debug!(
                                         session_id = %turn.session_id,
-                                        "voice: bootstrap write race lost — reloading winner's stored snapshot",
+                                        "voice: bootstrap not stored — reloading the stored snapshot",
                                     );
                                     if let Some(winner) =
                                         reload_bootstrap_winner(&chat_repo, turn.session_id).await
@@ -4521,6 +4521,38 @@ data: [DONE]\n\n";
             !sys.contains("先说出口"),
             "Neutral tier must not leak a love view: {sys}"
         );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_voice_turn_of_an_erased_user_replies_and_stores_no_bootstrap(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        eros_engine_store::erasure::ErasureRepo { pool: &pool }
+            .erase_user(user_id)
+            .await
+            .unwrap();
+
+        let frames = run_bootstrap_turn(
+            &pool,
+            &mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9BOOTERASED0000000001",
+            MemoryScope::default(),
+        )
+        .await;
+
+        assert_no_error_frame(&frames);
+        assert!(
+            frames
+                .iter()
+                .any(|f| matches!(f, ProtocolFrame::Delta { .. })),
+            "{frames:?}"
+        );
+        assert_eq!(read_marker(&pool, session_id).await, None);
     }
 
     /// Freeze a marker holding a `values` view and a `kink` view into the

@@ -2432,8 +2432,9 @@ impl<'a> ChatRepo<'a> {
     /// loser's write is a no-op, not a silent overwrite. No `COALESCE` needed:
     /// `chat_sessions.metadata` is `NOT NULL DEFAULT '{}'` (migration 0001).
     /// Returns `rows_affected`: 1 = this call wrote the snapshot; 0 = the key
-    /// was already present (race lost, or already written on a prior turn) —
-    /// callers treat 0 as a normal no-op, not an error.
+    /// was already present (another turn stored a bootstrap first), or the
+    /// session's user is erased (`engine.user_erasures`): the snapshot copies
+    /// derived text. Callers treat 0 as a normal no-op, not an error.
     pub async fn set_voice_bootstrap(
         &self,
         session_id: Uuid,
@@ -2442,7 +2443,9 @@ impl<'a> ChatRepo<'a> {
         let res = sqlx::query(
             "UPDATE engine.chat_sessions \
              SET metadata = metadata || jsonb_build_object('voice_bootstrap', $2::jsonb) \
-             WHERE id = $1 AND NOT (metadata ? 'voice_bootstrap')",
+             WHERE id = $1 AND NOT (metadata ? 'voice_bootstrap') \
+               AND NOT EXISTS (SELECT 1 FROM engine.user_erasures e \
+                                WHERE e.user_id = chat_sessions.user_id)",
         )
         .bind(session_id)
         .bind(snapshot)
@@ -6559,6 +6562,36 @@ mod tests {
             loaded2.metadata["voice_bootstrap"], snapshot,
             "original snapshot must be preserved, not overwritten"
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn no_bootstrap_is_stored_for_an_erased_user(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let (erased, kept) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut sessions = Vec::new();
+        for user in [erased, kept] {
+            let instance = seed_persona_instance(&pool, user).await;
+            let session = repo
+                .create_session_with_metadata(user, instance, serde_json::json!({}), "voice")
+                .await
+                .unwrap();
+            sessions.push(session.id);
+        }
+        crate::erasure::ErasureRepo { pool: &pool }
+            .erase_user(erased)
+            .await
+            .unwrap();
+        let snapshot = serde_json::json!({"prev_call": "x"});
+
+        let rows = repo.set_voice_bootstrap(sessions[0], &snapshot).await;
+        assert_eq!(rows.unwrap(), 0);
+        let stored = repo.get_session(sessions[0]).await.unwrap().unwrap();
+        assert!(stored.metadata.get("voice_bootstrap").is_none());
+
+        let rows = repo.set_voice_bootstrap(sessions[1], &snapshot).await;
+        assert_eq!(rows.unwrap(), 1);
+        let stored = repo.get_session(sessions[1]).await.unwrap().unwrap();
+        assert_eq!(stored.metadata["voice_bootstrap"], snapshot);
     }
 
     #[sqlx::test(migrations = "./migrations")]
