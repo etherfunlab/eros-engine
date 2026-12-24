@@ -4625,6 +4625,11 @@ pub fn extract_user_insights_prompt(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use eros_engine_core::relationship::Relationship;
+    use uuid::Uuid;
+
     #[test]
     fn the_arc_user_message_ends_with_this_calls_window() {
         let message = |window| arc_rewrite_user_message(None, None, &[], window);
@@ -4651,7 +4656,6 @@ mod tests {
 
     #[test]
     fn each_retry_message_carries_its_numbers() {
-        use crate::pipeline::dreaming::parse::ArcReject;
         let window = (623, 900);
         let too_long = arc_retry_message(&ArcReject::TooLong, 1000, None, window);
         assert!(
@@ -4671,11 +4675,6 @@ mod tests {
             "{long}"
         );
     }
-
-    use super::*;
-    use chrono::TimeZone;
-    use eros_engine_core::relationship::Relationship;
-    use uuid::Uuid;
 
     fn set_meta(p: &mut CompanionPersona, key: &str, val: serde_json::Value) {
         p.genome

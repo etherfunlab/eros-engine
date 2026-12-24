@@ -472,10 +472,17 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid, holds_claim
     {
         event.reject = Some(reject.as_str());
         let may_retry = !holds_claim
-            || scan.refresh_claim(instance_id).await.unwrap_or_else(|e| {
-                tracing::warn!(%instance_id, "arc rewrite: claim check failed: {e}");
-                false
-            });
+            || match scan.refresh_claim(instance_id).await {
+                Ok(true) => true,
+                Ok(false) => {
+                    tracing::warn!(%instance_id, "arc rewrite: claim gone, retry skipped");
+                    false
+                }
+                Err(e) => {
+                    tracing::warn!(%instance_id, "arc rewrite: claim check failed, retry skipped: {e}");
+                    false
+                }
+            };
         if may_retry {
             req.messages.push(ChatMessage {
                 role: "assistant".into(),
@@ -866,7 +873,6 @@ fn date_range(started: DateTime<Utc>, ended: DateTime<Utc>, tz: Tz) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::pipeline::dreaming::parse::ArcReject;
     use crate::routes::companion::testutil::seed_persona_instance;
     use eros_engine_store::arc::ArcRepo;
     use eros_engine_store::episode::EpisodeRepo;
@@ -2078,6 +2084,102 @@ pub(crate) mod tests {
                 "parse_error".to_string(),
                 Some("too_long".to_string()),
                 Some("gen-arc-2".to_string())
+            )
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_shrunk_rewrite_of_a_long_arc_is_retried_inside_its_window(pool: PgPool) {
+        let (short, fits) = (arc_of(500), arc_of(700));
+        let (rel, state, llm) = arc_replies(&pool, &[&short, &fits]).await;
+        sqlx::query(
+            "INSERT INTO engine.relationship_arcs (instance_id, opening, arc, folded_through) \
+             VALUES ($1, '开场', $2, '2026-08-01T00:00:00Z')",
+        )
+        .bind(rel.instance)
+        .bind("旧".repeat(890))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        let bodies: Vec<serde_json::Value> = request_bodies(&llm)
+            .await
+            .iter()
+            .map(|b| serde_json::from_str(b).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 2);
+        let asked = bodies[0]["messages"][1]["content"].as_str().unwrap();
+        assert!(
+            asked.ends_with("【字数】这一版不少于 623 字、不超过 900 字，尽量写在 683 字以内。"),
+            "{asked}"
+        );
+        assert_eq!(
+            bodies[1]["messages"][3]["content"],
+            json!(crate::prompt::arc_retry_message(
+                &ArcReject::Shrunk,
+                500,
+                Some(19),
+                (623, 900),
+            ))
+        );
+        let arc = ArcRepo { pool: &pool }.load(rel.instance).await.unwrap();
+        assert_eq!(arc.unwrap().arc, "长".repeat(700));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "ok".to_string(),
+                Some("shrunk".to_string()),
+                Some("gen-arc-2".to_string())
+            )
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_retry_that_fails_ends_the_run_as_failed(pool: PgPool) {
+        let long = arc_of(1_000);
+        let (rel, state, llm) = arc_replies(&pool, &[&long]).await;
+        llm.reset().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(completion(ARC_MODEL, "gen-arc-1", &long))
+            .up_to_n_times(1)
+            .mount(&llm)
+            .await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&llm)
+            .await;
+
+        rewrite_arc(&state, rel.instance, false).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
+        assert_eq!(arc_counters(&pool, rel.instance).await, (0, 1));
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            ("failed".to_string(), Some("too_long".to_string()), None)
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refusal_with_a_lost_claim_sends_no_retry(pool: PgPool) {
+        let (rel, state, llm) = arc_replies(&pool, &[&arc_of(1_000), &fitting_arc()]).await;
+        ScanStateRepo { pool: &pool }
+            .release_claim(rel.instance)
+            .await
+            .unwrap();
+
+        rewrite_arc(&state, rel.instance, true).await;
+
+        assert_eq!(request_bodies(&llm).await.len(), 1);
+        assert_eq!(count(&pool, "relationship_arcs", rel.instance).await, 0);
+        assert_eq!(
+            arc_event(&pool, rel.instance).await,
+            (
+                "rejected".to_string(),
+                Some("too_long".to_string()),
+                Some("gen-arc-1".to_string())
             )
         );
     }
