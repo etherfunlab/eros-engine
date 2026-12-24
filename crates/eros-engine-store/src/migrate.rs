@@ -228,7 +228,7 @@ mod tests {
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
         assert_eq!(
             versions,
-            [0, 104, 105, 106, 107, 108],
+            [0, 104, 105, 106, 107, 108, 109],
             "collapsed + the increments"
         );
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
@@ -262,7 +262,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 104, 105, 106, 107, 108]);
+        assert_eq!(versions, [0, 104, 105, 106, 107, 108, 109]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -664,12 +664,7 @@ mod tests {
             tombstone(kind, b).await.unwrap();
         }
 
-        for table in [
-            "companion_insights_snapshot",
-            "user_erasures",
-            "user_views",
-            "companion_memories",
-        ] {
+        for table in ["user_erasures", "user_views", "companion_memories"] {
             let kept: bool = sqlx::query_scalar("SELECT to_regclass('engine.' || $1) IS NOT NULL")
                 .bind(table)
                 .fetch_one(&pool)
@@ -703,6 +698,39 @@ mod tests {
         .await
         .unwrap();
         assert!(null);
+    }
+
+    /// `0109`: the old profile history goes, rows and all.
+    #[sqlx::test(migrations = false)]
+    async fn the_old_profile_history_table_is_dropped(pool: PgPool) {
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 109)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO engine.companion_insights_snapshot \
+                 (user_id, insights, training_level, captured_at) \
+             VALUES ($1, '{}', 0.5, now())",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        migrate(&pool).await.unwrap();
+
+        let gone: bool =
+            sqlx::query_scalar("SELECT to_regclass('engine.companion_insights_snapshot') IS NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(gone, "engine.companion_insights_snapshot must be dropped");
     }
 
     /// A history that never reached the floor cannot be folded: its pending
