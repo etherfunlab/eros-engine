@@ -524,13 +524,6 @@ mod tests {
         );
     }
 
-    /// `user_insights` is `character_insights`' counterpart — same key, same
-    /// per-relationship record-only shape, same treatment: archiving deletes
-    /// it too. But `user_insights_events` and `user_insights_snapshot` are
-    /// append-only audit trails, exactly like `character_insights_events` /
-    /// `character_insights_snapshot`, and must survive; this is the assertion
-    /// that catches a future change turning the counterpart delete into
-    /// something broader than it should be.
     /// What the user told her about their situation is the relationship's and
     /// goes with it, untombstoned; a limit is the user's and stays.
     #[sqlx::test(migrations = "./migrations")]
@@ -574,6 +567,13 @@ mod tests {
         assert_eq!(tombs, 0);
     }
 
+    /// `user_insights` is `character_insights`' counterpart — same key, same
+    /// per-relationship record-only shape, same treatment: archiving deletes
+    /// it too. But `user_insights_events` and `user_insights_snapshot` are
+    /// append-only audit trails, exactly like `character_insights_events` /
+    /// `character_insights_snapshot`, and must survive; this is the assertion
+    /// that catches a future change turning the counterpart delete into
+    /// something broader than it should be.
     #[sqlx::test(migrations = "./migrations")]
     async fn deletes_user_insights_but_keeps_its_audit_trail(pool: PgPool) {
         let user_id = Uuid::new_v4();
