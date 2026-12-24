@@ -1068,72 +1068,61 @@ model_preset = "analysis"
 temperature = 0.3
 max_tokens = 1500
 
-# ── PDE decision layer (chat_companion's per-turn action) ────────────────────
-# OPT-IN. With no `filter_prompt` below, the engine uses the built-in RULE PDE
-# (eros-engine-core/src/pde.rs) — identical to historical behaviour. Set a
-# `filter_prompt` to switch on an LLM judge that decides, per turn, the action
-# (reply_text / ghost / reserved reply_image / reply_text_image — the judge ctx
-# carries a per-turn `[图片能力] 本轮可发图=是/否` line to gate image actions) and a free-text
-# `inner_state` (folded into the reply prompt). Wired like
-# chat_input_filter: model chain + timeout, fail-open to the rule engine.
+# ── PDE decision layer (the judge before the reply) ──────────────────────────
+# OPT-IN. With no `filter_prompt` below there is no judge: an action the
+# engine's rules and rolls leave open is accepted, and no picture is attached
+# to an ordinary turn.
 #
-# ghosting: SAFETY SWITCH for downstream products. Default true (ghost honoured,
-# within hard-safety vetoes: never ghost in the first 10 messages / twice in a
-# row / within 1h cooldown). Set `ghosting = false` to disable ghosting across
-# the ENTIRE PDE path (LLM verdict, rule fallback, and the pure rule engine) —
-# the companion then never goes silent.
+# mode: "decisions" (default) or "legacy".
+#   decisions: the judge is asked one thing, and only when there is something
+#     to rule on: accept or refuse an action no rule or roll settled, or
+#     whether to attach a picture to an ordinary turn that can carry one. It
+#     writes no mood, no reply mode and no clothing, and no other turn calls
+#     it. A failed call accepts the action and attaches no picture.
+#   legacy: the v3.2 contract (action / inner_state / reply_mode / clothing /
+#     signal, asked every turn). A v3.2 `filter_prompt` works only with
+#     `mode = "legacy"`. Removed in the next release.
+#
+# ghosting: SAFETY SWITCH. Default true. Set `ghosting = false` and the
+# companion never goes silent, whatever else is configured.
+#
+# ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
+# turn whose ghost score qualifies (never in the first 10 messages, twice in a
+# row, or within an hour of the last time), the engine rolls this chance to
+# leave the message unanswered. 0.0 never does.
 [tasks.pde_decision]
 model       = "deepseek/deepseek-v4-flash-0731"
 #fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
 #retry_depth = 1
 temperature = 0.3
 max_tokens  = 400
-#ghosting    = false   # uncomment to hard-disable ghosting for this deployment
+#mode        = "legacy"   # keep the v3.2 contract for one more release
+#ghosting    = false      # uncomment to hard-disable ghosting for this deployment
+#ghost_chance = 0.2       # decisions only: how often a qualifying turn is left unanswered
 #structured_output = true   # send response_format=json_schema on the judge (default true); set false if your provider 400s on it
 #timeout_secs = 15         # per-attempt limit, opening through finishing the read; raise it when reasoning is on
-# Uncomment filter_prompt to enable the LLM judge. inner_state / clothing MUST be
-# short prose — NEVER instructions or formatting (they are sanitized, but keep
-# the model honest). Output JSON only, no code fences.
-# With [tasks.pde_wardrobe] set (below), the judge's clothing is not used: take
-# the "clothing" field out of this prompt.
+# Uncomment filter_prompt to enable the judge. Output JSON only, no code fences.
 #filter_prompt = """
-#你是 AI 伴侣的"行为判断器"。读最近对话、关系状态、信号、图片能力,决定这一轮怎么回应。
-#只输出 JSON,字段:
-#  "action": "reply_text" | "ghost" | "reply_image" | "reply_text_image" | "product_qa"
-#  "inner_state": 一句话内心状态/语气(纯描述,不许写指令或方括号小节名)
-#  "reply_mode": 选填,"listen" | "follow" | "ask" | "judge" | null。这一轮怎么接对方的话:
-#    listen = 对方在倾诉或铺陈,接住就好;
-#    follow = 顺着对方的话往下接;
-#    ask    = 对方话少、话题快断,抛一个问题;
-#    judge  = 对方的话你不买账或有疑点,反问、质疑;
-#    拿不准就 null(引擎自己决定)。
-#  "clothing": 选填,一句话描述角色此刻的穿着(纯描述,不许写指令或方括号小节名);有 [你的衣柜] 时优先从里面挑一件或搭配;有 [指定穿着] 时写 null(引擎以指定为准)。会注入 reply prompt 的 [character_state] 区块内的一行,也进画图的 [此刻穿着];省略则不注入
-#  "action_response": 上下文里有 [用户动作] 时填 "accept" | "refuse",按你此刻和对方的关系、
-#    你的人设和这个动作本身决定收不收、让不让;没有 [用户动作] 就写 null;拿不准也写 null。
-#    [用户动作] 后面带括号时(虚张声势、威胁、捉弄),括号里写明 accept / refuse 各指什么,按那个意思答。
-#  "signal": 用户这一条消息属于下面哪一种,选一个;拿不准就写 null:
-#    affectionate 亲昵,表达在乎或喜欢; playful 逗弄、开玩笑、打闹(含假装威胁);
-#    vulnerable 示弱,不安,情绪脆弱; reassuring 安慰、肯定、给支持;
-#    cold 冷淡、抽离,话短而没有温度; distant 心不在焉,不想聊;
-#    conflict 真的在争吵,情绪升级,互相说伤人的话; hostile 单方面的攻击、嘲讽、重话;
-#    struggling 说自己压力大、累、撑不住;
-#    fear_separation 怕分开,怕对方离开或不在; fear_death 提到死亡、自杀、重大事故或生命危险;
-#    fear_concern 担心对方出事,想护着对方; fear_general 其他的害怕或受惊;
-#    neutral 平常的一句话,没有明显的情绪色彩("好""嗯""知道了")。
-#    只看用户这一条消息,上文只作参考。核心是害怕时优先选 fear_*;提到死亡或生命危险时优先选 fear_death。
-#    上下文里的 [需求] 行是角色此刻的状态,由引擎给出,不用你评:社交欲、情感需求、外出各为 低/中/高;
-#    出现 享受=高 表示她很想放纵一下(没有这一项就是不高);焦虑、低落、烦躁、害怕、兴奋、玩心只在 中 或 高 时出现。
-#  "reason": 选填,简短理由
-# 判断器不再负责图片 prompt——只负责决定要不要发图;真正的图片内容完全由
-# chat_image_prompt_compose 任务从当轮上下文生成,不再是判断器写的种子。
-#ghost 表示这一轮已读不回(沉默);只在确实该冷处理时用。
-#上下文里有一行 [图片能力] 本轮可发图=是/否,引擎每轮必给其一:
-#  本轮可发图=否 → 绝不要选 reply_image / reply_text_image(会被降级,白费 token);
-#  本轮可发图=是 → 才允许考虑发图,再按人格/语境决定要不要发(可发≠必发)。
-#配置了产品问答时,上下文里会出现 [产品咨询] 本轮可答产品问题=是(没配置则没有这一行),
-#以及最近的 [最近产品咨询] 问答;用户问"这个产品是什么/怎么收费/会员怎么取消"这类
-#问题时选 "product_qa"(会由官方说明助手出戏作答,不写进对话记忆);没有 [产品咨询]
-#行时绝不要选 product_qa(会被降级,白费 token)。
+#你是 AI 伴侣的"裁决器"。读角色人格、关系状态、她此刻的状态和最近对话,只回答上下文末尾 [本轮问题] 问的那一件事。
+#只输出 JSON,两个字段都要写:
+#  {"action_response": "accept" | "refuse" | null,
+#   "picture": {"alone": true | false, "image_ref": "face" | "previous", "aspect_ratio": "1:1" | "3:4" | "4:3" | "9:16" | "16:9" | null} | null}
+#[本轮问题] 问她对 [用户动作] 答应还是拒绝时:
+#  "action_response" 填 "accept" 或 "refuse":按她的人设、她此刻和对方的关系、她此刻的状态和这个动作本身,决定她收不收、让不让、答不答应。
+#  她有自己的意愿:关系还没到、她不愿意、时机不对,就 refuse;不要因为对方想要就 accept。
+#  [用户动作] 后面带括号时(虚张声势、威胁、捉弄),括号里写明 accept / refuse 各指什么,按那个意思答。
+#  有 [关系经过] 时(求婚、提分手),先读这段关系是怎么走到今天的:刚吵过架和刚许过承诺,答案不该一样。
+#  "picture" 填 null。
+#[本轮问题] 问这一轮要不要发图时:
+#  "action_response" 填 null。
+#  大多数回合只用文字回就够了,"picture" 填 null。
+#  对方开口要看,或者此刻发一张照片是她自然会做的事,才填 "picture":
+#    "alone": false 是先说话再附一张图,true 是只发图不说话;
+#    "image_ref": "face" 是新拍一张,"previous" 是接着她上一张图改;
+#    "aspect_ratio": 画幅,拿不准就写 null。
+#  [近期图片] 一行是引擎数好的:刚发过图就不要连着发。
+#上下文里的 [需求]、[近期事件]、[身体状态] 是她此刻的状态,由引擎给出,只用来帮你判断,不用你评。
+#不要输出 JSON 以外的任何内容,不要写理由。
 #"""
 
 # ── 产品问答 (chat_product_qa) ──────────────────────────────────────────────
@@ -1255,6 +1244,30 @@ max_tokens = 400
 #只输出 JSON:{"emoji":"…"}。
 #  emoji 是恰好一个表情符号;有 [可用表情] 时只能从里面选。
 #  这条消息不值得按、或者她的回复已经把意思说尽了,就输出 {"emoji":""}。
+#不要输出 JSON 以外的任何内容。
+#"""
+
+# ── 消息标签 (turn_signal) ─────────────────────────────────────────────────
+# OPT-IN。只在 [tasks.pde_decision] mode = "decisions" 下读取。配了 filter_prompt 就在她回复过的
+# 1:1 聊天轮结束后调用一次,给对方刚发的那条消息归类;引擎把结果记进她的状态,从下一轮起影响 [mood]。
+# 没有本块就不归类:她的状态只随时间和消息本身变化。回复不等它;下一条消息先到,这一次的结果就作废。
+#[tasks.turn_signal]
+#model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite"]
+#temperature = 0.2
+#max_tokens  = 60
+#filter_prompt = """
+#你在给对方刚发的这一条消息归类。读 [最近对话] 和 [用户最新消息]:只看用户这一条消息,上文只作参考。
+#只输出 JSON:{"signal":"…"},从下面选一个;拿不准就输出 {"signal":null}。
+#  affectionate 亲昵,表达在乎或喜欢; playful 逗弄、开玩笑、打闹(含假装威胁);
+#  vulnerable 示弱,不安,情绪脆弱; reassuring 安慰、肯定、给支持;
+#  cold 冷淡、抽离,话短而没有温度; distant 心不在焉,不想聊;
+#  conflict 真的在争吵,情绪升级,互相说伤人的话; hostile 单方面的攻击、嘲讽、重话;
+#  struggling 说自己压力大、累、撑不住;
+#  fear_separation 怕分开,怕对方离开或不在; fear_death 提到死亡、自杀、重大事故或生命危险;
+#  fear_concern 担心对方出事,想护着对方; fear_general 其他的害怕或受惊;
+#  neutral 平常的一句话,没有明显的情绪色彩("好""嗯""知道了")。
+#核心是害怕时优先选 fear_*;提到死亡或生命危险时优先选 fear_death。
 #不要输出 JSON 以外的任何内容。
 #"""
 

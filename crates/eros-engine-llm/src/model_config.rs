@@ -8218,6 +8218,85 @@ prompt_chars = 600
     }
 
     #[test]
+    fn the_example_judge_prompt_asks_the_two_questions() {
+        let text = include_str!("../../../examples/model_config.d/decision.toml");
+        let start = text
+            .find("#filter_prompt = \"\"\"")
+            .expect("the example prompt");
+        let mut lines = text[start..].lines();
+        let mut block = String::from("[tasks.pde_decision]\nmodel = \"m\"\n");
+        block.push_str(&lines.next().unwrap()[1..]);
+        block.push('\n');
+        for line in lines {
+            block.push_str(&line[1..]);
+            block.push('\n');
+            if line == "#\"\"\"" {
+                break;
+            }
+        }
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented prompt parses");
+        let prompt = cfg.resolve_pde().expect("it resolves").decision_prompt;
+        assert_eq!(cfg.pde_mode(), PdeMode::Decisions);
+        assert!(cfg.validate_pde().is_ok());
+        for wanted in [
+            "[本轮问题]",
+            "\"action_response\"",
+            "\"picture\"",
+            "\"alone\"",
+            "[关系经过]",
+        ] {
+            assert!(prompt.contains(wanted), "missing {wanted}");
+        }
+        for unwanted in [
+            "inner_state",
+            "reply_mode",
+            "clothing",
+            "product_qa",
+            "signal",
+            "reply_text",
+        ] {
+            assert!(!prompt.contains(unwanted), "must not carry {unwanted}");
+        }
+    }
+
+    #[test]
+    fn the_example_turn_signal_block_resolves() {
+        let text = include_str!("../../../examples/model_config.d/affinity.toml");
+        let start = text
+            .find("#[tasks.turn_signal]")
+            .expect("the example block");
+        let block: String = text[start..]
+            .lines()
+            .take_while(|l| l.starts_with('#'))
+            .map(|l| format!("{}\n", &l[1..]))
+            .collect();
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented block parses");
+        let r = cfg.resolve_turn_signal().expect("it resolves");
+        assert_eq!(r.fallback_model.len(), 1);
+        assert_eq!(r.max_tokens, 60);
+        for wanted in [
+            "{\"signal\":null}",
+            "[用户最新消息]",
+            "affectionate",
+            "playful",
+            "vulnerable",
+            "reassuring",
+            "cold",
+            "distant",
+            "conflict",
+            "hostile",
+            "struggling",
+            "fear_separation",
+            "fear_death",
+            "fear_concern",
+            "fear_general",
+            "neutral",
+        ] {
+            assert!(r.prompt.contains(wanted), "missing {wanted}");
+        }
+    }
+
+    #[test]
     fn scene_tasks_are_on_with_a_prompt_alone() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\", \"d3\"]\nretry_depth = 1\nfilter_prompt = \"place her\"\n\
