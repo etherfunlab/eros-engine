@@ -799,7 +799,7 @@ mod tests {
         let mut state = test_state(pool);
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
+                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );

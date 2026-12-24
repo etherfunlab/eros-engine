@@ -2759,7 +2759,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
                  filter_prompt=\"Answer using the product docs below.\"\n",
             )
@@ -2872,7 +2872,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -2969,7 +2969,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -3660,7 +3660,7 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool);
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
+                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );

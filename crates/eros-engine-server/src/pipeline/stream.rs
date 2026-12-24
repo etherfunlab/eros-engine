@@ -14503,7 +14503,7 @@ data: [DONE]\n\n";
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n{tones}\n{}{}",
                 if response.is_some() {
-                    "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+                    "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
                 } else {
                     ""
                 },
@@ -18633,7 +18633,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -18841,7 +18841,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -18989,7 +18989,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -19158,7 +19158,7 @@ data: [DONE]\n\n";
         // this crate's direct deps (mirrors the sibling regex tests).
         let regex_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(
             "[tasks.chat_companion]\nmodel = \"primary\"\n\
-             [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+             [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
              [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
              [[tasks.chat_companion.output_regex]]\nmodels = [\"primary\"]\npattern = '^\\s*\\[[^\\]]*\\]\\s*$'\n",
         )
@@ -19349,7 +19349,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -23813,7 +23813,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -23972,7 +23972,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -24083,7 +24083,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -24220,7 +24220,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action.\"\n",
             )
             .unwrap(),
         );
@@ -24361,7 +24361,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -24520,7 +24520,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
             )
             .unwrap(),
@@ -24723,7 +24723,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
             )
             .unwrap(),
@@ -24873,7 +24873,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
                  filter_prompt=\"Answer using the product docs below.\"\n",
             )
@@ -25034,7 +25034,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
             )
             .unwrap(),
@@ -25216,7 +25216,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
                  filter_prompt=\"Answer using the product docs below.\"\n",
             )
@@ -25455,7 +25455,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
                  filter_prompt=\"Answer using the product docs below.\"\n",
             )
@@ -25609,7 +25609,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
                  [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
                  filter_prompt=\"Answer using the product docs below.\"\n",
             )
@@ -25748,7 +25748,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -25902,7 +25902,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -26049,7 +26049,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -29511,7 +29511,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"mock/euryale\"\n\
-                 [tasks.pde_decision]\nghosting=false\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nghosting=false\n",
             )
             .unwrap(),
         );
@@ -31793,7 +31793,7 @@ data: [DONE]\n\n"
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
             )
             .unwrap(),
         );
@@ -32320,7 +32320,7 @@ data: [DONE]\n\n"
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -33100,7 +33100,7 @@ data: [DONE]\n\n"
         let toml = if verdict.is_some() {
             format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  ghosting={ghosting}\n"
             )
         } else {
@@ -35453,7 +35453,7 @@ data: [DONE]\n\n"
             );
         }
         if verdict.is_some() {
-            toml.push_str("[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n");
+            toml.push_str("[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n");
         }
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
@@ -36382,7 +36382,7 @@ data: [DONE]\n\n"
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
             )
             .unwrap(),
@@ -36838,7 +36838,7 @@ data: [DONE]\n\n"
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n{tasks}"
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n{tasks}"
             ))
             .unwrap(),
         );
@@ -38068,7 +38068,7 @@ data: [DONE]\n\n"
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -39370,7 +39370,7 @@ data: [DONE]\n\n"
         s.state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\ntones = { mean = 1.0 }\n\
-                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -40796,7 +40796,7 @@ data: [DONE]\n\n"
                 )
                 .mount(&mock)
                 .await;
-            "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+            "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
         } else {
             ""
         };
@@ -43077,7 +43077,7 @@ data: [DONE]\n\n"
                 )
                 .mount(&mock)
                 .await;
-            "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+            "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
         } else {
             ""
         };
