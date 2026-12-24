@@ -1041,6 +1041,23 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn rows_deletions_admits_before_query_errors(pool: sqlx::PgPool) {
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), Some(SECRET));
+        let uri = "/svc/v1/rows/deletions?limit=x";
+        let (status, body) = get(app(), uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "forbidden");
+        for (header, secret) in [
+            (EXPORT_SECRET_HEADER, SECRET),
+            (VIEWS_SECRET_HEADER, VIEWS_SECRET),
+        ] {
+            let (status, body) = get_with(app(), uri, header, Some(secret)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{header}");
+            assert_eq!(body["error"], "bad_request");
+        }
+    }
+
     async fn tombstone_count(pool: &sqlx::PgPool, user: Uuid) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM engine.user_erasures WHERE user_id = $1")
             .bind(user)
