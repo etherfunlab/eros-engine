@@ -170,9 +170,31 @@ pub(crate) enum ArcReject {
     OpeningTooLong,
 }
 
+impl ArcReject {
+    /// The reason's name on the run's event row.
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            ArcReject::TooLong => "too_long",
+            ArcReject::Shrunk => "shrunk",
+            ArcReject::OpeningMissing => "opening_missing",
+            ArcReject::OpeningTooLong => "opening_too_long",
+        }
+    }
+}
+
+/// The `(lower, upper)` length a rewrite of `previous` has to fall in: at most
+/// `ARC_MAX_CHARS`, and at least `ARC_SHRINK_FLOOR` of a previous arc over
+/// `ARC_SHRINK_MIN_PREVIOUS` chars.
+pub(crate) fn arc_window(previous: Option<&str>) -> (usize, usize) {
+    let lower = previous
+        .map(|p| p.chars().count())
+        .filter(|len| *len > ARC_SHRINK_MIN_PREVIOUS)
+        .map_or(0, |len| (ARC_SHRINK_FLOOR * len as f64).ceil() as usize);
+    (lower, ARC_MAX_CHARS)
+}
+
 /// The engine's checks on an arc rewrite, in this order: the new arc over
-/// `ARC_MAX_CHARS`; a previous arc over `ARC_SHRINK_MIN_PREVIOUS` chars that
-/// the new one undercuts by `ARC_SHRINK_FLOOR`; and, on the first rewrite, a
+/// `arc_window`'s upper bound; under its lower one; and, on the first rewrite, a
 /// missing (blank) or over-long opening. Lengths count the strings as given.
 pub(crate) fn arc_guard(
     previous: Option<&str>,
@@ -181,15 +203,12 @@ pub(crate) fn arc_guard(
     first_rewrite: bool,
 ) -> Result<(), ArcReject> {
     let new_len = new_arc.chars().count();
-    if new_len > ARC_MAX_CHARS {
+    let (lower, upper) = arc_window(previous);
+    if new_len > upper {
         return Err(ArcReject::TooLong);
     }
-    if let Some(prev_len) = previous.map(|p| p.chars().count()) {
-        if prev_len > ARC_SHRINK_MIN_PREVIOUS
-            && (new_len as f64) < ARC_SHRINK_FLOOR * prev_len as f64
-        {
-            return Err(ArcReject::Shrunk);
-        }
+    if new_len < lower {
+        return Err(ArcReject::Shrunk);
     }
     if first_rewrite {
         match opening {
@@ -450,6 +469,27 @@ mod tests {
                 Some("first_intimacy:roleplay".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn the_window_follows_the_guard() {
+        assert_eq!(arc_window(None), (0, 900));
+        assert_eq!(arc_window(Some(&"旧".repeat(300))), (0, 900));
+        let previous = "旧".repeat(890);
+        assert_eq!(arc_window(Some(&previous)), (623, 900));
+        let judge = |len: usize| arc_guard(Some(&previous), &"新".repeat(len), None, false);
+        assert_eq!(judge(623), Ok(()));
+        assert_eq!(judge(900), Ok(()));
+        assert_eq!(judge(622), Err(ArcReject::Shrunk));
+        assert_eq!(judge(901), Err(ArcReject::TooLong));
+    }
+
+    #[test]
+    fn a_reject_reason_has_a_stored_name() {
+        assert_eq!(ArcReject::TooLong.as_str(), "too_long");
+        assert_eq!(ArcReject::Shrunk.as_str(), "shrunk");
+        assert_eq!(ArcReject::OpeningMissing.as_str(), "opening_missing");
+        assert_eq!(ArcReject::OpeningTooLong.as_str(), "opening_too_long");
     }
 
     #[test]

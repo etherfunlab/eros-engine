@@ -116,7 +116,8 @@ pub(crate) fn validate_claim_bound_deadlines(
     let jobs = [
         // The scan call and the arc rewrite each get a window of their own:
         // the claim's clock restarts between them. The rewrite runs under the
-        // claim in a backfill; a live scan has released it by then.
+        // claim in a backfill; a live scan has released it by then. A refused
+        // rewrite's second call restarts the clock again.
         (
             DREAMING_SCAN_TASK,
             1,
