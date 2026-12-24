@@ -376,6 +376,7 @@ mod tests {
         let mock = responding(answers(r#"{"signal":"cold"}"#)).await;
         let state = state_for(&pool, &mock, CONFIG);
         assert_eq!(run(&state, &turn).await, None);
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
         assert_eq!(stored(&pool, turn.message_id).await, at_rest());
     }
 }

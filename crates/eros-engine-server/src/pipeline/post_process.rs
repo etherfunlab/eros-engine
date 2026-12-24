@@ -7517,7 +7517,7 @@ mod tests {
 
     /// One chat turn through `run_with` under `config`, the user's row holding
     /// a state at rest; every request for the model `signaller` answers
-    /// `cold`. Returns how many such requests were made and the state on the
+    /// `cold`. Returns how many chat completions were requested and the state on the
     /// row afterwards.
     async fn signal_turn(
         pool: &sqlx::PgPool,
@@ -7556,12 +7556,15 @@ mod tests {
             false,
         )
         .await;
+        // Every chat completion, whatever model it names: these configs give
+        // the turn no other one to make (the other request is the memory
+        // write's embedding).
         let calls = mock
             .received_requests()
             .await
             .expect("recorded requests")
             .iter()
-            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"signaller\""))
+            .filter(|r| r.url.path() == "/api/v1/chat/completions")
             .count();
         let needs = sqlx::query_scalar(
             "SELECT metadata -> 'needs' FROM engine.chat_messages WHERE id = $1",

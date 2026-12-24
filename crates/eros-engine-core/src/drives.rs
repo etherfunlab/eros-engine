@@ -1897,8 +1897,12 @@ mod tests {
                 at: minute(0)
             }
         );
-        let twice = apply_label(&once, Label::Playful, minute(2));
-        assert!(twice.base.play - once.base.play < once.base.play - rest.base.play);
+        // From the same value, so the headroom left is the same and only
+        // habituation makes the second rise smaller.
+        let mut again = once.clone();
+        again.base.play = rest.base.play;
+        let twice = apply_label(&again, Label::Playful, minute(2));
+        assert!(twice.base.play - rest.base.play < once.base.play - rest.base.play);
 
         let nine = (0..9).fold(rest, |s, n| apply_label(&s, Label::Neutral, minute(n)));
         assert_eq!(nine.labels.len(), 8);
