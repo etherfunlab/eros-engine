@@ -1581,7 +1581,7 @@
           "svc"
         ],
         "summary": "Erase everything the engine derived about a user, and list the user on the\ndeletion streams.",
-        "description": "For a deployment to call when the user deletes their account. Derived rows\n(views, memories, world and story content, her place and outfit, and the\nrelationship scanner's rows) are deleted. Audit and event rows keep their\nids and timestamps but lose their payloads and free text; relationship state\nkeeps its numbers and loses its generated summary. Chat sessions and\nmessages belong to the caller and are not touched.\n\nIdempotent: a repeat finds nothing left to erase, reports 0 everywhere and\nre-stamps the tombstone.\n\nThe erasure is permanent. From the first call on, the engine derives\nnothing more about the user: no view, memory or relationship scan is\nwritten, and the dreaming backfill skips the chat history the caller kept.\nA turn the user still sends is answered; its audit rows carry content until\na repeat call blanks them.\n\nCall this BEFORE deleting the user's sessions or persona instances: the\nscene state and the relationship scanner's tables are keyed by instance\nalone and are reached only while the instance row exists.",
+        "description": "For a deployment to call when the user deletes their account. Derived rows\n(views, memories, world and story content, her place and outfit, and the\nrelationship scanner's rows) are deleted. Audit and event rows keep their\nids and timestamps but lose their payloads and free text; relationship state\nkeeps its numbers and loses its generated summary, and the voice bootstrap\nfrozen on a session (the views, memories and arc it copied) is removed. Chat\nsessions and messages belong to the caller and are otherwise not touched.\n\nIdempotent: a repeat finds nothing left to erase, reports 0 everywhere and\nre-stamps the tombstone.\n\nThe erasure is permanent. From the first call on, the engine derives\nnothing more about the user: no view, memory or relationship scan is\nwritten, and the dreaming backfill skips the chat history the caller kept.\nA turn the user still sends is answered; its audit rows carry content until\na repeat call blanks them.\n\nCall this BEFORE deleting the user's sessions or persona instances: the\nscene state and the relationship scanner's tables are keyed by instance\nalone and are reached only while the instance row exists.",
         "operationId": "erase_user",
         "parameters": [
           {
@@ -3827,7 +3827,7 @@
         "tags": [
           "companion"
         ],
-        "summary": "Delete one view. Its tombstone goes to `GET /svc/v1/rows/deletions`. Lines\nalready read are not read again, so the view returns only if a later scene\nshows it.",
+        "summary": "Delete one view. Its tombstone goes to `GET /svc/v1/rows/deletions`. Lines\nalready read are not read again and button presses made before the delete are\nnot counted again, so the view returns only from what the user does\nafterwards, or from lines typed before the delete that had not been read yet.",
         "operationId": "delete_view",
         "parameters": [
           {

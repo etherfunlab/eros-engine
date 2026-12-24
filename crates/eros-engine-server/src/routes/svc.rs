@@ -449,8 +449,9 @@ pub struct EraseResponse {
 /// (views, memories, world and story content, her place and outfit, and the
 /// relationship scanner's rows) are deleted. Audit and event rows keep their
 /// ids and timestamps but lose their payloads and free text; relationship state
-/// keeps its numbers and loses its generated summary. Chat sessions and
-/// messages belong to the caller and are not touched.
+/// keeps its numbers and loses its generated summary, and the voice bootstrap
+/// frozen on a session (the views, memories and arc it copied) is removed. Chat
+/// sessions and messages belong to the caller and are otherwise not touched.
 ///
 /// Idempotent: a repeat finds nothing left to erase, reports 0 everywhere and
 /// re-stamps the tombstone.
@@ -1151,7 +1152,7 @@ mod tests {
             );
         }
         assert_eq!(again["deleted"].as_object().unwrap().len(), 19);
-        assert_eq!(again["blanked"].as_object().unwrap().len(), 7);
+        assert_eq!(again["blanked"].as_object().unwrap().len(), 8);
         let parse = |v: &str| chrono::DateTime::parse_from_rfc3339(v).unwrap();
         assert!(
             parse(again["erased_at"].as_str().unwrap()) > parse(&erased_at),

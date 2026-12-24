@@ -278,8 +278,9 @@ async fn list_views(
 }
 
 /// Delete one view. Its tombstone goes to `GET /svc/v1/rows/deletions`. Lines
-/// already read are not read again, so the view returns only if a later scene
-/// shows it.
+/// already read are not read again and button presses made before the delete are
+/// not counted again, so the view returns only from what the user does
+/// afterwards, or from lines typed before the delete that had not been read yet.
 #[utoipa::path(
     delete,
     path = "/v2/comp/user/{user_id}/views/{view_id}",

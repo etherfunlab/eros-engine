@@ -228,7 +228,7 @@ mod tests {
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
         assert_eq!(
             versions,
-            [0, 101, 102, 103, 104, 105, 106, 107],
+            [0, 101, 102, 103, 104, 105, 106, 107, 108],
             "collapsed + the increments"
         );
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 101, 102, 103, 104, 105, 106, 107]);
+        assert_eq!(versions, [0, 101, 102, 103, 104, 105, 106, 107, 108]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -716,6 +716,32 @@ mod tests {
                 .unwrap();
             assert!(kept, "engine.{table} stays");
         }
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn the_presses_floor_column_exists_and_is_null(pool: PgPool) {
+        migrate(&pool).await.unwrap();
+        let column: (String, String) = sqlx::query_as(
+            "SELECT data_type::text, is_nullable::text FROM information_schema.columns \
+              WHERE table_schema = 'engine' AND table_name = 'user_metadata' \
+                AND column_name = 'views_presses_after'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            column,
+            ("timestamp with time zone".to_string(), "YES".to_string())
+        );
+        let null: bool = sqlx::query_scalar(
+            "INSERT INTO engine.user_metadata (user_id) VALUES ($1) \
+             RETURNING views_presses_after IS NULL",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(null);
     }
 
     /// A history that never reached the floor cannot be folded: its pending

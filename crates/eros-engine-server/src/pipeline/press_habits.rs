@@ -6,7 +6,8 @@
 //! a habit there guesses from a single press. The presses are stored on the
 //! user's messages and counted here into lines of numbers, worded by a
 //! template. The reader of views takes them, and may cite a line and so the
-//! presses behind it. Nothing is stored here.
+//! presses behind it. The window is the last 60 days, or the time since the
+//! owner last deleted a view, whichever is shorter. Nothing is stored here.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -26,9 +27,11 @@ const MIN_PRESSES: usize = 5;
 /// on at least this many different UTC days.
 const MIN_DAYS: usize = 2;
 
-/// The instant presses count from.
-pub(crate) fn since(now: DateTime<Utc>) -> DateTime<Utc> {
-    now - Duration::days(WINDOW_DAYS)
+/// The instant presses count from: the start of the window, or `floor`, the
+/// owner's last view delete, when that is later.
+pub(crate) fn since(now: DateTime<Utc>, floor: Option<DateTime<Utc>>) -> DateTime<Utc> {
+    let window = now - Duration::days(WINDOW_DAYS);
+    floor.map_or(window, |floor| floor.max(window))
 }
 
 /// How a counted action is worded, `None` for one that is not counted (§4.1).
@@ -206,6 +209,18 @@ mod tests {
 
     fn kind(kind: &str, response: &str) -> serde_json::Value {
         serde_json::json!({ "type": kind, "response": response })
+    }
+
+    #[test]
+    fn the_window_starts_at_the_floor_when_it_is_later() {
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let now = at("2026-12-20T00:00:00Z");
+        let window = now - Duration::days(60);
+        assert_eq!(since(now, None), window);
+        assert_eq!(since(now, Some(now - Duration::days(90))), window);
+        for floor in ["2026-12-10T08:00:00Z", "2026-12-21T00:00:00Z"] {
+            assert_eq!(since(now, Some(at(floor))), at(floor), "{floor}");
+        }
     }
 
     #[test]
