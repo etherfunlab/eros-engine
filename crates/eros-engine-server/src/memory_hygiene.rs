@@ -54,8 +54,7 @@ pub(crate) enum Skip {
 }
 
 /// Decides, nearest first, which of one turn's recalled raw lines are worth a
-/// place. One value serves both layers, so a line taken from one is not taken
-/// again from the other.
+/// place. A line already taken is not taken again.
 pub(crate) struct RawLines {
     window: HashMap<Uuid, DateTime<Utc>>,
     seen: HashSet<String>,

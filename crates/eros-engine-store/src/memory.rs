@@ -410,11 +410,8 @@ impl<'a> MemoryRepo<'a> {
         Ok(true)
     }
 
-    /// Cosine-distance nearest-neighbour search.
-    ///
-    /// `instance_id = None` → profile layer (cross-persona).
-    /// `instance_id = Some(_)` → relationship layer for that user×persona,
-    /// raw lines only: the extracted rows there are read by `situation`.
+    /// Cosine-distance nearest-neighbour search over the raw lines of one
+    /// relationship: the extracted rows there are read by `situation`.
     ///
     /// The ranking is exact over the owner's rows: the materialized CTE
     /// filters by owner before anything is sorted. A distance order directly
@@ -423,58 +420,32 @@ impl<'a> MemoryRepo<'a> {
     pub async fn search(
         &self,
         user_id: Uuid,
-        instance_id: Option<Uuid>,
+        instance_id: Uuid,
         query_embedding: &[f32],
         k: i32,
     ) -> Result<Vec<MemoryRow>, sqlx::Error> {
-        let vec_text = format_vector(query_embedding);
-
-        match instance_id {
-            Some(pid) => {
-                sqlx::query_as::<_, MemoryRow>(
-                    "WITH owned AS MATERIALIZED ( \
-                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                                created_at, embedding <=> $4::vector AS distance \
-                         FROM engine.companion_memories \
-                         WHERE user_id = $1 AND instance_id = $2 \
-                           AND content NOT LIKE $3 \
-                           AND category IS NULL \
-                     ) \
-                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                            created_at, 1 - distance AS similarity \
-                     FROM owned \
-                     ORDER BY distance \
-                     LIMIT $5",
-                )
-                .bind(user_id)
-                .bind(pid)
-                .bind("%\nAI：%") // #113: exclude legacy "用户：…\nAI：…" transcript rows
-                .bind(vec_text)
-                .bind(k as i64)
-                .fetch_all(self.pool)
-                .await
-            }
-            None => {
-                sqlx::query_as::<_, MemoryRow>(
-                    "WITH owned AS MATERIALIZED ( \
-                         SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                                created_at, embedding <=> $2::vector AS distance \
-                         FROM engine.companion_memories \
-                         WHERE user_id = $1 AND instance_id IS NULL \
-                     ) \
-                     SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                            created_at, 1 - distance AS similarity \
-                     FROM owned \
-                     ORDER BY distance \
-                     LIMIT $3",
-                )
-                .bind(user_id)
-                .bind(vec_text)
-                .bind(k as i64)
-                .fetch_all(self.pool)
-                .await
-            }
-        }
+        sqlx::query_as::<_, MemoryRow>(
+            "WITH owned AS MATERIALIZED ( \
+                 SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                        created_at, embedding <=> $4::vector AS distance \
+                 FROM engine.companion_memories \
+                 WHERE user_id = $1 AND instance_id = $2 \
+                   AND content NOT LIKE $3 \
+                   AND category IS NULL \
+             ) \
+             SELECT id, session_id, user_id, instance_id, content, category, metadata, \
+                    created_at, 1 - distance AS similarity \
+             FROM owned \
+             ORDER BY distance \
+             LIMIT $5",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind("%\nAI：%") // #113: exclude legacy "用户：…\nAI：…" transcript rows
+        .bind(format_vector(query_embedding))
+        .bind(i64::from(k))
+        .fetch_all(self.pool)
+        .await
     }
 }
 
@@ -525,10 +496,7 @@ mod tests {
             .unwrap();
 
         // Search with the same embedding → that row should come back first.
-        let hits = repo
-            .search(user_id, Some(instance_id), &emb, 5)
-            .await
-            .unwrap();
+        let hits = repo.search(user_id, instance_id, &emb, 5).await.unwrap();
         assert!(!hits.is_empty());
         assert_eq!(hits[0].id, id);
         assert_eq!(hits[0].content, "user lives in shanghai");
@@ -594,10 +562,7 @@ mod tests {
         let repo = MemoryRepo { pool: &pool };
         let q = unit_embedding(80);
         for hits in [
-            repo.search(user_id, None, &q, 10).await.unwrap(),
-            repo.search(user_id, Some(instance_id), &q, 10)
-                .await
-                .unwrap(),
+            repo.search(user_id, instance_id, &q, 10).await.unwrap(),
             repo.search_profile_ranked(user_id, &q, &[], 10)
                 .await
                 .unwrap(),
@@ -655,7 +620,7 @@ mod tests {
         .unwrap();
 
         let hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(42), 1)
+            .search(user_id, instance_id, &unit_embedding(42), 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -700,7 +665,7 @@ mod tests {
             .unwrap();
 
         let hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(7), 1)
+            .search(user_id, instance_id, &unit_embedding(7), 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1, "filter must run before LIMIT");
@@ -843,7 +808,7 @@ mod tests {
             Some(instance_id), // ignored
             "profile fact",
             &unit_embedding(11),
-            None,
+            Some("fact"),
             None,
         )
         .await
@@ -863,7 +828,7 @@ mod tests {
         .unwrap();
 
         let profile_hits = repo
-            .search(user_id, None, &unit_embedding(11), 10)
+            .search_profile_ranked(user_id, &unit_embedding(11), &[], 10)
             .await
             .unwrap();
         assert_eq!(profile_hits.len(), 1);
@@ -871,7 +836,7 @@ mod tests {
         assert_eq!(profile_hits[0].instance_id, None);
 
         let rel_hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(11), 10)
+            .search(user_id, instance_id, &unit_embedding(11), 10)
             .await
             .unwrap();
         assert_eq!(rel_hits.len(), 1);
@@ -1055,7 +1020,7 @@ mod tests {
 
         // MemoryRow surfaces the column through the search path too.
         let hits = repo
-            .search(user_id, None, &unit_embedding(1), 1)
+            .search_profile_ranked(user_id, &unit_embedding(1), &[], 1)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -1291,7 +1256,7 @@ mod tests {
             .unwrap();
         }
         let hits = repo
-            .search(user, Some(instance), &unit_embedding(5), 10)
+            .search(user, instance, &unit_embedding(5), 10)
             .await
             .unwrap();
         let contents: Vec<&str> = hits.iter().map(|r| r.content.as_str()).collect();

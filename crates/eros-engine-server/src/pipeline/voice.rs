@@ -60,13 +60,12 @@ const VOICE_RECALL_BUDGET: Duration = if cfg!(test) {
     Duration::from_millis(300)
 };
 
-/// Voice K tier — deliberately far below the text path's (2 or 6 / 4 / 3): a spoken
+/// Voice K tier — deliberately far below the text path's (2 or 6 / 3): a spoken
 /// turn can absorb a couple of recalled lines, not a wall of them, and every
 /// row is prompt latency. Spec §5.
 pub(crate) const VOICE_RECALL_TIER: RecallTier = RecallTier {
     grouped_k: 1,
     ranked_k: 3,
-    raw_k: 2,
     relationship_k: 2,
 };
 

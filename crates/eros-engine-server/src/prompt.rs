@@ -13425,7 +13425,7 @@ mod tests {
                 OwnState::default(),
             )
         };
-        let unfit = [("近况".to_string(), vec![])];
+        let unfit = [(String::new(), vec![])];
         assert!(call(&[], None, None).contains(
             "[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n\
              [relationship_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"
