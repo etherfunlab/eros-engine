@@ -25,7 +25,7 @@ This is the order for the whole release; the other two guides link here. The com
 
 **If your deploy pipeline runs `migrate` as a release step before it starts the new image, take it out for this upgrade** and run steps 5 to 9 by hand. Left in, it changes the schema while v3.2 still serves, which step 5 is there to prevent, and starts v3.3 right after, which leaves no room for step 8. If it cannot be taken out, do steps 5 and 6 before you deploy, and deploy without `[tasks.view_extraction]`. Deploy the section later, after step 8 for choice (b).
 
-1. **Prepare the configuration v3.3 will start with.** Go through these:
+1. **Prepare the configuration v3.3 will start with.** Keep a copy of the one v3.2 runs on, prompts included: [rolling back](#rolling-back) needs it. Then go through these:
    - A judge prompt of your own (`[tasks.pde_decision].filter_prompt`): rewrite it, or set `mode = "legacy"` ([the judge prompt](v3-3-pde-2-0.md#the-judge-prompt-rewrite-it-or-set-mode--legacy)). A deployment with no judge prompt changes too ([without a judge prompt](v3-3-pde-2-0.md#without-a-judge-prompt)).
    - A scan prompt of your own (`[tasks.dreaming_scan].filter_prompt`): replace it. Rename `[shared_memories]` to `[relationship_memories]` wherever another prompt of your own names that section, such as a persona's system prompt or a prompt trait. The memory guide has [the whole list](v3-3-memory-3-0.md#what-to-do).
    - `[tasks.view_extraction]`: in or out, by the choice of step 2. To have it, copy the section from [`examples/model_config.d/views.toml`](../../examples/model_config.d/views.toml). The engine has no default for its keys and refuses to boot when a required one is missing. The example configuration, which the image bakes in, has the section live, so a container without a config of its own has it.
@@ -39,7 +39,7 @@ This is the order for the whole release; the other two guides link here. The com
 
    **Doing nothing with the section present is choice (c)**, and that includes running on the configuration baked into the image.
 
-   `only_users` in the section is a separate matter: under (b) or (c) it narrows who is read to the ids it lists. It does not choose for the others. They stay at the beginning of their history, so widening or removing the key later has all of it read in paid calls, unless you run step 8 for them first.
+   `only_users` in the section is a separate matter: under (b) or (c) it narrows who is read to the ids it lists. It does not choose for the others. They stay at the beginning of their history, so widening or removing the key later has all of it read in paid calls, unless you run step 8 for them first. `--skip-history` then moves everybody the new configuration reads, those already being read included, and what they had unread is passed over for good. To leave them where they are, name the new users with `--user` (repeatable).
 3. **Move clients and mirrors off the [eleven routes](#eleven-routes).** They answer `404` as soon as v3.3 serves. `FACTS_EXPORT_SECRET` goes with them: a mirror that read `rows/deletions` with it needs the insights or the views secret ([mirrors](#mirrors)).
 4. **Look for objects of your own that depend on what is dropped.** Only look, for now: what has to go goes in step 6, after the backup. `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
 
@@ -152,7 +152,7 @@ This is the order for the whole release; the other two guides link here. The com
    eros-engine backfill-views
    ```
 
-   It stops for a user when less than a full batch is left; the rest waits for the reader. A batch that fails three times in a row, for the backfill or the reader, is passed over, so not every line is certain to be read.
+   It stops for a user when less than a full batch is left; the rest waits for the reader. It also stops for a user at a failed batch, and passes over one the reader is working on. It prints the counts at the end; run it again for those users, or leave them to the reader. A batch that fails three times in a row, for the backfill or the reader, is passed over, so not every line is certain to be read.
 10. **Bring the mirrors up to date.** Drop the facts and profiles they hold, since no stream names them, and let them read the memory tombstones `0105` wrote ([mirrors](#mirrors)).
 
 ## What changes for a deployment nobody touches
@@ -165,7 +165,7 @@ This is the order for the whole release; the other two guides link here. The com
 - **Views come slowly.** A view enters a prompt from level `mid`. A scene is one persona on one UTC day, so at the example values a view needs at least two scenes, unless the user said it outright (`stated`). A user whose history was not read starts with none.
 - **What a user types to one persona can shape all of them.** A view belongs to the user. One read from a chat with one persona can be used by any persona of that user, within the [scope and affinity gates](../insights.md#chat-prompt): `love` from chemistry tier 2, `kink` from chemistry tier 4, both only under a full scope, the other five categories with no affinity gate. `world` holds political and religious positions.
 - **The reader does not sort what is meant from what is played.** It treats all of [the lines it reads](../insights.md#what-is-read) as roleplay.
-- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup. The one other place that holds profile text is the metadata of old voice calls, next.
+- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup. Two other places can hold profile text: the metadata of old voice calls, and the history of an older profile table. Both are next.
 - **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. This removes that one key, `voice_bootstrap.insights`, the profile lines a v3.2 call froze, and leaves the rest of each bootstrap. Run it after step 9, since a v3.2 instance cannot read a bootstrap without the key:
 
   ```sql
@@ -173,6 +173,13 @@ This is the order for the whole release; the other two guides link here. The com
      SET metadata = metadata #- '{voice_bootstrap,insights}'
    WHERE metadata -> 'voice_bootstrap' ? 'insights';
   ```
+- **An old profile history can remain.** `engine.companion_insights_snapshot` holds dated copies of a profile table that an earlier release dropped. Nothing writes to it any more, and it has rows only on a deployment old enough to have had that table. `0107` leaves it. An erase deletes the user's rows. To remove the rest, empty it, after the backup of step 6:
+
+  ```sql
+  TRUNCATE engine.companion_insights_snapshot;
+  ```
+
+  Do not drop the table: the erase route deletes from it, and fails without it after it has committed the user's tombstone.
 
 What a deployment has to tell its users follows from this, and from the [memory guide](v3-3-memory-3-0.md#what-changes-for-a-deployment-nobody-touches):
 
@@ -182,7 +189,7 @@ What a deployment has to tell its users follows from this, and from the [memory 
 | Seeing and deleting | The user can list and delete each view, and each extracted memory of either layer. The lines they typed, as memory keeps them, and a relationship's arc, episodes and journal are not listed there and cannot be deleted one at a time. |
 | Coming back | A deleted view can return: from what the user does later, or from lines typed before the delete that had not been read yet. |
 | Archiving a relationship | It removes the evidence and leaves the sentence. A view that rested on that relationship alone enters no prompt assembled afterwards; a voice call in progress keeps what it froze. The sentence stays in the user's list, and in the export, until they delete it, the reader evicts it or merges it into another, or the user is erased. New evidence can raise its level again. |
-| The old profile and facts | They are gone, but for the lines old voice calls froze, until you remove those or the user is erased. |
+| The old profile and facts | They are gone, but for two leftovers, until you remove them or the user is erased: the lines old voice calls froze, and, on an old enough deployment, the rows of `engine.companion_insights_snapshot`. |
 
 ## Breaking
 
@@ -271,12 +278,12 @@ To get the next page of `views/changes`, send `next.updated_at` as `since` and `
 
 ## Deployments
 
-[The upgrade, in order](#the-upgrade-in-order) is the whole list. To stop reading later, remove `[tasks.view_extraction]`. The stored views stay, are listed without a level and enter no prompt. Adding the section later, or widening or removing `only_users`, meets the choice between (b) and (c) again: run step 8 with the new configuration before `serve` starts with it.
+[The upgrade, in order](#the-upgrade-in-order) is the whole list. To stop reading later, remove `[tasks.view_extraction]`. The stored views stay, are listed without a level and enter no prompt. Adding the section later, or widening or removing `only_users`, meets the choice between (b) and (c) again: run step 8 with the new configuration before `serve` starts with it, and for a changed `only_users` name the new users with `--user`, as step 2 says.
 
 ### Rolling back
 
-- **Before `migrate` has committed anything**, the engine's tables are as v3.2 left them. Put back any object of your own you dropped in step 6 and start v3.2 again.
-- **Once any file of `migrate` has committed, the way back to a v3.2 image is a restore of the full backup of step 6**, also when `migrate` stopped halfway: `0105` moves and deletes memories before `0107` drops the tables. What was written since the backup is lost. If `migrate` stopped, the way forward is to fix the cause and run it again. The dump of the affected tables is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
+- **Before `migrate` has committed anything**, the engine's tables are as v3.2 left them. Put back any object of your own you dropped in step 6 and start v3.2 again, with the configuration it ran on (the copy of step 1). The new one does not fit it: v3.2 refuses recall floors without `profile_raw`, and a judge prompt rewritten for `decisions` does not write the answer it reads.
+- **Once any file of `migrate` has committed, the way back to a v3.2 image is a restore of the full backup of step 6**, also when `migrate` stopped halfway: `0105` moves and deletes memories before `0107` drops the tables. Start v3.2 on the restored database with the configuration it ran on, for the same reasons. What was written since the backup is lost. If `migrate` stopped, the way forward is to fix the cause and run it again. The dump of the affected tables is not enough for v3.2: it does not hold `engine.fact_norm`, without which `human_facts` cannot be created. The `migrate` of a v3.2 image refuses a database that holds this release's migrations.
 - **To undo only part of it**, stay on v3.3: remove `[tasks.view_extraction]` for a deployment without views, and set `mode = "legacy"` for the [old judge contract](v3-3-pde-2-0.md#rolling-back).
 
 ## Crate users

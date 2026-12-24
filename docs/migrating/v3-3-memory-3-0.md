@@ -25,8 +25,7 @@ The rules are in:
 1. [Replace the scan prompt](#the-scan-prompt-replace-it) if it is your own.
 2. Rename `[shared_memories]` to `[relationship_memories]` wherever a prompt of your own names the section: a persona's system prompt, a prompt trait.
 3. Remove `profile_raw` from `[tasks.embedding.recall_floors]`. It is ignored, with one boot notice.
-4. Back up `engine.companion_memories` if you want the rows [`0105` deletes](#what-0105-does-to-stored-memories).
-5. Follow [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-order). It stops every v3.2 instance before `migrate` for this change above all: a v3.2 instance on the migrated schema goes on writing what a user tells one persona to the layer every persona reads, and nothing cleans that up.
+4. Follow [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-order). The backup of its step 6 holds the rows [`0105` deletes](#what-0105-does-to-stored-memories). The list stops every v3.2 instance before `migrate` for this change above all: a v3.2 instance on the migrated schema goes on writing what a user tells one persona to the layer every persona reads, and nothing cleans that up.
 
 ### The scan prompt: replace it
 
@@ -36,12 +35,12 @@ The engine decides which personas may read a memory from the `domain` the scan g
 |---|---|---|
 | `romance` | what the user feels about and hopes for in love | shared |
 | `everyday` | hobbies, routine, food and drink, **allergies and what they do not eat** | shared |
-| `limit` | what the user said not to do to them, and how they want to be addressed | shared, and sent whole instead of by similarity |
+| `limit` | what the user said not to do to them, and how they want to be addressed | shared, and sent without a search or an affinity gate, the newest first within 400 characters |
 | `other` | none of the others | shared |
 | `circumstance` | work, education, family, money, identity, what is going on in their life | private to the persona who heard it |
 | `health` | the user's own account of body and mind | private to the persona who heard it |
 
-Any persona of the user may read a shared memory, within the scope of the turn and the affinity. The label is all the engine goes by: a situation the scan labels `other` is shared.
+Any persona of the user may read a shared memory, within the scope of the turn and, except for a `limit`, the affinity. The label is all the engine goes by: a situation the scan labels `other` is shared.
 
 Take the prompt of [`examples/model_config.d/memory.toml`](../../examples/model_config.d/memory.toml) and put your own changes back into it. What is different from the v3.2 example:
 
@@ -71,7 +70,7 @@ The prompt of the v3.2 example does not name `limit`, so a deployment that keeps
 - **She has it without a search.** Under a `memory_scope` that keeps relationship memory, `[relationship_memories]` opens with `他告诉过你的事：` and what the user told her, whatever the message is about and whatever the affinity: the newest first, within 600 characters, a line that does not fit skipped for the next. A group seat gets none of it, and neither does a reply in the `emotional`, `erotic` or `drowsy` tone.
 - **A stated limit is passed on to every persona.** Under a `memory_scope` that keeps shared memory, the block `[limits]` closes the prompt of a reply in every tone, of a message she sends on her own and of a group seat, and is part of a voice call. It holds the newest limits first, within 400 characters, and depends neither on affinity nor on what the message is about. A limit told to one persona in private is therefore passed on to the others. Limits heard before the upgrade keep the label they were stored with and are not in the block until a scan hears them again.
 - **Raw lines are private.** What the user typed is kept once, for the persona it was typed to, and in a group once for every seated member. Before, a second copy could be recalled by every persona, and stood in for memory when there was none. A user whom no scan has read yet has no shared memory at all.
-- **What is typed to one persona can still reach the others.** The main way is [views](v3-3-insight-3-0.md#what-changes-for-a-deployment-nobody-touches): with `[tasks.view_extraction]` on, how the user regards people and things is read from what they type to any persona, and every persona uses it ([where views are read](../insights.md#where-views-are-read)). A group seat still recalls the lines the user typed to her one to one. With World Stories on, a persona's story is written from her chat with the user and can colour what the others are told. And the scan's label alone decides the layer, so a situation the model files under `other` is shared.
+- **What is typed to one persona can still reach the others.** The main way is [views](v3-3-insight-3-0.md#what-changes-for-a-deployment-nobody-touches): with `[tasks.view_extraction]` on, how the user regards people and things is read from what they type to any persona, and any persona of theirs can use it, within the gates ([where views are read](../insights.md#where-views-are-read)). A group seat still recalls the lines the user typed to her one to one. With World Stories on, a persona's story is written from her chat with the user and can colour what the others are told. And the scan's label alone decides the layer, so a situation the model files under `other` is shared.
 - **The world director reads shared memory, limits included.** For a user enrolled in the world system, each of its rounds reads their 15 newest shared memories, with no affinity gate and whatever `memory_scope` the user's turns carry. It reads no private memory. What it writes reaches the personas through `[world_memories]` and in [two other ways](../memory-layers.md#who-else-reads-the-shared-layer).
 - **Fewer gates.** The bond line gates no kind of memory. `family` opened from bond tier 3, and `finance` and `health` from tier 4; those memories are private now and are not gated. `romance` still waits for chemistry tier 2, and stored `sexuality` and `kink` rows for tier 4. How much shared memory a turn recalls still follows the higher tier.
 - **A repeated situation, health memory or limit is not stored.** One at a similarity of 0.96 or more to a stored one of the same layer and domain is not written. Memories of the other domains are not compared.
