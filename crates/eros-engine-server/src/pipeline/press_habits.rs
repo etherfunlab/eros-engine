@@ -4,8 +4,10 @@
 //!
 //! One scan window shows most repeated actions once, so a model asked to find
 //! a habit there guesses from a single press. The presses are stored on the
-//! user's messages; the kinks call of the profile rebuild reads them as
-//! numbers, worded by a template. Nothing is stored here.
+//! user's messages and counted here into lines of numbers, worded by a
+//! template. Two readers take them: the kinks call of the profile rebuild, and
+//! the reader of views, which may cite a line and so the presses behind it.
+//! Nothing is stored here.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -69,14 +71,33 @@ struct Count {
     /// `sex_together` asked without protection.
     unprotected: usize,
     last: DateTime<Utc>,
+    /// The positions of the counted presses.
+    at: Vec<usize>,
+}
+
+/// A habit and the presses counted under it.
+pub(crate) struct Habit {
+    /// The habit's line, without its bullet.
+    pub(crate) text: String,
+    /// Positions in the slice given to [`habits`], oldest first.
+    pub(crate) presses: Vec<usize>,
 }
 
 /// One line per habit, most presses first; empty when there is none.
 /// `presses` are the user's, oldest first, none older than [`since`].
 pub(crate) fn habit_lines(presses: &[StoredPress]) -> String {
+    habits(presses)
+        .iter()
+        .map(|habit| format!("- {}", habit.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The habits, most presses first. `presses` as [`habit_lines`] takes them.
+pub(crate) fn habits(presses: &[StoredPress]) -> Vec<Habit> {
     let mut counts: HashMap<&'static str, Count> = HashMap::new();
     let mut pressed_later: HashSet<(Uuid, &'static str)> = HashSet::new();
-    for press in presses.iter().rev() {
+    for (position, press) in presses.iter().enumerate().rev() {
         let meta = Some(&press.metadata);
         let Some(action) = action_from_metadata(meta) else {
             continue;
@@ -94,8 +115,10 @@ pub(crate) fn habit_lines(presses: &[StoredPress]) -> String {
             asked_again: 0,
             unprotected: 0,
             last: press.sent_at,
+            at: Vec::new(),
         });
         count.presses += 1;
+        count.at.push(position);
         count.days.insert(press.sent_at.date_naive());
         let again = !pressed_later.insert((press.session_id, label));
         match action_response_from_metadata(meta) {
@@ -120,7 +143,16 @@ pub(crate) fn habit_lines(presses: &[StoredPress]) -> String {
         .filter(|c| c.presses >= MIN_PRESSES && c.days.len() >= MIN_DAYS)
         .collect();
     habits.sort_by_key(|c| (Reverse(c.presses), Reverse(c.last), c.label));
-    habits.iter().map(line).collect::<Vec<_>>().join("\n")
+    habits
+        .into_iter()
+        .map(|mut count| {
+            count.at.reverse();
+            Habit {
+                text: line(&count),
+                presses: count.at,
+            }
+        })
+        .collect()
 }
 
 /// A count as the prompt reads it; a part that is zero is left out.
@@ -142,12 +174,7 @@ fn line(c: &Count) -> String {
     .collect::<Vec<_>>()
     .join("，");
     [
-        format!(
-            "- {}：提出 {} 次，分 {} 天",
-            c.label,
-            c.presses,
-            c.days.len()
-        ),
+        format!("{}：提出 {} 次，分 {} 天", c.label, c.presses, c.days.len()),
         answers,
         part(
             c.asked_again,
@@ -169,7 +196,10 @@ mod tests {
     /// A press of `action` in `session`, on day `day` of December 2026.
     fn press(session: Uuid, day: u32, action: serde_json::Value) -> StoredPress {
         StoredPress {
+            id: Uuid::new_v4(),
             session_id: session,
+            persona: session,
+            archived: false,
             sent_at: format!("2026-12-{day:02}T10:00:00Z").parse().unwrap(),
             metadata: serde_json::json!({ "action": action }),
         }
@@ -272,6 +302,49 @@ mod tests {
             .map(|l| l.split('：').next().unwrap())
             .collect();
         assert_eq!(labels, ["- 让 AI 自己把衣服脱了", "- 舔 AI", "- 挑逗 AI"]);
+    }
+
+    #[test]
+    fn a_habit_knows_the_presses_behind_it() {
+        let s = Uuid::new_v4();
+        let mut presses = Vec::new();
+        for day in [1, 1, 1, 2, 2] {
+            presses.push(press(s, day, kind("french_kiss", "accept")));
+            presses.push(press(s, day, kind("tease", "accept")));
+            if presses.len() == 2 || presses.len() == 9 {
+                presses.push(press(s, day, kind("hug", "accept")));
+            }
+        }
+        let positions = |action: &str| -> Vec<usize> {
+            (0..presses.len())
+                .filter(|&i| presses[i].metadata["action"]["type"] == action)
+                .collect()
+        };
+        assert_eq!(positions("hug").len(), 2);
+
+        let mut found: Vec<Vec<usize>> = habits(&presses).into_iter().map(|h| h.presses).collect();
+        found.sort();
+        assert_eq!(found, [positions("french_kiss"), positions("tease")]);
+    }
+
+    #[test]
+    fn habit_lines_are_the_habits_as_bullets() {
+        let s = Uuid::new_v4();
+        let mut presses = Vec::new();
+        for (k, days) in [
+            ("tease", vec![1, 2, 3, 4, 5]),
+            ("ask_strip", vec![1, 2, 3, 4, 5, 6]),
+            ("lick", vec![1, 2, 3, 4, 7]),
+        ] {
+            presses.extend(days.into_iter().map(|d| press(s, d, kind(k, "accept"))));
+        }
+        presses.sort_by_key(|p| p.sent_at);
+        assert_eq!(
+            habit_lines(&presses),
+            "- 让 AI 自己把衣服脱了：提出 6 次，分 6 天；AI 答应 6 次；最近 2026-12-06\n\
+             - 舔 AI：提出 5 次，分 5 天；AI 答应 5 次；最近 2026-12-07\n\
+             - 挑逗 AI：提出 5 次，分 5 天；AI 答应 5 次；最近 2026-12-05"
+        );
     }
 
     /// The counted actions, and a sample of what stays out: everyday ones,

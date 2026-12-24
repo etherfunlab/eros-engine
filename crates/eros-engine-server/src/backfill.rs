@@ -1,26 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `eros-engine backfill-dreaming`: the operator's pass of the relationship
-//! scanner over the history that predates live scanning.
+//! The operator's two passes over history that live reading has not covered:
+//! `backfill-dreaming` for the relationship scanner and `backfill-views` for
+//! the views reader. Every call is paid, so `--dry-run` prints the count and
+//! calls nothing. Neither is ever scheduled or started by `serve`.
 //!
-//! Live scanning starts at the cursor a relationship's scan state was created
-//! with; everything before it is read here, oldest first, in segments of at
-//! most `MAX_ROWS_PER_SCAN` rows, each through the normal scan with
-//! `kind = 'backfill'`. Progress is `backfilled_through_at`, so a run that
-//! stops resumes where it stopped. Every segment is one paid call, so
-//! `--dry-run` prints the count and calls nothing. Never scheduled and never
-//! started by `serve`.
+//! `eros-engine backfill-dreaming`: live scanning starts at the cursor a
+//! relationship's scan state was created with; everything before it is read
+//! here, oldest first, in segments of at most `MAX_ROWS_PER_SCAN` rows, each
+//! through the normal scan with `kind = 'backfill'`. Progress is
+//! `backfilled_through_at`, so a run that stops resumes where it stopped.
+//!
+//! `eros-engine backfill-views`: runs the reader on each chosen user until less
+//! than a batch of unread lines is left, under the reader's claim and with
+//! `kind = 'backfill'`. Progress is the reader's own cursor. `--skip-history`
+//! sets that cursor to now and reads nothing.
 
 use std::ops::Range;
 
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use eros_engine_llm::model_config::ModelConfig;
+use eros_engine_llm::model_config::{ModelConfig, ViewSettings};
 use eros_engine_store::scan_state::{BackfillRow, ScanState, ScanStateRepo};
+use eros_engine_store::user_view::UserViewRepo;
 
 use crate::pipeline::dreaming::scan::{
     scan_segment, ScanMode, ScanOutcome, SegmentPlan, ARC_FOLD_EVERY, MAX_ROWS_PER_SCAN,
 };
+use crate::pipeline::view_extraction::{run_batch, RunOutcome, CLAIM_STALE};
 use crate::state::{AppState, ServerConfig};
 
 pub(crate) const USAGE: &str =
@@ -88,7 +95,8 @@ pub(crate) struct InstancePlan {
     pub(crate) arc_rewrites: usize,
 }
 
-/// Per-segment outcomes of a run, and the relationships it left to the next.
+/// The outcomes of a run's calls, and the relationships or users it left to the
+/// next one.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tally {
     pub(crate) ok: u32,
@@ -299,6 +307,222 @@ async fn open_state(state: &AppState, instance_id: Uuid) -> Result<Option<ScanSt
     let repo = ScanStateRepo { pool: &state.pool };
     repo.ensure_for_backfill(instance_id).await?;
     repo.load(instance_id).await
+}
+
+pub(crate) const VIEWS_USAGE: &str =
+    "usage: eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ViewsBackfillArgs {
+    /// These users only; every user the settings read when empty.
+    pub(crate) users: Vec<Uuid>,
+    pub(crate) dry_run: bool,
+    /// Set the cursor to now instead of reading.
+    pub(crate) skip_history: bool,
+}
+
+impl ViewsBackfillArgs {
+    /// The flags after the subcommand; `Err` names the one refused.
+    pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut parsed = ViewsBackfillArgs {
+            users: Vec::new(),
+            dry_run: false,
+            skip_history: false,
+        };
+        let mut args = args.into_iter();
+        while let Some(flag) = args.next() {
+            match flag.as_str() {
+                "--dry-run" => parsed.dry_run = true,
+                "--skip-history" => parsed.skip_history = true,
+                "--user" => {
+                    let v = args.next().ok_or("--user needs a value")?;
+                    let id = v.parse().map_err(|_| format!("--user: not a UUID: {v}"))?;
+                    parsed.users.push(id);
+                }
+                _ => return Err(format!("unknown flag: {flag}")),
+            }
+        }
+        Ok(parsed)
+    }
+}
+
+/// The reader's settings, or why there is nothing to read with.
+pub(crate) fn require_view_settings(model_config: &ModelConfig) -> Result<ViewSettings, String> {
+    model_config.validate_view_extraction()?;
+    model_config.view_settings().ok_or_else(|| {
+        "backfill-views: [tasks.view_extraction] is not configured; nothing to read with"
+            .to_string()
+    })
+}
+
+/// The users a run is kept to: those named that the settings read, or without
+/// a name the settings' `only_users`. `None` is everyone.
+pub(crate) fn chosen(args: &ViewsBackfillArgs, settings: &ViewSettings) -> Option<Vec<Uuid>> {
+    if args.users.is_empty() {
+        return settings.only_users.clone();
+    }
+    Some(
+        args.users
+            .iter()
+            .copied()
+            .filter(|&user| settings.reads(user))
+            .collect(),
+    )
+}
+
+/// What a run would do for one user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UserPlan {
+    pub(crate) user_id: Uuid,
+    /// Lines after the reader's cursor.
+    pub(crate) unread: i64,
+    /// Whole batches among them.
+    pub(crate) calls: i64,
+}
+
+/// Each user's unread lines and the calls they take. Reads only.
+pub(crate) async fn plan_views(
+    pool: &PgPool,
+    settings: &ViewSettings,
+    only: Option<&[Uuid]>,
+) -> Result<Vec<UserPlan>, sqlx::Error> {
+    let unread = UserViewRepo { pool }.unread_by_user(only).await?;
+    Ok(unread
+        .into_iter()
+        .map(|(user_id, unread)| UserPlan {
+            user_id,
+            unread,
+            calls: unread / i64::from(settings.batch_lines),
+        })
+        .collect())
+}
+
+/// The totals of a plan. No user is named: the output ends up in logs.
+pub(crate) fn render_views_plan(plans: &[UserPlan]) -> String {
+    let unread: i64 = plans.iter().map(|p| p.unread).sum();
+    let calls: i64 = plans.iter().map(|p| p.calls).sum();
+    let most = plans.iter().map(|p| p.calls).max().unwrap_or(0);
+    format!(
+        "users: {}; unread lines: {unread}; calls: {calls} (at most {most} for one user)\n",
+        plans.len()
+    )
+}
+
+/// Run the reader on each planned user, at most the calls planned for them.
+pub(crate) async fn run_views(
+    state: &AppState,
+    settings: &ViewSettings,
+    plans: &[UserPlan],
+) -> Tally {
+    let mut tally = Tally::default();
+    for p in plans {
+        let batch_lines = settings.batch_lines as usize;
+        backfill_user(state, p, batch_lines, &mut tally).await;
+    }
+    tally
+}
+
+/// Read one user batch by batch, each under a claim of its own, until the
+/// planned calls are made or less than a batch is left; lines typed since the
+/// plan are the live triggers'. A claim the backfill cannot take leaves the user to the next
+/// run; a failed batch stops the user there, and the next run starts with it.
+async fn backfill_user(state: &AppState, plan: &UserPlan, batch_lines: usize, tally: &mut Tally) {
+    let repo = UserViewRepo { pool: &state.pool };
+    let user_id = plan.user_id;
+    for _ in 0..plan.calls {
+        let token = match repo.claim(user_id, CLAIM_STALE).await {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                tracing::info!("backfill: a user claimed by a run or erased; left to the next run");
+                tally.skipped += 1;
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(%user_id, "backfill: claim failed: {e}");
+                tally.skipped += 1;
+                return;
+            }
+        };
+        match run_batch(state, user_id, token, "backfill", batch_lines).await {
+            RunOutcome::Ok => tally.ok += 1,
+            RunOutcome::Empty => tally.empty += 1,
+            RunOutcome::Failed => {
+                tally.failed += 1;
+                return;
+            }
+            RunOutcome::Skipped => return,
+        }
+    }
+}
+
+/// What `--dry-run` prints: the calls a run would make, or with
+/// `--skip-history` the users whose cursor it would move. Reads only.
+pub(crate) async fn dry_run_views(
+    pool: &PgPool,
+    settings: &ViewSettings,
+    only: Option<&[Uuid]>,
+    skip_history: bool,
+) -> Result<String, sqlx::Error> {
+    if skip_history {
+        let users = UserViewRepo { pool }.users_with_sessions(only).await?.len();
+        return Ok(format!("would set the cursor of {users} users to now\n"));
+    }
+    Ok(render_views_plan(&plan_views(pool, settings, only).await?))
+}
+
+/// `backfill-views` with the flags after it. Exits 2 on a flag it refuses.
+pub(crate) async fn run_views_command(
+    args: impl IntoIterator<Item = String>,
+) -> anyhow::Result<()> {
+    match ViewsBackfillArgs::parse(args) {
+        Ok(args) => run_views_backfill(args).await,
+        Err(msg) => {
+            eprintln!("{msg}");
+            eprintln!("{VIEWS_USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The subcommand. Exits 2 when `[tasks.view_extraction]` is absent or refused,
+/// before any client is built. `--dry-run` and `--skip-history` call no model
+/// and need no API key.
+pub(crate) async fn run_views_backfill(args: ViewsBackfillArgs) -> anyhow::Result<()> {
+    let settings = match require_view_settings(&crate::load_model_config()?) {
+        Ok(settings) => settings,
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
+    };
+    for user in args.users.iter().filter(|&&user| !settings.reads(user)) {
+        eprintln!("--user {user}: left out, not in [tasks.view_extraction].only_users");
+    }
+    let only = chosen(&args, &settings);
+    if args.dry_run {
+        let pool = crate::connect_pool().await?;
+        let report = dry_run_views(&pool, &settings, only.as_deref(), args.skip_history).await?;
+        print!("{report}");
+        return Ok(());
+    }
+    if args.skip_history {
+        let pool = crate::connect_pool().await?;
+        let users = UserViewRepo { pool: &pool }
+            .skip_history(only.as_deref())
+            .await?;
+        println!("cursor set to now for {users} users");
+        return Ok(());
+    }
+    let cfg = ServerConfig::from_env().map_err(anyhow::Error::msg)?;
+    let state = crate::build_state(&cfg, false).await?;
+    let plans = plan_views(&state.pool, &settings, only.as_deref()).await?;
+    print!("{}", render_views_plan(&plans));
+    let t = run_views(&state, &settings, &plans).await;
+    println!(
+        "calls: {} ok, {} empty, {} failed; users skipped: {}",
+        t.ok, t.empty, t.failed, t.skipped
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -978,5 +1202,290 @@ mod tests {
             stderr.contains("[tasks.dreaming_scan] is not configured"),
             "{stderr}"
         );
+    }
+}
+
+#[cfg(test)]
+mod views_tests {
+    use super::*;
+    use crate::pipeline::dreaming::scan::tests::{answer, request_bodies};
+    use crate::pipeline::view_extraction::tests::{seed_lines, state_with, views_toml};
+    use eros_engine_store::user_view::UserViewRepo;
+    use sqlx::PgPool;
+    use wiremock::MockServer;
+
+    /// The model `views_toml` names.
+    const MODEL: &str = "views/m";
+
+    fn parse(args: &[&str]) -> Result<ViewsBackfillArgs, String> {
+        ViewsBackfillArgs::parse(args.iter().map(|a| a.to_string()))
+    }
+
+    fn settings(extra: &str) -> ViewSettings {
+        require_view_settings(&ModelConfig::from_toml_str(&views_toml(extra)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn views_args_parse() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let none = ViewsBackfillArgs {
+            users: vec![],
+            dry_run: false,
+            skip_history: false,
+        };
+        assert_eq!(parse(&[]).unwrap(), none);
+        assert_eq!(
+            parse(&[
+                "--user",
+                &a.to_string(),
+                "--user",
+                &b.to_string(),
+                "--dry-run"
+            ])
+            .unwrap(),
+            ViewsBackfillArgs {
+                users: vec![a, b],
+                dry_run: true,
+                ..none.clone()
+            }
+        );
+        assert_eq!(
+            parse(&["--skip-history"]).unwrap(),
+            ViewsBackfillArgs {
+                skip_history: true,
+                ..none
+            }
+        );
+        for (args, flag) in [
+            (&["--user"][..], "--user"),
+            (&["--user", "x"], "--user"),
+            (&["--limit"], "--limit"),
+        ] {
+            let refused = parse(args).unwrap_err();
+            assert!(refused.contains(flag), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_backfill_needs_the_section() {
+        let absent = require_view_settings(&ModelConfig::from_toml_str("").unwrap()).unwrap_err();
+        assert!(absent.contains("is not configured"), "{absent}");
+        let partial = views_toml("").replace("max_views = 3\n", "");
+        let refused =
+            require_view_settings(&ModelConfig::from_toml_str(&partial).unwrap()).unwrap_err();
+        assert!(refused.contains("max_views is required"), "{refused}");
+    }
+
+    #[test]
+    fn the_chosen_users_stay_inside_only_users() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let args = |users: Vec<Uuid>| ViewsBackfillArgs {
+            users,
+            dry_run: false,
+            skip_history: false,
+        };
+        let unset = settings("");
+        let only_a = settings(&format!("only_users = [\"{a}\"]"));
+        assert_eq!(chosen(&args(vec![]), &unset), None);
+        assert_eq!(chosen(&args(vec![]), &only_a), Some(vec![a]));
+        assert_eq!(chosen(&args(vec![a, b]), &only_a), Some(vec![a]));
+        assert_eq!(chosen(&args(vec![a]), &unset), Some(vec![a]));
+        // Nobody, not everybody.
+        assert_eq!(chosen(&args(vec![b]), &only_a), Some(vec![]));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_plan_counts_unread_lines_and_calls(pool: PgPool) {
+        let (a, ..) = seed_lines(&pool, 7).await;
+        let (b, ..) = seed_lines(&pool, 2).await;
+        let plans = plan_views(&pool, &settings(""), None).await.unwrap();
+        assert_eq!(
+            plans,
+            [
+                UserPlan {
+                    user_id: a,
+                    unread: 7,
+                    calls: 2
+                },
+                UserPlan {
+                    user_id: b,
+                    unread: 2,
+                    calls: 0
+                },
+            ]
+        );
+        assert_eq!(
+            render_views_plan(&plans),
+            "users: 2; unread lines: 9; calls: 2 (at most 2 for one user)\n"
+        );
+    }
+
+    /// The plan and the run of one user with `lines` unread lines whose every
+    /// call answers `reply`.
+    async fn seeded(
+        pool: &PgPool,
+        lines: usize,
+        reply: &str,
+    ) -> (AppState, MockServer, Uuid, Vec<Uuid>, Vec<UserPlan>) {
+        let (user, _, ids) = seed_lines(pool, lines).await;
+        let llm = MockServer::start().await;
+        answer(&llm, MODEL, "gen-views", reply).await;
+        let state = state_with(pool.clone(), &llm, "");
+        let plans = plan_views(pool, &settings(""), None).await.unwrap();
+        (state, llm, user, ids, plans)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_backfill_reads_whole_batches_and_leaves_the_rest(pool: PgPool) {
+        let (state, llm, user, ids, plans) = seeded(&pool, 7, r#"{"ops":[]}"#).await;
+        let tally = run_views(&state, &settings(""), &plans).await;
+        assert_eq!(
+            tally,
+            Tally {
+                empty: 2,
+                ..Default::default()
+            }
+        );
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        let kinds: Vec<String> =
+            sqlx::query_scalar("SELECT kind FROM engine.view_extraction_events")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(kinds, ["backfill", "backfill"]);
+        let at_sixth: bool = sqlx::query_scalar(
+            "SELECT u.views_read_through = m.sent_at \
+               FROM engine.user_metadata u, engine.chat_messages m \
+              WHERE u.user_id = $1 AND m.id = $2",
+        )
+        .bind(user)
+        .bind(ids[5])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(at_sixth);
+        let repo = UserViewRepo { pool: &pool };
+        assert_eq!(repo.unread_count(user, 100).await.unwrap(), 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn lines_typed_after_the_plan_take_no_extra_call(pool: PgPool) {
+        let (state, llm, user, _, plans) = seeded(&pool, 7, r#"{"ops":[]}"#).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             SELECT s.id, 'user', 'x', '2026-12-02T00:00:00Z'::timestamptz + i * interval '1 minute' \
+               FROM engine.chat_sessions s, generate_series(1, 6) i WHERE s.user_id = $1",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let tally = run_views(&state, &settings(""), &plans).await;
+
+        assert_eq!(
+            tally,
+            Tally {
+                empty: 2,
+                ..Default::default()
+            }
+        );
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        let repo = UserViewRepo { pool: &pool };
+        assert_eq!(repo.unread_count(user, 100).await.unwrap(), 7);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_dry_run_writes_nothing_and_counts_what_a_run_would_touch(pool: PgPool) {
+        seed_lines(&pool, 7).await;
+        // Read to the end: no call to make, and a cursor the skip still moves.
+        seed_lines(&pool, 0).await;
+        let settings = settings("");
+
+        assert_eq!(
+            dry_run_views(&pool, &settings, None, false).await.unwrap(),
+            "users: 1; unread lines: 7; calls: 2 (at most 2 for one user)\n"
+        );
+        assert_eq!(
+            dry_run_views(&pool, &settings, None, true).await.unwrap(),
+            "would set the cursor of 2 users to now\n"
+        );
+
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM engine.user_metadata) \
+                  + (SELECT count(*) FROM engine.view_extraction_events)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    const VIEWS_CHILD_FLAG: &str = "EROS_TEST_BACKFILL_VIEWS_CHILD";
+
+    /// The child half of `an_unknown_flag_exits_2`. Does nothing in a normal
+    /// test run.
+    #[tokio::test]
+    async fn unknown_flag_child() {
+        if std::env::var_os(VIEWS_CHILD_FLAG).is_some() {
+            let _ = run_views_command(["--force".to_string()]).await;
+            panic!("run_views_command returned instead of exiting 2");
+        }
+    }
+
+    #[test]
+    fn an_unknown_flag_exits_2() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "backfill::views_tests::unknown_flag_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(VIEWS_CHILD_FLAG, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("unknown flag: --force"), "{stderr}");
+        assert!(stderr.contains(VIEWS_USAGE), "{stderr}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_batch_stops_that_user(pool: PgPool) {
+        let (state, llm, user, _, plans) = seeded(&pool, 7, "not json").await;
+        let tally = run_views(&state, &settings(""), &plans).await;
+        assert_eq!(
+            tally,
+            Tally {
+                failed: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(request_bodies(&llm).await.len(), 1);
+        let repo = UserViewRepo { pool: &pool };
+        assert_eq!(repo.unread_count(user, 100).await.unwrap(), 7);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_user_under_a_live_claim_is_left_to_the_next_run(pool: PgPool) {
+        let (state, llm, user, _, plans) = seeded(&pool, 7, r#"{"ops":[]}"#).await;
+        sqlx::query(
+            "INSERT INTO engine.user_metadata (user_id, views_claimed_at) \
+             VALUES ($1, now() - interval '1 minute')",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let tally = run_views(&state, &settings(""), &plans).await;
+        assert_eq!(
+            tally,
+            Tally {
+                skipped: 1,
+                ..Default::default()
+            }
+        );
+        assert!(request_bodies(&llm).await.is_empty());
     }
 }

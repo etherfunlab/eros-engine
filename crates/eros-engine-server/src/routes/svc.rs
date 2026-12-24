@@ -1719,7 +1719,7 @@ mod tests {
                 "{map}: {again}"
             );
         }
-        assert_eq!(again["deleted"].as_object().unwrap().len(), 26);
+        assert_eq!(again["deleted"].as_object().unwrap().len(), 27);
         assert_eq!(again["blanked"].as_object().unwrap().len(), 10);
         let parse = |v: &str| chrono::DateTime::parse_from_rfc3339(v).unwrap();
         assert!(

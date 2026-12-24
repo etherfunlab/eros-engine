@@ -62,6 +62,10 @@ async fn main() -> Result<()> {
     //   eros-engine backfill-dreaming     scan the relationship history that
     //                                     predates live scanning (paid calls;
     //                                     --dry-run counts them first)
+    //   eros-engine backfill-views        read the lines the views reader has
+    //                                     not seen (paid calls; --dry-run
+    //                                     counts them first), or with
+    //                                     --skip-history pass over them
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("migrate") => run_migrations().await,
@@ -80,12 +84,14 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
         },
+        Some("backfill-views") => backfill::run_views_command(args).await,
         Some("serve") | None => run_server().await,
         Some(other) => {
             eprintln!("unknown subcommand: {other}");
             eprintln!(
                 "usage: eros-engine [serve|migrate|seed-personas <dir>|print-openapi|\
-                 backfill-dreaming [--dry-run] [--min-rows N] [--limit N] [--instance UUID]]"
+                 backfill-dreaming [--dry-run] [--min-rows N] [--limit N] [--instance UUID]|\
+                 backfill-views [--user UUID]... [--dry-run] [--skip-history]]"
             );
             std::process::exit(2);
         }
@@ -244,6 +250,11 @@ async fn run_server() -> Result<()> {
     // new facts have sat idle. Inert when PROFILE_REBUILD_DISABLED=1 or tick=0.
     tokio::spawn(crate::pipeline::profile_rebuild::sweeper(state.clone()));
 
+    // Views-reader sweeper: reads the unread lines of users gone idle. Inert
+    // when VIEW_EXTRACTION_DISABLED=1, tick=0 or [tasks.view_extraction] is
+    // absent.
+    tokio::spawn(crate::pipeline::view_extraction::sweeper(state.clone()));
+
     // Fact-group sweeper: embeds new ledger facts and places each into the
     // group of an earlier fact it restates. Inert when FACT_GROUPING_DISABLED=1
     // or tick=0.
@@ -351,6 +362,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     // serve path only (the print-openapi subcommand returns before reaching
     // here).
     if let Err(msg) = model_config.validate_extraction_prompts() {
+        anyhow::bail!(msg);
+    }
+
+    // Every number of the views reader is the deployment's and none has a
+    // default: a present [tasks.view_extraction] sets each one or boot stops.
+    if let Err(msg) = model_config.validate_view_extraction() {
         anyhow::bail!(msg);
     }
 

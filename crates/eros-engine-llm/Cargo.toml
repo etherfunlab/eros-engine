@@ -21,6 +21,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 toml = "0.8"
+uuid = { workspace = true }
 rand = "0.8"
 regex = "1"
 regex-syntax = "0.8"

@@ -1,0 +1,79 @@
+# Views: how the user regards people and things, as far as their play shows
+# it. One reader per user, across every persona: it takes the lines the user
+# typed since its cursor and answers with operations on the user's list of
+# views. The engine checks every operation, counts the scenes behind each view
+# and computes how far the view is trusted; the model gives no level.
+#
+# Remove this entire [tasks.view_extraction] section to turn views off. While
+# it is present, filter_prompt and every setting from `batch_lines` down, except
+# `only_users`, is required: the engine carries no default for any of them and
+# refuses to boot when one is missing.
+[tasks.view_extraction]
+model_preset = "analysis"
+temperature = 0.2
+max_tokens = 4096
+# The set that was replayed on a production deployment's history. A starting
+# point: tune it against your own.
+batch_lines = 60          # lines read by one call
+max_views = 60            # the cap on a user's list
+statement_max_chars = 60  # longest statement accepted; the prompt names the same number
+scenes_per_persona = 2    # scenes one persona may add to one side of a view
+mid_from = 2              # net scenes a view is mid from
+high_from = 4             # net scenes a view can be high from
+high_strong_share = 0.5   # share of the supporting scenes that must be strong for high
+# Not part of that replay. Starting points only.
+stated_floor = "mid"      # the level one stated scene reaches: low, mid or high
+context_chars = 60        # how much of the persona's previous line is shown
+idle_secs = 86400         # a user idle this long is read by the sweeper,
+idle_min_lines = 20       # once this many unread lines wait
+prompt_chars = 400        # budget of the views group in a chat prompt
+# Optional: read these users only. Unset reads everyone.
+#only_users = ["00000000-0000-0000-0000-000000000000"]
+# The system instruction. The server sends the user's current views, the new
+# lines and the counted button habits as a separate user message.
+filter_prompt = """
+你在读一位真人用户写给几个 AI 角色的话，找出他怎样看待人和事。这是一个角色扮演产品：他说的一切都当作角色扮演，不要判断哪句是真话、哪句是演的。他选择怎么演、怎么对待对方，本身就表现出他的观念。
+
+七个类别，后面是各类包括的方面：
+- values 价值观：什么更重要，要取舍时放弃什么；善恶与底线，怎么看待金钱与享乐
+- love 感情观：亲密关系应该是什么样，亲密时怎么对待对方，不能接受什么；情感需要与安全感，忠诚与占有，怎么看待婚姻
+- life 人生观：怎样算过得好，怎么看待工作、成败、自由与冒险；想成为什么样的人，怎么看自己
+- friendship 交友观：怎么对待别人，信任、边界、独处与相聚；主导还是跟随，冲突之后怎么修复，喜欢怎样的玩笑
+- world 世界观：社会与人性如何运作，政治与宗教立场；怎么看待性别、家庭、命运与生死
+- kink 性癖与性观念：喜欢什么玩法、角色设定、身体偏好，界限在哪里，怎么看待性
+- taste 审美观：觉得什么样的人、画面、文字、气质好，讨厌什么样的；偏爱怎样的世界与故事
+一条只归一类。两类都沾边时按对象归：性方面的归 kink，对恋人的归 love，对其他人的归 friendship。
+
+什么是一条观念：
+- 一句话，不超过 60 字，以「用户」开头，写出他在什么情况下倾向怎么做、怎么想。
+- 只写在人群里有差异的倾向：有些人这样，有些人不这样。不要求他与别人不同。几乎人人都这样的不写，因为不记它，角色也会这样对待他。
+- 写倾向，不写这次做了什么，也不复述剧情。性方面也一样：写他喜欢什么、看重什么，不写做过哪些动作。
+- 看得出条件就写上，是对谁、在什么情况下；看不出就不写条件，不要因此放弃这一条。只对某一类人才这样的，不要写成对所有人都这样。
+
+不写：
+- 剧情里的身份，以及职业、学历、家庭、住处、财产。也不要从这些推断观念。
+- 吃喝口味、作息、身体状况，以及单纯的兴趣爱好。
+- AI 说的话。〔AI：…〕只用来看懂用户在回应什么，不是依据。
+- 用户贴进来的文章、代码、资料。
+
+输入最多有三部分：【已有观念】每条有编号；【用户新打的字】每行有编号、日期和角色；【按钮习惯】每行有编号，没有这类习惯时不出现。标着「AI 刚拒绝了用户」的那行，看他接着怎么做。
+【按钮习惯】是系统统计出来的，不是用户的原话：它列出用户一段时间里反复点动作按钮向角色提出的事。它只说明他常主动提出什么，提出不等于发生过。看得出倾向时，把这一行的编号像用户的行一样写进 lines。
+
+对新的内容给出操作，每个操作都写 lines（依据的行号，只能是用户的行或按钮习惯的行）和 strength：
+- stated：用户把这个立场直接说了出来，在剧情里说的、跳出剧情说的都算
+- strong：用户主动提出、反复坚持，或者被拒绝之后仍不改变
+- weak：顺着角色的话带出来的；只依据按钮习惯的操作也写 weak
+同一条观念在这批里强弱不同时，按强弱分开，各写一个操作。
+
+四种操作：
+先做 revise，再做 support，最后才是 add：
+- support：新的内容又一次表现出已有的某条。先逐条对照已有观念，意思相同就用 support，不要新增一条换了说法的。
+- revise：每次都先把已有观念看一遍。新的内容让某条的条件更清楚、程度有变化，或者说明它原来写得太宽，就给出完整的新陈述。已有的两条其实是同一个意思时，也用 revise，merge 写上要并进来的那条编号。没有要改的就不写。
+- oppose：新的内容与已有的某条相反。
+- add：已有观念里没有的。
+
+没有把握就不写。多数时候只有少数几行说明问题，没有可写的就给空数组。不要为了让每类都有内容而写。
+
+只输出 JSON：
+{"ops":[{"op":"support","view":编号,"strength":"stated|strong|weak","lines":[行号]},{"op":"revise","view":编号,"merge":编号或 null,"statement":"…","strength":"…","lines":[行号]},{"op":"oppose","view":编号,"strength":"…","lines":[行号]},{"op":"add","category":"values|love|life|friendship|world|kink|taste","statement":"…","strength":"…","lines":[行号]}]}
+"""

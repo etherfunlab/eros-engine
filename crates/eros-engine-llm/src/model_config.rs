@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! TOML-driven model orchestration config.
 
+use eros_engine_core::views::{Level, Rule};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -1065,6 +1066,35 @@ pub struct TaskConfig {
     /// `input_filter`. Absent ⇒ no turn draws. See `Tones`.
     #[serde(default)]
     pub tones: Option<Tones>,
+    // The settings from here to `only_users` are read only on
+    // `[tasks.view_extraction]`, where every one but `only_users` is required
+    // and none has a default. See `ViewSettings`.
+    #[serde(default)]
+    pub batch_lines: Option<u32>,
+    #[serde(default)]
+    pub idle_secs: Option<u64>,
+    #[serde(default)]
+    pub idle_min_lines: Option<u32>,
+    #[serde(default)]
+    pub max_views: Option<u32>,
+    #[serde(default)]
+    pub statement_max_chars: Option<u32>,
+    #[serde(default)]
+    pub context_chars: Option<u32>,
+    #[serde(default)]
+    pub scenes_per_persona: Option<u32>,
+    #[serde(default)]
+    pub mid_from: Option<u32>,
+    #[serde(default)]
+    pub high_from: Option<u32>,
+    #[serde(default)]
+    pub high_strong_share: Option<f64>,
+    #[serde(default)]
+    pub stated_floor: Option<String>,
+    #[serde(default)]
+    pub prompt_chars: Option<u32>,
+    #[serde(default)]
+    pub only_users: Option<Vec<uuid::Uuid>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1724,6 +1754,50 @@ pub struct ResolvedExtract {
     pub retry_depth: u32,
     /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
+}
+
+/// The numbers of `[tasks.view_extraction]`: the reader's batches, triggers and
+/// caps, the confidence rule, and the views group's budget in a chat prompt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewSettings {
+    /// Lines read by one call.
+    pub batch_lines: u32,
+    /// The idle trigger: the seconds of quiet, and the unread lines it needs.
+    pub idle_secs: u64,
+    pub idle_min_lines: u32,
+    /// The cap on a user's list.
+    pub max_views: u32,
+    /// The longest statement accepted.
+    pub statement_max_chars: u32,
+    /// How much of the persona's previous line is shown.
+    pub context_chars: u32,
+    pub rule: Rule,
+    /// The budget of the views group in a chat prompt.
+    pub prompt_chars: u32,
+    /// When set, nobody else is read.
+    pub only_users: Option<Vec<uuid::Uuid>>,
+}
+
+impl ViewSettings {
+    /// Whether this user's lines are read.
+    pub fn reads(&self, user_id: uuid::Uuid) -> bool {
+        self.only_users
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&user_id))
+    }
+}
+
+/// Resolved `[tasks.view_extraction]`. `prompt` is the system instruction.
+#[derive(Debug, Clone)]
+pub struct ResolvedViewExtraction {
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub prompt: String,
+    /// Optional sampling knobs from the task block.
+    pub sampling: Sampling,
+    pub settings: ViewSettings,
 }
 
 /// Resolved world-director task (`world_director`). The configured `filter_prompt`
@@ -2576,7 +2650,7 @@ impl ModelConfig {
             | "group_director"
             | DREAMING_SCAN_TASK
             | ARC_REWRITE_TASK
-            | "view_extraction"
+            | VIEW_EXTRACTION_TASK
             | "turn_signal"
             | VIDEO_PROMPT_COMPOSE_TASK => Some(120),
             "world_director" | "world_stories_director" => {
@@ -3258,6 +3332,130 @@ impl ModelConfig {
         })
     }
 
+    /// The settings of `[tasks.view_extraction]`. `None` when the section is
+    /// absent, which is views off, or when `validate_view_extraction` refuses
+    /// it. Draws no model, so it advances no round-robin cursor.
+    pub fn view_settings(&self) -> Option<ViewSettings> {
+        let section = self.view_section().ok().flatten();
+        section.map(|(settings, _)| settings)
+    }
+
+    /// The settings, the prompt and the model of one views run. `None` when
+    /// [`Self::view_settings`] is.
+    pub fn resolve_view_extraction(&self) -> Option<ResolvedViewExtraction> {
+        let (settings, prompt) = self.view_section().ok().flatten()?;
+        let m = self.resolve(VIEW_EXTRACTION_TASK, None);
+        Some(ResolvedViewExtraction {
+            model: m.model,
+            fallback_model: m.fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            prompt,
+            sampling: m.sampling,
+            settings,
+        })
+    }
+
+    /// `[tasks.view_extraction]` as its settings and prompt. `Ok(None)` when the
+    /// section is absent; `Err` names the first thing wrong with a present one.
+    fn view_section(&self) -> Result<Option<(ViewSettings, String)>, String> {
+        let Some(task) = self.tasks.get(VIEW_EXTRACTION_TASK) else {
+            return Ok(None);
+        };
+        const OFF: &str = "or remove the [tasks.view_extraction] section to turn views off.";
+
+        let prompt = plain_or_empty(task.filter_prompt.as_ref());
+        if prompt.trim().is_empty() {
+            return Err(format!(
+                "[tasks.view_extraction] is present but its filter_prompt is unset — \
+                 eros-engine refuses to boot. Set a filter_prompt, {OFF}"
+            ));
+        }
+
+        macro_rules! required {
+            ($key:ident) => {
+                let Some($key) = task.$key.clone() else {
+                    return Err(format!(
+                        "[tasks.view_extraction].{} is required and the engine has no default \
+                         for it — eros-engine refuses to boot. Set it, {OFF}",
+                        stringify!($key)
+                    ));
+                };
+            };
+        }
+        required!(batch_lines);
+        required!(idle_secs);
+        required!(idle_min_lines);
+        required!(max_views);
+        required!(statement_max_chars);
+        required!(context_chars);
+        required!(scenes_per_persona);
+        required!(mid_from);
+        required!(high_from);
+        required!(high_strong_share);
+        required!(stated_floor);
+        required!(prompt_chars);
+
+        let refuse = |key: &str, value: &dyn std::fmt::Display, rule: &str| {
+            Err(format!("[tasks.view_extraction].{key} = {value}: {rule}"))
+        };
+        for (key, value) in [
+            ("batch_lines", u64::from(batch_lines)),
+            ("idle_secs", idle_secs),
+            ("idle_min_lines", u64::from(idle_min_lines)),
+            ("max_views", u64::from(max_views)),
+            ("statement_max_chars", u64::from(statement_max_chars)),
+            ("scenes_per_persona", u64::from(scenes_per_persona)),
+            ("mid_from", u64::from(mid_from)),
+        ] {
+            if value == 0 {
+                return refuse(key, &value, "must be at least 1");
+            }
+        }
+        if idle_min_lines > batch_lines {
+            return refuse(
+                "idle_min_lines",
+                &idle_min_lines,
+                "must be at most batch_lines",
+            );
+        }
+        if high_from < mid_from {
+            return refuse("high_from", &high_from, "must be at least mid_from");
+        }
+        // A NaN is in no range.
+        // At 0 weak evidence alone, presses included, reaches high.
+        if high_strong_share.is_nan() || high_strong_share <= 0.0 || high_strong_share > 1.0 {
+            return refuse(
+                "high_strong_share",
+                &high_strong_share,
+                "must be above 0 and at most 1",
+            );
+        }
+        let stated_floor = match Level::parse(&stated_floor) {
+            Some(level) if level != Level::Past => level,
+            _ => return refuse("stated_floor", &stated_floor, "must be low, mid or high"),
+        };
+
+        let settings = ViewSettings {
+            batch_lines,
+            idle_secs,
+            idle_min_lines,
+            max_views,
+            statement_max_chars,
+            context_chars,
+            rule: Rule {
+                scenes_per_persona,
+                mid_from,
+                high_from,
+                high_strong_share,
+                stated_floor,
+            },
+            prompt_chars,
+            only_users: task.only_users.clone(),
+        };
+        Ok(Some((settings, prompt)))
+    }
+
     /// Resolve the character-insight extraction (stage 1) prompt bundle.
     /// `None` when `[tasks.character_insight_extraction]` is absent OR its
     /// `filter_prompt` is blank — which is also the entire on/off switch for
@@ -3461,6 +3659,12 @@ impl ModelConfig {
             }
         }
         Ok(())
+    }
+
+    /// Boot gate for `[tasks.view_extraction]`: an absent section is `Ok`, a
+    /// present one carries its `filter_prompt` and every number, in range.
+    pub fn validate_view_extraction(&self) -> Result<(), String> {
+        self.view_section().map(drop)
     }
 
     /// Boot gate for `filter_prompt` variant shapes. Variants are read by
@@ -3833,6 +4037,11 @@ pub const SCENE_DIRECTOR_TASK: &str = "pde_scene";
 /// prompt is the block's plain `filter_prompt`.
 pub const SCENE_SECRETARY_TASK: &str = "scene_extraction";
 
+/// The views reader, which reads a user's own lines into their list of views.
+/// The prompt is the block's plain `filter_prompt`, and the block carries every
+/// number of the reader (see [`ViewSettings`]).
+pub const VIEW_EXTRACTION_TASK: &str = "view_extraction";
+
 /// The least `max_tokens` the activity judge is given: its reply carries an
 /// episode and moments on top of the per-turn verdict, and a truncated reply
 /// parses as nothing.
@@ -3867,6 +4076,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     SCENE_SECRETARY_TASK,
     REACTION_TASK,
     VIDEO_PROMPT_COMPOSE_TASK,
+    VIEW_EXTRACTION_TASK,
     "insight_extraction",
     DREAMING_SCAN_TASK,
     ARC_REWRITE_TASK,
@@ -5193,6 +5403,69 @@ fallback = ""
         // config that calls a model nobody asked for.
         assert!(!cfg.has_task("chat_image_edit_compose"));
         assert!(cfg.validate_prompt_variants().is_ok());
+    }
+
+    #[test]
+    fn the_committed_example_carries_the_view_extraction_contract() {
+        use eros_engine_core::views::Category;
+
+        let text = include_str!("../../../examples/model_config.toml");
+        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
+        cfg.validate_view_extraction()
+            .expect("the example section must pass the boot gate");
+
+        let settings = cfg
+            .view_settings()
+            .expect("view_extraction section present");
+        assert_eq!(settings.batch_lines, 60);
+        assert_eq!(settings.max_views, 60);
+        assert_eq!(settings.statement_max_chars, 60);
+        assert_eq!(settings.context_chars, 60);
+        assert_eq!(settings.idle_secs, 86400);
+        assert_eq!(settings.idle_min_lines, 20);
+        assert_eq!(settings.prompt_chars, 400);
+        assert_eq!(
+            settings.rule,
+            Rule {
+                scenes_per_persona: 2,
+                mid_from: 2,
+                high_from: 4,
+                high_strong_share: 0.5,
+                stated_floor: Level::Mid,
+            }
+        );
+        assert_eq!(settings.only_users, None);
+
+        let run = cfg
+            .resolve_view_extraction()
+            .expect("view_extraction section present");
+        assert_eq!(run.max_tokens, 4096);
+        for category in Category::ALL {
+            let line = format!("- {} ", category.as_str());
+            assert!(run.prompt.contains(&line), "views prompt must list {line}");
+        }
+        let names = Category::ALL.map(Category::as_str).join("|");
+        let cap = format!("不超过 {} 字", settings.statement_max_chars);
+        for wanted in [
+            names.as_str(),
+            "stated|strong|weak",
+            "【已有观念】",
+            "【用户新打的字】",
+            "【按钮习惯】",
+            "AI 刚拒绝了用户",
+            cap.as_str(),
+            r#"{"ops":["#,
+            r#""op":"support""#,
+            r#""op":"revise""#,
+            r#""op":"oppose""#,
+            r#""op":"add""#,
+            r#""merge""#,
+        ] {
+            assert!(
+                run.prompt.contains(wanted),
+                "views prompt must carry {wanted}"
+            );
+        }
     }
 
     // Regression: the committed example extraction prompts keep their output
@@ -7354,6 +7627,194 @@ filter_prompt = "只根据产品资料作答。"
         // pick — proving validation drew nothing.
         let p = cfg.resolve_product_qa().expect("resolves");
         assert_eq!(p.model, "model-a");
+    }
+
+    const VIEWS: &str = r#"
+[tasks.view_extraction]
+model = "views/m"
+filter_prompt = "p"
+batch_lines = 60
+idle_secs = 3600
+idle_min_lines = 10
+max_views = 60
+statement_max_chars = 60
+context_chars = 60
+scenes_per_persona = 2
+mid_from = 2
+high_from = 4
+high_strong_share = 0.5
+stated_floor = "mid"
+prompt_chars = 600
+"#;
+
+    /// [`VIEWS`] with `key`'s line replaced by `line`.
+    fn views_with(key: &str, line: &str) -> ModelConfig {
+        let prefix = format!("{key} = ");
+        assert!(VIEWS.lines().any(|l| l.starts_with(&prefix)), "{key}");
+        let text: Vec<&str> = VIEWS
+            .lines()
+            .map(|l| if l.starts_with(&prefix) { line } else { l })
+            .collect();
+        ModelConfig::from_toml_str(&text.join("\n")).expect("parses")
+    }
+
+    fn expected_view_settings() -> ViewSettings {
+        ViewSettings {
+            batch_lines: 60,
+            idle_secs: 3600,
+            idle_min_lines: 10,
+            max_views: 60,
+            statement_max_chars: 60,
+            context_chars: 60,
+            rule: Rule {
+                scenes_per_persona: 2,
+                mid_from: 2,
+                high_from: 4,
+                high_strong_share: 0.5,
+                stated_floor: Level::Mid,
+            },
+            prompt_chars: 600,
+            only_users: None,
+        }
+    }
+
+    #[test]
+    fn view_extraction_resolves_its_settings() {
+        let cfg = ModelConfig::from_toml_str(VIEWS).unwrap();
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+        assert_eq!(cfg.view_settings(), Some(expected_view_settings()));
+        let r = cfg.resolve_view_extraction().expect("resolves");
+        assert_eq!(r.model, "views/m");
+        assert_eq!(r.prompt, "p");
+        assert_eq!(r.settings, expected_view_settings());
+    }
+
+    #[test]
+    fn an_absent_view_extraction_section_is_off() {
+        let cfg = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+        assert_eq!(cfg.view_settings(), None);
+        assert!(cfg.resolve_view_extraction().is_none());
+    }
+
+    #[test]
+    fn view_extraction_without_one_required_key_refuses_boot() {
+        for key in [
+            "batch_lines",
+            "idle_secs",
+            "idle_min_lines",
+            "max_views",
+            "statement_max_chars",
+            "context_chars",
+            "scenes_per_persona",
+            "mid_from",
+            "high_from",
+            "high_strong_share",
+            "stated_floor",
+            "prompt_chars",
+        ] {
+            let cfg = views_with(key, "");
+            let err = cfg.validate_view_extraction().expect_err(key);
+            let want = format!("[tasks.view_extraction].{key} is required");
+            assert!(err.contains(&want), "{err}");
+            assert_eq!(cfg.view_settings(), None, "{key}");
+            assert!(cfg.resolve_view_extraction().is_none(), "{key}");
+        }
+        for line in ["", "filter_prompt = \"  \""] {
+            let cfg = views_with("filter_prompt", line);
+            let err = cfg.validate_view_extraction().expect_err(line);
+            assert!(err.contains("filter_prompt is unset"), "{err}");
+            assert_eq!(cfg.view_settings(), None);
+        }
+    }
+
+    #[test]
+    fn view_extraction_refuses_values_out_of_range() {
+        for (key, value) in [
+            ("batch_lines", "0"),
+            ("idle_secs", "0"),
+            ("idle_min_lines", "0"),
+            ("idle_min_lines", "61"),
+            ("max_views", "0"),
+            ("statement_max_chars", "0"),
+            ("scenes_per_persona", "0"),
+            ("mid_from", "0"),
+            ("high_from", "1"),
+            ("high_strong_share", "1.5"),
+            ("high_strong_share", "-0.1"),
+            ("high_strong_share", "nan"),
+            ("stated_floor", "\"past\""),
+            ("stated_floor", "\"certain\""),
+        ] {
+            let cfg = views_with(key, &format!("{key} = {value}"));
+            let err = cfg.validate_view_extraction().expect_err(value);
+            let want = format!("[tasks.view_extraction].{key} = ");
+            assert!(err.starts_with(&want), "{key} = {value}: {err}");
+            assert_eq!(cfg.view_settings(), None, "{key} = {value}");
+        }
+        for key in ["context_chars", "prompt_chars"] {
+            let cfg = views_with(key, &format!("{key} = 0"));
+            assert_eq!(cfg.validate_view_extraction(), Ok(()), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_high_strong_share_of_zero_is_refused() {
+        let cfg = views_with("high_strong_share", "high_strong_share = 0.0");
+        let err = cfg.validate_view_extraction().expect_err("0.0");
+        assert!(
+            err.starts_with("[tasks.view_extraction].high_strong_share = 0: "),
+            "{err}"
+        );
+        assert!(err.ends_with("must be above 0 and at most 1"), "{err}");
+        assert_eq!(cfg.view_settings(), None);
+        let whole = views_with("high_strong_share", "high_strong_share = 1.0");
+        assert_eq!(whole.validate_view_extraction(), Ok(()));
+    }
+
+    #[test]
+    fn only_users_is_optional_and_typed() {
+        let a = uuid::Uuid::from_u128(1);
+        let b = uuid::Uuid::from_u128(2);
+        let reads = |line: &str| {
+            ModelConfig::from_toml_str(&format!("{VIEWS}{line}\n"))
+                .unwrap()
+                .view_settings()
+                .expect("settings")
+        };
+        let all = reads("");
+        assert!(all.reads(a) && all.reads(b));
+        let one = reads(&format!("only_users = [\"{a}\"]"));
+        assert!(one.reads(a) && !one.reads(b));
+        assert!(!reads("only_users = []").reads(a));
+        assert!(
+            ModelConfig::from_toml_str(&format!("{VIEWS}only_users = [\"not-a-uuid\"]\n")).is_err()
+        );
+    }
+
+    #[test]
+    fn view_extraction_is_a_known_task_with_a_deadline() {
+        assert!(KNOWN_CHAT_TASKS.contains(&VIEW_EXTRACTION_TASK));
+        assert_eq!(
+            ModelConfig::default_timeout_secs(VIEW_EXTRACTION_TASK),
+            Some(120)
+        );
+        let cfg = ModelConfig::from_toml_str(&format!("{VIEWS}timeout_secs = 45\n")).unwrap();
+        assert_eq!(
+            cfg.task_timeout(VIEW_EXTRACTION_TASK),
+            Some(std::time::Duration::from_secs(45))
+        );
+    }
+
+    #[test]
+    fn reading_the_view_settings_advances_no_round_robin_cursor() {
+        let cfg = views_with("model", "model = [\"model-a\", \"model-b\", \"model-c\"]");
+        for _ in 0..10 {
+            assert!(cfg.view_settings().is_some());
+            assert!(cfg.validate_view_extraction().is_ok());
+        }
+        let r = cfg.resolve_view_extraction().expect("resolves");
+        assert_eq!(r.model, "model-a");
     }
 
     #[test]

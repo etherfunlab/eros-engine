@@ -228,7 +228,7 @@ mod tests {
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
         assert_eq!(
             versions,
-            [0, 101, 102, 103, 104, 105],
+            [0, 101, 102, 103, 104, 105, 106],
             "collapsed + the increments"
         );
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 101, 102, 103, 104, 105]);
+        assert_eq!(versions, [0, 101, 102, 103, 104, 105, 106]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -448,6 +448,148 @@ mod tests {
         .await
         .unwrap();
         assert!(indexed, "the owner list has its index");
+    }
+
+    /// `0106`: stored image-edit instructions are marked, so the reader of views
+    /// passes them over; the new columns start empty and a tombstone may name a
+    /// view.
+    #[sqlx::test(migrations = false)]
+    async fn the_views_migration_marks_stored_image_edit_instructions(pool: PgPool) {
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 106)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+
+        let user = uuid::Uuid::new_v4();
+        let instance = crate::testutil::seed_persona_instance(&pool, user).await;
+        let session = crate::testutil::seed_session(&pool, user, instance, false).await;
+        let insert = |role: &'static str,
+                      metadata: Option<serde_json::Value>,
+                      client_msg_id: Option<&'static str>,
+                      user_message_id: Option<uuid::Uuid>| {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "INSERT INTO engine.chat_messages \
+                     (session_id, role, content, metadata, client_msg_id, user_message_id) \
+                 VALUES ($1, $2, 'x', $3, $4, $5) RETURNING id",
+            )
+            .bind(session)
+            .bind(role)
+            .bind(metadata)
+            .bind(client_msg_id)
+            .bind(user_message_id)
+            .fetch_one(&pool)
+        };
+        let picture = insert(
+            "assistant",
+            Some(serde_json::json!({ "image": {} })),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let quoting = Some(serde_json::json!({ "reply_to_message_id": picture }));
+        let edited = Some(serde_json::json!({ "image": { "edit_of": picture } }));
+        let drawn = Some(serde_json::json!({ "image": { "subject": "x" } }));
+
+        let a = insert("user", quoting.clone(), None, None).await.unwrap();
+        insert("assistant", edited.clone(), None, Some(a))
+            .await
+            .unwrap();
+        let b = insert("user", quoting.clone(), None, None).await.unwrap();
+        insert("assistant", drawn, None, Some(b)).await.unwrap();
+        let c = insert("user", quoting.clone(), Some("c"), None)
+            .await
+            .unwrap();
+        insert("assistant", edited, None, Some(c)).await.unwrap();
+        let d = insert("user", None, None, None).await.unwrap();
+        // An instruction whose turn stopped before the picture was stored.
+        let e = insert("user", quoting.clone(), None, None).await.unwrap();
+        // A quoting line a client sent, not yet answered.
+        let f = insert("user", quoting, Some("f"), None).await.unwrap();
+
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        migrate(&pool).await.unwrap();
+
+        let marked: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE metadata -> 'image_edit' = 'true'::jsonb",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            std::collections::BTreeSet::from_iter(marked),
+            // `b` is answered without `image.edit_of`: a turn that ended in an
+            // error row or a text-only fallback.
+            std::collections::BTreeSet::from([a, b, e])
+        );
+        // `f` is a typed quoted reply: it has a client message id.
+        for unmarked in [c, f] {
+            let keys: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM engine.chat_messages, jsonb_object_keys(metadata) \
+                  WHERE id = $1",
+            )
+            .bind(unmarked)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(keys, 1, "only the quote");
+        }
+        let kept: String = sqlx::query_scalar(
+            "SELECT metadata ->> 'reply_to_message_id' FROM engine.chat_messages WHERE id = $1",
+        )
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(kept, picture.to_string());
+        let untouched: bool =
+            sqlx::query_scalar("SELECT metadata IS NULL FROM engine.chat_messages WHERE id = $1")
+                .bind(d)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(untouched);
+
+        let (read_through, claimed_at, failures): (
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            i16,
+        ) = sqlx::query_as(
+            "SELECT views_read_through, views_claimed_at, views_failures \
+               FROM engine.user_metadata WHERE user_id = $1",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((read_through, claimed_at, failures), (None, None, 0));
+
+        let tombstone = |kind: &'static str| {
+            sqlx::query(
+                "INSERT INTO engine.row_deletions (kind, id) VALUES ($1, gen_random_uuid())",
+            )
+            .bind(kind)
+            .execute(&pool)
+        };
+        for kind in ["view", "fact", "memory"] {
+            tombstone(kind).await.unwrap();
+        }
+        let refused = tombstone("episode").await;
+        assert!(
+            matches!(&refused, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
+            "{refused:?}"
+        );
     }
 
     /// A history that never reached the floor cannot be folded: its pending

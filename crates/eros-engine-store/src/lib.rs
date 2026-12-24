@@ -36,6 +36,7 @@ pub mod session_archive;
 pub mod story;
 pub mod user_insight;
 pub mod user_metadata;
+pub mod user_view;
 pub mod video_events;
 pub mod world;
 pub mod world_town;
@@ -421,9 +422,9 @@ mod migration_tests {
     /// and on `chat_scene_events`, which carry neither.
     ///
     /// `run_id` is excluded per table, not by name: on the four insight/decision
-    /// event tables it is a correlation token tying the stages of one run
-    /// together, with no `runs` table behind it. Excluding the NAME schema-wide
-    /// would silently exempt a future `run_id` that really does reference
+    /// event tables and `view_extraction_events` it is a correlation token tying
+    /// the stages of one run together, with no `runs` table behind it. Excluding
+    /// the NAME schema-wide would silently exempt a future `run_id` that really does reference
     /// something. `human_facts.first_run_id` / `last_run_id` are the same
     /// token, naming the extraction run that first and last emitted the fact.
     /// `human_facts.group_id` is a grouping token shared by the rows of one
@@ -449,7 +450,8 @@ mod migration_tests {
                      'chat_scene_events')) \
                AND NOT (a.attname = 'run_id' AND c.relname IN ( \
                      'human_insights_events', 'companion_decision_events', \
-                     'character_insights_events', 'user_insights_events')) \
+                     'character_insights_events', 'user_insights_events', \
+                     'view_extraction_events')) \
                AND NOT (a.attname IN ('first_run_id', 'last_run_id', 'group_id') \
                         AND c.relname = 'human_facts') \
                AND NOT EXISTS ( \

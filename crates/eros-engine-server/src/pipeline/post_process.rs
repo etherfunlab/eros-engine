@@ -162,6 +162,8 @@ pub(crate) struct GroupReactionMember {
 /// caller outside the chat turn. `reaction` is the chat turn's, and `None`
 /// for any other caller: with it she may tap an emoji onto the user's message
 /// once the turn is answered (spec 2026-12-05-chat-reaction-design.md §5).
+/// Last, a turn with a user message runs the views reader when a batch of the
+/// user's lines waits (spec 2026-12-24-insight-3-0-views-design.md §6.3).
 #[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
 pub async fn run_with(
     state: AppState,
@@ -489,6 +491,10 @@ pub async fn run_with(
         let produced_ids: Vec<Uuid> = produced.iter().map(|m| m.message_id).collect();
         super::dreaming::scan_if_due(&state, instance_id, bumped, user_message_id, &produced_ids)
             .await;
+    }
+
+    if user_message_id.is_some() {
+        super::view_extraction::run_if_due(&state, user_id).await;
     }
 }
 
@@ -880,7 +886,9 @@ fn group_relationship_memory_content(user_msg: &str) -> String {
 /// character/user insights run per speaker, and each writes only while the
 /// speaker's member session is live. With a `reaction` turn, every seated
 /// member rolls for an emoji on the user's message (spec 2026-12-07-group-
-/// seven-members-and-group-chat-reaction-design.md §5).
+/// seven-members-and-group-chat-reaction-design.md §5). Last, the views reader
+/// runs when a batch of the user's lines waits (spec 2026-12-24-insight-3-0-
+/// views-design.md §6.3).
 pub async fn run_group(
     state: AppState,
     group_session_id: Uuid,
@@ -1026,6 +1034,8 @@ pub async fn run_group(
     };
 
     tokio::join!(fut_memory, fut_human, fut_speakers, fut_reaction);
+
+    super::view_extraction::run_if_due(&state, user_id).await;
 }
 
 // ─── Memory layer ──────────────────────────────────────────────────
@@ -7914,5 +7924,119 @@ mod tests {
 
         assert_eq!(reactor_calls(&mock).await, 0);
         assert!(g.reactors(&pool).await.is_empty());
+    }
+
+    // ─── The views reader's inline trigger ─────────────────────────────
+
+    /// `state_with_mock_openrouter_recording` with the views task on and its
+    /// calls recorded as `view_extraction`.
+    async fn views_state(
+        pool: sqlx::PgPool,
+    ) -> (
+        AppState,
+        std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ) {
+        let config = format!(
+            "{}[providers.openrouter]\n\
+             [[providers.openrouter.body]]\ntasks = [\"view_extraction\"]\n\
+             params = {{ task = \"view_extraction\" }}\n",
+            crate::pipeline::view_extraction::tests::views_toml("")
+        );
+        state_with_mock_openrouter_recording(
+            pool,
+            &config,
+            vec![("views-system-prompt", r#"{"ops":[]}"#)],
+        )
+        .await
+    }
+
+    fn reader_calls(recorder: &std::sync::Mutex<Vec<Option<String>>>) -> usize {
+        recorder
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|task| task.as_deref() == Some("view_extraction"))
+            .count()
+    }
+
+    async fn read_through(pool: &sqlx::PgPool, user: Uuid) -> chrono::DateTime<chrono::Utc> {
+        sqlx::query_scalar("SELECT views_read_through FROM engine.user_metadata WHERE user_id = $1")
+            .bind(user)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn sent_at(pool: &sqlx::PgPool, message: Uuid) -> chrono::DateTime<chrono::Utc> {
+        sqlx::query_scalar("SELECT sent_at FROM engine.chat_messages WHERE id = $1")
+            .bind(message)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_runs_the_reader_when_a_batch_waits(pool: sqlx::PgPool) {
+        for (typed, calls) in [(2, 0), (3, 1)] {
+            let (state, recorder) = views_state(pool.clone()).await;
+            let (user, session, ids) =
+                crate::pipeline::view_extraction::tests::seed_lines(&pool, typed).await;
+            let instance: Uuid =
+                sqlx::query_scalar("SELECT instance_id FROM engine.chat_sessions WHERE id = $1")
+                    .bind(session)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            let turn = ids[typed - 1];
+            let reply = seed_assistant_message(&pool, session).await;
+
+            run(
+                state,
+                session,
+                user,
+                instance,
+                persona_named("P"),
+                user_turn("话", turn),
+                reply_plan(),
+                produced(reply, "好"),
+                Default::default(),
+            )
+            .await;
+
+            assert_eq!(reader_calls(&recorder), calls, "{typed} lines");
+            if calls == 1 {
+                assert_eq!(read_through(&pool, user).await, sent_at(&pool, turn).await);
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_turn_runs_the_reader_when_a_batch_waits(pool: sqlx::PgPool) {
+        let user = Uuid::new_v4();
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut last = Uuid::nil();
+        for content in ["话一", "话二", "话三"] {
+            last = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', $2, clock_timestamp()) RETURNING id",
+            )
+            .bind(group)
+            .bind(content)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        }
+        let (state, recorder) = views_state(pool.clone()).await;
+
+        run_group(state, group, user, "话三".into(), vec![], vec![], None).await;
+
+        assert_eq!(reader_calls(&recorder), 1);
+        assert_eq!(read_through(&pool, user).await, sent_at(&pool, last).await);
     }
 }

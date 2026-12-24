@@ -302,6 +302,36 @@ pub(crate) fn parse_chat_queue_config(
     }
 }
 
+/// Knobs for the views reader's idle sweeper.
+#[derive(Clone, Debug)]
+pub struct ViewExtractionConfig {
+    /// Sweep interval; `Duration::ZERO` keeps the sweeper from starting.
+    pub tick: Duration,
+    /// Users claimed per tick.
+    pub batch: i64,
+}
+
+/// Pure parser for the `VIEW_EXTRACTION_*` env vars; unparseable values keep
+/// their defaults. A truthy `VIEW_EXTRACTION_DISABLED` (or a zero tick)
+/// disables the sweeper; `batch` is clamped to at least 1.
+pub(crate) fn parse_view_extraction_config(
+    disabled: Option<&str>,
+    tick_secs: Option<&str>,
+    batch: Option<&str>,
+) -> ViewExtractionConfig {
+    ViewExtractionConfig {
+        tick: if parse_bool_flag(disabled) {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(tick_secs.and_then(|v| v.parse().ok()).unwrap_or(300))
+        },
+        batch: batch
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(20)
+            .max(1),
+    }
+}
+
 /// Knobs for the profile-rebuild sweeper, which flushes users whose ledger
 /// facts have sat unrebuilt for `idle`.
 #[derive(Clone, Debug)]
@@ -845,6 +875,8 @@ pub struct ServerConfig {
     pub profile_rebuild: ProfileRebuildConfig,
     /// Fact-group sweeper (`FACT_GROUPING_*` env vars).
     pub fact_grouping: FactGroupingConfig,
+    /// Views-reader idle sweeper (`VIEW_EXTRACTION_*` env vars).
+    pub view_extraction: ViewExtractionConfig,
 }
 
 impl ServerConfig {
@@ -991,6 +1023,11 @@ impl ServerConfig {
                 std::env::var("FACT_GROUPING_TICK_SECS").ok().as_deref(),
                 std::env::var("FACT_GROUPING_BATCH").ok().as_deref(),
                 std::env::var("FACT_GROUPING_THRESHOLD").ok().as_deref(),
+            ),
+            view_extraction: parse_view_extraction_config(
+                std::env::var("VIEW_EXTRACTION_DISABLED").ok().as_deref(),
+                std::env::var("VIEW_EXTRACTION_TICK_SECS").ok().as_deref(),
+                std::env::var("VIEW_EXTRACTION_BATCH").ok().as_deref(),
             ),
         })
     }
@@ -1760,5 +1797,27 @@ mod tests {
             !dbg.contains(&"s".repeat(32)) && !dbg.contains(&"a".repeat(32)),
             "{dbg}"
         );
+    }
+
+    #[test]
+    fn parse_view_extraction_config_defaults_and_disabled() {
+        let d = parse_view_extraction_config(None, None, None);
+        assert_eq!((d.tick, d.batch), (Duration::from_secs(300), 20));
+        for flag in ["1", "true"] {
+            let off = parse_view_extraction_config(Some(flag), Some("60"), None);
+            assert_eq!(off.tick, Duration::ZERO, "{flag}");
+        }
+        let on = parse_view_extraction_config(Some("0"), Some("60"), None);
+        assert_eq!(on.tick, Duration::from_secs(60));
+        let zero = parse_view_extraction_config(None, Some("0"), None);
+        assert_eq!(zero.tick, Duration::ZERO);
+        let o = parse_view_extraction_config(None, Some("30"), Some("5"));
+        assert_eq!((o.tick, o.batch), (Duration::from_secs(30), 5));
+        let g = parse_view_extraction_config(None, Some("abc"), Some("x"));
+        assert_eq!((g.tick, g.batch), (Duration::from_secs(300), 20));
+        for raw in ["0", "-3"] {
+            let c = parse_view_extraction_config(None, None, Some(raw));
+            assert_eq!(c.batch, 1, "{raw}");
+        }
     }
 }

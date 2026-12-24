@@ -20,3 +20,4 @@ pub mod scope;
 pub mod sleep;
 pub mod tone;
 pub mod types;
+pub mod views;

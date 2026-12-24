@@ -24,6 +24,7 @@ pub mod story;
 pub mod stream;
 pub(crate) mod turn;
 pub(crate) mod video;
+pub mod view_extraction;
 pub mod voice;
 pub mod wardrobe;
 pub mod world;
@@ -31,7 +32,7 @@ pub(crate) mod world_pairs;
 pub mod world_town;
 
 use eros_engine_llm::model_config::{
-    ModelConfig, ACTIVITY_JUDGE_TASK, ARC_REWRITE_TASK, DREAMING_SCAN_TASK,
+    ModelConfig, ACTIVITY_JUDGE_TASK, ARC_REWRITE_TASK, DREAMING_SCAN_TASK, VIEW_EXTRACTION_TASK,
 };
 use uuid::Uuid;
 
@@ -148,6 +149,13 @@ pub(crate) fn validate_claim_bound_deadlines(
             1,
             activity::SETTLE_CLAIM_STALE_SECS as u64,
             "activity settlement",
+        ),
+        // A minute of the claim is kept for the writes after the call.
+        (
+            VIEW_EXTRACTION_TASK,
+            1,
+            view_extraction::CLAIM_STALE.as_secs() - 60,
+            "views reader",
         ),
     ];
     for (task, calls, window, claim) in jobs {
@@ -849,6 +857,15 @@ mod claim_deadline_tests {
             assert!(err.contains(part), "{part}: {err}");
         }
         accepts("world_director", 179);
+    }
+
+    #[test]
+    fn a_view_extraction_deadline_past_its_claim_refuses_boot() {
+        let err = refusal("view_extraction", 540);
+        for part in ["[tasks.view_extraction]", "540 s", "539"] {
+            assert!(err.contains(part), "{part}: {err}");
+        }
+        accepts("view_extraction", 539);
     }
 
     #[test]
