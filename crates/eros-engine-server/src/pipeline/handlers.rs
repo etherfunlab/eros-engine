@@ -1678,6 +1678,10 @@ pub(crate) async fn build_reply_request_with(
         )
     };
 
+    // Directly under `[output]`, ahead of everything appended below.
+    if group.is_none() {
+        crate::prompt::apply_styles(&mut system_prompt, &state.model_config.chat_styles(tone));
+    }
     push_limits(&mut system_prompt, &limits);
 
     if render_reactions {
@@ -1953,6 +1957,8 @@ pub(crate) async fn build_emotional_system_request(
             facts.own.woken,
         )
     };
+    // Directly under `[output]`, ahead of everything appended below.
+    crate::prompt::apply_styles(&mut system_prompt, &state.model_config.chat_styles(tone));
     push_limits(&mut system_prompt, &limits);
 
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
@@ -4691,6 +4697,217 @@ mod tests {
             system.contains("对方那边今天是中秋节、Mid-Autumn Festival"),
             "{system}"
         );
+    }
+
+    // ─── `[tasks.chat_companion] styles` ──────────────────────────────────
+
+    const STYLED: &str = "[tasks.chat_companion]\nmodel = \"x/y\"\nstyles = [\n\
+         { tones = [\"default\", \"emotional\"], text = \"手机聊天\" },\n\
+         { tones = [\"mean\"], text = \"冷\" },\n]\n";
+
+    fn config_state(pool: &PgPool, toml: &str) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(toml).unwrap(),
+        );
+        state
+    }
+
+    /// A 1:1 session and its driving row. The row is empty, so no request
+    /// built on it makes an embedding call.
+    async fn styled_turn(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, owner).await;
+        let session_id = make_session(pool, owner, Some(instance_id)).await;
+        let user_message_id = emotional_row(pool, session_id, "user", "", 0.0, None).await;
+        (owner, instance_id, session_id, user_message_id)
+    }
+
+    /// The system prompt of the request `tone` selects for a turn of
+    /// `styled_turn`, at one fixed clock.
+    async fn styled_system(
+        state: &AppState,
+        (owner, instance_id, session_id, user_message_id): (Uuid, Uuid, Uuid, Uuid),
+        tone: eros_engine_core::tone::Tone,
+        group: Option<&crate::pipeline::group::GroupSpeakerView>,
+    ) -> String {
+        use eros_engine_core::tone::Tone;
+        let plan = ActionPlan {
+            action_type: eros_engine_core::types::ActionType::ReplyText,
+            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: vec![],
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: None,
+            image_caption: None,
+            image_ref: eros_engine_core::types::ImageRef::Face,
+            aspect_ratio: None,
+            action_response: None,
+            refusal_free: false,
+        };
+        let input = DecisionInput {
+            event: Event::UserMessage {
+                content: String::new(),
+                message_id: user_message_id,
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: MemoryScope::default(),
+                affinity_scope: Default::default(),
+                quote: Default::default(),
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            affinity: ladder_test_affinity(session_id, owner, instance_id),
+            persona: ladder_test_persona(instance_id, owner),
+            signals: eros_engine_core::types::ConversationSignals {
+                message_count: 1,
+                hours_since_last_message: 0.1,
+                ghost_streak: 0,
+                hours_since_last_ghost: None,
+            },
+        };
+        let now = crate::prompt::NowContext {
+            now: relationship_turn_now(),
+            user_timezone: Some(chrono_tz::Asia::Taipei),
+            ..Default::default()
+        };
+        let facts = TurnFacts::default();
+        let built = match tone {
+            Tone::Emotional => {
+                build_emotional_reply_request(
+                    state,
+                    &input,
+                    &plan,
+                    session_id,
+                    owner,
+                    instance_id,
+                    user_message_id,
+                    &now,
+                    &facts,
+                    tone,
+                )
+                .await
+            }
+            _ => {
+                build_reply_request_with(
+                    state,
+                    &input,
+                    &plan,
+                    session_id,
+                    owner,
+                    instance_id,
+                    user_message_id,
+                    &now,
+                    false,
+                    &facts,
+                    group,
+                    tone,
+                    true,
+                )
+                .await
+            }
+        };
+        let (req, _tags) = built.expect("the reply request builds");
+        req.messages[0].content.clone()
+    }
+
+    fn output_line(system: &str) -> &str {
+        system
+            .lines()
+            .find(|l| l.starts_with("[output]"))
+            .expect("the prompt has an [output] line")
+    }
+
+    fn reply_length_line(system: &str) -> &str {
+        system
+            .lines()
+            .skip_while(|l| *l != "[reply_length]")
+            .nth(1)
+            .expect("the prompt has a [reply_length] line")
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_default_reply_carries_its_style_after_the_output_line(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        seed_limits(&pool, turn.2, turn.0, &["不要叫他宝宝"]).await;
+        let system = styled_system(
+            &config_state(&pool, STYLED),
+            turn,
+            eros_engine_core::tone::Tone::Default,
+            None,
+        )
+        .await;
+        let output = output_line(&system);
+        assert!(
+            system.contains(&format!("{output}\n手机聊天\n\n[limits]")),
+            "{system}"
+        );
+        assert!(!system.contains('冷'), "{system}");
+        assert!(!reply_length_line(&system).contains("最多 "), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_reply_carries_its_style(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let system = styled_system(
+            &config_state(&pool, STYLED),
+            turn,
+            eros_engine_core::tone::Tone::Emotional,
+            None,
+        )
+        .await;
+        let output = output_line(&system);
+        assert!(system.ends_with(&format!("{output}\n手机聊天")), "{system}");
+        assert!(system.contains("[reply_length]\n不超过 40 字"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_tone_without_an_entry_is_untouched(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let tone = eros_engine_core::tone::Tone::Focused;
+        let styled = styled_system(&config_state(&pool, STYLED), turn, tone, None).await;
+        let plain = config_state(&pool, "[tasks.chat_companion]\nmodel = \"x/y\"\n");
+        assert_eq!(styled, styled_system(&plain, turn, tone, None).await);
+        assert!(
+            styled.contains("[reply_length]\n最多 1 句，不超过 40 字"),
+            "{styled}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_is_not_styled(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let (owner, _, member, _) = turn;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let driving = emotional_row(&pool, group, "user", "", 0.0, None).await;
+        let view = crate::pipeline::group::GroupSpeakerView {
+            group_session_id: group,
+            speaker_session_id: member,
+            names: std::collections::HashMap::from([(member, "小美".to_string())]),
+            block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+            reactions: String::new(),
+        };
+        let every_tone = "[tasks.chat_companion]\nmodel = \"x/y\"\nstyles = [{ text = \"ALL\" }]\n";
+        let system = styled_system(
+            &config_state(&pool, every_tone),
+            (turn.0, turn.1, turn.2, driving),
+            eros_engine_core::tone::Tone::Default,
+            Some(&view),
+        )
+        .await;
+        assert!(system.ends_with("[群聊]\nTEST-BLOCK"), "{system}");
+        assert!(!system.contains("ALL"), "{system}");
+        assert!(reply_length_line(&system).contains("最多 "), "{system}");
     }
 
     /// A group turn reads the group transcript (bounded to this turn), seen
