@@ -373,11 +373,23 @@ impl UserViewRepo<'_> {
         Ok(leveled(&rows, rule))
     }
 
+    /// The instant of the owner's last view delete: the floor under the action
+    /// presses counted for the user. `None` when the owner has deleted none.
+    pub async fn presses_after(&self, user_id: Uuid) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+        let floor: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+            "SELECT views_presses_after FROM engine.user_metadata WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(self.pool)
+        .await?;
+        Ok(floor.flatten())
+    }
+
     /// Delete one view of the user and leave its tombstone; the evidence goes
-    /// with the view. `false` when the user has no such view. The user's
-    /// `user_metadata` row is locked first: a run's [`Self::apply`] holds it
-    /// until it commits, so the delete lands wholly before a run's writes or
-    /// wholly after them.
+    /// with the view, and `views_presses_after` is set to this instant. `false`
+    /// when the user has no such view. The user's `user_metadata` row is locked
+    /// first: a run's [`Self::apply`] holds it until it commits, so the delete
+    /// lands wholly before a run's writes or wholly after them.
     pub async fn delete_owned(&self, user_id: Uuid, view_id: Uuid) -> Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
@@ -393,6 +405,13 @@ impl UserViewRepo<'_> {
             > 0;
         if gone {
             RowDeletionRepo::insert_in_tx(&mut tx, KIND_VIEW, view_id).await?;
+            sqlx::query(
+                "UPDATE engine.user_metadata SET views_presses_after = clock_timestamp() \
+                  WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(gone)
@@ -1639,6 +1658,79 @@ mod tests {
         );
         assert!(pieces(&pool, stranger, theirs.id).await.is_empty());
         assert_eq!(pieces(&pool, user, v1.id).await.len(), 2);
+    }
+
+    #[sqlx::test]
+    async fn the_owners_delete_stamps_the_presses_floor(pool: PgPool) {
+        let (user, _, _) = seed_user(&pool).await;
+        let (stranger, _, _) = seed_user(&pool).await;
+        sqlx::query("INSERT INTO engine.user_metadata (user_id, updated_at) VALUES ($1, $2)")
+            .bind(user)
+            .bind(at(0))
+            .execute(&pool)
+            .await
+            .unwrap();
+        bare_view(&pool, user, "一").await;
+        bare_view(&pool, stranger, "别人的").await;
+        let view = view_named(&pool, user, "一").await.id;
+        let theirs = view_named(&pool, stranger, "别人的").await.id;
+        let repo = repo(&pool);
+        assert_eq!(repo.presses_after(user).await.unwrap(), None);
+        assert_eq!(repo.presses_after(Uuid::new_v4()).await.unwrap(), None);
+
+        for id in [Uuid::new_v4(), theirs] {
+            assert!(!repo.delete_owned(user, id).await.unwrap());
+        }
+        assert_eq!(repo.presses_after(user).await.unwrap(), None);
+
+        let before: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(repo.delete_owned(user, view).await.unwrap());
+        let floor = repo.presses_after(user).await.unwrap();
+        assert!(floor.is_some_and(|t| t >= before), "{floor:?} {before}");
+        let updated: DateTime<Utc> =
+            sqlx::query_scalar("SELECT updated_at FROM engine.user_metadata WHERE user_id = $1")
+                .bind(user)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(updated, at(0));
+
+        assert!(!repo.delete_owned(user, view).await.unwrap());
+        assert_eq!(repo.presses_after(user).await.unwrap(), floor);
+    }
+
+    #[sqlx::test]
+    async fn an_eviction_and_a_merge_do_not_stamp_the_floor(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let message = typed(&pool, session, 1).await;
+        for statement in ["一", "二", "三"] {
+            bare_view(&pool, user, statement).await;
+        }
+        let v1 = view_named(&pool, user, "一").await.id;
+        let v2 = view_named(&pool, user, "二").await.id;
+        let v3 = view_named(&pool, user, "三").await.id;
+        applied(
+            &pool,
+            user,
+            &[
+                add(0, "四"),
+                cite(ViewRef::New(0), message, Stance::Support, Strength::Weak),
+                Write::Evict { view: v3 },
+                Write::Merge { from: v2, into: v1 },
+                Write::Revise {
+                    view: v1,
+                    statement: "新".to_string(),
+                    cites: vec![message],
+                },
+            ],
+            1,
+        )
+        .await;
+        assert_eq!(repo(&pool).views(user).await.unwrap().len(), 2);
+        assert_eq!(repo(&pool).presses_after(user).await.unwrap(), None);
     }
 
     #[sqlx::test]

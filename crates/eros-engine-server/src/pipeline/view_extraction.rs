@@ -177,9 +177,15 @@ pub(crate) async fn run_batch(
     let read = async {
         let views = repo.views(user_id).await?;
         let evidence = repo.evidence(user_id).await?;
-        let presses = ChatRepo { pool }
-            .action_presses(user_id, press_habits::since(Utc::now()))
+        // Presses count over the last 60 days, or since the owner last deleted
+        // a view, whichever is later. The floor is read after the views, so a
+        // run that does not see a deleted view sees its delete.
+        let floor = repo.presses_after(user_id).await?;
+        let mut presses = ChatRepo { pool }
+            .action_presses(user_id, press_habits::since(Utc::now(), floor))
             .await?;
+        // The query takes its bound, and a press at the floor does not count.
+        presses.retain(|press| Some(press.sent_at) != floor);
         Ok::<_, sqlx::Error>((views, evidence, presses))
     };
     let (views, evidence, presses) = match read.await {
@@ -1119,6 +1125,79 @@ pub(crate) mod tests {
 
         let (_, message, _) = sent(&llm).await;
         assert!(!message.contains("【按钮习惯】"), "{message}");
+    }
+
+    /// A user with three typed lines and six french kisses on three days, whose
+    /// one view the owner has deleted. Returns the user and the persona's session.
+    async fn deleted_after_presses(pool: &PgPool) -> (Uuid, Uuid) {
+        let (user, _, _) = seed_lines(pool, 3).await;
+        let session = persona_session(pool, user, false).await;
+        let mut kissed = Vec::new();
+        for days in [10, 9, 8] {
+            for hour in [8, 9] {
+                kissed.push(french_kiss(pool, session, days, hour).await);
+            }
+        }
+        let view = stored_view(pool, user, "用户喜欢深吻", kissed[0]).await;
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert!(UserViewRepo { pool }
+            .delete_owned(user, view)
+            .await
+            .unwrap());
+        (user, session)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn presses_before_an_owners_delete_do_not_bring_the_view_back(pool: PgPool) {
+        let (user, _) = deleted_after_presses(&pool).await;
+        let llm = MockServer::start().await;
+        let reply = json!({"ops": [{"op": "add", "category": "kink", "statement": "用户喜欢深吻",
+                                    "strength": "strong", "lines": [4]}]});
+        answer(&llm, MODEL, "gen-habit", &reply.to_string()).await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Empty);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(!message.contains("【按钮习惯】"), "{message}");
+        assert!(views(&pool, user).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn presses_after_the_delete_count_again_from_zero(pool: PgPool) {
+        let (user, session) = deleted_after_presses(&pool).await;
+        // Tomorrow and the day after: later than the delete.
+        for hour in 8..12 {
+            french_kiss(&pool, session, -1, hour).await;
+        }
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Empty);
+        let (_, message, _) = sent(&llm).await;
+        assert!(!message.contains("【按钮习惯】"), "{message}");
+
+        french_kiss(&pool, session, -2, 8).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '又一句', $2)",
+        )
+        .bind(session)
+        .bind(line_at(3))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Empty);
+        let (_, message, _) = sent(&llm).await;
+        assert!(
+            message.contains("和 AI 舌吻：提出 5 次，分 2 天"),
+            "{message}"
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
