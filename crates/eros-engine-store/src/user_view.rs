@@ -9,13 +9,17 @@
 //! also that claim's token; and `views_failures`, the failed runs in a row. No
 //! count of pending lines is stored: unread lines are counted from the cursor
 //! (§4.10). None of these statements writes `user_metadata.updated_at`, which
-//! follows the facts kept about the user.
+//! follows the facts kept about the user. A view's level is computed when the
+//! view is read, from the evidence as it then is.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use eros_engine_core::views::{Cited, Line, Stance, Strength, ViewRef, Write};
+use chrono::{DateTime, NaiveDate, Utc};
+use eros_engine_core::views::{
+    confidence, Cited, Confidence, Evidence, Line, Rule, Stance, Strength, ViewRef, Write,
+};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -37,6 +41,16 @@ const IS_LINE: &str = "m.role = 'user' AND m.content ~ '\\S' \
                         AND q.channel = 'product_qa') \
      AND COALESCE(m.metadata ->> 'image_edit', '') <> 'true' \
      AND NOT s.archived";
+
+/// The columns of one [`ReadRow`].
+const READ_COLUMNS: &str = "v.id, v.user_id, v.category, v.statement, v.created_at, v.updated_at, \
+     e.stance, e.strength, m.sent_at, s.instance_id, m.session_id";
+
+/// A view `v` joined to its evidence, one row a piece; a view with none is one
+/// row whose evidence columns are null.
+const READ_JOINS: &str = "LEFT JOIN engine.user_view_evidence e ON e.view_id = v.id \
+     LEFT JOIN engine.chat_messages m ON m.id = e.message_id \
+     LEFT JOIN engine.chat_sessions s ON s.id = m.session_id";
 
 /// A line the user typed, with what stood before it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -86,6 +100,52 @@ impl EvidenceRow {
             stance: Stance::parse(&self.stance).expect("the table checks the stance"),
         }
     }
+}
+
+/// One persona on one UTC day, on one side of a view. Exactly one of
+/// `instance_id` and `session_id` is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scene {
+    pub instance_id: Option<Uuid>,
+    /// A group session, which has no instance.
+    pub session_id: Option<Uuid>,
+    pub day: NaiveDate,
+    pub stance: Stance,
+    /// The strongest of the scene's pieces.
+    pub strength: Strength,
+}
+
+/// A view as read, with what its evidence says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeveledView {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub category: String,
+    pub statement: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// `None` when read without a rule.
+    pub confidence: Option<Confidence>,
+    /// The latest `sent_at` among the view's pieces.
+    pub newest: Option<DateTime<Utc>>,
+    /// Every scene, uncapped: by day, newest first, support before opposition,
+    /// then by persona.
+    pub scenes: Vec<Scene>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ReadRow {
+    id: Uuid,
+    user_id: Uuid,
+    category: String,
+    statement: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    stance: Option<String>,
+    strength: Option<String>,
+    sent_at: Option<DateTime<Utc>>,
+    instance_id: Option<Uuid>,
+    session_id: Option<Uuid>,
 }
 
 /// One extraction call, as `engine.view_extraction_events` holds it.
@@ -266,6 +326,24 @@ impl UserViewRepo<'_> {
         .bind(user_id)
         .fetch_all(self.pool)
         .await
+    }
+
+    /// Every view of the user, newest created first, with its level under
+    /// `rule`.
+    pub async fn read(
+        &self,
+        user_id: Uuid,
+        rule: Option<&Rule>,
+    ) -> Result<Vec<LeveledView>, sqlx::Error> {
+        let rows: Vec<ReadRow> = sqlx::query_as(&format!(
+            "SELECT {READ_COLUMNS} FROM engine.user_views v {READ_JOINS} \
+              WHERE v.user_id = $1 \
+              ORDER BY v.created_at DESC, v.id DESC, m.sent_at, e.message_id, e.stance"
+        ))
+        .bind(user_id)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(leveled(&rows, rule))
     }
 
     /// Claim the user for one run. `None` while another claim younger than
@@ -489,6 +567,57 @@ impl UserViewRepo<'_> {
     }
 }
 
+/// The views of `rows`, in their order; the rows of one view stand together.
+fn leveled(rows: &[ReadRow], rule: Option<&Rule>) -> Vec<LeveledView> {
+    rows.chunk_by(|a, b| a.id == b.id)
+        .map(|rows| {
+            let mut evidence = Vec::new();
+            let mut newest = None;
+            let mut scenes: BTreeMap<(Reverse<NaiveDate>, bool, Uuid), Scene> = BTreeMap::new();
+            for row in rows {
+                let (Some(stance), Some(strength), Some(sent_at), Some(session_id)) =
+                    (&row.stance, &row.strength, row.sent_at, row.session_id)
+                else {
+                    continue;
+                };
+                let piece = Evidence {
+                    persona: row.instance_id.unwrap_or(session_id),
+                    day: sent_at.date_naive(),
+                    strength: Strength::parse(strength).expect("the table checks the strength"),
+                    stance: Stance::parse(stance).expect("the table checks the stance"),
+                };
+                evidence.push(piece);
+                newest = newest.max(Some(sent_at));
+                let key = (
+                    Reverse(piece.day),
+                    piece.stance == Stance::Oppose,
+                    piece.persona,
+                );
+                let scene = scenes.entry(key).or_insert(Scene {
+                    instance_id: row.instance_id,
+                    session_id: row.instance_id.is_none().then_some(session_id),
+                    day: piece.day,
+                    stance: piece.stance,
+                    strength: piece.strength,
+                });
+                scene.strength = scene.strength.max(piece.strength);
+            }
+            let view = &rows[0];
+            LeveledView {
+                id: view.id,
+                user_id: view.user_id,
+                category: view.category.clone(),
+                statement: view.statement.clone(),
+                created_at: view.created_at,
+                updated_at: view.updated_at,
+                confidence: rule.map(|rule| confidence(&evidence, rule)),
+                newest,
+                scenes: scenes.into_values().collect(),
+            }
+        })
+        .collect()
+}
+
 /// Hold one of the user's sessions `FOR SHARE` for the rest of `tx`. An
 /// erasure commits its tombstone and then locks every one of those rows before
 /// it deletes, so a write made under this lock either lands first and is
@@ -703,7 +832,9 @@ mod tests {
     use crate::row_deletion::KIND_VIEW;
     use crate::testutil::{seed_erasure, seed_generation, seed_persona_instance, seed_session};
     use chrono::{DateTime, TimeZone, Utc};
-    use eros_engine_core::views::{Category, Stance, Strength, ViewRef, Write};
+    use eros_engine_core::views::{
+        Category, Confidence, Level, Rule, Stance, Strength, ViewRef, Write,
+    };
     use serde_json::json;
     use sqlx::PgPool;
     use std::time::Duration;
@@ -2051,5 +2182,218 @@ mod tests {
             repo(&pool).skip_history(Some(&[user])).await.unwrap();
         })
         .await;
+    }
+
+    const RULE: Rule = Rule {
+        scenes_per_persona: 2,
+        mid_from: 2,
+        high_from: 4,
+        high_strong_share: 0.5,
+        stated_floor: Level::Mid,
+    };
+
+    /// Minutes [`at`] takes to reach `hour`:00 on December `day`, 2026.
+    fn dec(day: i64, hour: i64) -> i64 {
+        ((day - 1) * 24 + hour) * 60
+    }
+
+    /// A user line at `minute` and its evidence on `view`; the line's id.
+    async fn evidenced(
+        pool: &PgPool,
+        view: Uuid,
+        session: Uuid,
+        minute: i64,
+        stance: Stance,
+        strength: Strength,
+    ) -> Uuid {
+        let line = typed(pool, session, minute).await;
+        sqlx::query(
+            "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(view)
+        .bind(line)
+        .bind(stance.as_str())
+        .bind(strength.as_str())
+        .execute(pool)
+        .await
+        .unwrap();
+        line
+    }
+
+    async fn read_one(pool: &PgPool, user: Uuid, rule: Option<&Rule>) -> LeveledView {
+        let mut views = repo(pool).read(user, rule).await.unwrap();
+        assert_eq!(views.len(), 1);
+        views.remove(0)
+    }
+
+    fn scene(
+        instance_id: Option<Uuid>,
+        session_id: Option<Uuid>,
+        day: u32,
+        stance: Stance,
+        strength: Strength,
+    ) -> Scene {
+        Scene {
+            instance_id,
+            session_id,
+            day: chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+            stance,
+            strength,
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_view_reads_with_its_level_its_newest_piece_and_its_scenes(pool: PgPool) {
+        let (user, a, a_session) = seed_user(&pool).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let b_session = seed_session(&pool, user, b, false).await;
+        let group = session_on(&pool, user, None, "group").await;
+        bare_view(&pool, user, "甲").await;
+        let stored = view_named(&pool, user, "甲").await;
+        for (session, day, hour, stance, strength) in [
+            (a_session, 1, 10, Stance::Support, Strength::Weak),
+            (a_session, 1, 11, Stance::Support, Strength::Strong),
+            (b_session, 2, 9, Stance::Support, Strength::Stated),
+            (group, 3, 8, Stance::Oppose, Strength::Weak),
+        ] {
+            evidenced(&pool, stored.id, session, dec(day, hour), stance, strength).await;
+        }
+
+        let view = read_one(&pool, user, Some(&RULE)).await;
+        assert_eq!(
+            view,
+            LeveledView {
+                id: stored.id,
+                user_id: user,
+                category: "love".to_string(),
+                statement: "甲".to_string(),
+                created_at: stored.created_at,
+                updated_at: stored.updated_at,
+                confidence: Some(Confidence {
+                    level: Level::Mid,
+                    net: 1,
+                    scenes: 2,
+                    strong: 2,
+                }),
+                newest: Some(at(dec(3, 8))),
+                scenes: vec![
+                    scene(None, Some(group), 3, Stance::Oppose, Strength::Weak),
+                    scene(Some(b), None, 2, Stance::Support, Strength::Stated),
+                    scene(Some(a), None, 1, Stance::Support, Strength::Strong),
+                ],
+            }
+        );
+
+        let unleveled = read_one(&pool, user, None).await;
+        assert_eq!(
+            unleveled,
+            LeveledView {
+                confidence: None,
+                ..view
+            }
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_view_with_no_evidence_reads_as_past(pool: PgPool) {
+        let user = Uuid::new_v4();
+        bare_view(&pool, user, "甲").await;
+
+        let view = read_one(&pool, user, Some(&RULE)).await;
+
+        assert_eq!(
+            view.confidence,
+            Some(Confidence {
+                level: Level::Past,
+                net: 0,
+                scenes: 0,
+                strong: 0,
+            })
+        );
+        assert_eq!(view.newest, None);
+        assert!(view.scenes.is_empty());
+    }
+
+    #[sqlx::test]
+    async fn two_sessions_of_one_persona_on_one_day_are_one_scene(pool: PgPool) {
+        let (user, a, text) = seed_user(&pool).await;
+        let voice = session_on(&pool, user, Some(a), "voice").await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        for (session, hour) in [(text, 10), (voice, 11)] {
+            let minute = dec(1, hour);
+            evidenced(&pool, id, session, minute, Stance::Support, Strength::Weak).await;
+        }
+
+        let view = read_one(&pool, user, Some(&RULE)).await;
+
+        assert_eq!(
+            view.scenes,
+            [scene(Some(a), None, 1, Stance::Support, Strength::Weak)]
+        );
+        let confidence = view.confidence.unwrap();
+        assert_eq!((confidence.level, confidence.net), (Level::Low, 1));
+    }
+
+    #[sqlx::test]
+    async fn read_returns_the_users_views_newest_created_first(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for (owner, statement, day) in [(user, "旧", 1), (user, "新", 2), (other, "别人的", 3)]
+        {
+            sqlx::query(
+                "INSERT INTO engine.user_views (user_id, category, statement, created_at) \
+                 VALUES ($1, 'love', $2, $3)",
+            )
+            .bind(owner)
+            .bind(statement)
+            .bind(at(dec(day, 0)))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let views = repo(&pool).read(user, Some(&RULE)).await.unwrap();
+
+        assert_eq!(
+            views
+                .iter()
+                .map(|v| (v.statement.as_str(), v.user_id))
+                .collect::<Vec<_>>(),
+            [("新", user), ("旧", user)]
+        );
+        assert!(repo(&pool)
+            .read(Uuid::new_v4(), Some(&RULE))
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[sqlx::test]
+    async fn a_deleted_message_moves_the_level_on_the_next_read(pool: PgPool) {
+        let (user, a, a_session) = seed_user(&pool).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let b_session = seed_session(&pool, user, b, false).await;
+        bare_view(&pool, user, "甲").await;
+        let id = view_named(&pool, user, "甲").await.id;
+        let weak = (Stance::Support, Strength::Weak);
+        evidenced(&pool, id, a_session, dec(1, 10), weak.0, weak.1).await;
+        let line = evidenced(&pool, id, b_session, dec(1, 11), weak.0, weak.1).await;
+
+        let before = read_one(&pool, user, Some(&RULE)).await;
+        let confidence = before.confidence.unwrap();
+        assert_eq!((confidence.level, confidence.net), (Level::Mid, 2));
+
+        sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+            .bind(line)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let after = read_one(&pool, user, Some(&RULE)).await;
+        let confidence = after.confidence.unwrap();
+        assert_eq!((confidence.level, confidence.net), (Level::Low, 1));
+        assert_eq!(after.scenes, [scene(Some(a), None, 1, weak.0, weak.1)]);
+        assert_eq!(after.updated_at, before.updated_at);
     }
 }
