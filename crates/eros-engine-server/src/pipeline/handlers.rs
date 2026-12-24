@@ -9,14 +9,13 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use eros_engine_core::scope::{AffinityScope, InsightMode, IntimateField, MemoryScope, RecallGate};
+use eros_engine_core::scope::{AffinityScope, IntimateField, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
 use eros_engine_llm::model_config::{style_preset, ResolvedModel, StyleKey};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::human_insight::HumanInsightsRow;
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
 
 use crate::memory_hygiene::{RawLines, Skip};
@@ -793,88 +792,8 @@ fn build_profile_groups(rows: Vec<MemoryRow>) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Render a `human_insights` row as 基础画像 bullets in a fixed label order.
-/// `InsightMode::Full` renders every field; `Neutral` drops the intimate ones
-/// (love_values / relationship_history / interests / emotional_needs /
-/// family / finance_status / kinks / mental_health). `deal_breakers` is never
-/// rendered. `Off` → empty (defensive; loaders gate it before calling).
-pub(crate) fn human_insights_to_bullets(row: &HumanInsightsRow, mode: InsightMode) -> Vec<String> {
-    if matches!(mode, InsightMode::Off) {
-        return vec![];
-    }
-    let mut out = Vec::new();
-    let push_str = |out: &mut Vec<String>, val: &Option<String>, label: &str| {
-        if let Some(s) = val {
-            let s = s.trim();
-            if !s.is_empty() {
-                out.push(format!("{label}：{s}"));
-            }
-        }
-    };
-    let push_arr = |out: &mut Vec<String>, val: &[String], label: &str| {
-        let parts: Vec<&str> = val
-            .iter()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !parts.is_empty() {
-            out.push(format!("{label}：{}", parts.join("、")));
-        }
-    };
-    let intimate = matches!(mode, InsightMode::Full);
-
-    push_str(&mut out, &row.occupation, "职业");
-    push_str(&mut out, &row.education, "教育");
-    if let Some(level) = row
-        .education_level
-        .as_deref()
-        .and_then(education_level_label)
-    {
-        let status = match row.education_status.as_deref() {
-            Some("enrolled") => "·在读",
-            Some("graduated") => "·已毕业",
-            _ => "",
-        };
-        out.push(format!("学历：{level}{status}"));
-    }
-    push_str(&mut out, &row.mbti_guess, "MBTI");
-    push_str(&mut out, &row.ideology, "意识形态");
-    if intimate {
-        use IntimateField as F;
-        push_str(&mut out, &row.love_values, intimate_label(F::LoveValues));
-        push_str(
-            &mut out,
-            &row.relationship_history,
-            intimate_label(F::RelationshipHistory),
-        );
-        push_arr(&mut out, &row.interests, intimate_label(F::Interests));
-        push_str(
-            &mut out,
-            &row.emotional_needs,
-            intimate_label(F::EmotionalNeeds),
-        );
-        push_str(&mut out, &row.family, intimate_label(F::Family));
-        push_str(
-            &mut out,
-            &row.finance_status,
-            intimate_label(F::FinanceStatus),
-        );
-        push_arr(&mut out, &row.kinks, intimate_label(F::Kinks));
-        push_str(
-            &mut out,
-            &row.mental_health,
-            intimate_label(F::MentalHealth),
-        );
-    }
-    push_str(&mut out, &row.life_rhythm, "作息");
-    push_str(&mut out, &row.social_pattern, "社交模式");
-    push_arr(&mut out, &row.personality_traits, "性格特质");
-    push_str(&mut out, &row.future_plans, "未来计划");
-    out
-}
-
-/// The 基础画像 label an intimate field renders under. The bullet renderer
-/// and the gate's bullet filter both read it, so the two can't drift.
+/// The 基础画像 label an intimate field renders under, which the gate's bullet
+/// filter matches.
 fn intimate_label(field: IntimateField) -> &'static str {
     match field {
         IntimateField::LoveValues => "感情观",
@@ -888,10 +807,9 @@ fn intimate_label(field: IntimateField) -> &'static str {
     }
 }
 
-/// Whether a rendered 基础画像 bullet passes the recall gate. Only the
-/// leading `label：` decides, so a neutral bullet whose value mentions an
-/// intimate label stays. Works on rendered strings because voice freezes its
-/// bullets rendered (spec 2026-10-27-affinity-gated-profile-recall §4).
+/// Whether a profile bullet a voice bootstrap froze before v3.3 passes the
+/// recall gate. Only the leading `label：` decides, so a neutral bullet whose
+/// value mentions an intimate label stays.
 pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
     IntimateField::ALL
         .into_iter()
@@ -901,18 +819,6 @@ pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
                 .is_some_and(|rest| rest.starts_with('：'))
         })
         .is_none_or(|f| gate.allows(f))
-}
-
-/// The 学历 label for a stored `education_level` code; an unknown code has none.
-fn education_level_label(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "secondary_or_below" => "中学及以下",
-        "associate" => "专科",
-        "bachelor" => "本科",
-        "master" => "硕士",
-        "doctorate" => "博士",
-        _ => return None,
-    })
 }
 
 /// The lingering effects of accepted gives on the session's last turns
@@ -3289,127 +3195,6 @@ mod tests {
         }
     }
 
-    // ─── human_insights_to_bullets ──────────────────────────────────────
-
-    fn sample_human_row() -> HumanInsightsRow {
-        HumanInsightsRow {
-            user_id: Uuid::new_v4(),
-            occupation: Some("设计师".into()),
-            mbti_guess: Some("INFP".into()),
-            love_values: Some("慢热".into()),
-            emotional_needs: Some("被理解".into()),
-            life_rhythm: Some("夜猫子".into()),
-            interests: vec!["登山".into(), "摄影".into()],
-            personality_traits: vec!["温柔".into()],
-            deal_breakers: vec!["抽烟".into()],
-            education: Some("美院".into()),
-            education_level: Some("bachelor".into()),
-            education_status: Some("enrolled".into()),
-            family: Some("独生女，父母在杭州".into()),
-            relationship_history: Some("单身两年".into()),
-            social_pattern: Some("小圈子聚会".into()),
-            future_plans: Some("想开工作室".into()),
-            finance_status: Some("攒钱中".into()),
-            kinks: vec!["束缚".into(), "角色扮演".into()],
-            ideology: Some("偏自由派".into()),
-            mental_health: Some("长期失眠".into()),
-            updated_at: chrono::Utc::now(),
-        }
-    }
-
-    #[test]
-    fn human_insights_full_renders_all_fields_in_order() {
-        let bullets = human_insights_to_bullets(&sample_human_row(), InsightMode::Full);
-        assert_eq!(
-            bullets,
-            vec![
-                "职业：设计师",
-                "教育：美院",
-                "学历：本科·在读",
-                "MBTI：INFP",
-                "意识形态：偏自由派",
-                "感情观：慢热",
-                "感情经历：单身两年",
-                "兴趣：登山、摄影",
-                "情感需求：被理解",
-                "家庭：独生女，父母在杭州",
-                "经济状况：攒钱中",
-                "性癖：束缚、角色扮演",
-                "心理健康：长期失眠",
-                "作息：夜猫子",
-                "社交模式：小圈子聚会",
-                "性格特质：温柔",
-                "未来计划：想开工作室",
-            ]
-        );
-    }
-
-    #[test]
-    fn human_insights_neutral_drops_intimate_fields() {
-        let bullets = human_insights_to_bullets(&sample_human_row(), InsightMode::Neutral);
-        assert_eq!(
-            bullets,
-            vec![
-                "职业：设计师",
-                "教育：美院",
-                "学历：本科·在读",
-                "MBTI：INFP",
-                "意识形态：偏自由派",
-                "作息：夜猫子",
-                "社交模式：小圈子聚会",
-                "性格特质：温柔",
-                "未来计划：想开工作室",
-            ]
-        );
-        // deal_breakers is never rendered in any mode — proven by the exact
-        // vecs here and above.
-    }
-
-    #[test]
-    fn human_insights_education_level_labels_and_status() {
-        let render = |level: Option<&str>, status: Option<&str>| {
-            let mut row = sample_human_row();
-            row.education_level = level.map(String::from);
-            row.education_status = status.map(String::from);
-            human_insights_to_bullets(&row, InsightMode::Neutral)
-                .into_iter()
-                .find(|b| b.starts_with("学历："))
-        };
-        for (code, label) in [
-            ("secondary_or_below", "中学及以下"),
-            ("associate", "专科"),
-            ("bachelor", "本科"),
-            ("master", "硕士"),
-            ("doctorate", "博士"),
-        ] {
-            assert_eq!(render(Some(code), None), Some(format!("学历：{label}")));
-        }
-        assert_eq!(
-            render(Some("master"), Some("graduated")).as_deref(),
-            Some("学历：硕士·已毕业")
-        );
-        assert_eq!(
-            render(Some("master"), Some("bogus")).as_deref(),
-            Some("学历：硕士"),
-            "an unknown status adds no suffix"
-        );
-        assert_eq!(render(Some("phd"), Some("enrolled")), None);
-        assert_eq!(render(None, Some("enrolled")), None);
-    }
-
-    #[test]
-    fn human_insights_never_render_a_geo_line() {
-        for mode in [InsightMode::Full, InsightMode::Neutral] {
-            let bullets = human_insights_to_bullets(&sample_human_row(), mode);
-            for label in ["城市", "所在地", "老家", "国籍"] {
-                assert!(
-                    bullets.iter().all(|b| !b.starts_with(label)),
-                    "{label} must not render in {mode:?}: {bullets:?}"
-                );
-            }
-        }
-    }
-
     // ─── recall gate: 基础画像 bullets (spec 2026-10-27 §2.4) ──────────
 
     #[test]
@@ -3429,14 +3214,41 @@ mod tests {
 
     #[test]
     fn gated_full_bullets_unlock_field_by_field() {
-        let full = human_insights_to_bullets(&sample_human_row(), InsightMode::Full);
-        let keep = |g: RecallGate| -> Vec<String> {
-            full.iter()
+        let full = [
+            "职业：设计师",
+            "教育：美院",
+            "学历：本科·在读",
+            "MBTI：INFP",
+            "意识形态：偏自由派",
+            "感情观：慢热",
+            "感情经历：单身两年",
+            "兴趣：登山、摄影",
+            "情感需求：被理解",
+            "家庭：独生女，父母在杭州",
+            "经济状况：攒钱中",
+            "性癖：束缚、角色扮演",
+            "心理健康：长期失眠",
+            "作息：夜猫子",
+            "社交模式：小圈子聚会",
+            "性格特质：温柔",
+            "未来计划：想开工作室",
+        ];
+        let keep = |g: RecallGate| -> Vec<&str> {
+            full.into_iter()
                 .filter(|b| insight_bullet_allowed(b, g))
-                .cloned()
                 .collect()
         };
-        let neutral = human_insights_to_bullets(&sample_human_row(), InsightMode::Neutral);
+        let neutral = [
+            "职业：设计师",
+            "教育：美院",
+            "学历：本科·在读",
+            "MBTI：INFP",
+            "意识形态：偏自由派",
+            "作息：夜猫子",
+            "社交模式：小圈子聚会",
+            "性格特质：温柔",
+            "未来计划：想开工作室",
+        ];
         assert_eq!(keep(RecallGate::STRANGER), neutral);
         assert_eq!(
             keep(RecallGate {
@@ -3455,7 +3267,7 @@ mod tests {
             "家庭：独生女，父母在杭州",
             "兴趣：登山、摄影",
         ] {
-            assert!(mid.iter().any(|b| b == present), "{present}");
+            assert!(mid.contains(&present), "{present}");
         }
         assert!(!mid
             .iter()
