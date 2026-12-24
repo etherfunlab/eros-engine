@@ -374,6 +374,8 @@ mod tests {
             ("o", on_live, None, Some("fact"), Some("mental_health")),
             ("p", on_live, None, Some("fact"), Some("\tCareer \n")),
             ("q", on_live, None, Some("fact"), Some("\u{00a0}career")),
+            ("r", on_live, None, Some("fact"), Some("family")),
+            ("s", on_live, None, Some("fact"), Some("finance")),
         ];
         let mut ids = std::collections::HashMap::new();
         for (name, session, instance, category, domain) in seeds {
@@ -420,6 +422,8 @@ mod tests {
             ("o", Some(live), Some("mental_health")),
             ("p", Some(live), Some("\tCareer \n")),
             ("q", None, Some("\u{00a0}career")),
+            ("r", Some(live), Some("family")),
+            ("s", Some(live), Some("finance")),
         ]
         .into_iter()
         .map(|(c, i, d)| (c.to_string(), i, d.map(str::to_string)))
@@ -431,8 +435,8 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        let mut moved_or_deleted =
-            ["c", "d", "f", "k", "l", "m", "n", "o", "p"].map(|n| ("memory".to_string(), ids[n]));
+        let mut moved_or_deleted = ["c", "d", "f", "k", "l", "m", "n", "o", "p", "r", "s"]
+            .map(|n| ("memory".to_string(), ids[n]));
         moved_or_deleted.sort_by_key(|t| t.1);
         assert_eq!(tombstones, moved_or_deleted);
 
