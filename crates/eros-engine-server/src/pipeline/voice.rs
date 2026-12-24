@@ -189,7 +189,8 @@ pub struct VoiceBootstrap {
     #[serde(default)]
     pub limits: Vec<String>,
     /// The user's injectable views at the call's first turn, in order, those
-    /// that turn's scope admits. Each turn gates them by category.
+    /// that turn's scope admits. Each turn gates them by category, under its
+    /// own scope and affinity.
     #[serde(default)]
     pub(crate) views: Vec<ViewLine>,
     /// The characters the views a turn sends are cut to.
@@ -222,21 +223,22 @@ fn plan_bootstrap(session_metadata: &serde_json::Value) -> BootstrapPlan {
     }
 }
 
-/// The frozen views this turn's gate admits, within the snapshot's budget. The
-/// scope was applied when they were frozen, hence `Full`.
-fn turn_views(b: &VoiceBootstrap, gate: RecallGate) -> Vec<String> {
-    gated_lines(&b.views, InsightMode::Full, gate, b.views_chars)
+/// The frozen views this turn's `mode` and `gate` admit, within the snapshot's
+/// budget.
+fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<String> {
+    gated_lines(&b.views, mode, gate, b.views_chars)
 }
 
 /// Render the bootstrap block: `[关于他]` (profile bullets, then the views
 /// group), the `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
 /// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
-/// the `[limits]` block. Each sub-block is omitted when its part is empty; `None` when all are — the
-/// caller then emits no block at all (no stray blank lines). `habits` word a
-/// craving, picked by the snapshot's `created_at` so the block stays
-/// byte-stable for the call.
+/// the `[limits]` block. Each sub-block is omitted when its part is empty;
+/// `None` when all are — the caller then emits no block at all (no stray blank
+/// lines). `mode` and `gate` are this turn's. `habits` word a craving, picked
+/// by the snapshot's `created_at` so the block stays byte-stable for the call.
 fn render_bootstrap(
     b: &VoiceBootstrap,
+    mode: InsightMode,
     gate: RecallGate,
     habits: eros_engine_core::needs::Habits,
 ) -> Option<String> {
@@ -247,7 +249,7 @@ fn render_bootstrap(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && insight_bullet_allowed(s, gate))
         .collect();
-    let views = turn_views(b, gate);
+    let views = turn_views(b, mode, gate);
     let story = b.story.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let prev = b
         .prev_call
@@ -698,9 +700,9 @@ pub struct VoiceTurn {
     /// has no input-filter rewrite).
     pub content: String,
     pub affinity_scope: AffinityScope,
-    /// This turn's memory scope. On the FIRST turn its resolved `InsightMode`
-    /// picks which categories of views the bootstrap snapshot holds — frozen
-    /// for the whole call from then on.
+    /// This turn's memory scope. Its resolved `InsightMode` gates the views
+    /// this turn sends; on the FIRST turn it also picks which categories the
+    /// bootstrap snapshot holds — frozen for the whole call from then on.
     pub memory_scope: MemoryScope,
     /// `chat_sessions.metadata` as the route already loaded it. Carries the
     /// `voice_bootstrap` marker, so the common path (marker present) costs no
@@ -745,8 +747,9 @@ pub fn run_voice_turn(
         // The FIRST turn's scope decides the snapshot's view categories,
         // whether it carries the relationship's story (`y_on`) and whether it
         // carries `[limits]` (`x_on`); later turns can't change what it holds
-        // (the snapshot is frozen). `x_on`/`y_on` are also per-turn and drive the
-        // recall gate below, and `x_on` whether this turn sends `[limits]`.
+        // (the snapshot is frozen). All three are also per-turn: `insight_mode`
+        // gates the views this turn sends, `x_on`/`y_on` drive the recall gate
+        // below, and `x_on` whether this turn sends `[limits]`.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -931,10 +934,10 @@ pub fn run_voice_turn(
         let habits = crate::prompt::persona_habits(&persona);
         let bootstrap_block = bootstrap
             .as_ref()
-            .and_then(|b| render_bootstrap(b, gate, habits));
+            .and_then(|b| render_bootstrap(b, insight_mode, gate, habits));
         let views = bootstrap
             .as_ref()
-            .map_or_else(Vec::new, |b| turn_views(b, gate));
+            .map_or_else(Vec::new, |b| turn_views(b, insight_mode, gate));
 
         // The call's frozen state for the caller (spec 2026-10-12-given-item-
         // lingering-effects-design.md §9.1), before the first `delta`.
@@ -1395,8 +1398,9 @@ mod tests {
             ("kink", "用户丙"),
         ];
         let mut s = with_views(snapshot(&[], None), 600, &views);
-        let render =
-            |s: &VoiceBootstrap, g| render_bootstrap(s, g, Habits::default()).unwrap_or_default();
+        let render = |s: &VoiceBootstrap, g| {
+            render_bootstrap(s, InsightMode::Full, g, Habits::default()).unwrap_or_default()
+        };
         assert_eq!(
             render(&s, RecallGate::STRANGER),
             format!("[关于他]\n{h}\n- 用户甲")
@@ -1426,7 +1430,8 @@ mod tests {
         let h = VIEWS_HEADER;
         let views = [("kink", "甲甲甲甲甲甲甲甲"), ("values", "乙乙乙乙乙乙乙乙")];
         let s = with_views(snapshot(&[], None), 10, &views);
-        let render = |s: &VoiceBootstrap, g| render_bootstrap(s, g, Habits::default());
+        let render =
+            |s: &VoiceBootstrap, g| render_bootstrap(s, InsightMode::Full, g, Habits::default());
         assert_eq!(
             render(&s, RecallGate::STRANGER),
             Some(format!("[关于他]\n{h}\n- 乙乙乙乙乙乙乙乙"))
@@ -1493,12 +1498,19 @@ mod tests {
     fn bootstrap_block_filters_intimate_bullets_through_the_gate() {
         let s = snapshot(&["职业：设计师", "性癖：束缚", "家庭：独生女"], None);
         assert_eq!(
-            render_bootstrap(&s, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &s,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some("[关于他]\n- 职业：设计师")
         );
         assert_eq!(
             render_bootstrap(
                 &s,
+                InsightMode::Full,
                 RecallGate {
                     bond_tier: 3,
                     chem_tier: 4
@@ -1519,7 +1531,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1540,7 +1552,7 @@ mod tests {
         s.story = Some(STORY.into());
         s.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
                 "[关于他]\n- 城市：上海\n\n\
                  [你们的故事]\n我们在一个夏夜的聊天里认识。\n后来他搬来了上海，常常深夜还在聊。\n\n\
@@ -1552,7 +1564,7 @@ mod tests {
         let mut alone = snapshot(&[], None);
         alone.story = Some(STORY.into());
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[你们的故事]\n我们在一个夏夜的聊天里认识。\n后来他搬来了上海，常常深夜还在聊。")
         );
 
@@ -1562,7 +1574,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1582,7 +1594,7 @@ mod tests {
         s.situation = vec!["- 在医院上夜班".into()];
         s.story = Some("开场。\n弧线。".into());
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
                 "[关于他]\n- 城市：上海\n\n\
                  [他告诉过你的事]\n- 在医院上夜班\n\n\
@@ -1594,7 +1606,13 @@ mod tests {
         let mut alone = snapshot(&[], None);
         alone.situation = vec!["- 在医院上夜班".into()];
         assert_eq!(
-            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &alone,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some("[他告诉过你的事]\n- 在医院上夜班")
         );
     }
@@ -1605,14 +1623,21 @@ mod tests {
         let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
         s.effects = vec![cigarette()];
         s.limits = vec!["- 不要叫他宝宝".into()];
-        let rendered = render_bootstrap(&s, OPEN_GATE, Habits::default()).unwrap();
+        let rendered =
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).unwrap();
         assert!(rendered.contains("\n\n[身体状态]\n"), "{rendered}");
         assert!(rendered.ends_with(&format!("\n\n{block}")), "{rendered}");
 
         let mut alone = snapshot(&[], None);
         alone.limits = vec!["- 不要叫他宝宝".into()];
         assert_eq!(
-            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &alone,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some(block)
         );
     }
@@ -1710,14 +1735,14 @@ mod tests {
         );
         assert_eq!(base.story, None);
         assert_eq!(
-            render_bootstrap(&base, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&base, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(pinned)
         );
         for blank in ["", "  \n "] {
             let mut s = base.clone();
             s.story = Some(blank.into());
             assert_eq!(
-                render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+                render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
                 Some(pinned),
                 "a blank story adds nothing: {blank:?}"
             );
@@ -1725,7 +1750,10 @@ mod tests {
         // A blank story is not a part: with nothing else there is no block.
         let mut only = snapshot(&[], None);
         only.story = Some(" \n".into());
-        assert_eq!(render_bootstrap(&only, OPEN_GATE, Habits::default()), None);
+        assert_eq!(
+            render_bootstrap(&only, InsightMode::Full, OPEN_GATE, Habits::default()),
+            None
+        );
     }
 
     #[test]
@@ -1777,13 +1805,13 @@ mod tests {
         let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
         s.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[关于他]\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n[身体状态]\n1 支烟，烟劲很足，正在劲头上")
         );
         let mut alone = snapshot(&[], None);
         alone.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n1 支烟，烟劲很足，正在劲头上")
         );
     }
@@ -1816,13 +1844,13 @@ mod tests {
         s.effects = vec![cigarette()];
         s.needs = Some(wanting());
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n1 支烟，烟劲很足，正在劲头上\n此刻的需要：想找人说说话；很想被在乎")
         );
         let mut alone = snapshot(&[], None);
         alone.needs = Some(wanting());
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n此刻的需要：想找人说说话；很想被在乎")
         );
     }
@@ -1854,11 +1882,14 @@ mod tests {
             s
         };
         let early = at_micros(100_000);
-        let first = render_bootstrap(&early, OPEN_GATE, all);
-        assert_eq!(first, render_bootstrap(&early, OPEN_GATE, all));
+        let first = render_bootstrap(&early, InsightMode::Full, OPEN_GATE, all);
+        assert_eq!(
+            first,
+            render_bootstrap(&early, InsightMode::Full, OPEN_GATE, all)
+        );
         assert_eq!(first.as_deref(), Some("[身体状态]\n此刻的需要：很想抽根烟"));
         assert_eq!(
-            render_bootstrap(&at_micros(900_000), OPEN_GATE, all).as_deref(),
+            render_bootstrap(&at_micros(900_000), InsightMode::Full, OPEN_GATE, all).as_deref(),
             Some("[身体状态]\n此刻的需要：很想抽口大麻")
         );
     }
@@ -1879,7 +1910,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_bootstrap(&b, OPEN_GATE, all).as_deref(),
+            render_bootstrap(&b, InsightMode::Full, OPEN_GATE, all).as_deref(),
             Some("[身体状态]\n此刻的需要：想找人说说话；很想被在乎")
         );
     }
@@ -1901,7 +1932,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(&a),
             AffinityScope::full(),
             None,
@@ -1924,7 +1955,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1939,7 +1970,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1953,11 +1984,13 @@ mod tests {
     #[test]
     fn bootstrap_both_parts_empty_emits_no_block() {
         let empty = snapshot(&[], None);
-        assert!(render_bootstrap(&empty, OPEN_GATE, Habits::default()).is_none());
+        assert!(
+            render_bootstrap(&empty, InsightMode::Full, OPEN_GATE, Habits::default()).is_none()
+        );
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&empty, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&empty, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1965,7 +1998,9 @@ mod tests {
         assert_eq!(p, "You are Mia.\n\nDIRECTIVE");
         // A whitespace-only prev_call is empty too.
         let blank = snapshot(&["  "], Some("   \n "));
-        assert!(render_bootstrap(&blank, OPEN_GATE, Habits::default()).is_none());
+        assert!(
+            render_bootstrap(&blank, InsightMode::Full, OPEN_GATE, Habits::default()).is_none()
+        );
     }
 
     // ─── per-turn recall block ──────────────────────────────────────────
@@ -2035,7 +2070,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(&a),
             AffinityScope::full(),
             block.as_deref(),
@@ -2124,7 +2159,8 @@ mod tests {
                 let p = build_voice_prompt(
                     &genome(),
                     "DIRECTIVE",
-                    render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+                    render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default())
+                        .as_deref(),
                     Some(&a),
                     AffinityScope::full(),
                     render_recall_block(vec![], groups.clone(), facts.clone()).as_deref(),
@@ -5542,6 +5578,119 @@ data: [DONE]\n\n";
         // …and never the text path's placeholders in its place.
         assert!(!sys.contains("（刚认识，还不了解他）"), "{sys}");
         assert!(!sys.contains("（还没有专属记忆，慢慢来）"), "{sys}");
+    }
+
+    /// A call frozen in the full scope by a pair at chemistry tier 4, with one
+    /// ungated view and one `kink` view: the session and the pair it is for.
+    async fn freeze_full_scope_views(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+    ) -> (Uuid, Uuid, Uuid) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(pool, user_id).await;
+        seed_high(pool, user_id, "values", "用户看重说到做到", 6).await;
+        seed_high(pool, user_id, "kink", "用户喜欢被命令", 5).await;
+        seed_pair_affinity(pool, user_id, instance_id, 0.7, 0.7, 0).await;
+        let session_id = seed_session(pool, user_id, instance_id, "voice").await;
+        let frames = run_bootstrap_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9SCOPE0000000000000001",
+            MemoryScope::Full,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let sys = system_prompt_of(&last_request_body(mock).await);
+        assert!(
+            sys.contains(&about_him(&["用户看重说到做到", "用户喜欢被命令"])),
+            "{sys}"
+        );
+        (session_id, instance_id, user_id)
+    }
+
+    /// The prompt of a second turn of the call, in `memory_scope`.
+    async fn later_turn_prompt(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        (session_id, instance_id, user_id): (Uuid, Uuid, Uuid),
+        memory_scope: MemoryScope,
+    ) -> String {
+        let frames = run_bootstrap_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9SCOPE0000000000000002",
+            memory_scope,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        system_prompt_of(&last_request_body(mock).await)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_frozen_kink_view_does_not_render_in_a_neutral_turn(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let call = freeze_full_scope_views(&pool, &mock).await;
+        let sys = later_turn_prompt(&pool, &mock, call, MemoryScope::NeutralAndRelationship).await;
+        assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
+        assert!(!sys.contains("用户喜欢被命令"), "{sys}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_with_the_profile_off_renders_no_views(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let call = freeze_full_scope_views(&pool, &mock).await;
+        let sys = later_turn_prompt(&pool, &mock, call, MemoryScope::None).await;
+        assert!(!sys.contains(VIEWS_HEADER), "{sys}");
+        assert!(!sys.contains("[关于他]"), "{sys}");
+        assert!(!sys.contains("用户看重说到做到"), "{sys}");
+    }
+
+    /// A frozen view and a recalled profile row with the same words: the turn
+    /// sends it once, in the views group.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_recalled_line_equal_to_a_frozen_view_is_dropped_on_a_voice_turn(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let embed = embed_mock(200, None).await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        seed_recallable_memories(&pool, session_id, user_id, instance_id).await;
+        let marker = serde_json::to_value(with_views(
+            snapshot(&[], None),
+            600,
+            &[("values", "喜欢在东京散步")],
+        ))
+        .unwrap();
+        ChatRepo { pool: &pool }
+            .set_voice_bootstrap(session_id, &marker)
+            .await
+            .unwrap();
+
+        let frames = run_recall_turn(
+            &pool,
+            &mock,
+            &embed,
+            session_id,
+            instance_id,
+            user_id,
+            RecallTurnOpts::default(),
+        )
+        .await;
+        assert_streamed_hi(&frames);
+
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(sys.contains(&about_him(&["喜欢在东京散步"])), "{sys}");
+        assert_eq!(sys.matches("喜欢在东京散步").count(), 1, "{sys}");
+        assert!(
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
+            "{sys}"
+        );
     }
 
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
