@@ -203,7 +203,7 @@ nudged line, the nudge is held in `pending_deltas` and lands with the close;
 the threshold gate does not fire for a line outside a close, a refusal or a
 date's settlement. A refused turn commits its own verdict only: nudges already
 held stay held, and its own joins them. Each nudge is taken at most once per window (an earlier
-event of the window with a raw delta on that axis has taken it), so that it
+event of the window that names the axis in `nudged` has taken it, §6), so that it
 keeps its present size beside a verdict, and the weight does not scale it.
 This applies to skipped and failed evaluations too. A drop clears its line's
 held balance, as now.
@@ -218,6 +218,8 @@ One `message` event per turn, as now, with these differences in `context`:
 - `window`, on a close: per closed line, `{"turns": n, "weight": w}`, where
   `n` is the turns counted.
 - `graded_alone: true` on a refused action's row.
+- `nudged`: the axes the engine's nudge was taken on, `["intrigue"]` or
+  `["tension"]` or both; absent when none.
 - `deltas`, `effective_deltas`, `effective_line_deltas` and `label_changes`
   keep their meaning; on a turn that commits no line, the line figures are `0`
   and `label_changes` is absent.
@@ -319,7 +321,7 @@ apart at the end. The shape, not the final wording:
 - A session whose events all predate 5.2 starts at zero.
 - Two overlapping turns that both read a due window close it once.
 - A refused action writes the same row as before 5.2 but for `graded_alone`
-  and the nudge it holds, and leaves both counts as they were; one that is a
+  and `nudged`, and leaves both counts as they were; one that is a
   button press alone commits its negative grades and none of its positive ones.
 - Nudges: held, taken once per window, landed unscaled, cleared by a drop.
 - Weights scale gains and losses; the four knobs at `1` match `grade_turn`.
