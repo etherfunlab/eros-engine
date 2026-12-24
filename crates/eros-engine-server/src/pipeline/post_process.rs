@@ -482,7 +482,7 @@ pub async fn run_with(
         let (Some(_), Some(user_message_id)) = (&reaction, user_message_id) else {
             return;
         };
-        if button_turn || !state.model_config.pde_enabled() {
+        if button_turn || user_msg.trim().is_empty() || !state.model_config.pde_enabled() {
             return;
         }
         let Some(c) = state.model_config.resolve_turn_signal() else {
@@ -7633,6 +7633,14 @@ mod tests {
         };
         let (calls, needs) = signal_turn(&pool, &config, button, chat()).await;
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "button only");
+        // A picture sent alone: no words and no action.
+        let picture = |message_id| user_turn("", message_id);
+        let sent = Some(ReactionTurn {
+            user_image: Some(crate::pipeline::turn::UserImage::Seen),
+            pending_image: None,
+        });
+        let (calls, needs) = signal_turn(&pool, &config, picture, sent).await;
+        assert_eq!((calls, needs), (0, at_rest_snapshot()), "picture only");
         let (calls, needs) = signal_turn(&pool, &config, words, None).await;
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "outside chat");
         let (calls, needs) = signal_turn(&pool, SIGNAL_SECTION, words, chat()).await;
