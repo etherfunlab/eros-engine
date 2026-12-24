@@ -39187,6 +39187,7 @@ data: [DONE]\n\n"
                 None,
                 false,
                 false,
+                eros_engine_core::affinity_window::TurnKind::Typed,
             )
             .await;
         }

@@ -4,6 +4,7 @@
 //! submodules. The streaming chat entry point is `stream::run_stream`.
 
 pub mod activity;
+pub(crate) mod affinity_window;
 pub mod chat_queue;
 pub mod dreaming;
 pub mod group;

@@ -891,7 +891,6 @@ pub fn affinity_eval_user_payload(
 }
 
 /// Which lines' windows close on this turn, so the judge grades them too.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LinesAsked {
     pub bond: bool,
@@ -917,7 +916,6 @@ fn window_divider(bond: bool, chemistry: bool) -> Option<&'static str> {
 /// the two levels and `reason` on every turn, a line's grades only when its
 /// window closes, judged over the stretch as a whole. The reply schema holds
 /// exactly what is asked.
-#[allow(dead_code)]
 pub(crate) fn affinity_window_system_prompt(asked: LinesAsked) -> String {
     let LinesAsked { bond, chemistry } = asked;
     let lines = bond || chemistry;
@@ -998,7 +996,6 @@ pub(crate) fn affinity_window_system_prompt(asked: LinesAsked) -> String {
 /// older rows left out. `bond_from` / `chemistry_from` index into `earlier`
 /// where that line's window opens, `earlier.len()` for this turn alone, and
 /// are `None` for a line that is not asked.
-#[allow(dead_code)]
 pub(crate) struct WindowPayload<'a> {
     pub persona_name: &'a str,
     pub affinity: &'a Affinity,
@@ -1015,7 +1012,6 @@ pub(crate) struct WindowPayload<'a> {
 /// this turn set apart at the end. With no line asked it is the name and this
 /// turn. This turn's two messages are folded to one line each, so neither can
 /// pass for a divider.
-#[allow(dead_code)]
 pub(crate) fn affinity_window_user_payload(p: &WindowPayload<'_>) -> String {
     let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let a = p.affinity;

@@ -1084,6 +1084,7 @@ async fn edit_image(
                 user_locale.timezone,
                 on_date,
                 false,
+                eros_engine_core::affinity_window::TurnKind::Typed,
             )
             .await;
         });
@@ -1871,6 +1872,9 @@ mod tests {
     const EDIT_PLUS_AFFINITY_TOML: &str = "[tasks.chat_image_edit_compose]\nmodel = \"editor\"\n\
          [tasks.affinity_evaluation]\nmodel = \"affinity-judge\"\n";
 
+    /// In every affinity judge request, whatever it asks, and in no other.
+    const JUDGE_MARK: &str = "刚跟对方聊完一轮";
+
     /// Editor + affinity-judge mocks with disjoint body matchers, so the two
     /// LLM calls this endpoint can now make never swallow each other's
     /// canned response.
@@ -1887,7 +1891,7 @@ mod tests {
             .mount(mock)
             .await;
         Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("当前档位"))
+            .and(body_string_contains(JUDGE_MARK))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "id": "gen-affinity",
                 "model": "served/affinity-judge",
@@ -1987,7 +1991,7 @@ mod tests {
         let eval = reqs
             .iter()
             .map(|r| String::from_utf8_lossy(&r.body).into_owned())
-            .find(|b| b.contains("当前档位"))
+            .find(|b| b.contains(JUDGE_MARK))
             .expect("an affinity eval call was made");
         assert!(eval.contains("对方：换套衣服"), "got {eval}");
         assert!(eval.contains("换了条裙子"), "got {eval}");
@@ -2028,7 +2032,7 @@ mod tests {
             .await
             .unwrap()
             .iter()
-            .any(|r| String::from_utf8_lossy(&r.body).contains("当前档位"));
+            .any(|r| String::from_utf8_lossy(&r.body).contains(JUDGE_MARK));
         assert!(!judged, "no affinity judge call may be made by default");
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM engine.companion_affinity WHERE session_id = $1",
@@ -2261,7 +2265,7 @@ mod tests {
          [tasks.affinity_evaluation]\nmodel = \"affinity-judge\"\n";
 
     /// Companion mock keyed on the seeded genome's system prompt — disjoint
-    /// from the editor's `[修改要求]` and the judge's `当前档位`.
+    /// from the editor's `[修改要求]` and the judge's `JUDGE_MARK`.
     async fn mount_companion(mock: &MockServer) {
         mount_companion_saying(mock, "新造型来啦，你看看喜欢吗").await;
     }
@@ -2828,7 +2832,7 @@ pattern = '\s*\[note:[^\]]*\]'
             .await
             .unwrap()
             .iter()
-            .any(|r| String::from_utf8_lossy(&r.body).contains("当前档位"));
+            .any(|r| String::from_utf8_lossy(&r.body).contains(JUDGE_MARK));
         assert!(!judged, "inert flag must not reach the affinity judge");
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM engine.companion_affinity WHERE session_id = $1",
@@ -2955,7 +2959,7 @@ pattern = '\s*\[note:[^\]]*\]'
         let eval = reqs
             .iter()
             .map(|r| String::from_utf8_lossy(&r.body).into_owned())
-            .find(|b| b.contains("当前档位"))
+            .find(|b| b.contains(JUDGE_MARK))
             .expect("an affinity eval call was made");
         // The judge scores the generated text (not the caption proxy).
         assert!(eval.contains("对方：换套衣服"), "got {eval}");

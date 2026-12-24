@@ -554,30 +554,33 @@ async fn invitation_and_reply(
     Ok((invitation, reply))
 }
 
-/// The date's rows as the judge reads them, one line each in the per-turn
-/// evaluator's style: 「对方：」 with any action marker for the user, her name
-/// for her. A row with nothing to read is left out. A stored `fkk` is worded
-/// for the default scope, as a transcript words it: settlement runs on the
-/// date's clock, with no request scope in hand.
+/// The date's rows as the judge reads them, one [`transcript_line`] each.
 fn render_transcript(rows: &[chat::ChatMessage], persona_name: &str) -> String {
+    rows.iter()
+        .filter_map(|m| transcript_line(m, persona_name))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One row as an affinity judge reads it in a transcript, on one line in the
+/// per-turn evaluator's style: 「对方：」 with any action marker for the user,
+/// her name for her; `None` for a row with nothing to read. A stored `fkk` is
+/// worded for the default scope, as a transcript words it: settlement runs on
+/// the date's clock, with no request scope in hand.
+pub(crate) fn transcript_line(m: &chat::ChatMessage, persona_name: &str) -> Option<String> {
     let compatible = eros_engine_core::scope::romance_compatible(
         eros_engine_core::scope::AffinityScope::default(),
     );
-    rows.iter()
-        .filter_map(|m| {
-            let (speaker, text) = match m.role.as_str() {
-                "user" => (
-                    "对方",
-                    transcript_user_text(m.metadata.as_ref(), &m.content, compatible),
-                ),
-                "assistant" => (persona_name, m.content.clone()),
-                _ => return None,
-            };
-            let text = one_line(&text);
-            (!text.is_empty()).then(|| format!("{speaker}：{text}"))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let (speaker, text) = match m.role.as_str() {
+        "user" => (
+            "对方",
+            transcript_user_text(m.metadata.as_ref(), &m.content, compatible),
+        ),
+        "assistant" => (persona_name, m.content.clone()),
+        _ => return None,
+    };
+    let text = one_line(&text);
+    (!text.is_empty()).then(|| format!("{speaker}：{text}"))
 }
 
 /// The date's episode, from the sub-session's first row to its last. The

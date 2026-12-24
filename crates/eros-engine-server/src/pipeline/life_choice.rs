@@ -1598,6 +1598,7 @@ async fn speak(
 mod tests {
     use super::*;
     use chrono::{DateTime, Duration, TimeZone, Utc};
+    use eros_engine_core::affinity_window::TurnKind;
     use eros_engine_core::drives::{Dim, State};
     use eros_engine_core::events::EventKind;
     use eros_engine_core::scope::AffinityScope;
@@ -1614,7 +1615,7 @@ mod tests {
     use crate::pipeline::post_process::run_affinity_turn;
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{
-        seed_byoc_instance_with_key, seed_genome, seed_instance, seed_session,
+        one_turn_windows, seed_byoc_instance_with_key, seed_genome, seed_instance, seed_session,
     };
 
     const ASK_TEXT: &str = "我想先分开一阵子，你能给我一个答复吗。";
@@ -1818,6 +1819,7 @@ mod tests {
                 None,
                 false,
                 false,
+                TurnKind::Typed,
             )
             .await;
         }
@@ -1847,6 +1849,7 @@ mod tests {
                 None,
                 false,
                 true,
+                TurnKind::Typed,
             )
             .await;
         }
@@ -2510,7 +2513,8 @@ mod tests {
     async fn growth_in_a_cold_war_lands_halved_through_the_turn(pool: PgPool) {
         let s = scene(&pool).await;
         let mock = mock_llm(TRUST_UP, Some(ASK_TEXT)).await;
-        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let mut state = with_models(test_state(pool.clone()), &mock.uri());
+        one_turn_windows(&mut state);
         let twin = lopsided_session(&pool, s.user_id, s.instance_id).await;
         (AffinityRepo { pool: &pool })
             .set_cold_war(s.session_id, true, Utc::now() - Duration::hours(1))

@@ -14,15 +14,16 @@
 
 use uuid::Uuid;
 
-use eros_engine_core::affinity_window::button_only;
+use eros_engine_core::affinity_window::{button_only, turn_kind, LineTurn, TurnKind};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{ActionPlan, ActionType, Event};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
-use eros_engine_store::affinity::AffinityRepo;
+use eros_engine_store::affinity::{AffinityRepo, WindowedTurn};
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::events::EventRepo;
 use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
 
+use super::affinity_window::{plan_turn, TurnPlan};
 use super::scene::{self, SecretaryTurn};
 use crate::state::AppState;
 
@@ -205,7 +206,7 @@ pub async fn run_with(
     // action-only turn is never empty to them (spec 2026-10-05 §5.3). It names
     // the plain action, with no `fkk` suffix: they keep what she did with the
     // user, not how undressed the two were.
-    let (user_msg, user_message_id, action_turn, button_turn) = match &event {
+    let (user_msg, user_message_id, action_turn, button_turn, kind) = match &event {
         Event::UserMessage {
             content,
             message_id,
@@ -216,8 +217,9 @@ pub async fn run_with(
             Some(*message_id),
             action.is_some(),
             button_only(action.as_ref(), content),
+            turn_kind(action.as_ref(), content, plan.action_response),
         ),
-        _ => (String::new(), None, false, false),
+        _ => (String::new(), None, false, false, TurnKind::Typed),
     };
     let tier_drop = tier_drop_for(
         &event,
@@ -288,6 +290,7 @@ pub async fn run_with(
             user_locale.timezone,
             activity_turn,
             woken,
+            kind,
         )
         .await;
     };
@@ -468,7 +471,8 @@ fn secretary_reply(produced: &[ProducedMessage], image_caption: Option<&str>) ->
 
 // ─── Affinity persistence ──────────────────────────────────────────
 
-/// One turn's whole affinity pass: eval gate, judge call, persist, and — on
+/// One turn's whole affinity pass: eval gate, the plan of what the turn asks
+/// of each line (`affinity_window::plan_turn`), judge call, persist, and — on
 /// movement turns whose scope actually injects affinity — the feeling-clause
 /// rewrite. Shared by the chat pipeline's `run` above and the image-edit
 /// endpoint's opt-in `evaluate_affinity`; the caller owns building
@@ -479,7 +483,8 @@ fn secretary_reply(produced: &[ProducedMessage], image_caption: Option<&str>) ->
 ///
 /// An `activity_turn` belongs to a date, which settlement scores (spec
 /// 2026-11-12-activity-sub-session-design.md §4.6): it persists as a skipped
-/// evaluation (`activity`) with no rule nudges.
+/// evaluation (`activity`) with no rule nudges. `kind` is what the turn counts
+/// as toward the lines' windows (spec 2026-12-24-affinity-52-design.md §4.1).
 #[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
 pub(crate) async fn run_affinity_turn(
     state: &AppState,
@@ -499,6 +504,7 @@ pub(crate) async fn run_affinity_turn(
     journal_tz: Option<chrono_tz::Tz>,
     activity_turn: bool,
     woken: bool,
+    kind: TurnKind,
 ) {
     // Semantic eval gate: Reply turns only, with a non-trivial user message
     // and a non-empty produced assistant message (or image_caption proxy for
@@ -522,6 +528,35 @@ pub(crate) async fn run_affinity_turn(
         rule_deltas
     };
 
+    // A demo is judged on every turn. Stored on the session as
+    // `metadata.is_demo` at start-chat.
+    let is_demo = match (ChatRepo { pool: &state.pool })
+        .get_session(session_id)
+        .await
+    {
+        Ok(Some(s)) => s
+            .metadata
+            .get("is_demo")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        _ => false,
+    };
+    let plan = plan_turn(
+        state,
+        session_id,
+        &persona.genome.name,
+        is_demo,
+        kind,
+        user_message_id,
+        pre_skip.is_none(),
+        &rule_deltas,
+    )
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!(%session_id, "affinity window read failed: {e}");
+        TurnPlan::unread()
+    });
+
     // The feeling clause gets the name only on a turn whose eval was
     // attempted; a skipped turn hands it an empty name, which it declines.
     let persona_name = persona.genome.name.as_str();
@@ -529,22 +564,19 @@ pub(crate) async fn run_affinity_turn(
         if pre_skip.is_none() {
             let affinity_repo = AffinityRepo { pool: &state.pool };
             // Snapshot the current vector for prompt context only; the
-            // authoritative value is re-read under lock in persist_with_event.
+            // authoritative value is re-read under the write's lock.
             let outcome = match affinity_repo.load(session_id).await {
                 Ok(Some(current)) if !persona_name.is_empty() => {
                     evaluate_affinity(
                         state,
                         session_id,
-                        persona_name,
-                        &current,
-                        user_msg,
-                        eval_text,
+                        judge_messages(&plan, persona_name, &current, user_msg, eval_text),
                         client_id,
                     )
                     .await
                 }
                 _ => (
-                    eros_engine_core::affinity::AxisGrades::default(),
+                    None,
                     eros_engine_core::affinity::EndpointLevelReads::default(),
                     String::new(),
                     None,
@@ -557,7 +589,7 @@ pub(crate) async fn run_affinity_turn(
             (
                 "",
                 (
-                    eros_engine_core::affinity::AxisGrades::default(),
+                    None,
                     eros_engine_core::affinity::EndpointLevelReads::default(),
                     String::new(),
                     None,
@@ -570,8 +602,8 @@ pub(crate) async fn run_affinity_turn(
     // Grades, rule deltas and endpoint levels travel separately into the
     // store, which runs the 4.0 pipeline (convert → decay → penalty →
     // gate, then the endpoint derivation) under the row lock so the tier
-    // lookups always read committed state. On a skipped/failed eval the
-    // levels are `None` and the stored levels hold.
+    // lookups always read committed state. On a skipped/failed eval there
+    // are no grades, the levels are `None` and the stored levels hold.
     let context = build_affinity_context(&reason, skip_reason);
 
     // A judged turn: the eval ran and its generation came back (a failed call
@@ -583,6 +615,7 @@ pub(crate) async fn run_affinity_turn(
         user_id,
         instance_id,
         action,
+        &plan,
         grades,
         rule_deltas,
         context,
@@ -611,13 +644,13 @@ pub(crate) async fn run_affinity_turn(
         }
     }
 
-    // Feeling-clause summarizer (spec 2026-09-03): movement turns and a
-    // refused action's tier drop only,
-    // gated on the [tasks.affinity_summary] section being present at
+    // Feeling-clause summarizer (spec 2026-09-03): movement turns, read off
+    // the axes that were asked and answered, and a refused action's tier drop
+    // only, gated on the [tasks.affinity_summary] section being present at
     // all (absent = feature off, clause stays NULL) and on the request
     // actually injecting affinity (zero-axis scope ⇒ nothing would
     // render the clause).
-    if (movement_turn(&grades, &levels) || !tier_drop.is_empty())
+    if (movement_turn(&plan.asked(grades.unwrap_or_default()), &levels) || !tier_drop.is_empty())
         && affinity_scope.active_count() > 0
         && state.model_config.tasks.contains_key(SUMMARY_TASK)
     {
@@ -640,18 +673,21 @@ pub(crate) async fn run_affinity_turn(
 }
 
 /// Run the graded turn through the 4.0 pipeline (or ghost counters) and write
-/// to DB.
+/// to DB, by `plan`: a demo turn as one per-turn verdict, whose positive raw
+/// scores are boosted so meters move within the demo's turn budget; any other
+/// turn line by line. `grades` is `None` when the turn has no verdict, and
+/// `rule_deltas` are the per-turn write's (a windowed one takes the plan's
+/// `nudges`).
 ///
 /// NOTE: `ghost_streak = 0` reset for non-Ghost actions happens in
 /// `pipeline::run` before this is spawned. The store crate intentionally
-/// does not touch ghost_streak in `persist_with_event` — that's a caller
+/// does not touch ghost_streak in these writes — that's a caller
 /// responsibility because the streak reset is a pipeline-policy concern,
 /// not a row-update concern.
 ///
 /// `Some` when the turn's graded event committed, holding whether the write
-/// carried the chemistry tier down (`AffinityRepo::persist_with_event`);
-/// `None` otherwise, a ghost included. `journal_tz` dates the tier rows the
-/// write journals (UTC when `None`).
+/// carried the chemistry tier down; `None` otherwise, a ghost included.
+/// `journal_tz` dates the tier rows the write journals (UTC when `None`).
 #[allow(clippy::too_many_arguments)] // each arg is a distinct affinity-persist concern
 async fn persist_affinity(
     state: &AppState,
@@ -659,7 +695,8 @@ async fn persist_affinity(
     user_id: Uuid,
     instance_id: Uuid,
     action: ActionType,
-    grades: eros_engine_core::affinity::AxisGrades,
+    plan: &TurnPlan,
+    grades: Option<eros_engine_core::affinity::AxisGrades>,
     rule_deltas: eros_engine_core::affinity::AffinityDeltas,
     context: serde_json::Value,
     generation_id: Option<String>,
@@ -671,25 +708,8 @@ async fn persist_affinity(
 ) -> Option<bool> {
     let repo = AffinityRepo { pool: &state.pool };
 
-    // Demo sessions get boosted positive raw scores so meters move within the
-    // turn budget. Stored on the session as `metadata.is_demo` at start-chat.
-    let chat_repo = ChatRepo { pool: &state.pool };
-    let is_demo = match chat_repo.get_session(session_id).await {
-        Ok(Some(s)) => s
-            .metadata
-            .get("is_demo")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        _ => false,
-    };
-    let boost = if is_demo {
-        state.config.affinity_tuning.demo_boost
-    } else {
-        1.0
-    };
-
-    // No pre-read decay here: persist_with_event re-reads the row under a
-    // lock and applies time decay from that locked row (design spec §6.2).
+    // No pre-read decay here: the write re-reads the row under a lock and
+    // applies time decay from that locked row (design spec §6.2).
     // The evaluator's call above may have outlasted an archive of this
     // session; `_if_live` creates no row for an archived one.
     let mut affinity = match repo
@@ -737,29 +757,55 @@ async fn persist_affinity(
             // While the session's cold war is on, positive growth is halved
             // (spec 2026-11-23-affinity-50 §6.3).
             let growth_scale = super::life_choice::growth_scale_for(state, session_id).await;
-            match repo
-                .persist_with_event(
-                    &mut affinity,
-                    &grades,
-                    &rule_deltas,
-                    boost,
-                    &state.config.affinity_tuning,
-                    event_type,
-                    context,
-                    generation_id.as_deref(),
-                    levels,
-                    llm_attempts,
-                    gateway_errors,
-                    user_message_id,
-                    tier_drop,
-                    growth_scale,
-                    journal_tz,
-                )
-                .await
-            {
+            let tuning = &state.config.affinity_tuning;
+            let written = match plan {
+                TurnPlan::PerTurn => {
+                    repo.persist_with_event(
+                        &mut affinity,
+                        &grades.unwrap_or_default(),
+                        &rule_deltas,
+                        tuning.demo_boost,
+                        tuning,
+                        event_type,
+                        context,
+                        generation_id.as_deref(),
+                        levels,
+                        llm_attempts,
+                        gateway_errors,
+                        user_message_id,
+                        tier_drop,
+                        growth_scale,
+                        journal_tz,
+                    )
+                    .await
+                }
+                TurnPlan::Windowed(p) => {
+                    let turn = WindowedTurn {
+                        grades,
+                        bond: p.bond,
+                        chemistry: p.chemistry,
+                        closes: p.closes,
+                        nudges: &p.nudges,
+                        boost: 1.0,
+                        growth_scale,
+                        levels,
+                        event_type,
+                        context,
+                        generation_id: generation_id.as_deref(),
+                        llm_attempts,
+                        gateway_errors,
+                        user_message_id,
+                        tier_drop,
+                        journal_tz,
+                    };
+                    repo.persist_windowed_turn(&mut affinity, turn, tuning)
+                        .await
+                }
+            };
+            match written {
                 Ok(chem_fell) => Some(chem_fell),
                 Err(e) => {
-                    tracing::warn!("affinity persist_with_event failed: {e}");
+                    tracing::warn!("affinity write failed: {e}");
                     None
                 }
             }
@@ -1086,12 +1132,36 @@ fn fold_level(v: &serde_json::Value) -> Result<Option<i16>, ()> {
     Ok(Some(n as i16))
 }
 
-/// Parse the evaluator output into signed judge grades plus the two absolute
-/// endpoint levels. Any failure — non-JSON, no object, ANY malformed axis
-/// (non-integer / out-of-range grade, unknown direction) or malformed level —
-/// rejects the whole verdict: all-zero grades, no level reads, empty reason,
-/// so the rule deltas still persist and the affinity write never fails
-/// because the evaluator failed. Returns (grades, levels, reason).
+/// Parse the evaluator output into signed judge grades, the two absolute
+/// endpoint levels and the reason. Any failure — non-JSON, no object, ANY
+/// malformed axis (non-integer / out-of-range grade, unknown direction) or
+/// malformed level — rejects the whole verdict as `None`, so the rule deltas
+/// still persist and the affinity write never fails because the evaluator
+/// failed. An axis the reply leaves out reads as grade 0.
+pub(crate) fn parse_affinity_verdict(
+    raw: &str,
+) -> Option<(
+    eros_engine_core::affinity::AxisGrades,
+    eros_engine_core::affinity::EndpointLevelReads,
+    String,
+)> {
+    use eros_engine_core::affinity::{AxisGrades, EndpointLevelReads};
+    let e: LlmAffinityEval = super::parse_llm_json(raw)?;
+    let grades = AxisGrades {
+        trust: fold_grade(&e.trust)?,
+        intrigue: fold_grade(&e.intrigue)?,
+        intimacy: fold_grade(&e.intimacy)?,
+        tension: fold_grade(&e.tension)?,
+    };
+    let levels = EndpointLevelReads {
+        warmth: fold_level(&e.warmth).ok()?,
+        patience: fold_level(&e.patience).ok()?,
+    };
+    Some((grades, levels, e.reason))
+}
+
+/// [`parse_affinity_verdict`] with a rejected verdict read as no movement:
+/// zero grades, no level reads, an empty reason.
 pub(crate) fn parse_affinity_eval(
     raw: &str,
 ) -> (
@@ -1099,38 +1169,7 @@ pub(crate) fn parse_affinity_eval(
     eros_engine_core::affinity::EndpointLevelReads,
     String,
 ) {
-    use eros_engine_core::affinity::{AxisGrades, EndpointLevelReads};
-    let rejected = (
-        AxisGrades::default(),
-        EndpointLevelReads::default(),
-        String::new(),
-    );
-    let parsed: Option<LlmAffinityEval> = super::parse_llm_json(raw);
-    let Some(e) = parsed else {
-        return rejected;
-    };
-    let folded = [
-        fold_grade(&e.trust),
-        fold_grade(&e.intrigue),
-        fold_grade(&e.intimacy),
-        fold_grade(&e.tension),
-    ];
-    let [Some(trust), Some(intrigue), Some(intimacy), Some(tension)] = folded else {
-        return rejected;
-    };
-    let (Ok(warmth), Ok(patience)) = (fold_level(&e.warmth), fold_level(&e.patience)) else {
-        return rejected;
-    };
-    (
-        AxisGrades {
-            trust,
-            intrigue,
-            intimacy,
-            tension,
-        },
-        EndpointLevelReads { warmth, patience },
-        e.reason,
-    )
+    parse_affinity_verdict(raw).unwrap_or_default()
 }
 
 const AFFINITY_TASK: &str = "affinity_evaluation";
@@ -1305,6 +1344,47 @@ fn affinity_eval_messages(
     ]
 }
 
+/// The request of the turn's judge call by its `plan`: a demo turn and an
+/// action she refused get the per-turn form, all four axes judged on this turn
+/// alone; any other turn is asked its levels, and the lines that close on it
+/// over their stretch.
+fn judge_messages(
+    plan: &TurnPlan,
+    persona_name: &str,
+    affinity: &eros_engine_core::affinity::Affinity,
+    user_msg: &str,
+    assistant_msg: &str,
+) -> Vec<ChatMessage> {
+    let stretch = match plan {
+        TurnPlan::Windowed(p) if !matches!(p.bond, LineTurn::Alone { .. }) => p.stretch.as_ref(),
+        _ => return affinity_eval_messages(persona_name, affinity, user_msg, assistant_msg),
+    };
+    let payload = crate::prompt::WindowPayload {
+        persona_name,
+        affinity,
+        earlier: stretch.map_or(&[], |s| s.earlier.as_slice()),
+        omitted: stretch.map_or(0, |s| s.omitted),
+        bond_from: stretch.and_then(|s| s.bond_from),
+        chemistry_from: stretch.and_then(|s| s.chemistry_from),
+        user_msg,
+        assistant_msg,
+    };
+    let asked = crate::prompt::LinesAsked {
+        bond: payload.bond_from.is_some(),
+        chemistry: payload.chemistry_from.is_some(),
+    };
+    vec![
+        ChatMessage {
+            role: "system".into(),
+            content: crate::prompt::affinity_window_system_prompt(asked),
+        },
+        ChatMessage {
+            role: "user".into(),
+            content: crate::prompt::affinity_window_user_payload(&payload),
+        },
+    ]
+}
+
 const SUMMARY_TASK: &str = "affinity_summary";
 /// Judge reasons fed to the summarizer, newest-first (spec §5).
 const SUMMARY_REASONS_LIMIT: i64 = 5;
@@ -1375,10 +1455,11 @@ fn affinity_summary_messages(
     ]
 }
 
-/// Grades, endpoint level reads, the model's reason, the audit trio, the skip
-/// marker, and every failed attempt — what one eval hands back to the caller.
+/// Grades (`None` when the turn has no verdict: skipped, failed or malformed),
+/// endpoint level reads, the model's reason, the audit trio, the skip marker,
+/// and every failed attempt — what one eval hands back to the caller.
 type AffinityEvalOutcome = (
-    eros_engine_core::affinity::AxisGrades,
+    Option<eros_engine_core::affinity::AxisGrades>,
     eros_engine_core::affinity::EndpointLevelReads,
     String,
     Option<String>,
@@ -1386,16 +1467,16 @@ type AffinityEvalOutcome = (
     Vec<eros_engine_llm::failure::AttemptFailure>,
 );
 
-/// Run the haiku affinity evaluator for one Reply turn. Returns the signed
-/// judge grades, the snapped absolute patience read (`None` when the model
-/// omitted it), the model's reason, and — last — every failed attempt, for the
-/// event row's two audit columns. That list is populated on SUCCESS too: this
-/// is the one call site that hands `execute` the whole `[primary] + fallback`
-/// chain, so a primary that returned `529` before the fallback answered is
-/// recorded here or nowhere. Any failure (LLM error, non-JSON, malformed
-/// grades) yields all-zero grades + no patience read + empty reason so the rule
-/// deltas still persist and the affinity write never fails because the
-/// evaluator failed.
+/// Run the affinity evaluator for one Reply turn on `messages`
+/// ([`judge_messages`]). Returns the signed judge grades, the absolute level
+/// reads (`None` when the model omitted one), the model's reason, and — last —
+/// every failed attempt, for the event row's two audit columns. That list is
+/// populated on SUCCESS too: this is the one call site that hands `execute`
+/// the whole `[primary] + fallback` chain, so a primary that returned `529`
+/// before the fallback answered is recorded here or nowhere. Any failure (LLM
+/// error, non-JSON, malformed grades) yields no grades + no level reads +
+/// empty reason so the rule deltas still persist and the affinity write never
+/// fails because the evaluator failed.
 ///
 /// Those failures go to `companion_affinity_events` and nowhere else: the eval
 /// runs after the response is already out, is fail-open, and "no affinity
@@ -1404,13 +1485,10 @@ type AffinityEvalOutcome = (
 async fn evaluate_affinity(
     state: &AppState,
     session_id: Uuid,
-    persona_name: &str,
-    affinity: &eros_engine_core::affinity::Affinity,
-    user_msg: &str,
-    assistant_msg: &str,
+    messages: Vec<ChatMessage>,
     audit_user: Option<&str>,
 ) -> AffinityEvalOutcome {
-    use eros_engine_core::affinity::{AxisGrades, EndpointLevelReads};
+    use eros_engine_core::affinity::EndpointLevelReads;
 
     let resolved = state.model_config.resolve(AFFINITY_TASK, None);
     // Kept out of the request so a failure that never reached a model (a local
@@ -1419,7 +1497,7 @@ async fn evaluate_affinity(
     let req = ChatRequest {
         model: resolved.model,
         fallback_model: resolved.fallback_model,
-        messages: affinity_eval_messages(persona_name, affinity, user_msg, assistant_msg),
+        messages,
         temperature: resolved.temperature as f32,
         max_tokens: resolved.max_tokens,
         sampling: resolved.sampling,
@@ -1478,7 +1556,7 @@ async fn evaluate_affinity(
                     )],
                 };
                 return (
-                    AxisGrades::default(),
+                    None,
                     EndpointLevelReads::default(),
                     String::new(),
                     None,
@@ -1489,7 +1567,7 @@ async fn evaluate_affinity(
             Err(_elapsed) => {
                 tracing::warn!("affinity eval timed out after {limit:?}; using rule-only deltas");
                 return (
-                    AxisGrades::default(),
+                    None,
                     EndpointLevelReads::default(),
                     String::new(),
                     None,
@@ -1506,7 +1584,10 @@ async fn evaluate_affinity(
             }
         };
 
-    let (grades, levels, reason) = parse_affinity_eval(&raw);
+    let (grades, levels, reason) = match parse_affinity_verdict(&raw) {
+        Some((grades, levels, reason)) => (Some(grades), levels, reason),
+        None => Default::default(),
+    };
     tracing::debug!(affinity_reason = %reason, "affinity eval parsed");
     // Eval ran, but a salvaged response can still lack a generation_id — mark it
     // so a NULL audit join key is never left unexplained.
@@ -1598,7 +1679,7 @@ async fn summarize_feeling(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::companion::testutil::seed_persona_instance;
+    use crate::routes::companion::testutil::{one_turn_windows, seed_persona_instance};
     use eros_engine_core::events::Setting;
     use eros_engine_llm::model_config::ModelConfig;
     use eros_engine_llm::openrouter::OpenRouterClient;
@@ -3148,6 +3229,7 @@ mod tests {
             None,
             false,
             false,
+            TurnKind::Typed,
         )
         .await;
 
@@ -3199,13 +3281,26 @@ mod tests {
             patience: 0.03,
             ..Default::default()
         };
+        let plan = plan_turn(
+            &state,
+            session_id,
+            "Aria",
+            false,
+            TurnKind::Typed,
+            None,
+            true,
+            &rule_deltas,
+        )
+        .await
+        .unwrap();
         persist_affinity(
             &state,
             session_id,
             user_id,
             instance_id,
             ActionType::ReplyText,
-            eros_engine_core::affinity::AxisGrades::default(),
+            &plan,
+            Some(eros_engine_core::affinity::AxisGrades::default()),
             rule_deltas,
             serde_json::json!({}),
             None,
@@ -3648,7 +3743,8 @@ mod tests {
             user_id,
             instance_id,
             ActionType::ReplyText,
-            eros_engine_core::affinity::AxisGrades::default(),
+            &TurnPlan::unread(),
+            None,
             eros_engine_core::affinity::AffinityDeltas::default(),
             serde_json::json!({}),
             None,
@@ -4420,7 +4516,8 @@ mod tests {
     }
 
     /// One judged turn of `session_id`, driven by the user message `umid`,
-    /// the judge answering `eval`; `tier_drop` makes it a refused action.
+    /// the judge answering `eval` on both lines; `tier_drop` makes it a
+    /// refused action.
     async fn judged_turn(
         pool: &sqlx::PgPool,
         eval: &'static str,
@@ -4428,12 +4525,13 @@ mod tests {
         umid: Uuid,
         tier_drop: &'static [eros_engine_core::affinity::AffinityLine],
     ) {
-        let state = state_with_mock_openrouter(
+        let mut state = state_with_mock_openrouter(
             pool.clone(),
             "[tasks.affinity_evaluation]\nmodel=\"aff/m\"\n",
             vec![(JUDGED_LINE, eval)],
         )
         .await;
+        one_turn_windows(&mut state);
         run_affinity_turn(
             &state,
             session_id,
@@ -4452,6 +4550,11 @@ mod tests {
             None,
             false,
             false,
+            if tier_drop.is_empty() {
+                TurnKind::Typed
+            } else {
+                TurnKind::Refused { button_only: false }
+            },
         )
         .await;
     }
@@ -5922,5 +6025,697 @@ model = "chs/m"
 
         assert_eq!(reader_calls(&recorder), 1);
         assert_eq!(read_through(&pool, user).await, sent_at(&pool, last).await);
+    }
+
+    // ─── The lines are judged over several turns ────────────────────
+
+    /// The judge's verdict on every turn below unless the test sets another:
+    /// each axis up a step, whether it was asked or not, and warmth at its
+    /// top level.
+    const ALL_UP: &str = r#"{"warmth":3,"trust":{"grade":1,"direction":"up"},"intrigue":{"grade":1,"direction":"up"},"intimacy":{"grade":1,"direction":"up"},"tension":{"grade":1,"direction":"up"},"patience":2,"reason":"挺好"}"#;
+    /// Held by the per-turn prompt alone.
+    const PER_TURN_LINE: &str = "情绪波动就要动档位";
+    const BOND_AXES: [&str; 2] = ["intrigue", "trust"];
+    const CHEM_AXES: [&str; 2] = ["intimacy", "tension"];
+
+    /// One relationship whose turns run through [`run_affinity_turn`], a
+    /// minute apart on a clock of its own.
+    struct WindowScene {
+        pool: sqlx::PgPool,
+        state: AppState,
+        mock: wiremock::MockServer,
+        /// What the model answers; `None` = a 500.
+        answer: std::sync::Arc<std::sync::Mutex<Option<&'static str>>>,
+        owner: Uuid,
+        instance: Uuid,
+        session: Uuid,
+        /// When the next message is sent.
+        clock: chrono::DateTime<chrono::Utc>,
+        scope: eros_engine_core::scope::AffinityScope,
+    }
+
+    /// One turn of a [`WindowScene`].
+    #[derive(Default)]
+    struct SceneTurn {
+        content: &'static str,
+        action: Option<eros_engine_core::types::UserAction>,
+        refused: bool,
+        nudges: eros_engine_core::affinity::AffinityDeltas,
+        on_date: bool,
+    }
+
+    /// What one turn left: its event's `context`, and the judge's request
+    /// (both messages) when one was made.
+    struct Judged {
+        context: serde_json::Value,
+        asked: Option<String>,
+    }
+
+    impl Judged {
+        /// The axes under `grades`, sorted; empty with no such key.
+        fn graded(&self) -> Vec<&str> {
+            let mut axes: Vec<&str> = self.context["grades"]
+                .as_object()
+                .map(|g| g.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            axes.sort_unstable();
+            assert_eq!(
+                axes.is_empty(),
+                self.context.get("grades").is_none(),
+                "{}",
+                self.context
+            );
+            axes
+        }
+
+        fn asked(&self) -> &str {
+            self.asked.as_deref().expect("the judge was asked")
+        }
+
+        /// `(turns, weight)` of `line`'s close.
+        fn close(&self, line: &str) -> Option<(i64, f64)> {
+            let w = self.context.get("window")?.get(line)?;
+            Some((w["turns"].as_i64()?, w["weight"].as_f64()?))
+        }
+    }
+
+    impl WindowScene {
+        async fn new(pool: &sqlx::PgPool) -> Self {
+            struct Judge {
+                answer: std::sync::Arc<std::sync::Mutex<Option<&'static str>>>,
+                calls: std::sync::atomic::AtomicUsize,
+            }
+            impl wiremock::Respond for Judge {
+                fn respond(&self, _: &wiremock::Request) -> wiremock::ResponseTemplate {
+                    let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    match *self.answer.lock().unwrap() {
+                        Some(content) => {
+                            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                                "id": format!("gen-{n}"),
+                                "model": "mock/model",
+                                "choices": [{"message": {"content": content}}],
+                            }))
+                        }
+                        None => wiremock::ResponseTemplate::new(500).set_body_string("down"),
+                    }
+                }
+            }
+
+            let (owner, instance, session) = text_relationship(pool).await;
+            AffinityRepo { pool }
+                .load_or_create(session, owner, instance)
+                .await
+                .unwrap();
+            let answer = std::sync::Arc::new(std::sync::Mutex::new(Some(ALL_UP)));
+            let mock = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("POST"))
+                .respond_with(Judge {
+                    answer: answer.clone(),
+                    calls: Default::default(),
+                })
+                .mount(&mock)
+                .await;
+            let mut state = crate::routes::companion::test_state(pool.clone());
+            state.model_config = std::sync::Arc::new(
+                ModelConfig::from_toml_str(
+                    "[tasks.affinity_evaluation]\nmodel=\"aff/m\"\n\
+                     [tasks.affinity_summary]\nmodel=\"sum/m\"\n",
+                )
+                .unwrap(),
+            );
+            state.openrouter = std::sync::Arc::new(OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ));
+            Self {
+                pool: pool.clone(),
+                state,
+                mock,
+                answer,
+                owner,
+                instance,
+                session,
+                clock: at("2026-12-01T08:00:00Z"),
+                scope: eros_engine_core::scope::AffinityScope::none(),
+            }
+        }
+
+        fn answers(&self, content: Option<&'static str>) {
+            *self.answer.lock().unwrap() = content;
+        }
+
+        /// A user row sent now, and a minute passes.
+        async fn user_row(&mut self, content: &str, metadata: serde_json::Value) -> Uuid {
+            let id = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'user', $2, $3, $4) RETURNING id",
+            )
+            .bind(self.session)
+            .bind(content)
+            .bind(metadata)
+            .bind(self.clock)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            self.clock += chrono::Duration::minutes(1);
+            id
+        }
+
+        /// Every request to `model`, both messages joined.
+        async fn requests(&self, model: &str) -> Vec<String> {
+            self.mock
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap())
+                .filter(|b| b["model"] == model)
+                .map(|b| {
+                    b["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|m| m["content"].as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .collect()
+        }
+
+        /// The newest event's `context`.
+        async fn last_context(&self) -> serde_json::Value {
+            sqlx::query_scalar(
+                "SELECT e.context FROM engine.companion_affinity_events e \
+                   JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+                  WHERE a.session_id = $1 ORDER BY e.created_at DESC, e.id DESC LIMIT 1",
+            )
+            .bind(self.session)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// `(trust, intrigue, intimacy, tension)` as stored.
+        async fn scores(&self) -> (f64, f64, f64, f64) {
+            sqlx::query_as(
+                "SELECT trust, intrigue, intimacy, tension \
+                   FROM engine.companion_affinity WHERE session_id = $1",
+            )
+            .bind(self.session)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        async fn say(&mut self, content: &'static str) -> Judged {
+            self.turn(SceneTurn {
+                content,
+                ..Default::default()
+            })
+            .await
+        }
+
+        /// An accepted press of the hug button.
+        async fn hug(&mut self) -> Judged {
+            self.turn(SceneTurn {
+                action: Some(eros_engine_core::types::UserAction::Hug),
+                ..Default::default()
+            })
+            .await
+        }
+
+        async fn turn(&mut self, t: SceneTurn) -> Judged {
+            use eros_engine_core::types::ActionResponse;
+            let response = t.action.as_ref().map(|_| match t.refused {
+                true => ActionResponse::Refuse,
+                false => ActionResponse::Accept,
+            });
+            let metadata = match &t.action {
+                Some(a) => {
+                    let mut action = serde_json::to_value(a).unwrap();
+                    action["response"] = serde_json::to_value(response).unwrap();
+                    serde_json::json!({ "action": action })
+                }
+                None => serde_json::json!({}),
+            };
+            let umid = self.user_row(t.content, metadata).await;
+            let reply = format!("她回{}", t.content);
+            sqlx::query(
+                "INSERT INTO engine.chat_messages \
+                   (session_id, role, content, user_message_id, sent_at) \
+                 SELECT session_id, 'assistant', $2, id, sent_at + interval '10 seconds' \
+                   FROM engine.chat_messages WHERE id = $1",
+            )
+            .bind(umid)
+            .bind(&reply)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+
+            let before = self.requests("aff/m").await.len();
+            run_affinity_turn(
+                &self.state,
+                self.session,
+                self.owner,
+                self.instance,
+                &persona_named("Aria"),
+                ActionType::ReplyText,
+                &crate::prompt::user_text_with_action(t.action.as_ref(), None, t.content),
+                &reply,
+                t.nudges,
+                self.scope,
+                Some(umid),
+                None,
+                t.action.is_some(),
+                match &t.action {
+                    Some(a) if t.refused => a.refusal_lines(),
+                    _ => &[],
+                },
+                None,
+                t.on_date,
+                false,
+                turn_kind(t.action.as_ref(), t.content, response),
+            )
+            .await;
+            Judged {
+                context: self.last_context().await,
+                asked: self.requests("aff/m").await.into_iter().nth(before),
+            }
+        }
+    }
+
+    /// Every one of `parts` is in `text`, in this order.
+    fn assert_in_order(text: &str, parts: &[&str]) {
+        let mut rest = text;
+        for part in parts {
+            let i = rest
+                .find(part)
+                .unwrap_or_else(|| panic!("{part} is missing or out of order in {text}"));
+            rest = &rest[i + part.len()..];
+        }
+    }
+
+    const TYPED: [&str; 5] = [
+        "第一句话说给你",
+        "第二句话说给你",
+        "第三句话说给你",
+        "第四句话说给你",
+        "第五句话说给你",
+    ];
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn chemistry_is_asked_on_the_third_turn_and_bond_on_the_fifth(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        let mut turns = Vec::new();
+        for text in TYPED {
+            turns.push(s.say(text).await);
+        }
+
+        let graded: Vec<_> = turns.iter().map(Judged::graded).collect();
+        assert_eq!(
+            graded,
+            [
+                vec![],
+                vec![],
+                CHEM_AXES.to_vec(),
+                vec![],
+                BOND_AXES.to_vec()
+            ]
+        );
+        for (i, t) in turns.iter().enumerate() {
+            assert_eq!(t.asked().contains("看 intimacy"), i == 2, "turn {}", i + 1);
+            assert_eq!(t.asked().contains("看 trust"), i == 4, "turn {}", i + 1);
+        }
+        assert_eq!(turns[2].close("chemistry"), Some((3, 2.0)));
+        assert_eq!(turns[4].close("bond"), Some((5, 1.0)));
+        // Each close reads its own stretch, this turn last.
+        assert_in_order(turns[2].asked(), &TYPED[..3]);
+        assert_in_order(turns[4].asked(), &TYPED);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn both_lines_close_on_one_call(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.state.config.affinity_tuning.chem_window_turns = 5;
+        for text in &TYPED[..4] {
+            assert!(s.say(text).await.graded().is_empty());
+        }
+        let last = s.say(TYPED[4]).await;
+        assert_eq!(last.graded(), ["intimacy", "intrigue", "tension", "trust"]);
+        assert_eq!(last.close("chemistry"), Some((5, 2.0)));
+        assert_eq!(last.close("bond"), Some((5, 1.0)));
+        let generations: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.llm_generations WHERE task = $1")
+                .bind(AFFINITY_TASK)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(generations, 5, "one call a turn");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn presses_do_not_close_a_window_and_are_shown_when_it_closes(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        assert!(s.say(TYPED[0]).await.graded().is_empty());
+        for _ in 0..3 {
+            let press = s.hug().await;
+            assert!(press.graded().is_empty());
+            assert!(press.asked.is_some(), "her mood is still judged");
+        }
+        assert!(s.say(TYPED[1]).await.graded().is_empty());
+        let last = s.say(TYPED[2]).await;
+        assert_eq!(last.graded(), CHEM_AXES);
+        assert_eq!(last.close("chemistry"), Some((3, 2.0)));
+        assert_eq!(last.asked().matches("（想抱你）").count(), 3);
+    }
+
+    /// The kind a chat turn hands the plan is read off its event and the
+    /// decided answer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_press_through_the_whole_turn_does_not_count(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        for (action, content, graded) in [
+            (Some(eros_engine_core::types::UserAction::Hug), "", vec![]),
+            (None, TYPED[2], CHEM_AXES.to_vec()),
+        ] {
+            let umid = s.user_row(content, serde_json::json!({})).await;
+            let mut event = user_turn(content, umid);
+            let mut plan = reply_plan();
+            if let Event::UserMessage { action: a, .. } = &mut event {
+                plan.action_response = action
+                    .is_some()
+                    .then_some(eros_engine_core::types::ActionResponse::Accept);
+                *a = action;
+            }
+            run(
+                s.state.clone(),
+                s.session,
+                s.owner,
+                s.instance,
+                persona_named("Aria"),
+                event,
+                plan,
+                produced(Uuid::new_v4(), "嗯，我在听。"),
+                Default::default(),
+            )
+            .await;
+            let judged = Judged {
+                context: s.last_context().await,
+                asked: None,
+            };
+            assert_eq!(judged.graded(), graded, "{content}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_close_is_asked_again(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        s.answers(None);
+        let failed = s.say(TYPED[2]).await;
+        assert!(failed.asked().contains("看 intimacy"));
+        assert!(failed.graded().is_empty());
+        s.answers(Some(ALL_UP));
+        let again = s.say(TYPED[3]).await;
+        assert_eq!(again.graded(), CHEM_AXES);
+        assert_eq!(again.close("chemistry"), Some((3, 2.0)));
+        assert_in_order(again.asked(), &TYPED[..4]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_malformed_close_is_asked_again(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        s.answers(Some(r#"{"warmth": 9}"#));
+        assert!(s.say(TYPED[2]).await.graded().is_empty());
+        s.answers(Some(ALL_UP));
+        let again = s.say(TYPED[3]).await;
+        assert_eq!(again.graded(), CHEM_AXES);
+        assert_eq!(again.close("chemistry"), Some((4, 2.0)));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_turn_leaves_the_count_alone(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        let refused = s
+            .turn(SceneTurn {
+                action: Some(eros_engine_core::types::UserAction::Hug),
+                refused: true,
+                ..Default::default()
+            })
+            .await;
+        assert_eq!(refused.context["graded_alone"], true);
+        assert_eq!(
+            refused.graded(),
+            ["intimacy", "intrigue", "tension", "trust"]
+        );
+        assert!(refused.context.get("window").is_none());
+        assert!(refused.asked().contains(PER_TURN_LINE));
+
+        let next = s.say(TYPED[2]).await;
+        assert_eq!(next.graded(), CHEM_AXES);
+        assert_eq!(next.close("chemistry"), Some((3, 2.0)));
+        assert!(!next.asked().contains("想抱你"), "{}", next.asked());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn skipped_messages_are_shown_and_not_counted(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        let short = s.say("嗯").await;
+        assert_eq!(short.context["eval_skip_reason"], "short_user_msg");
+        assert!(short.asked.is_none());
+        // A message she let go by: its row alone.
+        s.user_row("没人理的一句", serde_json::json!({})).await;
+        assert!(s.say(TYPED[1]).await.graded().is_empty());
+        let last = s.say(TYPED[2]).await;
+        assert_eq!(last.graded(), CHEM_AXES);
+        assert_eq!(last.close("chemistry"), Some((3, 2.0)));
+        assert_in_order(
+            last.asked(),
+            &[
+                "对方：第一句话说给你\n",
+                "对方：嗯\n",
+                "对方：没人理的一句\n",
+                "对方：第二句话说给你\n",
+                "对方：第三句话说给你\n",
+            ],
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_date_turn_leaves_the_count_alone(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        let date = s
+            .turn(SceneTurn {
+                content: TYPED[1],
+                on_date: true,
+                ..Default::default()
+            })
+            .await;
+        assert_eq!(date.context["eval_skip_reason"], "activity");
+        assert!(date.graded().is_empty());
+        assert!(s.say(TYPED[2]).await.graded().is_empty());
+        let last = s.say(TYPED[3]).await;
+        assert_eq!(last.graded(), CHEM_AXES);
+        assert_eq!(last.close("chemistry"), Some((3, 2.0)));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_window_survives_a_long_gap(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        s.clock += chrono::Duration::days(40);
+        let back = s.say(TYPED[2]).await;
+        assert_eq!(back.graded(), CHEM_AXES);
+        assert_eq!(back.close("chemistry"), Some((3, 2.0)));
+        assert_in_order(back.asked(), &TYPED[..3]);
+    }
+
+    /// An event of an engine that judged every turn carries all four grades,
+    /// so it reads as a close of both windows.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_session_from_before_windows_starts_at_zero(pool: sqlx::PgPool) {
+        use eros_engine_core::affinity::{AxisGrades, EndpointLevelReads};
+        let mut s = WindowScene::new(&pool).await;
+        let umid = s.user_row("很久以前的一句", serde_json::json!({})).await;
+        let repo = AffinityRepo { pool: &pool };
+        let mut row = repo.load(s.session).await.unwrap().unwrap();
+        let grades = AxisGrades {
+            trust: 2,
+            intrigue: 2,
+            intimacy: 2,
+            tension: 2,
+        };
+        repo.persist_with_event(
+            &mut row,
+            &grades,
+            &Default::default(),
+            1.0,
+            &s.state.config.affinity_tuning,
+            "message",
+            serde_json::json!({}),
+            None,
+            EndpointLevelReads::default(),
+            None,
+            None,
+            Some(umid),
+            &[],
+            1.0,
+            None,
+        )
+        .await
+        .unwrap();
+        let start = s.scores().await;
+
+        for text in &TYPED[..2] {
+            assert!(s.say(text).await.graded().is_empty());
+            assert_eq!(s.scores().await, start);
+        }
+        let third = s.say(TYPED[2]).await;
+        assert_eq!(third.close("chemistry"), Some((3, 2.0)));
+        assert!(!third.asked().contains("很久以前的一句"));
+        let now = s.scores().await;
+        assert!(now.2 > start.2 && now.3 > start.3, "{start:?} → {now:?}");
+        assert_eq!((now.0, now.1), (start.0, start.1));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_long_message_is_taken_once_a_window(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        let mut nudged = Vec::new();
+        for text in TYPED.into_iter().chain(["第六句话说给你"]) {
+            let turn = s
+                .turn(SceneTurn {
+                    content: text,
+                    nudges: eros_engine_core::affinity::AffinityDeltas {
+                        intrigue: 0.02,
+                        tension: 0.03,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .await;
+            nudged.push(turn.context.get("nudged").cloned());
+        }
+        // Taken again on the first turn after its own line's close: the third
+        // turn's for tension, the fifth's for intrigue.
+        let taken = |axes: &[&str]| Some(serde_json::json!(axes));
+        assert_eq!(
+            nudged,
+            [
+                taken(&["intrigue", "tension"]),
+                None,
+                None,
+                taken(&["tension"]),
+                None,
+                taken(&["intrigue"]),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_demo_session_is_judged_every_turn(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        sqlx::query(
+            "UPDATE engine.chat_sessions SET metadata = '{\"is_demo\": true}' WHERE id = $1",
+        )
+        .bind(s.session)
+        .execute(&pool)
+        .await
+        .unwrap();
+        for turn in [s.say(TYPED[0]).await, s.hug().await, s.say(TYPED[1]).await] {
+            assert_eq!(turn.graded(), ["intimacy", "intrigue", "tension", "trust"]);
+            assert!(turn.context.get("window").is_none());
+            assert!(turn.asked().contains(PER_TURN_LINE));
+        }
+        // The press's step up too, under the demo boost.
+        let raw: Vec<f64> = sqlx::query_scalar(
+            "SELECT (e.deltas->>'trust')::float8 FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+              WHERE a.session_id = $1",
+        )
+        .bind(s.session)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let t = eros_engine_core::affinity::AffinityTuning::default();
+        for r in raw {
+            assert!((r - t.demo_boost * t.grade_unit_bond).abs() < 1e-9, "{r}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_image_edit_without_a_stored_message_judges_mood_only(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.say(TYPED[0]).await;
+        s.say(TYPED[1]).await;
+        sqlx::query("UPDATE engine.companion_affinity SET warmth_grade = 1 WHERE session_id = $1")
+            .bind(s.session)
+            .execute(&pool)
+            .await
+            .unwrap();
+        run_affinity_turn(
+            &s.state,
+            s.session,
+            s.owner,
+            s.instance,
+            &persona_named("Aria"),
+            ActionType::ReplyImage,
+            "把背景换成海边",
+            "在海边看夕阳",
+            Default::default(),
+            s.scope,
+            None,
+            None,
+            false,
+            &[],
+            None,
+            false,
+            false,
+            TurnKind::Typed,
+        )
+        .await;
+        let edit = Judged {
+            context: s.last_context().await,
+            asked: s.requests("aff/m").await.pop(),
+        };
+        assert!(edit.graded().is_empty());
+        assert_eq!(edit.context["affinity_reason"], "挺好");
+        assert!(!edit.asked().contains("trust") && !edit.asked().contains("tension"));
+        let warmth: i16 = sqlx::query_scalar(
+            "SELECT warmth_grade FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(s.session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(warmth, 3);
+
+        let next = s.say(TYPED[2]).await;
+        assert_eq!(next.close("chemistry"), Some((3, 2.0)));
+    }
+
+    /// A grade the judge volunteers on an axis it was not asked moves
+    /// nothing, the feeling clause included.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_feeling_clause_waits_for_a_line_that_was_asked(pool: sqlx::PgPool) {
+        let mut s = WindowScene::new(&pool).await;
+        s.scope = eros_engine_core::scope::AffinityScope::full();
+        s.answers(Some(
+            r#"{"warmth":2,"trust":{"grade":1,"direction":"up"},"intrigue":{"grade":1,"direction":"up"},"intimacy":{"grade":1,"direction":"up"},"tension":{"grade":1,"direction":"up"},"patience":2,"reason":"挺好"}"#,
+        ));
+        for (text, summaries) in TYPED.into_iter().zip([0, 0, 1, 1, 2]) {
+            s.say(text).await;
+            assert_eq!(s.requests("sum/m").await.len(), summaries, "{text}");
+        }
     }
 }
