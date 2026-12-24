@@ -297,7 +297,8 @@ impl UserViewRepo<'_> {
     /// Claim up to `limit` users that are due: idle for `idle`, active since
     /// their cursor and holding `min_lines` unread lines, the longest idle
     /// first. `only_users`, when set, keeps the claim to those. Each user comes
-    /// with its claim's token.
+    /// with its claim's token. A claim that errors is logged and left out, so
+    /// the claims already taken still reach the caller.
     pub async fn claim_due(
         &self,
         idle: Duration,
@@ -336,8 +337,10 @@ impl UserViewRepo<'_> {
         .await?;
         let mut claimed = Vec::with_capacity(due.len());
         for user_id in due {
-            if let Some(token) = self.claim(user_id, stale).await? {
-                claimed.push((user_id, token));
+            match self.claim(user_id, stale).await {
+                Ok(Some(token)) => claimed.push((user_id, token)),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(%user_id, "view extraction: claim failed: {e}"),
             }
         }
         Ok(claimed)
@@ -1282,6 +1285,42 @@ mod tests {
             .unwrap();
         assert_eq!(evidence, 0);
         assert_eq!(state(&pool, user).await, (None, Some(token), 0, 0.0));
+    }
+
+    #[sqlx::test]
+    async fn a_claim_that_fails_does_not_strand_the_others(pool: PgPool) {
+        let (refused, _, refused_session) = seed_user(&pool).await;
+        let (taken, _, taken_session) = seed_user(&pool).await;
+        for (session, ago) in [(refused_session, "3 hours"), (taken_session, "2 hours")] {
+            typed(&pool, session, 1).await;
+            sqlx::query(
+                "UPDATE engine.chat_sessions SET last_active_at = now() - $2::interval \
+                  WHERE id = $1",
+            )
+            .bind(session)
+            .bind(ago)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // The first user in line cannot be claimed.
+        sqlx::raw_sql(&format!(
+            "CREATE FUNCTION public.refuse_claim() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+             CREATE TRIGGER refuse_claim BEFORE INSERT ON engine.user_metadata \
+                 FOR EACH ROW WHEN (NEW.user_id = '{refused}') \
+                 EXECUTE FUNCTION public.refuse_claim();"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let claimed = repo(&pool)
+            .claim_due(IDLE, STALE, 1, None, 10)
+            .await
+            .unwrap();
+
+        assert_eq!(claimed.iter().map(|c| c.0).collect::<Vec<_>>(), [taken]);
     }
 
     #[sqlx::test]
