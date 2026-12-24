@@ -1690,7 +1690,7 @@ image action is decided, the engine runs the composer **after** the decision
 and **before** generation, feeding it the persona appearance, the current
 outfit, the bodily state, what she is doing while an event is live, where she is when the scene director placed her or where she was a short while ago when it did not, the partner's gender when she is doing it with them, the recent scene, the partner's latest message, the chosen style, and
 the target aspect ratio. The composer **generates** the prompt from that context — it does not
-expand a seed, because none exists anymore.
+expand a seed.
 
 **This task is now REQUIRED for image turns.** Without
 `[tasks.chat_image_prompt_compose]` configured, the engine has no way to

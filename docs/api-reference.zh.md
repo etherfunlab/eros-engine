@@ -1837,7 +1837,7 @@ session 必须是**语音频道** session（否则 `409 wrong_channel`）——�
 开启的：model config 里没有 `[tasks.chat_voice]` 块时，该端点返回
 `501 voice_disabled`。实例是 BYOC 实例的 session 返回 `400 byoc_unsupported`。
 
-prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每轮都发（其中两部分每轮重新过滤）的
+prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮都发（其中两部分每轮重新过滤）的
 **引导快照（bootstrap snapshot）** + 一行由该 session 好感度推导出的关系描述
 （bond/chemistry 档位）+ 本轮的**召回块**。历史窗口是以本轮用户消息收尾的
 8 条消息（4 个来回）——比聊天路径的窗口短，因为更长程的记忆改由引导快照和召回承担。语音
