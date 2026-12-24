@@ -51,26 +51,29 @@ pub(crate) fn injectable(views: &[LeveledView]) -> Vec<ViewLine> {
         .collect()
 }
 
-/// The lines `mode` and `gate` admit, in order, up to the first one that does
-/// not fit `budget` characters, each counted as `- {line}` and joined by line
-/// breaks.
+/// The lines `mode` and `gate` admit, in order, within `budget` characters,
+/// each counted as `- {line}` and joined by line breaks. A line that does not
+/// fit in what is left of the budget is left out.
 pub(crate) fn gated_lines(
     lines: &[ViewLine],
     mode: InsightMode,
     gate: RecallGate,
     budget: usize,
 ) -> Vec<String> {
+    let mut kept = Vec::new();
     let mut used = 0;
-    lines
+    for l in lines
         .iter()
         .filter(|l| Category::parse(&l.category).is_some_and(|c| gate.allows_view(c, mode)))
-        .enumerate()
-        .take_while(|(i, l)| {
-            used += usize::from(*i > 0) + "- ".len() + l.line.chars().count();
-            used <= budget
-        })
-        .map(|(_, l)| l.line.clone())
-        .collect()
+    {
+        let cost = usize::from(!kept.is_empty()) + "- ".len() + l.line.chars().count();
+        if used + cost > budget {
+            continue;
+        }
+        used += cost;
+        kept.push(l.line.clone());
+    }
+    kept
 }
 
 /// [`injectable`] over the user's views, levelled under `rule`.
@@ -371,7 +374,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_list_ends_at_the_first_line_that_does_not_fit() {
+    fn a_line_that_does_not_fit_is_left_out() {
         let kept = |lines: &[ViewLine], budget| {
             gated_lines(lines, InsightMode::Neutral, RecallGate::STRANGER, budget)
         };
@@ -386,7 +389,10 @@ pub(crate) mod tests {
             l("values", &"长".repeat(28)),
             l("values", &eight),
         ];
-        assert_eq!(kept(&long, 25), [eight.as_str()]);
+        assert_eq!(kept(&long, 25), [eight.as_str(), eight.as_str()]);
+        assert_eq!(kept(&long, 20), [eight.as_str()]);
+        // A first line that does not fit costs the next no separator.
+        assert_eq!(kept(&long[1..], 10), [eight.as_str()]);
 
         let guess = format!("似乎：{eight}");
         let mid = [l("values", &guess)];

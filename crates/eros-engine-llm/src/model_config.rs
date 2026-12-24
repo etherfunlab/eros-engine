@@ -3435,6 +3435,18 @@ impl ModelConfig {
             Some(level) if level != Level::Past => level,
             _ => return refuse("stated_floor", &stated_floor, "must be low, mid or high"),
         };
+        // The longest `mid` line, as the chat prompt counts it.
+        let mid_line = u64::from(statement_max_chars) + "- 似乎：".chars().count() as u64;
+        if u64::from(prompt_chars) < mid_line {
+            return refuse(
+                "prompt_chars",
+                &prompt_chars,
+                &format!(
+                    "must be at least {mid_line}, statement_max_chars = {statement_max_chars} \
+                     plus the prefix `- 似乎：`"
+                ),
+            );
+        }
 
         let settings = ViewSettings {
             batch_lines,
@@ -7752,10 +7764,23 @@ prompt_chars = 600
             assert!(err.starts_with(&want), "{key} = {value}: {err}");
             assert_eq!(cfg.view_settings(), None, "{key} = {value}");
         }
-        for key in ["context_chars", "prompt_chars"] {
-            let cfg = views_with(key, &format!("{key} = 0"));
-            assert_eq!(cfg.validate_view_extraction(), Ok(()), "{key}");
-        }
+        let cfg = views_with("context_chars", "context_chars = 0");
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+    }
+
+    #[test]
+    fn view_extraction_refuses_a_budget_below_one_mid_line() {
+        // `statement_max_chars` is 60 and `- 似乎：` is 5 characters.
+        let cfg = views_with("prompt_chars", "prompt_chars = 65");
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+        let cfg = views_with("prompt_chars", "prompt_chars = 64");
+        let err = cfg.validate_view_extraction().expect_err("64");
+        assert!(
+            err.starts_with("[tasks.view_extraction].prompt_chars = 64: "),
+            "{err}"
+        );
+        assert!(err.contains("at least 65"), "{err}");
+        assert_eq!(cfg.view_settings(), None);
     }
 
     #[test]
