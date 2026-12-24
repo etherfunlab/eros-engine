@@ -9,9 +9,9 @@ Postgres + pgvector persistence for the [`eros-engine`](https://github.com/ether
 ## What's in here
 
 - `chat` — message history per session.
-- `memory` — two-layer long-term memory (profile + relationship) with pgvector retrieval.
+- `memory` — long-term memory in a shared and a private layer, with pgvector retrieval.
 - `affinity` — persisted six-dimensional relationship state per session.
-- `insight` — structured JSONB user profile.
+- `user_view` — views: their evidence, the lines they are read from, and the reader's cursor and claim.
 - `persona` — persona instances per user.
 - `group` — group chat sessions and their members.
 - `pool` — `PgPool` construction helpers.
