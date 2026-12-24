@@ -346,7 +346,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 
 | 表 | 范围 |
 |----|------|
-| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame) 与观念抽取的状态；最先删，因为这一步会等待正在写入的观念抽取）、`user_views`（证据随观念一起删除）、`companion_insights_snapshot` | `user_id` |
+| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame) 与观念抽取的状态；最先删，因为这一步会等待正在写入的观念抽取）、`user_views`（证据随观念一起删除） | `user_id` |
 | `companion_memories` | `user_id`（共享层与私有层） |
 | `world_memories`、`world_states`、`world_enrollments`、`world_posts`（评论随帖子一起走）、`persona_story_insights`、`persona_story_memories`、`persona_story_events` | `owner_uid` |
 | `persona_philia_events`、`persona_philias`、`persona_friths`（[角色之间的关系](world-system.zh.md#角色之间的关系)） | 该用户的角色实例 |

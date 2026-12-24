@@ -1,14 +1,14 @@
 # Migrating to v3.3: views, and the end of the fact ledger and the profiles
 
 **Applies to:**
-- every deployment on v3.2: five migrations, one of which deletes eleven tables, and steps that have to be taken in order ([below](#the-upgrade-in-order));
+- every deployment on v3.2: six migrations, two of which drop twelve tables, and steps that have to be taken in order ([below](#the-upgrade-in-order));
 - deployments that run on the example configuration, the one baked into the image included: it reads every user's chat history in paid calls unless it is told not to;
 - clients that call one of the [eleven routes that are gone](#eleven-routes), above all a page that shows users their profile or their facts;
 - services that mirror profiles, facts or memories through `/svc/v1/*`;
-- anyone who queries the eleven tables, or has a view, a function or a foreign key that depends on them;
+- anyone who queries the twelve tables, or has a view, a function or a foreign key that depends on them;
 - crate users of `eros-engine-store`'s fact and insight modules, `eros-engine-llm`'s extraction resolvers, or `eros-engine-core`'s `IntimateField`.
 
-Migrations `0104` to `0108` run in one `migrate`. The fact ledger, the user's profile, the per-relationship profile of the user and `character_insights` are deleted with their routes, and nothing is converted. Views take their place as what the engine reads about how a user thinks; no profile field has a successor.
+Migrations `0104` to `0109` run in one `migrate`. The fact ledger, the user's profile, the per-relationship profile of the user and `character_insights` are deleted with their routes, and nothing is converted. Views take their place as what the engine reads about how a user thinks; no profile field has a successor.
 
 The other notes for this release: [shared and private memory](v3-3-memory-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md).
 
@@ -41,7 +41,7 @@ This is the order for the whole release; the other two guides link here. The com
 
    `only_users` in the section is a separate matter: under (b) or (c) it narrows who is read to the ids it lists. It does not choose for the others. They stay at the beginning of their history, so widening or removing the key later has all of it read in paid calls, unless you run step 8 for them first. `--skip-history` then moves everybody the new configuration reads, those already being read included, and what they had unread is passed over for good. To leave them where they are, name the new users with `--user` (repeatable).
 3. **Move clients and mirrors off the [eleven routes](#eleven-routes).** They answer `404` as soon as v3.3 serves. `FACTS_EXPORT_SECRET` goes with them: a mirror that read `rows/deletions` with it needs the insights or the views secret ([mirrors](#mirrors)).
-4. **Look for objects of your own that depend on what is dropped.** Only look, for now: what has to go goes in step 6, after the backup. `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
+4. **Look for objects of your own that depend on what is dropped.** Only look, for now: what has to go goes in step 6, after the backup. `0107` drops eleven tables and the function `engine.fact_norm(text)` without `CASCADE`, and `0109` drops one more table the same way, so a view, a foreign key, a generated column, a policy or a function signature that depends on one of them stops the migration. Run this on the v3.2 database, as a role that can read the catalog:
 
    ```sql
    WITH retired AS (
@@ -55,7 +55,8 @@ This is the order for the whole release; the other two guides link here. The com
               'human_insights_snapshot', 'human_profile_state',
               'user_insights', 'user_insights_events', 'user_insights_snapshot',
               'character_insights', 'character_insights_events',
-              'character_insights_snapshot')
+              'character_insights_snapshot',
+              'companion_insights_snapshot')
    ), target AS (
        SELECT 'pg_class'::regclass AS classid, oid AS objid FROM retired
        UNION ALL
@@ -76,15 +77,16 @@ This is the order for the whole release; the other two guides link here. The com
     ORDER BY depends_on, dependent;
    ```
 
-   No rows means that the catalog records no such dependency. What blocks is an object outside the eleven tables: a view or materialized view, a foreign key or a generated column of another table, a function, a policy on another table. Note those down. An index, a policy or a trigger that sits on one of the eleven tables can be listed too; it goes with its table and needs nothing. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
+   No rows means that the catalog records no such dependency. What blocks is an object outside the twelve tables: a view or materialized view, a foreign key or a generated column of another table, a function, a policy on another table. Note those down. An index, a policy or a trigger that sits on one of the twelve tables can be listed too; it goes with its table and needs nothing. PostgreSQL does not record what the text of a function body reads, so a `plpgsql` function that queries one of the tables is not listed; it does not stop the migration and fails when it is next called.
 5. **Stop every v3.2 instance that shares the database**, a test server included. Do not roll instances over one at a time. From here to step 9 the service is down. On the migrated schema a v3.2 instance still answers, and does damage:
    - it writes shared copies of what users type, and shared rows about their situation and health, which nothing cleans up later;
    - its replies carry no profile and no `[character_state]` lines, and take the widest history window;
    - its voice calls never freeze their bootstrap;
    - archiving a relationship fails;
    - the erase route fails after it has committed the user's tombstone.
-6. **Back up**, now that nothing writes. Two migrations delete rows, and the engine keeps no copy:
-   - `0107` drops the eleven tables: `human_facts`, `human_insights`, `human_insights_events`, `human_insights_snapshot`, `human_profile_state`, `user_insights`, `user_insights_events`, `user_insights_snapshot`, `character_insights`, `character_insights_events` and `character_insights_snapshot`. It also deletes the `fact` rows of `row_deletions`, the ids of facts their owners had deleted.
+6. **Back up**, now that nothing writes. Three migrations delete rows, and the engine keeps no copy:
+   - `0107` drops eleven tables: `human_facts`, `human_insights`, `human_insights_events`, `human_insights_snapshot`, `human_profile_state`, `user_insights`, `user_insights_events`, `user_insights_snapshot`, `character_insights`, `character_insights_events` and `character_insights_snapshot`. It also deletes the `fact` rows of `row_deletions`, the ids of facts their owners had deleted.
+   - `0109` drops `companion_insights_snapshot`, the dated history of a profile table that an earlier release dropped.
    - `0105` deletes rows of `companion_memories`: the shared copy of each line a user typed, and the stored situation and health memories whose session is archived.
 
    Take a full backup, a dump or a snapshot of the whole database. The way back to v3.2 needs it ([rolling back](#rolling-back)):
@@ -101,8 +103,8 @@ This is the order for the whole release; the other two guides link here. The com
      -t engine.human_insights_snapshot -t engine.human_profile_state \
      -t engine.user_insights -t engine.user_insights_events -t engine.user_insights_snapshot \
      -t engine.character_insights -t engine.character_insights_events \
-     -t engine.character_insights_snapshot -t engine.companion_memories \
-     -t engine.row_deletions
+     -t engine.character_insights_snapshot -t engine.companion_insights_snapshot \
+     -t engine.companion_memories -t engine.row_deletions
    ```
 
    A backup taken before step 5 does not hold what v3.2 wrote after it.
@@ -165,7 +167,7 @@ This is the order for the whole release; the other two guides link here. The com
 - **Views come slowly.** A view enters a prompt from level `mid`. A scene is one persona on one UTC day, so at the example values a view needs at least two scenes, unless the user said it outright (`stated`). A user whose history was not read starts with none.
 - **What a user types to one persona can shape all of them.** A view belongs to the user. One read from a chat with one persona can be used by any persona of that user, within the [scope and affinity gates](../insights.md#chat-prompt): `love` from chemistry tier 2, `kink` from chemistry tier 4, both only under a full scope, the other five categories with no affinity gate. `world` holds political and religious positions.
 - **The reader does not sort what is meant from what is played.** It treats all of [the lines it reads](../insights.md#what-is-read) as roleplay.
-- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup. Two other places can hold profile text: the metadata of old voice calls, and the history of an older profile table. Both are next.
+- **The profile and the facts are deleted, not converted.** A user's old profile or fact list cannot be shown again, by them or by you, except from your backup. One other place can hold profile text, the metadata of old voice calls, which is next.
 - **Old voice calls keep a copy.** A voice call froze profile lines as text on its session. v3.3 does not read them, and an erase removes them, but `0107` does not. This removes that one key, `voice_bootstrap.insights`, the profile lines a v3.2 call froze, and leaves the rest of each bootstrap. Run it after step 9, since a v3.2 instance cannot read a bootstrap without the key:
 
   ```sql
@@ -173,13 +175,7 @@ This is the order for the whole release; the other two guides link here. The com
      SET metadata = metadata #- '{voice_bootstrap,insights}'
    WHERE metadata -> 'voice_bootstrap' ? 'insights';
   ```
-- **An old profile history can remain.** `engine.companion_insights_snapshot` holds dated copies of a profile table that an earlier release dropped. Nothing writes to it any more, and it has rows only on a deployment old enough to have had that table. `0107` leaves it. An erase deletes the user's rows. To remove the rest, empty it, after the backup of step 6:
-
-  ```sql
-  TRUNCATE engine.companion_insights_snapshot;
-  ```
-
-  Do not drop the table: the erase route deletes from it, and fails without it after it has committed the user's tombstone.
+- **An old profile history goes too.** `0109` drops `engine.companion_insights_snapshot`, the dated history of a profile table that an earlier release dropped. It has rows only on a deployment old enough to have had that table. Nothing is converted.
 
 What a deployment has to tell its users follows from this, and from the [memory guide](v3-3-memory-3-0.md#what-changes-for-a-deployment-nobody-touches):
 
@@ -189,7 +185,7 @@ What a deployment has to tell its users follows from this, and from the [memory 
 | Seeing and deleting | The user can list and delete each view, and each extracted memory of either layer. The lines they typed, as memory keeps them, and a relationship's arc, episodes and journal are not listed there and cannot be deleted one at a time. |
 | Coming back | A deleted view can return: from what the user does later, or from lines typed before the delete that had not been read yet. |
 | Archiving a relationship | It removes the evidence and leaves the sentence. A view that rested on that relationship alone enters no prompt assembled afterwards; a voice call in progress keeps what it froze. The sentence stays in the user's list, and in the export, until they delete it, the reader evicts it or merges it into another, or the user is erased. New evidence can raise its level again. |
-| The old profile and facts | They are gone, but for two leftovers, until you remove them or the user is erased: the lines old voice calls froze, and, on an old enough deployment, the rows of `engine.companion_insights_snapshot`. |
+| The old profile and facts | They are gone, but for one leftover, until you remove it or the user is erased: the lines old voice calls froze. |
 
 ## Breaking
 
@@ -208,9 +204,9 @@ All of them answer `404`, as any unknown path does.
 | `GET /svc/v1/facts/changes` | Nothing |
 | `GET /svc/v1/facts/deletions` | The same stream of erased users is on `GET /svc/v1/insights/deletions` and `GET /svc/v1/views/deletions` |
 
-### Eleven tables and a function
+### Twelve tables and a function
 
-The tables of step 6 and `engine.fact_norm(text)` do not exist after `0107`. The stored `fact` rows of `engine.row_deletions` are deleted, and its `kind` accepts `memory` and `view` only.
+The tables of step 6 and `engine.fact_norm(text)` do not exist after `0109`. The stored `fact` rows of `engine.row_deletions` are deleted, and its `kind` accepts `memory` and `view` only.
 
 ### Task sections and variables
 
@@ -224,7 +220,7 @@ These variables are ignored without a notice:
 
 ### The erase response
 
-In the answer of `POST /svc/v1/users/{user_id}/erase`, the keys of the eleven tables are gone from `deleted` and `blanked`. `deleted` gains `user_views`. `blanked` gains `chat_sessions`, the sessions that held a frozen voice bootstrap: an erase removes that copy of the views, memories and arc. [What an erase leaves](../insights.md#what-an-erase-leaves) lists the tables it does not touch.
+In the answer of `POST /svc/v1/users/{user_id}/erase`, the keys of the twelve tables are gone from `deleted` and `blanked`. `deleted` gains `user_views`. `blanked` gains `chat_sessions`, the sessions that held a frozen voice bootstrap: an erase removes that copy of the views, memories and arc. [What an erase leaves](../insights.md#what-an-erase-leaves) lists the tables it does not touch.
 
 ## Added
 

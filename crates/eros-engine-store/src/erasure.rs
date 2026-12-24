@@ -70,9 +70,6 @@ const DERIVED: &[(&str, &str)] = &[
     // After `user_metadata`: that delete waits for a views run in flight, and
     // this then removes what it wrote. Evidence goes with its view.
     ("user_views", BY_USER),
-    // Frozen history of the retired profile table; no writer remains, but rows
-    // written before it was retired are still attributed to their user.
-    ("companion_insights_snapshot", BY_USER),
     ("companion_memories", BY_USER),
     ("world_memories", BY_OWNER),
     ("world_states", BY_OWNER),
@@ -287,7 +284,6 @@ mod tests {
     /// Derived tables an erasure empties, each with the predicate that scopes a
     /// row to user `$1`. Written out here independently of the implementation.
     const ERASED_TABLES: &[(&str, &str)] = &[
-        ("companion_insights_snapshot", "user_id = $1"),
         ("user_metadata", "user_id = $1"),
         ("user_views", "user_id = $1"),
         ("companion_memories", "user_id = $1"),
@@ -387,6 +383,7 @@ mod tests {
             "human_profile_state",
             "user_insights",
             "character_insights",
+            "companion_insights",
         ];
         let listed = DERIVED
             .iter()
@@ -400,9 +397,6 @@ mod tests {
         }
         assert_eq!(DERIVED[0].0, "user_metadata");
         assert_eq!(DERIVED[1].0, "user_views");
-        assert!(DERIVED
-            .iter()
-            .any(|(table, _)| *table == "companion_insights_snapshot"));
     }
 
     /// Binds a seed statement's four ids; every statement ends in `FROM p`.
@@ -410,8 +404,6 @@ mod tests {
 
     /// Rows that need no repo: one per table, each carrying content.
     const SEEDS: &[&str] = &[
-        "INSERT INTO engine.companion_insights_snapshot (user_id, insights, training_level, captured_at) \
-         SELECT p.u, '{\"interests\":[\"jazz\"]}', 0.5, now()",
         "INSERT INTO engine.user_metadata (user_id, fame) SELECT p.u, 0.5",
         "INSERT INTO engine.user_views (user_id, category, statement) \
          SELECT p.u, 'love', 'x'",

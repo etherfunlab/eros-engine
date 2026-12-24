@@ -301,8 +301,8 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - 迁移 `0093` 建 `engine.chat_scene_state`，每个角色实例一行，存她所在的地方和她上次的穿着。不论两个任务开没开，聊天回合都读它；画图时写入她的穿着，两个任务写入她所在的地方。启动带它的镜像之前先跑 `migrate`：没有这张表时，聊天回合照常进行，只是没有带入的地方和穿着；有地方要存的场景秘书行会丢掉；归档一段关系会失败；抹除路由会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。见 [v2.9.5 迁移指南](migrating/v2-9-5-turn-facts-and-scene-state.md)。
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **生活事件：** 角色一天里发生的事件是 `engine.persona_events` 里的行（见[生活事件与需求](life-events-needs.zh.md)）。
-- **迁移 `0104` 到 `0108`：** 先停掉每一个 v3.2 实例并做好备份，再跑 `migrate`，跑完才启动 v3.3。五个迁移在一次 `migrate` 里跑完。请按 [The upgrade, in order](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的步骤做；其余变化见[记忆](migrating/v3-3-memory-3-0.md)和[判官](migrating/v3-3-pde-2-0.md)两份指南。
-  - `0107` 删掉事实账本和洞察画像的十一张表，连同里面的行，不会把任何内容转成观念。先备份：不恢复这些表就回不到 v3.2 的镜像。`0105` 也会删行：共享层的原文行，以及已归档 session 里存下的处境和健康记忆；要保留它们，`engine.companion_memories` 也一并备份。部署自建的对象如果依赖其中任何一张表或 `engine.fact_norm`，迁移会停下。
+- **迁移 `0104` 到 `0109`：** 先停掉每一个 v3.2 实例并做好备份，再跑 `migrate`，跑完才启动 v3.3。六个迁移在一次 `migrate` 里跑完。请按 [The upgrade, in order](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的步骤做；其余变化见[记忆](migrating/v3-3-memory-3-0.md)和[判官](migrating/v3-3-pde-2-0.md)两份指南。
+  - `0107` 删掉事实账本和洞察画像的十一张表，连同里面的行；`0109` 删掉旧的画像历史表 `engine.companion_insights_snapshot`。不会把任何内容转成观念。先备份：不恢复这些表就回不到 v3.2 的镜像。`0105` 也会删行：共享层的原文行，以及已归档 session 里存下的处境和健康记忆；要保留它们，`engine.companion_memories` 也一并备份。部署自建的对象如果依赖其中任何一张表或 `engine.fact_norm`，迁移会停下。
   - v3.2 实例跑在迁移后的 schema 上仍能回复，但会打警告：prompt 里没有画像，没有 `[character_state]` 的那几行，历史窗口取最宽；它会写入共享层的原文行和处境行，之后没有任何东西清理；语音 bootstrap 永远冻结不下来；归档关系会失败；抹除路由在提交墓碑之后失败。
   - v3.3 实例跑在旧 schema 上时，每次写 `llm_generations` 都失败，所以各处的 `generation_id` 都是 `NULL`，观念相关查询也会失败。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。
