@@ -7174,8 +7174,11 @@ pub(crate) fn run_stream_with(
         };
         // ── PDE decision (judge-first) ────────────────────────────────────────
         // The judge runs before vision/input-filter/chat so a `ghost` verdict
-        // short-circuits all of them. Feature-off skips the judge (rule
-        // engine). Fail-open: any non-Ok status falls back to pde::decide.
+        // short-circuits all of them. Under `legacy`, feature-off skips the
+        // judge (rule engine) and, fail-open, any non-Ok status falls back to
+        // pde::decide. Under `decisions` the judge is asked one question, when
+        // there is one, and a run with no verdict accepts an open action and
+        // attaches no picture.
         // Delegate-only: the chat stream never draws, so image-action
         // availability keys on the PRESENCE of the request `image` block (the
         // consumer signalling "I handle images this turn"). The engine holds
@@ -7596,7 +7599,9 @@ pub(crate) fn run_stream_with(
                     image_executor_available,
                     force_image,
                 );
-                let asked = ask.and_then(|a| state.model_config.resolve_pde().map(|p| (a, p)));
+                let asked = ask
+                    .filter(|_| judge_on)
+                    .and_then(|a| state.model_config.resolve_pde().map(|p| (a, p)));
                 let asked_for = asked.as_ref().map(|(a, _)| *a);
                 if let Some((ask, p)) = asked {
                     // A proposal or a break-up is answered on what the two have
