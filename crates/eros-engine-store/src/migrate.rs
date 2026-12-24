@@ -718,9 +718,6 @@ mod tests {
         }
     }
 
-    /// A history that never reached the floor cannot be folded: its pending
-    /// migrations below it no longer exist as files. One on v3.1.3, one that
-    /// stopped at v2.5.0, and one from before the first baseline.
     #[sqlx::test(migrations = false)]
     async fn the_presses_floor_column_exists_and_is_null(pool: PgPool) {
         migrate(&pool).await.unwrap();
@@ -747,6 +744,9 @@ mod tests {
         assert!(null);
     }
 
+    /// A history that never reached the floor cannot be folded: its pending
+    /// migrations below it no longer exist as files. One on v3.1.3, one that
+    /// stopped at v2.5.0, and one from before the first baseline.
     #[sqlx::test(migrations = false)]
     async fn a_history_that_stops_before_the_floor_is_refused_untouched(pool: PgPool) {
         stub_bookkeeping(&pool).await;

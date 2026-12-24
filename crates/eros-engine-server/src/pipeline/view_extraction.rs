@@ -1168,6 +1168,34 @@ pub(crate) mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_press_at_the_floor_is_not_counted(pool: PgPool) {
+        let (user, session) = deleted_after_presses(&pool).await;
+        // Four tomorrow and one stamped with the delete's own instant: five on
+        // two days if that one counted.
+        for hour in 8..12 {
+            french_kiss(&pool, session, -1, hour).await;
+        }
+        let at_floor = french_kiss(&pool, session, 0, 0).await;
+        sqlx::query(
+            "UPDATE engine.chat_messages SET sent_at = \
+                 (SELECT views_presses_after FROM engine.user_metadata WHERE user_id = $1) \
+              WHERE id = $2",
+        )
+        .bind(user)
+        .bind(at_floor)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Empty);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(!message.contains("【按钮习惯】"), "{message}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn presses_after_the_delete_count_again_from_zero(pool: PgPool) {
         let (user, session) = deleted_after_presses(&pool).await;
         // Tomorrow and the day after: later than the delete.
