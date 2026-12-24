@@ -228,7 +228,7 @@ mod tests {
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
         assert_eq!(
             versions,
-            [0, 101, 102, 103, 104],
+            [0, 101, 102, 103, 104, 105],
             "collapsed + the increments"
         );
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 101, 102, 103, 104]);
+        assert_eq!(versions, [0, 101, 102, 103, 104, 105]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -310,6 +310,125 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(kinds, ["napping", "asleep_together", "reading"]);
+    }
+
+    /// `0105`: shared raw lines go; a shared situation or health row moves to
+    /// the persona of its session, or goes with an archived session, leaving a
+    /// tombstone either way; every other row is left alone.
+    #[sqlx::test(migrations = false)]
+    async fn the_memory_layers_migration_moves_and_deletes_what_it_should(pool: PgPool) {
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 105)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+
+        let user = uuid::Uuid::new_v4();
+        let live = crate::testutil::seed_persona_instance(&pool, user).await;
+        let gone = crate::testutil::seed_persona_instance(&pool, user).await;
+        let mut sessions = Vec::new();
+        for (instance, channel, archived) in [
+            (Some(live), "text", false),
+            (Some(gone), "text", true),
+            (None, "group", false),
+        ] {
+            let session: uuid::Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_sessions (user_id, instance_id, channel, archived) \
+                 VALUES ($1, $2, $3, $4) RETURNING id",
+            )
+            .bind(user)
+            .bind(instance)
+            .bind(channel)
+            .bind(archived)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sessions.push(session);
+        }
+        let [on_live, on_archived, on_group] = sessions[..] else {
+            unreachable!("three sessions were seeded");
+        };
+
+        let vector = crate::memory::format_vector(&[0.1; 512]);
+        // (name, session, instance, category, domain label)
+        let seeds = [
+            ("a", on_live, None, None, None),
+            ("b", on_live, Some(live), None, None),
+            ("c", on_live, None, Some("fact"), Some("career")),
+            ("d", on_live, None, Some("fact"), Some(" Health ")),
+            ("e", on_group, None, Some("fact"), Some("family")),
+            ("f", on_archived, None, Some("fact"), Some("finance")),
+            ("g", on_live, None, Some("fact"), Some("hobby")),
+            ("h", on_live, None, Some("fact"), Some("romance")),
+            ("i", on_live, None, Some("fact"), Some("kink")),
+            ("j", on_live, None, Some("fact"), None),
+        ];
+        let mut ids = std::collections::HashMap::new();
+        for (name, session, instance, category, domain) in seeds {
+            let id: uuid::Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.companion_memories \
+                     (session_id, user_id, instance_id, content, embedding, category, metadata) \
+                 VALUES ($1, $2, $3, $4, $5::vector, $6, $7) RETURNING id",
+            )
+            .bind(session)
+            .bind(user)
+            .bind(instance)
+            .bind(name)
+            .bind(&vector)
+            .bind(category)
+            .bind(domain.map(|d| serde_json::json!({ "domain": d })))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            ids.insert(name, id);
+        }
+
+        migrate(&pool).await.unwrap();
+
+        let rows: Vec<(String, Option<uuid::Uuid>, Option<String>)> = sqlx::query_as(
+            "SELECT content, instance_id, metadata ->> 'domain' \
+               FROM engine.companion_memories ORDER BY content",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let expected: Vec<(String, Option<uuid::Uuid>, Option<String>)> = [
+            ("b", Some(live), None),
+            ("c", Some(live), Some("career")),
+            ("d", Some(live), Some(" Health ")),
+            ("e", None, Some("family")),
+            ("g", None, Some("hobby")),
+            ("h", None, Some("romance")),
+            ("i", None, Some("kink")),
+            ("j", None, None),
+        ]
+        .into_iter()
+        .map(|(c, i, d)| (c.to_string(), i, d.map(str::to_string)))
+        .collect();
+        assert_eq!(rows, expected);
+
+        let tombstones: Vec<(String, uuid::Uuid)> =
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let mut moved_or_deleted = ["c", "d", "f"].map(|n| ("memory".to_string(), ids[n]));
+        moved_or_deleted.sort_by_key(|t| t.1);
+        assert_eq!(tombstones, moved_or_deleted);
+
+        let indexed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_indexes \
+              WHERE schemaname = 'engine' AND indexname = 'companion_memories_extracted_owner_idx')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(indexed, "the owner list has its index");
     }
 
     /// A history that never reached the floor cannot be folded: its pending
