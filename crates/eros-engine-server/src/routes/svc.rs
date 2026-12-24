@@ -1150,8 +1150,8 @@ mod tests {
                 "{map}: {again}"
             );
         }
-        assert_eq!(again["deleted"].as_object().unwrap().len(), 27);
-        assert_eq!(again["blanked"].as_object().unwrap().len(), 10);
+        assert_eq!(again["deleted"].as_object().unwrap().len(), 19);
+        assert_eq!(again["blanked"].as_object().unwrap().len(), 7);
         let parse = |v: &str| chrono::DateTime::parse_from_rfc3339(v).unwrap();
         assert!(
             parse(again["erased_at"].as_str().unwrap()) > parse(&erased_at),

@@ -1518,7 +1518,7 @@ mod tests {
             .unwrap();
 
         let mut blocker = pool.begin().await.unwrap();
-        sqlx::query("LOCK TABLE engine.human_facts IN ACCESS EXCLUSIVE MODE")
+        sqlx::query("LOCK TABLE engine.companion_insights_snapshot IN ACCESS EXCLUSIVE MODE")
             .execute(&mut *blocker)
             .await
             .unwrap();
