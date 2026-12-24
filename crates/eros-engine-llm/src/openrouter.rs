@@ -523,15 +523,18 @@ fn strip_url(e: reqwest::Error, byok: bool) -> reqwest::Error {
     }
 }
 
-/// True when `rule` applies to a call serving `task` in `tone` (spec
+/// True when `rule` applies to a call serving `task` in `tone` on `model` (spec
 /// 2026-08-02-provider-body-params; tones: spec
 /// 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3). Each of
 /// `tasks` and `tones` matches anything when absent and otherwise requires
-/// an exact, case-sensitive name match; the two are ANDed.
+/// an exact, case-sensitive name match. `models` compares the same way with
+/// the model id as configured in the chain, and an empty list also matches
+/// anything. The three are ANDed.
 fn rule_matches(
     rule: &crate::model_config::BodyRule,
     task: Option<&str>,
     tone: Option<&str>,
+    model: &str,
 ) -> bool {
     fn listed(list: &Option<Vec<String>>, name: Option<&str>) -> bool {
         match (list, name) {
@@ -540,7 +543,12 @@ fn rule_matches(
             (Some(list), Some(n)) => list.iter().any(|x| x == n),
         }
     }
-    listed(&rule.tasks, task) && listed(&rule.tones, tone)
+    listed(&rule.tasks, task)
+        && listed(&rule.tones, tone)
+        && rule
+            .models
+            .as_ref()
+            .is_none_or(|m| m.is_empty() || m.iter().any(|x| x == model))
 }
 
 /// Merge every matching rule's params into the serialized wire body:
@@ -552,8 +560,9 @@ fn apply_body_rules(
     rules: &[crate::model_config::BodyRule],
     task: Option<&str>,
     tone: Option<&str>,
+    model: &str,
 ) {
-    for rule in rules.iter().filter(|r| rule_matches(r, task, tone)) {
+    for rule in rules.iter().filter(|r| rule_matches(r, task, tone, model)) {
         for (k, v) in &rule.params {
             body.insert(k.clone(), v.clone());
         }
@@ -1070,7 +1079,7 @@ impl OpenRouterClient {
                     .unwrap_or(&[]),
             };
             if let Some(map) = body.as_object_mut() {
-                apply_body_rules(map, rules, Some(task), None);
+                apply_body_rules(map, rules, Some(task), None, model);
             }
             let mut builder = ep.http.post(ep.url).bearer_auth(ep.api_key);
             if let Some(h) = ep.headers {
@@ -1230,13 +1239,16 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
+        let resp = if rules
+            .iter()
+            .any(|r| rule_matches(r, req_task, req_tone, model))
+        {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone);
+            apply_body_rules(map, rules, req_task, req_tone, model);
             builder.json(&v).send().await?
         } else {
             builder.json(&wire).send().await?
@@ -1396,13 +1408,16 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules.iter().any(|r| rule_matches(r, req_task, req_tone)) {
+        let resp = if rules
+            .iter()
+            .any(|r| rule_matches(r, req_task, req_tone, model))
+        {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
             let map = v
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
-            apply_body_rules(map, rules, req_task, req_tone);
+            apply_body_rules(map, rules, req_task, req_tone, model);
             builder
                 .json(&v)
                 .send()
@@ -1597,7 +1612,7 @@ pub fn clean_response(raw: &str) -> String {
 mod tests {
     use super::*;
 
-    use wiremock::matchers::{header, path};
+    use wiremock::matchers::{body_partial_json, header, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn ok_response() -> serde_json::Value {
@@ -1610,6 +1625,7 @@ mod tests {
         crate::model_config::BodyRule {
             tasks: tasks.map(|t| t.iter().map(|s| s.to_string()).collect()),
             tones: None,
+            models: None,
             params: params.as_object().unwrap().clone(),
         }
     }
@@ -1632,23 +1648,48 @@ mod tests {
             &["emotional"],
             serde_json::json!({"a": 1}),
         );
-        assert!(rule_matches(&r, Some("chat_companion"), Some("emotional")));
-        assert!(!rule_matches(&r, Some("chat_companion"), Some("default")));
-        assert!(!rule_matches(&r, Some("pde_decision"), Some("emotional")));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("emotional"),
+            "m"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "m"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("pde_decision"),
+            Some("emotional"),
+            "m"
+        ));
     }
 
     #[test]
     fn toned_rule_skips_a_call_without_tone() {
         let r = toned_rule(None, &["default"], serde_json::json!({"a": 1}));
-        assert!(!rule_matches(&r, Some("pde_decision"), None));
-        assert!(rule_matches(&r, Some("chat_companion"), Some("default")));
+        assert!(!rule_matches(&r, Some("pde_decision"), None, "m"));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "m"
+        ));
     }
 
     #[test]
     fn untoned_rule_applies_to_every_tone() {
         let r = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
-        assert!(rule_matches(&r, Some("chat_companion"), Some("erotic")));
-        assert!(rule_matches(&r, Some("chat_companion"), None));
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("erotic"),
+            "m"
+        ));
+        assert!(rule_matches(&r, Some("chat_companion"), None, "m"));
     }
 
     #[tokio::test]
@@ -1712,17 +1753,124 @@ mod tests {
     fn rule_matching_semantics() {
         let scoped = rule(Some(&["chat_companion"]), serde_json::json!({"a": 1}));
         let open = rule(None, serde_json::json!({"b": 2}));
-        assert!(rule_matches(&scoped, Some("chat_companion"), None));
-        assert!(!rule_matches(&scoped, Some("pde_decision"), None));
+        assert!(rule_matches(&scoped, Some("chat_companion"), None, "m"));
+        assert!(!rule_matches(&scoped, Some("pde_decision"), None, "m"));
         assert!(
-            !rule_matches(&scoped, None, None),
+            !rule_matches(&scoped, None, None, "m"),
             "task-scoped rule never matches a task-less request"
         );
-        assert!(rule_matches(&open, Some("anything"), None));
+        assert!(rule_matches(&open, Some("anything"), None, "m"));
         assert!(
-            rule_matches(&open, None, None),
+            rule_matches(&open, None, None, "m"),
             "unscoped rule applies even without a task"
         );
+    }
+
+    fn model_rule(models: &[&str], params: serde_json::Value) -> crate::model_config::BodyRule {
+        crate::model_config::BodyRule {
+            models: Some(models.iter().map(|s| s.to_string()).collect()),
+            ..rule(None, params)
+        }
+    }
+
+    #[test]
+    fn a_models_rule_applies_only_to_a_listed_model() {
+        let rules = [model_rule(
+            &["a/x"],
+            serde_json::json!({"reasoning": {"effort": "low"}}),
+        )];
+        let mut listed = serde_json::Map::new();
+        apply_body_rules(&mut listed, &rules, None, None, "a/x");
+        assert_eq!(listed["reasoning"]["effort"], "low");
+        let mut other = serde_json::Map::new();
+        apply_body_rules(&mut other, &rules, None, None, "b/y");
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn models_is_anded_with_tasks_and_tones() {
+        let r = crate::model_config::BodyRule {
+            models: Some(vec!["a/x".into()]),
+            ..toned_rule(
+                Some(&["chat_companion"]),
+                &["mean"],
+                serde_json::json!({"a": 1}),
+            )
+        };
+        assert!(rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("mean"),
+            "a/x"
+        ));
+        assert!(!rule_matches(&r, Some("pde_decision"), Some("mean"), "a/x"));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("default"),
+            "a/x"
+        ));
+        assert!(!rule_matches(
+            &r,
+            Some("chat_companion"),
+            Some("mean"),
+            "b/y"
+        ));
+    }
+
+    #[test]
+    fn an_absent_or_empty_models_list_matches_every_model() {
+        let absent = rule(None, serde_json::json!({"a": 1}));
+        let empty = model_rule(&[], serde_json::json!({"a": 1}));
+        assert!(rule_matches(&absent, None, None, "anything"));
+        assert!(rule_matches(&empty, None, None, "anything"));
+    }
+
+    #[tokio::test]
+    async fn a_fallback_attempt_is_matched_as_the_model_it_sends() {
+        let mock = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "a/x"})))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock)
+            .await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "b/y"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .mount(&mock)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/api/v1/chat/completions", mock.uri()),
+        )
+        .with_openrouter_body_rules(vec![model_rule(
+            &["b/y"],
+            serde_json::json!({"reasoning": {"effort": "low"}}),
+        )]);
+        client
+            .execute(ChatRequest {
+                model: "a/x".into(),
+                fallback_model: vec!["b/y".into()],
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_tokens: 5,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let bodies: Vec<serde_json::Value> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        assert!(bodies[0].get("reasoning").is_none());
+        let fallback = bodies.last().unwrap();
+        assert_eq!(fallback["model"], "b/y");
+        assert_eq!(fallback["reasoning"]["effort"], "low");
     }
 
     #[test]
@@ -1742,7 +1890,7 @@ mod tests {
             ),
             rule(Some(&["pde_decision"]), serde_json::json!({"never": true})),
         ];
-        apply_body_rules(&mut body, &rules, Some("chat_companion"), None);
+        apply_body_rules(&mut body, &rules, Some("chat_companion"), None, "m");
         assert_eq!(
             body["venice_parameters"]["x"], 2,
             "later matching rule wins"
@@ -1788,7 +1936,13 @@ mod tests {
                 "repetition_penalty": 1.25
             }),
         )];
-        apply_body_rules(&mut body, &rules, Some("chat_image_prompt_compose"), None);
+        apply_body_rules(
+            &mut body,
+            &rules,
+            Some("chat_image_prompt_compose"),
+            None,
+            "m",
+        );
         // All six overridable keys the docs name, not a sample of them.
         assert_eq!(body["temperature"], 0.11);
         assert_eq!(body["max_tokens"], 900);

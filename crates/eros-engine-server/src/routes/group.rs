@@ -1685,6 +1685,7 @@ mod tests {
         let rule = eros_engine_llm::model_config::BodyRule {
             tasks: None,
             tones: Some(vec!["default".into()]),
+            models: None,
             params: json!({"marker": "d"}).as_object().unwrap().clone(),
         };
         let mut f = fixture_with(pool, None, 200, None, "", |state| {

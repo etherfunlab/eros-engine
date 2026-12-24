@@ -3014,6 +3014,7 @@ mod stream_tests {
             eros_engine_llm::model_config::BodyRule {
                 tasks: None,
                 tones: Some(vec!["default".into()]),
+                models: None,
                 params: json!({"marker": "d"}).as_object().unwrap().clone(),
             },
         ]));

@@ -542,7 +542,9 @@ pub struct DefaultConfig {
 /// names. `tasks` omitted ⇒ every chat task this provider serves; `tones`
 /// omitted ⇒ every call, else only a chat reply written in one of the named
 /// tones (spec 2026-12-14-tone-body-rules-and-reply-reasoning-design.md §3),
-/// ANDed with `tasks`; `params` is
+/// ANDed with `tasks`; `models` omitted or empty ⇒ every model, else only a
+/// request sent for one of the listed model ids, written as in the model chain
+/// (`@provider` suffix included), ANDed with the others; `params` is
 /// TOML→JSON passthrough the engine never interprets. Rules apply in
 /// declaration order; later rules win on key conflicts, and the merged params
 /// win over engine-built wire fields. Structural validation (non-empty params,
@@ -554,6 +556,8 @@ pub struct BodyRule {
     pub tasks: Option<Vec<String>>,
     #[serde(default)]
     pub tones: Option<Vec<String>>,
+    #[serde(default)]
+    pub models: Option<Vec<String>>,
     pub params: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -10695,6 +10699,28 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             err.contains("`param`"),
             "unknown rule key must be named: {err}"
         );
+    }
+
+    #[test]
+    fn a_body_rule_parses_models() {
+        let cfg = ModelConfig::from_toml_str(
+            "[providers.venice]\nchat = \"https://v/chat\"\n\
+             [[providers.venice.body]]\nmodels = [\"a/x\"]\nparams = { a = 1 }\n",
+        )
+        .unwrap();
+        let body = cfg.providers["venice"].body.as_ref().unwrap();
+        assert_eq!(body[0].models.as_deref(), Some(&["a/x".to_string()][..]));
+    }
+
+    #[test]
+    fn an_unknown_body_rule_key_is_still_refused() {
+        let err = ModelConfig::from_toml_str(
+            "[providers.venice]\nchat = \"https://v/chat\"\n\
+             [[providers.venice.body]]\nmodel = [\"a/x\"]\nparams = { a = 1 }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("`model`"), "{err}");
     }
 
     #[test]

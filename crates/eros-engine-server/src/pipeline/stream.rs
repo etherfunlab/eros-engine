@@ -35381,6 +35381,7 @@ data: [DONE]\n\n"
         eros_engine_llm::model_config::BodyRule {
             tasks: None,
             tones: Some(tones.iter().map(|t| t.to_string()).collect()),
+            models: None,
             params: serde_json::json!({ "marker": marker })
                 .as_object()
                 .unwrap()
