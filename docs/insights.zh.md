@@ -96,7 +96,7 @@
 
 ## 读取
 
-每个用户同一时间只有一个读取任务，覆盖他的所有角色。读取状态是该用户 `engine.user_metadata` 行上的三列：`views_read_through`（游标，一个时间戳）、`views_claimed_at`（正在进行的那次运行）和 `views_failures`（连续失败次数）。未读行从游标起现数，不另存计数。
+每个用户同一时间只有一个读取任务，覆盖他的所有角色。读取状态是该用户 `engine.user_metadata` 行上的四列：`views_read_through`（游标，一个时间戳）、`views_claimed_at`（正在进行的那次运行）、`views_failures`（连续失败次数）和 `views_presses_after`（用户本人上次删除观念的时间，从未删过时为 `NULL`）。未读行从游标起现数，不另存计数。
 
 ### 读什么
 
@@ -152,8 +152,9 @@
 没有打字的动作按钮不算一行，单独按一次也说明不了什么。反复按的动作会被数成措辞固定的一行，每种动作一行。
 
 - **计数的动作：** `touch`、`lick`、`french_kiss`、`tease`、`ask_massage`、`strip`、`ask_strip`、`lingerie` 与 `sexy_pajamas` 两种 `ask_wear`、`sex_together`、`body_wash_together`、`hot_tub_together`。
-- **算习惯的门槛：** 最近 60 天里同一种动作至少 5 次，分布在至少 2 个 UTC 日。用户的所有会话一起算，同时打了字的也算。
-- 每次运行都重新数一遍习惯，不受游标影响。
+- **算习惯的门槛：** 同一种动作至少 5 次，分布在至少 2 个 UTC 日。用户的所有会话一起算，同时打了字的也算。
+- **时间窗**从 60 天前开始，或从用户本人上次[删除观念](#删除观念消息或关系)的那一刻开始，取较晚的一个。那一刻及之前的点击不计。删除会让该用户的所有习惯重新计数，不只是那条观念背后的习惯。
+- 每次运行都在这个时间窗内重新数一遍习惯，不受游标影响。
 - 所有点击都在已归档会话里的习惯不显示。
 - 引用习惯的操作，会在每个角色每天的第一次点击上写证据，强度一律是 `weak`，不管模型给了什么强度。只有点击时，观念到不了 `high`。
 
@@ -248,7 +249,7 @@
 
 语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。之后每一轮只发送其中被当轮的 `memory_scope` 和当时的亲密度放行的行，放在 `[关于他]` 下。
 
-冻结的行不跟随之后的变化。通话期间被改写或删除的观念，这通电话仍按冻结时的样子发送。
+冻结的行不跟随之后的变化。通话期间被改写或删除的观念，仍按冻结时的样子发送，直到这通电话结束。通话结束后，这份副本留在会话的 metadata 里，[抹除](#抹除)会移除它。
 
 ### 用户本人的列表
 
@@ -316,7 +317,17 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | 归档一段关系 | 这段关系各会话的证据删除 | **保留** |
 | [抹除](#抹除)用户 | 随观念删除 | 删除。只写用户自己的墓碑，不逐条写。 |
 
-**删除一条观念**返回 `204`；id 不是该用户的观念时返回 `404`，重复删除也是。它所依据的聊天记录保留。游标不会往回移，所以已读过的打字行不会再读。如果之后又新增了同样的观念，那是一条新 id 的新行。
+**删除一条观念**返回 `204`；id 不是该用户的观念时返回 `404`，重复删除也是。它所依据的聊天记录保留。删除还会写下 `views_presses_after`，让[按钮习惯](#按钮习惯)重新计数。淘汰、合并、归档和删除消息都不会写它。
+
+| 删除之后 | 会不会让观念回来？ |
+|---|---|
+| 删除之后打的行 | 会 |
+| 删除之前打的、还没读过的行 | 会，这些行仍会被读。 |
+| 删除之后的点击 | 会，次数够得上习惯时。 |
+| 已读过的行 | 不会，游标不会往回移。 |
+| 删除之前的点击 | 不会，不会再计数。 |
+
+回来的观念是一条新 id 的新行。正在进行的语音通话会继续发送被删除的观念，直到通话结束（见[语音](#语音)）。
 
 **归档一段关系，不会清掉从中读出的观念。** prompt 与用户本人的列表用剩下的证据计算档位。句子保留：只依据这段关系的观念会列为 `past`，不进任何 prompt，但一直留在用户本人的列表和导出里，直到用户删除它或它被淘汰。还有其他角色支持的观念继续使用，档位由那些角色的证据决定。归档关系不影响群聊会话里的证据。
 
@@ -330,7 +341,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 
 | 表 | 范围 |
 |----|------|
-| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame) 与观念读取的游标；最先删，因为这一步会等待正在写入的观念读取）、`user_views`（证据随观念一起删除）、`companion_insights_snapshot` | `user_id` |
+| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame) 与观念读取的状态；最先删，因为这一步会等待正在写入的观念读取）、`user_views`（证据随观念一起删除）、`companion_insights_snapshot` | `user_id` |
 | `companion_memories` | `user_id`（共享层与私有层） |
 | `world_memories`、`world_states`、`world_enrollments`、`world_posts`（评论随帖子一起走）、`persona_story_insights`、`persona_story_memories`、`persona_story_events` | `owner_uid` |
 | `persona_philia_events`、`persona_philias`、`persona_friths`（[角色之间的关系](world-system.zh.md#角色之间的关系)） | 该用户的 persona 实例 |
@@ -348,6 +359,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | `chat_scene_events` | `scene`、`payload`（通过该用户的角色实例限定范围）；行保留失败列 |
 | `companion_affinity` | `feeling_clause`、`feeling_clause_at`；数值是关系，不是人 |
 | `companion_affinity_events` | `context` |
+| `chat_sessions` | `metadata` 里的 `voice_bootstrap` 键：语音会话冻结的观念、记忆与关系弧线的副本。行的其余部分保留。 |
 
 **写入：** 向 `engine.user_erasures (user_id, erased_at)` upsert 一行，它为两条用户抹除路由供数据，也标记该用户已不在（见下）。
 
@@ -355,11 +367,11 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 0，并把 `erased_at` 往前移，让错过第一次的镜像在删除流上再次收到通知。
 - **顺序。** 在删除该用户的 session 或角色实例**之前**调用。场景状态、角色之间的关系和关系扫描的表只以实例为键，所以只有实例行还在时才够得着它们。
-- **抹除守得住。** `engine.user_erasures` 里有的用户就是已不在的用户。从第一次调用起，引擎不再为该用户写入观念、记忆、关系扫描、fame，以及存下的地方和穿着，也不新建好感度行；两个回填（`backfill-dreaming`、`backfill-views`）都不读他留下的聊天历史。所以保留聊天历史的部署不会把抹掉的数据重新生成出来，无论回填或清扫器什么时候再跑。该用户之后发来的消息照常回复，后处理不派生任何东西，也不发起模型调用。那一轮的审计行（`companion_decision_events`、场景主管的 `chat_scene_events` 行、画图与识图事件）照常写入，再调用一次抹除即可清空。墓碑提交时链还在跑的场景秘书不写行。[视频提示词路由](api-reference.zh.md#post-v2compsessionsession_idmessagemessage_idvideocompose)不为已抹除的用户启动任务（`404`），当时还在跑的任务也不会关闭它的行。
+- **抹除守得住。** `engine.user_erasures` 里有的用户就是已不在的用户。从第一次调用起，引擎不再为该用户写入观念、记忆、关系扫描、fame、存下的地方和穿着，以及语音 bootstrap，也不新建好感度行；两个回填（`backfill-dreaming`、`backfill-views`）都不读他留下的聊天历史。所以保留聊天历史的部署不会把抹掉的数据重新生成出来，无论回填或清扫器什么时候再跑。该用户之后发来的消息照常回复，后处理不派生任何东西，也不发起模型调用。语音轮用它在内存里拼好的 bootstrap 回复，这份 bootstrap 不会存下来。那一轮的审计行（`companion_decision_events`、场景主管的 `chat_scene_events` 行、画图与识图事件）照常写入，再调用一次抹除即可清空。墓碑提交时链还在跑的场景秘书不写行。[视频提示词路由](api-reference.zh.md#post-v2compsessionsession_idmessagemessage_idvideocompose)不为已抹除的用户启动任务（`404`），当时还在跑的任务也不会关闭它的行。
 - **永久。** 没有任何路由能撤销抹除。要让某个用户回来，只能由运维方删除 `engine.user_erasures` 里他的那一行。
-- **进行中的写入。** 已经拿到 session 锁的受保护写入会先完成，之后的删除会连它写下的一起带走。进行中的观念读取写不回观念：只有该用户的 `user_metadata` 行上还是它的认领时，它才写入，而抹除先删这一行，再删观念。仍然敞开的只有一条语句的宽度：一次写入的检查恰好在墓碑提交之前开始。调用前先停掉该用户的流量可以避开它，再调用一次抹除会删掉这样的行；此后不会再有新的写入。
+- **进行中的写入。** 已经拿到 session 锁的受保护写入会先完成，之后的删除会连它写下的一起带走。进行中的观念读取写不回观念：只有该用户的 `user_metadata` 行上还是它的认领时，它才写入，而抹除先删这一行，再删观念。墓碑提交之后才写 bootstrap 的语音轮，什么都存不下。仍然敞开的只有一条语句的宽度：一次写入的检查恰好在墓碑提交之前开始。调用前先停掉该用户的流量可以避开它，再调用一次抹除会删掉它写下的内容；此后不会再有新的写入。
 - **调用失败。** 如果一次调用在第一个事务之后失败，墓碑已经在了：再调用一次即可把抹除做完。
-- **不触碰。** 聊天历史（`chat_messages`、session、实例）属于调用方自己的删除流程，语音会话冻结在 `chat_sessions.metadata` 里的行也在其中。`view_extraction_events` 与 `relationship_scan_events` 只有计数和 id，保持原样。
+- **不触碰。** 聊天历史（`chat_messages`、session、实例）属于调用方自己的删除流程，上面的 `voice_bootstrap` 键除外。`view_extraction_events` 与 `relationship_scan_events` 只有计数和 id，保持原样。
 
 之后新增的、带用户归属的表，会在新增它的那次改动里加入抹除。
 
@@ -438,7 +450,7 @@ ORDER BY e.created_at DESC;
 eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 ```
 
-部署加上这个段时，已有的历史由这个子命令处理。它需要迁移 `0106` 的 schema，配置里也要有这个段。`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。
+部署加上这个段时，已有的历史由这个子命令处理。它需要迁移 `0106` 与 `0108` 的 schema，配置里也要有这个段。`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。
 
 | 命令 | 做什么 | 模型调用 |
 |------|--------|----------|
@@ -463,7 +475,8 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - 归档一段关系后，从中读出的句子留在列表里。
 - 证据减少或规则改变之后，导出的 `level` 会滞后，直到镜像从头重新遍历。
 - 一次触发只运行一次，所以不做回填时，很长的历史追得很慢。
-- 语音通话发送的是第一轮冻结的观念，包括之后被删除的。
+- 语音通话一直使用第一轮冻结的观念，直到通话结束。删除观念影响不到正在进行的通话。
+- 删除之前打的、还没读过的行，可能让已删除的观念回来。
 
 ## 源码
 
@@ -481,6 +494,7 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-server/src/routes/user_rows.rs` —— 用户本人的列表与删除
 - `crates/eros-engine-server/src/routes/svc.rs` —— `/svc/v1/*` 各子树
 - `crates/eros-engine-server/src/backfill.rs` —— `backfill-views`
-- `crates/eros-engine-store/migrations/0106_user_views.sql`
+- `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
+- `crates/eros-engine-store/migrations/0106_user_views.sql`，以及加入 `views_presses_after` 的 `0108`
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
 - 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)

@@ -96,7 +96,7 @@ In a replay on a production deployment, `low`, `mid` and `high` views showed up 
 
 ## Extraction
 
-One reader works per user, across every persona. Its state is three columns of the user's `engine.user_metadata` row: `views_read_through` (the cursor, a timestamp), `views_claimed_at` (the run in flight) and `views_failures` (failed runs in a row). Unread lines are counted from the cursor; no count is stored.
+One reader works per user, across every persona. Its state is four columns of the user's `engine.user_metadata` row: `views_read_through` (the cursor, a timestamp), `views_claimed_at` (the run in flight), `views_failures` (failed runs in a row) and `views_presses_after` (when the owner last deleted a view, `NULL` if never). Unread lines are counted from the cursor; no count is stored.
 
 ### What is read
 
@@ -152,8 +152,9 @@ A run reads the oldest `batch_lines` unread lines, and every further line that s
 A press of an action button without text is not a line, and one press says little. Repeated presses are counted into one line per action in fixed wording.
 
 - **Counted actions:** `touch`, `lick`, `french_kiss`, `tease`, `ask_massage`, `strip`, `ask_strip`, `ask_wear` in `lingerie` or `sexy_pajamas`, `sex_together`, `body_wash_together`, `hot_tub_together`.
-- **A habit** is at least 5 presses of one action on at least 2 UTC days within the last 60 days, over every session of the user. Presses sent with text count too.
-- Habits are counted again for every run. The cursor does not apply to them.
+- **A habit** is at least 5 presses of one action on at least 2 UTC days, over every session of the user. Presses sent with text count too.
+- **The window** starts 60 days back, or at the moment the owner last [deleted a view](#deleting-a-view-a-message-a-relationship), whichever is later. A press at or before that moment is not counted. The delete restarts the count of every habit of that user, not only of the one behind the view.
+- Habits are counted again for every run within that window. The cursor does not apply to them.
 - A habit whose presses all lie in archived sessions is not shown.
 - An operation that cites a habit gets evidence on the first press of each persona and day, always `weak`, whatever strength the model gave. Presses alone never make a view `high`.
 
@@ -248,7 +249,7 @@ A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]` se
 
 The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. Each turn of the call then sends those lines, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit.
 
-The frozen lines do not follow later changes. A view revised or deleted during a call is still sent by that call as it was frozen.
+The frozen lines do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call; an [erase](#erasure) removes it.
 
 ### The owner's list
 
@@ -316,7 +317,17 @@ Views have a secret of their own because `world` holds political and religious p
 | A relationship is archived | The evidence of its sessions goes | **Stays** |
 | The user is [erased](#erasure) | Deleted with the views | Deleted. The user's own tombstone is written, and none per view. |
 
-**Deleting a view** answers `204`, or `404` for an id that is not a view of this user, one already deleted included. The chat lines behind it stay. The cursor does not move back, so typed lines already read are not read again. If the reader adds the same view again, it is a new row with a new id.
+**Deleting a view** answers `204`, or `404` for an id that is not a view of this user, one already deleted included. The chat lines behind it stay. The delete also stamps `views_presses_after`, which restarts the count of [button habits](#button-habits). An eviction, a merge, an archive and a deleted message do not.
+
+| After the delete | Can it bring the view back? |
+|---|---|
+| Lines typed after the delete | Yes |
+| Lines typed before the delete and not read yet | Yes. They are still read. |
+| Presses made after the delete | Yes, once there are enough of them to make a habit. |
+| Lines already read | No. The cursor does not move back. |
+| Presses made before the delete | No. They are not counted again. |
+
+A view that comes back is a new row with a new id. A voice call in progress keeps sending the deleted view until it ends ([Voice](#voice)).
 
 **Archiving a relationship does not remove what was learned in it.** The prompt and the owner's list compute their levels from the evidence that is left. The sentence stays: a view that rested on that relationship alone is listed as `past`, enters no prompt, and remains in the owner's list and in the export until the owner deletes it or it is evicted. A view that other personas support stays in use at whatever level they give it. Evidence on the lines of a group session is not touched by archiving a relationship.
 
@@ -330,7 +341,7 @@ Neither a deleted message nor an archive moves `updated_at`, so an [exported lev
 
 | Table | Scope |
 |-------|-------|
-| `user_metadata` (the user's [fame](affinity-model.md#fame) and the views reader's cursor; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view), `companion_insights_snapshot` | `user_id` |
+| `user_metadata` (the user's [fame](affinity-model.md#fame) and the views reader's state; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view), `companion_insights_snapshot` | `user_id` |
 | `companion_memories` | `user_id` (shared and private layers) |
 | `world_memories`, `world_states`, `world_enrollments`, `world_posts` (comments go with their post), `persona_story_insights`, `persona_story_memories`, `persona_story_events` | `owner_uid` |
 | `persona_philia_events`, `persona_philias`, `persona_friths` ([relations between her personas](world-system.md#relations-between-personas)) | the user's persona instances |
@@ -348,6 +359,7 @@ Neither a deleted message nor an archive moves `updated_at`, so an [exported lev
 | `chat_scene_events` | `scene`, `payload` (scoped through the user's persona instances); the row keeps its failure columns |
 | `companion_affinity` | `feeling_clause`, `feeling_clause_at`; the numbers are the relationship, not the person |
 | `companion_affinity_events` | `context` |
+| `chat_sessions` | The `voice_bootstrap` key of `metadata`: the copy of views, memories and the relationship's arc a voice session froze. The rest of the row stays. |
 
 **Written:** an upsert into `engine.user_erasures (user_id, erased_at)`, which feeds both user-erasure routes and marks the user as gone (below).
 
@@ -355,11 +367,11 @@ The response is `{user_id, erased_at, deleted: {table: n}, blanked: {table: n}}`
 
 - **Idempotent.** A repeat reports what it still found, 0 everywhere when nothing is left, and moves `erased_at` forward, which re-announces the erasure on the deletion streams for a mirror that missed the first.
 - **Order.** Call it **before** deleting the user's sessions or persona instances. The scene state, the relations between personas and the relationship scan's tables key on the instance alone, so they are reachable only while the instance row exists.
-- **The erasure holds.** A user in `engine.user_erasures` is gone. From the first call on, the engine writes no view, memory, relationship scan, fame, stored place or stored outfit for that user and creates no affinity row, and the two backfills (`backfill-dreaming`, `backfill-views`) leave their chat history unread. A deployment that keeps the chat history therefore does not get the erased data back, whenever a backfill or a sweeper next runs. A turn the user still sends is answered; its post-processing derives nothing and makes no model call. That turn's audit rows (`companion_decision_events`, the scene director's `chat_scene_events` row, the image and vision events) are written as for any turn, and a repeat call blanks them. A scene secretary whose chain was running when the tombstone committed writes no row. The [video prompt routes](api-reference.md#post-v2compsessionsession_idmessagemessage_idvideocompose) start no job for an erased user (`404`), and a job that was running does not close its row.
+- **The erasure holds.** A user in `engine.user_erasures` is gone. From the first call on, the engine writes no view, memory, relationship scan, fame, stored place, stored outfit or voice bootstrap for that user and creates no affinity row, and the two backfills (`backfill-dreaming`, `backfill-views`) leave their chat history unread. A deployment that keeps the chat history therefore does not get the erased data back, whenever a backfill or a sweeper next runs. A turn the user still sends is answered; its post-processing derives nothing and makes no model call. A voice turn is answered from the bootstrap it built in memory, which is not stored. That turn's audit rows (`companion_decision_events`, the scene director's `chat_scene_events` row, the image and vision events) are written as for any turn, and a repeat call blanks them. A scene secretary whose chain was running when the tombstone committed writes no row. The [video prompt routes](api-reference.md#post-v2compsessionsession_idmessagemessage_idvideocompose) start no job for an erased user (`404`), and a job that was running does not close its row.
 - **Permanent.** No route undoes an erasure. Readmitting a user is an operator deleting their row from `engine.user_erasures`.
-- **Writes in flight.** A guarded write that holds its session lock finishes before the deletes, which then take what it left. A views run in flight cannot write a view back: it writes only while the user's `user_metadata` row carries its claim, and the erase deletes that row before the views. What stays open is one statement wide: a write whose check began just before the tombstone committed. Stopping the user's traffic first avoids it, and a repeat call removes such a row; nothing can write another.
+- **Writes in flight.** A guarded write that holds its session lock finishes before the deletes, which then take what it left. A views run in flight cannot write a view back: it writes only while the user's `user_metadata` row carries its claim, and the erase deletes that row before the views. A voice turn that reaches the write of its bootstrap after the tombstone stores none. What stays open is one statement wide: a write whose check began just before the tombstone committed. Stopping the user's traffic first avoids it, and a repeat call removes what it wrote; nothing can write more.
 - **A failed call.** If a call fails after its first transaction, the tombstone is already in place: repeat the call to complete the erasure.
-- **Not touched.** Chat history (`chat_messages`, sessions, instances) belongs to the caller's own deletion flow. That includes the lines a voice session froze in `chat_sessions.metadata`. `view_extraction_events` and `relationship_scan_events` hold counts and ids only and are left as they are.
+- **Not touched.** Chat history (`chat_messages`, sessions, instances) belongs to the caller's own deletion flow, except for the `voice_bootstrap` key above. `view_extraction_events` and `relationship_scan_events` hold counts and ids only and are left as they are.
 
 A table added later that carries a user attribution joins the erase in the change that adds it.
 
@@ -438,7 +450,7 @@ These variables set the sweeper:
 eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 ```
 
-The subcommand handles the history a deployment already has when it adds the section. It needs the schema of migration `0106` and the section in its configuration. `serve` never starts it, and it does not read `VIEW_EXTRACTION_DISABLED`.
+The subcommand handles the history a deployment already has when it adds the section. It needs the schema of migrations `0106` and `0108` and the section in its configuration. `serve` never starts it, and it does not read `VIEW_EXTRACTION_DISABLED`.
 
 | Command | What it does | Model calls |
 |---------|--------------|-------------|
@@ -463,7 +475,8 @@ The subcommand handles the history a deployment already has when it adds the sec
 - An archived relationship leaves its sentences on the list.
 - An exported `level` lags after evidence goes and after a change of the rule, until the mirror walks the stream again.
 - One trigger makes one run, so a long history catches up slowly without a backfill.
-- A voice call sends the views frozen at its first turn, deleted ones included.
+- A voice call keeps the views its first turn froze until it ends. Deleting a view does not reach a call in progress.
+- A deleted view can come back from lines that were typed before the delete and had not been read yet.
 
 ## Source
 
@@ -481,6 +494,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 - `crates/eros-engine-server/src/routes/user_rows.rs` — the owner's list and delete
 - `crates/eros-engine-server/src/routes/svc.rs` — the `/svc/v1/*` sub-trees
 - `crates/eros-engine-server/src/backfill.rs` — `backfill-views`
-- `crates/eros-engine-store/migrations/0106_user_views.sql`
+- `crates/eros-engine-store/src/chat.rs` — `set_voice_bootstrap`, `action_presses`
+- `crates/eros-engine-store/migrations/0106_user_views.sql`, and `0108` for `views_presses_after`
 - `examples/model_config.d/views.toml` — `[tasks.view_extraction]`
 - Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)
