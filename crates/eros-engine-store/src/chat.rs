@@ -272,6 +272,17 @@ pub struct ChatRepo<'a> {
     pub pool: &'a PgPool,
 }
 
+/// [`ChatRepo::label_needs`]'s write: `$2` replaces `metadata.needs` on the
+/// user row `$1` while that value is still `$3` and no later user row of the
+/// session exists.
+const LABEL_NEEDS_UPDATE: &str = "UPDATE engine.chat_messages m \
+        SET metadata = jsonb_set(m.metadata, '{needs}', $2) \
+      WHERE m.id = $1 AND m.role = 'user' \
+        AND m.metadata -> 'needs' = $3::jsonb \
+        AND NOT EXISTS (SELECT 1 FROM engine.chat_messages u \
+                         WHERE u.session_id = m.session_id AND u.role = 'user' \
+                           AND (u.sent_at, u.id) > (m.sent_at, m.id))";
+
 impl<'a> ChatRepo<'a> {
     /// Create a new (text-channel) chat session for `user_id` × `instance_id`.
     pub async fn create_session(
@@ -741,9 +752,10 @@ impl<'a> ChatRepo<'a> {
 
     /// Apply `label` to the state stored on the user row `user_message_id`,
     /// as of that row's `sent_at`, keeping its marks. Writes only while no
-    /// later user row of the session exists. `false` when nothing was
-    /// written: such a row exists, or the row is unknown, not a user's or
-    /// holds no state.
+    /// later user row of the session exists, over the `metadata.needs` it
+    /// read. `false` when nothing was written: such a row exists, the state
+    /// already holds a label made at `sent_at`, the value changed under two
+    /// attempts, or the row is unknown, not a user's or holds no state.
     pub async fn label_needs(
         &self,
         user_message_id: Uuid,
@@ -751,35 +763,41 @@ impl<'a> ChatRepo<'a> {
     ) -> Result<bool, sqlx::Error> {
         use eros_engine_core::needs::{snapshot_json, stored, Stored};
 
-        let row: Option<(Option<serde_json::Value>, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT metadata -> 'needs', sent_at FROM engine.chat_messages \
-              WHERE id = $1 AND role = 'user'",
-        )
-        .bind(user_message_id)
-        .fetch_optional(self.pool)
-        .await?;
-        let Some((Some(needs), sent_at)) = row else {
-            return Ok(false);
-        };
-        let Some(Stored::State(state, marks)) = stored(&needs) else {
-            return Ok(false);
-        };
-        let labelled = eros_engine_core::drives::apply_label(&state, label, sent_at);
-        // No transaction around the read: a message stored in between has
-        // already read the state, and later turns read the newest row's.
-        let done = sqlx::query(
-            "UPDATE engine.chat_messages m \
-                SET metadata = jsonb_set(m.metadata, '{needs}', $2) \
-              WHERE m.id = $1 AND m.role = 'user' \
-                AND NOT EXISTS (SELECT 1 FROM engine.chat_messages u \
-                                 WHERE u.session_id = m.session_id AND u.role = 'user' \
-                                   AND (u.sent_at, u.id) > (m.sent_at, m.id))",
-        )
-        .bind(user_message_id)
-        .bind(snapshot_json(&labelled, &marks))
-        .execute(self.pool)
-        .await?;
-        Ok(done.rows_affected() > 0)
+        // A second attempt reads the row again: its value may have changed.
+        for _ in 0..2 {
+            // The text is what the write compares: a `Value` read back does
+            // not always serialize to the number stored.
+            type Row = (Option<serde_json::Value>, Option<String>, DateTime<Utc>);
+            let row: Option<Row> = sqlx::query_as(
+                "SELECT metadata -> 'needs', (metadata -> 'needs')::text, sent_at \
+                   FROM engine.chat_messages WHERE id = $1 AND role = 'user'",
+            )
+            .bind(user_message_id)
+            .fetch_optional(self.pool)
+            .await?;
+            let Some((Some(needs), Some(read), sent_at)) = row else {
+                return Ok(false);
+            };
+            let Some(Stored::State(state, marks)) = stored(&needs) else {
+                return Ok(false);
+            };
+            if state.labels.iter().any(|l| l.at == sent_at) {
+                return Ok(false);
+            }
+            let labelled = eros_engine_core::drives::apply_label(&state, label, sent_at);
+            // No transaction around the read: a message stored in between has
+            // already read the state, and later turns read the newest row's.
+            let done = sqlx::query(LABEL_NEEDS_UPDATE)
+                .bind(user_message_id)
+                .bind(snapshot_json(&labelled, &marks))
+                .bind(read)
+                .execute(self.pool)
+                .await?;
+            if done.rows_affected() > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The newest snapshot of `instance_id`, across its sessions: strictly
@@ -8440,6 +8458,91 @@ mod tests {
         assert_eq!(metadata_of(&pool, reply).await, meta);
 
         assert!(!repo.label_needs(Uuid::new_v4(), Label::Cold).await.unwrap());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_applies_a_label_once(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let meta = json!({"needs": snapshot_json(&State::at_rest(0), &Default::default())});
+        let id = insert_user_row(&pool, s.id, "2026-12-01T10:00:00Z", meta, None).await;
+        let text = || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT metadata::text FROM engine.chat_messages WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+        };
+
+        assert!(repo.label_needs(id, Label::Cold).await.unwrap());
+        let first = text().await.unwrap();
+        assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+        assert!(!repo.label_needs(id, Label::Hostile).await.unwrap());
+        assert_eq!(text().await.unwrap(), first);
+    }
+
+    /// A stored state is matched as written: its values are not all short
+    /// decimals.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_labels_a_state_of_long_decimals(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        for i in 1..=200_u32 {
+            let mut state = State::at_rest(0);
+            let x = f64::from(i);
+            state.base.social = x.sqrt().fract();
+            state.base.emotional = (x * 0.7).sin().abs();
+            state.mood.social = x.ln_1p().fract();
+            state.mood.emotional = 1.0 / (x + 2.0);
+            let meta = json!({"needs": snapshot_json(&state, &Default::default())});
+            // Each row is the newest user row when it is labelled.
+            let sent = format!("2026-12-01T10:{:02}:{:02}Z", i / 60, i % 60);
+            let id = insert_user_row(&pool, s.id, &sent, meta, None).await;
+            assert!(repo.label_needs(id, Label::Cold).await.unwrap(), "row {i}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_does_not_overwrite_a_needs_value_changed_under_it(pool: PgPool) {
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let s1 = snapshot(0.25)["needs"].clone();
+        let mut s2 = s1.clone();
+        s2["voiced"] = json!({"social": 1});
+        assert_ne!(s1, s2);
+        let id = insert_user_row(
+            &pool,
+            s.id,
+            "2026-12-01T10:00:00Z",
+            json!({ "needs": s1 }),
+            None,
+        )
+        .await;
+        sqlx::query("UPDATE engine.chat_messages SET metadata = $2 WHERE id = $1")
+            .bind(id)
+            .bind(json!({ "needs": s2 }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let new = snapshot(0.75)["needs"].clone();
+        let write = |expected: &serde_json::Value| {
+            sqlx::query(LABEL_NEEDS_UPDATE)
+                .bind(id)
+                .bind(new.clone())
+                .bind(expected.to_string())
+                .execute(&pool)
+        };
+
+        assert_eq!(write(&s1).await.unwrap().rows_affected(), 0);
+        assert_eq!(metadata_of(&pool, id).await["needs"], s2);
+        assert_eq!(write(&s2).await.unwrap().rows_affected(), 1);
+        assert_eq!(metadata_of(&pool, id).await["needs"], new);
     }
 
     /// A stored state whose `social` is `base`.
