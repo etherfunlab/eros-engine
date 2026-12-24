@@ -229,11 +229,6 @@ async fn run_server() -> Result<()> {
     // Cloned because the next line moves `state` into the router.
     tokio::spawn(crate::pipeline::dreaming::sweeper(state.clone()));
 
-    // human_insights_snapshot sweeper. Returns immediately when
-    // SNAPSHOT_DISABLED=1 or the cron expression fails to parse, so the
-    // chat path is unaffected by snapshot misconfig.
-    tokio::spawn(crate::pipeline::snapshot::sweeper(state.clone()));
-
     // World Memories director sweeper. Inert when WORLD_DISABLED=1/true or
     // [tasks.world_director] is absent/blank (spec §2.1).
     tokio::spawn(crate::pipeline::world::sweeper(state.clone()));
@@ -247,19 +242,10 @@ async fn run_server() -> Result<()> {
     // 2026-08-20-async-chat-endpoint-design). Inert when CHAT_QUEUE_DISABLED.
     tokio::spawn(crate::pipeline::chat_queue::worker(state.clone()));
 
-    // Profile rebuild sweeper: regenerates the derived profile for users whose
-    // new facts have sat idle. Inert when PROFILE_REBUILD_DISABLED=1 or tick=0.
-    tokio::spawn(crate::pipeline::profile_rebuild::sweeper(state.clone()));
-
     // Views-reader sweeper: reads the unread lines of users gone idle. Inert
     // when VIEW_EXTRACTION_DISABLED=1, tick=0 or [tasks.view_extraction] is
     // absent.
     tokio::spawn(crate::pipeline::view_extraction::sweeper(state.clone()));
-
-    // Fact-group sweeper: embeds new ledger facts and places each into the
-    // group of an earlier fact it restates. Inert when FACT_GROUPING_DISABLED=1
-    // or tick=0.
-    tokio::spawn(crate::pipeline::fact_groups::sweeper(state.clone()));
 
     let app: Router = open_router
         .with_state(state)

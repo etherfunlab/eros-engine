@@ -1222,12 +1222,6 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         // Voice ingestion ON in tests — matches the production default.
         dreaming_voice_disabled: false,
         openrouter_usage_hidden_keys: std::collections::HashSet::new(),
-        // Snapshot sweeper disabled in tests — same rationale as dreaming.
-        snapshot: crate::state::SnapshotConfig {
-            disabled: true,
-            cron: "0 0 23 * * *".into(),
-            tz: chrono_tz::Asia::Singapore,
-        },
         prompt_log_dir: None,
         // Echo cancellation ON in tests — matches the production default.
         chat_echo_cancellation_disabled: false,
@@ -1245,9 +1239,7 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         user_erase: crate::state::UserEraseConfig::default(),
         genome_write: crate::state::GenomeWriteConfig::default(),
         masters: crate::state::MasterSecrets::default(),
-        profile_rebuild: crate::state::parse_profile_rebuild_config(None, None, None, None),
         view_extraction: crate::state::parse_view_extraction_config(None, None, None),
-        fact_grouping: crate::state::parse_fact_grouping_config(None, None, None, None),
     }
 }
 

@@ -5,9 +5,8 @@
 //! One scan window shows most repeated actions once, so a model asked to find
 //! a habit there guesses from a single press. The presses are stored on the
 //! user's messages and counted here into lines of numbers, worded by a
-//! template. Two readers take them: the kinks call of the profile rebuild, and
-//! the reader of views, which may cite a line and so the presses behind it.
-//! Nothing is stored here.
+//! template. The reader of views takes them, and may cite a line and so the
+//! presses behind it. Nothing is stored here.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -20,7 +19,7 @@ use eros_engine_store::chat::StoredPress;
 
 use crate::prompt::{action_from_metadata, action_response_from_metadata};
 
-/// How far back presses count. `KINKS_HABITS_BLOCK` names the number.
+/// How far back presses count.
 const WINDOW_DAYS: i64 = 60;
 /// A habit is at least this many presses,
 const MIN_PRESSES: usize = 5;
@@ -83,17 +82,8 @@ pub(crate) struct Habit {
     pub(crate) presses: Vec<usize>,
 }
 
-/// One line per habit, most presses first; empty when there is none.
-/// `presses` are the user's, oldest first, none older than [`since`].
-pub(crate) fn habit_lines(presses: &[StoredPress]) -> String {
-    habits(presses)
-        .iter()
-        .map(|habit| format!("- {}", habit.text))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The habits, most presses first. `presses` as [`habit_lines`] takes them.
+/// The habits, most presses first; empty when there is none. `presses` are the
+/// user's, oldest first, none older than [`since`].
 pub(crate) fn habits(presses: &[StoredPress]) -> Vec<Habit> {
     let mut counts: HashMap<&'static str, Count> = HashMap::new();
     let mut pressed_later: HashSet<(Uuid, &'static str)> = HashSet::new();
@@ -203,6 +193,15 @@ mod tests {
             sent_at: format!("2026-12-{day:02}T10:00:00Z").parse().unwrap(),
             metadata: serde_json::json!({ "action": action }),
         }
+    }
+
+    /// One bullet per habit, most presses first; empty when there is none.
+    fn habit_lines(presses: &[StoredPress]) -> String {
+        habits(presses)
+            .iter()
+            .map(|habit| format!("- {}", habit.text))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn kind(kind: &str, response: &str) -> serde_json::Value {
@@ -392,10 +391,5 @@ mod tests {
         ] {
             assert!(!counted(a.clone()), "{a}");
         }
-    }
-
-    #[test]
-    fn the_window_is_what_the_prompt_says() {
-        assert!(crate::prompt::KINKS_HABITS_BLOCK.contains(&format!("近 {WINDOW_DAYS} 天")));
     }
 }
