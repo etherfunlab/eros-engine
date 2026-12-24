@@ -205,7 +205,10 @@ pub fn confidence(evidence: &[Evidence], rule: &Rule) -> Confidence {
         let level = if (net as u32) < rule.mid_from {
             Level::Low
         } else if net as u32 >= rule.high_from
-            && f64::from(support.strong) >= rule.high_strong_share * f64::from(support.scenes)
+            // The tolerance keeps a share met exactly from losing to the
+            // product's rounding: 0.14 of 100 is 14.000000000000002.
+            && f64::from(support.strong) + 1e-9
+                >= rule.high_strong_share * f64::from(support.scenes)
         {
             Level::High
         } else {
@@ -255,6 +258,8 @@ impl Cited {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredView {
     pub id: Uuid,
+    pub category: Category,
+    pub statement: String,
     pub evidence: Vec<Cited>,
 }
 
@@ -313,6 +318,8 @@ pub struct Checked {
 /// A view as the reply so far leaves it.
 struct Held {
     view: ViewRef,
+    category: Category,
+    statement: String,
     evidence: Vec<Cited>,
 }
 
@@ -374,12 +381,15 @@ impl Draft<'_> {
         let pieces = self.pieces(&op["lines"], strength, stance).ok_or("lines")?;
         let statement = match kind {
             "add" | "revise" => {
-                let statement = op["statement"].as_str().map(str::trim).unwrap_or_default();
+                let statement = one_line(op["statement"].as_str().unwrap_or_default());
                 let length = statement.chars().count();
-                if length == 0 || length > self.limits.statement_max_chars {
+                if length == 0
+                    || length > self.limits.statement_max_chars
+                    || statement.contains(char::is_control)
+                {
                     return Err("statement");
                 }
-                statement.to_string()
+                statement
             }
             _ => String::new(),
         };
@@ -389,16 +399,26 @@ impl Draft<'_> {
                 .as_str()
                 .and_then(Category::parse)
                 .ok_or("category")?;
+            if self
+                .views
+                .iter()
+                .flatten()
+                .any(|held| held.category == category && held.statement == statement)
+            {
+                return Err("duplicate");
+            }
             self.make_room()?;
             let new = self.adds;
             self.adds += 1;
             self.checked.writes.push(Write::Add {
                 new,
                 category,
-                statement,
+                statement: statement.clone(),
             });
             self.views.push(Some(Held {
                 view: ViewRef::New(new),
+                category,
+                statement,
                 evidence: Vec::new(),
             }));
             self.cite(self.views.len() - 1, pieces);
@@ -425,6 +445,9 @@ impl Draft<'_> {
                         kept.take(piece);
                     }
                 }
+            }
+            if let Some(held) = self.views[index].as_mut() {
+                held.statement.clone_from(&statement);
             }
             self.checked.writes.push(Write::Revise { view, statement });
         }
@@ -526,6 +549,11 @@ impl Draft<'_> {
     }
 }
 
+/// `text` with every run of whitespace, newlines included, as one space.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Checks each operation of a reader's reply on its own and returns the writes
 /// of those that pass. View number `n` is `views[n - 1]`. Line numbers count the
 /// typed `lines` from 1, then the `habits`, each the presses behind one habit
@@ -549,6 +577,8 @@ pub fn check(
             .map(|v| {
                 Some(Held {
                     view: ViewRef::Stored(v.id),
+                    category: v.category,
+                    statement: v.statement.clone(),
                     evidence: v.evidence.clone(),
                 })
             })
@@ -634,6 +664,8 @@ mod tests {
     fn view(n: u128, evidence: Vec<Cited>) -> StoredView {
         StoredView {
             id: view_id(n),
+            category: Category::Love,
+            statement: format!("stored {n}"),
             evidence,
         }
     }
@@ -792,6 +824,79 @@ mod tests {
         four[0].strength = Weak;
         four[2].strength = Weak;
         assert_eq!(confidence(&four, &no_share).level, Level::High);
+    }
+
+    #[test]
+    fn a_share_met_exactly_is_met() {
+        let scenes = |total: u32, strong: u32| -> Vec<Evidence> {
+            (0..total)
+                .map(|i| Evidence {
+                    persona: Uuid::from_u128(u128::from(i)),
+                    day: date(1),
+                    strength: if i < strong { Strong } else { Weak },
+                    stance: Support,
+                })
+                .collect()
+        };
+        for (total, strong, share) in [(100, 14, 0.14), (25, 7, 0.28)] {
+            let rule = Rule {
+                high_strong_share: share,
+                ..R
+            };
+            let level = |n| confidence(&scenes(total, n), &rule).level;
+            assert_eq!(level(strong), Level::High, "{share}");
+            assert_eq!(level(strong - 1), Level::Mid, "{share}");
+        }
+    }
+
+    #[test]
+    fn a_statement_is_one_clean_line() {
+        let lines = [line(1, 'a', 1)];
+        let run = |statement: &str| {
+            check(
+                &[],
+                &lines,
+                &[],
+                &ops(json!([add(statement, json!([1]))])),
+                &R,
+                &L,
+            )
+        };
+        let spaced = run("  先\n\n说\t出口  ");
+        assert_eq!(spaced.writes[0], added(0, "先 说 出口"));
+        // The length is that of the collapsed statement.
+        let long = format!("{}{}{}", "长".repeat(30), " \n".repeat(20), "长".repeat(29));
+        assert_eq!(run(&long).applied, counts(&[("add", 1)]));
+        for bad in ["甲\u{0}乙", "甲\u{1b}乙", "甲\u{7f}"] {
+            assert_eq!(run(bad).rejected, counts(&[("statement", 1)]), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_duplicate_add_is_rejected() {
+        let lines = [line(1, 'a', 1)];
+        let twice = ops(json!([add("甲", json!([1])), add(" 甲\n", json!([1]))]));
+        let checked = check(&[], &lines, &[], &twice, &R, &L);
+        assert_eq!(
+            checked.writes,
+            [added(0, "甲"), cite(ViewRef::New(0), 1, Support, Weak)]
+        );
+        assert_eq!(checked.applied, counts(&[("add", 1)]));
+        assert_eq!(checked.rejected, counts(&[("duplicate", 1)]));
+
+        let views = [view(1, vec![])];
+        let again = ops(json!([add("stored 1", json!([1]))]));
+        let checked = check(&views, &lines, &[], &again, &R, &L);
+        assert!(checked.writes.is_empty());
+        assert_eq!(checked.rejected, counts(&[("duplicate", 1)]));
+
+        // The same words under another category are another view.
+        let other = ops(json!([{
+            "op": "add", "category": "life", "statement": "stored 1",
+            "strength": "weak", "lines": [1],
+        }]));
+        let checked = check(&views, &lines, &[], &other, &R, &L);
+        assert_eq!(checked.applied, counts(&[("add", 1)]));
     }
 
     #[test]

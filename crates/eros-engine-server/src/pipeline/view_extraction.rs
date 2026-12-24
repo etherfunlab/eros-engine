@@ -14,7 +14,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use eros_engine_core::views::{check, Cited, Limits, Line, StoredView};
+use eros_engine_core::views::{check, Category, Cited, Limits, Line, StoredView};
 use eros_engine_llm::model_config::VIEW_EXTRACTION_TASK;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::chat::ChatRepo;
@@ -127,6 +127,8 @@ fn stored_views(views: &[ViewRow], evidence: &[EvidenceRow]) -> Vec<StoredView> 
         .iter()
         .map(|view| StoredView {
             id: view.id,
+            category: Category::parse(&view.category).expect("the table checks the category"),
+            statement: view.statement.clone(),
             evidence: cited.remove(&view.id).unwrap_or_default(),
         })
         .collect()
