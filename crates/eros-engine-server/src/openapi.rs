@@ -7,7 +7,9 @@ use utoipa::{Modify, OpenApi};
 
 use crate::auth::middleware::CALLER_SECRET_HEADER;
 use crate::routes::genomes::GENOME_SECRET_HEADER;
-use crate::routes::svc::{ERASE_SECRET_HEADER, EXPORT_SECRET_HEADER, FACTS_SECRET_HEADER};
+use crate::routes::svc::{
+    ERASE_SECRET_HEADER, EXPORT_SECRET_HEADER, FACTS_SECRET_HEADER, VIEWS_SECRET_HEADER,
+};
 
 /// Registers the security schemes used by handlers:
 ///   - `bearer` — Supabase JWT, attached to /comp/* and /bff/* routes
@@ -15,6 +17,7 @@ use crate::routes::svc::{ERASE_SECRET_HEADER, EXPORT_SECRET_HEADER, FACTS_SECRET
 ///     deployment sets `CALLER_SECRET`; declared once, not per route
 ///   - `insights_export_secret` — `x-insights-export-secret` header, the insights /svc/v1/* routes
 ///   - `facts_export_secret` — `x-facts-export-secret` header, the facts /svc/v1/* routes
+///   - `views_export_secret` — `x-views-export-secret` header, the views /svc/v1/* routes
 ///   - `user_erase_secret` — `x-user-erase-secret` header, the user-erase /svc/v1/* routes
 ///   - `genome_write_secret` — `x-genome-write-secret` header, the genome-write /svc/v1/* routes
 ///
@@ -59,6 +62,14 @@ impl Modify for SecurityAddon {
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
                 FACTS_SECRET_HEADER,
                 "Shared secret for the facts export sub-tree; FACTS_EXPORT_SECRET on the \
+                 deployment. SUPER_SECRET or ADMIN_SECRET is accepted in its place",
+            ))),
+        );
+        components.add_security_scheme(
+            "views_export_secret",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                VIEWS_SECRET_HEADER,
+                "Shared secret for the views export sub-tree; VIEWS_EXPORT_SECRET on the \
                  deployment. SUPER_SECRET or ADMIN_SECRET is accepted in its place",
             ))),
         );

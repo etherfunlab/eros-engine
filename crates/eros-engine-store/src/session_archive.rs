@@ -110,6 +110,20 @@ impl<'a> SessionArchiveRepo<'a> {
     /// place or outfit write in flight is deleted with the rest, and a later
     /// one finds the session archived and writes nothing.
     ///
+    /// The evidence its sessions gave the user's views is deleted
+    /// (`user_view_evidence`: the lines in those sessions) and the views are
+    /// left untouched: one left with no evidence reads as `past`. A view's
+    /// level changes at once for every reader that computes it (the prompt,
+    /// the owner's list), while `updated_at` does not move, so the export
+    /// stream reports the new level only when the view is next touched.
+    /// The archive takes no lock on a view row or on the user's
+    /// `user_metadata` row, so it does not join the lock order of the writers
+    /// of views. It can still wait for a writer that is deleting a view, whose
+    /// cascade holds that view's evidence; a writer deleting several views can
+    /// cross with it, in which case the database aborts one side and the
+    /// caller sees an error it can retry. A group session has no instance, so
+    /// the evidence on its lines stays.
+    ///
     /// A date under way ends now: its `on_a_date` event is cut at the
     /// archive's clock, or at its own start when that is stamped later.
     ///
@@ -149,6 +163,21 @@ impl<'a> SessionArchiveRepo<'a> {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+
+        // After the sessions are archived: a views run holds the sessions it
+        // cites `FOR SHARE`, so the updates above wait for it, and this later
+        // statement's new snapshot takes the evidence it wrote. A run that
+        // locks them afterwards reads them archived and cites nothing there.
+        sqlx::query(
+            "DELETE FROM engine.user_view_evidence e \
+              USING engine.chat_messages m, engine.chat_sessions s \
+              WHERE m.id = e.message_id AND s.id = m.session_id \
+                AND s.user_id = $1 AND s.instance_id = $2",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
 
         // A date under way ends with the relationship it was a part of, so a
         // new session of the instance finds her out on none (spec 2026-11-12-
@@ -258,8 +287,11 @@ mod tests {
     use super::{is_live, lock_live_session, SessionArchiveRepo};
     use crate::chat::ChatRepo;
     use crate::scene_state::SceneStateRepo;
-    use crate::testutil::{seed_erasure, seed_persona_instance, seed_session};
+    use crate::testutil::{seed_chat_message, seed_erasure, seed_persona_instance, seed_session};
     use crate::user_insight::{UserInsightEventInsert, UserInsightEventRepo, UserInsightRepo};
+    use crate::user_view::UserViewRepo;
+    use chrono::{DateTime, TimeZone, Utc};
+    use eros_engine_core::views::{Level, Rule};
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -1283,5 +1315,402 @@ mod tests {
             chat.list_sessions(user_id).await.unwrap().is_empty(),
             "archived sessions must not appear in the list"
         );
+    }
+
+    /// A line of `session` and a new view of `user` resting on it.
+    async fn view_on(pool: &PgPool, user: Uuid, statement: &str, sessions: &[Uuid]) -> Uuid {
+        let view: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.user_views (user_id, category, statement) \
+             VALUES ($1, 'love', $2) RETURNING id",
+        )
+        .bind(user)
+        .bind(statement)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for session in sessions {
+            sqlx::query(
+                "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+                 VALUES ($1, $2, 'support', 'weak')",
+            )
+            .bind(view)
+            .bind(seed_chat_message(pool, *session).await)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        view
+    }
+
+    /// The sessions the lines under one view belong to, sorted.
+    async fn evidence_sessions(pool: &PgPool, view: Uuid) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT m.session_id FROM engine.user_view_evidence e \
+               JOIN engine.chat_messages m ON m.id = e.message_id \
+              WHERE e.view_id = $1 ORDER BY m.session_id",
+        )
+        .bind(view)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    fn fixed_time() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap()
+    }
+
+    async fn reset_updated_at(pool: &PgPool) {
+        sqlx::query("UPDATE engine.user_views SET updated_at = $1")
+            .bind(fixed_time())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn updated_at(pool: &PgPool, view: Uuid) -> DateTime<Utc> {
+        sqlx::query_scalar("SELECT updated_at FROM engine.user_views WHERE id = $1")
+            .bind(view)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    const RULE: Rule = Rule {
+        scenes_per_persona: 2,
+        mid_from: 2,
+        high_from: 4,
+        high_strong_share: 0.5,
+        stated_floor: Level::Mid,
+    };
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_a_relationship_deletes_the_evidence_from_its_sessions(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let a_text = seed_session(&pool, user, a, false).await;
+        let a_voice: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, channel) \
+             VALUES ($1, $2, 'voice') RETURNING id",
+        )
+        .bind(user)
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let b_text = seed_session(&pool, user, b, false).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let others_instance = seed_persona_instance(&pool, other).await;
+        let others_session = seed_session(&pool, other, others_instance, false).await;
+
+        let v1 = view_on(&pool, user, "v1", &[a_text, a_voice, b_text, group]).await;
+        let v2 = view_on(&pool, user, "v2", &[a_text]).await;
+        let v3 = view_on(&pool, user, "v3", &[b_text]).await;
+        let theirs = view_on(&pool, other, "theirs", &[others_session]).await;
+        reset_updated_at(&pool).await;
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user, a)
+            .await
+            .unwrap();
+
+        let mut left = vec![b_text, group];
+        left.sort();
+        assert_eq!(evidence_sessions(&pool, v1).await, left);
+        assert_eq!(evidence_sessions(&pool, v2).await, Vec::<Uuid>::new());
+        assert_eq!(evidence_sessions(&pool, v3).await, vec![b_text]);
+        assert_eq!(evidence_sessions(&pool, theirs).await, vec![others_session]);
+
+        for view in [v1, v2, v3, theirs] {
+            assert_eq!(updated_at(&pool, view).await, fixed_time());
+        }
+
+        let tombstones: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.row_deletions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tombstones, 0, "no view is deleted");
+        for session in [a_text, a_voice] {
+            let lines = count(
+                &pool,
+                "SELECT count(*) FROM engine.chat_messages WHERE session_id = $1",
+                session,
+            )
+            .await;
+            assert!(lines > 0, "the cited lines stay");
+        }
+
+        let read = UserViewRepo { pool: &pool }
+            .read(user, Some(&RULE))
+            .await
+            .unwrap();
+        let confidence = read
+            .iter()
+            .find(|v| v.id == v2)
+            .expect("v2 is still there")
+            .confidence
+            .expect("read under a rule");
+        assert_eq!((confidence.level, confidence.net), (Level::Past, 0));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_twice_touches_no_view_the_second_time(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let view = view_on(&pool, user, "v", &[session]).await;
+        let repo = SessionArchiveRepo { pool: &pool };
+        repo.archive_relationship(user, instance).await.unwrap();
+        reset_updated_at(&pool).await;
+
+        repo.archive_relationship(user, instance).await.unwrap();
+
+        assert_eq!(updated_at(&pool, view).await, fixed_time());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_archive_leaves_updated_at_alone_and_the_level_drops(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let a_text = seed_session(&pool, user, a, false).await;
+        let b_text = seed_session(&pool, user, b, false).await;
+        let view = view_on(&pool, user, "v", &[a_text, b_text]).await;
+        reset_updated_at(&pool).await;
+        let level = || async {
+            let read = UserViewRepo { pool: &pool }
+                .read(user, Some(&RULE))
+                .await
+                .unwrap();
+            read[0].confidence.expect("read under a rule").level
+        };
+        assert_eq!(level().await, Level::Mid);
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user, a)
+            .await
+            .unwrap();
+
+        assert_eq!(level().await, Level::Low);
+        assert_eq!(updated_at(&pool, view).await, fixed_time());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_date_sub_sessions_evidence_goes_with_its_relationship(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let parent = seed_session(&pool, user, instance, false).await;
+        let sub: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, channel) \
+             VALUES ($1, $2, 'activity') RETURNING id",
+        )
+        .bind(user)
+        .bind(instance)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.activities \
+               (session_id, sub_session_id, duration, place, content) \
+             VALUES ($1, $2, 'short', '海边', '散步')",
+        )
+        .bind(parent)
+        .bind(sub)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let view = view_on(&pool, user, "v", &[sub]).await;
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user, instance)
+            .await
+            .unwrap();
+
+        assert_eq!(evidence_sessions(&pool, view).await, Vec::<Uuid>::new());
+    }
+
+    /// Return once `task` has ended or `waiters` backends of this test's
+    /// database wait on a lock. Panics after ten seconds.
+    async fn ended_or_waiting<T>(pool: &PgPool, task: &tokio::task::JoinHandle<T>, waiters: i64) {
+        for _ in 0..1000 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if task.is_finished() || waiting >= waiters {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the task neither ended nor waited");
+    }
+
+    async fn story_row(pool: &PgPool, user: Uuid, instance: Uuid) {
+        sqlx::query(
+            "INSERT INTO engine.persona_story_insights \
+                 (instance_id, owner_uid, occupation, digest) \
+             VALUES ($1, $2, 'barista', 'd')",
+        )
+        .bind(instance)
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn spawn_archive(
+        pool: &PgPool,
+        user: Uuid,
+        instance: Uuid,
+    ) -> tokio::task::JoinHandle<Result<u64, sqlx::Error>> {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            SessionArchiveRepo { pool: &pool }
+                .archive_relationship(user, instance)
+                .await
+        })
+    }
+
+    /// The archive is stopped at its last statement, after its evidence delete,
+    /// while the owner deletes a view it took evidence from. Another view it
+    /// took evidence from is held by a third transaction.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_archive_and_the_owner_deleting_a_view_both_finish(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let held = view_on(&pool, user, "held", &[session]).await;
+        let deleted = view_on(&pool, user, "deleted", &[session]).await;
+        story_row(&pool, user, instance).await;
+
+        let mut view_holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.user_views WHERE id = $1 FOR UPDATE")
+            .bind(held)
+            .execute(&mut *view_holder)
+            .await
+            .unwrap();
+        let mut story_holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.persona_story_insights FOR UPDATE")
+            .execute(&mut *story_holder)
+            .await
+            .unwrap();
+        let archive = spawn_archive(&pool, user, instance);
+        ended_or_waiting(&pool, &archive, 1).await;
+        let delete_pool = pool.clone();
+        let delete = tokio::spawn(async move {
+            UserViewRepo { pool: &delete_pool }
+                .delete_owned(user, deleted)
+                .await
+        });
+        ended_or_waiting(&pool, &delete, 2).await;
+        view_holder.rollback().await.unwrap();
+        story_holder.rollback().await.unwrap();
+
+        assert_eq!(archive.await.unwrap().unwrap(), 1);
+        assert!(delete.await.unwrap().unwrap());
+    }
+
+    /// The archive of an already archived relationship, run while an erasure is
+    /// between its `user_metadata` delete and its delete of the story row.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_repeat_archive_and_an_erase_both_finish(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        seed_session(&pool, user, instance, true).await;
+        story_row(&pool, user, instance).await;
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut blocker = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE engine.human_facts IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+        let erase_pool = pool.clone();
+        let erase = tokio::spawn(async move {
+            crate::erasure::ErasureRepo { pool: &erase_pool }
+                .erase_user(user)
+                .await
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        let archive = spawn_archive(&pool, user, instance);
+        ended_or_waiting(&pool, &archive, 2).await;
+        blocker.rollback().await.unwrap();
+
+        erase.await.unwrap().unwrap();
+        assert_eq!(archive.await.unwrap().unwrap(), 0);
+    }
+
+    /// A views run cites a line of another relationship on two views the
+    /// archived one also speaks for, the larger id first, and is stopped
+    /// between the two.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_archive_and_a_run_citing_other_relationships_both_finish(pool: PgPool) {
+        use eros_engine_core::views::{Stance, Strength, ViewRef, Write};
+
+        let user = Uuid::new_v4();
+        let gone = seed_persona_instance(&pool, user).await;
+        let gone_session = seed_session(&pool, user, gone, false).await;
+        let kept = seed_persona_instance(&pool, user).await;
+        let kept_session = seed_session(&pool, user, kept, false).await;
+        let mut views = [
+            view_on(&pool, user, "a", &[gone_session]).await,
+            view_on(&pool, user, "b", &[gone_session]).await,
+        ];
+        views.sort();
+        let [small, large] = views;
+        let other = view_on(&pool, user, "other", &[]).await;
+        let line = seed_chat_message(&pool, kept_session).await;
+        let token = UserViewRepo { pool: &pool }
+            .claim(user, std::time::Duration::from_secs(600))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut blocker = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.user_views WHERE id = $1 FOR UPDATE")
+            .bind(other)
+            .execute(&mut *blocker)
+            .await
+            .unwrap();
+        let run_pool = pool.clone();
+        let run = tokio::spawn(async move {
+            let cite = |view| Write::Cite {
+                view: ViewRef::Stored(view),
+                message: line,
+                stance: Stance::Support,
+                strength: Strength::Weak,
+            };
+            UserViewRepo { pool: &run_pool }
+                .apply(
+                    user,
+                    token,
+                    &[cite(large), Write::Evict { view: other }, cite(small)],
+                    fixed_time(),
+                )
+                .await
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        let archive = spawn_archive(&pool, user, gone);
+        ended_or_waiting(&pool, &archive, 2).await;
+        blocker.rollback().await.unwrap();
+
+        assert!(run.await.unwrap().unwrap());
+        assert_eq!(archive.await.unwrap().unwrap(), 1);
+        for view in views {
+            assert_eq!(evidence_sessions(&pool, view).await, vec![kept_session]);
+        }
     }
 }

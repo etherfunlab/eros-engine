@@ -4,9 +4,13 @@
 //! six-axis affinity eval) are unaffected.
 
 use crate::affinity::{Affinity, AffinityLine};
+use crate::views::Category;
 use serde::{Deserialize, Serialize};
 
-/// How much of the user-global structured profile ("基础画像") to inject.
+/// How much of the user-global structured profile ("基础画像") to inject, and
+/// which of the user's views. `Off` admits no view. `Neutral` admits `values`,
+/// `life`, `friendship`, `world` and `taste`, with no gate. `Full` admits
+/// those, and `love` and `kink` behind their tiers ([`RecallGate::allows_view`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightMode {
     Off,
@@ -123,6 +127,12 @@ impl RecallGate {
         chem_tier: 1,
     };
 
+    /// Every tier gate passes, so what is left is what the scope allows.
+    pub const OPEN: RecallGate = RecallGate {
+        bond_tier: 5,
+        chem_tier: 5,
+    };
+
     pub fn from_affinity(a: &Affinity) -> RecallGate {
         RecallGate {
             bond_tier: a.bond_tier(),
@@ -137,6 +147,24 @@ impl RecallGate {
             AffinityLine::Chemistry => self.chem_tier,
         };
         tier >= min
+    }
+
+    /// Whether a view of `category` may be injected under `mode`.
+    pub fn allows_view(self, category: Category, mode: InsightMode) -> bool {
+        match (category, mode) {
+            (_, InsightMode::Off) => false,
+            (Category::Love, InsightMode::Full) => self.allows(IntimateField::LoveValues),
+            (Category::Kink, InsightMode::Full) => self.allows(IntimateField::Kinks),
+            (Category::Love | Category::Kink, InsightMode::Neutral) => false,
+            (
+                Category::Values
+                | Category::Life
+                | Category::Friendship
+                | Category::World
+                | Category::Taste,
+                _,
+            ) => true,
+        }
     }
 
     /// Whether a profile-layer memory labelled `domain` may be recalled.
@@ -445,6 +473,36 @@ mod tests {
             assert_eq!(f.threshold(), t, "{f:?}");
         }
         assert_eq!(IntimateField::ALL.len(), 8);
+    }
+
+    #[test]
+    fn the_view_gate_row_by_row() {
+        use Category::*;
+        use InsightMode::*;
+        let mut covered = Vec::new();
+        for c in [Values, Life, Friendship, World, Taste] {
+            assert!(RecallGate::STRANGER.allows_view(c, Neutral), "{c:?}");
+            assert!(RecallGate::STRANGER.allows_view(c, Full), "{c:?}");
+            assert!(!RecallGate::OPEN.allows_view(c, Off), "{c:?}");
+            covered.push(c);
+        }
+
+        assert!(!RecallGate::OPEN.allows_view(Love, Neutral));
+        assert!(!RecallGate::OPEN.allows_view(Love, Off));
+        assert!(!gate(5, 1).allows_view(Love, Full));
+        assert!(gate(1, 2).allows_view(Love, Full));
+        covered.push(Love);
+
+        assert!(!RecallGate::OPEN.allows_view(Kink, Neutral));
+        assert!(!RecallGate::OPEN.allows_view(Kink, Off));
+        assert!(!gate(5, 3).allows_view(Kink, Full));
+        assert!(gate(1, 4).allows_view(Kink, Full));
+        covered.push(Kink);
+
+        assert_eq!(covered.len(), Category::ALL.len());
+        for c in Category::ALL {
+            assert!(covered.contains(&c), "{c:?}");
+        }
     }
 
     #[test]

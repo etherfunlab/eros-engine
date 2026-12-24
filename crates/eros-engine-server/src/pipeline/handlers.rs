@@ -9,22 +9,22 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use eros_engine_core::scope::{AffinityScope, InsightMode, IntimateField, MemoryScope, RecallGate};
+use eros_engine_core::scope::{AffinityScope, IntimateField, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
 use eros_engine_llm::model_config::{style_preset, ResolvedModel, StyleKey};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::human_insight::{HumanInsightRepo, HumanInsightsRow};
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
 
 use crate::memory_hygiene::{RawLines, Skip};
 
 use crate::error::AppError;
 use crate::pipeline::turn::{with_image, TurnFacts, UserImage};
-use crate::prompt::build_prompt;
+use crate::prompt::{build_prompt, VIEWS_HEADER};
 use crate::state::AppState;
+use crate::view_context::chat_view_lines;
 
 /// Memory recall fan-out size — mirrors the gateway's Mem0 era default
 /// (`relationship=3`). Tunable later if recall quality drifts.
@@ -792,88 +792,8 @@ fn build_profile_groups(rows: Vec<MemoryRow>) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Render a `human_insights` row as 基础画像 bullets in a fixed label order.
-/// `InsightMode::Full` renders every field; `Neutral` drops the intimate ones
-/// (love_values / relationship_history / interests / emotional_needs /
-/// family / finance_status / kinks / mental_health). `deal_breakers` is never
-/// rendered. `Off` → empty (defensive; loaders gate it before calling).
-pub(crate) fn human_insights_to_bullets(row: &HumanInsightsRow, mode: InsightMode) -> Vec<String> {
-    if matches!(mode, InsightMode::Off) {
-        return vec![];
-    }
-    let mut out = Vec::new();
-    let push_str = |out: &mut Vec<String>, val: &Option<String>, label: &str| {
-        if let Some(s) = val {
-            let s = s.trim();
-            if !s.is_empty() {
-                out.push(format!("{label}：{s}"));
-            }
-        }
-    };
-    let push_arr = |out: &mut Vec<String>, val: &[String], label: &str| {
-        let parts: Vec<&str> = val
-            .iter()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if !parts.is_empty() {
-            out.push(format!("{label}：{}", parts.join("、")));
-        }
-    };
-    let intimate = matches!(mode, InsightMode::Full);
-
-    push_str(&mut out, &row.occupation, "职业");
-    push_str(&mut out, &row.education, "教育");
-    if let Some(level) = row
-        .education_level
-        .as_deref()
-        .and_then(education_level_label)
-    {
-        let status = match row.education_status.as_deref() {
-            Some("enrolled") => "·在读",
-            Some("graduated") => "·已毕业",
-            _ => "",
-        };
-        out.push(format!("学历：{level}{status}"));
-    }
-    push_str(&mut out, &row.mbti_guess, "MBTI");
-    push_str(&mut out, &row.ideology, "意识形态");
-    if intimate {
-        use IntimateField as F;
-        push_str(&mut out, &row.love_values, intimate_label(F::LoveValues));
-        push_str(
-            &mut out,
-            &row.relationship_history,
-            intimate_label(F::RelationshipHistory),
-        );
-        push_arr(&mut out, &row.interests, intimate_label(F::Interests));
-        push_str(
-            &mut out,
-            &row.emotional_needs,
-            intimate_label(F::EmotionalNeeds),
-        );
-        push_str(&mut out, &row.family, intimate_label(F::Family));
-        push_str(
-            &mut out,
-            &row.finance_status,
-            intimate_label(F::FinanceStatus),
-        );
-        push_arr(&mut out, &row.kinks, intimate_label(F::Kinks));
-        push_str(
-            &mut out,
-            &row.mental_health,
-            intimate_label(F::MentalHealth),
-        );
-    }
-    push_str(&mut out, &row.life_rhythm, "作息");
-    push_str(&mut out, &row.social_pattern, "社交模式");
-    push_arr(&mut out, &row.personality_traits, "性格特质");
-    push_str(&mut out, &row.future_plans, "未来计划");
-    out
-}
-
-/// The 基础画像 label an intimate field renders under. The bullet renderer
-/// and the gate's bullet filter both read it, so the two can't drift.
+/// The 基础画像 label an intimate field renders under, which the gate's bullet
+/// filter matches.
 fn intimate_label(field: IntimateField) -> &'static str {
     match field {
         IntimateField::LoveValues => "感情观",
@@ -887,10 +807,9 @@ fn intimate_label(field: IntimateField) -> &'static str {
     }
 }
 
-/// Whether a rendered 基础画像 bullet passes the recall gate. Only the
-/// leading `label：` decides, so a neutral bullet whose value mentions an
-/// intimate label stays. Works on rendered strings because voice freezes its
-/// bullets rendered (spec 2026-10-27-affinity-gated-profile-recall §4).
+/// Whether a profile bullet a voice bootstrap froze before v3.3 passes the
+/// recall gate. Only the leading `label：` decides, so a neutral bullet whose
+/// value mentions an intimate label stays.
 pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
     IntimateField::ALL
         .into_iter()
@@ -900,18 +819,6 @@ pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
                 .is_some_and(|rest| rest.starts_with('：'))
         })
         .is_none_or(|f| gate.allows(f))
-}
-
-/// The 学历 label for a stored `education_level` code; an unknown code has none.
-fn education_level_label(code: &str) -> Option<&'static str> {
-    Some(match code {
-        "secondary_or_below" => "中学及以下",
-        "associate" => "专科",
-        "bachelor" => "本科",
-        "master" => "硕士",
-        "doctorate" => "博士",
-        _ => return None,
-    })
 }
 
 /// The lingering effects of accepted gives on the session's last turns
@@ -1113,26 +1020,6 @@ pub(crate) async fn load_bearing(
             )
         })
         .unwrap_or_default())
-}
-
-/// Load + render 基础画像 from the flat `human_insights` mirror. `Off` → empty.
-async fn load_human_insight_bullets(
-    pool: &PgPool,
-    user_id: Uuid,
-    mode: InsightMode,
-) -> Vec<String> {
-    if matches!(mode, InsightMode::Off) {
-        return vec![];
-    }
-    let repo = HumanInsightRepo { pool };
-    match repo.load(user_id).await {
-        Ok(Some(row)) => human_insights_to_bullets(&row, mode),
-        Ok(None) => vec![],
-        Err(e) => {
-            tracing::warn!("human_insights load failed: {e}");
-            vec![]
-        }
-    }
 }
 
 /// Whom she knows, whatever the World flags say, and the world-memories
@@ -1587,29 +1474,6 @@ pub(crate) async fn build_reply_request_with(
         relationship_found,
     } = recalled.render(gate, RawLines::new(&query_text, window));
 
-    let loaded_bullets = load_human_insight_bullets(&state.pool, user_id, mem_mode).await;
-    let loaded_count = loaded_bullets.len();
-    let insight_bullets: Vec<String> = loaded_bullets
-        .into_iter()
-        .filter(|b| insight_bullet_allowed(b, gate))
-        .collect();
-    if insight_bullets.len() < loaded_count {
-        tracing::debug!(
-            withheld = loaded_count - insight_bullets.len(),
-            bond_tier = gate.bond_tier,
-            chem_tier = gate.chem_tier,
-            "insight bullets gated"
-        );
-    }
-    if !insight_bullets.is_empty() {
-        profile_groups.insert(0, ("基础画像".into(), insight_bullets));
-    }
-    // Rows were found and none fits this line: an empty group keeps
-    // `build_prompt` from saying she has just met him.
-    if profile_groups.is_empty() && profile_found {
-        profile_groups.push((String::new(), vec![]));
-    }
-
     let tier = match &input.event {
         Event::UserMessage { tier, .. } => tier.as_deref(),
         _ => None,
@@ -1655,11 +1519,6 @@ pub(crate) async fn build_reply_request_with(
             })
     };
 
-    // #113: dedup recalled memories (mainly the cross-layer 用户：{u} / {u}
-    // overlap) before they enter the prompt. Pure; no new DB calls.
-    let (profile_groups, relationship_facts) =
-        crate::memory_hygiene::prune_recalled(profile_groups, relationship_facts);
-
     let world = fetch_world_context(
         state,
         user_id,
@@ -1676,7 +1535,7 @@ pub(crate) async fn build_reply_request_with(
     // raw rows in [relationship_memories]. 1:1 prompts only. A group seat, a turn
     // with the layer off, or a relationship with none of the three yet gets
     // `None` and renders the block as before.
-    let (relationship_ctx, situation, limits) = tokio::join!(
+    let (relationship_ctx, situation, limits, views) = tokio::join!(
         async {
             match group {
                 Some(_) => None,
@@ -1695,7 +1554,23 @@ pub(crate) async fn build_reply_request_with(
         // group seat reads none: it is not voiced in front of the others.
         read_situation(&state.pool, user_id, instance_id, y_on && group.is_none()),
         read_limits(&state.pool, user_id, shared_on),
+        // A group seat gates by its own affinity.
+        chat_view_lines(state, user_id, mem_mode, gate),
     );
+    // The first group of [user_profile] is the user's views.
+    if !views.is_empty() {
+        profile_groups.insert(0, (VIEWS_HEADER.into(), views));
+    }
+    // Rows were found and none fits this line: an empty group keeps
+    // `build_prompt` from saying she has just met him.
+    if profile_groups.is_empty() && profile_found {
+        profile_groups.push((String::new(), vec![]));
+    }
+
+    // #113: dedup recalled memories (mainly the cross-layer 用户：{u} / {u}
+    // overlap) before they enter the prompt. Pure; no new DB calls.
+    let (profile_groups, relationship_facts) =
+        crate::memory_hygiene::prune_recalled(profile_groups, relationship_facts);
     let relationship_memories = crate::relationship_context::render_relationship_memories(
         &situation,
         relationship_ctx.as_ref(),
@@ -2211,7 +2086,10 @@ mod tests {
     // either need a live Voyage key or a trait-mock indirection that
     // doesn't justify its weight for a single thin function.
 
+    use crate::pipeline::view_extraction::tests::views_toml;
     use crate::routes::companion::testutil::seed_persona_instance;
+    use crate::view_context::tests::{seed_view, views_state};
+    use eros_engine_core::views::Level;
     use eros_engine_store::human_insight::{project_profile, HumanInsightRepo};
     use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
     use sqlx::PgPool;
@@ -3317,167 +3195,6 @@ mod tests {
         }
     }
 
-    // ─── human_insights_to_bullets ──────────────────────────────────────
-
-    fn sample_human_row() -> HumanInsightsRow {
-        HumanInsightsRow {
-            user_id: Uuid::new_v4(),
-            occupation: Some("设计师".into()),
-            mbti_guess: Some("INFP".into()),
-            love_values: Some("慢热".into()),
-            emotional_needs: Some("被理解".into()),
-            life_rhythm: Some("夜猫子".into()),
-            interests: vec!["登山".into(), "摄影".into()],
-            personality_traits: vec!["温柔".into()],
-            deal_breakers: vec!["抽烟".into()],
-            education: Some("美院".into()),
-            education_level: Some("bachelor".into()),
-            education_status: Some("enrolled".into()),
-            family: Some("独生女，父母在杭州".into()),
-            relationship_history: Some("单身两年".into()),
-            social_pattern: Some("小圈子聚会".into()),
-            future_plans: Some("想开工作室".into()),
-            finance_status: Some("攒钱中".into()),
-            kinks: vec!["束缚".into(), "角色扮演".into()],
-            ideology: Some("偏自由派".into()),
-            mental_health: Some("长期失眠".into()),
-            updated_at: chrono::Utc::now(),
-        }
-    }
-
-    #[test]
-    fn human_insights_full_renders_all_fields_in_order() {
-        let bullets = human_insights_to_bullets(&sample_human_row(), InsightMode::Full);
-        assert_eq!(
-            bullets,
-            vec![
-                "职业：设计师",
-                "教育：美院",
-                "学历：本科·在读",
-                "MBTI：INFP",
-                "意识形态：偏自由派",
-                "感情观：慢热",
-                "感情经历：单身两年",
-                "兴趣：登山、摄影",
-                "情感需求：被理解",
-                "家庭：独生女，父母在杭州",
-                "经济状况：攒钱中",
-                "性癖：束缚、角色扮演",
-                "心理健康：长期失眠",
-                "作息：夜猫子",
-                "社交模式：小圈子聚会",
-                "性格特质：温柔",
-                "未来计划：想开工作室",
-            ]
-        );
-    }
-
-    #[test]
-    fn human_insights_neutral_drops_intimate_fields() {
-        let bullets = human_insights_to_bullets(&sample_human_row(), InsightMode::Neutral);
-        assert_eq!(
-            bullets,
-            vec![
-                "职业：设计师",
-                "教育：美院",
-                "学历：本科·在读",
-                "MBTI：INFP",
-                "意识形态：偏自由派",
-                "作息：夜猫子",
-                "社交模式：小圈子聚会",
-                "性格特质：温柔",
-                "未来计划：想开工作室",
-            ]
-        );
-        // deal_breakers is never rendered in any mode — proven by the exact
-        // vecs here and above.
-    }
-
-    #[test]
-    fn human_insights_education_level_labels_and_status() {
-        let render = |level: Option<&str>, status: Option<&str>| {
-            let mut row = sample_human_row();
-            row.education_level = level.map(String::from);
-            row.education_status = status.map(String::from);
-            human_insights_to_bullets(&row, InsightMode::Neutral)
-                .into_iter()
-                .find(|b| b.starts_with("学历："))
-        };
-        for (code, label) in [
-            ("secondary_or_below", "中学及以下"),
-            ("associate", "专科"),
-            ("bachelor", "本科"),
-            ("master", "硕士"),
-            ("doctorate", "博士"),
-        ] {
-            assert_eq!(render(Some(code), None), Some(format!("学历：{label}")));
-        }
-        assert_eq!(
-            render(Some("master"), Some("graduated")).as_deref(),
-            Some("学历：硕士·已毕业")
-        );
-        assert_eq!(
-            render(Some("master"), Some("bogus")).as_deref(),
-            Some("学历：硕士"),
-            "an unknown status adds no suffix"
-        );
-        assert_eq!(render(Some("phd"), Some("enrolled")), None);
-        assert_eq!(render(None, Some("enrolled")), None);
-    }
-
-    #[test]
-    fn human_insights_never_render_a_geo_line() {
-        for mode in [InsightMode::Full, InsightMode::Neutral] {
-            let bullets = human_insights_to_bullets(&sample_human_row(), mode);
-            for label in ["城市", "所在地", "老家", "国籍"] {
-                assert!(
-                    bullets.iter().all(|b| !b.starts_with(label)),
-                    "{label} must not render in {mode:?}: {bullets:?}"
-                );
-            }
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn load_human_insight_bullets_returns_empty_for_unknown_user(pool: PgPool) {
-        let bullets = load_human_insight_bullets(&pool, Uuid::new_v4(), InsightMode::Full).await;
-        assert!(bullets.is_empty());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn load_human_insight_bullets_neutral_vs_full(pool: PgPool) {
-        let user_id = Uuid::new_v4();
-        let insights = serde_json::json!({
-            "occupation": "工程师", "ideology": "偏自由派",
-            "education_level": { "level": "master", "status": "graduated" },
-            "love_values": "认真", "interests": ["爬山"], "emotional_needs": "陪伴",
-            "kinks": ["束缚"], "mental_health": "长期失眠"
-        });
-        HumanInsightRepo { pool: &pool }
-            .replace_profile(user_id, &project_profile(&insights))
-            .await
-            .unwrap();
-
-        let full = load_human_insight_bullets(&pool, user_id, InsightMode::Full).await;
-        assert!(full.iter().any(|b| b == "感情观：认真"));
-        assert!(full.iter().any(|b| b == "兴趣：爬山"));
-        assert!(full.iter().any(|b| b == "性癖：束缚"));
-        assert!(full.iter().any(|b| b == "心理健康：长期失眠"));
-
-        let neutral = load_human_insight_bullets(&pool, user_id, InsightMode::Neutral).await;
-        assert!(neutral.iter().any(|b| b == "职业：工程师"));
-        assert!(neutral.iter().any(|b| b == "学历：硕士·已毕业"));
-        assert!(neutral.iter().any(|b| b == "意识形态：偏自由派"));
-        assert!(neutral.iter().all(|b| !b.contains("认真")
-            && !b.contains("爬山")
-            && !b.contains("陪伴")
-            && !b.contains("束缚")
-            && !b.contains("失眠")));
-
-        let off = load_human_insight_bullets(&pool, user_id, InsightMode::Off).await;
-        assert!(off.is_empty());
-    }
-
     // ─── recall gate: 基础画像 bullets (spec 2026-10-27 §2.4) ──────────
 
     #[test]
@@ -3497,14 +3214,41 @@ mod tests {
 
     #[test]
     fn gated_full_bullets_unlock_field_by_field() {
-        let full = human_insights_to_bullets(&sample_human_row(), InsightMode::Full);
-        let keep = |g: RecallGate| -> Vec<String> {
-            full.iter()
+        let full = [
+            "职业：设计师",
+            "教育：美院",
+            "学历：本科·在读",
+            "MBTI：INFP",
+            "意识形态：偏自由派",
+            "感情观：慢热",
+            "感情经历：单身两年",
+            "兴趣：登山、摄影",
+            "情感需求：被理解",
+            "家庭：独生女，父母在杭州",
+            "经济状况：攒钱中",
+            "性癖：束缚、角色扮演",
+            "心理健康：长期失眠",
+            "作息：夜猫子",
+            "社交模式：小圈子聚会",
+            "性格特质：温柔",
+            "未来计划：想开工作室",
+        ];
+        let keep = |g: RecallGate| -> Vec<&str> {
+            full.into_iter()
                 .filter(|b| insight_bullet_allowed(b, g))
-                .cloned()
                 .collect()
         };
-        let neutral = human_insights_to_bullets(&sample_human_row(), InsightMode::Neutral);
+        let neutral = [
+            "职业：设计师",
+            "教育：美院",
+            "学历：本科·在读",
+            "MBTI：INFP",
+            "意识形态：偏自由派",
+            "作息：夜猫子",
+            "社交模式：小圈子聚会",
+            "性格特质：温柔",
+            "未来计划：想开工作室",
+        ];
         assert_eq!(keep(RecallGate::STRANGER), neutral);
         assert_eq!(
             keep(RecallGate {
@@ -3523,113 +3267,11 @@ mod tests {
             "家庭：独生女，父母在杭州",
             "兴趣：登山、摄影",
         ] {
-            assert!(mid.iter().any(|b| b == present), "{present}");
+            assert!(mid.contains(&present), "{present}");
         }
         assert!(!mid
             .iter()
             .any(|b| b.starts_with("经济状况：") || b.starts_with("心理健康：")));
-    }
-
-    /// The reply builder gates 基础画像 by the turn's own affinity — the same
-    /// `DecisionInput.affinity` a group seat carries. `InsightsOnly` renders
-    /// Full bullets with both memory layers off, so no Voyage call runs.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn build_reply_request_gates_intimate_insights_by_affinity(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let user_message_id = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', '你好') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let insights = serde_json::json!({
-            "occupation": "工程师", "kinks": ["束缚"], "family": "独生女"
-        });
-        HumanInsightRepo { pool: &pool }
-            .replace_profile(owner, &project_profile(&insights))
-            .await
-            .unwrap();
-
-        let state = crate::routes::companion::test_state(pool.clone());
-        let plan = ActionPlan {
-            action_type: eros_engine_core::types::ActionType::ReplyText,
-            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
-            affinity_deltas: Default::default(),
-            energy_cost: 0.0,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: Default::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: eros_engine_core::types::ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-        let system_with = |intimacy_tension: f64| {
-            let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
-            affinity.trust = 0.0;
-            affinity.intrigue = 0.0;
-            affinity.intimacy = intimacy_tension;
-            affinity.tension = intimacy_tension;
-            let input = DecisionInput {
-                event: Event::UserMessage {
-                    content: "你好".into(),
-                    message_id: user_message_id,
-                    prompt_traits: vec![],
-                    audit: None,
-                    tier: None,
-                    memory_scope: MemoryScope::InsightsOnly,
-                    affinity_scope: Default::default(),
-                    quote: Default::default(),
-                    action: None,
-                    outfit: None,
-                    fkk: false,
-                },
-                affinity,
-                persona: ladder_test_persona(instance_id, owner),
-                signals: eros_engine_core::types::ConversationSignals {
-                    message_count: 1,
-                    hours_since_last_message: 0.1,
-                    ghost_streak: 0,
-                    hours_since_last_ghost: None,
-                },
-            };
-            let state = &state;
-            let plan = &plan;
-            async move {
-                let (req, _tags) = build_reply_request(
-                    state,
-                    &input,
-                    plan,
-                    session_id,
-                    owner,
-                    instance_id,
-                    user_message_id,
-                    &crate::prompt::NowContext::default(),
-                    false,
-                    &TurnFacts::default(),
-                )
-                .await
-                .expect("build_reply_request succeeds");
-                req.messages[0].content.clone()
-            }
-        };
-
-        // chemistry 0.4 → tier 3; bond 0 → tier 1.
-        let sys = system_with(0.4).await;
-        assert!(sys.contains("职业：工程师"), "{sys}");
-        assert!(!sys.contains("性癖："), "{sys}");
-        assert!(!sys.contains("家庭："), "{sys}");
-
-        // chemistry 0.7 → tier 4.
-        let sys = system_with(0.7).await;
-        assert!(sys.contains("性癖：束缚"), "{sys}");
-        assert!(!sys.contains("家庭："), "{sys}");
     }
 
     // ─── audit_from_event ───────────────────────────────────────────────
@@ -6400,6 +6042,12 @@ mod tests {
         limits: &'a [&'a str],
         /// File them under another user instead.
         limits_of_another_user: bool,
+        /// Seed these views of the owner as (category, statement, level), the
+        /// first the newest, an hour apart from 2026-10-01 backwards, and
+        /// configure `[tasks.view_extraction]`.
+        views: &'a [(&'a str, &'a str, Level)],
+        /// Leave `[tasks.view_extraction]` out though views are seeded.
+        no_view_section: bool,
     }
 
     /// Extracted shared `limit` rows of `owner`, the first the newest, a
@@ -6534,16 +6182,26 @@ mod tests {
         }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
-        if turn.floors {
-            state.model_config = std::sync::Arc::new(
-                eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                    "[tasks.chat_companion]\nmodel = \"x/y\"\n\
-                     [tasks.embedding.recall_floors]\n\
+        if turn.floors || !turn.views.is_empty() {
+            let mut toml = String::from("[tasks.chat_companion]\nmodel = \"x/y\"\n");
+            if turn.floors {
+                toml.push_str(
+                    "[tasks.embedding.recall_floors]\n\
                      calibrated_for = { read = \"voyage-4-lite\", write = \"voyage-4-lite\" }\n\
                      profile = 0.5\nrelationship = 0.5\n",
-                )
-                .unwrap(),
+                );
+            }
+            if !turn.views.is_empty() && !turn.no_view_section {
+                toml.push_str(&views_toml(""));
+            }
+            state.model_config = std::sync::Arc::new(
+                eros_engine_llm::model_config::ModelConfig::from_toml_str(&toml).unwrap(),
             );
+        }
+        let newest: chrono::DateTime<chrono::Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        for (i, (category, statement, level)) in (0..).zip(turn.views) {
+            let at = newest - chrono::Duration::hours(i);
+            seed_view(pool, owner, category, statement, *level, at).await;
         }
         // Held until the request is built.
         let _embedder = if turn.raw.is_empty() {
@@ -7062,6 +6720,281 @@ mod tests {
     const LIMITS: &[&str] = &["不要叫他宝宝", "不要提他的前任"];
     const LIMITS_BLOCK: &str =
         "\n\n[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任";
+
+    // ─── build_reply_request: the views group of [user_profile] ─────────
+
+    /// The views group as `[user_profile]` opens with it, up to its bullets.
+    fn profile_head() -> String {
+        format!("[user_profile]\n{VIEWS_HEADER}\n")
+    }
+
+    const NEW_TO_HIM: &str = "[user_profile]\n（刚认识，还不了解他）";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_views_group_heads_the_user_profile(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.0),
+                views: &[
+                    ("values", "用户看重说到做到", Level::High),
+                    ("life", "用户觉得工作只是谋生", Level::Mid),
+                ],
+                ..Default::default()
+            },
+        )
+        .await;
+        let block = format!(
+            "{}- 用户看重说到做到\n- 似乎：用户觉得工作只是谋生\n\n",
+            profile_head()
+        );
+        assert!(system.contains(&block), "{system}");
+        assert!(!system.contains("（刚认识，还不了解他）"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn low_and_past_views_never_reach_the_prompt(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                views: &[
+                    ("taste", "用户喜欢冷色调", Level::Low),
+                    ("world", "用户不信命", Level::Past),
+                ],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("他的观念"), "{system}");
+        assert!(system.contains(NEW_TO_HIM), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn love_and_kink_views_follow_scope_and_chemistry(pool: PgPool) {
+        use MemoryScope::{
+            Full, InsightsOnly, NeutralAndRelationship, NeutralOnly, RelationshipOnly,
+        };
+        let cases: &[(MemoryScope, f64, &[&str])] = &[
+            (Full, 0.0, &["用户甲"]),
+            (Full, 0.2, &["用户甲", "用户乙"]),
+            (Full, 0.4, &["用户甲", "用户乙"]),
+            (Full, 0.7, &["用户甲", "用户乙", "用户丙"]),
+            (InsightsOnly, 0.7, &["用户甲", "用户乙", "用户丙"]),
+            (NeutralAndRelationship, 0.7, &["用户甲"]),
+            (NeutralOnly, 0.7, &["用户甲"]),
+            (RelationshipOnly, 0.7, &[]),
+            (MemoryScope::None, 0.7, &[]),
+        ];
+        for &(memory_scope, axes, expected) in cases {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope,
+                    axes: Some(axes),
+                    views: &[
+                        ("values", "用户甲", Level::High),
+                        ("love", "用户乙", Level::High),
+                        ("kink", "用户丙", Level::High),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await;
+            let case = format!("{memory_scope:?} {axes}: {system}");
+            if expected.is_empty() {
+                assert!(!system.contains("他的观念"), "{case}");
+                continue;
+            }
+            let lines: Vec<String> = expected.iter().map(|l| format!("- {l}")).collect();
+            let block = format!("{}{}\n\n", profile_head(), lines.join("\n"));
+            assert!(system.contains(&block), "{case}");
+        }
+    }
+
+    /// Two seats in the full scope: each is gated by its own chemistry tier.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_the_views(pool: PgPool) {
+        // Axes 0.0 are chemistry tier 1, axes 0.2 tier 2.
+        for (axes, expected) in [(0.0, "- 用户甲"), (0.2, "- 用户甲\n- 用户乙")] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope: MemoryScope::Full,
+                    axes: Some(axes),
+                    group: true,
+                    views: &[
+                        ("values", "用户甲", Level::High),
+                        ("love", "用户乙", Level::High),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await;
+            let block = format!("{}{expected}\n\n", profile_head());
+            assert!(system.contains(&block), "{axes}: {system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_section_no_views_group(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                no_view_section: true,
+                views: &[("values", "用户甲", Level::High)],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("他的观念"), "{system}");
+        assert!(system.contains(NEW_TO_HIM), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_views_group_stops_at_prompt_chars(pool: PgPool) {
+        let statements: Vec<String> = "一二三四五六七八九十"
+            .chars()
+            .map(|c| c.to_string().repeat(60))
+            .collect();
+        let views: Vec<(&str, &str, Level)> = statements
+            .iter()
+            .map(|s| ("taste", s.as_str(), Level::High))
+            .collect();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                views: &views,
+                ..Default::default()
+            },
+        )
+        .await;
+        let lines: Vec<String> = statements[..9].iter().map(|s| format!("- {s}")).collect();
+        let block = lines.join("\n");
+        assert_eq!(block.chars().count(), 566);
+        let block = format!("{}{block}\n\n", profile_head());
+        assert!(system.contains(&block), "{system}");
+        assert!(!system.contains(&statements[9]), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_carries_no_views(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let user_message_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', '你好') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        seed_view(
+            &pool,
+            owner,
+            "values",
+            "用户甲",
+            Level::High,
+            "2026-10-01T00:00:00Z".parse().unwrap(),
+        )
+        .await;
+        let req = emotional_request(
+            &views_state(pool.clone()),
+            session_id,
+            owner,
+            instance_id,
+            user_message_id,
+            "你好",
+            MemoryScope::default(),
+        )
+        .await;
+        let system = &req.messages[0].content;
+        assert!(!system.contains("他的观念"), "{system}");
+        assert!(!system.contains("[user_profile]"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_old_profile_no_longer_renders(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let user_message_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', '你好') RETURNING id",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let insights = serde_json::json!({ "occupation": "工程师", "kinks": ["束缚"] });
+        HumanInsightRepo { pool: &pool }
+            .replace_profile(owner, &project_profile(&insights))
+            .await
+            .unwrap();
+
+        let plan = ActionPlan {
+            action_type: eros_engine_core::types::ActionType::ReplyText,
+            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
+            affinity_deltas: Default::default(),
+            energy_cost: 0.0,
+            context_hints: vec![],
+            reply_mode: None,
+            nudges: Default::default(),
+            clothing: None,
+            image_caption: None,
+            image_ref: eros_engine_core::types::ImageRef::Face,
+            aspect_ratio: None,
+            action_response: None,
+            refusal_free: false,
+        };
+        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
+        affinity.warmth = 0.7;
+        affinity.trust = 0.7;
+        affinity.intrigue = 0.7;
+        affinity.intimacy = 0.7;
+        affinity.tension = 0.7;
+        let input = DecisionInput {
+            event: Event::UserMessage {
+                content: "你好".into(),
+                message_id: user_message_id,
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: MemoryScope::InsightsOnly,
+                affinity_scope: Default::default(),
+                quote: Default::default(),
+                action: None,
+                outfit: None,
+                fkk: false,
+            },
+            affinity,
+            persona: ladder_test_persona(instance_id, owner),
+            signals: eros_engine_core::types::ConversationSignals {
+                message_count: 1,
+                hours_since_last_message: 0.1,
+                ghost_streak: 0,
+                hours_since_last_ghost: None,
+            },
+        };
+        let (req, _tags) = build_reply_request(
+            &views_state(pool.clone()),
+            &input,
+            &plan,
+            session_id,
+            owner,
+            instance_id,
+            user_message_id,
+            &crate::prompt::NowContext::default(),
+            false,
+            &TurnFacts::default(),
+        )
+        .await
+        .expect("build_reply_request succeeds");
+        let system = &req.messages[0].content;
+        for gone in ["基础画像", "工程师", "束缚"] {
+            assert!(!system.contains(gone), "{gone}: {system}");
+        }
+    }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn limits_reach_a_stranger_whole(pool: PgPool) {

@@ -3267,6 +3267,11 @@ fn origin_sentence(persona: &CompanionPersona) -> String {
     }
 }
 
+/// The label of the views group, and the header line it renders under.
+pub(crate) const VIEWS_HEADER: &str = "他的观念（用来理解他；不要复述，也不要为了迎合而附和）：";
+/// What opens the line of a view held at `mid`.
+pub(crate) const VIEWS_GUESS_MARK: &str = "似乎：";
+
 /// Render the `[user_profile]` and `[relationship_memories]` recall sections shared
 /// by every prompt builder. `None` means the respective input had no content
 /// to render (for `profile_groups`, no group with a non-empty item list);
@@ -3274,7 +3279,9 @@ fn origin_sentence(persona: &CompanionPersona) -> String {
 /// the placeholder text, a future voice builder can omit the section
 /// entirely. `Some` content is byte-identical to today's non-empty
 /// rendering: profile groups as `[label]\n- bullet` blocks joined by `\n\n`,
-/// relationship facts as `- fact` lines joined by `\n`.
+/// relationship facts as `- fact` lines joined by `\n`. The views group, the
+/// first of the profile groups, is labelled [`VIEWS_HEADER`] and opens with
+/// that line as it is, without brackets.
 pub(crate) fn render_recall_sections(
     profile_groups: &[(String, Vec<String>)],
     relationship_facts: &[String],
@@ -3295,7 +3302,11 @@ pub(crate) fn render_recall_sections(
                         .map(|f| format!("- {f}"))
                         .collect::<Vec<_>>()
                         .join("\n");
-                    format!("[{label}]\n{bullets}")
+                    if label == VIEWS_HEADER {
+                        format!("{label}\n{bullets}")
+                    } else {
+                        format!("[{label}]\n{bullets}")
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("\n\n"),
@@ -3319,7 +3330,7 @@ pub(crate) fn render_recall_sections(
 ///
 /// `profile_groups` is a list of `(label, bullets)` pairs that get rendered
 /// as labeled sub-sections under `[user_profile]`. Caller
-/// decides labels — typically `("基础画像", insight_bullets)` first, then
+/// decides labels — typically the views group ([`VIEWS_HEADER`]) first, then
 /// one entry per memory category (`客观事实` / `偏好` / `最近发生` / etc.)
 /// from the dreaming scan's profile memories. Empty groups are dropped. No
 /// group at all means nothing is known of him, and a placeholder says so;
@@ -4784,6 +4795,36 @@ mod tests {
         assert_eq!(
             profile_sec,
             Some("[基础画像]\n- 住在上海\n\n[偏好]\n- 喜欢猫\n- 怕黑".to_string())
+        );
+    }
+
+    #[test]
+    fn the_views_group_renders_under_its_header_line() {
+        assert_eq!(
+            VIEWS_HEADER,
+            "他的观念（用来理解他；不要复述，也不要为了迎合而附和）："
+        );
+        let mut groups = vec![
+            (
+                VIEWS_HEADER.to_string(),
+                vec![
+                    "用户看重说到做到".to_string(),
+                    "似乎：用户觉得工作只是谋生".to_string(),
+                ],
+            ),
+            ("偏好".to_string(), vec!["喜欢猫".to_string()]),
+        ];
+        assert_eq!(
+            render_recall_sections(&groups, &[]).0.as_deref(),
+            Some(
+                "他的观念（用来理解他；不要复述，也不要为了迎合而附和）：\n\
+                 - 用户看重说到做到\n- 似乎：用户觉得工作只是谋生\n\n[偏好]\n- 喜欢猫"
+            )
+        );
+        groups[0].1.clear();
+        assert_eq!(
+            render_recall_sections(&groups, &[]).0.as_deref(),
+            Some("[偏好]\n- 喜欢猫")
         );
     }
 
@@ -13426,6 +13467,26 @@ mod tests {
             )
         };
         let unfit = [(String::new(), vec![])];
+        let viewed = [
+            (
+                VIEWS_HEADER.to_string(),
+                vec![
+                    "用户看重说到做到".to_string(),
+                    "似乎：用户觉得工作只是谋生".to_string(),
+                ],
+            ),
+            ("偏好".to_string(), vec!["喜欢猫".to_string()]),
+        ];
+        let s = call(&viewed, None, None);
+        assert!(
+            s.contains(
+                "[topics]t1\n\n[user_profile]\n\
+                 他的观念（用来理解他；不要复述，也不要为了迎合而附和）：\n\
+                 - 用户看重说到做到\n- 似乎：用户觉得工作只是谋生\n\n[偏好]\n- 喜欢猫\n\n"
+            ),
+            "{s}"
+        );
+        assert!(!s.contains("（刚认识，还不了解他）"), "{s}");
         assert!(call(&[], None, None).contains(
             "[topics]t1\n\n[user_profile]\n（刚认识，还不了解他）\n\n\
              [relationship_memories]\n（还没有专属记忆，慢慢来）\n[reply_length]"

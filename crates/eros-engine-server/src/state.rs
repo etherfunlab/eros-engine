@@ -673,6 +673,30 @@ pub fn parse_facts_export_config(secret: Option<&str>) -> Result<FactsExportConf
     })
 }
 
+/// Export admission for the views sub-tree (`views/changes`,
+/// `views/deletions`).
+#[derive(Clone, Default)]
+pub struct ViewsExportConfig {
+    /// `VIEWS_EXPORT_SECRET`. `None` leaves the routes to the master keys: unmounted when none covers them.
+    pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for ViewsExportConfig {
+    /// The secret never reaches a log line through `ServerConfig`'s `{:?}`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ViewsExportConfig")
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// A blank secret means off; a short one refuses boot.
+pub fn parse_views_export_config(secret: Option<&str>) -> Result<ViewsExportConfig, String> {
+    Ok(ViewsExportConfig {
+        secret: parse_svc_secret("VIEWS_EXPORT_SECRET", secret)?,
+    })
+}
+
 /// Admission for the user-erase sub-tree.
 #[derive(Clone, Default)]
 pub struct UserEraseConfig {
@@ -783,6 +807,8 @@ pub enum Gate {
     InsightsExport,
     /// `FACTS_EXPORT_SECRET`.
     FactsExport,
+    /// `VIEWS_EXPORT_SECRET`.
+    ViewsExport,
     /// `USER_ERASE_SECRET`.
     UserErase,
     /// `GENOME_WRITE_SECRET`.
@@ -865,6 +891,8 @@ pub struct ServerConfig {
     pub insights_export: InsightsExportConfig,
     /// Facts export admission (`FACTS_EXPORT_SECRET`).
     pub facts_export: FactsExportConfig,
+    /// Views export admission (`VIEWS_EXPORT_SECRET`).
+    pub views_export: ViewsExportConfig,
     /// User-erase admission (`USER_ERASE_SECRET`).
     pub user_erase: UserEraseConfig,
     /// Genome-write admission (`GENOME_WRITE_SECRET`).
@@ -897,6 +925,7 @@ impl ServerConfig {
             Gate::Byoc => self.byoc.caller_secret.as_deref().into_iter().collect(),
             Gate::InsightsExport => self.insights_export.secret.as_deref().into_iter().collect(),
             Gate::FactsExport => self.facts_export.secret.as_deref().into_iter().collect(),
+            Gate::ViewsExport => self.views_export.secret.as_deref().into_iter().collect(),
             Gate::UserErase => self.user_erase.secret.as_deref().into_iter().collect(),
             Gate::GenomeWrite => self.genome_write.secret.as_deref().into_iter().collect(),
         };
@@ -1000,6 +1029,9 @@ impl ServerConfig {
             )?,
             facts_export: parse_facts_export_config(
                 std::env::var("FACTS_EXPORT_SECRET").ok().as_deref(),
+            )?,
+            views_export: parse_views_export_config(
+                std::env::var("VIEWS_EXPORT_SECRET").ok().as_deref(),
             )?,
             user_erase: parse_user_erase_config(
                 std::env::var("USER_ERASE_SECRET").ok().as_deref(),
@@ -1583,6 +1615,24 @@ mod tests {
     }
 
     #[test]
+    fn views_export_secret_blank_is_off_and_short_refuses_boot() {
+        for blank in [None, Some("   ")] {
+            assert!(parse_views_export_config(blank).unwrap().secret.is_none());
+        }
+        let err = parse_views_export_config(Some("too-short")).unwrap_err();
+        assert!(err.contains("VIEWS_EXPORT_SECRET"), "{err}");
+        assert!(parse_views_export_config(Some(&"s".repeat(31))).is_err());
+        assert!(parse_views_export_config(Some(&"s".repeat(32)))
+            .unwrap()
+            .secret
+            .is_some());
+        let secret = "THE-SVC-SECRET-0123456789-abcdefghij";
+        let shown = format!("{:?}", parse_views_export_config(Some(secret)).unwrap());
+        assert!(shown.contains("<redacted>"));
+        assert!(!shown.contains(secret));
+    }
+
+    #[test]
     fn user_erase_secret_too_short_refuses_boot() {
         let err = parse_user_erase_config(Some("too-short")).unwrap_err();
         assert!(err.contains("USER_ERASE_SECRET"));
@@ -1742,6 +1792,7 @@ mod tests {
             Byoc,
             InsightsExport,
             FactsExport,
+            ViewsExport,
             UserErase,
             GenomeWrite,
         ];
@@ -1750,7 +1801,14 @@ mod tests {
         }
         c.masters.super_secret = Some(sup.clone());
         c.masters.admin_secret = Some(adm.clone());
-        for g in [Byok, Byoc, InsightsExport, FactsExport, GenomeWrite] {
+        for g in [
+            Byok,
+            Byoc,
+            InsightsExport,
+            FactsExport,
+            ViewsExport,
+            GenomeWrite,
+        ] {
             assert_eq!(c.keys(g), vec![sup.as_str(), adm.as_str()], "{g:?}");
         }
         assert_eq!(c.keys(UserErase), vec![sup.as_str()]);
@@ -1771,11 +1829,13 @@ mod tests {
         c.insights_export.secret = Some("i".repeat(32));
         c.facts_export.secret = Some("f".repeat(32));
         c.genome_write.secret = Some("g".repeat(32));
+        c.views_export.secret = Some("v".repeat(32));
         for (g, first) in [
             (Byok, "k"),
             (Byoc, "c"),
             (InsightsExport, "i"),
             (FactsExport, "f"),
+            (ViewsExport, "v"),
             (GenomeWrite, "g"),
         ] {
             assert_eq!(

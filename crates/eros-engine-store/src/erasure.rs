@@ -445,6 +445,12 @@ mod tests {
         "INSERT INTO engine.user_metadata (user_id, fame) SELECT p.u, 0.5",
         "INSERT INTO engine.user_views (user_id, category, statement) \
          SELECT p.u, 'love', 'x'",
+        "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+         SELECT (SELECT id FROM engine.user_views WHERE user_id = p.u), p.m, 'support', 'weak'",
+        // Counts and pointers only: an erasure leaves these rows alone.
+        "INSERT INTO engine.view_extraction_events \
+             (run_id, kind, status, first_message_id, last_message_id, lines, applied, rejected) \
+         SELECT gen_random_uuid(), 'run', 'ok', p.m, p.m, 1, '{\"add\": 1}', '{}'",
         "INSERT INTO engine.world_enrollments (owner_uid) SELECT p.u",
         "INSERT INTO engine.world_states (owner_uid, seed, digests) \
          SELECT p.u, '{\"a\":1}', '{\"b\":2}'",
@@ -577,6 +583,57 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    /// A views run that holds the user's `user_metadata` row when the erase
+    /// starts is not lost to it: the erase waits, then deletes what the run
+    /// committed.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn erase_waits_for_a_view_run_in_flight_and_removes_what_it_wrote(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let session = seed_chat_session(&pool, user).await;
+        let message = seed_chat_message(&pool, session).await;
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // The run's side: the row locked, the view not yet committed.
+        let mut run = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
+            .bind(user)
+            .fetch_one(&mut *run)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH v AS (INSERT INTO engine.user_views (user_id, category, statement) \
+                        VALUES ($1, 'love', 'x') RETURNING id) \
+             INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+             SELECT id, $2, 'support', 'weak' FROM v",
+        )
+        .bind(user)
+        .bind(message)
+        .execute(&mut *run)
+        .await
+        .unwrap();
+
+        let erase = tokio::spawn({
+            let pool = pool.clone();
+            async move { ErasureRepo { pool: &pool }.erase_user(user).await }
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        assert!(!erase.is_finished(), "the erase waits for the run");
+        run.commit().await.unwrap();
+
+        let report = erase.await.unwrap().unwrap();
+        assert_eq!(report.deleted["user_views"], 1);
+        assert_eq!(count(&pool, "user_views", "user_id = $1", user).await, 0);
+        let evidence: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_view_evidence")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(evidence, 0);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -867,6 +924,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(comments, 1);
+        // A view's evidence goes with it; only the other user's piece remains.
+        let evidence: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_view_evidence")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(evidence, 1);
+        // Extraction events hold counts and pointers only: left alone.
+        let events: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.view_extraction_events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(events, 2);
 
         // The other user is untouched.
         assert_eq!(footprint(&pool, kept).await, kept_before);

@@ -1241,6 +1241,7 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         caller_secret: crate::state::CallerSecretConfig::default(),
         insights_export: crate::state::InsightsExportConfig::default(),
         facts_export: crate::state::FactsExportConfig::default(),
+        views_export: crate::state::ViewsExportConfig::default(),
         user_erase: crate::state::UserEraseConfig::default(),
         genome_write: crate::state::GenomeWriteConfig::default(),
         masters: crate::state::MasterSecrets::default(),

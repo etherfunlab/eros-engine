@@ -26,7 +26,8 @@ stated_floor = "mid"      # the level one stated scene reaches: low, mid or high
 context_chars = 60        # how much of the persona's previous line is shown
 idle_secs = 86400         # a user idle this long is read by the sweeper,
 idle_min_lines = 20       # once this many unread lines wait
-prompt_chars = 400        # budget of the views group in a chat prompt
+prompt_chars = 400        # budget of the views group in a chat prompt,
+                          # at least statement_max_chars + 5
 # Optional: read these users only. Unset reads everyone.
 #only_users = ["00000000-0000-0000-0000-000000000000"]
 # The system instruction. The server sends the user's current views, the new

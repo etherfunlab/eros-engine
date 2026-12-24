@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The owner's ledger facts and extracted memories: list them, and
-//! delete one at a time (spec
-//! 2026-11-10-row-deletion-and-deletion-stream-design.md §3); and the facts
-//! as fact groups, listed and deleted a group at a time (spec
+//! The owner's ledger facts, extracted memories and views: list them, and
+//! delete one at a time (specs
+//! 2026-11-10-row-deletion-and-deletion-stream-design.md §3 and
+//! 2026-12-24-insight-3-0-views-design.md §9.2); and the facts as fact
+//! groups, listed and deleted a group at a time (spec
 //! 2026-11-25-fact-groups-design.md §5.4–5.5).
 
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -17,6 +18,7 @@ use uuid::Uuid;
 use eros_engine_core::memory_domain;
 use eros_engine_store::human_fact::{FactGroup, HumanFactRepo, HumanFactRow};
 use eros_engine_store::memory::{ExtractedMemory, MemoryRepo};
+use eros_engine_store::user_view::{LeveledView, UserViewRepo};
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
@@ -224,6 +226,70 @@ pub struct OwnedMemoriesResponse {
     pub memories: Vec<OwnedMemory>,
     /// Present iff the page is full; `null` means the walk is complete.
     pub next: Option<OwnedMemoriesCursor>,
+}
+
+/// One persona on one UTC day, on one side of the view.
+#[derive(Serialize, ToSchema)]
+pub struct OwnedViewScene {
+    /// The persona the scene was with; `null` for a scene in a group session.
+    pub instance_id: Option<Uuid>,
+    /// The group session, for a scene in one; otherwise `null`.
+    pub session_id: Option<Uuid>,
+    /// The UTC date of the lines.
+    pub day: NaiveDate,
+    /// `weak`, `strong` or `stated`: the strongest line of the scene.
+    pub strength: String,
+    /// `support` or `oppose`.
+    pub stance: String,
+}
+
+/// One view: how the user regards something, as far as their play shows it.
+#[derive(Serialize, ToSchema)]
+pub struct OwnedView {
+    pub id: Uuid,
+    /// `values`, `love`, `life`, `friendship`, `world`, `kink` or `taste`.
+    pub category: String,
+    pub statement: String,
+    /// `high`, `mid`, `low` or `past`, computed from the scenes when the list
+    /// is read. `null` when the deployment runs no view extraction.
+    pub level: Option<String>,
+    /// Supporting scenes minus opposing scenes, after the cap per persona.
+    /// `null` with `level`.
+    pub net: Option<i32>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// Every scene behind the view, newest first.
+    pub scenes: Vec<OwnedViewScene>,
+}
+
+impl From<LeveledView> for OwnedView {
+    fn from(v: LeveledView) -> Self {
+        Self {
+            id: v.id,
+            category: v.category,
+            statement: v.statement,
+            level: v.confidence.map(|c| c.level.as_str().to_string()),
+            net: v.confidence.map(|c| c.net),
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+            scenes: v
+                .scenes
+                .into_iter()
+                .map(|s| OwnedViewScene {
+                    instance_id: s.instance_id,
+                    session_id: s.session_id,
+                    day: s.day,
+                    strength: s.strength.as_str().to_string(),
+                    stance: s.stance.as_str().to_string(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct OwnedViewsResponse {
+    pub views: Vec<OwnedView>,
 }
 
 /// The user's ledger facts, newest first by when each was first seen. These
@@ -457,6 +523,71 @@ async fn delete_memory(
     }
 }
 
+/// The user's views, newest first: what the engine has read of how they regard
+/// people and things, each with the scenes it rests on. A level is computed as
+/// the list is read.
+#[utoipa::path(
+    get,
+    path = "/v2/comp/user/{user_id}/views",
+    tag = "companion",
+    params(("user_id" = Uuid, Path, description = "Owner user id (must equal JWT sub)")),
+    responses(
+        (status = 200, body = OwnedViewsResponse),
+        (status = 401, description = "missing or invalid bearer"),
+        (status = 403, description = "user_id does not match JWT")
+    ),
+    security(("bearer" = []))
+)]
+async fn list_views(
+    State(state): State<AppState>,
+    Path(user_id): Path<Uuid>,
+    Extension(AuthUser(jwt_user)): Extension<AuthUser>,
+) -> Result<Json<OwnedViewsResponse>, AppError> {
+    owner_only(user_id, jwt_user)?;
+    let rule = state.model_config.view_settings().map(|s| s.rule);
+    let views = UserViewRepo { pool: &state.pool }
+        .read(user_id, rule.as_ref())
+        .await?;
+    Ok(Json(OwnedViewsResponse {
+        views: views.into_iter().map(OwnedView::from).collect(),
+    }))
+}
+
+/// Delete one view. Its tombstone goes to `GET /svc/v1/rows/deletions`. Lines
+/// already read are not read again, so the view returns only if a later scene
+/// shows it.
+#[utoipa::path(
+    delete,
+    path = "/v2/comp/user/{user_id}/views/{view_id}",
+    tag = "companion",
+    params(
+        ("user_id" = Uuid, Path, description = "Owner user id (must equal JWT sub)"),
+        ("view_id" = Uuid, Path, description = "The view's id")
+    ),
+    responses(
+        (status = 204, description = "deleted"),
+        (status = 401, description = "missing or invalid bearer"),
+        (status = 403, description = "user_id does not match JWT"),
+        (status = 404, description = "no such view of this user (including one already deleted)")
+    ),
+    security(("bearer" = []))
+)]
+async fn delete_view(
+    State(state): State<AppState>,
+    Path((user_id, view_id)): Path<(Uuid, Uuid)>,
+    Extension(AuthUser(jwt_user)): Extension<AuthUser>,
+) -> Result<StatusCode, AppError> {
+    owner_only(user_id, jwt_user)?;
+    if (UserViewRepo { pool: &state.pool })
+        .delete_owned(user_id, view_id)
+        .await?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound("view not found".into()))
+    }
+}
+
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_facts))
@@ -465,6 +596,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_fact))
         .routes(routes!(delete_fact_group))
         .routes(routes!(delete_memory))
+        .routes(routes!(list_views))
+        .routes(routes!(delete_view))
 }
 
 #[cfg(test)]
@@ -480,6 +613,8 @@ mod tests {
 
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{build_router, mint_test_jwt, seed_persona_instance};
+    use crate::view_context::tests::{seed_view, views_state};
+    use eros_engine_core::views::Level;
 
     async fn call(app: &Router, method: Method, uri: &str, as_user: Uuid) -> (StatusCode, Value) {
         let resp = app
@@ -944,5 +1079,210 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["facts"][0]["group_id"], group.to_string());
+    }
+
+    fn dec(day: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, 12, 0, 0).unwrap()
+    }
+
+    /// A Mid love view resting on one line with a persona on December 6th, and
+    /// a Past taste view created a day later: `(love, instance, taste)`.
+    async fn seed_two_views(pool: &PgPool, user: Uuid) -> (Uuid, Uuid, Uuid) {
+        let love = seed_view(
+            pool,
+            user,
+            "love",
+            "用户在感情里先说出口",
+            Level::Mid,
+            dec(6),
+        )
+        .await;
+        let instance: Uuid = sqlx::query_scalar(
+            "SELECT s.instance_id FROM engine.user_view_evidence e \
+               JOIN engine.chat_messages m ON m.id = e.message_id \
+               JOIN engine.chat_sessions s ON s.id = m.session_id \
+              WHERE e.view_id = $1",
+        )
+        .bind(love)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let taste = seed_view(pool, user, "taste", "用户喜欢冷色调", Level::Past, dec(7)).await;
+        (love, instance, taste)
+    }
+
+    fn love_scenes(instance: Uuid) -> Value {
+        serde_json::json!([{
+            "instance_id": instance,
+            "session_id": null,
+            "day": "2026-12-06",
+            "strength": "stated",
+            "stance": "support",
+        }])
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn views_list_carries_level_net_and_scenes(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (love, instance, taste) = seed_two_views(&pool, user).await;
+        let app = build_router(views_state(pool.clone()));
+
+        let (status, body) = call(
+            &app,
+            Method::GET,
+            &format!("/v2/comp/user/{user}/views"),
+            user,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let views = body["views"].as_array().unwrap();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0]["id"], taste.to_string());
+        assert_eq!(views[0]["level"], "past");
+        assert_eq!(views[0]["net"], 0);
+        assert_eq!(views[0]["scenes"], serde_json::json!([]));
+        let at = serde_json::to_value(dec(6)).unwrap();
+        assert_eq!(
+            views[1],
+            serde_json::json!({
+                "id": love,
+                "category": "love",
+                "statement": "用户在感情里先说出口",
+                "level": "mid",
+                "net": 1,
+                "created_at": at,
+                "updated_at": at,
+                "scenes": love_scenes(instance),
+            })
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn views_list_has_null_levels_without_the_section(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (_, instance, _) = seed_two_views(&pool, user).await;
+        let app = build_router(test_state(pool.clone()));
+
+        let (status, body) = call(
+            &app,
+            Method::GET,
+            &format!("/v2/comp/user/{user}/views"),
+            user,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let views = body["views"].as_array().unwrap();
+        assert_eq!(views.len(), 2);
+        for view in views {
+            assert_eq!(view.get("level"), Some(&Value::Null), "{view}");
+            assert_eq!(view.get("net"), Some(&Value::Null), "{view}");
+        }
+        assert_eq!(views[1]["scenes"], love_scenes(instance));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_scene_names_its_session(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let view = seed_view(&pool, user, "love", "甲", Level::Past, dec(6)).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') \
+             RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let line: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '话', $2) RETURNING id",
+        )
+        .bind(group)
+        .bind(dec(6))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+             VALUES ($1, $2, 'oppose', 'weak')",
+        )
+        .bind(view)
+        .bind(line)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = build_router(views_state(pool.clone()));
+
+        let (status, body) = call(
+            &app,
+            Method::GET,
+            &format!("/v2/comp/user/{user}/views"),
+            user,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["views"][0]["scenes"],
+            serde_json::json!([{
+                "instance_id": null,
+                "session_id": group,
+                "day": "2026-12-06",
+                "strength": "weak",
+                "stance": "oppose",
+            }])
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn views_belong_to_their_owner(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mine = seed_view(&pool, user, "love", "甲", Level::Past, dec(6)).await;
+        let theirs = seed_view(&pool, other, "love", "乙", Level::Past, dec(6)).await;
+        let app = build_router(views_state(pool.clone()));
+
+        let list = format!("/v2/comp/user/{user}/views");
+        let (status, _) = call(&app, Method::GET, &list, other).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, Method::DELETE, &format!("{list}/{mine}"), other).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, Method::DELETE, &format!("{list}/{theirs}"), user).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "not the caller's view");
+        let (status, body) = call(&app, Method::GET, &list, user).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let ids: Vec<&Value> = body["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| &v["id"])
+            .collect();
+        assert_eq!(ids, [&serde_json::json!(mine)]);
+
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.user_views")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 2);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn deleting_a_view_leaves_a_view_tombstone(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let view = seed_view(&pool, user, "love", "甲", Level::Mid, dec(6)).await;
+        let app = build_router(views_state(pool.clone()));
+        let list = format!("/v2/comp/user/{user}/views");
+        let uri = format!("{list}/{view}");
+
+        let (status, _) = call(&app, Method::DELETE, &uri, user).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = call(&app, Method::DELETE, &uri, user).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "already gone");
+
+        let (_, body) = call(&app, Method::GET, &list, user).await;
+        assert_eq!(body["views"], serde_json::json!([]));
+        let tombs: Vec<(String, Uuid)> =
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tombs, vec![("view".to_string(), view)]);
     }
 }

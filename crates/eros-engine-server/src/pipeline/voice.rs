@@ -15,23 +15,22 @@ use uuid::Uuid;
 use eros_engine_core::affinity::{Affinity, BondLabel, ChemistryLabel};
 use eros_engine_core::persona::PersonaGenome;
 use eros_engine_core::scope::{AffinityScope, InsightMode, MemoryScope, RecallGate};
-use eros_engine_llm::model_config::ResolvedVoice;
+use eros_engine_core::views::Category;
+use eros_engine_llm::model_config::{ResolvedVoice, ViewSettings};
 use eros_engine_llm::openrouter::{ChatMessage as WireMessage, ChatRequest, UsageBlock};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::arc::ArcRepo;
 use eros_engine_store::chat::{ChatMessageSlim, ChatRepo};
-use eros_engine_store::human_insight::HumanInsightRepo;
 use eros_engine_store::persona::PersonaRepo;
 
 use crate::memory_hygiene::{line_chars, prune_recalled, RawLines, MIN_LINE_CHARS};
-use crate::pipeline::handlers::{
-    human_insights_to_bullets, insight_bullet_allowed, recall_memory, RecallTier,
-};
+use crate::pipeline::handlers::{insight_bullet_allowed, recall_memory, RecallTier};
 use crate::pipeline::stream::{
     error_frame_fields_from_last, split_failures, ulid_string, ProtocolFrame, StreamErrorCode,
 };
-use crate::prompt::render_recall_sections;
+use crate::prompt::{render_recall_sections, VIEWS_HEADER};
 use crate::state::AppState;
+use crate::view_context::{gated_lines, load_view_lines, ViewLine};
 
 /// `chat_sessions.metadata` key holding a voice session's frozen bootstrap
 /// snapshot (write-once — see `ChatRepo::set_voice_bootstrap`).
@@ -73,12 +72,19 @@ pub(crate) const VOICE_RECALL_TIER: RecallTier = RecallTier {
 /// render → label. A section that rendered empty is OMITTED — the text path's
 /// Chinese placeholders (`（刚认识，还不了解他）` / `（还没有专属记忆，慢慢来）`)
 /// never appear on voice, and a turn that recalled nothing costs the prompt
-/// nothing (`None` ⇒ byte-identical to a no-recall turn).
+/// nothing (`None` ⇒ byte-identical to a no-recall turn). `views` are this
+/// turn's view lines, which the bootstrap block already carries: they enter the
+/// pruning first, so a recalled line equal to one is dropped, and are not
+/// rendered here.
 fn render_recall_block(
-    profile_groups: Vec<(String, Vec<String>)>,
+    views: Vec<String>,
+    mut profile_groups: Vec<(String, Vec<String>)>,
     relationship_facts: Vec<String>,
 ) -> Option<String> {
-    let (profile_groups, relationship_facts) = prune_recalled(profile_groups, relationship_facts);
+    profile_groups.insert(0, (VIEWS_HEADER.into(), views));
+    let (mut profile_groups, relationship_facts) =
+        prune_recalled(profile_groups, relationship_facts);
+    profile_groups.remove(0);
     let (profile_sec, rel_sec) = render_recall_sections(&profile_groups, &relationship_facts);
     let mut parts: Vec<String> = Vec::with_capacity(2);
     if let Some(p) = profile_sec {
@@ -137,14 +143,16 @@ pub fn build_voice_prompt(
 /// re-injected verbatim on every later turn (OpenRouter is stateless — there
 /// is no such thing as "injected once at session start").
 ///
-/// Everything here is stored **rendered**: the bullets and the transcript are
-/// the exact strings that go into the prompt, never re-derived from live rows.
-/// That is what makes the prefix byte-stable for the whole call even as the
-/// underlying `human_insights` row changes.
+/// Everything here is stored **rendered**: the lines and the transcript are
+/// the exact strings that go into the prompt, never re-derived from live rows,
+/// even as the rows behind them change. Which of the frozen `views` a turn
+/// sends is decided by its recall gate, so the prefix stays byte-stable while
+/// the pair's tiers hold.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceBootstrap {
-    /// 基础画像 bullets, rendered at first turn under that turn's `InsightMode`
-    /// and filtered through each turn's recall gate when injected.
+    /// Profile bullets, held only by a snapshot frozen before v3.3 and
+    /// filtered through each turn's recall gate when injected. A new snapshot
+    /// writes it empty.
     pub insights: Vec<String>,
     /// Previous voice call's tail, rendered as a plain transcript.
     #[serde(default)]
@@ -180,12 +188,21 @@ pub struct VoiceBootstrap {
     /// turn. Empty with the shared layer off.
     #[serde(default)]
     pub limits: Vec<String>,
+    /// The user's injectable views at the call's first turn, in order, those
+    /// that turn's scope admits. Each turn gates them by category, under its
+    /// own scope and affinity.
+    #[serde(default)]
+    pub(crate) views: Vec<ViewLine>,
+    /// The characters the views a turn sends are cut to.
+    #[serde(default)]
+    pub views_chars: usize,
     pub created_at: DateTime<Utc>,
 }
 
 /// What this turn should do about the bootstrap snapshot, decided purely from
 /// the session `metadata` the route already loaded — no query.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // one short-lived value per turn
 enum BootstrapPlan {
     /// Marker present and well-formed: inject it, touch nothing.
     Frozen(VoiceBootstrap),
@@ -206,15 +223,22 @@ fn plan_bootstrap(session_metadata: &serde_json::Value) -> BootstrapPlan {
     }
 }
 
-/// Render the bootstrap block: `[关于他]` bullets, the `[他告诉过你的事]`
-/// lines, the `[你们的故事]` arc, the `[上次通话]` transcript, the `[身体状态]`
-/// lines (effects, then needs), then the `[limits]` block. Each
-/// sub-block is omitted when its part is empty; `None` when all are — the
-/// caller then emits no block at all (no stray blank lines). `habits` word a
-/// craving, picked by the snapshot's `created_at` so the block stays
-/// byte-stable for the call.
+/// The frozen views this turn's `mode` and `gate` admit, within the snapshot's
+/// budget.
+fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<String> {
+    gated_lines(&b.views, mode, gate, b.views_chars)
+}
+
+/// Render the bootstrap block: `[关于他]` (profile bullets, then the views
+/// group), the `[他告诉过你的事]` lines, the `[你们的故事]` arc, the
+/// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
+/// the `[limits]` block. Each sub-block is omitted when its part is empty;
+/// `None` when all are — the caller then emits no block at all (no stray blank
+/// lines). `mode` and `gate` are this turn's. `habits` word a craving, picked
+/// by the snapshot's `created_at` so the block stays byte-stable for the call.
 fn render_bootstrap(
     b: &VoiceBootstrap,
+    mode: InsightMode,
     gate: RecallGate,
     habits: eros_engine_core::needs::Habits,
 ) -> Option<String> {
@@ -225,6 +249,7 @@ fn render_bootstrap(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && insight_bullet_allowed(s, gate))
         .collect();
+    let views = turn_views(b, mode, gate);
     let story = b.story.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let prev = b
         .prev_call
@@ -241,6 +266,7 @@ fn render_bootstrap(
         )
         .collect();
     if bullets.is_empty()
+        && views.is_empty()
         && b.situation.is_empty()
         && story.is_none()
         && prev.is_none()
@@ -250,11 +276,19 @@ fn render_bootstrap(
         return None;
     }
     let mut s = String::new();
-    if !bullets.is_empty() {
+    if !bullets.is_empty() || !views.is_empty() {
         s.push_str("[关于他]");
         for b in bullets {
             s.push_str("\n- ");
             s.push_str(b);
+        }
+        if !views.is_empty() {
+            s.push('\n');
+            s.push_str(VIEWS_HEADER);
+            for v in &views {
+                s.push_str("\n- ");
+                s.push_str(v);
+            }
         }
     }
     if !b.situation.is_empty() {
@@ -319,24 +353,22 @@ fn render_prev_call(rows: &[ChatMessageSlim]) -> Option<String> {
     }
 }
 
-/// 基础画像 bullets for the snapshot. `Off` short-circuits without a query —
-/// an empty part, and still a SUCCESS (the marker may be written).
-async fn load_bootstrap_insights(
+/// The views for the snapshot, those `mode` admits with every tier open, and
+/// the budget they are cut to. With views off or `mode` `Off` nothing is read.
+async fn load_bootstrap_views(
     pool: &PgPool,
     user_id: Uuid,
     mode: InsightMode,
-) -> Result<Vec<String>, sqlx::Error> {
-    if matches!(mode, InsightMode::Off) {
-        return Ok(Vec::new());
-    }
-    // Deliberately NOT `load_human_insight_bullets`: it swallows Err into an
-    // empty vec, erasing the failed-vs-empty distinction this snapshot needs
-    // (an empty read freezes the marker; a failed read must not).
-    match (HumanInsightRepo { pool }).load(user_id).await {
-        Ok(Some(row)) => Ok(human_insights_to_bullets(&row, mode)),
-        Ok(None) => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
+    settings: Option<&ViewSettings>,
+) -> Result<(Vec<ViewLine>, usize), sqlx::Error> {
+    let Some(settings) = settings.filter(|_| mode != InsightMode::Off) else {
+        return Ok((Vec::new(), 0));
+    };
+    let mut views = load_view_lines(pool, user_id, &settings.rule).await?;
+    views.retain(|v| {
+        Category::parse(&v.category).is_some_and(|c| RecallGate::OPEN.allows_view(c, mode))
+    });
+    Ok((views, settings.prompt_chars as usize))
 }
 
 /// The previous call's tail: the latest sibling voice session for this
@@ -466,9 +498,10 @@ async fn assemble_bootstrap(
     needs_enabled: bool,
     relationship_on: bool,
     shared_on: bool,
+    views: Option<&ViewSettings>,
 ) -> (VoiceBootstrap, bool) {
-    let (insights_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
-        load_bootstrap_insights(pool, user_id, insight_mode),
+    let (views_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
+        load_bootstrap_views(pool, user_id, insight_mode, views),
         load_bootstrap_prev_call(pool, user_id, instance_id, session_id),
         load_bootstrap_effects(pool, user_id, instance_id),
         load_bootstrap_needs(pool, instance_id, needs_enabled),
@@ -477,12 +510,12 @@ async fn assemble_bootstrap(
         load_bootstrap_limits(pool, user_id, shared_on),
     );
     let mut complete = true;
-    let insights = match insights_res {
+    let (views, views_chars) = match views_res {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!(error = %e, "voice: bootstrap insights read failed");
+            tracing::warn!(error = %e, "voice: bootstrap views read failed");
             complete = false;
-            Vec::new()
+            (Vec::new(), 0)
         }
     };
     let (prev_call, prev_session_id) = match prev_res {
@@ -535,7 +568,7 @@ async fn assemble_bootstrap(
     };
     (
         VoiceBootstrap {
-            insights,
+            insights: Vec::new(),
             prev_call,
             prev_session_id,
             effects,
@@ -543,6 +576,8 @@ async fn assemble_bootstrap(
             story,
             situation,
             limits,
+            views,
+            views_chars,
             created_at: Utc::now(),
         },
         complete,
@@ -665,9 +700,9 @@ pub struct VoiceTurn {
     /// has no input-filter rewrite).
     pub content: String,
     pub affinity_scope: AffinityScope,
-    /// This turn's memory scope. On the FIRST turn its resolved `InsightMode`
-    /// picks the bootstrap snapshot's insight tier — frozen for the whole call
-    /// from then on.
+    /// This turn's memory scope. Its resolved `InsightMode` gates the views
+    /// this turn sends; on the FIRST turn it also picks which categories the
+    /// bootstrap snapshot holds — frozen for the whole call from then on.
     pub memory_scope: MemoryScope,
     /// `chat_sessions.metadata` as the route already loaded it. Carries the
     /// `voice_bootstrap` marker, so the common path (marker present) costs no
@@ -709,11 +744,12 @@ pub fn run_voice_turn(
             );
         }
         let assemble_bootstrap_now = matches!(plan, BootstrapPlan::Assemble);
-        // The FIRST turn's scope decides the snapshot's insight tier, whether it
-        // carries the relationship's story (`y_on`) and whether it carries
-        // `[limits]` (`x_on`); later turns can't change what it holds (the
-        // snapshot is frozen). `x_on`/`y_on` are also per-turn and drive the
-        // recall gate below, and `x_on` whether this turn sends `[limits]`.
+        // The FIRST turn's scope decides the snapshot's view categories,
+        // whether it carries the relationship's story (`y_on`) and whether it
+        // carries `[limits]` (`x_on`); later turns can't change what it holds
+        // (the snapshot is frozen). All three are also per-turn: `insight_mode`
+        // gates the views this turn sends, `x_on`/`y_on` drive the recall gate
+        // below, and `x_on` whether this turn sends `[limits]`.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -724,6 +760,8 @@ pub fn run_voice_turn(
         let recall_on = resolved.recall
             && (x_on || y_on)
             && line_chars(&turn.content) >= VOICE_RECALL_MIN_QUERY_CHARS;
+
+        let view_settings = state.model_config.view_settings();
 
         // All independent reads in one round trip's worth of wall clock. The
         // bootstrap and recall futures are inert unless their gate opened.
@@ -762,6 +800,7 @@ pub fn run_voice_turn(
                         state.model_config.pde_enabled(),
                         y_on,
                         x_on,
+                        view_settings.as_ref(),
                     ).await)
                 } else {
                     None
@@ -851,10 +890,10 @@ pub fn run_voice_turn(
                                 // — a concurrent first turn won the race.
                                 // That winner's stored snapshot can differ
                                 // from ours (e.g. a different `memory_scope`
-                                // on the two requests ⇒ different insight
-                                // tier), so injecting our own would violate
-                                // the frozen-single-snapshot-per-call
-                                // invariant for THIS turn. Reload and use the
+                                // on the two requests ⇒ different views), so
+                                // injecting our own would violate the
+                                // frozen-single-snapshot-per-call invariant
+                                // for THIS turn. Reload and use the
                                 // winner's instead; any failure in that
                                 // reload falls back to our in-memory copy.
                                 Ok(0) => {
@@ -895,7 +934,10 @@ pub fn run_voice_turn(
         let habits = crate::prompt::persona_habits(&persona);
         let bootstrap_block = bootstrap
             .as_ref()
-            .and_then(|b| render_bootstrap(b, gate, habits));
+            .and_then(|b| render_bootstrap(b, insight_mode, gate, habits));
+        let views = bootstrap
+            .as_ref()
+            .map_or_else(Vec::new, |b| turn_views(b, insight_mode, gate));
 
         // The call's frozen state for the caller (spec 2026-10-12-given-item-
         // lingering-effects-design.md §9.1), before the first `delta`.
@@ -927,7 +969,7 @@ pub fn run_voice_turn(
                 // own window.
                 let lines = RawLines::new(&turn.content, HashMap::new());
                 let rendered = recalled.render(gate, lines);
-                render_recall_block(rendered.profile_groups, rendered.relationship)
+                render_recall_block(views, rendered.profile_groups, rendered.relationship)
             }
         };
 
@@ -1260,7 +1302,11 @@ mod tests {
         bond_tier: 5,
         chem_tier: 5,
     };
-    use chrono::Utc;
+    use crate::pipeline::view_extraction::tests::views_toml;
+    use crate::prompt::VIEWS_HEADER;
+    use crate::view_context::tests::{seed_view, views_state};
+    use chrono::{TimeZone, Utc};
+    use eros_engine_core::views::Level;
     use uuid::Uuid;
 
     fn genome() -> PersonaGenome {
@@ -1317,9 +1363,98 @@ mod tests {
             needs: None,
             situation: Vec::new(),
             limits: Vec::new(),
+            views: Vec::new(),
+            views_chars: 0,
             story: None,
             created_at: Utc::now(),
         }
+    }
+
+    fn with_views(mut s: VoiceBootstrap, chars: usize, views: &[(&str, &str)]) -> VoiceBootstrap {
+        s.views = views
+            .iter()
+            .map(|(category, line)| ViewLine {
+                category: (*category).into(),
+                line: (*line).into(),
+            })
+            .collect();
+        s.views_chars = chars;
+        s
+    }
+
+    fn gate(bond_tier: u8, chem_tier: u8) -> RecallGate {
+        RecallGate {
+            bond_tier,
+            chem_tier,
+        }
+    }
+
+    #[test]
+    fn bootstrap_renders_the_views_group_about_him() {
+        let h = VIEWS_HEADER;
+        let views = [
+            ("values", "用户甲"),
+            ("love", "似乎：用户乙"),
+            ("kink", "用户丙"),
+        ];
+        let mut s = with_views(snapshot(&[], None), 600, &views);
+        let render = |s: &VoiceBootstrap, g| {
+            render_bootstrap(s, InsightMode::Full, g, Habits::default()).unwrap_or_default()
+        };
+        assert_eq!(
+            render(&s, RecallGate::STRANGER),
+            format!("[关于他]\n{h}\n- 用户甲")
+        );
+        assert_eq!(
+            render(&s, gate(1, 2)),
+            format!("[关于他]\n{h}\n- 用户甲\n- 似乎：用户乙")
+        );
+        assert_eq!(
+            render(&s, gate(1, 4)),
+            format!("[关于他]\n{h}\n- 用户甲\n- 似乎：用户乙\n- 用户丙")
+        );
+        s.insights = vec!["职业：设计师".into()];
+        assert_eq!(
+            render(&s, RecallGate::STRANGER),
+            format!("[关于他]\n- 职业：设计师\n{h}\n- 用户甲")
+        );
+        s.story = Some("开场。".into());
+        assert_eq!(
+            render(&s, RecallGate::STRANGER),
+            format!("[关于他]\n- 职业：设计师\n{h}\n- 用户甲\n\n[你们的故事]\n开场。")
+        );
+    }
+
+    #[test]
+    fn the_frozen_views_are_cut_after_each_turns_gate() {
+        let h = VIEWS_HEADER;
+        let views = [("kink", "甲甲甲甲甲甲甲甲"), ("values", "乙乙乙乙乙乙乙乙")];
+        let s = with_views(snapshot(&[], None), 10, &views);
+        let render =
+            |s: &VoiceBootstrap, g| render_bootstrap(s, InsightMode::Full, g, Habits::default());
+        assert_eq!(
+            render(&s, RecallGate::STRANGER),
+            Some(format!("[关于他]\n{h}\n- 乙乙乙乙乙乙乙乙"))
+        );
+        assert_eq!(
+            render(&s, gate(1, 4)),
+            Some(format!("[关于他]\n{h}\n- 甲甲甲甲甲甲甲甲"))
+        );
+        let none = with_views(snapshot(&[], None), 0, &views);
+        assert_eq!(render(&none, gate(1, 4)), None);
+    }
+
+    #[test]
+    fn a_recalled_line_equal_to_a_view_is_dropped_from_the_recall_block() {
+        let recalled = || vec![("客观事实".to_string(), vec!["用户甲".to_string()])];
+        assert_eq!(
+            render_recall_block(vec!["用户甲".into()], recalled(), vec!["用户甲".into()]),
+            None
+        );
+        assert_eq!(
+            render_recall_block(vec!["用户乙".into()], recalled(), vec![]).as_deref(),
+            Some("[user_profile]\n[客观事实]\n- 用户甲")
+        );
     }
 
     fn slim(role: &str, content: &str) -> ChatMessageSlim {
@@ -1363,12 +1498,19 @@ mod tests {
     fn bootstrap_block_filters_intimate_bullets_through_the_gate() {
         let s = snapshot(&["职业：设计师", "性癖：束缚", "家庭：独生女"], None);
         assert_eq!(
-            render_bootstrap(&s, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &s,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some("[关于他]\n- 职业：设计师")
         );
         assert_eq!(
             render_bootstrap(
                 &s,
+                InsightMode::Full,
                 RecallGate {
                     bond_tier: 3,
                     chem_tier: 4
@@ -1389,7 +1531,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1410,7 +1552,7 @@ mod tests {
         s.story = Some(STORY.into());
         s.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
                 "[关于他]\n- 城市：上海\n\n\
                  [你们的故事]\n我们在一个夏夜的聊天里认识。\n后来他搬来了上海，常常深夜还在聊。\n\n\
@@ -1422,7 +1564,7 @@ mod tests {
         let mut alone = snapshot(&[], None);
         alone.story = Some(STORY.into());
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[你们的故事]\n我们在一个夏夜的聊天里认识。\n后来他搬来了上海，常常深夜还在聊。")
         );
 
@@ -1432,7 +1574,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1452,7 +1594,7 @@ mod tests {
         s.situation = vec!["- 在医院上夜班".into()];
         s.story = Some("开场。\n弧线。".into());
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(
                 "[关于他]\n- 城市：上海\n\n\
                  [他告诉过你的事]\n- 在医院上夜班\n\n\
@@ -1464,7 +1606,13 @@ mod tests {
         let mut alone = snapshot(&[], None);
         alone.situation = vec!["- 在医院上夜班".into()];
         assert_eq!(
-            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &alone,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some("[他告诉过你的事]\n- 在医院上夜班")
         );
     }
@@ -1475,14 +1623,21 @@ mod tests {
         let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
         s.effects = vec![cigarette()];
         s.limits = vec!["- 不要叫他宝宝".into()];
-        let rendered = render_bootstrap(&s, OPEN_GATE, Habits::default()).unwrap();
+        let rendered =
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).unwrap();
         assert!(rendered.contains("\n\n[身体状态]\n"), "{rendered}");
         assert!(rendered.ends_with(&format!("\n\n{block}")), "{rendered}");
 
         let mut alone = snapshot(&[], None);
         alone.limits = vec!["- 不要叫他宝宝".into()];
         assert_eq!(
-            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            render_bootstrap(
+                &alone,
+                InsightMode::Full,
+                RecallGate::STRANGER,
+                Habits::default()
+            )
+            .as_deref(),
             Some(block)
         );
     }
@@ -1517,6 +1672,7 @@ mod tests {
                 true,
                 true,
                 shared_on,
+                None,
             )
             .await;
             assert!(complete);
@@ -1579,14 +1735,14 @@ mod tests {
         );
         assert_eq!(base.story, None);
         assert_eq!(
-            render_bootstrap(&base, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&base, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(pinned)
         );
         for blank in ["", "  \n "] {
             let mut s = base.clone();
             s.story = Some(blank.into());
             assert_eq!(
-                render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+                render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
                 Some(pinned),
                 "a blank story adds nothing: {blank:?}"
             );
@@ -1594,7 +1750,10 @@ mod tests {
         // A blank story is not a part: with nothing else there is no block.
         let mut only = snapshot(&[], None);
         only.story = Some(" \n".into());
-        assert_eq!(render_bootstrap(&only, OPEN_GATE, Habits::default()), None);
+        assert_eq!(
+            render_bootstrap(&only, InsightMode::Full, OPEN_GATE, Habits::default()),
+            None
+        );
     }
 
     #[test]
@@ -1611,6 +1770,8 @@ mod tests {
                 assert_eq!(b.story, None);
                 assert!(b.situation.is_empty());
                 assert_eq!(b.insights, vec!["职业：设计师".to_string()]);
+                assert!(b.views.is_empty());
+                assert_eq!(b.views_chars, 0);
             }
             other => panic!("a pre-story snapshot stays Frozen, got {other:?}"),
         }
@@ -1644,13 +1805,13 @@ mod tests {
         let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
         s.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[关于他]\n- 城市：上海\n\n[上次通话]\n用户：你好\n\n[身体状态]\n1 支烟，烟劲很足，正在劲头上")
         );
         let mut alone = snapshot(&[], None);
         alone.effects = vec![cigarette()];
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n1 支烟，烟劲很足，正在劲头上")
         );
     }
@@ -1683,13 +1844,13 @@ mod tests {
         s.effects = vec![cigarette()];
         s.needs = Some(wanting());
         assert_eq!(
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n1 支烟，烟劲很足，正在劲头上\n此刻的需要：想找人说说话；很想被在乎")
         );
         let mut alone = snapshot(&[], None);
         alone.needs = Some(wanting());
         assert_eq!(
-            render_bootstrap(&alone, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&alone, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some("[身体状态]\n此刻的需要：想找人说说话；很想被在乎")
         );
     }
@@ -1721,11 +1882,14 @@ mod tests {
             s
         };
         let early = at_micros(100_000);
-        let first = render_bootstrap(&early, OPEN_GATE, all);
-        assert_eq!(first, render_bootstrap(&early, OPEN_GATE, all));
+        let first = render_bootstrap(&early, InsightMode::Full, OPEN_GATE, all);
+        assert_eq!(
+            first,
+            render_bootstrap(&early, InsightMode::Full, OPEN_GATE, all)
+        );
         assert_eq!(first.as_deref(), Some("[身体状态]\n此刻的需要：很想抽根烟"));
         assert_eq!(
-            render_bootstrap(&at_micros(900_000), OPEN_GATE, all).as_deref(),
+            render_bootstrap(&at_micros(900_000), InsightMode::Full, OPEN_GATE, all).as_deref(),
             Some("[身体状态]\n此刻的需要：很想抽口大麻")
         );
     }
@@ -1746,7 +1910,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_bootstrap(&b, OPEN_GATE, all).as_deref(),
+            render_bootstrap(&b, InsightMode::Full, OPEN_GATE, all).as_deref(),
             Some("[身体状态]\n此刻的需要：想找人说说话；很想被在乎")
         );
     }
@@ -1768,7 +1932,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(&a),
             AffinityScope::full(),
             None,
@@ -1791,7 +1955,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1806,7 +1970,7 @@ mod tests {
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1820,11 +1984,13 @@ mod tests {
     #[test]
     fn bootstrap_both_parts_empty_emits_no_block() {
         let empty = snapshot(&[], None);
-        assert!(render_bootstrap(&empty, OPEN_GATE, Habits::default()).is_none());
+        assert!(
+            render_bootstrap(&empty, InsightMode::Full, OPEN_GATE, Habits::default()).is_none()
+        );
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&empty, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&empty, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             None,
             AffinityScope::none(),
             None,
@@ -1832,7 +1998,9 @@ mod tests {
         assert_eq!(p, "You are Mia.\n\nDIRECTIVE");
         // A whitespace-only prev_call is empty too.
         let blank = snapshot(&["  "], Some("   \n "));
-        assert!(render_bootstrap(&blank, OPEN_GATE, Habits::default()).is_none());
+        assert!(
+            render_bootstrap(&blank, InsightMode::Full, OPEN_GATE, Habits::default()).is_none()
+        );
     }
 
     // ─── per-turn recall block ──────────────────────────────────────────
@@ -1877,6 +2045,7 @@ mod tests {
     #[test]
     fn recall_block_rendering_is_pinned() {
         let block = render_recall_block(
+            vec![],
             vec![("客观事实".to_string(), vec!["住在上海".to_string()])],
             vec!["一起看过电影".to_string()],
         )
@@ -1894,13 +2063,14 @@ mod tests {
         let a = affinity_at(0.0, 0.0, 0.0, 0.0, 0.0);
         let s = snapshot(&["城市：上海"], Some("用户：你好"));
         let block = render_recall_block(
+            vec![],
             vec![("偏好".to_string(), vec!["喜欢猫".to_string()])],
             vec!["聊到深夜".to_string()],
         );
         let p = build_voice_prompt(
             &genome(),
             "DIRECTIVE",
-            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default()).as_deref(),
             Some(&a),
             AffinityScope::full(),
             block.as_deref(),
@@ -1925,12 +2095,14 @@ mod tests {
     #[test]
     fn recall_block_omits_the_empty_section() {
         let only_profile = render_recall_block(
+            vec![],
             vec![("偏好".to_string(), vec!["喜欢猫".to_string()])],
             vec![],
         )
         .expect("profile only");
         assert_eq!(only_profile, "[user_profile]\n[偏好]\n- 喜欢猫");
-        let only_rel = render_recall_block(vec![], vec!["聊到深夜".to_string()]).expect("rel only");
+        let only_rel =
+            render_recall_block(vec![], vec![], vec!["聊到深夜".to_string()]).expect("rel only");
         assert_eq!(only_rel, "[relationship_memories]\n- 聊到深夜");
     }
 
@@ -1938,12 +2110,14 @@ mod tests {
     /// to the same turn without recall.
     #[test]
     fn recall_both_sections_empty_emits_no_block() {
-        assert!(render_recall_block(vec![], vec![]).is_none());
+        assert!(render_recall_block(vec![], vec![], vec![]).is_none());
         // A group whose items all pruned away is empty too.
-        assert!(
-            render_recall_block(vec![("偏好".to_string(), vec!["   ".to_string()])], vec![])
-                .is_none()
-        );
+        assert!(render_recall_block(
+            vec![],
+            vec![("偏好".to_string(), vec!["   ".to_string()])],
+            vec![]
+        )
+        .is_none());
         let a = affinity_at(0.0, 0.0, 0.0, 0.0, 0.0);
         let with_none = build_voice_prompt(
             &genome(),
@@ -1959,7 +2133,7 @@ mod tests {
             None,
             Some(&a),
             AffinityScope::bond(),
-            render_recall_block(vec![], vec![]).as_deref(),
+            render_recall_block(vec![], vec![], vec![]).as_deref(),
         );
         assert_eq!(with_none, with_empty);
         assert_eq!(
@@ -1985,10 +2159,11 @@ mod tests {
                 let p = build_voice_prompt(
                     &genome(),
                     "DIRECTIVE",
-                    render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+                    render_bootstrap(&s, InsightMode::Full, OPEN_GATE, Habits::default())
+                        .as_deref(),
                     Some(&a),
                     AffinityScope::full(),
-                    render_recall_block(groups.clone(), facts.clone()).as_deref(),
+                    render_recall_block(vec![], groups.clone(), facts.clone()).as_deref(),
                 );
                 for ph in PLACEHOLDERS {
                     assert!(
@@ -2056,6 +2231,7 @@ mod tests {
     #[test]
     fn recall_block_prunes_cross_layer_duplicates() {
         let block = render_recall_block(
+            vec![],
             vec![("偏好".to_string(), vec!["喜欢猫".to_string()])],
             vec!["喜欢猫".to_string(), "聊到深夜".to_string()],
         )
@@ -3800,14 +3976,16 @@ data: [DONE]\n\n";
         .unwrap();
     }
 
-    async fn seed_insights(pool: &sqlx::PgPool, user_id: Uuid, insights: serde_json::Value) {
-        eros_engine_store::human_insight::HumanInsightRepo { pool }
-            .replace_profile(
-                user_id,
-                &eros_engine_store::human_insight::project_profile(&insights),
-            )
-            .await
-            .unwrap();
+    /// A view of `user` read at `high`, its evidence dated `2026-12-{day}`.
+    async fn seed_high(pool: &sqlx::PgPool, user_id: Uuid, category: &str, line: &str, day: u32) {
+        let newest = Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap();
+        seed_view(pool, user_id, category, line, Level::High, newest).await;
+    }
+
+    /// The views group of `lines` as it opens `[关于他]`.
+    fn about_him(lines: &[&str]) -> String {
+        let bullets: String = lines.iter().map(|l| format!("\n- {l}")).collect();
+        format!("[关于他]\n{VIEWS_HEADER}{bullets}")
     }
 
     /// `metadata->'voice_bootstrap'`; `None` when the marker is absent.
@@ -3839,8 +4017,31 @@ data: [DONE]\n\n";
         m["content"].as_str().expect("system content").to_string()
     }
 
-    /// One turn, exactly as the route drives it.
-    async fn run_bootstrap_turn(
+    fn bootstrap_state(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        sections: &str,
+    ) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = false\n{sections}"
+            ))
+            .unwrap(),
+        );
+        state.openrouter = Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "test-key".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        state
+    }
+
+    /// One turn, exactly as the route drives it, with `sections` beside the
+    /// `chat_voice` block of the config.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_configured_turn(
         pool: &sqlx::PgPool,
         mock: &wiremock::MockServer,
         session_id: Uuid,
@@ -3848,8 +4049,8 @@ data: [DONE]\n\n";
         user_id: Uuid,
         client_msg_id: &str,
         memory_scope: MemoryScope,
+        sections: &str,
     ) -> Vec<ProtocolFrame> {
-        use eros_engine_llm::model_config::ModelConfig;
         use futures_util::StreamExt;
 
         let repo = ChatRepo { pool };
@@ -3869,19 +4070,7 @@ data: [DONE]\n\n";
             other => panic!("expected Inserted, got {other:?}"),
         };
 
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = Arc::new(
-            ModelConfig::from_toml_str(
-                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = false\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "test-key".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
+        let state = bootstrap_state(pool, mock, sections);
         let resolved = state.model_config.resolve_voice().unwrap();
         run_voice_turn(
             Arc::new(state),
@@ -3898,6 +4087,52 @@ data: [DONE]\n\n";
             resolved,
         )
         .collect()
+        .await
+    }
+
+    /// A turn of a deployment with `[tasks.view_extraction]`.
+    async fn run_bootstrap_turn(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        session_id: Uuid,
+        instance_id: Uuid,
+        user_id: Uuid,
+        client_msg_id: &str,
+        memory_scope: MemoryScope,
+    ) -> Vec<ProtocolFrame> {
+        run_configured_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            client_msg_id,
+            memory_scope,
+            &views_toml(""),
+        )
+        .await
+    }
+
+    /// The same turn on the `chat_voice` block alone.
+    async fn run_bootstrap_turn_without_views(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        session_id: Uuid,
+        instance_id: Uuid,
+        user_id: Uuid,
+        client_msg_id: &str,
+        memory_scope: MemoryScope,
+    ) -> Vec<ProtocolFrame> {
+        run_configured_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            client_msg_id,
+            memory_scope,
+            "",
+        )
         .await
     }
 
@@ -4021,6 +4256,7 @@ data: [DONE]\n\n";
             true,
             true,
             true,
+            None,
         )
         .await;
         assert!(complete);
@@ -4034,6 +4270,7 @@ data: [DONE]\n\n";
             false,
             true,
             true,
+            None,
         )
         .await;
         assert_eq!(off.needs, None);
@@ -4067,6 +4304,7 @@ data: [DONE]\n\n";
             true,
             false,
             true,
+            None,
         )
         .await;
         assert!(complete);
@@ -4080,6 +4318,7 @@ data: [DONE]\n\n";
             true,
             true,
             true,
+            None,
         )
         .await;
         assert_eq!(none_yet.story, None, "no arc row ⇒ no story");
@@ -4094,6 +4333,7 @@ data: [DONE]\n\n";
             true,
             true,
             true,
+            None,
         )
         .await;
         assert!(complete);
@@ -4107,6 +4347,7 @@ data: [DONE]\n\n";
             true,
             false,
             true,
+            None,
         )
         .await;
         assert!(complete, "a skipped layer is still a success");
@@ -4144,6 +4385,7 @@ data: [DONE]\n\n";
                 true,
                 relationship_on,
                 true,
+                None,
             )
             .await;
             assert!(complete);
@@ -4221,7 +4463,7 @@ data: [DONE]\n\n";
     }
 
     /// First turn freezes the snapshot into `metadata.voice_bootstrap` and
-    /// injects it: insights at the default (Neutral) tier + the previous
+    /// injects it: views at the default (Neutral) tier + the previous
     /// call's tail.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_voice_turn_first_turn_freezes_and_injects_bootstrap(pool: sqlx::PgPool) {
@@ -4229,12 +4471,8 @@ data: [DONE]\n\n";
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
 
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师", "education": "美院本科", "love_values": "慢热" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
+        seed_high(&pool, user_id, "love", "用户在感情里先说出口", 6).await;
 
         // A previous call (sibling voice session) with a two-message tail.
         let sibling = seed_session(&pool, user_id, instance_id, "voice").await;
@@ -4260,9 +4498,15 @@ data: [DONE]\n\n";
             .expect("marker written");
         assert_eq!(
             marker["insights"],
-            serde_json::json!(["职业：设计师", "教育：美院本科"]),
-            "default scope ⇒ Neutral tier (no 感情观); got {marker}"
+            serde_json::json!([]),
+            "no profile bullet is frozen; got {marker}"
         );
+        assert_eq!(
+            marker["views"],
+            serde_json::json!([{"category": "values", "line": "用户看重说到做到"}]),
+            "default scope ⇒ Neutral tier (no love view); got {marker}"
+        );
+        assert_eq!(marker["views_chars"], serde_json::json!(600));
         assert_eq!(
             marker["prev_call"],
             serde_json::json!("用户：你好\n她：嗨呀")
@@ -4276,16 +4520,16 @@ data: [DONE]\n\n";
         // …and injected into this very turn's system prompt.
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
-            sys.contains("[关于他]\n- 职业：设计师\n- 教育：美院本科"),
-            "insights sub-block missing: {sys}"
+            sys.contains(&about_him(&["用户看重说到做到"])),
+            "views group missing: {sys}"
         );
         assert!(
             sys.contains("[上次通话]\n用户：你好\n她：嗨呀"),
             "prev-call sub-block missing: {sys}"
         );
         assert!(
-            !sys.contains("感情观"),
-            "Neutral tier must not leak intimate fields: {sys}"
+            !sys.contains("先说出口"),
+            "Neutral tier must not leak a love view: {sys}"
         );
     }
 
@@ -4379,12 +4623,7 @@ data: [DONE]\n\n";
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
 
         let frames = run_bootstrap_turn(
@@ -4403,12 +4642,7 @@ data: [DONE]\n\n";
             .expect("marker written");
 
         // Live data moves on mid-call — and must NOT reach the prompt.
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "工程师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户后来才说的话", 6).await;
 
         let frames = run_bootstrap_turn(
             &pool,
@@ -4428,10 +4662,13 @@ data: [DONE]\n\n";
         assert_eq!(second, first, "the snapshot must never be rewritten");
 
         let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("职业：设计师"), "frozen bullet missing: {sys}");
         assert!(
-            !sys.contains("工程师"),
-            "live insight data must not reach a later turn: {sys}"
+            sys.contains(&about_him(&["用户看重说到做到"])),
+            "frozen view missing: {sys}"
+        );
+        assert!(
+            !sys.contains("用户后来才说的话"),
+            "a later view must not reach a later turn: {sys}"
         );
     }
 
@@ -4442,11 +4679,10 @@ data: [DONE]\n\n";
     /// with a STALE `session_metadata: {}` (exactly what a race loser
     /// observed before the winner's write landed), so `plan_bootstrap` still
     /// decides `Assemble` and this turn builds its OWN (different, from live
-    /// `human_insights`) snapshot before losing the write. The loser must
+    /// `user_views`) snapshot before losing the write. The loser must
     /// reload and inject the WINNER's stored snapshot, not its own.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_voice_turn_race_loser_injects_winners_stored_snapshot(pool: sqlx::PgPool) {
-        use eros_engine_llm::model_config::ModelConfig;
         use futures_util::StreamExt;
 
         let mock = bootstrap_mock().await;
@@ -4455,18 +4691,15 @@ data: [DONE]\n\n";
 
         // What this turn's OWN live assembly would produce, had it not lost
         // the race — must NOT reach the wire prompt.
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
 
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
 
         // The concurrent winner's already-frozen snapshot, written directly.
         let winner_snapshot = serde_json::json!({
-            "insights": ["来自DB胜者的画像"],
+            "insights": [],
+            "views": [{"category": "values", "line": "来自DB胜者的观念"}],
+            "views_chars": 600,
             "prev_call": null,
             "prev_session_id": null,
             "created_at": Utc::now(),
@@ -4487,19 +4720,7 @@ data: [DONE]\n\n";
             other => panic!("expected Inserted, got {other:?}"),
         };
 
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = Arc::new(
-            ModelConfig::from_toml_str(
-                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = false\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "test-key".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
+        let state = bootstrap_state(&pool, &mock, &views_toml(""));
         let resolved = state.model_config.resolve_voice().unwrap();
         let frames: Vec<ProtocolFrame> = run_voice_turn(
             Arc::new(state),
@@ -4523,14 +4744,14 @@ data: [DONE]\n\n";
         assert_no_error_frame(&frames);
 
         // (a) wire prompt carries the DB winner's content, never the loser's
-        // own locally-assembled live-insights content.
+        // own locally-assembled views.
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
-            sys.contains("来自DB胜者的画像"),
+            sys.contains(&about_him(&["来自DB胜者的观念"])),
             "winner's stored snapshot missing from wire prompt: {sys}"
         );
         assert!(
-            !sys.contains("职业：设计师"),
+            !sys.contains("用户看重说到做到"),
             "loser's own locally-assembled snapshot leaked into the wire prompt: {sys}"
         );
 
@@ -4545,18 +4766,13 @@ data: [DONE]\n\n";
         );
     }
 
-    /// No previous call ⇒ insights-only snapshot, no `[上次通话]` label.
+    /// No previous call ⇒ views-only snapshot, no `[上次通话]` label.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_voice_turn_bootstrap_without_sibling_is_insights_only(pool: sqlx::PgPool) {
+    async fn run_voice_turn_bootstrap_without_sibling_is_views_only(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
 
         let frames = run_bootstrap_turn(
@@ -4574,12 +4790,12 @@ data: [DONE]\n\n";
         let marker = read_marker(&pool, session_id)
             .await
             .expect("marker written");
-        assert_eq!(marker["insights"], serde_json::json!(["职业：设计师"]));
+        assert_eq!(marker["insights"], serde_json::json!([]));
         assert_eq!(marker["prev_call"], serde_json::Value::Null);
         assert_eq!(marker["prev_session_id"], serde_json::Value::Null);
 
         let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("[关于他]"));
+        assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
         assert!(!sys.contains("[上次通话]"), "no sibling ⇒ no tail: {sys}");
     }
 
@@ -4640,21 +4856,14 @@ data: [DONE]\n\n";
         assert!(!prev.contains("当前会话内容"), "self quoted: {prev}");
     }
 
-    /// `memory_scope: "none"` on the FIRST turn ⇒ no insight part, frozen for
+    /// `memory_scope: "none"` on the FIRST turn ⇒ no views part, frozen for
     /// the whole call (a later turn asking for `full` still gets none).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_voice_turn_memory_scope_none_freezes_snapshot_without_insights(
-        pool: sqlx::PgPool,
-    ) {
+    async fn run_voice_turn_memory_scope_none_freezes_snapshot_without_views(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let sibling = seed_session(&pool, user_id, instance_id, "voice").await;
         seed_message(&pool, sibling, "user", "你好", 20).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
@@ -4675,7 +4884,7 @@ data: [DONE]\n\n";
             .await
             .expect("marker written");
         assert_eq!(
-            marker["insights"],
+            marker["views"],
             serde_json::json!([]),
             "InsightMode::Off ⇒ empty part, still a written marker; got {marker}"
         );
@@ -4683,7 +4892,7 @@ data: [DONE]\n\n";
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
             !sys.contains("[关于他]"),
-            "scope none injected insights: {sys}"
+            "scope none injected views: {sys}"
         );
         assert!(
             sys.contains("[上次通话]"),
@@ -4704,7 +4913,7 @@ data: [DONE]\n\n";
         assert_no_error_frame(&frames);
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
-            !sys.contains("职业：设计师"),
+            !sys.contains("用户看重说到做到"),
             "the first turn's scope decides the whole call: {sys}"
         );
     }
@@ -4806,12 +5015,7 @@ data: [DONE]\n\n";
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let sibling = seed_session(&pool, user_id, instance_id, "voice").await;
         seed_message(&pool, sibling, "user", "你好", 20).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
@@ -4847,24 +5051,19 @@ data: [DONE]\n\n";
     }
 
     /// A failed part leaves the marker unwritten so the NEXT turn retries.
-    /// The insights read is broken by renaming its table out from under the
+    /// The views read is broken by renaming its table out from under the
     /// query (each `sqlx::test` gets its own database), then restored.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_voice_turn_failed_bootstrap_part_retries_next_turn(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let sibling = seed_session(&pool, user_id, instance_id, "voice").await;
         seed_message(&pool, sibling, "user", "你好", 20).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
 
-        sqlx::query("ALTER TABLE engine.human_insights RENAME TO human_insights_broken")
+        sqlx::query("ALTER TABLE engine.user_views RENAME TO user_views_broken")
             .execute(&pool)
             .await
             .unwrap();
@@ -4890,7 +5089,7 @@ data: [DONE]\n\n";
         assert!(sys.contains("[上次通话]\n用户：你好"), "{sys}");
         assert!(!sys.contains("[关于他]"), "{sys}");
 
-        sqlx::query("ALTER TABLE engine.human_insights_broken RENAME TO human_insights")
+        sqlx::query("ALTER TABLE engine.user_views_broken RENAME TO user_views")
             .execute(&pool)
             .await
             .unwrap();
@@ -4909,9 +5108,12 @@ data: [DONE]\n\n";
         let marker = read_marker(&pool, session_id)
             .await
             .expect("the retry wrote the marker");
-        assert_eq!(marker["insights"], serde_json::json!(["职业：设计师"]));
+        assert_eq!(
+            marker["views"],
+            serde_json::json!([{"category": "values", "line": "用户看重说到做到"}])
+        );
         let sys = system_prompt_of(&last_request_body(&mock).await);
-        assert!(sys.contains("[关于他]\n- 职业：设计师"), "{sys}");
+        assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
     }
 
     /// A failed effects read leaves the marker unwritten so the NEXT turn
@@ -4980,6 +5182,171 @@ data: [DONE]\n\n";
             .await
             .expect("the retry wrote the marker");
         assert_eq!(marker["effects"][0]["item"], "cigarette");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_bootstrap_freezes_the_views_the_scope_admits(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        for (category, line, level, day) in [
+            ("values", "用户甲", Level::High, 5),
+            ("kink", "用户丙", Level::High, 4),
+            ("love", "用户乙", Level::Mid, 6),
+            ("life", "用户丁", Level::Low, 7),
+        ] {
+            let newest = Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap();
+            seed_view(&pool, user_id, category, line, level, newest).await;
+        }
+        let settings = views_state(pool.clone())
+            .model_config
+            .view_settings()
+            .unwrap();
+
+        let full: &[(&str, &str)] = &[
+            ("values", "用户甲"),
+            ("kink", "用户丙"),
+            ("love", "似乎：用户乙"),
+        ];
+        for (mode, expected) in [
+            (InsightMode::Neutral, &full[..1]),
+            (InsightMode::Full, full),
+            (InsightMode::Off, &[]),
+        ] {
+            for section in [Some(&settings), None] {
+                let (snapshot, complete) = assemble_bootstrap(
+                    &pool,
+                    user_id,
+                    instance_id,
+                    voice,
+                    mode,
+                    false,
+                    false,
+                    false,
+                    section,
+                )
+                .await;
+                assert!(complete);
+                let frozen: Vec<(&str, &str)> = snapshot
+                    .views
+                    .iter()
+                    .map(|v| (v.category.as_str(), v.line.as_str()))
+                    .collect();
+                let read = section.is_some() && mode != InsightMode::Off;
+                assert_eq!(frozen, if read { expected } else { &[] }, "{mode:?}");
+                assert_eq!(snapshot.views_chars, if read { 600 } else { 0 }, "{mode:?}");
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_new_bootstrap_freezes_no_profile_bullet(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        eros_engine_store::human_insight::HumanInsightRepo { pool: &pool }
+            .replace_profile(
+                user_id,
+                &eros_engine_store::human_insight::project_profile(
+                    &serde_json::json!({ "occupation": "设计师" }),
+                ),
+            )
+            .await
+            .unwrap();
+        let (snapshot, complete) = assemble_bootstrap(
+            &pool,
+            user_id,
+            instance_id,
+            voice,
+            InsightMode::Full,
+            false,
+            false,
+            false,
+            None,
+        )
+        .await;
+        assert!(complete);
+        assert!(snapshot.insights.is_empty(), "{:?}", snapshot.insights);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_call_without_the_section_freezes_no_view(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+
+        let frames = run_bootstrap_turn_without_views(
+            &pool,
+            &mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9VIEW0000000000000001",
+            MemoryScope::Full,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let marker = read_marker(&pool, session_id)
+            .await
+            .expect("marker written");
+        assert_eq!(marker["views"], serde_json::json!([]));
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(!sys.contains("[关于他]"), "{sys}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_kink_view_enters_the_call_when_chemistry_reaches_tier_four(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        seed_high(&pool, user_id, "kink", "用户丙", 5).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        seed_pair_affinity(&pool, user_id, instance_id, 0.1, 0.1, 0).await;
+
+        let frames = run_bootstrap_turn(
+            &pool,
+            &mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9VIEW0000000000000002",
+            MemoryScope::Full,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let marker = read_marker(&pool, session_id)
+            .await
+            .expect("marker written");
+        assert_eq!(
+            marker["views"],
+            serde_json::json!([{"category": "kink", "line": "用户丙"}])
+        );
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(!sys.contains("用户丙"), "{sys}");
+
+        sqlx::query(
+            "UPDATE engine.companion_affinity SET intimacy = 0.7, tension = 0.7 \
+             WHERE instance_id = $1",
+        )
+        .bind(instance_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let frames = run_bootstrap_turn(
+            &pool,
+            &mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9VIEW0000000000000003",
+            MemoryScope::Full,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(sys.contains(&about_him(&["用户丙"])), "{sys}");
     }
 
     // ─── per-turn recall, end to end ────────────────────────────────────
@@ -5211,6 +5578,119 @@ data: [DONE]\n\n";
         // …and never the text path's placeholders in its place.
         assert!(!sys.contains("（刚认识，还不了解他）"), "{sys}");
         assert!(!sys.contains("（还没有专属记忆，慢慢来）"), "{sys}");
+    }
+
+    /// A call frozen in the full scope by a pair at chemistry tier 4, with one
+    /// ungated view and one `kink` view: the session and the pair it is for.
+    async fn freeze_full_scope_views(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+    ) -> (Uuid, Uuid, Uuid) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(pool, user_id).await;
+        seed_high(pool, user_id, "values", "用户看重说到做到", 6).await;
+        seed_high(pool, user_id, "kink", "用户喜欢被命令", 5).await;
+        seed_pair_affinity(pool, user_id, instance_id, 0.7, 0.7, 0).await;
+        let session_id = seed_session(pool, user_id, instance_id, "voice").await;
+        let frames = run_bootstrap_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9SCOPE0000000000000001",
+            MemoryScope::Full,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let sys = system_prompt_of(&last_request_body(mock).await);
+        assert!(
+            sys.contains(&about_him(&["用户看重说到做到", "用户喜欢被命令"])),
+            "{sys}"
+        );
+        (session_id, instance_id, user_id)
+    }
+
+    /// The prompt of a second turn of the call, in `memory_scope`.
+    async fn later_turn_prompt(
+        pool: &sqlx::PgPool,
+        mock: &wiremock::MockServer,
+        (session_id, instance_id, user_id): (Uuid, Uuid, Uuid),
+        memory_scope: MemoryScope,
+    ) -> String {
+        let frames = run_bootstrap_turn(
+            pool,
+            mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9SCOPE0000000000000002",
+            memory_scope,
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        system_prompt_of(&last_request_body(mock).await)
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_frozen_kink_view_does_not_render_in_a_neutral_turn(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let call = freeze_full_scope_views(&pool, &mock).await;
+        let sys = later_turn_prompt(&pool, &mock, call, MemoryScope::NeutralAndRelationship).await;
+        assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
+        assert!(!sys.contains("用户喜欢被命令"), "{sys}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_with_the_profile_off_renders_no_views(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let call = freeze_full_scope_views(&pool, &mock).await;
+        let sys = later_turn_prompt(&pool, &mock, call, MemoryScope::None).await;
+        assert!(!sys.contains(VIEWS_HEADER), "{sys}");
+        assert!(!sys.contains("[关于他]"), "{sys}");
+        assert!(!sys.contains("用户看重说到做到"), "{sys}");
+    }
+
+    /// A frozen view and a recalled profile row with the same words: the turn
+    /// sends it once, in the views group.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_recalled_line_equal_to_a_frozen_view_is_dropped_on_a_voice_turn(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let embed = embed_mock(200, None).await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        seed_recallable_memories(&pool, session_id, user_id, instance_id).await;
+        let marker = serde_json::to_value(with_views(
+            snapshot(&[], None),
+            600,
+            &[("values", "喜欢在东京散步")],
+        ))
+        .unwrap();
+        ChatRepo { pool: &pool }
+            .set_voice_bootstrap(session_id, &marker)
+            .await
+            .unwrap();
+
+        let frames = run_recall_turn(
+            &pool,
+            &mock,
+            &embed,
+            session_id,
+            instance_id,
+            user_id,
+            RecallTurnOpts::default(),
+        )
+        .await;
+        assert_streamed_hi(&frames);
+
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(sys.contains(&about_him(&["喜欢在东京散步"])), "{sys}");
+        assert_eq!(sys.matches("喜欢在东京散步").count(), 1, "{sys}");
+        assert!(
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
+            "{sys}"
+        );
     }
 
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
@@ -5640,12 +6120,7 @@ data: [DONE]\n\n";
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
-        seed_insights(
-            &pool,
-            user_id,
-            serde_json::json!({ "occupation": "设计师" }),
-        )
-        .await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 5).await;
         let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
 
         // Turn 1 completes normally and freezes the bootstrap snapshot.
@@ -5663,6 +6138,8 @@ data: [DONE]\n\n";
         let first = read_marker(&pool, session_id)
             .await
             .expect("marker written");
+
+        seed_high(&pool, user_id, "values", "用户后来才说的话", 6).await;
 
         // Turn 2: an abnormal disconnect — the user row lands, nothing else —
         // then gets repaired. The persist step happens on its own, exactly
@@ -5694,19 +6171,7 @@ data: [DONE]\n\n";
             .unwrap()
             .expect("session exists");
 
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = false\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "test-key".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
+        let state = bootstrap_state(&pool, &mock, &views_toml(""));
         let resolved = state.model_config.resolve_voice().unwrap();
         let frames: Vec<ProtocolFrame> = run_voice_turn(
             Arc::new(state),
@@ -5728,6 +6193,10 @@ data: [DONE]\n\n";
         .collect()
         .await;
         assert_no_error_frame(&frames);
+
+        let sys = system_prompt_of(&last_request_body(&mock).await);
+        assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
+        assert!(!sys.contains("用户后来才说的话"), "{sys}");
 
         let second = read_marker(&pool, session_id)
             .await
