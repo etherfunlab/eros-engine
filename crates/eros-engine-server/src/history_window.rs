@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn thinnest_rung_keeps_the_current_turn_and_the_one_before() {
+    fn smallest_window_keeps_the_current_turn_and_the_one_before() {
         // 10 rows alternating assistant/user, current = row 9 (user, as
         // every real current row is). Row 8 (assistant) is its immediate
         // reply-to-be-answered and row 7 (user) is the newest user row

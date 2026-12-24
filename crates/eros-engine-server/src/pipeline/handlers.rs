@@ -4212,7 +4212,7 @@ mod tests {
 
     // ─── build_reply_request: history window ────────────────────────────
 
-    fn ladder_test_persona(
+    fn window_test_persona(
         instance_id: Uuid,
         owner: Uuid,
     ) -> eros_engine_core::persona::CompanionPersona {
@@ -4236,7 +4236,7 @@ mod tests {
         }
     }
 
-    fn ladder_test_affinity(
+    fn window_test_affinity(
         session_id: Uuid,
         user_id: Uuid,
         instance_id: Uuid,
@@ -4356,8 +4356,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -4480,9 +4480,9 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
+            affinity: window_test_affinity(session_id, owner, instance_id),
             // No persona timezone ⇒ the persona clock falls back to the user's.
-            persona: ladder_test_persona(instance_id, owner),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -4581,8 +4581,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -4830,8 +4830,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(member, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(member, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
@@ -4944,8 +4944,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(member, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(member, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -5073,8 +5073,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -5524,8 +5524,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -6114,8 +6114,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 3,
                 hours_since_last_message: 0.1,
@@ -6522,7 +6522,7 @@ mod tests {
             action_response: None,
             refusal_free: false,
         };
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
+        let mut affinity = window_test_affinity(session_id, owner, instance_id);
         if let Some(v) = turn.axes {
             affinity.warmth = v;
             affinity.trust = v;
@@ -6530,7 +6530,7 @@ mod tests {
             affinity.intimacy = v;
             affinity.tension = v;
         }
-        let mut persona = ladder_test_persona(instance_id, owner);
+        let mut persona = window_test_persona(instance_id, owner);
         if turn.met_a_month_ago {
             persona.genome.art_metadata = serde_json::json!({ "birthday": "10-30" });
         }
@@ -7766,8 +7766,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 3,
                 hours_since_last_message: 0.1,
@@ -8106,8 +8106,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
@@ -8162,7 +8162,7 @@ mod tests {
             action_response: Some(response),
             refusal_free: false,
         };
-        let mut persona = ladder_test_persona(instance_id, owner);
+        let mut persona = window_test_persona(instance_id, owner);
         persona.genome.tip_personality = tip_personality.map(str::to_string);
         let input = DecisionInput {
             event: Event::UserMessage {
@@ -8178,7 +8178,7 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
+            affinity: window_test_affinity(session_id, owner, instance_id),
             persona,
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
@@ -8315,7 +8315,7 @@ mod tests {
         content: &str,
         action: Option<eros_engine_core::types::UserAction>,
     ) -> DecisionInput {
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
+        let mut affinity = window_test_affinity(session_id, owner, instance_id);
         (affinity.intimacy, affinity.tension) = (0.7, 0.7);
         assert_eq!(affinity.chem_tier(), 4);
         DecisionInput {
@@ -8333,7 +8333,7 @@ mod tests {
                 fkk: false,
             },
             affinity,
-            persona: ladder_test_persona(instance_id, owner),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
