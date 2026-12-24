@@ -321,19 +321,11 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
-    // Same placement rationale as the affinity gate directly above: shape-
-    // independent, so a variant-shaped filter_prompt under
-    // [tasks.character_insight_structuring] gets the accurate "this prompt is
-    // engine-owned" message rather than the generic variant one.
-    if let Err(msg) = model_config.validate_structuring_prompt_unset() {
-        anyhow::bail!(msg);
-    }
-
     // Prompt-variant shape gate runs before the resolver-based checks below
     // (extraction / product_qa). Those detect "unset" via
     // `PromptSpec::as_plain()`, under which a variant shape (array/table)
     // reads as `None` — so a variant-shaped filter_prompt misplaced under, say,
-    // [tasks.insight_extraction] would otherwise surface as "filter_prompt is
+    // [tasks.dreaming_scan] would otherwise surface as "filter_prompt is
     // unset" (telling an operator who just set it to set it) instead of the
     // accurate "uses a variant shape, but only [tasks.chat_image_prompt_compose]
     // and [tasks.chat_image_edit_compose] read variants" from
@@ -342,9 +334,9 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
-    // Extraction prompts are required ONLY when the task section exists. A
-    // missing [tasks.*_extraction] section means that extraction is off — the
-    // engine boots and runs without it. A present section with a blank/absent
+    // The scan's prompt is required ONLY when its section exists. A missing
+    // [tasks.dreaming_scan] section means the scan is off — the engine boots
+    // and runs without it. A present section with a blank/absent
     // filter_prompt is a misconfiguration we refuse to boot on. Placed in the
     // serve path only (the print-openapi subcommand returns before reaching
     // here).
@@ -592,7 +584,7 @@ mod tests {
     use eros_engine_llm::model_config::ModelConfig;
 
     /// The committed example config is the dev/prod boot default; it MUST pass the
-    /// extraction boot gate (both sections present with non-blank filter_prompts),
+    /// extraction boot gate ([tasks.dreaming_scan] with a non-blank filter_prompt),
     /// or `main` bails.
     #[test]
     fn shipped_model_config_satisfies_extraction_boot_gate() {
@@ -639,17 +631,6 @@ mod tests {
             .expect("shipped example must not set an affinity filter_prompt");
     }
 
-    /// The shipped example's [tasks.character_insight_structuring] block is
-    /// parameters-only by design — it MUST pass the structuring dead-config
-    /// gate, or `main` bails on the config we tell people to copy.
-    #[test]
-    fn shipped_model_config_satisfies_structuring_prompt_boot_gate() {
-        let text = include_str!("../../../examples/model_config.toml");
-        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml parses");
-        cfg.validate_structuring_prompt_unset()
-            .expect("shipped example must not set a structuring filter_prompt");
-    }
-
     /// Every `[tasks.*.tiers.*]` block in the shipped example is commented out
     /// (both `chat_companion`'s and `chat_output_filter`'s), so it MUST pass
     /// the tier dead-config gate, or `main` bails (#215).
@@ -684,22 +665,22 @@ mod tests {
     /// detects "unset" via `PromptSpec::as_plain()`, under which a variant shape
     /// reads as `None` — so, checked in isolation, it produces a misleading
     /// "filter_prompt is unset" message for a variant-shaped
-    /// [tasks.insight_extraction], instead of the accurate "uses a variant
+    /// [tasks.dreaming_scan], instead of the accurate "uses a variant
     /// shape" one from `validate_prompt_variants`. `main` must run
     /// `validate_prompt_variants()` BEFORE `validate_extraction_prompts()` so
     /// the accurate message is the one an operator actually sees.
     #[test]
     fn variant_shaped_extraction_prompt_reports_the_accurate_error() {
         let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"m\"\nfilter_prompt = [\"a\", \"b\"]\n",
+            "[tasks.dreaming_scan]\nmodel = \"m\"\nfilter_prompt = [\"a\", \"b\"]\n",
         )
         .expect("parses");
 
         let variant_err = cfg
             .validate_prompt_variants()
-            .expect_err("variant shape under insight_extraction must refuse to boot");
+            .expect_err("variant shape under dreaming_scan must refuse to boot");
         assert!(variant_err.contains("variant shape"), "{variant_err}");
-        assert!(variant_err.contains("insight_extraction"), "{variant_err}");
+        assert!(variant_err.contains("dreaming_scan"), "{variant_err}");
         assert!(
             !variant_err.contains("unset"),
             "the accurate message must not also claim the prompt is unset: {variant_err}"
@@ -712,45 +693,6 @@ mod tests {
             .validate_extraction_prompts()
             .expect_err("extraction gate also errors on this config, but for the wrong reason");
         assert!(unset_err.contains("unset"), "{unset_err}");
-    }
-
-    /// Ordering regression, sibling of the one above and the reason
-    /// `validate_structuring_prompt_unset` sits BEFORE `validate_prompt_variants`
-    /// in `main`. A variant-shaped `[tasks.character_insight_structuring]
-    /// .filter_prompt` trips both gates, so whichever runs first is the message
-    /// the operator actually sees. The structuring gate's is the actionable one:
-    /// it says the prompt is engine-owned and names the stage-1 key to edit
-    /// instead. The variant gate only reports that variants are unreadable here,
-    /// which would send an operator off to fix the shape of a key that must not
-    /// exist at all.
-    #[test]
-    fn variant_shaped_structuring_prompt_reports_the_actionable_error() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_structuring]\nmodel = \"m\"\n\
-             filter_prompt = { a = \"x\", b = \"y\" }\n",
-        )
-        .expect("parses");
-
-        let gate_err = cfg
-            .validate_structuring_prompt_unset()
-            .expect_err("a variant-shaped structuring prompt must refuse to boot");
-        assert!(gate_err.contains("engine-owned"), "{gate_err}");
-        assert!(
-            gate_err.contains("[tasks.character_insight_extraction].filter_prompt"),
-            "the message an operator sees must name the key that IS configurable: {gate_err}"
-        );
-
-        // Pins the masking this ordering prevents: the variant gate also errors
-        // on this config, but its message is about prompt SHAPE — advice for a
-        // key that should simply be deleted.
-        let variant_err = cfg
-            .validate_prompt_variants()
-            .expect_err("the variant gate also rejects this config, for a shallower reason");
-        assert!(
-            !variant_err.contains("engine-owned"),
-            "if the variant gate ever gained the actionable wording, this ordering \
-             test stops meaning anything: {variant_err}"
-        );
     }
 
     #[test]
