@@ -11,8 +11,8 @@ Migration `0090` must run before the new image serves. Every field on the wire i
 The other notes for this release are [her accepted bed and bath asks place their events](v2-8-2-life-choice-events.md), [Affinity 5.0, the relationship status and the cold war](v2-8-2-affinity-5-0.md), [the focused tone, four together actions and the user's gender in a picture](v2-8-2-focused-tone-together-actions-user-gender.md) and [her period on a 28-day cycle](v2-8-2-period-cycle.md).
 
 The ledger keeps one row per wording, so a user who says the same thing in other words gets one row per wording, and a client that lists the facts shows that fact many times. Fact groups put those rows in one group, which the owner can list as one item and delete in one call. The rules are in:
-- [fact groups](../insights.md#fact-groups) and [deleting one fact or memory](../insights.md#deleting-one-fact-or-memory);
-- [the group list](../api-reference.md#get-v2compuseruser_idfact-groups) and [the group delete](../api-reference.md#delete-v2compuseruser_idfact-groupsgroup_id).
+- [fact groups](../superpowers/specs/2026-11-25-fact-groups-design.md) and [deleting one fact or memory](../superpowers/specs/2026-11-25-fact-groups-design.md);
+- [the group list](../superpowers/specs/2026-11-25-fact-groups-design.md) and [the group delete](../superpowers/specs/2026-11-25-fact-groups-design.md).
 
 ## What users will notice
 

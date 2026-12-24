@@ -15,13 +15,13 @@ key. The other notes for this release:
   `[tasks.profile_rebuild]`. A reality call writes every profile field but
   `kinks`; a kinks call writes `kinks`. A ledger with only real-life facts,
   or only roleplay, still makes one. See
-  [what a rebuild reads](../insights.md#what-a-rebuild-reads).
+  [what a rebuild reads](../superpowers/specs/2026-12-21-rebuild-selection-two-calls-and-button-only-turns-design.md).
 - **A large ledger is read by importance, not as a prefix.** One line per
   fact group; long-term real-life facts first, within 16,000 characters. A
   profile whose real-life fields had gone empty on a heavy ledger fills
   again at that user's next rebuild. A user with no new facts is not
   rebuilt: to rebuild one by hand, see the operator notes in
-  [Insights](../insights.md#operator-notes).
+  [Insights](../superpowers/specs/2026-12-21-rebuild-selection-two-calls-and-button-only-turns-design.md).
 - **Roleplay cannot reach a real-life field.** Before, that was one sentence
   of the prompt. Now no roleplay fact is in the input of the call that
   writes those fields.

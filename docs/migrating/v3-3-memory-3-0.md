@@ -1,0 +1,143 @@
+# Migrating to v3.3: shared and private memory
+
+**Applies to:**
+- deployments whose `[tasks.dreaming_scan]` prompt is their own: it labels memories with a vocabulary that has changed;
+- deployments whose own prompt text names `[shared_memories]`;
+- deployments with `[tasks.embedding.recall_floors]`;
+- every deployment, for what its users will notice: a persona no longer knows what the user told another one about their work, family or health;
+- services that mirror memories through `/svc/v1/*`: one burst of tombstones;
+- clients that list a user's memories;
+- crate users of `eros-engine-store`'s `MemoryRepo` or `eros-engine-core`'s `scope`.
+
+Migration `0105` belongs to this change. It deletes and moves stored memories, and runs with the other four of the release in one `migrate`.
+
+The other notes for this release: [views, and the end of the fact ledger and the profiles](v3-3-insight-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md).
+
+**Design:** [`2026-12-24-memory-3-0-design.md`](../superpowers/specs/2026-12-24-memory-3-0-design.md)
+
+The rules are in:
+- [Memory layers](../memory-layers.md) (the two layers, the domains, what reaches a prompt);
+- [the model config](../model-config.md#tasksdreaming_scan--relationship-scan-opt-in) (the scan's contract, the map of labels);
+- [the API reference](../api-reference.md#get-v2compuseruser_idmemories) (the owner's list and delete).
+
+## What to do
+
+1. [Replace the scan prompt](#the-scan-prompt-replace-it) if it is your own.
+2. Rename `[shared_memories]` to `[relationship_memories]` wherever a prompt of your own names the section: a persona's system prompt, a prompt trait.
+3. Remove `profile_raw` from `[tasks.embedding.recall_floors]`. It is ignored, with one boot notice.
+4. Back up `engine.companion_memories` if you want the rows [`0105` deletes](#what-0105-does-to-stored-memories).
+5. Follow [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-order). It stops every v3.2 instance before `migrate` for this change above all: a v3.2 instance on the migrated schema goes on writing what a user tells one persona where every persona reads it, and nothing cleans that up.
+
+### The scan prompt: replace it
+
+The engine decides which personas may read a memory from the `domain` the scan gives it. There are six domains, and the prompt has to explain them:
+
+| `domain` | About | Who reads it |
+|---|---|---|
+| `romance` | what the user feels about and hopes for in love | every persona |
+| `everyday` | hobbies, routine, food and drink, **allergies and what they do not eat** | every persona |
+| `limit` | what the user said not to do to them, and how they want to be addressed | every persona, on every turn |
+| `other` | none of the others | every persona |
+| `circumstance` | work, education, family, money, identity, what is going on in their life | the persona who heard it |
+| `health` | the user's own account of body and mind | the persona who heard it |
+
+Take the prompt of [`examples/model_config.d/memory.toml`](../../examples/model_config.d/memory.toml) and put your own changes back into it. What is different from the v3.2 example:
+
+- the six domains in place of the old list;
+- no `evidence_type`;
+- allergies and food under `everyday`, not `health`;
+- each stated limit as a memory of its own, under `limit`;
+- opinions, beliefs and sexual preferences are not memories and are not to be written.
+
+**An old prompt still works, through a map, and loses something:**
+
+| The label it writes | What becomes of the memory |
+|---|---|
+| `career`, `education`, `finance`, `family`, `basic_profile`, `location_culture` | `circumstance` |
+| `health`, `mental_health` | `health`, an allergy included: only the persona who heard it knows it |
+| `lifestyle`, `hobby`, `communication`, `technology` | `everyday` |
+| `romance`, `other` | the same |
+| `sexuality`, `kink`, `politics`, `religion`, `ideology`, `friendship`, `personality` | **not written**; the scan's log line counts it |
+| any other label, or none | `other`, which every persona reads |
+
+It never writes `limit`, so `[limits]` stays empty.
+
+## What changes for a deployment nobody touches
+
+- **What the user tells a persona about their situation or health stays with her.** Work, education, family, money, identity, what is going on in their life, body and mind: as memory, these are kept by the persona who heard them. A user may notice that another persona no longer knows their job. Before, every persona could recall it.
+- **She has all of it, not a search result.** `[relationship_memories]` opens with `他告诉过你的事：` and what the user told her, newest first, up to 600 characters, whatever the affinity. A group seat gets none of it, and neither does a reply in the `emotional`, `erotic` or `drowsy` tone.
+- **A stated limit reaches every persona, on every turn.** It no longer depends on the similarity of the message or on affinity. The block `[limits]` closes the prompt of a reply in every tone, of a message she sends on her own and of a group seat, and is part of a voice call, under a `memory_scope` that keeps shared memory. A limit told to one persona in private is therefore known to all of them. Limits heard before the upgrade keep the label they were stored with and are not in the block until a scan hears them again.
+- **Raw lines are private.** What the user typed is kept once, for the persona it was typed to, and in a group once for every seated member. Before, a second copy could be recalled by every persona, and stood in for memory when there was none. A user whom no scan has read yet has no shared memory at all.
+- **Three paths remain by which something told to one persona can show elsewhere.** A group seat still recalls the lines the user typed to her one to one. With World Stories on, a persona's story is written from her chat with the user and can colour what the others are told. And the scan's label alone decides the layer, so a situation the model files under `other` is shared. See [who else reads the shared layer](../memory-layers.md#who-else-reads-the-shared-layer).
+- **Fewer gates.** The bond line gates no kind of memory. `family` opened from bond tier 3, and `finance` and `health` from tier 4; those memories are private now and are not gated. `romance` still waits for chemistry tier 2, and stored `sexuality` and `kink` rows for tier 4. How much shared memory a turn recalls still follows the higher tier.
+- **Repeats are not stored.** A `circumstance`, `health` or `limit` memory at a similarity of 0.96 or more to a stored one of the same layer and domain is not written.
+- **More arcs are accepted.** A rewrite of the relationship's arc is told the length it must have, and one the engine refuses is asked for once more in the same run. An arc run can bill two calls. `relationship_scan_events.reject` keeps the first refusal, also when the second reply was accepted.
+
+Tell your users the first and the third: who learns what they say about their life, and that a limit is passed on.
+
+## What `0105` does to stored memories
+
+| Rows of `engine.companion_memories` | What happens | Tombstone |
+|---|---|---|
+| The shared copy of each typed line (`instance_id` and `category` both `NULL`) | Deleted. The persona's own copy stays. | none |
+| Shared, labelled `basic_profile`, `location_culture`, `career`, `education`, `finance`, `family`, `health` or `mental_health` | Moved to the persona of the session it was heard in. | `memory` |
+| The same, when that session is archived | **Deleted**, as archiving the relationship deletes a private memory. | `memory` |
+| The same, when that session has no persona (a group's) | Left shared. | none |
+| Every other shared row | Left as it is. Stored opinions stay recallable; no new ones are written. | none |
+
+Labels are not rewritten, so a stored allergy labelled `health` moves too, and the other personas no longer know of it until a scan hears it again. If that is a danger for your users, look at those rows before `migrate`:
+
+```sql
+SELECT id, user_id, content
+  FROM engine.companion_memories
+ WHERE instance_id IS NULL AND category IS NOT NULL
+   AND lower(btrim(metadata ->> 'domain')) = 'health';
+```
+
+A row whose `metadata.domain` is set to `everyday` before the migration stays shared:
+
+```sql
+UPDATE engine.companion_memories
+   SET metadata = jsonb_set(metadata, '{domain}', '"everyday"')
+ WHERE id = '<memory id>';
+```
+
+## Added
+
+| Where | What |
+|---|---|
+| `GET /v2/comp/user/{user_id}/memories` | Both layers. Each row gains `instance_id` (`null` for a shared memory) and `domain`. |
+| `DELETE /v2/comp/user/{user_id}/memories/{memory_id}` | Deletes a memory of either layer. |
+| the reply prompt | `[limits]`, and the group `他告诉过你的事：` in `[relationship_memories]`. |
+| `engine.relationship_scan_events` | `reject`: `too_long`, `shrunk`, `opening_missing` or `opening_too_long`, else `NULL`. |
+
+## Clients
+
+- The memories list now holds what the user told each persona in private. Group the rows by `instance_id`, and show `null` as what every persona knows.
+- The delete removes the memory and not the line it came from: the persona it was said to can still recall that line, and the arc, the episodes and the journal can hold the same thing. A voice call in progress keeps the copy it froze.
+
+## Mirrors
+
+`GET /svc/v1/memories/changes` serves shared memories only. Private ones are in no export.
+
+**The migration writes one burst of tombstones.** Every row `0105` moved or deleted was served by this stream, so each gets a `memory` entry on `GET /svc/v1/rows/deletions`, and all of them carry the same `deleted_at`. Read the stream to its end after the upgrade and drop those ids. Page by both fields: pass `next.deleted_at` and `next.id` back as `since` and `after_id`, the timestamp at full microsecond precision. When the burst is longer than one page, a client that leaves out `after_id`, or cuts the timestamp to milliseconds, fetches the same page forever.
+
+An owner's delete of a private memory writes a `memory` tombstone too, with an id the mirror never saw. Skip the ids you do not hold. The other streams are in [the insight guide](v3-3-insight-3-0.md#mirrors).
+
+## Deployments
+
+The steps are in [the upgrade, in order](v3-3-insight-3-0.md#the-upgrade-in-order).
+
+### Rolling back
+
+There is no way back to a v3.2 image without a restore from backup, because of `0107` ([rolling back](v3-3-insight-3-0.md#rolling-back)). Returning to an old scan prompt needs no image change: the map above reads it.
+
+## Crate users
+
+- `eros-engine-core`: `memory_domain` is new (`Domain`, `normalise`). `scope::RecallGate::OPEN` is new, and `scope::IntimateField::MEMORY_DOMAINS` goes from seven names to three.
+- `eros-engine-llm`: `RecallFloors` loses `profile_raw`, and it is an `Option` on `RecallFloorsConfig`.
+- `eros-engine-store`:
+  - `MemoryRepo::list_profile_owned` and `delete_profile_owned` are `list_extracted_owned` and `delete_extracted_owned`, over both layers;
+  - `MemoryRepo::search` takes an `instance_id: Uuid`, no longer an `Option`: there is no shared raw line to search;
+  - `MemoryRepo::nearest_extracted`, `situation` and `limits` are new;
+  - `ScanEventInsert` gains `reject`.
