@@ -1007,7 +1007,7 @@ async fn embed_and_upsert(
     Ok(())
 }
 
-// ─── Button-only turns ─────────────────────────────────────────────
+// ─── Affinity evaluation ───────────────────────────────────────────
 
 /// One axis's graded verdict as the judge emits it: `{"grade": 0..4,
 /// "direction": "up"|"down"}`. The judge picks buckets, never numbers — the
@@ -1593,6 +1593,8 @@ async fn summarize_feeling(
         tracing::warn!("feeling_clause write failed: {e}");
     }
 }
+
+// ─── Button-only turns ─────────────────────────────────────────────
 
 /// A user turn that is a button press and nothing more: it carries an action,
 /// no text of the user's own, and the action holds no words the user typed.
@@ -5709,7 +5711,7 @@ model = "chs/m"
     ];
 
     /// `V3_2_SECTIONS` and the affinity evaluation, every call recorded under
-    /// its task's name and answered with a reply each chain can parse.
+    /// its task's name and every one answered with the same fixed reply.
     async fn v3_2_state(
         pool: sqlx::PgPool,
     ) -> (
