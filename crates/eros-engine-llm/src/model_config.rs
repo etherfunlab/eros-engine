@@ -5256,10 +5256,28 @@ fallback = ""
             .resolve_dreaming_scan()
             .expect("dreaming_scan task present");
         assert_eq!(mem.max_tokens, 1024);
-        assert!(
-            mem.extract_prompt.contains("evidence_type"),
-            "scan prompt must carry the memory metadata taxonomy"
-        );
+        for domain in eros_engine_core::memory_domain::Domain::ALL {
+            let line = format!("- {}:", domain.as_str());
+            assert!(
+                mem.extract_prompt.contains(&line),
+                "scan prompt must list {line}"
+            );
+        }
+        for wanted in ["\"domain\": \"circumstance\"", "过敏", "domain=limit"] {
+            assert!(
+                mem.extract_prompt.contains(wanted),
+                "scan prompt must carry {wanted}"
+            );
+        }
+        for unread in ["evidence_type"]
+            .into_iter()
+            .chain(eros_engine_core::memory_domain::DROPPED_LABELS)
+        {
+            assert!(
+                !mem.extract_prompt.contains(unread),
+                "scan prompt must not ask for {unread}"
+            );
+        }
     }
 
     #[test]
