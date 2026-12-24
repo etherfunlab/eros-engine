@@ -1570,7 +1570,9 @@ consumable.
 
 `ask_strip` is the passive form of the `strip` action: the user asks her to undress, and she does
 it herself. It has every rule of `strip`: a pair that is not romance-compatible is refused before
-the judge (the `legacy` judge's line ends `，这次你不会答应`; [at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)), the judge decides otherwise, a refusal drops chemistry,
+the judge (the `legacy` judge's line ends `，这次你不会答应`; [at chemistry tier 5 it is not](#a-pair-at-chemistry-tier-5)),
+otherwise the [goodwill](affinity-model.md#goodwill) roll may settle it and the judge decides
+what the roll leaves open, a refusal drops chemistry,
 her reply is `emotional` while that tone is on, and an accept with the composer shows her picture.
 It places no event and is no fixed moment of the `erotic` tone. In `unclothed`, as `strip` is, it is
 refused before the judge and costs nothing ([a world without clothes](#a-world-without-clothes)).
@@ -4399,11 +4401,11 @@ choice's session with the two wordings in
 | `[近期事件]` | not rendered: there is no judge to read it |
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
 | The life choices and the cold war | the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. With no state, every condition on what she wants counts as met: `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` are asked on their other conditions, the card's clock, her bedtime and sex together included ([what she wants](#when-she-asks)); her offer to step the bath up reads no state and is asked as with the judge. The user's `propose` and `break_up` keep their status gate, and past it they are accepted |
-| Together actions | the rules before the judge still refuse (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, her period, the habit roll); past them the action is accepted, an incompatible pair's other naturism actions included |
+| Together actions | what comes before the judge still settles, in this order: the rules (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, [a vehicle she is on](#on-the-move)), her period, the habit roll, the taste roll and the goodwill roll; an action they leave open is accepted, an incompatible pair's other naturism actions included |
 | Goodwill | its rolls run before the judge, so they act as with it: an action, an offline text turn and a text turn that may go unanswered are rolled as usual, and it sets the chance of her offer to step the bath up ([goodwill](affinity-model.md#goodwill)) |
 | Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
-| A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll still rolls; past them the give is accepted |
-| `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas` and the taste roll still decide before the judge; past them the ask is accepted |
+| A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll, the taste roll and the goodwill roll still run, in that order; a give they leave open is accepted |
+| `ask_wear` | her world (`unclothed` refuses every one, and `no_underwear`, `no_outerwear` and `leaf_clothes` the styles they rule out), the passion gate of `lingerie` and `sexy_pajamas`, then the taste roll, then the goodwill roll still decide before the judge; an ask they leave open is accepted |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking`, `diet` | a `false` habit key, or a `true` `diet`, still rolls on a give, or on the together action that counts as one, and can turn it into a refusal, as `loves_money` does on the two asks that she pay; `smoking`, `alcoholic` and `drug` still gate the habit kinds; there is no `indulgence` to return, name or weigh them |
 
 ## Code pointers

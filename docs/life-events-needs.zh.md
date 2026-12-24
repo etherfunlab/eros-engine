@@ -1166,7 +1166,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 ### 请她自己脱
 
 `ask_strip` 是 `strip` 动作的被动态：用户请她脱衣服，她自己动手。它的规则全部照 `strip`：性向不相容的一对在判官之前就被拒
-（`legacy` 判官的这一行以 `，这次你不会答应` 结尾；[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)），其余由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
+（`legacy` 判官的这一行以 `，这次你不会答应` 结尾；[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)），其余先掷 [goodwill](affinity-model.zh.md#goodwill)，掷骰没定下来的由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
 被接受且有合成器时回她的图。它不写事件，也不是 `erotic` 语气的固定时刻。在 `unclothed` 里它和 `strip` 一样
 在判官之前就被拒，不付任何代价（见[没有衣服的世界](#没有衣服的世界)）。
 
@@ -3138,11 +3138,11 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 | `[近期事件]` | 不渲染：没有判官来读它 |
 | 离线类种类 | 和有判官时一样让轮次沉默，因为这个检查在判官之前：ghosting 开关以及动作、强制出图两种例外照样适用 |
 | 生活选择与冷战 | 触发读的是 affinity 评估器评过的回合和其中的耐心档，不是 PDE 判官。没有状态，读她想要什么的条件都算满足：`eat_together`、`formal_dinner`、`travel_together`、`sleep_together`、`fall_asleep_together` 和 `bathe_together` 按其余条件提出，卡上的时钟、她的就寝时间和一起上床都照样算（见[她想要什么](#她什么时候提出)）；她提议更进一步不读状态，和有判官时一样。用户的 `propose` 和 `break_up` 照样过状态门槛，过了之后按接受处理 |
-| 一起做的动作 | 判官之前的规则照样拒绝（激情组的门槛、泡泡浴和按摩浴缸的门槛、机器角色的上厕所、她的世界、她的经期、习惯掷骰）；过了之后按接受处理，性向不相容的一对发来的天然组其他动作也一样 |
+| 一起做的动作 | 判官之前的各道照样决定，依次是：规则（激情组的门槛、泡泡浴和按摩浴缸的门槛、机器角色的上厕所、她的世界、[她正在乘坐的交通工具](#交通工具)）、她的经期、习惯掷骰、喜好掷骰和 goodwill 掷骰；都没定下来的按接受处理，性向不相容的一对发来的天然组其他动作也一样 |
 | goodwill | 它的几次掷骰都在判官之前，所以和有判官时一样：动作、离线时的文字轮次、可能不回的文字轮次照样掷；它也照样定下她提议更进一步的概率（见 [goodwill](affinity-model.zh.md#goodwill)） |
 | fame | 和有判官时一样被读取，和 goodwill 一起掷。过了规则和掷骰的动作都按接受存下，每个存下的回答照常挪动 fame，所以 fame 只会因规则和掷骰的拒绝而下降（见 [fame](affinity-model.zh.md#fame)） |
-| `give` | 她的世界没有的武器照样被拒（`no_firearms` 里的 `gun`，`atlantis` 里的 `knife` 和 `gun`），习惯那一次也照样掷；过了之后按接受处理 |
-| `ask_wear` | 她的世界（`unclothed` 每一个都拒，`no_underwear`、`no_outerwear` 和 `leaf_clothes` 拒掉各自不让穿的款式）、`lingerie` 和 `sexy_pajamas` 的激情组门槛和喜好那一掷照样在判官之前决定；过了之后按接受处理 |
+| `give` | 她的世界没有的武器照样被拒（`no_firearms` 里的 `gun`，`atlantis` 里的 `knife` 和 `gun`），习惯掷骰、喜好掷骰和 goodwill 掷骰也照样依次进行；都没定下来的按接受处理 |
+| `ask_wear` | 她的世界（`unclothed` 每一个都拒，`no_underwear`、`no_outerwear` 和 `leaf_clothes` 拒掉各自不让穿的款式）、`lingerie` 和 `sexy_pajamas` 的激情组门槛，再是喜好掷骰和 goodwill 掷骰，照样在判官之前决定；都没定下来的按接受处理 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking`、`diet` | 为 `false` 的习惯键、为 `true` 的 `diet` 在 give 时照样掷（算作 give 的一起做的动作也一样），可能把它变成拒收，`loves_money` 在请她请客的两个动作上也一样；`smoking`、`alcoholic`、`drug` 照样是习惯类事件的门槛；没有 `indulgence` 可回落、可点名、可加权 |
 
 ## 代码指引

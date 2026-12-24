@@ -9,7 +9,9 @@ director reads it too. The **private layer** belongs to one relationship and is
 read by that persona alone: what the user told it about their situation and
 health, their own words to it, and the relationship's story as the engine
 writes it up from the conversation — a running arc, dated episodes, and a
-journal of moments that come back on their anniversaries.
+journal of moments that come back on their anniversaries. It is private as
+memory: what it holds can still reach another persona
+[through the world system](#who-else-reads-the-shared-layer).
 
 One question decides the layer of a memory: if the user talked to another
 persona, would they want her to know this?
@@ -50,7 +52,7 @@ except for parts a voice call froze at its first turn
 
 | Layer | Keyed by | What it holds | Lifetime |
 |-------|----------|---------------|----------|
-| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read, and the [world director](#who-else-reads-the-shared-layer) | Until the owner deletes them or the user is erased; limits in a [voice call's copy](#voice-turns), until the erase |
+| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read, and the [world director](#who-else-reads-the-shared-layer) | Until the owner deletes them, the user is erased, or the session they were learned in is deleted from the database, which no route of the engine does (an archive keeps them); limits in a [voice call's copy](#voice-turns), until the erase |
 | **Private** | the persona instance | What the user told this persona about their situation and health, their raw lines to it, and the relationship's arc, episodes and journal | Until the relationship is archived or the user is erased; the owner can delete the extracted memories. The situation lines and the arc in a [voice call's copy](#voice-turns) stay until the erase |
 
 The scan labels every memory with a domain, and the domain decides the layer:
@@ -79,15 +81,19 @@ one persona, a limit would have to be stated again to each of the others.
 
 If you tell Aria you're allergic to peanuts, that is `everyday`: Kenji can know
 it too, once he and the user are past strangers. If you tell Aria you lost your
-job, that is `circumstance`: Aria has it in mind when the two of you talk 1:1,
-and the memory never reaches Kenji. If you tell Aria not to call you "baby",
+job and the scan labels it `circumstance`, Aria has it in mind when the two of
+you talk 1:1 and Kenji does not read that memory, though the
+[world system](#who-else-reads-the-shared-layer) can carry the news to him. If you tell Aria not to call you "baby",
 that is `limit`: Kenji reads it from his first message on. If Aria mentioned she
 is reading Bishop tonight, that belongs to the relationship: Kenji shouldn't
 pretend to know. A memory exists once a [scan](#dreaming) has read the line it
 comes from, so none of this is immediate.
 
-Opinions, beliefs and sexual preferences are not kept as memories; see
-[insights.md](insights.md).
+A new memory that the scan labels as an opinion, a belief or a sexual
+preference is not stored ([the dropped labels](#dreaming)); how the user regards
+people and things is the subject of [views](insights.md). A row already stored
+under such a label stays readable, and the raw lines hold whatever the user
+typed.
 
 ### Who else reads the shared layer
 

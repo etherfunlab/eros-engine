@@ -857,7 +857,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 |---|---|---|
 | `chat_companion` | `pipeline::handlers`，通过 `resolve()`（chat completion） | live |
 | `chat_output_filter` | `pipeline::stream`，通过 `resolve_output_filter()`（交付前对 chat 回复进行可选的二次改写） | live |
-| `pde_decision` | `pipeline::stream`，由 `run_stream_with` 调用（回复之前的判官：`mode = "decisions"` 下是 `run_ruling`，只在有问题要问的回合问一个问题；`mode = "legacy"` 下是 `run_pde_decision`，每轮都问。`filter_prompt` 缺失或空白时判官关闭；`mode`、`ghosting`、`ghost_chance` 不论开没开都读。见[下文](#taskspde_decision--opt-in-llm-pde-判断器)） | live（opt-in） |
+| `pde_decision` | `pipeline::stream`，由 `run_stream_with` 调用（回复之前的判官：`mode = "decisions"` 下是 `run_ruling`，只在有问题要问的回合问一个问题；`mode = "legacy"` 下是 `run_pde_decision`，每轮都问。`filter_prompt` 缺失或空白时判官关闭；`mode` 和 `ghosting` 不论开没开都读，`decisions` 下的 `ghost_chance` 也是；`legacy` 不读它。见[下文](#taskspde_decision--opt-in-llm-pde-判断器)） | live（opt-in） |
 | `turn_signal` | `pipeline::signal::label`，由 `pipeline::post_process::run_with` 经 `resolve_turn_signal()` 调用（在她回复过的 1:1 聊天回合之后，给用户的消息贴一个标签，记进她存下的状态；`mode = "decisions"` 且配了判官 prompt 时才读，任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#tasksturn_signal--用户消息的标签opt-in)） | live（opt-in） |
 | `pde_wardrobe` | `pipeline::wardrobe::dress`，由 `pipeline::stream::build_delegated_image_prompt_for` 调用，图文同回的 1:1 回合上则由 `pipeline::stream::run_stream_with` 在回复之前调用，都经 `resolve_wardrobe()`（服装管家：聊天流水线里还没有别的来源给她定穿着的图，她穿什么——1:1 回合的图、群聊回合的图、事件消息的图；任务块缺失或 `filter_prompt` 为空白时关闭，没配 `[tasks.chat_image_prompt_compose]` 时不起作用并在启动时打一条 WARN。见[下文](#taskspde_wardrobe--服装管家opt-in)） | live（opt-in） |
 | `pde_scene` | `pipeline::scene::direct`，由 `pipeline::stream::run_stream_with` 经 `resolve_scene_director()` 发起（场景主管：约会之外的 1:1 聊天回合里她在哪，问不问判官都调用；答案进这一轮的 reply prompt、composer 和服装管家；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskspde_scene--场景主管opt-in)） | live（opt-in） |
@@ -867,7 +867,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `chat_video_prompt_compose` | `pipeline::video::run`，由 `routes::video_compose` 通过 `resolve_video_prompt_compose()` 启动（`POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 的视频提示词合成器：为她发过的一张图写一行简短的图生视频指示，只写图给不了的东西；需要能看图的模型。`filter_prompt` 可选，不写用内置提示词；任务块缺失时两条路由都返回 501。见[下文](#taskschat_video_prompt_compose--视频提示词合成器opt-in)） | live（opt-in） |
 | `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON，回话模型列在 `vision_models` 里时改在回复之后；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
 | `group_director` | `pipeline::group`，通过 `resolve_group_director()`（群聊导演：一次流式调用为群聊轮次选出发言者；缺失 ⇒ 所有成员按加入顺序依次发言；任务块存在但 `filter_prompt` 为空白则拒绝启动） | live（opt-in） |
-| `chat_product_qa` | `pipeline::stream`，通过 `resolve_product_qa()`（判官 `product_qa` 动作的出戏产品问答执行器；任务块缺失或 `filter_prompt` 为空白时关闭；还需要配了判官 prompt 并且 `mode = "legacy"`） | live（opt-in） |
+| `chat_product_qa` | `pipeline::stream`，通过 `resolve_product_qa()`（判官 `product_qa` 动作的出戏产品问答执行器；任务块缺失时关闭；任务块存在而 `filter_prompt` 为空白时拒绝启动；还需要配了判官 prompt 并且 `mode = "legacy"`） | live（opt-in） |
 | `affinity_evaluation` | `pipeline::post_process`（每轮好感度裁决——四个档位线轴加 warmth/patience 两个 1..3 绝对档，由引擎侧换算；每个 Reply 轮次后以 fire-and-forget 方式运行；**不接受 `filter_prompt`** —— 该 prompt 由引擎持有，设置该键会拒绝启动——**任何写法都算，包括显式留空**。与这里其它任务不同，空白在这里不等于"关闭"，请直接不写这个键。见 issue #210） | live |
 | `affinity_summary` | `pipeline::post_process::summarize_feeling`（改写 `companion_affinity.feeling_clause`——即 `[feelings]` 块的第一人称叙述——依据档位标签与近期判官理由；仅在好感度写入之后、"移动回合"上运行（任意判官档位不为零、端点档位偏离基线，或动作被拒绝而降档；ghost 轮次不会进入 post-process），且仅当本次请求确实注入了好感度轴；按当轮请求计费给当前用户，不是 sweeper。**不接受 `filter_prompt`**——该 prompt 由引擎持有，与 `affinity_evaluation` 同样处理，设置该键会拒绝启动。块缺失 ⇒ `feeling_clause` 保持 `NULL`，`[feelings]` 永不渲染） | live（opt-in） |
 | `chat_reaction` | `pipeline::reaction::react`，由 `pipeline::post_process::run_with` 通过 `resolve_reaction()` 调用（她给用户消息按的表情：在她回复过的 1:1 聊天回合之后，引擎先掷骰（`probability`），掷中才调用一次，由模型挑一个 emoji 或不按，结果存在用户那一行上；群聊回合之后每位入座成员各掷一次，由 `pipeline::post_process::run_group` 调 `pipeline::reaction::react_in_group`，每掷中一次调用一次，结果存在 `engine.chat_message_reactions` 里；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskschat_reaction--她给用户消息按表情opt-in)） | live（opt-in） |
@@ -1045,7 +1045,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - 她不欠用户一个回应，goodwill 也没有刚让这一轮越过离线 ghost；
 - [分数](ghost-mechanics.zh.md#評分公式)在各层保护之后仍判为 ghost：超过 0.65，这个 session 里 ghost 过之后要超过 0.85；这一轮之前用户的消息不足十条时、已经连续两次之后、上一次 ghost 之后一小时之内，都不会。
 
-`0.0` 时引擎从不因分数沉默；`1.0` 时只要符合条件就沉默。新关系只要这一轮之前已有用户的十条消息就符合条件，也就是从用户的第十一条消息起：`intrigue` 为 0，加上静息的耐心，分数是 0.70，直到两者之一升上去。
+`0.0` 时引擎从不因分数沉默；`1.0` 时只要符合条件就沉默。新关系只要这一轮之前已有用户的十条消息就符合条件，也就是从用户的第十一条消息起：`intrigue` 为 0，加上静息的耐心，分数约为 0.70，直到两者之一升上去。
 
 #### 判官的审计
 
@@ -1064,7 +1064,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 #### 判官的上下文
 
-两种 `mode` 用下面这些行、按这个顺序拼出同一份 user 载荷。没有内容的行不出现，表里另有说明的除外。
+两种 `mode` 都用下面这些行、按这个顺序拼 user 载荷，只有 `legacy` 才发的内容表里有标注。`decisions` 下，`propose` 和 `break_up` 之后还可能接一段 `[关系经过]`，载荷最后以 `[本轮问题]` 收尾（见[上文](#mode--decisions)）。没有内容的行不出现，表里另有说明的除外。
 
 | 行 | 内容 |
 |---|---|
@@ -1229,7 +1229,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 在她回复过的 1:1 聊天回合之后，一次调用给用户的消息贴一个标签，引擎把标签记进[她的状态](#她的需求和情绪)。这时回复已经写完，所以 `[mood]` 从下一轮起才变。
 
-**没有判官 prompt 时，这个段什么都不做。** 只有设置了 `[tasks.pde_decision].filter_prompt`，她的状态才会保存；没有状态就没有可记的地方：不发调用，启动时也不打警告。
+**没有判官 prompt 时，这个段什么都不做。** 只有设置了 `[tasks.pde_decision].filter_prompt`，她的状态才会保存；没有状态就没有可记的地方：不发调用，`decisions` 下启动时也不为此打警告。
 
 - **开启条件**：块存在，`filter_prompt` 是非空白的纯字符串，`[tasks.pde_decision]` 配了判官 prompt，并且它的 `mode` 是 `"decisions"`。没有内置提示词。`legacy` 下由判官自己给消息归类，这个段被忽略，启动日志打出 `model_config: [tasks.turn_signal] is configured but [tasks.pde_decision] mode is "legacy": the judge labels the message under that mode and the section is ignored`。
 - **字段**：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数、`filter_prompt` 和 `timeout_secs`（默认 `120`，管整次调用，含 fallback）。不支持 tier。
@@ -1365,7 +1365,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 `[character_state]` 不说她在哪，开不开场景主管都一样：她所在的地方只通过上面那两行进入回复。
 
-**费用与延迟。** 约会之外的每个 1:1 聊天回合一次调用，某次尝试失败、链转到下一个模型时每个模型再多一次，没有回复就结束、调用被取消的回合也算在内。问判官的回合上，只有它比判官慢才会增加延迟。
+**费用与延迟。** 约会之外的 1:1 聊天回合，越过它之前的几种 ghost（离线、goodwill 和分数掷骰，这些回合不发起调用）之后，每轮一次调用；某次尝试失败、链转到下一个模型时每个模型再多一次。在那之后才没有回复就结束的回合，调用已经发起，随即取消。问判官的回合上，只有它比判官慢才会增加延迟。
 
 **审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `pde_scene`；某次尝试已经回答、之后调用被丢掉时，留下这一行，没有场景行。回合汇合的每次调用都在 `engine.chat_scene_events` 里记一行，`role = 'director'`：请求的各段、`now`、`after`、答案是怎么用的，以及这次调用失败的尝试（见 [LLM audit](llm-audit.zh.md#场景主管与场景秘书)）。失败的尝试还会进这一轮的 `final` 帧，`task = "pde_scene"`，排在判官的之后。图在 `chat_images_events` 里的那一行以 `inputs.place` 记下 composer 的 `[此刻所在]`，以 `inputs.last_place` 记下它的 `[刚才所在]`。场景主管不写原始提示词日志；reply prompt 里的那一行随 reply prompt 一起记录。这个任务名在 engine 已知的任务名之列。
 
@@ -1454,7 +1454,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 ### `[tasks.chat_image_prompt_compose]` — 出图 prompt 合成器（图片轮次必需）
 
-判官不写图片 prompt 种子：关于图，它只决定发不发、参考图和宽高比。真正产出图片 prompt 完全是这个任务的工作：图片动作一旦决定，引擎会在**决定之后、生成之前**跑一次合成器，把人格外观、此刻穿着、身体状态、有事件进行时她此刻在做什么、场景主管定下的她此刻所在（没定时是她刚才所在）、她和对方一起做时对方的性别、最近场景、对方最新消息、所选 style、目标宽高比交给它。合成器**从这份上下文生成** prompt，而不是去扩写一个种子。
+判官不写图片 prompt 种子：关于图，它只决定发不发、只发图还是连文字一起发、参考图和宽高比。真正产出图片 prompt 完全是这个任务的工作：图片动作一旦决定，引擎会在**决定之后、生成之前**跑一次合成器，把人格外观、此刻穿着、身体状态、有事件进行时她此刻在做什么、场景主管定下的她此刻所在（没定时是她刚才所在）、她和对方一起做时对方的性别、最近场景、对方最新消息、所选 style、目标宽高比交给它。合成器**从这份上下文生成** prompt，而不是去扩写一个种子。
 
 **这个任务现在是图片轮次的必需项。** 不配置 `[tasks.chat_image_prompt_compose]`，引擎就没有任何办法产出图片 prompt：这时不能发图，不会去问判官要不要发（它的上下文写着 `本轮可发图=否`），`legacy` 判官提出的 `reply_image` / `reply_text_image` 也降级为 `reply_text`。要让图片轮次可用，必须配置这个块。
 
@@ -1845,13 +1845,13 @@ write 全部路由离开 Voyage 的部署不再需要这个变量。
 默认情况下，记忆召回用最近的行填满名额，不管多远。有了这张表，被召回的行还要与本轮查询足够接近；共享记忆也改为一起排序，不再每类各取几条（[记忆层 → 召回](memory-layers.zh.md#召回)）。
 
 ```toml
-[tasks.embedding.recall_floors]
-calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
-profile      = 0.00   # 共享层的抽取行
-relationship = 0.00   # 这段关系的原话行，存储时带「用户：」前缀
+#[tasks.embedding.recall_floors]
+#calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
+#profile      = 0.00   # 共享层的抽取行
+#relationship = 0.00   # 这段关系的原话行，存储时带「用户：」前缀
 ```
 
-- 这三个键都必填。门槛是余弦相似度，大于 0、小于 1；上面的 `0.00` 只是占位，照抄会拒绝启动。
+- 这三个键都必填。门槛是余弦相似度，大于 0、小于 1。上面的代码块和示例配置里一样是注释掉的：`0.00` 代表要由你自己量出来的门槛，原样启用会拒绝启动。
 - `calibrated_for` 必须是 `[tasks.embedding]` 解析出的模型。换了模型，旧门槛就没有意义，所以对不上会拒绝启动。
 - 写在别的任务下会拒绝启动。
 - `profile_raw` 会被忽略，启动时提示一次。
@@ -1888,7 +1888,7 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 
 | 键 | 必填 | 范围 | 作用 |
 |---|---|---|---|
-| `batch_lines` | 是 | 至少 1 | 一次调用读多少行；未读行数到这个数时，轮后就地运行一次 |
+| `batch_lines` | 是 | 至少 1 | 一次调用以多少行为目标；与最后一行时间戳相同的其余行会一并读入。未读行数到这个数时，轮后就地运行一次 |
 | `idle_secs` | 是 | 至少 1 | 用户安静多少秒之后，清扫器才读他 |
 | `idle_min_lines` | 是 | 至少 1，至多 `batch_lines` | 清扫器抽取所需的未读行数 |
 | `max_views` | 是 | 至少 1 | 一个用户的列表最多有多少条观念 |
@@ -1897,8 +1897,8 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 | `scenes_per_persona` | 是 | 至少 1 | 一个角色在观念的每一侧最多计入多少个[场景](insights.zh.md#一条观念有多可信) |
 | `mid_from` | 是 | 至少 1 | 净场景数从多少起是 `mid` |
 | `high_from` | 是 | 不小于 `mid_from` | 净场景数从多少起可以是 `high` |
-| `high_strong_share` | 是 | 大于 0，至多 1 | 达到 `high` 时，强场景在支持场景中的最低占比 |
-| `stated_floor` | 是 | `"low"`、`"mid"` 或 `"high"` | 用户直接说出来过的观念，最低是哪一档 |
+| `high_strong_share` | 是 | 大于 0，至多 1 | 达到 `high` 时，`strong` 或 `stated` 的场景在支持场景中的最低占比 |
+| `stated_floor` | 是 | `"low"`、`"mid"` 或 `"high"` | 净值至少为 1、又有 `stated` 支持场景的观念，最低是哪一档 |
 | `prompt_chars` | 是 | 不小于 `statement_max_chars` + 5 | 聊天 prompt 里观念的预算，按字符计 |
 | `only_users` | 否 | 用户 id 列表 | 只读这些用户 |
 
@@ -2213,8 +2213,8 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
   `styles`、`history_rows` 与 `open_timeout_secs`；`[tasks.pde_wardrobe]` 的
   `wait_secs`；每个 LLM 任务的 `timeout_secs`；body 规则的 `models`。全部可选，
   一个都不写的配置照样启动。**`mode` 默认是 `"decisions"`，即新的判官契约：**
-  为 v3.2 写的判官 prompt 需要 `mode = "legacy"` 或改写；没有判官的部署，只有
-  设置了 `ghost_chance` 才会因分数沉默。
+  为 v3.2 写的判官 prompt 需要 `mode = "legacy"` 或改写。没有判官时，`"decisions"`
+  只有 `ghost_chance` 大于 `0` 才会因分数沉默，`"legacy"` 则在每个够格的回合都沉默。
 
 ## 此配置不控制的内容
 

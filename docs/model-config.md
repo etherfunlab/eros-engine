@@ -1073,7 +1073,7 @@ The example configuration keeps reasoning off for every task but
 |---|---|---|
 | `chat_companion` | `pipeline::handlers` via `resolve()` (chat completions) | live |
 | `chat_output_filter` | `pipeline::stream` via `resolve_output_filter()` (optional second-pass rewrite of the chat reply before delivery) | live |
-| `pde_decision` | `pipeline::stream`, from `run_stream_with` (the judge before the reply: `run_ruling` under `mode = "decisions"`, which asks one question on a turn that has one, `run_pde_decision` under `mode = "legacy"`, on every turn. The judge is off when `filter_prompt` is absent or blank; `mode`, `ghosting` and `ghost_chance` are read either way. See [below](#taskspde_decision--opt-in-llm-pde-judge)) | live (opt-in) |
+| `pde_decision` | `pipeline::stream`, from `run_stream_with` (the judge before the reply: `run_ruling` under `mode = "decisions"`, which asks one question on a turn that has one, `run_pde_decision` under `mode = "legacy"`, on every turn. The judge is off when `filter_prompt` is absent or blank; `mode` and `ghosting` are read either way, and so is `ghost_chance` under `decisions`; `legacy` does not read it. See [below](#taskspde_decision--opt-in-llm-pde-judge)) | live (opt-in) |
 | `turn_signal` | `pipeline::signal::label`, from `pipeline::post_process::run_with` via `resolve_turn_signal()` (one label on the user's message after a 1:1 chat turn she answered, applied to her stored state; read under `mode = "decisions"` with a judge prompt set, off when the task block is absent or its `filter_prompt` blank. See [below](#tasksturn_signal--the-label-on-the-users-message-opt-in)) | live (opt-in) |
 | `pde_wardrobe` | `pipeline::wardrobe::dress`, from `pipeline::stream::build_delegated_image_prompt_for` and, ahead of the reply of a 1:1 turn that answers with text and a picture, from `pipeline::stream::run_stream_with`, via `resolve_wardrobe()` (the wardrobe steward: what she wears in a chat-pipeline picture nothing else has dressed — a 1:1 turn's, a group turn's, an event message's; off when the task block is absent or its `filter_prompt` blank, and inert with a boot WARN without `[tasks.chat_image_prompt_compose]`. See [below](#taskspde_wardrobe--the-wardrobe-steward-opt-in)) | live (opt-in) |
 | `pde_scene` | `pipeline::scene::direct`, started from `pipeline::stream::run_stream_with` via `resolve_scene_director()` (the scene director: where she is in a 1:1 chat turn outside a date, asked whether or not the judge is; its answer reaches that turn's reply prompt, composer and wardrobe steward; off when the task block is absent or its `filter_prompt` blank. See [below](#taskspde_scene--the-scene-director-opt-in)) | live (opt-in) |
@@ -1083,7 +1083,7 @@ The example configuration keeps reasoning off for every task but
 | `chat_video_prompt_compose` | `pipeline::video::run`, started from `routes::video_compose` via `resolve_video_prompt_compose()` (the video prompt composer for `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`: one short image-to-video instruction for a picture she sent, written from what the picture cannot show; needs a model that takes an image. `filter_prompt` is optional, a built-in prompt stands in; with the block absent both routes answer 501. See [below](#taskschat_video_prompt_compose--video-prompt-composer-opt-in)) | live (opt-in) |
 | `chat_vision` | `pipeline::stream` via `resolve_vision()` (vision pre-stage: describes an `image_url` attachment into JSON before the reply prompt, or after the reply when the reply model is in `vision_models`; off when task block absent or `filter_prompt` blank) | live (opt-in) |
 | `group_director` | `pipeline::group` via `resolve_group_director()` (the group chat director: one streamed call casts the speakers of a group turn; absent ⇒ every member speaks in join order; a present section with a blank `filter_prompt` refuses to boot) | live (opt-in) |
-| `chat_product_qa` | `pipeline::stream` via `resolve_product_qa()` (out-of-character product-QA executor for the judge's `product_qa` action; off when task block absent or `filter_prompt` blank; also requires a judge prompt and `mode = "legacy"`) | live (opt-in) |
+| `chat_product_qa` | `pipeline::stream` via `resolve_product_qa()` (out-of-character product-QA executor for the judge's `product_qa` action; off when the task block is absent; a present block with a blank `filter_prompt` refuses to boot; also requires a judge prompt and `mode = "legacy"`) | live (opt-in) |
 | `affinity_evaluation` | `pipeline::post_process` (per-turn affinity verdict — four graded line axes plus two absolute 1..3 endpoint levels, converted engine-side; runs after each Reply turn, fire-and-forget; **takes no `filter_prompt`** — the prompt is engine-owned and setting the key refuses to boot — **in any form, an explicit blank included**. Unlike every other task here, blank does not mean "off", so omit the key entirely. See issue #210) | live |
 | `affinity_summary` | `pipeline::post_process::summarize_feeling` (rewrites `companion_affinity.feeling_clause` — the `[feelings]` block's first-person narrative — from band labels and recent judge reasons; runs after the affinity write, movement turns only (any nonzero judge grade, an endpoint level off baseline, or a refused action's tier drop; a ghost turn never reaches post-process) and only when the request actually injects an affinity axis; request-scoped and billed to the turn's user, not a sweeper. **Takes no `filter_prompt`** — the prompt is engine-owned, same policy as `affinity_evaluation`, and setting the key refuses to boot. Block absent ⇒ `feeling_clause` stays `NULL` and `[feelings]` never renders) | live (opt-in) |
 | `chat_reaction` | `pipeline::reaction::react`, from `pipeline::post_process::run_with` via `resolve_reaction()` (her reaction to the user's message: after a 1:1 chat turn she answered the engine rolls a dice, `probability`, and on a hit one call picks an emoji or none, stored on the user's row; after a group turn every seated member rolls for herself, `pipeline::reaction::react_in_group` from `pipeline::post_process::run_group`, each hit one call, stored in `engine.chat_message_reactions`; off when the task block is absent or its `filter_prompt` blank. See [below](#taskschat_reaction--she-reacts-to-the-users-message-opt-in)) | live (opt-in) |
@@ -1273,7 +1273,7 @@ under both modes. Also available on `[tasks.group_director]`,
 - she owes no reply, and goodwill did not just carry the turn past an offline ghost;
 - the [score](ghost-mechanics.md#the-score) says ghost, after its protections: over 0.65, or over 0.85 once the session has ghosted, never before ten of the user's messages precede the turn, never a third time in a row, never within an hour of the last ghost.
 
-At `0.0` the engine never goes silent on the score; at `1.0` it always does when the turn qualifies. A new relationship qualifies as soon as ten of the user's messages precede the turn, so from the user's eleventh message: `intrigue` at 0 and the resting patience score 0.70, until either rises.
+At `0.0` the engine never goes silent on the score; at `1.0` it always does when the turn qualifies. A new relationship qualifies as soon as ten of the user's messages precede the turn, so from the user's eleventh message: `intrigue` at 0 and the resting patience score about 0.70, until either rises.
 
 #### The judge's audit
 
@@ -1292,7 +1292,7 @@ Who settled an action is on the user's row, as `metadata.action.decided_by` besi
 
 #### The judge's context
 
-Both modes build the same user payload from these lines, in this order. A line with nothing to say is absent unless the table says otherwise.
+Both modes build the user payload from these lines, in this order; the table marks what only `legacy` sends. Under `decisions` a `propose` or a `break_up` can add `[关系经过]` after them, and the payload ends with `[本轮问题]` ([above](#mode--decisions)). A line with nothing to say is absent unless the table says otherwise.
 
 | Line | Body |
 |---|---|
@@ -1459,7 +1459,7 @@ A group turn, an `/open` greeting and an event message get none of these lines. 
 
 After a 1:1 chat turn she answered, one call reads the user's message as one label, and the engine applies the label to [her state](#her-needs-and-feelings). The reply is written by then, so `[mood]` changes from the next turn.
 
-**Without a judge prompt this section does nothing.** Her state is stored only when `[tasks.pde_decision].filter_prompt` is set, so without one there is nothing to label: no call is made, and boot logs no warning.
+**Without a judge prompt this section does nothing.** Her state is stored only when `[tasks.pde_decision].filter_prompt` is set, so without one there is nothing to label: no call is made, and under `decisions` boot logs no warning about it.
 
 - **On** when the block is present, its `filter_prompt` is a plain string that is not blank, `[tasks.pde_decision]` has a judge prompt, and its `mode` is `"decisions"`. There is no built-in prompt. Under `legacy` the judge labels the message itself, the section is ignored, and boot logs `model_config: [tasks.turn_signal] is configured but [tasks.pde_decision] mode is "legacy": the judge labels the message under that mode and the section is ignored`.
 - **Fields**: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt` and `timeout_secs` (default `120`, for the whole call with its fallbacks). No tiers.
@@ -1595,7 +1595,7 @@ Beyond these it reaches only the secretary's `[本轮场景]`, the director's ow
 
 `[character_state]` says nothing of where she is, with the director on or off: her place reaches a reply only in the lines above.
 
-**Cost and latency.** One call on every 1:1 chat turn outside a date, one more per model when an attempt fails and the chain moves on, including the turns that end without a reply, where the call is cancelled. On a turn that asks the judge it adds latency only when it outlasts the judge.
+**Cost and latency.** One call on every 1:1 chat turn outside a date that gets past the ghosts settled before it (the offline ghost, the goodwill ghost and the score roll, which start none), one more per model when an attempt fails and the chain moves on. A turn that ends without a reply later than that has started its call, and cancels it. On a turn that asks the judge it adds latency only when it outlasts the judge.
 
 **Audit.** Each answered attempt is a row in `engine.llm_generations` under the task name `pde_scene`; a call dropped after an attempt answered leaves that row and no scene row. Each call a turn joins is a row in `engine.chat_scene_events` with `role = 'director'`: the request's sections, `now`, `after`, how the answer was used, and the call's failed attempts ([LLM audit](llm-audit.md#scene-director-and-secretary)). The failed attempts also reach the turn's `final` frame under `task = "pde_scene"`, after the judge's. The picture's `chat_images_events` row records the composer's `[此刻所在]` as `inputs.place` and its `[刚才所在]` as `inputs.last_place`. The director writes nothing to the raw-prompt log; the reply prompt's line is logged with the reply prompt. The task name is one of the engine's known task names.
 
@@ -1685,7 +1685,8 @@ The shipped example block is commented out in `examples/model_config.d/affinity.
 ### `[tasks.chat_image_prompt_compose]` — image-prompt composer (required for image turns)
 
 The judge writes no image-prompt seed: of a picture it decides only whether
-there is one and its reference and aspect-ratio inputs. Producing the actual image prompt is entirely this task's job: when an
+there is one, whether it comes alone or with her words, and its reference and
+aspect-ratio inputs. Producing the actual image prompt is entirely this task's job: when an
 image action is decided, the engine runs the composer **after** the decision
 and **before** generation, feeding it the persona appearance, the current
 outfit, the bodily state, what she is doing while an event is live, where she is when the scene director placed her or where she was a short while ago when it did not, the partner's gender when she is doing it with them, the recent scene, the partner's latest message, the chosen style, and
@@ -2223,14 +2224,15 @@ query, and the shared memories are ranked together instead of picked per
 category ([Memory layers → Recall](memory-layers.md#recall)).
 
 ```toml
-[tasks.embedding.recall_floors]
-calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
-profile      = 0.00   # extracted rows of the shared layer
-relationship = 0.00   # the relationship's raw lines, stored with the 用户： prefix
+#[tasks.embedding.recall_floors]
+#calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
+#profile      = 0.00   # extracted rows of the shared layer
+#relationship = 0.00   # the relationship's raw lines, stored with the 用户： prefix
 ```
 
-- These three keys are required. A floor is a cosine similarity above 0 and below 1; the
-  `0.00` above is a placeholder that refuses to boot.
+- These three keys are required. A floor is a cosine similarity above 0 and below 1.
+  The fragment is commented out, as in the example configuration: each `0.00`
+  stands for a floor you have to measure, and refuses to boot as it is.
 - `calibrated_for` must name the models `[tasks.embedding]` resolves to. After a
   model change the old floors mean nothing, so a mismatch refuses to boot.
 - On any other task the table refuses to boot.
@@ -2282,7 +2284,7 @@ filter_prompt = """…the seven categories, the four operations, the JSON contra
 
 | Key | Required | Range | What it sets |
 |---|---|---|---|
-| `batch_lines` | yes | at least 1 | Lines read by one call; the inline run starts when that many are unread |
+| `batch_lines` | yes | at least 1 | Lines one call aims to read; every further line that shares the last one's timestamp comes along. The inline run starts when that many are unread |
 | `idle_secs` | yes | at least 1 | Seconds a user has been quiet before the sweeper reads them |
 | `idle_min_lines` | yes | at least 1, at most `batch_lines` | Unread lines the sweeper needs |
 | `max_views` | yes | at least 1 | The most views a user's list holds |
@@ -2291,8 +2293,8 @@ filter_prompt = """…the seven categories, the four operations, the JSON contra
 | `scenes_per_persona` | yes | at least 1 | The most [scenes](insights.md#how-far-a-view-is-trusted) one persona adds to each side of a view |
 | `mid_from` | yes | at least 1 | Net scenes a view is `mid` from |
 | `high_from` | yes | at least `mid_from` | Net scenes a view can be `high` from |
-| `high_strong_share` | yes | above 0, at most 1 | Share of the supporting scenes that must be strong for `high` |
-| `stated_floor` | yes | `"low"`, `"mid"` or `"high"` | The lowest level of a view the user has said outright |
+| `high_strong_share` | yes | above 0, at most 1 | Share of the supporting scenes that must be `strong` or `stated` for `high` |
+| `stated_floor` | yes | `"low"`, `"mid"` or `"high"` | The lowest level of a view with a supporting `stated` scene and a net of at least 1 |
 | `prompt_chars` | yes | at least `statement_max_chars` + 5 | Budget of the views in a chat prompt, in characters |
 | `only_users` | no | user ids | Read these users only |
 
@@ -2728,8 +2730,9 @@ What may still change without notice:
   `[tasks.pde_wardrobe]`; `timeout_secs` on every LLM task; and `models` on body
   rules. All are optional, and a config with none of them still boots. **`mode`
   defaults to `"decisions"`, the new judge contract:** a judge prompt written for
-  v3.2 needs `mode = "legacy"` or a rewrite, and a deployment without a judge goes
-  silent on the score only when `ghost_chance` is set.
+  v3.2 needs `mode = "legacy"` or a rewrite. Without a judge, `"decisions"` goes
+  silent on the score only when `ghost_chance` is above `0`, while `"legacy"` does
+  on every turn that qualifies.
 
 ## What this config does NOT control
 

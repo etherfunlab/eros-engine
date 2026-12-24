@@ -845,7 +845,7 @@ what it points at. Both persist verbatim user text
 (`chat_images_events.inputs.latest_user_msg` / `.recent_scene`;
 `chat_vision_events.image_url`, often a signed, token-bearing URL). Deleting the
 account does not reach them either: the erase route
-(`POST /svc/v1/users/{user_id}/erase`, mounted under `USER_ERASE_SECRET`)
+(`POST /svc/v1/users/{user_id}/erase`, mounted under `USER_ERASE_SECRET` or `SUPER_SECRET`)
 blanks that text and keeps the rows
 ([Insights → Erasure](insights.md#erasure)), so a deployer's erasure routine
 calls it. Neither table ships with a pruning policy
@@ -1057,8 +1057,8 @@ have a row depends on [`[tasks.pde_decision] mode`](model-config.md#taskspde_dec
 | `"decisions"` (default) | One for every 1:1 turn that gets past the offline ghost and the [goodwill ghost](ghost-mechanics.md#ghosting-on-goodwill), with or without a judge prompt |
 | `"legacy"` | One per judge run; none without a judge prompt |
 
-Under `decisions` the table therefore grows by one row per turn. It has no pruning
-policy.
+Under `decisions` the table therefore grows by one row for every such turn, judge or
+not. It has no pruning policy.
 
 `status`, `payload` and `generation_id` of a `decisions` row:
 

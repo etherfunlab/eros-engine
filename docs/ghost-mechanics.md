@@ -98,15 +98,15 @@ Only a turn that meets every condition is rolled:
 - goodwill did not just carry it past [the ghost the engine imposes](#ghosting-the-engine-imposes);
 - the score qualifies: [the four layers](#four-protection-layers) end in `Ghost`.
 
-**A new relationship qualifies as soon as rule 1 stops protecting it**, once ten of the user's messages precede the turn. `message_count` is the number of the user's messages before the turn's own, so the first turn that can qualify is the user's eleventh message. Its `intrigue` is `0`, and `patience` rests at 0.24 (the middle level over an empty bond line):
+**A new relationship qualifies as soon as rule 1 stops protecting it**, once ten of the user's messages precede the turn. `message_count` is the number of the user's messages before the turn's own, so the first turn that can qualify is the user's eleventh message. Its `intrigue` is `0`, and `patience` rests at 0.2436 (the middle level over an empty bond line):
 
 ```
-score = (1−0)×0.4 + (1−0.24)×0.4 + 0×0.2
-      = 0.40 + 0.30 + 0
-      = 0.70
+score = (1−0)×0.4 + (1−0.2436)×0.4 + 0×0.2
+      = 0.4 + 0.3026 + 0
+      = 0.7026
 ```
 
-`0.70 > 0.65`. With `ghost_chance` above `0` she can therefore go silent on a user she has only just met, until `intrigue` or `patience` rises. Set the chance with that in mind.
+`0.7026 > 0.65`. With `ghost_chance` above `0` she can therefore go silent on a user she has only just met, until `intrigue` or `patience` rises. Set the chance with that in mind.
 
 What a score that qualifies leads to:
 

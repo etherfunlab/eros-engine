@@ -79,7 +79,7 @@ chat session（`channel = 'activity'`），隶属于发出邀约的那条 1:1 �
 
 ### 她的回答
 
-过了门槛，和任何动作一样，[goodwill](affinity-model.zh.md#goodwill) 掷骰可能直接定下接受或拒绝；否则由 PDE 判官决定。`decisions` 下，这就是这一回合问它的那个问题，掷骰已经定了的邀约不再问它。判官的上下文带着
+过了门槛，和 `propose`、`break_up` 以外的任何动作一样，[goodwill](affinity-model.zh.md#goodwill) 掷骰可能直接定下接受或拒绝；否则由 PDE 判官决定。`decisions` 下，这就是这一回合问它的那个问题，掷骰已经定了的邀约不再问它。判官的上下文带着
 
 ```
 [用户动作] 对方邀请你去约会：地点「{place}」，安排「{content}」，大约 {1|4} 小时

@@ -711,7 +711,7 @@ ORDER BY scans DESC;
 （`chat_images_events.inputs.latest_user_msg` / `.recent_scene`；
 `chat_vision_events.image_url`，往往是带签名、带 token 的 URL）。
 删除账号同样不会波及这两张表：抹除路由（`POST /svc/v1/users/{user_id}/erase`，
-挂在 `USER_ERASE_SECRET` 之下）会清空这些文本、保留行（[Insights → 抹除](insights.zh.md#抹除)），
+挂在 `USER_ERASE_SECRET` 或 `SUPER_SECRET` 之下）会清空这些文本、保留行（[Insights → 抹除](insights.zh.md#抹除)），
 所以 deployer 的擦除流程要调用它。
 两张表也都没有配套的清理策略：
 只要部署一直跑着，行数就会无限增长，如果这对你的部署有影响，请自行规划
@@ -880,7 +880,7 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 | `"decisions"`（默认） | 每个越过离线 ghost 和 [goodwill ghost](ghost-mechanics.zh.md#因-goodwill-而-ghost) 的 1:1 回合一行，有没有判官 prompt 都一样 |
 | `"legacy"` | 判官每次运行一行；没有判官 prompt 时没有行 |
 
-所以在 `decisions` 下，每来一轮这张表就多一行。它没有配套的清理策略。
+所以在 `decisions` 下，每个这样的回合都让这张表多一行，不论有没有判官。它没有配套的清理策略。
 
 `decisions` 行的 `status`、`payload` 和 `generation_id`：
 

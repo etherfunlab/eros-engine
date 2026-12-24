@@ -239,7 +239,8 @@ model_name_display_override = true
 #   whatever the value (see docs/model-config.md, "tones").
 # An emotional reply is written without the chat history, the user's views, the
 # shared memory but for the user's limits, or the affinity conclusions, in at
-# most one sentence and 40 characters.
+# most one sentence and 40 characters. A chat style that matches the reply's
+# tone (below) lifts the one-sentence limit, in this tone and the others.
 # With `focused` above 0, a 1:1 text turn without a user action that did not
 # come up `emotional` is `focused` with that probability while she is at
 # work (a temp_work incident, or a business_trip with no incident under

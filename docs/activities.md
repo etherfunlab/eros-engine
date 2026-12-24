@@ -94,7 +94,7 @@ in effect is `refuse`. Under `mode = "legacy"` the judge's `[用户动作]` line
 ### Her answer
 
 Past the gate, the [goodwill](affinity-model.md#goodwill) roll may settle the invitation either
-way, as for any action. Otherwise the PDE judge decides; under `decisions` this is the question it
+way, as for any action but `propose` and `break_up`. Otherwise the PDE judge decides; under `decisions` this is the question it
 is asked on the turn, and an invitation the roll settled is not put to it. The judge's context
 carries
 

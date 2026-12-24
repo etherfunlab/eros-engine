@@ -284,7 +284,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | `none` | 不注入任何记忆 |
 
 - **观念**是用户怎样看待人和事。中性的有 `values`、`life`、`friendship`、`world`、`taste`；`love` 和 `kink` 要 `full` 或 `insights_only`（见[洞察](insights.zh.md#聊天-prompt)）。
-- **共享记忆**是用户对任何一个角色说过的事，处境和健康除外：按相似度召回的记忆，以及他说过的[界限](memory-layers.zh.md#limits)。
+- **共享记忆**是关系扫描从用户与任何一个角色的对话里抽取、归入共享层的内容：按相似度召回的记忆，以及他说过的[界限](memory-layers.zh.md#limits)。扫描标成处境或健康的，作为记忆只属于听到它的那个角色。[去向只看标签](memory-layers.zh.md#dreaming)，而[世界系统](memory-layers.zh.md#还有谁读共享层)仍可能把其中的一些带给其他角色。
 - **关系记忆**只属于这个角色：召回的用户原话，在 1:1 prompt 上还包括用户告诉过她的处境、这段关系的弧线、最新的片段、最相近的纪事和纪念日行（见[记忆层](memory-layers.zh.md#relationship_memories)）。
 
 `memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：`love` 和 `kink` 两类观念要 chemistry 线达到某一档，共享记忆和用户原话召回多少条也随较高的那一档增加。刚开始的关系拿到的是不受亲密度门控的观念、用户的界限、用户告诉过这个角色的处境，以及一条用户原话；共享记忆一条也不召回。界限、处境行、弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
@@ -2334,14 +2334,14 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 ```
 
 - `instance_id` 是私有记忆所属的角色。`null` 表示共享记忆，这个用户的每个角色都读得到。
-- `domain` 为 `romance`、`everyday`、`limit`、`circumstance`、`health` 或 `other`，即引擎对存下的标签的读法（[对照表](memory-layers.zh.md#dreaming)）。引擎不写的旧标签（`kink`、`politics` 之类）原样返回。
+- `domain` 为 `romance`、`everyday`、`limit`、`circumstance`、`health` 或 `other`，即引擎对存下的标签的读法（[对照表](memory-layers.zh.md#dreaming)）。引擎不写的标签（`kink`、`politics` 之类）返回它自己，去掉首尾空白并转成小写。
 - `metadata` 是抽取给这条记忆的标签，没有存标签时为 `null`。标签照模型写的保存，但有两处例外：`domain` 存的是引擎自己的名称，`basis`（这条记忆依据的行）不存。已存的行保留存入时的 `domain`。
 
 行按 `(created_at, id)` 降序排列。`created_at` 从不改变，所以在整个遍历期间一直存在的行，既不会重复也不会漏掉。页满时才有 `next`（`{created_at, id}`）；把它的两个字段原样传回 `before` 与 `before_id`，保留微秒精度，直到 `next` 为 `null`。`before` 与 `before_id` 只传其中一个是 `400 bad_request`。
 
 ### `DELETE /v2/comp/user/{user_id}/memories/{memory_id}`
 
-删除一条抽取出的记忆，哪一层的都可以，即记忆列表返回的那种行。删掉了回 `204`；这个用户没有这条记忆时回 `404 not_found`，已经删过的也是；逐轮原文行同样是 `404`。`user_id` 等值检查同上。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `memory` 墓碑，这条记忆不再被召回；正在进行的语音通话继续用它冻结的副本。它所依据的原话，以及弧线、片段和纪事，里面可能还留着同一件事（见[记忆层](memory-layers.zh.md#归档与抹除)）。
+删除一条抽取出的记忆，哪一层的都可以，即记忆列表返回的那种行。删掉了回 `204`；这个用户没有这条记忆时回 `404 not_found`，已经删过的也是；逐轮原文行同样是 `404`。`user_id` 等值检查同上。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `memory` 墓碑；迁移 `0105` 移过的记忆例外，迁移写的那条墓碑保留，`deleted_at` 不变。这条记忆不再被召回；正在进行的语音通话继续用它冻结的副本。它所依据的原话，以及弧线、片段和纪事，里面可能还留着同一件事（见[记忆层](memory-layers.zh.md#归档与抹除)）。
 
 ### `GET /v2/comp/instance/{instance_id}/items`
 
@@ -2420,7 +2420,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 `archived_sessions` 只算**这一次调用**翻掉的 session 数，所以重复调用返回 `200` 加 `0`。所有 channel 一起归档，语音和约会的子会话也在内 —— 单位是这段关系，不是某一个客户端看到的那部分。进行中的约会随之结束，还没结算的约会从此不再结算。
 
-**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 里这个角色的私有行（用户告诉过她的处境和健康，以及逐轮原文）、这些会话里的行给用户的观念提供的[证据](insights.zh.md#删除观念消息或关系)（`user_view_evidence`）、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），她存下的地方和穿着（`chat_scene_state`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度和记忆的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。场景秘书的行作为审计留着，没有任何东西读回它们：同一实例上的新对话开始时没有存下的地方，也没有存下的穿着，所以两个任务都没有 `[上次所在]`，没有 prompt 带 `刚才所在` 或 `[刚才所在]`，服装管家也没有 `[上次穿着]`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：被接受的 `topless` 那一行的下半身，和要留着她换上那一身的一起下水的事件，仍然读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的共享层（`instance_id IS NULL`）也留着，用户在这段关系里说过的也在内 —— 每个角色都读它。用户的观念同样留着：只依据这段关系的观念保留句子，列为 `past`，不进任何 prompt。已归档会话里还没被观念抽取读过的行，不会再读。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
+**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 里这个角色的私有行（用户告诉过她的处境和健康，以及逐轮原文）、这些会话里的行给用户的观念提供的[证据](insights.zh.md#删除观念消息或关系)（`user_view_evidence`）、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），她存下的地方和穿着（`chat_scene_state`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度和记忆的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。场景秘书的行作为审计留着，没有任何东西读回它们：同一实例上的新对话开始时没有存下的地方，也没有存下的穿着，所以两个任务都没有 `[上次所在]`，没有 prompt 带 `刚才所在` 或 `[刚才所在]`，服装管家也没有 `[上次穿着]`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：被接受的 `topless` 那一行的下半身，和要留着她换上那一身的一起下水的事件，仍然读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的共享层（`instance_id IS NULL`）也留着，用户在这段关系里说过的也在内 —— 每个角色都读它。用户的观念同样留着：只依据这段关系的观念保留句子，列为 `past`（没有 `[tasks.view_extraction]` 时 `level` 为 `null`），不再进入之后拼出的任何 prompt；正在进行的语音通话仍用它冻结的内容。已归档会话里还没被观念抽取读过的行，不会再读。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
 
 调用之后这些 session 在各处都不可见：history、affinity、session 列表、chat 与语音 turn 路由要么 404 要么直接不返回，`POST /comp/chat/start` 会新建 session 而不是恢复已归档的那个。
 
@@ -2838,7 +2838,7 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 
 行按 `(created_at, id)` 排序。页满时才有 `next`；同一次遍历内，把它的两个字段原样传回 `since` 与 `after_id`——保留微秒精度、URL 编码——`next` 为 `null` 即结束。截断时间戳的客户端（JavaScript `Date` 只到毫秒）在 1000 行共享同一个 `now()` 时，会一直重取同一页。
 
-**下一次轮询从哪里开始。** 记住最后一行的 `(created_at, id)`；每次新轮询从它往前几秒开始，`since = last.created_at − 5s`，不传 `after_id`。`created_at` 是插入事务开始的时刻，行要到提交才可见；engine 的插入事务都很短，重叠窗口足以覆盖这段间隔。重复回来的行无害：行写入后不再变，按 `id` 去重即可。
+**下一次轮询从哪里开始。** 记住最后一行的 `(created_at, id)`；每次新轮询从它往前几秒开始，`since = last.created_at − 5s`，不传 `after_id`。`created_at` 是插入事务开始的时刻，行要到提交才可见；engine 的插入事务都很短。重叠窗口能补上这样的行：上次轮询时事务还没提交，而它的开始不早于你记住的那一行之前五秒。开得更久的事务可能漏掉，从头遍历这条流可以读到。重复回来的行无害：行写入后不再变，按 `id` 去重即可。
 
 **行会离开。** 用户本人可以删除一行（[`DELETE …/memories/{memory_id}`](#delete-v2compuseruser_idmemoriesmemory_id)），之后它以 `kind: memory` 出现在 [`rows/deletions`](#get-svcv1rowsdeletions)。被迁移 `0105` 移到私有层或删除的行也是。抹除会删掉用户的全部行，出现在 [`insights/deletions`](#get-svcv1insightsdeletions)。随 session 一起消失的行（硬删除级联）两边都不报告。
 
@@ -2894,13 +2894,13 @@ curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
 }
 ```
 
-七个类别和四个档位全部导出，包括 `low` 和 `past`。场景与 `net` 留在引擎内部。部署没有 `[tasks.view_extraction]` 段时，`level` 为 `null`。行按 `(updated_at, id)` 排序，分页与 [`memories/changes`](#get-svcv1memorieschanges) 相同。观念每变动一次就会再出现一次；按 `id` 去重，以最后一次为准。
+七个类别和四个档位全部导出，包括 `low` 和 `past`。场景与 `net` 留在引擎内部。部署没有 `[tasks.view_extraction]` 段时，`level` 为 `null`。行按 `(updated_at, id)` 排序，分页与 [`memories/changes`](#get-svcv1memorieschanges) 相同。观念的 `updated_at` 每前移一次，它就再出现一次；只有档位变了时不会前移（见下）。按 `id` 去重，以最后一次为准。
 
 **镜像里的 `level` 可能滞后。** 陈述改动或新增证据时，`updated_at` 前移。证据因删除消息或归档关系而减少时，它不动，所以镜像里的档位停在原来的值，直到这条观念再次被改动。阈值改变、任务段增删时它也不动：这之后要从头重新遍历这条流。
 
 **镜像还要读另外两条流。** 这条流无法报告一行已经不存在。用户被抹除，看 [`views/deletions`](#get-svcv1viewsdeletions)；单条观念被删，看 [`rows/deletions`](#get-svcv1rowsdeletions) 里 `kind: view` 的行。抹除不写行墓碑，所以这两条流谁也代替不了谁（见[洞察 → 导出与删除](insights.zh.md#导出与删除)）。
 
-**下一次轮询从哪里开始。** 记住最后一行的 `(updated_at, id)`；每次新轮询从它往前几秒开始，`since = last.updated_at − 5s`，不传 `after_id`。`updated_at` 是写入事务开始的时刻，行要到提交才可见，重叠窗口足以覆盖这段间隔。
+**下一次轮询从哪里开始。** 记住最后一行的 `(updated_at, id)`；每次新轮询从它往前几秒开始，`since = last.updated_at − 5s`，不传 `after_id`。`updated_at` 是写入事务开始的时刻，行要到提交才可见。重叠窗口能补上这样的行：上次轮询时事务还没提交，而它的开始不早于你记住的那一行之前五秒。开得更久的事务可能漏掉，要等这条观念再次改动，或从头遍历这条流，才能读到。
 
 ### `GET /svc/v1/views/deletions`
 
@@ -2935,11 +2935,11 @@ curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
 | `memory` | 用户本人删除了它，或迁移 `0105` 把它移到了私有层或删除了它。用户删除私有记忆也在这里，那个 id 通常没有哪个导出带过；如果是 `0105` 移过的行，迁移写的那一条保留，不再写第二条。 |
 | `view` | 用户本人删除了它，或观念抽取淘汰了它、把它并入了另一条 |
 
-两个 secret 读到的是同一条流：消费方要跳过自己不认识的 `kind` 和 `id`。[抹除](#post-svcv1usersuser_iderase)和[归档一段关系](#delete-compinstanceinstance_idsessions)都不在这里写东西。`id` 是被删行的 id。行按 `(deleted_at, id)` 排序，分页与其他流相同。
+两个 secret 读到的是同一条流：镜像跳过自己不保存的 `kind`。[抹除](#post-svcv1usersuser_iderase)和[归档一段关系](#delete-compinstanceinstance_idsessions)都不在这里写东西。`id` 是被删行的 id。行按 `(deleted_at, id)` 排序，分页与其他流相同。
 
-**镜像删掉该 id 的行，并记住这个 id。** 删除前一刻取到的 changes 页可能晚于墓碑到达；记得墓碑 id 的镜像就不会把这行再插回去。被删的 id 不会再出现：再次抽取出同一句话，是一条新 id 的新行。
+**对自己保存的 `kind`，镜像删掉该 id 的行，并把每个 `id` 都记为已删除，手里没有这一行也要记。** 删除前一刻取到的 changes 页可能晚于墓碑到达；记得墓碑 id 的镜像就不会把这行再插回去。被删的 id 不会再出现：再次抽取出同一句话，是一条新 id 的新行。
 
-**下一次轮询从哪里开始。** 记住最后一行的 `(deleted_at, id)`；每次新轮询从它往前几秒开始，`since = last.deleted_at − 5s`，不传 `after_id`。`deleted_at` 是删除事务开始的时刻，行要到提交才可见，重叠窗口足以覆盖这段间隔。重复回来的行无害：再删一次已删的行什么都不会发生。
+**下一次轮询从哪里开始。** 记住最后一行的 `(deleted_at, id)`；每次新轮询从它往前几秒开始，`since = last.deleted_at − 5s`，不传 `after_id`。`deleted_at` 是删除事务开始的时刻，行要到提交才可见。重叠窗口能补上这样的行：上次轮询时事务还没提交，而它的开始不早于你记住的那一行之前五秒。开得更久的事务可能漏掉，从头遍历这条流可以读到。重复回来的行无害：再删一次已删的行什么都不会发生。
 
 ### `POST /svc/v1/users/{user_id}/erase`
 
@@ -2975,7 +2975,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 `0`，并把 `erased_at` 往前移。
 - **请在删除该用户的 session 或角色实例之前调用。** 她存下的地方和穿着、角色之间的关系，以及关系扫描的表只以实例为键，只有实例行还在时才够得着它们。
-- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写观念、记忆、关系扫描和 fame，也不存地方、穿着和语音 bootstrap，两个回填也都跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
+- **永久，而且守得住。** 从第一次调用起，引擎不再存下任何关于该用户的派生数据：不写观念、记忆、关系扫描和 fame，也不存地方、穿着和语音 bootstrap，两个回填也都跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复，语音回合用当场在内存里拼出的 bootstrap，不落库；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
 
 ### `POST /svc/v1/genomes`
 
