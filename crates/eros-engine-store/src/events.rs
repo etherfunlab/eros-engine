@@ -571,8 +571,8 @@ impl EventRepo<'_> {
             return Ok(());
         };
         let fkk = eros_engine_core::types::stored_fkk(&raw);
-        // The stored object also holds the decided `response`, which is not
-        // part of the action.
+        // The stored object also holds the decided `response` and `decided_by`,
+        // which are not part of the action.
         let kind = e.kind;
         if let Some(object) = raw.as_object_mut() {
             object.remove("response");

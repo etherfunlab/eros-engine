@@ -271,9 +271,9 @@ pub fn date_moment(
 }
 
 /// The moment an accepted action leaves in the journal, read from the row's
-/// stored `metadata.action` (which also holds the decided `response`, no part
-/// of the action). Any other physical action or a custom one leaves none, and an
-/// action that does not parse reads as no action.
+/// stored `metadata.action` (which also holds the decided `response` and
+/// `decided_by`, no part of the action). Any other physical action or a custom
+/// one leaves none, and an action that does not parse reads as no action.
 pub(crate) fn accepted_moment(
     action: serde_json::Value,
     instance_id: Uuid,

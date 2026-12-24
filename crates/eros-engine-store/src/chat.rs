@@ -1688,13 +1688,16 @@ impl<'a> ChatRepo<'a> {
         Ok(res.rows_affected())
     }
 
-    /// Stamp the turn's `role='user'` row at the instant it is handed to the
-    /// PDE judge — the first generative model it is sent to (migration 0053).
-    /// Called only from the text pipeline; voice never stamps its user rows.
+    /// Stamp the turn's `role='user'` row as read (migration 0053). Under the
+    /// PDE's `legacy` mode the text pipeline stamps it at the instant it is
+    /// handed to the PDE judge, the first generative model it is sent to; under
+    /// `decisions`, once the offline rule has let the turn through, with or
+    /// without a model call. A goodwill ghost stamps it under either. Voice
+    /// never stamps its user rows.
     ///
-    /// Dispatch, not confirmed receipt. A judge call that fails on transport
+    /// Dispatch, not confirmed receipt. A model call that fails on transport
     /// afterwards leaves the stamp standing: what is recorded is that the
-    /// engine handed the message over, which is the half of the exchange it can
+    /// engine took the message up, which is the half of the exchange it can
     /// witness.
     ///
     /// `read_at IS NULL` makes a replayed turn a no-op.
