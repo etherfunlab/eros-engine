@@ -8,9 +8,6 @@
 //! view's level is read from its evidence. This module shows stored views to
 //! the reader only; nothing reads them from here.
 
-// The triggers that call a run live outside this module.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -319,6 +316,128 @@ async fn fail(
         tracing::warn!(%user_id, "view extraction: settling a failed run failed: {e}");
     }
     RunOutcome::Failed
+}
+
+/// The trigger after a turn: one run when the settings read this user and a
+/// whole batch of lines waits.
+pub(crate) async fn run_if_due(state: &AppState, user_id: Uuid) {
+    let Some(settings) = state.model_config.view_settings() else {
+        return;
+    };
+    if !settings.reads(user_id) {
+        return;
+    }
+    let repo = UserViewRepo { pool: &state.pool };
+    let batch_lines = i64::from(settings.batch_lines);
+    match repo.unread_count(user_id, batch_lines).await {
+        Ok(unread) if unread >= batch_lines => {}
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!(%user_id, "view extraction: unread count failed: {e}");
+            return;
+        }
+    }
+    let token = match repo.claim(user_id, CLAIM_STALE).await {
+        Ok(Some(token)) => token,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(%user_id, "view extraction: claim failed: {e}");
+            return;
+        }
+    };
+    run_batch(state, user_id, token, "run", settings.batch_lines as usize).await;
+}
+
+/// The runs of one sweep, by outcome.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SweepTally {
+    pub(crate) ok: u32,
+    pub(crate) empty: u32,
+    pub(crate) failed: u32,
+    pub(crate) skipped: u32,
+}
+
+/// One tick of the sweeper: claim the users gone idle with enough unread lines
+/// and run the reader once for each.
+///
+/// The claims are taken together, so each is refreshed just before its run: a
+/// user late in the line would otherwise reach the reader with a claim another
+/// instance can take over.
+pub(crate) async fn sweep_once(state: &AppState) -> SweepTally {
+    let mut tally = SweepTally::default();
+    let Some(settings) = state.model_config.view_settings() else {
+        return tally;
+    };
+    let repo = UserViewRepo { pool: &state.pool };
+    let claimed = match repo
+        .claim_due(
+            Duration::from_secs(settings.idle_secs),
+            CLAIM_STALE,
+            i64::from(settings.idle_min_lines),
+            settings.only_users.as_deref(),
+            state.config.view_extraction.batch,
+        )
+        .await
+    {
+        Ok(claimed) => claimed,
+        Err(e) => {
+            tracing::warn!("view extraction: sweep claim failed: {e}");
+            return tally;
+        }
+    };
+    let min_lines = settings.idle_min_lines as usize;
+    for (user_id, token) in claimed {
+        let token = match repo.refresh_claim(user_id, token).await {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                tally.skipped += 1;
+                continue;
+            }
+            Err(e) => {
+                // The claim stays as it was and goes stale into a later sweep.
+                tracing::warn!(%user_id, "view extraction: refreshing the claim failed: {e}");
+                tally.skipped += 1;
+                continue;
+            }
+        };
+        match run_batch(state, user_id, token, "run", min_lines).await {
+            RunOutcome::Ok => tally.ok += 1,
+            RunOutcome::Empty => tally.empty += 1,
+            RunOutcome::Failed => tally.failed += 1,
+            RunOutcome::Skipped => tally.skipped += 1,
+        }
+    }
+    tally
+}
+
+/// Run [`sweep_once`] every `VIEW_EXTRACTION_TICK_SECS`. Returns at once when
+/// the tick is zero or `[tasks.view_extraction]` is absent.
+pub async fn sweeper(state: AppState) {
+    let cfg = state.config.view_extraction.clone();
+    if cfg.tick.is_zero() || state.model_config.view_settings().is_none() {
+        tracing::info!(
+            "view extraction sweeper disabled (VIEW_EXTRACTION_DISABLED=1, tick=0 or no \
+             [tasks.view_extraction])"
+        );
+        return;
+    }
+    tracing::info!(tick = ?cfg.tick, batch = cfg.batch, "view extraction sweeper starting");
+
+    let mut tick = tokio::time::interval(cfg.tick);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let tally = sweep_once(&state).await;
+        if tally != SweepTally::default() {
+            let SweepTally {
+                ok,
+                empty,
+                failed,
+                skipped,
+            } = tally;
+            tracing::info!(ok, empty, failed, skipped, "view extraction: users swept");
+        }
+    }
 }
 
 async fn release(repo: &UserViewRepo<'_>, user_id: Uuid, token: ClaimToken) {
@@ -885,5 +1004,146 @@ pub(crate) mod tests {
             )]
         );
         assert_eq!(events(&pool).await[0].evicted, 1);
+    }
+
+    /// A reader's endpoint that answers every call with no operation.
+    async fn no_ops() -> MockServer {
+        let llm = MockServer::start().await;
+        answer(&llm, MODEL, "gen-views", r#"{"ops":[]}"#).await;
+        llm
+    }
+
+    async fn requests(llm: &MockServer) -> usize {
+        llm.received_requests().await.unwrap().len()
+    }
+
+    async fn metadata_rows(pool: &PgPool, user: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+            .bind(user)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Leave the user's sessions last active `ago` before now.
+    async fn idle_for(pool: &PgPool, user: Uuid, ago: &str) {
+        sqlx::query(
+            "UPDATE engine.chat_sessions SET last_active_at = now() - $2::interval \
+             WHERE user_id = $1",
+        )
+        .bind(user)
+        .bind(ago)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_runs_the_reader_once_a_batch_waits(pool: PgPool) {
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        let (short, _, _) = seed_lines(&pool, 2).await;
+        run_if_due(&state, short).await;
+        assert_eq!(requests(&llm).await, 0);
+        assert_eq!(metadata_rows(&pool, short).await, 0);
+
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        run_if_due(&state, user).await;
+        assert_eq!(requests(&llm).await, 1);
+        assert_eq!(reader(&pool, user).await, (Some(line_at(2)), 0, false));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_does_nothing_without_the_section(pool: PgPool) {
+        let llm = no_ops().await;
+        let mut state = state_with(pool.clone(), &llm, "");
+        state.model_config = crate::routes::companion::test_state(pool.clone()).model_config;
+        let (user, _, _) = seed_lines(&pool, 3).await;
+
+        run_if_due(&state, user).await;
+
+        assert_eq!(requests(&llm).await, 0);
+        assert_eq!(metadata_rows(&pool, user).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn only_users_keeps_everyone_else_unread(pool: PgPool) {
+        let (a, _, _) = seed_lines(&pool, 3).await;
+        let (b, _, _) = seed_lines(&pool, 3).await;
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, &format!("only_users = [\"{a}\"]"));
+
+        run_if_due(&state, b).await;
+        assert_eq!(requests(&llm).await, 0);
+        assert_eq!(metadata_rows(&pool, b).await, 0);
+
+        run_if_due(&state, a).await;
+        assert_eq!(requests(&llm).await, 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_does_not_run_over_a_live_claim(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        let claimed_at: DateTime<Utc> = sqlx::query_scalar(
+            "INSERT INTO engine.user_metadata (user_id, views_claimed_at) \
+             VALUES ($1, now() - interval '1 minute') RETURNING views_claimed_at",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        run_if_due(&state, user).await;
+
+        assert_eq!(requests(&llm).await, 0);
+        let held: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT views_claimed_at FROM engine.user_metadata WHERE user_id = $1",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(held, Some(claimed_at));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_sweeper_reads_idle_users_with_enough_lines(pool: PgPool) {
+        let (idle, _, _) = seed_lines(&pool, 2).await;
+        let (busy, _, _) = seed_lines(&pool, 2).await;
+        let (few, _, _) = seed_lines(&pool, 1).await;
+        idle_for(&pool, idle, "2 hours").await;
+        idle_for(&pool, few, "2 hours").await;
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(
+            sweep_once(&state).await,
+            SweepTally {
+                empty: 1,
+                ..Default::default()
+            }
+        );
+
+        assert_eq!(requests(&llm).await, 1);
+        assert_eq!(reader(&pool, idle).await, (Some(line_at(1)), 0, false));
+        assert_eq!(metadata_rows(&pool, busy).await, 0);
+        assert_eq!(metadata_rows(&pool, few).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_sweeper_is_inert_without_the_section(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 2).await;
+        idle_for(&pool, user, "2 hours").await;
+        let llm = no_ops().await;
+        let mut state = state_with(pool.clone(), &llm, "");
+        state.model_config = crate::routes::companion::test_state(pool.clone()).model_config;
+
+        assert_eq!(sweep_once(&state).await, SweepTally::default());
+
+        assert_eq!(requests(&llm).await, 0);
+        assert_eq!(metadata_rows(&pool, user).await, 0);
     }
 }

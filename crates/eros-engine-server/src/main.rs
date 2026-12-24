@@ -244,6 +244,11 @@ async fn run_server() -> Result<()> {
     // new facts have sat idle. Inert when PROFILE_REBUILD_DISABLED=1 or tick=0.
     tokio::spawn(crate::pipeline::profile_rebuild::sweeper(state.clone()));
 
+    // Views-reader sweeper: reads the unread lines of users gone idle. Inert
+    // when VIEW_EXTRACTION_DISABLED=1, tick=0 or [tasks.view_extraction] is
+    // absent.
+    tokio::spawn(crate::pipeline::view_extraction::sweeper(state.clone()));
+
     // Fact-group sweeper: embeds new ledger facts and places each into the
     // group of an earlier fact it restates. Inert when FACT_GROUPING_DISABLED=1
     // or tick=0.

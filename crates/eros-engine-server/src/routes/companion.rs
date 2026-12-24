@@ -1245,6 +1245,7 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         genome_write: crate::state::GenomeWriteConfig::default(),
         masters: crate::state::MasterSecrets::default(),
         profile_rebuild: crate::state::parse_profile_rebuild_config(None, None, None, None),
+        view_extraction: crate::state::parse_view_extraction_config(None, None, None),
         fact_grouping: crate::state::parse_fact_grouping_config(None, None, None, None),
     }
 }
