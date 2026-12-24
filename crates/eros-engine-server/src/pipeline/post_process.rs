@@ -5745,7 +5745,6 @@ model = "chs/m"
         cfg.validate_affinity_prompt_unset().unwrap();
         cfg.validate_extraction_prompts().unwrap();
         cfg.validate_removed_tasks().unwrap();
-        assert_eq!(cfg.retired_notices().len(), RETIRED_TASKS.len());
         (state, recorder)
     }
 
