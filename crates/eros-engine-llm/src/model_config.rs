@@ -1026,6 +1026,11 @@ pub struct TaskConfig {
     /// response to open. See [`ModelConfig::open_timeout`].
     #[serde(default)]
     pub open_timeout_secs: Option<u64>,
+    /// `[tasks.chat_companion]` only, at the task level (no tier reads it): the
+    /// history rows sent to the reply model, the current one included. See
+    /// [`ModelConfig::history_rows`].
+    #[serde(default)]
+    pub history_rows: Option<u32>,
     /// `[tasks.pde_wardrobe]` only: seconds a text reply waits for the
     /// steward. See [`ModelConfig::steward_wait`].
     #[serde(default)]
@@ -1696,6 +1701,12 @@ pub const DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS: u64 = 100;
 /// `[tasks.chat_companion].open_timeout_secs` is absent.
 const DEFAULT_OPEN_TIMEOUT_SECS: u64 = 20;
 
+/// The reply's history when `[tasks.chat_companion].history_rows` is absent.
+pub const DEFAULT_HISTORY_ROWS: u32 = 3;
+
+/// The largest `[tasks.chat_companion].history_rows` boot accepts.
+pub const MAX_HISTORY_ROWS: u32 = 60;
+
 /// The steward wait when `[tasks.pde_wardrobe].wait_secs` is absent.
 const DEFAULT_STEWARD_WAIT_SECS: u64 = 2;
 
@@ -1788,7 +1799,7 @@ pub struct ResolvedScene {
     pub sampling: Sampling,
 }
 
-/// Resolved extraction task (`insight_extraction` facts stage / `dreaming_scan`).
+/// Resolved extraction task: `dreaming_scan`.
 /// The configured `filter_prompt` is the system instruction; the server assembles
 /// the conversation as a separate user message. Model selection mirrors the generic
 /// `resolve()` exactly (this only adds the prompt), so call-site behaviour is unchanged
@@ -2753,6 +2764,28 @@ impl ModelConfig {
         )
     }
 
+    /// The history rows sent to the reply model, the current one included:
+    /// `[tasks.chat_companion].history_rows`.
+    pub fn history_rows(&self) -> usize {
+        self.tasks
+            .get("chat_companion")
+            .and_then(|t| t.history_rows)
+            .unwrap_or(DEFAULT_HISTORY_ROWS) as usize
+    }
+
+    /// Boot check of `[tasks.chat_companion].history_rows`.
+    pub fn validate_history_rows(&self) -> Result<(), String> {
+        let n = self.history_rows();
+        if !(1..=MAX_HISTORY_ROWS as usize).contains(&n) {
+            return Err(format!(
+                "[tasks.chat_companion].history_rows = {n} is out of range 1..=60; eros-engine \
+                 refuses to boot. Remove the key (the default is 3) or set a number of rows in \
+                 range."
+            ));
+        }
+        Ok(())
+    }
+
     /// How long a text reply waits for the wardrobe steward's answer before
     /// going on without it: `[tasks.pde_wardrobe].wait_secs`.
     pub fn steward_wait(&self) -> std::time::Duration {
@@ -3435,12 +3468,6 @@ impl ModelConfig {
         }
     }
 
-    /// Resolve the insight-extraction (facts stage) prompt bundle. `None` when
-    /// `[tasks.insight_extraction]` is absent OR its `filter_prompt` is blank.
-    pub fn resolve_insight_extract(&self) -> Option<ResolvedExtract> {
-        self.resolve_extract("insight_extraction")
-    }
-
     /// Resolve the dreaming-scan prompt bundle (profile memories + episode
     /// summary + journal moments in one call). `None` when
     /// `[tasks.dreaming_scan]` is absent OR its `filter_prompt` is blank.
@@ -3613,33 +3640,13 @@ impl ModelConfig {
         Ok(Some((settings, prompt)))
     }
 
-    /// Resolve the character-insight extraction (stage 1) prompt bundle.
-    /// `None` when `[tasks.character_insight_extraction]` is absent OR its
-    /// `filter_prompt` is blank — which is also the entire on/off switch for
-    /// the character-insight feature.
-    pub fn resolve_character_insight_extract(&self) -> Option<ResolvedExtract> {
-        self.resolve_extract("character_insight_extraction")
-    }
-
-    /// Stage 1 of the user chain. Prompt-bearing, so the shared extract
-    /// resolver applies. `None` — the task is absent, or its `filter_prompt`
-    /// is blank — is the whole chain's off switch: no block, no calls, no rows.
-    pub fn resolve_user_insight_extract(&self) -> Option<ResolvedExtract> {
-        self.resolve_extract("user_insight_extraction")
-    }
-
-    /// Parameters for a structuring (stage-2) call: the dedicated block when
-    /// present, else the stage-1 block's.
+    /// Parameters for a call with an optional block of its own: `[tasks.{stage2}]`
+    /// when present, else `[tasks.{stage1}]`'s.
     ///
     /// This exists to avoid a silent model swap. `resolve()` on an **absent**
     /// task logs one warning and falls through to `defaults.fallback_model` /
-    /// `FALLBACK_MODEL`, so calling it directly on the stage-2 name would turn
+    /// `FALLBACK_MODEL`, so calling it directly on the `stage2` name would turn
     /// "I only configured one block" into "you are now on some other model".
-    /// With the explicit fallback, one block reproduces the single-block
-    /// behaviour exactly and two blocks tune the stages independently.
-    ///
-    /// Parameterised over both names so every chain with a dedicated second
-    /// task (character, user, profile rebuild) reuses it rather than copying it.
     pub fn resolve_structuring(&self, stage2: &str, stage1: &str) -> ResolvedModel {
         let name = if self.tasks.contains_key(stage2) {
             stage2
@@ -3647,14 +3654,6 @@ impl ModelConfig {
             stage1
         };
         self.resolve(name, None)
-    }
-
-    /// Parameters for the scheduled profile rebuild: `[tasks.profile_rebuild]`
-    /// when present, else `[tasks.insight_extraction]`'s — never the global
-    /// defaults (see [`Self::resolve_structuring`]). The rebuild's prompt is
-    /// engine-owned, so only the model parameters resolve here.
-    pub fn resolve_profile_rebuild(&self) -> ResolvedModel {
-        self.resolve_structuring("profile_rebuild", "insight_extraction")
     }
 
     /// Parameters for the activity judge, which settles a date: its own
@@ -3791,29 +3790,18 @@ impl ModelConfig {
         })
     }
 
-    /// Boot-time validation for the prompt-bearing extraction tasks. A task
+    /// Boot-time validation for the dreaming scan. A `[tasks.dreaming_scan]`
     /// **section that is present** must carry a usable `filter_prompt` (else
-    /// `Err`); an **absent section** means that extraction is simply off
-    /// (`Ok`). Returns a ready-to-print message naming the first misconfigured
-    /// task.
-    ///
-    /// `character_insight_structuring` is deliberately NOT here: its prompt is
-    /// built in `prompt.rs` and is not configurable, so its block is
-    /// parameters-only — the same shape as `affinity_evaluation`.
+    /// `Err`, with a ready-to-print message); an **absent section** means the
+    /// scan is simply off (`Ok`).
     pub fn validate_extraction_prompts(&self) -> Result<(), String> {
-        for name in [
-            "insight_extraction",
-            DREAMING_SCAN_TASK,
-            "character_insight_extraction",
-            "user_insight_extraction",
-        ] {
-            if self.tasks.contains_key(name) && self.resolve_extract(name).is_none() {
-                return Err(format!(
-                    "[tasks.{name}] is present but its filter_prompt is unset — eros-engine \
-                     refuses to boot. Set a filter_prompt, or remove the [tasks.{name}] \
-                     section to disable {name}."
-                ));
-            }
+        let name = DREAMING_SCAN_TASK;
+        if self.tasks.contains_key(name) && self.resolve_extract(name).is_none() {
+            return Err(format!(
+                "[tasks.{name}] is present but its filter_prompt is unset — eros-engine \
+                 refuses to boot. Set a filter_prompt, or remove the [tasks.{name}] \
+                 section to disable {name}."
+            ));
         }
         Ok(())
     }
@@ -3941,65 +3929,6 @@ impl ModelConfig {
                      and eros-engine refuses to boot rather than let it silently no-op. Remove the \
                      key; model/fallback/temperature/max_tokens remain configurable. \
                      Rationale: {rationale}"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// Boot gate for the engine-owned prompts' `filter_prompt` keys —
-    /// `[tasks.character_insight_structuring]`, `[tasks.user_insight_structuring]`,
-    /// and `[tasks.profile_rebuild]` all parse the key but never read it.
-    ///
-    /// The character chain's structuring stage builds its prompt in
-    /// `prompt.rs`: the ten-column schema it must emit is the same schema
-    /// `project_columns` reads back, so letting an operator rewrite it would
-    /// let the two drift apart silently — every unrecognised key is dropped on
-    /// projection, so the symptom is columns that quietly stop filling, not an
-    /// error. `resolve_structuring` returns a `ResolvedModel`, which carries no
-    /// `filter_prompt` field at all, so a value set here was never read.
-    ///
-    /// Same treatment as [`Self::validate_affinity_prompt_unset`] and for the
-    /// same reason: dead config must never silently no-op. Rejects the key in
-    /// EVERY shape, blank included — blank leniency exists for keys that are
-    /// actually read, and here it would reproduce the exact silence this gate
-    /// removes. Every other field on the block (model, fallback, temperature,
-    /// max_tokens, sampling) stays configurable; those are the whole
-    /// point of the block existing separately from stage 1.
-    ///
-    /// Covers all three blocks. The affinity gate stays separate:
-    /// it enforces the same rule for a different reason and has its own error
-    /// text, and merging them would buy nothing but one fewer function.
-    pub fn validate_structuring_prompt_unset(&self) -> Result<(), String> {
-        // (stage-2 task, the table its prompt must stay in lockstep with,
-        //  the stage-1 task whose filter_prompt IS configurable)
-        const STRUCTURING_TASKS: [(&str, &str, &str); 3] = [
-            (
-                "character_insight_structuring",
-                "character_insights",
-                "character_insight_extraction",
-            ),
-            (
-                "user_insight_structuring",
-                "user_insights",
-                "user_insight_extraction",
-            ),
-            ("profile_rebuild", "human_insights", "insight_extraction"),
-        ];
-        for (task, table, stage1) in STRUCTURING_TASKS {
-            let has_prompt = self
-                .tasks
-                .get(task)
-                .is_some_and(|t| t.filter_prompt.is_some());
-            if has_prompt {
-                return Err(format!(
-                    "[tasks.{task}].filter_prompt is set, but this task's prompt is \
-                     engine-owned and deliberately not configurable — it was never read, and \
-                     eros-engine refuses to boot rather than let it silently no-op. The prompt \
-                     must stay in lockstep with the {table} columns it fills. Remove the key; \
-                     model/fallback/temperature/max_tokens/sampling remain configurable. \
-                     To change what stage 1 extracts, set [tasks.{stage1}].filter_prompt \
-                     instead."
                 ));
             }
         }
@@ -4248,10 +4177,36 @@ pub const ACTIVITY_JUDGE_MIN_TOKENS: u32 = 1200;
 
 /// Task blocks that no longer do anything, with the boot warning each earns.
 /// A present block is ignored (it never fails boot) but must not stay silent.
-const RETIRED_TASKS: &[(&str, &str)] = &[(
-    "memory_extraction",
-    "[tasks.memory_extraction] is retired and ignored; configure [tasks.dreaming_scan] instead",
-)];
+const RETIRED_TASKS: &[(&str, &str)] = &[
+    (
+        "memory_extraction",
+        "[tasks.memory_extraction] is retired and ignored; configure [tasks.dreaming_scan] instead",
+    ),
+    (
+        "insight_extraction",
+        "[tasks.insight_extraction] is retired and ignored; the fact ledger is gone, see [tasks.view_extraction]",
+    ),
+    (
+        "profile_rebuild",
+        "[tasks.profile_rebuild] is retired and ignored; remove the section",
+    ),
+    (
+        "user_insight_extraction",
+        "[tasks.user_insight_extraction] is retired and ignored; remove the section",
+    ),
+    (
+        "user_insight_structuring",
+        "[tasks.user_insight_structuring] is retired and ignored; remove the section",
+    ),
+    (
+        "character_insight_extraction",
+        "[tasks.character_insight_extraction] is retired and ignored; remove the section",
+    ),
+    (
+        "character_insight_structuring",
+        "[tasks.character_insight_structuring] is retired and ignored; remove the section",
+    ),
+];
 
 /// Every task name the chat/completions pipeline can present to the
 /// body-rules matcher (`ChatRequest.task`). Used ONLY for the boot-time typo
@@ -4277,14 +4232,8 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     REACTION_TASK,
     VIDEO_PROMPT_COMPOSE_TASK,
     VIEW_EXTRACTION_TASK,
-    "insight_extraction",
     DREAMING_SCAN_TASK,
     ARC_REWRITE_TASK,
-    "character_insight_extraction",
-    "character_insight_structuring",
-    "profile_rebuild",
-    "user_insight_extraction",
-    "user_insight_structuring",
     "affinity_evaluation",
     "affinity_summary",
     ACTIVITY_JUDGE_TASK,
@@ -5668,63 +5617,13 @@ fallback = ""
         }
     }
 
-    // Regression: the committed example extraction prompts keep their output
-    // contracts (insight: one `facts` array of objects over the ledger
-    // vocabulary; memory: category + metadata taxonomy) with the budget that
-    // covers them, and the rebuild block ships parameters-only.
+    // Regression: the committed example's scan prompt keeps its output contract
+    // (category + metadata taxonomy) with the budget that covers it.
     #[test]
     fn committed_example_extraction_tasks_carry_their_contracts() {
         let text = include_str!("../../../examples/model_config.toml");
         let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
-        let ins = cfg.resolve_insight_extract().expect("insight task present");
-        assert_eq!(ins.max_tokens, 1200);
-        assert!(
-            ins.extract_prompt.contains("{\"facts\":[{\"content\":"),
-            "insight prompt must demand one array of fact objects"
-        );
-        assert!(
-            !ins.extract_prompt.contains("\"details\""),
-            "insight prompt must not carry the retired details track"
-        );
-        let domain_line = ins
-            .extract_prompt
-            .lines()
-            .find(|l| l.starts_with("- domain:"))
-            .expect("insight prompt lists the domain vocabulary");
-        let vocab: Vec<&str> = domain_line
-            .trim_start_matches("- domain:")
-            .split('。')
-            .next()
-            .unwrap()
-            .split('/')
-            .map(str::trim)
-            .collect();
-        assert_eq!(
-            vocab,
-            [
-                "basic_profile",
-                "career",
-                "education",
-                "technology",
-                "finance",
-                "family",
-                "friendship",
-                "romance",
-                "sexuality",
-                "kink",
-                "health",
-                "mental_health",
-                "lifestyle",
-                "hobby",
-                "ideology",
-                "personality",
-                "communication",
-                "other",
-            ]
-        );
-        assert!(cfg.has_task("profile_rebuild"));
         assert!(!cfg.has_task("insight_structuring"));
-        assert_eq!(cfg.resolve_profile_rebuild().max_tokens, 1200);
         let mem = cfg
             .resolve_dreaming_scan()
             .expect("dreaming_scan task present");
@@ -5805,7 +5704,7 @@ fallback = ""
         // The shipped example deliberately leaves repetition_penalty unset.
         assert_eq!(r.sampling.repetition_penalty, None);
         // Extraction stays deterministic — no sampling knobs.
-        let e = cfg.resolve("insight_extraction", None);
+        let e = cfg.resolve("dreaming_scan", None);
         assert_eq!(e.sampling, Sampling::default());
     }
 
@@ -6004,7 +5903,7 @@ model = "m"
             Some("deepseek/deepseek-v4-flash".to_string())
         );
         // A task without the field stays None (omit).
-        assert_eq!(cfg.display_override("insight_extraction"), None);
+        assert_eq!(cfg.display_override("dreaming_scan"), None);
     }
 
     #[test]
@@ -7001,32 +6900,6 @@ retry_depth = 0
     }
 
     #[test]
-    fn resolve_insight_extract_none_when_task_absent() {
-        let cfg = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\n").unwrap();
-        assert!(cfg.resolve_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_insight_extract_none_when_prompt_blank() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"   \"\n",
-        )
-        .unwrap();
-        assert!(cfg.resolve_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_insight_extract_some_carries_prompt_and_model() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"ins/m\"\nfilter_prompt = \"extract user facts\"\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_insight_extract().expect("resolves");
-        assert_eq!(r.model, "ins/m");
-        assert_eq!(r.extract_prompt, "extract user facts");
-    }
-
-    #[test]
     fn dreaming_scan_resolves_only_with_prompt() {
         let none = ModelConfig::from_toml_str("[tasks.dreaming_scan]\nmodel = \"m\"\n").unwrap();
         assert!(none.resolve_dreaming_scan().is_none());
@@ -7065,6 +6938,109 @@ retry_depth = 0
         assert!(KNOWN_CHAT_TASKS.contains(&ARC_REWRITE_TASK));
     }
 
+    /// The six retired extraction and profile tasks, with each one's notice, in
+    /// the order `retired_notices` reports them.
+    const RETIRED_EXTRACTION_SECTIONS: [(&str, &str); 6] = [
+        (
+            "insight_extraction",
+            "[tasks.insight_extraction] is retired and ignored; the fact ledger is gone, see \
+             [tasks.view_extraction]",
+        ),
+        (
+            "profile_rebuild",
+            "[tasks.profile_rebuild] is retired and ignored; remove the section",
+        ),
+        (
+            "user_insight_extraction",
+            "[tasks.user_insight_extraction] is retired and ignored; remove the section",
+        ),
+        (
+            "user_insight_structuring",
+            "[tasks.user_insight_structuring] is retired and ignored; remove the section",
+        ),
+        (
+            "character_insight_extraction",
+            "[tasks.character_insight_extraction] is retired and ignored; remove the section",
+        ),
+        (
+            "character_insight_structuring",
+            "[tasks.character_insight_structuring] is retired and ignored; remove the section",
+        ),
+    ];
+
+    fn assert_every_boot_gate_passes(cfg: &ModelConfig) {
+        cfg.validate_extraction_prompts().unwrap();
+        cfg.validate_prompt_variants().unwrap();
+        cfg.validate_tier_blocks().unwrap();
+        cfg.validate_sampling().unwrap();
+        cfg.validate_timeouts().unwrap();
+        cfg.validate_removed_tasks().unwrap();
+        cfg.validate_providers_with(|_| Some("k".to_string()))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_v3_2_section_of_a_retired_task_boots_with_one_notice() {
+        for (name, notice) in RETIRED_EXTRACTION_SECTIONS {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[tasks.{name}]\nmodel = \"m\"\nfallback = [\"f\"]\ntemperature = 0.2\n\
+                 max_tokens = 800\nfilter_prompt = \"old\"\ntimeout_secs = 30\n"
+            ))
+            .unwrap();
+            assert_every_boot_gate_passes(&cfg);
+            assert_eq!(cfg.retired_notices(), vec![notice]);
+            assert!(!KNOWN_CHAT_TASKS.contains(&name), "{name}");
+            assert_eq!(
+                body_rule_task_warning(name),
+                Some(BodyTaskWarning::Unknown),
+                "{name}"
+            );
+        }
+
+        let six: String = RETIRED_EXTRACTION_SECTIONS
+            .iter()
+            .map(|(name, _)| format!("[tasks.{name}]\nmodel = \"m\"\n"))
+            .collect();
+        let notices: Vec<&str> = RETIRED_EXTRACTION_SECTIONS.map(|(_, n)| n).to_vec();
+        let cfg = ModelConfig::from_toml_str(&six).unwrap();
+        assert_every_boot_gate_passes(&cfg);
+        assert_eq!(cfg.retired_notices(), notices);
+
+        let floors = floors_config(SPLIT, "voyage-4-lite", "voyage-4-large", "0.5");
+        let cfg = ModelConfig::from_toml_str(&format!(
+            "[tasks.memory_extraction]\nmodel = \"m\"\n{six}{floors}profile_raw = 0.6\n"
+        ))
+        .unwrap();
+        let mut all = vec![
+            "[tasks.memory_extraction] is retired and ignored; configure \
+             [tasks.dreaming_scan] instead",
+        ];
+        all.extend(&notices);
+        all.push(
+            "[tasks.embedding.recall_floors].profile_raw is retired and ignored; \
+             remove the key",
+        );
+        assert_eq!(cfg.retired_notices(), all);
+
+        let live = ModelConfig::from_toml_str(
+            "[tasks.dreaming_scan]\nmodel = \"m\"\nfilter_prompt = \"p\"\n",
+        )
+        .unwrap();
+        assert!(live.retired_notices().is_empty());
+    }
+
+    #[test]
+    fn the_committed_example_has_no_retired_section() {
+        let text = include_str!("../../../examples/model_config.toml");
+        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
+        for (name, _) in RETIRED_EXTRACTION_SECTIONS {
+            assert!(!cfg.has_task(name), "{name}");
+        }
+        assert!(cfg.retired_notices().is_empty());
+        assert!(cfg.has_task("view_extraction"));
+        assert!(cfg.has_task("dreaming_scan"));
+    }
+
     #[test]
     fn memory_extraction_block_is_ignored() {
         let cfg = ModelConfig::from_toml_str(
@@ -7100,17 +7076,17 @@ retry_depth = 0
         // so a future refactor toward the vision pattern can't silently halve the
         // extraction fallback chain.
         let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"ins/m\"\nfallback = [\"f1\", \"f2\"]\nfilter_prompt = \"p\"\n",
+            "[tasks.dreaming_scan]\nmodel = \"ins/m\"\nfallback = [\"f1\", \"f2\"]\nfilter_prompt = \"p\"\n",
         )
         .unwrap();
-        let r = cfg.resolve_insight_extract().expect("resolves");
+        let r = cfg.resolve_dreaming_scan().expect("resolves");
         assert_eq!(r.retry_depth, 2);
         assert_eq!(r.fallback_model, vec!["f1".to_string(), "f2".to_string()]);
     }
 
     #[test]
     fn validate_extraction_absent_sections_ok() {
-        // Neither extraction section present → both features off → Ok.
+        // No [tasks.dreaming_scan] section → the scan is off → Ok.
         let toml = r#"
 [tasks.chat_companion]
 model = "m"
@@ -7122,10 +7098,6 @@ model = "m"
     #[test]
     fn validate_extraction_present_with_prompt_ok() {
         let toml = r#"
-[tasks.insight_extraction]
-model = "m"
-filter_prompt = "extract facts"
-
 [tasks.dreaming_scan]
 model = "m"
 filter_prompt = "extract memories"
@@ -7137,15 +7109,12 @@ filter_prompt = "extract memories"
     #[test]
     fn validate_extraction_present_without_prompt_errors() {
         let toml = r#"
-[tasks.insight_extraction]
+[tasks.dreaming_scan]
 model = "m"
 "#;
         let cfg = ModelConfig::from_toml_str(toml).unwrap();
         let err = cfg.validate_extraction_prompts().unwrap_err();
-        assert!(
-            err.contains("insight_extraction"),
-            "msg names the task: {err}"
-        );
+        assert!(err.contains("dreaming_scan"), "msg names the task: {err}");
     }
 
     #[test]
@@ -7168,33 +7137,6 @@ filter_prompt = "   "
     }
 
     #[test]
-    fn resolve_character_insight_extract_none_when_task_absent() {
-        let cfg = ModelConfig::from_toml_str("").unwrap();
-        assert!(cfg.resolve_character_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_character_insight_extract_none_when_prompt_blank() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"   \"\n",
-        )
-        .unwrap();
-        assert!(cfg.resolve_character_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_character_insight_extract_carries_prompt_and_model() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"ch/m\"\n\
-             filter_prompt = \"extract character facts\"\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_character_insight_extract().expect("resolves");
-        assert_eq!(r.model, "ch/m");
-        assert_eq!(r.extract_prompt, "extract character facts");
-    }
-
-    #[test]
     fn resolve_structuring_falls_back_to_stage_one_not_global_defaults() {
         // The trap this method exists for: resolve() on an ABSENT task warns
         // once and drops to defaults.fallback_model / FALLBACK_MODEL. Asserting
@@ -7202,14 +7144,11 @@ filter_prompt = "   "
         // stage-1 model id specifically.
         let cfg = ModelConfig::from_toml_str(
             "[defaults]\nfallback_model = \"global/default\"\n\n\
-             [tasks.character_insight_extraction]\nmodel = \"stage1/m\"\n\
+             [tasks.affinity_evaluation]\nmodel = \"stage1/m\"\n\
              filter_prompt = \"p\"\n",
         )
         .unwrap();
-        let r = cfg.resolve_structuring(
-            "character_insight_structuring",
-            "character_insight_extraction",
-        );
+        let r = cfg.resolve_structuring("activity_judge", "affinity_evaluation");
         assert_eq!(r.model, "stage1/m");
         assert_ne!(r.model, "global/default");
     }
@@ -7217,254 +7156,13 @@ filter_prompt = "   "
     #[test]
     fn resolve_structuring_prefers_the_dedicated_block_when_present() {
         let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"stage1/m\"\nfilter_prompt = \"p\"\n\n\
-             [tasks.character_insight_structuring]\nmodel = \"stage2/m\"\nmax_tokens = 600\n",
+            "[tasks.affinity_evaluation]\nmodel = \"stage1/m\"\nfilter_prompt = \"p\"\n\n\
+             [tasks.activity_judge]\nmodel = \"stage2/m\"\nmax_tokens = 600\n",
         )
         .unwrap();
-        let r = cfg.resolve_structuring(
-            "character_insight_structuring",
-            "character_insight_extraction",
-        );
+        let r = cfg.resolve_structuring("activity_judge", "affinity_evaluation");
         assert_eq!(r.model, "stage2/m");
         assert_eq!(r.max_tokens, 600);
-    }
-
-    #[test]
-    fn boot_gate_covers_character_extraction_but_not_structuring() {
-        // Stage 1 bears a prompt, so a blank one is a misconfiguration.
-        let bad = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"\"\n",
-        )
-        .unwrap();
-        let err = bad
-            .validate_extraction_prompts()
-            .expect_err("must refuse to boot");
-        assert!(
-            err.contains("character_insight_extraction"),
-            "err was: {err}"
-        );
-
-        // Stage 2 has NO configurable prompt (it is built in prompt.rs), so a
-        // block without one is correct and must boot.
-        //
-        // "Not in THIS gate" is not "ungated": a filter_prompt set on stage 2
-        // is dead config and refused by `validate_structuring_prompt_unset`.
-        // The two gates are separate because they enforce opposite things —
-        // this one requires the key, that one forbids it.
-        let ok = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\n\
-             [tasks.character_insight_structuring]\nmodel = \"m2\"\n",
-        )
-        .unwrap();
-        assert!(ok.validate_extraction_prompts().is_ok());
-        assert!(ok.validate_structuring_prompt_unset().is_ok());
-    }
-
-    #[test]
-    fn both_character_tasks_are_known_chat_tasks() {
-        // Unlisted names trigger the boot-time typo warning on
-        // [[providers.*.body]].tasks, so both must be registered.
-        assert!(KNOWN_CHAT_TASKS.contains(&"character_insight_extraction"));
-        assert!(KNOWN_CHAT_TASKS.contains(&"character_insight_structuring"));
-    }
-
-    #[test]
-    fn resolve_user_insight_extract_none_when_task_absent() {
-        let cfg = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\n").unwrap();
-        assert!(cfg.resolve_user_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_user_insight_extract_none_when_prompt_blank() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"   \"\n",
-        )
-        .unwrap();
-        assert!(cfg.resolve_user_insight_extract().is_none());
-    }
-
-    #[test]
-    fn resolve_user_insight_extract_some_when_prompt_set() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_extraction]\nmodel = \"u/m\"\nfilter_prompt = \"mine user facts\"\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_user_insight_extract().expect("resolved");
-        assert_eq!(r.model, "u/m");
-        assert_eq!(r.extract_prompt, "mine user facts");
-    }
-
-    #[test]
-    fn validate_extraction_prompts_refuses_blank_user_insight_prompt() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"\"\n",
-        )
-        .unwrap();
-        let err = cfg.validate_extraction_prompts().unwrap_err();
-        assert!(err.contains("user_insight_extraction"), "got: {err}");
-    }
-
-    #[test]
-    fn validate_extraction_prompts_passes_when_user_insight_block_absent() {
-        let cfg = ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\n").unwrap();
-        assert!(cfg.validate_extraction_prompts().is_ok());
-    }
-
-    #[test]
-    fn validate_structuring_prompt_unset_refuses_each_of_the_three_blocks() {
-        // One case per block: a loop that only covered the first would pass a
-        // single-case test and still ship the bug.
-        for (task, table) in [
-            ("character_insight_structuring", "character_insights"),
-            ("user_insight_structuring", "user_insights"),
-            ("profile_rebuild", "human_insights"),
-        ] {
-            let cfg = ModelConfig::from_toml_str(&format!(
-                "[tasks.{task}]\nmodel = \"m\"\nfilter_prompt = \"nope\"\n"
-            ))
-            .unwrap();
-            let err = cfg.validate_structuring_prompt_unset().unwrap_err();
-            assert!(err.contains(task), "error must name {task}, got: {err}");
-            assert!(err.contains(table), "error must name {table}, got: {err}");
-        }
-    }
-
-    #[test]
-    fn validate_structuring_prompt_unset_refuses_a_blank_prompt_too() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_structuring]\nmodel = \"m\"\nfilter_prompt = \"\"\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_err());
-    }
-
-    #[test]
-    fn validate_structuring_prompt_unset_passes_on_parameters_only_blocks() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_structuring]\nmodel = \"m\"\nmax_tokens = 600\n\
-             [tasks.profile_rebuild]\nmodel = \"m\"\nmax_tokens = 600\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_ok());
-    }
-
-    #[test]
-    fn resolve_structuring_falls_back_to_stage_one_model_for_the_user_chain() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_extraction]\nmodel = \"stage-one/m\"\nfilter_prompt = \"p\"\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_structuring("user_insight_structuring", "user_insight_extraction");
-        // Assert the stage-1 model SPECIFICALLY — "not empty" would pass on the
-        // global-default fall-through this method exists to prevent.
-        assert_eq!(r.model, "stage-one/m");
-    }
-
-    #[test]
-    fn resolve_structuring_uses_the_user_stage_two_block_when_present() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.user_insight_extraction]\nmodel = \"stage-one/m\"\nfilter_prompt = \"p\"\n\
-             [tasks.user_insight_structuring]\nmodel = \"stage-two/m\"\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_structuring("user_insight_structuring", "user_insight_extraction");
-        assert_eq!(r.model, "stage-two/m");
-    }
-
-    #[test]
-    fn profile_rebuild_falls_back_to_extraction_block_when_absent() {
-        // An absent [tasks.profile_rebuild] must resolve to the extraction
-        // block's parameters, never to the global default model.
-        let toml = "[defaults]\nfallback_model = \"global/default\"\n\n\
-                    [tasks.insight_extraction]\nmodel = \"ins/m\"\nfallback = [\"fb/m\"]\n\
-                    temperature = 0.2\nmax_tokens = 1200\nfilter_prompt = \"p\"\n";
-        let cfg = ModelConfig::from_toml_str(toml).unwrap();
-
-        let stage1 = cfg.resolve("insight_extraction", None);
-        let rebuild = cfg.resolve_profile_rebuild();
-
-        assert_eq!(rebuild.model, "ins/m");
-        assert_ne!(rebuild.model, "global/default");
-        assert_eq!(rebuild.model, stage1.model);
-        assert_eq!(rebuild.fallback_model, stage1.fallback_model);
-        assert_eq!(rebuild.max_tokens, stage1.max_tokens);
-        assert_eq!(rebuild.temperature, stage1.temperature);
-    }
-
-    #[test]
-    fn profile_rebuild_block_overrides_model_and_max_tokens() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"ins/m\"\nmax_tokens = 1200\n\
-             filter_prompt = \"p\"\n\n\
-             [tasks.profile_rebuild]\nmodel = \"rebuild/m\"\nmax_tokens = 2400\n",
-        )
-        .unwrap();
-        let r = cfg.resolve_profile_rebuild();
-        assert_eq!(r.model, "rebuild/m");
-        assert_eq!(r.max_tokens, 2400);
-        // The extraction block is untouched by the rebuild block.
-        let stage1 = cfg.resolve("insight_extraction", None);
-        assert_eq!(stage1.model, "ins/m");
-        assert_eq!(stage1.max_tokens, 1200);
-    }
-
-    #[test]
-    fn profile_rebuild_filter_prompt_refuses_boot() {
-        // Every shape, blank included: the rebuild prompt is engine-owned.
-        for prompt in [
-            "\"nope\"",
-            "\"\"",
-            "[\"a\", \"b\"]",
-            "{ a = \"x\", b = \"y\" }",
-        ] {
-            let cfg = ModelConfig::from_toml_str(&format!(
-                "[tasks.profile_rebuild]\nmodel = \"m\"\nfilter_prompt = {prompt}\n"
-            ))
-            .unwrap();
-            let err = cfg.validate_structuring_prompt_unset().unwrap_err();
-            assert!(
-                err.contains("[tasks.profile_rebuild].filter_prompt"),
-                "error must name the block for {prompt}, got: {err}"
-            );
-            assert!(err.contains("human_insights"), "got: {err}");
-            assert!(
-                err.contains("[tasks.insight_extraction].filter_prompt"),
-                "error must point at the configurable stage-1 key, got: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn insight_structuring_filter_prompt_no_longer_gated() {
-        // The retired stage-2 block is ignored: it parses, passes every boot
-        // gate that looks at prompts, and is no longer a known task name (a
-        // body rule naming it warns, never errors).
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\n\
-             [tasks.insight_structuring]\nmodel = \"m2\"\nfilter_prompt = \"leftover\"\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_ok());
-        assert!(cfg.validate_extraction_prompts().is_ok());
-        assert!(cfg.validate_prompt_variants().is_ok());
-        assert!(!KNOWN_CHAT_TASKS.contains(&"insight_structuring"));
-        assert!(KNOWN_CHAT_TASKS.contains(&"profile_rebuild"));
-        // The ignored block never feeds the rebuild's parameters.
-        assert_eq!(cfg.resolve_profile_rebuild().model, "m");
-    }
-
-    #[test]
-    fn known_chat_tasks_covers_the_three_new_blocks() {
-        for t in [
-            "profile_rebuild",
-            "user_insight_extraction",
-            "user_insight_structuring",
-        ] {
-            assert!(
-                KNOWN_CHAT_TASKS.contains(&t),
-                "missing from KNOWN_CHAT_TASKS: {t}"
-            );
-        }
     }
 
     #[test]
@@ -7577,9 +7275,9 @@ filter_prompt = "   "
                 "{task}"
             );
         }
-        assert_eq!(ModelConfig::default_timeout_secs("profile_rebuild"), None);
+        assert_eq!(ModelConfig::default_timeout_secs("world_comment"), None);
         let empty = ModelConfig::from_toml_str("").unwrap();
-        assert_eq!(empty.task_timeout("profile_rebuild"), None);
+        assert_eq!(empty.task_timeout("world_comment"), None);
     }
 
     #[test]
@@ -7611,6 +7309,45 @@ filter_prompt = "   "
                     "{err}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn history_rows_defaults_to_three() {
+        let rows = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().history_rows();
+        assert_eq!(rows(""), 3);
+        assert_eq!(rows("[tasks.chat_companion]\nmodel = \"m\"\n"), 3);
+        for n in [1, 7, 60] {
+            assert_eq!(
+                rows(&format!("[tasks.chat_companion]\nhistory_rows = {n}\n")),
+                n
+            );
+        }
+        assert_eq!(rows("[tasks.chat_voice]\nhistory_rows = 7\n"), 3);
+    }
+
+    #[test]
+    fn history_rows_outside_one_to_sixty_refuses_boot() {
+        let check = |task: &str, n: u32| {
+            ModelConfig::from_toml_str(&format!("[tasks.{task}]\nhistory_rows = {n}\n"))
+                .unwrap()
+                .validate_history_rows()
+        };
+        for n in [1, 3, 60] {
+            assert!(check("chat_companion", n).is_ok(), "{n}");
+        }
+        for n in [0, 61] {
+            let err = check("chat_companion", n).unwrap_err();
+            assert!(
+                err.contains(&format!("[tasks.chat_companion].history_rows = {n}"))
+                    && err.contains("1..=60"),
+                "{err}"
+            );
+        }
+        assert!(check("chat_voice", 0).is_ok());
+        for bad in ["-1", "\"3\""] {
+            let toml = format!("[tasks.chat_companion]\nhistory_rows = {bad}\n");
+            assert!(ModelConfig::from_toml_str(&toml).is_err(), "{bad}");
         }
     }
 
@@ -9274,10 +9011,6 @@ top_p = 0.73
         assert_eq!(cfg.resolve_pde().unwrap().sampling.top_p, Some(0.66));
         assert_eq!(cfg.resolve_product_qa().unwrap().sampling.top_p, Some(0.67));
         assert_eq!(
-            cfg.resolve_insight_extract().unwrap().sampling.top_p,
-            Some(0.68)
-        );
-        assert_eq!(
             cfg.resolve_dreaming_scan().unwrap().sampling.top_p,
             Some(0.69)
         );
@@ -9381,65 +9114,6 @@ presence_penalty = -0.5
             cfg.tasks["arc_rewrite"].filter_prompt.is_none(),
             "arc_rewrite's prompt is engine-owned"
         );
-
-        let ins = cfg
-            .resolve_insight_extract()
-            .expect("insight_extraction resolves from the committed config");
-        assert!(
-            ins.extract_prompt.contains("\"facts\""),
-            "facts json contract"
-        );
-    }
-
-    /// The shipped example must configure BOTH stages of the character chain,
-    /// stage 1 with a prompt and stage 2 without one, and must keep the two
-    /// max_tokens budgets separate — the point of the split.
-    #[test]
-    fn shipped_example_configures_both_character_stages() {
-        let text = include_str!("../../../examples/model_config.toml");
-        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
-
-        let s1 = cfg
-            .resolve_character_insight_extract()
-            .expect("stage 1 present with a prompt");
-        // Discriminating assertion: `角色` alone would NOT do — the human
-        // prompt in this same file says 角色扮演 / 角色的 twenty-odd times, so
-        // pasting it into the character block would pass that check. Assert
-        // the character prompt's own opening role line instead, and assert the
-        // human prompt's opening line is absent.
-        assert!(
-            s1.extract_prompt.contains("你是 AI 角色事实提取器"),
-            "stage-1 prompt must be the character extractor, not the human one"
-        );
-        assert!(
-            !s1.extract_prompt.contains("你是用户事实与画像信号提取器"),
-            "the human extractor prompt must not have been pasted into this block"
-        );
-
-        let s2_block = cfg
-            .tasks
-            .get("character_insight_structuring")
-            .expect("stage 2 block present");
-        assert!(
-            s2_block.filter_prompt.is_none(),
-            "stage 2 has no configurable prompt — it is built in prompt.rs"
-        );
-
-        let s2 = cfg.resolve_structuring(
-            "character_insight_structuring",
-            "character_insight_extraction",
-        );
-        assert_eq!(
-            s1.max_tokens, 800,
-            "stage 1 must resolve to its own block's budget"
-        );
-        assert_eq!(
-            s2.max_tokens, 600,
-            "stage 2 must resolve to its own block's budget, not stage 1's and not the global default"
-        );
-
-        // And the whole thing still boots.
-        cfg.validate_extraction_prompts().expect("example boots");
     }
 
     // ─── StyleKey presets ───────────────────────────────────────────────────
@@ -10661,87 +10335,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         );
     }
 
-    // ─── validate_affinity_prompt_unset ──────────────────────────────────
-    #[test]
-    fn structuring_filter_prompt_absent_boots() {
-        // The shape the shipped example uses: parameters only.
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_structuring]\nmodel = \"m\"\nmax_tokens = 600\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_ok());
-    }
-
-    #[test]
-    fn structuring_task_absent_boots() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"p\"\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_ok());
-    }
-
-    #[test]
-    fn structuring_filter_prompt_set_refuses_to_boot() {
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_structuring]\nmodel = \"m\"\n\
-             filter_prompt = \"emit the ten columns\"\n",
-        )
-        .unwrap();
-        let err = cfg
-            .validate_structuring_prompt_unset()
-            .expect_err("a set filter_prompt must refuse to boot");
-        assert!(
-            err.contains("[tasks.character_insight_structuring].filter_prompt"),
-            "{err}"
-        );
-        assert!(err.contains("refuses to boot"), "{err}");
-        // The message must point at the key that IS configurable, or an
-        // operator who wanted to change extraction has nowhere to go.
-        assert!(
-            err.contains("[tasks.character_insight_extraction].filter_prompt"),
-            "error must name the configurable alternative: {err}"
-        );
-    }
-
-    #[test]
-    fn structuring_blank_filter_prompt_also_refuses_to_boot() {
-        // Blank is NOT the lenient "commented out" case: the key is dead config
-        // in every shape, so accepting blank would reproduce the exact silence
-        // this gate exists to remove.
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_structuring]\nmodel = \"m\"\nfilter_prompt = \"\"\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_err());
-    }
-
-    #[test]
-    fn structuring_variant_shaped_filter_prompt_also_refuses_to_boot() {
-        // Shape-independent: a table/array-shaped prompt reads as `None` through
-        // `as_plain()`, so a resolver-based check would miss it entirely. This
-        // gate asks only whether the key exists.
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_structuring]\nmodel = \"m\"\n\
-             filter_prompt = { a = \"x\", b = \"y\" }\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_err());
-    }
-
-    #[test]
-    fn structuring_gate_ignores_a_prompt_on_the_extraction_block() {
-        // Stage 1 is prompt-bearing and REQUIRED to have one. The two gates must
-        // not cross-fire.
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.character_insight_extraction]\nmodel = \"m\"\n\
-             filter_prompt = \"mine character facts\"\n\n\
-             [tasks.character_insight_structuring]\nmodel = \"m2\"\n",
-        )
-        .unwrap();
-        assert!(cfg.validate_structuring_prompt_unset().is_ok());
-        assert!(cfg.validate_extraction_prompts().is_ok());
-    }
+    // ─── validate_affinity_prompt_unset ───────────────────────────────────
 
     #[test]
     fn affinity_filter_prompt_absent_boots() {
@@ -10841,6 +10435,8 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         }
     }
 
+    // ─── resolve_activity_judge ──────────────────────────────────────────
+
     #[test]
     fn activity_judge_falls_back_to_affinity_evaluation() {
         // No block of its own: the evaluator's model, never the global defaults.
@@ -10892,6 +10488,8 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         assert_eq!(own(500), 1200);
     }
 
+    // ─── validate_affinity_prompt_unset: activity_judge ──────────────────
+
     #[test]
     fn activity_judge_refuses_a_filter_prompt() {
         let ok = ModelConfig::from_toml_str("[tasks.activity_judge]\nmodel = \"m\"\n").unwrap();
@@ -10935,7 +10533,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     fn no_tier_blocks_anywhere_boots() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.chat_companion]\nmodel = \"m\"\n\
-             [tasks.insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"p\"\n",
+             [tasks.dreaming_scan]\nmodel = \"m\"\nfilter_prompt = \"p\"\n",
         )
         .unwrap();
         assert!(cfg.validate_tier_blocks().is_ok());
@@ -10944,15 +10542,15 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     #[test]
     fn tier_block_under_a_non_tiering_task_refuses_to_boot() {
         let cfg = ModelConfig::from_toml_str(
-            "[tasks.insight_extraction]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\
-             [tasks.insight_extraction.tiers.premium]\nfilter_prompt = \"never read\"\n",
+            "[tasks.dreaming_scan]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\
+             [tasks.dreaming_scan.tiers.premium]\nfilter_prompt = \"never read\"\n",
         )
         .unwrap();
         let err = cfg
             .validate_tier_blocks()
             .expect_err("a tier block under a non-tiering task must refuse to boot");
         assert!(
-            err.contains("[tasks.insight_extraction.tiers.premium]"),
+            err.contains("[tasks.dreaming_scan.tiers.premium]"),
             "error must name task and tier: {err}"
         );
         assert!(err.contains("refuses to boot"), "{err}");
@@ -11608,7 +11206,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             "[tasks.chat_companion]\nmodel=\"x\"\nreasoning = { enabled = false }\n",
             "[tasks.pde_decision]\nmodel=\"x\"\nreasoning = { exclude = true }\n",
             "[tasks.chat_vision]\nmodel=\"x\"\nreasoning = {}\n",
-            "[tasks.insight_extraction]\nmodel=\"x\"\nreasoning = \"\"\n",
+            "[tasks.dreaming_scan]\nmodel=\"x\"\nreasoning = \"\"\n",
         ] {
             let cfg = ModelConfig::from_toml_str(src).unwrap();
             let err = cfg.validate_removed_tasks().unwrap_err();

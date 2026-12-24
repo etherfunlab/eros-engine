@@ -5,9 +5,8 @@
 //! a shared secret header, never by a user token. The class is split into
 //! sub-trees, each behind its own secret so a consumer holds only the
 //! credential for the streams it reads:
-//!   * insights: `insights/changes`, `memories/changes`, `insights/deletions`
+//!   * insights: `memories/changes`, `insights/deletions`
 //!     (`x-insights-export-secret`)
-//!   * facts: `facts/changes`, `facts/deletions` (`x-facts-export-secret`)
 //!   * views: `views/changes`, `views/deletions` (`x-views-export-secret`)
 //!   * user erase: `users/{user_id}/erase` (`x-user-erase-secret`)
 //!   * genome write: `genomes`, `genomes/{id}` (`x-genome-write-secret`),
@@ -17,9 +16,9 @@
 //! secret (see `routes::router`), so an unconfigured deployment answers on
 //! those paths exactly as it does for any unknown path.
 //!
-//! The erasure stream rides all three read secrets: a mirror of profiles and
-//! memories, a mirror of facts and a mirror of views each have to learn which
-//! users to drop, and none is given another's credential to do it.
+//! The erasure stream rides both read secrets: a mirror of memories and a
+//! mirror of views each have to learn which users to drop, and neither is given
+//! the other's credential to do it.
 
 use std::collections::BTreeMap;
 
@@ -34,8 +33,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_store::erasure::ErasureRepo;
-use eros_engine_store::human_fact::{HumanFactRepo, HumanFactRow};
-use eros_engine_store::human_insight::{HumanInsightRepo, HumanInsightsRow};
 use eros_engine_store::memory::{MemoryRepo, ProfileMemoryChange};
 use eros_engine_store::row_deletion::RowDeletionRepo;
 use eros_engine_store::user_view::{LeveledView, UserViewRepo};
@@ -45,86 +42,10 @@ use crate::error::AppError;
 use crate::state::{AppState, Gate};
 
 pub(crate) const EXPORT_SECRET_HEADER: &str = "x-insights-export-secret";
-pub(crate) const FACTS_SECRET_HEADER: &str = "x-facts-export-secret";
 pub(crate) const VIEWS_SECRET_HEADER: &str = "x-views-export-secret";
 pub(crate) const ERASE_SECRET_HEADER: &str = "x-user-erase-secret";
 const DEFAULT_LIMIT: i64 = 500;
 const MAX_LIMIT: i64 = 1000;
-
-/// One `human_insights` row as exported: every profile column except the
-/// sensitive three (`kinks`, `ideology`, `mental_health`), which this export
-/// never carries.
-#[derive(Serialize, ToSchema)]
-pub struct InsightExportRow {
-    pub user_id: Uuid,
-    pub occupation: Option<String>,
-    pub mbti_guess: Option<String>,
-    pub love_values: Option<String>,
-    pub emotional_needs: Option<String>,
-    pub life_rhythm: Option<String>,
-    pub interests: Vec<String>,
-    pub personality_traits: Vec<String>,
-    pub deal_breakers: Vec<String>,
-    pub education: Option<String>,
-    pub education_level: Option<String>,
-    pub education_status: Option<String>,
-    pub family: Option<String>,
-    pub relationship_history: Option<String>,
-    pub social_pattern: Option<String>,
-    pub future_plans: Option<String>,
-    pub finance_status: Option<String>,
-    pub updated_at: DateTime<Utc>,
-}
-
-impl From<HumanInsightsRow> for InsightExportRow {
-    fn from(r: HumanInsightsRow) -> Self {
-        Self {
-            user_id: r.user_id,
-            occupation: r.occupation,
-            mbti_guess: r.mbti_guess,
-            love_values: r.love_values,
-            emotional_needs: r.emotional_needs,
-            life_rhythm: r.life_rhythm,
-            interests: r.interests,
-            personality_traits: r.personality_traits,
-            deal_breakers: r.deal_breakers,
-            education: r.education,
-            education_level: r.education_level,
-            education_status: r.education_status,
-            family: r.family,
-            relationship_history: r.relationship_history,
-            social_pattern: r.social_pattern,
-            future_plans: r.future_plans,
-            finance_status: r.finance_status,
-            updated_at: r.updated_at,
-        }
-    }
-}
-
-/// Keyset position. Pass both fields back as `since` + `after_user`.
-#[derive(Serialize, ToSchema)]
-pub struct ChangesCursor {
-    pub updated_at: DateTime<Utc>,
-    pub user_id: Uuid,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct InsightChangesResponse {
-    pub profiles: Vec<InsightExportRow>,
-    /// Present iff the page is full; `null` means the walk is complete.
-    pub next: Option<ChangesCursor>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct ChangesQuery {
-    /// RFC 3339. Default: Unix epoch (walk everything).
-    pub since: Option<DateTime<Utc>>,
-    /// Tie-break within `since`. Default: nil UUID. Pass `next.user_id`.
-    pub after_user: Option<Uuid>,
-    /// Default 500, clamped to 1..=1000.
-    pub limit: Option<i64>,
-}
 
 /// Default 500, clamped to 1..=1000.
 fn clamp_limit(requested: Option<i64>) -> i64 {
@@ -165,15 +86,6 @@ fn admit(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     )
 }
 
-fn admit_facts(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
-    admit_with(
-        headers,
-        &state.config.keys(Gate::FactsExport),
-        FACTS_SECRET_HEADER,
-        "facts export",
-    )
-}
-
 fn admit_views(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
     admit_with(
         headers,
@@ -186,9 +98,7 @@ fn admit_views(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
 /// Any read secret, each under its own header: the rows tombstones carry ids
 /// only. A header is never compared with another sub-tree's secret.
 fn admit_any_read(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
-    admit(state, headers)
-        .or_else(|_| admit_facts(state, headers))
-        .or_else(|_| admit_views(state, headers))
+    admit(state, headers).or_else(|_| admit_views(state, headers))
 }
 
 fn admit_erase(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
@@ -198,52 +108,6 @@ fn admit_erase(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
         ERASE_SECRET_HEADER,
         "user erase",
     )
-}
-
-/// `human_insights` rows changed since a keyset cursor, for a downstream
-/// service that mirrors the conversation-derived profile. Reads the live table
-/// (not the append-only snapshot archive): `updated_at` is the signal that a
-/// person's profile changed.
-#[utoipa::path(
-    get,
-    path = "/svc/v1/insights/changes",
-    tag = "svc",
-    params(ChangesQuery),
-    responses(
-        (status = 200, body = InsightChangesResponse),
-        (status = 403, description = "x-insights-export-secret missing or wrong")
-    ),
-    security(("insights_export_secret" = []))
-)]
-async fn insights_changes(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    q: Result<Query<ChangesQuery>, QueryRejection>,
-) -> Result<Json<InsightChangesResponse>, AppError> {
-    // Extraction of `q` happens before this body runs, but a rejected query is
-    // only reported after admission succeeds: a caller without the secret gets
-    // 403 even when its query string is malformed, and no DB access precedes `admit`.
-    admit(&state, &headers)?;
-    let Query(q) = q.map_err(|e| AppError::BadRequest(e.body_text()))?;
-    let since = q.since.unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
-    let after_user = q.after_user.unwrap_or(Uuid::nil());
-    let limit = clamp_limit(q.limit);
-
-    let rows = HumanInsightRepo { pool: &state.pool }
-        .list_changes(since, after_user, limit)
-        .await?;
-    let next = if rows.len() as i64 == limit {
-        rows.last().map(|r| ChangesCursor {
-            updated_at: r.updated_at,
-            user_id: r.user_id,
-        })
-    } else {
-        None
-    };
-    Ok(Json(InsightChangesResponse {
-        profiles: rows.into_iter().map(InsightExportRow::from).collect(),
-        next,
-    }))
 }
 
 /// One extracted profile-layer memory as exported. No embedding.
@@ -318,8 +182,9 @@ async fn memories_changes(
     headers: HeaderMap,
     q: Result<Query<MemoryChangesQuery>, QueryRejection>,
 ) -> Result<Json<MemoryChangesResponse>, AppError> {
-    // As in `insights_changes`: admission before the query error, no DB access
-    // before `admit`.
+    // Extraction of `q` happens before this body runs, but a rejected query is
+    // only reported after admission succeeds: a caller without the secret gets
+    // 403 even when its query string is malformed, and no DB access precedes `admit`.
     admit(&state, &headers)?;
     let Query(q) = q.map_err(|e| AppError::BadRequest(e.body_text()))?;
     let since = q.since.unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
@@ -409,8 +274,7 @@ async fn erasures_page(
 }
 
 /// Users whose data the engine erased since a keyset cursor, for the mirror of
-/// profiles and memories to drop in turn. The same stream as
-/// `/svc/v1/facts/deletions`, readable with the insights secret so that mirror
+/// memories to drop in turn. Readable with the insights secret so that mirror
 /// needs no second credential.
 #[utoipa::path(
     get,
@@ -430,145 +294,6 @@ async fn insights_deletions(
 ) -> Result<Json<ErasuresResponse>, AppError> {
     // Admission before the query error, no DB access before `admit`.
     admit(&state, &headers)?;
-    erasures_page(&state, q).await
-}
-
-/// One `human_facts` row as exported. Source pointers (session, message, run)
-/// stay inside the engine; `recurrence` is the derived tier.
-#[derive(Serialize, ToSchema)]
-pub struct FactExportRow {
-    pub id: Uuid,
-    pub user_id: Uuid,
-    pub content: String,
-    pub category: String,
-    pub domain: String,
-    pub evidence_type: String,
-    pub temporality: String,
-    pub persistence: String,
-    pub confidence: String,
-    pub occurrences: i32,
-    pub session_count: i32,
-    /// `once`, `repeated_in_session` or `repeated_across_sessions`.
-    pub recurrence: String,
-    pub first_seen_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-}
-
-impl From<HumanFactRow> for FactExportRow {
-    fn from(r: HumanFactRow) -> Self {
-        let recurrence = r.recurrence().as_str().to_string();
-        Self {
-            id: r.id,
-            user_id: r.user_id,
-            content: r.content,
-            category: r.category,
-            domain: r.domain,
-            evidence_type: r.evidence_type,
-            temporality: r.temporality,
-            persistence: r.persistence,
-            confidence: r.confidence,
-            occurrences: r.occurrences,
-            session_count: r.session_count,
-            recurrence,
-            first_seen_at: r.first_seen_at,
-            last_seen_at: r.last_seen_at,
-        }
-    }
-}
-
-/// Keyset position. Pass both fields back as `since` + `after_id`.
-#[derive(Serialize, ToSchema)]
-pub struct FactChangesCursor {
-    pub last_seen_at: DateTime<Utc>,
-    pub id: Uuid,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct FactChangesResponse {
-    pub facts: Vec<FactExportRow>,
-    /// Present iff the page is full; `null` means the walk is complete.
-    pub next: Option<FactChangesCursor>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct FactChangesQuery {
-    /// RFC 3339. Default: Unix epoch (walk everything).
-    pub since: Option<DateTime<Utc>>,
-    /// Tie-break within `since`. Default: nil UUID. Pass `next.id`.
-    pub after_id: Option<Uuid>,
-    /// Default 500, clamped to 1..=1000.
-    pub limit: Option<i64>,
-}
-
-/// Ledger facts first seen or seen again since a keyset cursor, for a
-/// downstream service that mirrors what was mined about each user. A repeat
-/// moves `last_seen_at`, so a row reappears in the stream each time its
-/// counters change. A row its owner deletes is named in
-/// `/svc/v1/rows/deletions`; a whole user's rows go with erasure, see
-/// `/svc/v1/facts/deletions`.
-#[utoipa::path(
-    get,
-    path = "/svc/v1/facts/changes",
-    tag = "svc",
-    params(FactChangesQuery),
-    responses(
-        (status = 200, body = FactChangesResponse),
-        (status = 403, description = "x-facts-export-secret missing or wrong")
-    ),
-    security(("facts_export_secret" = []))
-)]
-async fn facts_changes(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    q: Result<Query<FactChangesQuery>, QueryRejection>,
-) -> Result<Json<FactChangesResponse>, AppError> {
-    // As in `insights_changes`: admission before the query error, no DB access
-    // before `admit_facts`.
-    admit_facts(&state, &headers)?;
-    let Query(q) = q.map_err(|e| AppError::BadRequest(e.body_text()))?;
-    let since = q.since.unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
-    let after_id = q.after_id.unwrap_or(Uuid::nil());
-    let limit = clamp_limit(q.limit);
-
-    let rows = HumanFactRepo { pool: &state.pool }
-        .list_changes(since, after_id, limit)
-        .await?;
-    let next = if rows.len() as i64 == limit {
-        rows.last().map(|r| FactChangesCursor {
-            last_seen_at: r.last_seen_at,
-            id: r.id,
-        })
-    } else {
-        None
-    };
-    Ok(Json(FactChangesResponse {
-        facts: rows.into_iter().map(FactExportRow::from).collect(),
-        next,
-    }))
-}
-
-/// Users whose data the engine erased since a keyset cursor, for the facts
-/// mirror to drop in turn. The same stream as `/svc/v1/insights/deletions`,
-/// readable with the facts secret so that mirror needs no second credential.
-#[utoipa::path(
-    get,
-    path = "/svc/v1/facts/deletions",
-    tag = "svc",
-    params(ErasuresQuery),
-    responses(
-        (status = 200, body = ErasuresResponse),
-        (status = 403, description = "x-facts-export-secret missing or wrong")
-    ),
-    security(("facts_export_secret" = []))
-)]
-async fn facts_deletions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    q: Result<Query<ErasuresQuery>, QueryRejection>,
-) -> Result<Json<ErasuresResponse>, AppError> {
-    // Admission before the query error, no DB access before `admit_facts`.
-    admit_facts(&state, &headers)?;
     erasures_page(&state, q).await
 }
 
@@ -653,7 +378,7 @@ async fn views_changes(
     headers: HeaderMap,
     q: Result<Query<ViewChangesQuery>, QueryRejection>,
 ) -> Result<Json<ViewChangesResponse>, AppError> {
-    // As in `insights_changes`: admission before the query error, no DB access
+    // As in `memories_changes`: admission before the query error, no DB access
     // before `admit_views`.
     admit_views(&state, &headers)?;
     let Query(q) = q.map_err(|e| AppError::BadRequest(e.body_text()))?;
@@ -721,9 +446,9 @@ pub struct EraseResponse {
 /// deletion streams.
 ///
 /// For a deployment to call when the user deletes their account. Derived rows
-/// (facts, profile, views, memories, world and story content, and both sides'
-/// per-relationship insights) are deleted. Audit and event rows keep their ids
-/// and timestamps but lose their payloads and free text; relationship state
+/// (views, memories, world and story content, her place and outfit, and the
+/// relationship scanner's rows) are deleted. Audit and event rows keep their
+/// ids and timestamps but lose their payloads and free text; relationship state
 /// keeps its numbers and loses its generated summary. Chat sessions and
 /// messages belong to the caller and are not touched.
 ///
@@ -731,14 +456,14 @@ pub struct EraseResponse {
 /// re-stamps the tombstone.
 ///
 /// The erasure is permanent. From the first call on, the engine derives
-/// nothing more about the user: no fact, profile, memory, insight or
-/// relationship scan is written, and the dreaming backfill skips the chat
-/// history the caller kept. A turn the user still sends is answered; its
-/// audit rows carry content until a repeat call blanks them.
+/// nothing more about the user: no view, memory or relationship scan is
+/// written, and the dreaming backfill skips the chat history the caller kept.
+/// A turn the user still sends is answered; its audit rows carry content until
+/// a repeat call blanks them.
 ///
 /// Call this BEFORE deleting the user's sessions or persona instances: the
-/// per-relationship insight tables are keyed by instance alone and are reached
-/// only while the instance row exists.
+/// scene state and the relationship scanner's tables are keyed by instance
+/// alone and are reached only while the instance row exists.
 #[utoipa::path(
     post,
     path = "/svc/v1/users/{user_id}/erase",
@@ -777,16 +502,8 @@ async fn erase_user(
 /// Insights sub-tree: mounted under `INSIGHTS_EXPORT_SECRET`.
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(insights_changes))
         .routes(routes!(memories_changes))
         .routes(routes!(insights_deletions))
-}
-
-/// Facts sub-tree: mounted under `FACTS_EXPORT_SECRET`.
-pub fn facts_router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
-        .routes(routes!(facts_changes))
-        .routes(routes!(facts_deletions))
 }
 
 /// Views sub-tree: mounted under `VIEWS_EXPORT_SECRET`.
@@ -800,8 +517,8 @@ pub fn views_router() -> OpenApiRouter<AppState> {
 #[derive(Serialize, ToSchema)]
 pub struct RowDeletionExportRow {
     /// `memory` (an extracted memory: a row `memories/changes` exported, or a
-    /// private one it never did), `fact` (a row `facts/changes` exported) or
-    /// `view` (a row `views/changes` exported). Skip a kind you do not know, and an id you never held.
+    /// private one it never did) or `view` (a row `views/changes` exported).
+    /// Skip a kind you do not know, and an id you never held.
     pub kind: String,
     /// The id the deleted row had in its changes stream.
     pub id: Uuid,
@@ -833,10 +550,10 @@ pub struct RowDeletionsQuery {
     pub limit: Option<i64>,
 }
 
-/// Single rows their owner deleted: an extracted memory, a ledger fact or a
-/// view (which the engine also evicts and merges away), ids only. A deleted id never reappears in a changes stream; the same
-/// statement extracted again later is a new row. User erasure is not reported
-/// here: see `/svc/v1/insights/deletions` (or `/svc/v1/facts/deletions`,
+/// Single rows their owner deleted: an extracted memory or a view (which the
+/// engine also evicts and merges away), ids only. A deleted id never reappears
+/// in a changes stream; the same statement extracted again later is a new row.
+/// User erasure is not reported here: see `/svc/v1/insights/deletions` (or
 /// `/svc/v1/views/deletions`).
 /// `deleted_at` is the deleting transaction's start, so re-read with the same
 /// overlap the other streams advise. Opened by any read secret.
@@ -851,7 +568,6 @@ pub struct RowDeletionsQuery {
     ),
     security(
         ("insights_export_secret" = []),
-        ("facts_export_secret" = []),
         ("views_export_secret" = [])
     )
 )]
@@ -909,12 +625,7 @@ mod tests {
     use tower::ServiceExt;
     use uuid::Uuid;
 
-    use eros_engine_store::human_fact::{FactInput, FactSource, HumanFactRepo};
-
-    use super::{
-        clamp_limit, ERASE_SECRET_HEADER, EXPORT_SECRET_HEADER, FACTS_SECRET_HEADER,
-        VIEWS_SECRET_HEADER,
-    };
+    use super::{clamp_limit, ERASE_SECRET_HEADER, EXPORT_SECRET_HEADER, VIEWS_SECRET_HEADER};
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::build_router;
     use crate::state::AppState;
@@ -922,40 +633,19 @@ mod tests {
     use eros_engine_core::views::Level;
 
     const SECRET: &str = "0123456789abcdef0123456789abcdef";
-    const FACTS_SECRET: &str = "fedcba9876543210fedcba9876543210";
     const ERASE_SECRET: &str = "abcdef0123456789abcdef0123456789";
     const VIEWS_SECRET: &str = "9876543210fedcba9876543210fedcba";
 
     fn app_with_secret(pool: sqlx::PgPool, secret: Option<&str>) -> Router {
-        app_with_secrets(pool, secret, None, None)
+        app_with_secrets(pool, secret, None)
     }
 
-    /// The three sub-trees are configured independently.
-    fn app_with_secrets(
-        pool: sqlx::PgPool,
-        insights: Option<&str>,
-        facts: Option<&str>,
-        erase: Option<&str>,
-    ) -> Router {
+    /// The two sub-trees are configured independently.
+    fn app_with_secrets(pool: sqlx::PgPool, insights: Option<&str>, erase: Option<&str>) -> Router {
         let mut state = test_state(pool);
         state.config.insights_export.secret = insights.map(String::from);
-        state.config.facts_export.secret = facts.map(String::from);
         state.config.user_erase.secret = erase.map(String::from);
         build_router(state)
-    }
-
-    async fn seed(pool: &sqlx::PgPool, at: chrono::DateTime<Utc>) -> Uuid {
-        let id = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO engine.human_insights (user_id, interests, updated_at) \
-             VALUES ($1, '{\"jazz\"}', $2)",
-        )
-        .bind(id)
-        .bind(at)
-        .execute(pool)
-        .await
-        .unwrap();
-        id
     }
 
     async fn get(app: Router, uri: &str, secret: Option<&str>) -> (StatusCode, serde_json::Value) {
@@ -1004,7 +694,7 @@ mod tests {
     async fn unmounted_when_secret_unset_behaves_like_any_unknown_path(pool: sqlx::PgPool) {
         let (svc, _) = get(
             app_with_secret(pool.clone(), None),
-            "/svc/v1/insights/changes",
+            "/svc/v1/memories/changes",
             Some(SECRET),
         )
         .await;
@@ -1026,7 +716,7 @@ mod tests {
     async fn missing_or_wrong_secret_is_forbidden(pool: sqlx::PgPool) {
         let (status, body) = get(
             app_with_secret(pool.clone(), Some(SECRET)),
-            "/svc/v1/insights/changes",
+            "/svc/v1/memories/changes",
             None,
         )
         .await;
@@ -1035,7 +725,7 @@ mod tests {
 
         let (status, wrong_body) = get(
             app_with_secret(pool.clone(), Some(SECRET)),
-            "/svc/v1/insights/changes",
+            "/svc/v1/memories/changes",
             Some("wrong"),
         )
         .await;
@@ -1049,7 +739,7 @@ mod tests {
         assert_eq!(same_len.len(), SECRET.len());
         let (status, same_len_body) = get(
             app_with_secret(pool, Some(SECRET)),
-            "/svc/v1/insights/changes",
+            "/svc/v1/memories/changes",
             Some(&same_len),
         )
         .await;
@@ -1061,89 +751,11 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn full_page_carries_next_and_short_page_does_not(pool: sqlx::PgPool) {
-        let t = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
-        let mut ids = [
-            seed(&pool, t).await,
-            seed(&pool, t).await,
-            seed(&pool, t).await,
-        ];
-        ids.sort();
-
-        let (status, p1) = get(
-            app_with_secret(pool.clone(), Some(SECRET)),
-            "/svc/v1/insights/changes?limit=2",
-            Some(SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(p1["profiles"].as_array().unwrap().len(), 2);
-        assert!(p1["next"].is_object(), "full page must carry next");
-        assert_eq!(p1["profiles"][0]["interests"], serde_json::json!(["jazz"]));
-
-        let next_ts = p1["next"]["updated_at"].as_str().unwrap();
-        let next_user = p1["next"]["user_id"].as_str().unwrap();
-        let (status, p2) = get(
-            app_with_secret(pool, Some(SECRET)),
-            &format!("/svc/v1/insights/changes?limit=2&since={next_ts}&after_user={next_user}"),
-            Some(SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(p2["profiles"].as_array().unwrap().len(), 1);
-        assert!(p2["next"].is_null(), "short page must not carry next");
-
-        let walked: Vec<String> = p1["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .chain(p2["profiles"].as_array().unwrap())
-            .map(|r| r["user_id"].as_str().unwrap().to_string())
-            .collect();
-        let expected: Vec<String> = ids.iter().map(|u| u.to_string()).collect();
-        assert_eq!(walked, expected);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn limit_is_clamped_to_1_1000(pool: sqlx::PgPool) {
-        let t = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
-        seed(&pool, t).await;
-        seed(&pool, t).await;
-
-        for bad in ["0", "-5"] {
-            let (status, body) = get(
-                app_with_secret(pool.clone(), Some(SECRET)),
-                &format!("/svc/v1/insights/changes?limit={bad}"),
-                Some(SECRET),
-            )
-            .await;
-            assert_eq!(status, StatusCode::OK, "limit={bad}");
-            assert_eq!(
-                body["profiles"].as_array().unwrap().len(),
-                1,
-                "limit={bad} clamps to 1"
-            );
-        }
-        let (status, body) = get(
-            app_with_secret(pool, Some(SECRET)),
-            "/svc/v1/insights/changes?limit=5000",
-            Some(SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["profiles"].as_array().unwrap().len(), 2);
-        assert!(
-            body["next"].is_null(),
-            "2 rows < clamped limit 1000 ⇒ no next"
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn admission_outranks_query_errors(pool: sqlx::PgPool) {
         for secret in [None, Some("wrong")] {
             let (status, body) = get(
                 app_with_secret(pool.clone(), Some(SECRET)),
-                "/svc/v1/insights/changes?limit=abc",
+                "/svc/v1/memories/changes?limit=abc",
                 secret,
             )
             .await;
@@ -1153,114 +765,12 @@ mod tests {
 
         let (status, body) = get(
             app_with_secret(pool, Some(SECRET)),
-            "/svc/v1/insights/changes?limit=abc",
+            "/svc/v1/memories/changes?limit=abc",
             Some(SECRET),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"], "bad_request");
-    }
-
-    #[test]
-    fn insight_export_row_maps_fields_by_name() {
-        use eros_engine_store::human_insight::HumanInsightsRow;
-
-        use super::InsightExportRow;
-
-        let user_id = Uuid::new_v4();
-        let updated_at = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
-        let row = HumanInsightsRow {
-            user_id,
-            occupation: Some("occupation".into()),
-            mbti_guess: Some("mbti_guess".into()),
-            love_values: Some("love_values".into()),
-            emotional_needs: Some("emotional_needs".into()),
-            life_rhythm: Some("life_rhythm".into()),
-            interests: vec!["interests_0".into(), "interests_1".into()],
-            personality_traits: vec!["personality_traits_0".into()],
-            deal_breakers: vec!["deal_breakers_0".into(), "deal_breakers_1".into()],
-            education: Some("education".into()),
-            education_level: Some("education_level".into()),
-            education_status: Some("education_status".into()),
-            family: Some("family".into()),
-            relationship_history: Some("relationship_history".into()),
-            social_pattern: Some("social_pattern".into()),
-            future_plans: Some("future_plans".into()),
-            finance_status: Some("finance_status".into()),
-            kinks: vec!["kinks_0".into()],
-            ideology: Some("ideology".into()),
-            mental_health: Some("mental_health".into()),
-            updated_at,
-        };
-
-        let out = InsightExportRow::from(row);
-        assert_eq!(out.user_id, user_id);
-        assert_eq!(out.occupation.as_deref(), Some("occupation"));
-        assert_eq!(out.mbti_guess.as_deref(), Some("mbti_guess"));
-        assert_eq!(out.love_values.as_deref(), Some("love_values"));
-        assert_eq!(out.emotional_needs.as_deref(), Some("emotional_needs"));
-        assert_eq!(out.life_rhythm.as_deref(), Some("life_rhythm"));
-        assert_eq!(out.interests, vec!["interests_0", "interests_1"]);
-        assert_eq!(out.personality_traits, vec!["personality_traits_0"]);
-        assert_eq!(
-            out.deal_breakers,
-            vec!["deal_breakers_0", "deal_breakers_1"]
-        );
-        assert_eq!(out.education.as_deref(), Some("education"));
-        assert_eq!(out.education_level.as_deref(), Some("education_level"));
-        assert_eq!(out.education_status.as_deref(), Some("education_status"));
-        assert_eq!(out.family.as_deref(), Some("family"));
-        assert_eq!(
-            out.relationship_history.as_deref(),
-            Some("relationship_history")
-        );
-        assert_eq!(out.social_pattern.as_deref(), Some("social_pattern"));
-        assert_eq!(out.future_plans.as_deref(), Some("future_plans"));
-        assert_eq!(out.finance_status.as_deref(), Some("finance_status"));
-        assert_eq!(out.updated_at, updated_at);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn exported_row_has_education_level_but_not_sensitive_or_retired_columns(
-        pool: sqlx::PgPool,
-    ) {
-        let id = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO engine.human_insights \
-               (user_id, occupation, education_level, education_status, \
-                kinks, ideology, mental_health) \
-             VALUES ($1, '设计师', 'bachelor', 'enrolled', '{\"k\"}', 'liberal', 'anxious')",
-        )
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let (status, body) = get(
-            app_with_secret(pool, Some(SECRET)),
-            "/svc/v1/insights/changes",
-            Some(SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let row = body["profiles"][0].as_object().expect("one exported row");
-        assert_eq!(row["education_level"], "bachelor");
-        assert_eq!(row["education_status"], "enrolled");
-        assert_eq!(row["occupation"], "设计师");
-        for key in [
-            "kinks",
-            "ideology",
-            "mental_health",
-            "city",
-            "location",
-            "hometown",
-            "nationality",
-            "preferred_gender",
-            "age_min",
-            "age_max",
-        ] {
-            assert!(!row.contains_key(key), "{key} must not be exported");
-        }
     }
 
     #[test]
@@ -1270,12 +780,6 @@ mod tests {
         assert_eq!(clamp_limit(Some(-5)), 1);
         assert_eq!(clamp_limit(Some(5000)), 1000);
         assert_eq!(clamp_limit(Some(7)), 7);
-    }
-
-    #[test]
-    fn openapi_lists_the_export_route() {
-        let api = crate::routes::openapi_for_tests();
-        assert!(api["paths"]["/svc/v1/insights/changes"]["get"].is_object());
     }
 
     async fn seed_memory(
@@ -1431,46 +935,20 @@ mod tests {
         assert!(api["paths"]["/svc/v1/memories/changes"]["get"].is_object());
     }
 
-    fn fact(content: &str) -> FactInput {
-        FactInput {
-            content: content.into(),
-            category: "preference".into(),
-            domain: "hobby".into(),
-            evidence_type: "explicit_statement".into(),
-            temporality: "current".into(),
-            persistence: "stable".into(),
-            confidence: "high".into(),
-        }
-    }
-
-    fn seen() -> FactSource {
-        FactSource {
-            session_id: None,
-            message_id: None,
-            run_id: None,
-        }
-    }
-
-    /// Ledger stamps are the database clock at the write; the export tests need
-    /// known instants, so they set the stamps by hand after seeding.
-    async fn stamp_seen(
-        pool: &sqlx::PgPool,
-        user: Uuid,
-        content: &str,
-        first: chrono::DateTime<Utc>,
-        last: chrono::DateTime<Utc>,
-    ) {
-        sqlx::query(
-            "UPDATE engine.human_facts SET first_seen_at = $3, last_seen_at = $4 \
-             WHERE user_id = $1 AND content = $2",
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn erase_secret_mounts_nothing_in_the_other_sub_trees(pool: sqlx::PgPool) {
+        let app = || app_with_secrets(pool.clone(), None, Some(ERASE_SECRET));
+        let (unknown, _) = get_with(
+            app(),
+            "/svc-does-not-exist/zzz",
+            ERASE_SECRET_HEADER,
+            Some(ERASE_SECRET),
         )
-        .bind(user)
-        .bind(content)
-        .bind(first)
-        .bind(last)
-        .execute(pool)
-        .await
-        .unwrap();
+        .await;
+        for uri in ["/svc/v1/memories/changes", "/svc/v1/insights/deletions"] {
+            let (status, _) = get_with(app(), uri, ERASE_SECRET_HEADER, Some(ERASE_SECRET)).await;
+            assert_eq!(status, unknown, "{uri}");
+        }
     }
 
     async fn seed_erasure(pool: &sqlx::PgPool, at: chrono::DateTime<Utc>) -> Uuid {
@@ -1485,267 +963,78 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn facts_subtree_unmounted_without_its_secret_even_when_insights_secret_set(
-        pool: sqlx::PgPool,
-    ) {
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), None, None);
-        let (unknown, _) = get_with(
-            app(),
-            "/svc-does-not-exist/zzz",
-            FACTS_SECRET_HEADER,
-            Some(FACTS_SECRET),
-        )
-        .await;
-        for uri in ["/svc/v1/facts/changes", "/svc/v1/facts/deletions"] {
-            for (header, secret) in [
-                (FACTS_SECRET_HEADER, FACTS_SECRET),
-                (EXPORT_SECRET_HEADER, SECRET),
-            ] {
-                let (status, _) = get_with(app(), uri, header, Some(secret)).await;
-                assert_eq!(status, unknown, "{uri} must look like an unknown path");
-            }
-        }
-        let (status, _) = get_with(
-            app(),
-            "/svc/v1/insights/changes",
-            EXPORT_SECRET_HEADER,
-            Some(SECRET),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::OK,
-            "the insights sub-tree stays mounted"
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insights_secret_does_not_admit_facts_routes(pool: sqlx::PgPool) {
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), Some(FACTS_SECRET), None);
-        for uri in ["/svc/v1/facts/changes", "/svc/v1/facts/deletions"] {
-            // The insights secret under either header name.
-            for header in [EXPORT_SECRET_HEADER, FACTS_SECRET_HEADER] {
-                let (status, body) = get_with(app(), uri, header, Some(SECRET)).await;
-                assert_eq!(status, StatusCode::FORBIDDEN, "{uri} via {header}");
-                assert_eq!(body["error"], "forbidden");
-            }
-            let (status, _) = get_with(app(), uri, FACTS_SECRET_HEADER, None).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} without a header");
-            let (status, _) = get_with(app(), uri, FACTS_SECRET_HEADER, Some(FACTS_SECRET)).await;
-            assert_eq!(status, StatusCode::OK, "{uri} with its own secret");
-        }
-        // And the other way round: the facts secret opens nothing in the
-        // insights sub-tree.
-        for uri in [
-            "/svc/v1/insights/changes",
-            "/svc/v1/memories/changes",
-            "/svc/v1/insights/deletions",
-        ] {
-            let (status, _) = get_with(app(), uri, EXPORT_SECRET_HEADER, Some(FACTS_SECRET)).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn erase_secret_mounts_nothing_in_the_other_sub_trees(pool: sqlx::PgPool) {
-        let app = || app_with_secrets(pool.clone(), None, None, Some(ERASE_SECRET));
-        let (unknown, _) = get_with(
-            app(),
-            "/svc-does-not-exist/zzz",
-            ERASE_SECRET_HEADER,
-            Some(ERASE_SECRET),
-        )
-        .await;
-        for uri in [
-            "/svc/v1/insights/changes",
-            "/svc/v1/insights/deletions",
-            "/svc/v1/facts/changes",
-            "/svc/v1/facts/deletions",
-        ] {
-            let (status, _) = get_with(app(), uri, ERASE_SECRET_HEADER, Some(ERASE_SECRET)).await;
-            assert_eq!(status, unknown, "{uri}");
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn facts_changes_pages_by_last_seen_then_id_and_exposes_recurrence(pool: sqlx::PgPool) {
-        let t0 = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
-        let t1 = Utc.with_ymd_and_hms(2026, 10, 14, 12, 0, 0).unwrap();
-        let user = Uuid::new_v4();
-        let repo = HumanFactRepo { pool: &pool };
-        // Three rows tie on t0; the third is seen again at t1 and sorts last.
-        repo.upsert_run(
-            user,
-            &[
-                fact("用户喜欢爬山"),
-                fact("用户在深圳工作"),
-                fact("用户有一个妹妹"),
-            ],
-            &seen(),
-        )
-        .await
-        .unwrap();
-        for content in ["用户喜欢爬山", "用户在深圳工作", "用户有一个妹妹"] {
-            stamp_seen(&pool, user, content, t0, t0).await;
-        }
-        repo.upsert_run(user, &[fact("用户有一个妹妹")], &seen())
-            .await
-            .unwrap();
-        stamp_seen(&pool, user, "用户有一个妹妹", t0, t1).await;
-        let mut tied: Vec<Uuid> = repo
-            .list_for_user(user)
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|r| r.last_seen_at == t0)
-            .map(|r| r.id)
-            .collect();
-        tied.sort();
-        assert_eq!(tied.len(), 2);
-
-        let app = || app_with_secrets(pool.clone(), None, Some(FACTS_SECRET), None);
-        let (status, p1) = get_with(
-            app(),
-            "/svc/v1/facts/changes?limit=2",
-            FACTS_SECRET_HEADER,
-            Some(FACTS_SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let rows = p1["facts"].as_array().unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            rows.iter()
-                .map(|r| r["id"].as_str().unwrap().to_string())
-                .collect::<Vec<_>>(),
-            tied.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
-            "ties on last_seen_at break by id"
-        );
-        assert!(p1["next"].is_object(), "full page must carry next");
-        assert_eq!(p1["next"]["id"], rows[1]["id"]);
-        assert_eq!(p1["next"]["last_seen_at"], rows[1]["last_seen_at"]);
-
-        let next_ts = p1["next"]["last_seen_at"].as_str().unwrap();
-        let next_id = p1["next"]["id"].as_str().unwrap();
-        let (status, p2) = get_with(
-            app(),
-            &format!("/svc/v1/facts/changes?limit=2&since={next_ts}&after_id={next_id}"),
-            FACTS_SECRET_HEADER,
-            Some(FACTS_SECRET),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let rows2 = p2["facts"].as_array().unwrap();
-        assert_eq!(rows2.len(), 1);
-        assert!(p2["next"].is_null(), "short page must not carry next");
-        assert_eq!(rows2[0]["content"], "用户有一个妹妹");
-        assert_eq!(rows2[0]["recurrence"], "repeated_in_session");
-        assert_eq!(rows2[0]["occurrences"], 2);
-        assert_eq!(rows2[0]["session_count"], 1);
-
-        // A once-seen row, and the exact wire shape: no session / message /
-        // run pointers.
-        let once = &rows[0];
-        assert_eq!(once["recurrence"], "once");
-        assert_eq!(once["user_id"], user.to_string());
-        assert_eq!(once["category"], "preference");
-        assert_eq!(once["domain"], "hobby");
-        assert_eq!(once["evidence_type"], "explicit_statement");
-        assert_eq!(once["temporality"], "current");
-        assert_eq!(once["persistence"], "stable");
-        assert_eq!(once["confidence"], "high");
-        assert_eq!(once["first_seen_at"], "2026-10-13T12:00:00Z");
-        assert_eq!(once["last_seen_at"], "2026-10-13T12:00:00Z");
-        let mut keys: Vec<&str> = once
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        assert_eq!(
-            keys,
-            [
-                "category",
-                "confidence",
-                "content",
-                "domain",
-                "evidence_type",
-                "first_seen_at",
-                "id",
-                "last_seen_at",
-                "occurrences",
-                "persistence",
-                "recurrence",
-                "session_count",
-                "temporality",
-                "user_id",
-            ]
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insights_deletions_and_facts_deletions_page_user_erasures(pool: sqlx::PgPool) {
+    async fn insights_deletions_pages_user_erasures(pool: sqlx::PgPool) {
         let t0 = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
         let t1 = Utc.with_ymd_and_hms(2026, 10, 14, 12, 0, 0).unwrap();
         let first = seed_erasure(&pool, t0).await;
         let second = seed_erasure(&pool, t1).await;
 
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), Some(FACTS_SECRET), None);
-        for (uri, header, secret) in [
-            ("/svc/v1/insights/deletions", EXPORT_SECRET_HEADER, SECRET),
-            ("/svc/v1/facts/deletions", FACTS_SECRET_HEADER, FACTS_SECRET),
-        ] {
-            let (status, body) = get_with(app(), uri, header, Some(secret)).await;
-            assert_eq!(status, StatusCode::OK, "{uri}");
-            assert_eq!(
-                body,
-                serde_json::json!({
-                    "erasures": [
-                        {"user_id": first, "erased_at": "2026-10-13T12:00:00Z"},
-                        {"user_id": second, "erased_at": "2026-10-14T12:00:00Z"},
-                    ],
-                    "next": null,
-                }),
-                "{uri}"
-            );
+        let app = || app_with_secret(pool.clone(), Some(SECRET));
+        let uri = "/svc/v1/insights/deletions";
+        let (status, body) = get(app(), uri, Some(SECRET)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "erasures": [
+                    {"user_id": first, "erased_at": "2026-10-13T12:00:00Z"},
+                    {"user_id": second, "erased_at": "2026-10-14T12:00:00Z"},
+                ],
+                "next": null,
+            })
+        );
 
-            let (_, p1) = get_with(app(), &format!("{uri}?limit=1"), header, Some(secret)).await;
-            assert_eq!(p1["erasures"].as_array().unwrap().len(), 1);
-            assert_eq!(
-                p1["next"],
-                serde_json::json!({"erased_at": "2026-10-13T12:00:00Z", "user_id": first})
-            );
-            let next_ts = p1["next"]["erased_at"].as_str().unwrap();
-            let next_user = p1["next"]["user_id"].as_str().unwrap();
-            let (_, p2) = get_with(
-                app(),
-                &format!("{uri}?limit=1&since={next_ts}&after_user={next_user}"),
-                header,
-                Some(secret),
-            )
-            .await;
-            assert_eq!(
-                p2["erasures"],
-                serde_json::json!([{"user_id": second, "erased_at": "2026-10-14T12:00:00Z"}])
-            );
-            // limit == remaining rows: a full page still carries next.
-            assert!(p2["next"].is_object());
-        }
-
-        // Each stream is closed to the other's secret.
-        let (status, _) = get_with(
+        let (_, p1) = get(app(), &format!("{uri}?limit=1"), Some(SECRET)).await;
+        assert_eq!(p1["erasures"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            p1["next"],
+            serde_json::json!({"erased_at": "2026-10-13T12:00:00Z", "user_id": first})
+        );
+        let next_ts = p1["next"]["erased_at"].as_str().unwrap();
+        let next_user = p1["next"]["user_id"].as_str().unwrap();
+        let (_, p2) = get(
             app(),
-            "/svc/v1/insights/deletions",
-            EXPORT_SECRET_HEADER,
-            Some(FACTS_SECRET),
+            &format!("{uri}?limit=1&since={next_ts}&after_user={next_user}"),
+            Some(SECRET),
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            p2["erasures"],
+            serde_json::json!([{"user_id": second, "erased_at": "2026-10-14T12:00:00Z"}])
+        );
+        // limit == remaining rows: a full page still carries next.
+        assert!(p2["next"].is_object());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn insights_deletions_admits_before_query_errors(pool: sqlx::PgPool) {
+        let app = || app_with_secret(pool.clone(), Some(SECRET));
+        let uri = "/svc/v1/insights/deletions?limit=abc";
+        for sent in [None, Some("wrong")] {
+            let (status, body) = get(app(), uri, sent).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "sent={sent:?}");
+            assert_eq!(body["error"], "forbidden");
+        }
+        let (status, body) = get(app(), uri, Some(SECRET)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "bad_request");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_insights_secret_opens_what_it_opened(pool: sqlx::PgPool) {
+        let app = || app_with_secret(pool.clone(), Some(SECRET));
+        for uri in [
+            "/svc/v1/memories/changes",
+            "/svc/v1/insights/deletions",
+            "/svc/v1/rows/deletions",
+        ] {
+            let (status, body) = get(app(), uri, Some(SECRET)).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        }
         let (status, _) = get_with(
             app(),
-            "/svc/v1/facts/deletions",
-            FACTS_SECRET_HEADER,
+            "/svc/v1/rows/deletions",
+            "x-facts-export-secret",
             Some(SECRET),
         )
         .await;
@@ -1753,32 +1042,18 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn facts_and_deletions_routes_admit_before_query_errors(pool: sqlx::PgPool) {
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), Some(FACTS_SECRET), None);
-        for (uri, header, secret) in [
-            (
-                "/svc/v1/facts/changes?limit=abc",
-                FACTS_SECRET_HEADER,
-                FACTS_SECRET,
-            ),
-            (
-                "/svc/v1/facts/deletions?limit=abc",
-                FACTS_SECRET_HEADER,
-                FACTS_SECRET,
-            ),
-            (
-                "/svc/v1/insights/deletions?limit=abc",
-                EXPORT_SECRET_HEADER,
-                SECRET,
-            ),
+    async fn rows_deletions_admits_before_query_errors(pool: sqlx::PgPool) {
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), Some(SECRET));
+        let uri = "/svc/v1/rows/deletions?limit=x";
+        let (status, body) = get(app(), uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "forbidden");
+        for (header, secret) in [
+            (EXPORT_SECRET_HEADER, SECRET),
+            (VIEWS_SECRET_HEADER, VIEWS_SECRET),
         ] {
-            for sent in [None, Some("wrong")] {
-                let (status, body) = get_with(app(), uri, header, sent).await;
-                assert_eq!(status, StatusCode::FORBIDDEN, "{uri} sent={sent:?}");
-                assert_eq!(body["error"], "forbidden");
-            }
             let (status, body) = get_with(app(), uri, header, Some(secret)).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{header}");
             assert_eq!(body["error"], "bad_request");
         }
     }
@@ -1797,7 +1072,7 @@ mod tests {
         let uri = format!("/svc/v1/users/{user}/erase");
 
         // Unmounted without USER_ERASE_SECRET, whatever the other secrets are.
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), Some(FACTS_SECRET), None);
+        let app = || app_with_secrets(pool.clone(), Some(SECRET), None);
         let (unknown, _) = post_with(
             app(),
             "/svc-does-not-exist/zzz",
@@ -1809,28 +1084,18 @@ mod tests {
             (ERASE_SECRET_HEADER, ERASE_SECRET),
             (ERASE_SECRET_HEADER, SECRET),
             (EXPORT_SECRET_HEADER, SECRET),
-            (FACTS_SECRET_HEADER, FACTS_SECRET),
         ] {
             let (status, _) = post_with(app(), &uri, header, Some(secret)).await;
             assert_eq!(status, unknown, "{header} must look like an unknown path");
         }
 
         // Mounted: only its own secret, only under its own header.
-        let app = || {
-            app_with_secrets(
-                pool.clone(),
-                Some(SECRET),
-                Some(FACTS_SECRET),
-                Some(ERASE_SECRET),
-            )
-        };
+        let app = || app_with_secrets(pool.clone(), Some(SECRET), Some(ERASE_SECRET));
         for (header, sent) in [
             (ERASE_SECRET_HEADER, None),
             (ERASE_SECRET_HEADER, Some("wrong")),
             (ERASE_SECRET_HEADER, Some(SECRET)),
-            (ERASE_SECRET_HEADER, Some(FACTS_SECRET)),
             (EXPORT_SECRET_HEADER, Some(ERASE_SECRET)),
-            (FACTS_SECRET_HEADER, Some(ERASE_SECRET)),
         ] {
             let (status, body) = post_with(app(), &uri, header, sent).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{header} sent={sent:?}");
@@ -1844,7 +1109,7 @@ mod tests {
         // The erase secret opens nothing in the other sub-trees.
         let (status, _) = get_with(
             app(),
-            "/svc/v1/insights/changes",
+            "/svc/v1/memories/changes",
             EXPORT_SECRET_HEADER,
             Some(ERASE_SECRET),
         )
@@ -1852,22 +1117,24 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
 
         // Right secret: the user's rows go and the report says how many.
-        HumanFactRepo { pool: &pool }
-            .upsert_run(user, &[fact("用户喜欢爬山")], &seen())
-            .await
-            .unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 10, 13, 12, 0, 0).unwrap();
+        seed_memory(&pool, user, None, Some("fact"), at).await;
+        seed_view(&pool, user, "love", "甲", Level::Past, at).await;
         let (status, body) = post_with(app(), &uri, ERASE_SECRET_HEADER, Some(ERASE_SECRET)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["user_id"], user.to_string());
-        assert_eq!(body["deleted"]["human_facts"], 1);
-        assert_eq!(body["deleted"]["companion_memories"], 0);
-        assert_eq!(body["blanked"]["human_insights_events"], 0);
+        assert_eq!(body["deleted"]["companion_memories"], 1);
+        assert_eq!(body["deleted"]["user_views"], 1);
         let erased_at = body["erased_at"].as_str().unwrap().to_string();
-        assert!(HumanFactRepo { pool: &pool }
-            .list_for_user(user)
-            .await
-            .unwrap()
-            .is_empty());
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM engine.companion_memories WHERE user_id = $1) \
+                  + (SELECT count(*) FROM engine.user_views WHERE user_id = $1)",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
         assert_eq!(tombstone_count(&pool, user).await, 1);
 
         // A repeat is a 200 with nothing left to count, and moves the tombstone.
@@ -1883,8 +1150,8 @@ mod tests {
                 "{map}: {again}"
             );
         }
-        assert_eq!(again["deleted"].as_object().unwrap().len(), 27);
-        assert_eq!(again["blanked"].as_object().unwrap().len(), 10);
+        assert_eq!(again["deleted"].as_object().unwrap().len(), 19);
+        assert_eq!(again["blanked"].as_object().unwrap().len(), 7);
         let parse = |v: &str| chrono::DateTime::parse_from_rfc3339(v).unwrap();
         assert!(
             parse(again["erased_at"].as_str().unwrap()) > parse(&erased_at),
@@ -1913,7 +1180,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn erase_with_a_malformed_user_id_is_refused_before_it_is_rejected(pool: sqlx::PgPool) {
-        let app = || app_with_secrets(pool.clone(), None, None, Some(ERASE_SECRET));
+        let app = || app_with_secrets(pool.clone(), None, Some(ERASE_SECRET));
         let uri = "/svc/v1/users/not-a-uuid/erase";
         let (status, body) = post_with(app(), uri, ERASE_SECRET_HEADER, Some("wrong")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1932,8 +1199,6 @@ mod tests {
     fn openapi_lists_new_svc_paths_and_schemes() {
         let api = crate::routes::openapi_for_tests();
         for (path, scheme) in [
-            ("/svc/v1/facts/changes", "facts_export_secret"),
-            ("/svc/v1/facts/deletions", "facts_export_secret"),
             ("/svc/v1/insights/deletions", "insights_export_secret"),
             ("/svc/v1/rows/deletions", "insights_export_secret"),
             ("/svc/v1/views/changes", "views_export_secret"),
@@ -1948,7 +1213,6 @@ mod tests {
             rows,
             &serde_json::json!([
                 {"insights_export_secret": []},
-                {"facts_export_secret": []},
                 {"views_export_secret": []},
             ])
         );
@@ -1965,11 +1229,6 @@ mod tests {
             .split_for_parts();
         let full = serde_json::to_value(full).unwrap();
         let schemes = &full["components"]["securitySchemes"];
-        assert_eq!(
-            schemes["facts_export_secret"]["name"],
-            "x-facts-export-secret"
-        );
-        assert_eq!(schemes["facts_export_secret"]["in"], "header");
         assert_eq!(
             schemes["views_export_secret"]["name"],
             "x-views-export-secret"
@@ -1997,12 +1256,12 @@ mod tests {
     async fn rows_deletions_pages_by_deleted_at_then_id(pool: sqlx::PgPool) {
         let t = Utc.with_ymd_and_hms(2026, 11, 10, 8, 0, 0).unwrap();
         let mut early = [
-            tombstone(&pool, "fact", t).await,
+            tombstone(&pool, "view", t).await,
             tombstone(&pool, "memory", t).await,
         ];
         early.sort();
-        let late = tombstone(&pool, "fact", t + chrono::Duration::hours(1)).await;
-        let app = || app_with_secrets(pool.clone(), Some(SECRET), None, None);
+        let late = tombstone(&pool, "view", t + chrono::Duration::hours(1)).await;
+        let app = || app_with_secret(pool.clone(), Some(SECRET));
 
         let (status, body) = get(app(), "/svc/v1/rows/deletions?limit=2", Some(SECRET)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -2034,99 +1293,17 @@ mod tests {
         assert!(body["next"].is_null());
     }
 
-    /// Either read secret opens the route; a header is only ever compared
-    /// with its own secret.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn rows_deletions_admits_either_read_secret(pool: sqlx::PgPool) {
-        let uri = "/svc/v1/rows/deletions";
-        let both = || app_with_secrets(pool.clone(), Some(SECRET), Some(FACTS_SECRET), None);
-        assert_eq!(
-            get_with(both(), uri, EXPORT_SECRET_HEADER, Some(SECRET))
-                .await
-                .0,
-            StatusCode::OK
-        );
-        assert_eq!(
-            get_with(both(), uri, FACTS_SECRET_HEADER, Some(FACTS_SECRET))
-                .await
-                .0,
-            StatusCode::OK
-        );
-        assert_eq!(
-            get_with(both(), uri, EXPORT_SECRET_HEADER, None).await.0,
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            get_with(both(), uri, EXPORT_SECRET_HEADER, Some(FACTS_SECRET))
-                .await
-                .0,
-            StatusCode::FORBIDDEN,
-            "the facts secret under the insights header"
-        );
-
-        let facts_only = || app_with_secrets(pool.clone(), None, Some(FACTS_SECRET), None);
-        assert_eq!(
-            get_with(facts_only(), uri, FACTS_SECRET_HEADER, Some(FACTS_SECRET))
-                .await
-                .0,
-            StatusCode::OK
-        );
-        assert_eq!(
-            get_with(facts_only(), uri, EXPORT_SECRET_HEADER, Some(SECRET))
-                .await
-                .0,
-            StatusCode::FORBIDDEN,
-            "an unconfigured secret admits nothing"
-        );
-        let insights_only = || app_with_secrets(pool.clone(), Some(SECRET), None, None);
-        assert_eq!(
-            get_with(
-                insights_only(),
-                uri,
-                FACTS_SECRET_HEADER,
-                Some(FACTS_SECRET)
-            )
-            .await
-            .0,
-            StatusCode::FORBIDDEN
-        );
-
-        // Admission before the query error.
-        assert_eq!(
-            get_with(
-                both(),
-                "/svc/v1/rows/deletions?limit=x",
-                EXPORT_SECRET_HEADER,
-                None
-            )
-            .await
-            .0,
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(
-            get_with(
-                both(),
-                "/svc/v1/rows/deletions?limit=x",
-                EXPORT_SECRET_HEADER,
-                Some(SECRET)
-            )
-            .await
-            .0,
-            StatusCode::BAD_REQUEST
-        );
-    }
-
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn rows_deletions_is_unmounted_without_either_read_secret(pool: sqlx::PgPool) {
         let (status, _) = get_with(
-            app_with_secrets(pool.clone(), None, None, Some(SECRET)),
+            app_with_secrets(pool.clone(), None, Some(SECRET)),
             "/svc/v1/rows/deletions",
             EXPORT_SECRET_HEADER,
             Some(SECRET),
         )
         .await;
         let (unknown, _) = get(
-            app_with_secrets(pool, None, None, Some(SECRET)),
+            app_with_secrets(pool, None, Some(SECRET)),
             "/svc-does-not-exist/zzz",
             Some(SECRET),
         )
@@ -2136,16 +1313,10 @@ mod tests {
 
     // ── /svc/v1/views/* ──
 
-    /// The router over `state` with the three read secrets set as given.
-    fn app_with_views(
-        mut state: AppState,
-        views: Option<&str>,
-        insights: Option<&str>,
-        facts: Option<&str>,
-    ) -> Router {
+    /// The router over `state` with the two read secrets set as given.
+    fn app_with_views(mut state: AppState, views: Option<&str>, insights: Option<&str>) -> Router {
         state.config.views_export.secret = views.map(String::from);
         state.config.insights_export.secret = insights.map(String::from);
-        state.config.facts_export.secret = facts.map(String::from);
         build_router(state)
     }
 
@@ -2153,14 +1324,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_views_subtree_is_unmounted_without_its_secret(pool: sqlx::PgPool) {
-        let app = || {
-            app_with_views(
-                views_state(pool.clone()),
-                None,
-                Some(SECRET),
-                Some(FACTS_SECRET),
-            )
-        };
+        let app = || app_with_views(views_state(pool.clone()), None, Some(SECRET));
         let (unknown, _) =
             get_with(app(), "/svc-does-not-exist/zzz", VIEWS_SECRET_HEADER, None).await;
         for uri in VIEWS_ROUTES {
@@ -2173,36 +1337,22 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_views_secret_opens_its_routes_and_no_other(pool: sqlx::PgPool) {
-        let app = || {
-            app_with_views(
-                views_state(pool.clone()),
-                Some(VIEWS_SECRET),
-                Some(SECRET),
-                Some(FACTS_SECRET),
-            )
-        };
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), Some(SECRET));
         for uri in VIEWS_ROUTES {
             for (sent, expected) in [
                 (Some(VIEWS_SECRET), StatusCode::OK),
                 (None, StatusCode::FORBIDDEN),
                 (Some(SECRET), StatusCode::FORBIDDEN),
-                (Some(FACTS_SECRET), StatusCode::FORBIDDEN),
             ] {
                 let (status, _) = get_with(app(), uri, VIEWS_SECRET_HEADER, sent).await;
                 assert_eq!(status, expected, "{uri} {sent:?}");
             }
         }
-        let others = [
-            ("/svc/v1/insights/changes", EXPORT_SECRET_HEADER),
-            ("/svc/v1/facts/changes", FACTS_SECRET_HEADER),
-        ];
-        for (uri, header) in others {
-            let (status, _) = get_with(app(), uri, header, Some(VIEWS_SECRET)).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
-        }
+        let (other, header) = ("/svc/v1/memories/changes", EXPORT_SECRET_HEADER);
+        let (status, _) = get_with(app(), other, header, Some(VIEWS_SECRET)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
 
-        let views_only =
-            || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
+        let views_only = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None);
         let (unknown, _) = get_with(
             views_only(),
             "/svc-does-not-exist/zzz",
@@ -2210,10 +1360,8 @@ mod tests {
             None,
         )
         .await;
-        for (uri, header) in others {
-            let (status, _) = get_with(views_only(), uri, header, Some(VIEWS_SECRET)).await;
-            assert_eq!(status, unknown, "{uri}");
-        }
+        let (status, _) = get_with(views_only(), other, header, Some(VIEWS_SECRET)).await;
+        assert_eq!(status, unknown);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -2227,7 +1375,7 @@ mod tests {
                 } else {
                     state.config.masters.super_secret = Some(master.clone());
                 }
-                app_with_views(state, None, None, None)
+                app_with_views(state, None, None)
             };
             for uri in VIEWS_ROUTES {
                 let (status, _) = get_with(app(), uri, VIEWS_SECRET_HEADER, Some(&master)).await;
@@ -2250,7 +1398,7 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn views_changes_pages_with_levels(pool: sqlx::PgPool) {
         let (user, [mid, past, low]) = seed_three_views(&pool).await;
-        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None);
 
         let (status, body) = get_with(
             app(),
@@ -2294,7 +1442,7 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn views_changes_has_null_levels_without_the_section(pool: sqlx::PgPool) {
         seed_three_views(&pool).await;
-        let app = app_with_views(test_state(pool), Some(VIEWS_SECRET), None, None);
+        let app = app_with_views(test_state(pool), Some(VIEWS_SECRET), None);
         let (status, body) = get_with(
             app,
             "/svc/v1/views/changes",
@@ -2312,7 +1460,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn views_routes_admit_before_query_errors(pool: sqlx::PgPool) {
-        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None);
         for uri in VIEWS_ROUTES {
             let uri = format!("{uri}?limit=x");
             let (status, _) = get_with(app(), &uri, VIEWS_SECRET_HEADER, None).await;
@@ -2328,7 +1476,7 @@ mod tests {
         let t1 = Utc.with_ymd_and_hms(2026, 12, 14, 12, 0, 0).unwrap();
         let second = seed_erasure(&pool, t1).await;
         let first = seed_erasure(&pool, t0).await;
-        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
+        let app = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None);
 
         let (status, body) = get_with(
             app(),
@@ -2359,8 +1507,7 @@ mod tests {
         )
         .await;
         let uri = "/svc/v1/rows/deletions";
-        let views_only =
-            || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None, None);
+        let views_only = || app_with_views(views_state(pool.clone()), Some(VIEWS_SECRET), None);
 
         let (status, body) =
             get_with(views_only(), uri, VIEWS_SECRET_HEADER, Some(VIEWS_SECRET)).await;
@@ -2375,7 +1522,7 @@ mod tests {
             get_with(views_only(), uri, EXPORT_SECRET_HEADER, Some(VIEWS_SECRET)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
 
-        let erase_only = || app_with_secrets(pool.clone(), None, None, Some(ERASE_SECRET));
+        let erase_only = || app_with_secrets(pool.clone(), None, Some(ERASE_SECRET));
         let (status, _) =
             get_with(erase_only(), uri, VIEWS_SECRET_HEADER, Some(ERASE_SECRET)).await;
         let (unknown, _) = get_with(

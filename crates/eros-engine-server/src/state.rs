@@ -54,38 +54,6 @@ pub(crate) fn parse_usage_hidden_keys(raw: Option<&str>) -> HashSet<String> {
         .collect()
 }
 
-/// Knobs for the human_insights_snapshot sweeper. Defaults: daily
-/// 23:00 SGT, enabled. The cron string is stored raw and validated by
-/// the sweeper at task start (so an invalid expression fails the sweeper
-/// task only, not the whole server boot).
-#[derive(Clone, Debug)]
-pub struct SnapshotConfig {
-    pub disabled: bool,
-    pub cron: String,
-    pub tz: chrono_tz::Tz,
-}
-
-/// Pure parser for the three env vars. Mirrors `parse_usage_hidden_keys`
-/// in that tests can exercise edge cases without touching process env.
-///
-/// - `SNAPSHOT_DISABLED=1` → disabled
-/// - `SNAPSHOT_CRON` raw 6-field cron string (default `"0 0 23 * * *"`)
-/// - `SNAPSHOT_TZ` IANA zone (default `"Asia/Singapore"`; falls back on parse failure)
-pub(crate) fn parse_snapshot_config(
-    disabled_raw: Option<&str>,
-    cron_raw: Option<&str>,
-    tz_raw: Option<&str>,
-) -> SnapshotConfig {
-    let disabled = disabled_raw.map(|v| v == "1").unwrap_or(false);
-    let cron = cron_raw
-        .map(str::to_owned)
-        .unwrap_or_else(|| "0 0 23 * * *".to_string());
-    let tz = tz_raw
-        .and_then(|s| s.parse::<chrono_tz::Tz>().ok())
-        .unwrap_or(chrono_tz::Asia::Singapore);
-    SnapshotConfig { disabled, cron, tz }
-}
-
 /// Parse `PROMPT_LOG_DIR`. Empty or unset ⇒ `None` (logging disabled).
 /// Any non-empty value is the destination directory for raw prompt logs.
 pub(crate) fn parse_prompt_log_dir(raw: Option<&str>) -> Option<std::path::PathBuf> {
@@ -332,87 +300,6 @@ pub(crate) fn parse_view_extraction_config(
     }
 }
 
-/// Knobs for the profile-rebuild sweeper, which flushes users whose ledger
-/// facts have sat unrebuilt for `idle`.
-#[derive(Clone, Debug)]
-pub struct ProfileRebuildConfig {
-    /// Sweep interval; `Duration::ZERO` keeps the sweeper from starting.
-    pub tick: Duration,
-    /// How long a user's last new fact must have sat before the sweeper rebuilds.
-    pub idle: Duration,
-    /// Age after which a rebuild claim is taken as a dead worker's and re-claimed.
-    pub claim_stale: Duration,
-    /// Users rebuilt per tick.
-    pub batch: i64,
-}
-
-/// Pure parser for the `PROFILE_REBUILD_*` env vars; unparseable values keep
-/// their defaults. A truthy `PROFILE_REBUILD_DISABLED` (or a zero tick) disables
-/// the sweeper; `batch` is clamped to at least 1 so a tick always makes progress.
-pub(crate) fn parse_profile_rebuild_config(
-    disabled: Option<&str>,
-    tick_secs: Option<&str>,
-    idle_secs: Option<&str>,
-    batch: Option<&str>,
-) -> ProfileRebuildConfig {
-    let secs = |raw: Option<&str>, default: u64| {
-        Duration::from_secs(raw.and_then(|v| v.parse().ok()).unwrap_or(default))
-    };
-    ProfileRebuildConfig {
-        tick: if parse_bool_flag(disabled) {
-            Duration::ZERO
-        } else {
-            secs(tick_secs, 300)
-        },
-        idle: secs(idle_secs, 3600),
-        claim_stale: Duration::from_secs(600),
-        batch: batch
-            .and_then(|v| v.parse::<i64>().ok())
-            .unwrap_or(20)
-            .max(1),
-    }
-}
-
-/// Knobs for the fact-group sweeper, which places new ledger facts into
-/// groups by embedding similarity (spec 2026-11-25-fact-groups §5.3).
-#[derive(Clone, Debug)]
-pub struct FactGroupingConfig {
-    /// Sweep interval; `Duration::ZERO` keeps the sweeper from starting.
-    pub tick: Duration,
-    /// Rows per batch, and per embedding call.
-    pub batch: i64,
-    /// Cosine similarity a fact needs to its group's first fact to join it.
-    pub threshold: f64,
-}
-
-/// Pure parser for the `FACT_GROUPING_*` env vars; unparseable values keep
-/// their defaults. A truthy `FACT_GROUPING_DISABLED` or a zero tick disables
-/// the sweeper; `batch` is clamped to 1..=1000; a threshold outside (0, 1]
-/// keeps the default. `0.96` is the measured bar for voyage-4-lite, the
-/// default write model; `0.94` is the one for voyage-4-large.
-pub(crate) fn parse_fact_grouping_config(
-    disabled: Option<&str>,
-    tick_secs: Option<&str>,
-    batch: Option<&str>,
-    threshold: Option<&str>,
-) -> FactGroupingConfig {
-    FactGroupingConfig {
-        tick: if parse_bool_flag(disabled) {
-            Duration::ZERO
-        } else {
-            Duration::from_secs(tick_secs.and_then(|v| v.parse().ok()).unwrap_or(60))
-        },
-        batch: batch
-            .and_then(|v| v.parse::<i64>().ok())
-            .unwrap_or(500)
-            .clamp(1, 1000),
-        threshold: threshold
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|t| *t > 0.0 && *t <= 1.0)
-            .unwrap_or(0.96),
-    }
-}
-
 /// Per-user in-flight SSE stream counter. Used by the
 /// `send_message_stream` handler to enforce spec §1.9 (≤3 concurrent
 /// active streams per user, returning HTTP 429 over the cap).
@@ -554,8 +441,8 @@ pub fn parse_byoc_config(caller_secret: Option<&str>) -> Result<ByocConfig, Stri
 }
 
 /// Shortest secret the engine boots with. The `/svc/v1/*` sub-trees (insights,
-/// facts, user erase) each take their own, so a consumer holds only the
-/// credential for the streams it reads.
+/// views, user erase, genome write) each take their own, so a consumer holds
+/// only the credential for the streams it reads.
 pub const MIN_SVC_SECRET_LEN: usize = 32;
 
 /// A blank secret means off; a short one refuses boot with an error naming
@@ -625,8 +512,8 @@ pub fn parse_caller_secret_config(raw: Option<&str>) -> Result<CallerSecretConfi
     Ok(CallerSecretConfig { secrets })
 }
 
-/// Export admission for the insights sub-tree (`insights/changes`,
-/// `memories/changes`, `insights/deletions`).
+/// Export admission for the insights sub-tree (`memories/changes`,
+/// `insights/deletions`).
 #[derive(Clone, Default)]
 pub struct InsightsExportConfig {
     /// `INSIGHTS_EXPORT_SECRET`. `None` leaves the routes to the master keys: unmounted when none covers them.
@@ -646,30 +533,6 @@ impl std::fmt::Debug for InsightsExportConfig {
 pub fn parse_insights_export_config(secret: Option<&str>) -> Result<InsightsExportConfig, String> {
     Ok(InsightsExportConfig {
         secret: parse_svc_secret("INSIGHTS_EXPORT_SECRET", secret)?,
-    })
-}
-
-/// Export admission for the facts sub-tree (`facts/changes`,
-/// `facts/deletions`).
-#[derive(Clone, Default)]
-pub struct FactsExportConfig {
-    /// `FACTS_EXPORT_SECRET`. `None` leaves the routes to the master keys: unmounted when none covers them.
-    pub secret: Option<String>,
-}
-
-impl std::fmt::Debug for FactsExportConfig {
-    /// The secret never reaches a log line through `ServerConfig`'s `{:?}`.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FactsExportConfig")
-            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
-            .finish()
-    }
-}
-
-/// A blank secret means off; a short one refuses boot.
-pub fn parse_facts_export_config(secret: Option<&str>) -> Result<FactsExportConfig, String> {
-    Ok(FactsExportConfig {
-        secret: parse_svc_secret("FACTS_EXPORT_SECRET", secret)?,
     })
 }
 
@@ -805,8 +668,6 @@ pub enum Gate {
     Byoc,
     /// `INSIGHTS_EXPORT_SECRET`.
     InsightsExport,
-    /// `FACTS_EXPORT_SECRET`.
-    FactsExport,
     /// `VIEWS_EXPORT_SECRET`.
     ViewsExport,
     /// `USER_ERASE_SECRET`.
@@ -851,9 +712,6 @@ pub struct ServerConfig {
     /// stays intact. Populated from `OPENROUTER_USAGE_HIDDEN_KEYS`
     /// (comma-separated).
     pub openrouter_usage_hidden_keys: HashSet<String>,
-    /// Cron-scheduled human_insights_snapshot sweeper config. See
-    /// `pipeline::snapshot` for the sweep loop.
-    pub snapshot: SnapshotConfig,
     /// Destination directory for raw assembled main-reply prompts. `None`
     /// (env `PROMPT_LOG_DIR` unset or empty) disables prompt logging. When
     /// `Some`, each reply turn writes one human-readable file here. Contains
@@ -867,12 +725,10 @@ pub struct ServerConfig {
     pub chat_echo_cancellation_disabled: bool,
     /// Operator opt-out for the noise-cancellation half of the text turn
     /// (`CHAT_NOISE_CANCELLATION_DISABLED`). Default `false`: injected
-    /// assistant rows lose their leading sentence, the window length follows
-    /// `character_insights` fill, and `[character_state]` is injected from
-    /// that same row. Setting it restores the fixed 20-row, unstripped
-    /// injection with `[character_state]` omitted — the full pre-change
-    /// prompt shape. Independent of `CHAT_ECHO_CANCELLATION_DISABLED`, which
-    /// governs duplicate dropping.
+    /// assistant rows lose their leading sentence, the window is
+    /// `[tasks.chat_companion] history_rows`. Setting it restores the fixed
+    /// 20-row, unstripped injection. Independent of
+    /// `CHAT_ECHO_CANCELLATION_DISABLED`, which governs duplicate dropping.
     pub chat_noise_cancellation_disabled: bool,
     /// World memories subsystem configuration.
     pub world: WorldConfig,
@@ -889,8 +745,6 @@ pub struct ServerConfig {
     pub caller_secret: CallerSecretConfig,
     /// Insights export admission (`INSIGHTS_EXPORT_SECRET`).
     pub insights_export: InsightsExportConfig,
-    /// Facts export admission (`FACTS_EXPORT_SECRET`).
-    pub facts_export: FactsExportConfig,
     /// Views export admission (`VIEWS_EXPORT_SECRET`).
     pub views_export: ViewsExportConfig,
     /// User-erase admission (`USER_ERASE_SECRET`).
@@ -899,10 +753,6 @@ pub struct ServerConfig {
     pub genome_write: GenomeWriteConfig,
     /// `SUPER_SECRET` and `ADMIN_SECRET`.
     pub masters: MasterSecrets,
-    /// Profile-rebuild idle-flush sweeper (`PROFILE_REBUILD_*` env vars).
-    pub profile_rebuild: ProfileRebuildConfig,
-    /// Fact-group sweeper (`FACT_GROUPING_*` env vars).
-    pub fact_grouping: FactGroupingConfig,
     /// Views-reader idle sweeper (`VIEW_EXTRACTION_*` env vars).
     pub view_extraction: ViewExtractionConfig,
 }
@@ -924,7 +774,6 @@ impl ServerConfig {
             Gate::Byok => self.byok.caller_secret.as_deref().into_iter().collect(),
             Gate::Byoc => self.byoc.caller_secret.as_deref().into_iter().collect(),
             Gate::InsightsExport => self.insights_export.secret.as_deref().into_iter().collect(),
-            Gate::FactsExport => self.facts_export.secret.as_deref().into_iter().collect(),
             Gate::ViewsExport => self.views_export.secret.as_deref().into_iter().collect(),
             Gate::UserErase => self.user_erase.secret.as_deref().into_iter().collect(),
             Gate::GenomeWrite => self.genome_write.secret.as_deref().into_iter().collect(),
@@ -965,11 +814,6 @@ impl ServerConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(600),
         );
-        let snapshot = parse_snapshot_config(
-            std::env::var("SNAPSHOT_DISABLED").ok().as_deref(),
-            std::env::var("SNAPSHOT_CRON").ok().as_deref(),
-            std::env::var("SNAPSHOT_TZ").ok().as_deref(),
-        );
         Ok(Self {
             affinity_tuning: affinity_tuning_from_env(),
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
@@ -982,7 +826,6 @@ impl ServerConfig {
                     .ok()
                     .as_deref(),
             ),
-            snapshot,
             prompt_log_dir: parse_prompt_log_dir(std::env::var("PROMPT_LOG_DIR").ok().as_deref()),
             chat_echo_cancellation_disabled: parse_bool_flag(
                 std::env::var("CHAT_ECHO_CANCELLATION_DISABLED")
@@ -1027,9 +870,6 @@ impl ServerConfig {
             insights_export: parse_insights_export_config(
                 std::env::var("INSIGHTS_EXPORT_SECRET").ok().as_deref(),
             )?,
-            facts_export: parse_facts_export_config(
-                std::env::var("FACTS_EXPORT_SECRET").ok().as_deref(),
-            )?,
             views_export: parse_views_export_config(
                 std::env::var("VIEWS_EXPORT_SECRET").ok().as_deref(),
             )?,
@@ -1044,18 +884,6 @@ impl ServerConfig {
                 std::env::var("ADMIN_SECRET").ok().as_deref(),
                 std::env::var("USER_ERASE_SECRET").ok().as_deref(),
             )?,
-            profile_rebuild: parse_profile_rebuild_config(
-                std::env::var("PROFILE_REBUILD_DISABLED").ok().as_deref(),
-                std::env::var("PROFILE_REBUILD_TICK_SECS").ok().as_deref(),
-                std::env::var("PROFILE_REBUILD_IDLE_SECS").ok().as_deref(),
-                std::env::var("PROFILE_REBUILD_BATCH").ok().as_deref(),
-            ),
-            fact_grouping: parse_fact_grouping_config(
-                std::env::var("FACT_GROUPING_DISABLED").ok().as_deref(),
-                std::env::var("FACT_GROUPING_TICK_SECS").ok().as_deref(),
-                std::env::var("FACT_GROUPING_BATCH").ok().as_deref(),
-                std::env::var("FACT_GROUPING_THRESHOLD").ok().as_deref(),
-            ),
             view_extraction: parse_view_extraction_config(
                 std::env::var("VIEW_EXTRACTION_DISABLED").ok().as_deref(),
                 std::env::var("VIEW_EXTRACTION_TICK_SECS").ok().as_deref(),
@@ -1261,36 +1089,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_config_defaults_when_env_unset() {
-        let cfg = parse_snapshot_config(None, None, None);
-        assert!(!cfg.disabled);
-        assert_eq!(cfg.cron, "0 0 23 * * *");
-        assert_eq!(cfg.tz, chrono_tz::Asia::Singapore);
-    }
-
-    #[test]
-    fn snapshot_config_disabled_when_env_says_one() {
-        let cfg = parse_snapshot_config(Some("1"), None, None);
-        assert!(cfg.disabled);
-        let cfg = parse_snapshot_config(Some("0"), None, None);
-        assert!(!cfg.disabled, "any value other than 1 leaves it enabled");
-    }
-
-    #[test]
-    fn snapshot_config_honours_env_overrides() {
-        let cfg = parse_snapshot_config(None, Some("0 */5 * * * *"), Some("UTC"));
-        assert_eq!(cfg.cron, "0 */5 * * * *");
-        assert_eq!(cfg.tz, chrono_tz::UTC);
-    }
-
-    #[test]
-    fn snapshot_config_falls_back_on_bad_tz() {
-        // Misspelled tz → default + (caller will warn-log; we just verify fallback)
-        let cfg = parse_snapshot_config(None, None, Some("Not/A_Real_Zone"));
-        assert_eq!(cfg.tz, chrono_tz::Asia::Singapore);
-    }
-
-    #[test]
     fn prompt_log_dir_unset_or_empty_is_none() {
         assert_eq!(parse_prompt_log_dir(None), None);
         assert_eq!(parse_prompt_log_dir(Some("")), None);
@@ -1485,87 +1283,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_profile_rebuild_config_defaults_and_disabled() {
-        let d = parse_profile_rebuild_config(None, None, None, None);
-        assert_eq!(d.tick, Duration::from_secs(300));
-        assert_eq!(d.idle, Duration::from_secs(3600));
-        assert_eq!(d.claim_stale, Duration::from_secs(600));
-        assert_eq!(d.batch, 20);
-
-        for flag in ["1", "true"] {
-            let off = parse_profile_rebuild_config(Some(flag), Some("60"), None, None);
-            assert!(off.tick.is_zero(), "{flag} disables the sweeper");
-        }
-        let on = parse_profile_rebuild_config(Some("0"), Some("60"), None, None);
-        assert_eq!(on.tick, Duration::from_secs(60), "only 1/true disable");
-
-        let o = parse_profile_rebuild_config(None, Some("30"), Some("900"), Some("5"));
-        assert_eq!(
-            (o.tick, o.idle, o.batch),
-            (Duration::from_secs(30), Duration::from_secs(900), 5)
-        );
-        assert_eq!(o.claim_stale, Duration::from_secs(600), "not configurable");
-
-        let g = parse_profile_rebuild_config(None, Some("abc"), Some("-1"), Some("x"));
-        assert_eq!(
-            (g.tick, g.idle, g.batch),
-            (Duration::from_secs(300), Duration::from_secs(3600), 20),
-            "garbage keeps the defaults"
-        );
-        for raw in ["0", "-3"] {
-            let c = parse_profile_rebuild_config(None, None, None, Some(raw));
-            assert_eq!(c.batch, 1, "batch {raw} clamps to 1");
-        }
-    }
-
-    #[test]
-    fn parse_fact_grouping_config_defaults_clamps_and_disabled() {
-        let d = parse_fact_grouping_config(None, None, None, None);
-        assert_eq!(
-            (d.tick, d.batch, d.threshold),
-            (Duration::from_secs(60), 500, 0.96)
-        );
-        for flag in ["1", "true"] {
-            let off = parse_fact_grouping_config(Some(flag), Some("30"), None, None);
-            assert!(off.tick.is_zero(), "{flag} disables the sweeper");
-        }
-        assert!(parse_fact_grouping_config(None, Some("0"), None, None)
-            .tick
-            .is_zero());
-        assert_eq!(
-            parse_fact_grouping_config(None, Some("abc"), None, None).tick,
-            Duration::from_secs(60)
-        );
-        assert_eq!(
-            parse_fact_grouping_config(None, None, Some("5000"), None).batch,
-            1000
-        );
-        assert_eq!(
-            parse_fact_grouping_config(None, None, Some("0"), None).batch,
-            1
-        );
-        assert_eq!(
-            parse_fact_grouping_config(None, None, Some("x"), None).batch,
-            500
-        );
-        assert_eq!(
-            parse_fact_grouping_config(None, None, None, Some("0.94")).threshold,
-            0.94
-        );
-        assert_eq!(
-            parse_fact_grouping_config(None, None, None, Some("1")).threshold,
-            1.0
-        );
-        for bad in ["0", "1.5", "-0.2", "x", "NaN"] {
-            assert_eq!(
-                parse_fact_grouping_config(None, None, None, Some(bad)).threshold,
-                0.96,
-                "{bad} keeps the default"
-            );
-        }
-    }
-
-    #[test]
     fn insights_export_config_debug_hides_the_secret() {
         let secret = "THE-EXPORT-SECRET-0123456789-abcdef";
         let cfg = parse_insights_export_config(Some(secret)).unwrap();
@@ -1592,26 +1309,6 @@ mod tests {
             .unwrap()
             .secret
             .is_some());
-    }
-
-    #[test]
-    fn facts_export_secret_too_short_refuses_boot() {
-        let err = parse_facts_export_config(Some("too-short")).unwrap_err();
-        assert!(err.contains("FACTS_EXPORT_SECRET"));
-        assert!(parse_facts_export_config(Some(&"s".repeat(31))).is_err());
-        assert!(parse_facts_export_config(Some(&"s".repeat(32)))
-            .unwrap()
-            .secret
-            .is_some());
-    }
-
-    #[test]
-    fn facts_export_secret_blank_is_off() {
-        assert!(parse_facts_export_config(None).unwrap().secret.is_none());
-        assert!(parse_facts_export_config(Some("   "))
-            .unwrap()
-            .secret
-            .is_none());
     }
 
     #[test]
@@ -1653,14 +1350,11 @@ mod tests {
     }
 
     #[test]
-    fn facts_export_and_user_erase_config_debug_hide_the_secret() {
+    fn user_erase_config_debug_hides_the_secret() {
         let secret = "THE-SVC-SECRET-0123456789-abcdefghij";
-        let facts = format!("{:?}", parse_facts_export_config(Some(secret)).unwrap());
-        let erase = format!("{:?}", parse_user_erase_config(Some(secret)).unwrap());
-        for shown in [facts, erase] {
-            assert!(shown.contains("<redacted>"));
-            assert!(!shown.contains(secret));
-        }
+        let shown = format!("{:?}", parse_user_erase_config(Some(secret)).unwrap());
+        assert!(shown.contains("<redacted>"));
+        assert!(!shown.contains(secret));
     }
 
     #[test]
@@ -1791,7 +1485,6 @@ mod tests {
             Byok,
             Byoc,
             InsightsExport,
-            FactsExport,
             ViewsExport,
             UserErase,
             GenomeWrite,
@@ -1801,14 +1494,7 @@ mod tests {
         }
         c.masters.super_secret = Some(sup.clone());
         c.masters.admin_secret = Some(adm.clone());
-        for g in [
-            Byok,
-            Byoc,
-            InsightsExport,
-            FactsExport,
-            ViewsExport,
-            GenomeWrite,
-        ] {
+        for g in [Byok, Byoc, InsightsExport, ViewsExport, GenomeWrite] {
             assert_eq!(c.keys(g), vec![sup.as_str(), adm.as_str()], "{g:?}");
         }
         assert_eq!(c.keys(UserErase), vec![sup.as_str()]);
@@ -1827,14 +1513,12 @@ mod tests {
         c.byok.caller_secret = Some("k".repeat(32));
         c.byoc.caller_secret = Some("c".repeat(32));
         c.insights_export.secret = Some("i".repeat(32));
-        c.facts_export.secret = Some("f".repeat(32));
         c.genome_write.secret = Some("g".repeat(32));
         c.views_export.secret = Some("v".repeat(32));
         for (g, first) in [
             (Byok, "k"),
             (Byoc, "c"),
             (InsightsExport, "i"),
-            (FactsExport, "f"),
             (ViewsExport, "v"),
             (GenomeWrite, "g"),
         ] {

@@ -9,7 +9,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use eros_engine_core::scope::{AffinityScope, IntimateField, MemoryScope, RecallGate};
+use eros_engine_core::scope::{AffinityScope, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
 use eros_engine_llm::model_config::{style_preset, ResolvedModel, StyleKey};
@@ -69,10 +69,25 @@ const STORY_RECALL_K: i32 = 3;
 /// Task key used by all chat handlers. Matches the gateway's task router.
 pub(crate) const CHAT_TASK: &str = "chat_companion";
 
-/// Maximum number of recent messages fetched per turn. This is the fetch size
-/// only: `history_window`'s ladder selects the injected subset from what this
-/// returned and never widens the query.
+/// A group turn's history fetch, the fetch of a 1:1 turn with noise
+/// cancellation off, and the least a 1:1 turn fetches.
 pub(crate) const HISTORY_WINDOW: i64 = 20;
+
+/// Rows a 1:1 reply fetches, for `history_window` to select from when `strip`.
+/// Never below [`HISTORY_WINDOW`], so that a long previous exchange fits.
+/// `history_rows` is the size of the window, but the current row, the previous
+/// exchange as far as the fetch holds it, and at least two prior rows are kept
+/// whatever the number, so more rows than `history_rows` can be sent. Below
+/// [`HISTORY_WINDOW`] the fetch holds spare rows, which can replace an
+/// assistant row the leading-sentence strip emptied; from there up the fetch
+/// equals the window, such a row has no replacement and fewer can be sent.
+fn reply_fetch_rows(history_rows: usize, strip: bool) -> i64 {
+    if strip {
+        HISTORY_WINDOW.max(history_rows as i64)
+    } else {
+        HISTORY_WINDOW
+    }
+}
 
 /// Partition caller traits by a tier's resolved allow-list.
 /// - `allow == None` → no gating: all kept, none dropped.
@@ -792,35 +807,6 @@ fn build_profile_groups(rows: Vec<MemoryRow>) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// The 基础画像 label an intimate field renders under, which the gate's bullet
-/// filter matches.
-fn intimate_label(field: IntimateField) -> &'static str {
-    match field {
-        IntimateField::LoveValues => "感情观",
-        IntimateField::RelationshipHistory => "感情经历",
-        IntimateField::Kinks => "性癖",
-        IntimateField::Interests => "兴趣",
-        IntimateField::EmotionalNeeds => "情感需求",
-        IntimateField::Family => "家庭",
-        IntimateField::FinanceStatus => "经济状况",
-        IntimateField::MentalHealth => "心理健康",
-    }
-}
-
-/// Whether a profile bullet a voice bootstrap froze before v3.3 passes the
-/// recall gate. Only the leading `label：` decides, so a neutral bullet whose
-/// value mentions an intimate label stays.
-pub(crate) fn insight_bullet_allowed(bullet: &str, gate: RecallGate) -> bool {
-    IntimateField::ALL
-        .into_iter()
-        .find(|f| {
-            bullet
-                .strip_prefix(intimate_label(*f))
-                .is_some_and(|rest| rest.starts_with('：'))
-        })
-        .is_none_or(|f| gate.allows(f))
-}
-
 /// The lingering effects of accepted gives on the session's last turns
 /// before `before`, or on its newest turns when `None` (spec
 /// 2026-10-12-given-item-lingering-effects-design.md §5).
@@ -1285,20 +1271,24 @@ pub(crate) async fn build_reply_request_with(
             // prompt, and the model answers whatever comes last (#330). Rows
             // the burst's own turns will see are simply not this turn's
             // context yet.
+            let fetch = reply_fetch_rows(
+                state.model_config.history_rows(),
+                !state.config.chat_noise_cancellation_disabled,
+            );
             let mut rows = chat_repo
-                .history_up_to(session_id, user_message_id, HISTORY_WINDOW)
+                .history_up_to(session_id, user_message_id, fetch)
                 .await?;
             if rows.is_empty() {
                 // Driving row not in this session at all — degrade to
                 // newest-N, matching the pre-anchor behavior for an absent
                 // driving row.
-                rows = chat_repo.history(session_id, HISTORY_WINDOW, 0).await?;
+                rows = chat_repo.history(session_id, fetch, 0).await?;
             }
             // A date opens knowing what was just said: the slots its own rows
             // leave are filled with the parent's, up to and including her
             // accepting reply (spec §5.2).
             if let Some(a) = &turn.activity {
-                let room = HISTORY_WINDOW - rows.len() as i64;
+                let room = fetch - rows.len() as i64;
                 if room > 0 {
                     let mut earlier = chat_repo
                         .history_through(a.session_id, a.started_at.unwrap_or(a.created_at), room)
@@ -1362,21 +1352,6 @@ pub(crate) async fn build_reply_request_with(
         );
     }
 
-    // Spec §4.5 / §4.6: one PK read. Non-fatal — a DB hiccup omits the block
-    // and falls back to the widest window, which is the safe direction.
-    let character_state =
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-            .load(instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    error = %e,
-                    instance_id = %instance_id,
-                    "character_insights load failed; [character_state] omitted"
-                );
-                None
-            });
-
     // The turn's pair compatibility words the user's `fkk`, this turn's and
     // the history rows' (spec 2026-12-05-fkk-and-thrill-moves-design.md §6),
     // as what the user starts reads the pair (spec 2026-12-05-sauna-ladder-
@@ -1385,11 +1360,11 @@ pub(crate) async fn build_reply_request_with(
         eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
             .compatible;
     let user_rows = crate::history_window::user_rows(&history);
-    // Spec §4.6. Order is load-bearing: model_facing_history strips and drops,
-    // the ladder selects from what survived, and echo cancellation runs last so
+    // Order is load-bearing: model_facing_history strips and drops, the
+    // window selects from what survived, and echo cancellation runs last so
     // it keys on exactly the strings the provider receives.
     let injected_history = if let Some(g) = group {
-        // Group turns skip the 1:1 window ladder: the fetch above is already
+        // Group turns skip the 1:1 window: the fetch above is already
         // the window, and select_window would drop this turn's earlier
         // speakers. The noise strip applies to the speaker's own lines only.
         let speakers: std::collections::HashMap<Uuid, Option<Uuid>> = history
@@ -1416,8 +1391,6 @@ pub(crate) async fn build_reply_request_with(
             session_id,
         )
     } else {
-        let filled = crate::history_window::filled_field_count(character_state.as_ref());
-        let extra = crate::history_window::window_extra(filled);
         // Counted before `history` moves into the call. Spec §8 wants both
         // causes of a shortened injection readable per turn, and the strip's
         // drop rate is only recoverable here — `faced` no longer knows which
@@ -1430,17 +1403,20 @@ pub(crate) async fn build_reply_request_with(
         let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
         let stripped_empty = assistant_before - assistant_after;
         let before = faced.len();
-        let selected = crate::history_window::select_window(faced, user_message_id, extra);
+        let selected = crate::history_window::select_window(
+            faced,
+            user_message_id,
+            state.model_config.history_rows(),
+        );
         if stripped_empty > 0 || selected.len() < before {
             tracing::info!(
-                insight_fields = filled,
-                extra,
+                history_rows = state.model_config.history_rows(),
                 stripped_empty,
                 before,
                 after = selected.len(),
                 session_id = %session_id,
                 "injected history shortened by the leading-sentence strip \
-                 and/or the character_insights window ladder"
+                 and/or the history_rows window"
             );
         }
         apply_echo_cancellation(
@@ -1591,25 +1567,6 @@ pub(crate) async fn build_reply_request_with(
         .map(|c| crate::anniversary::anniversary_lines(&c.recurring, today))
         .unwrap_or_default();
 
-    // With the scene director on, the prompt's [character_state] leaves her
-    // place to it (spec 2026-12-03-scene-director-and-secretary-design.md §9);
-    // the history window below still counts the row as loaded.
-    let placeless_state = character_state
-        .as_ref()
-        .filter(|_| state.model_config.scene_director_enabled())
-        .map(crate::pipeline::scene::placeless);
-
-    // CHAT_NOISE_CANCELLATION_DISABLED restores the pre-change prompt shape in
-    // full: the insight lines were the [character_state] addition in that
-    // change, so the flag suppresses them too, not just the strip and the
-    // ladder below. The block's other lines (items, wardrobe, outfit) still
-    // render.
-    let character_state_for_prompt = if state.config.chat_noise_cancellation_disabled {
-        None
-    } else {
-        placeless_state.as_ref().or(character_state.as_ref())
-    };
-
     // Her outfit line: this turn's clothing (the engine's, the plan's), else,
     // with `carry_outfit`, the steward's or an asked outfit from an earlier
     // picture, when this turn has none and asks for none (spec
@@ -1642,7 +1599,6 @@ pub(crate) async fn build_reply_request_with(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state_for_prompt,
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -1666,7 +1622,6 @@ pub(crate) async fn build_reply_request_with(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state_for_prompt,
             plan.nudges,
             now,
             facts.body_state.as_deref(),
@@ -1878,31 +1833,6 @@ pub(crate) async fn build_emotional_system_request(
     let world = fetch_world_context(state, user_id, instance_id, None, false).await;
     let stories = fetch_stories_context(state, user_id, instance_id, None).await;
 
-    // The insight lines follow CHAT_NOISE_CANCELLATION_DISABLED and the scene
-    // director, as on the default path.
-    let character_state = if state.config.chat_noise_cancellation_disabled {
-        None
-    } else {
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
-            .load(instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    error = %e,
-                    instance_id = %instance_id,
-                    "character_insights load failed; [character_state] omitted"
-                );
-                None
-            })
-            .map(|row| {
-                if state.model_config.scene_director_enabled() {
-                    crate::pipeline::scene::placeless(&row)
-                } else {
-                    row
-                }
-            })
-    };
-
     // Her outfit line, as on the default path, the carried outfit always
     // taken when this turn has none (spec 2026-12-04-turn-facts-and-scene-
     // state-design.md §4.5, §6.4, 2026-11-28-wardrobe-steward-design.md §6).
@@ -1929,7 +1859,6 @@ pub(crate) async fn build_emotional_system_request(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state.as_ref(),
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -1948,7 +1877,6 @@ pub(crate) async fn build_emotional_system_request(
             world.as_ref(),
             stories.as_ref(),
             quote,
-            character_state.as_ref(),
             now,
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
@@ -2096,7 +2024,6 @@ mod tests {
     use crate::routes::companion::testutil::seed_persona_instance;
     use crate::view_context::tests::{seed_view, views_state};
     use eros_engine_core::views::Level;
-    use eros_engine_store::human_insight::{project_profile, HumanInsightRepo};
     use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
     use sqlx::PgPool;
 
@@ -3201,85 +3128,6 @@ mod tests {
         }
     }
 
-    // ─── recall gate: 基础画像 bullets (spec 2026-10-27 §2.4) ──────────
-
-    #[test]
-    fn insight_bullet_allowed_matches_the_leading_label_only() {
-        let s = RecallGate::STRANGER;
-        assert!(!insight_bullet_allowed("性癖：束缚", s));
-        assert!(!insight_bullet_allowed("感情观：慢热", s));
-        assert!(insight_bullet_allowed("职业：设计师", s));
-        assert!(insight_bullet_allowed("职业：性癖研究员", s));
-        let chem2 = RecallGate {
-            bond_tier: 1,
-            chem_tier: 2,
-        };
-        assert!(insight_bullet_allowed("感情观：慢热", chem2));
-        assert!(!insight_bullet_allowed("感情经历：单身两年", chem2));
-    }
-
-    #[test]
-    fn gated_full_bullets_unlock_field_by_field() {
-        let full = [
-            "职业：设计师",
-            "教育：美院",
-            "学历：本科·在读",
-            "MBTI：INFP",
-            "意识形态：偏自由派",
-            "感情观：慢热",
-            "感情经历：单身两年",
-            "兴趣：登山、摄影",
-            "情感需求：被理解",
-            "家庭：独生女，父母在杭州",
-            "经济状况：攒钱中",
-            "性癖：束缚、角色扮演",
-            "心理健康：长期失眠",
-            "作息：夜猫子",
-            "社交模式：小圈子聚会",
-            "性格特质：温柔",
-            "未来计划：想开工作室",
-        ];
-        let keep = |g: RecallGate| -> Vec<&str> {
-            full.into_iter()
-                .filter(|b| insight_bullet_allowed(b, g))
-                .collect()
-        };
-        let neutral = [
-            "职业：设计师",
-            "教育：美院",
-            "学历：本科·在读",
-            "MBTI：INFP",
-            "意识形态：偏自由派",
-            "作息：夜猫子",
-            "社交模式：小圈子聚会",
-            "性格特质：温柔",
-            "未来计划：想开工作室",
-        ];
-        assert_eq!(keep(RecallGate::STRANGER), neutral);
-        assert_eq!(
-            keep(RecallGate {
-                bond_tier: 5,
-                chem_tier: 5
-            }),
-            full
-        );
-        let mid = keep(RecallGate {
-            bond_tier: 3,
-            chem_tier: 4,
-        });
-        for present in [
-            "性癖：束缚、角色扮演",
-            "感情经历：单身两年",
-            "家庭：独生女，父母在杭州",
-            "兴趣：登山、摄影",
-        ] {
-            assert!(mid.contains(&present), "{present}");
-        }
-        assert!(!mid
-            .iter()
-            .any(|b| b.starts_with("经济状况：") || b.starts_with("心理健康：")));
-    }
-
     // ─── audit_from_event ───────────────────────────────────────────────
 
     #[test]
@@ -4363,9 +4211,9 @@ mod tests {
             .is_none());
     }
 
-    // ─── build_reply_request: history window ladder (spec §4.6) ─────────
+    // ─── build_reply_request: history window ────────────────────────────
 
-    fn ladder_test_persona(
+    fn window_test_persona(
         instance_id: Uuid,
         owner: Uuid,
     ) -> eros_engine_core::persona::CompanionPersona {
@@ -4389,7 +4237,7 @@ mod tests {
         }
     }
 
-    fn ladder_test_affinity(
+    fn window_test_affinity(
         session_id: Uuid,
         user_id: Uuid,
         instance_id: Uuid,
@@ -4420,15 +4268,12 @@ mod tests {
         }
     }
 
-    /// A fully-populated `character_insights` row narrows the injected window
-    /// to the current turn plus the previous exchange (spec §4.6: filled=10 ⇒
-    /// extra=0; the seeded shape below alternates strictly, so that previous
-    /// exchange is exactly its usual 2 rows). Twelve rows are seeded — six
-    /// alternating assistant/user exchanges — so the pre-ladder window
-    /// (17-ish under the old fixed-20 behaviour, here capped by the 12
-    /// actually seeded) is provably wider than what survives selection.
+    /// The default `history_rows` sends the current turn plus the previous
+    /// exchange (the seeded shape below alternates strictly, so that exchange is
+    /// 2 rows). Twelve rows are seeded, six alternating assistant/user
+    /// exchanges, so the fetch is provably wider than what survives selection.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_full_insight_row_thins_the_injected_window(pool: sqlx::PgPool) {
+    async fn the_default_window_is_the_previous_exchange_and_the_current_row(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = make_session(&pool, owner, Some(instance_id)).await;
@@ -4440,7 +4285,7 @@ mod tests {
         //
         // a4's content is deliberately made byte-identical to a5's (the
         // OUTSIDE-window copy vs. the INSIDE-window copy — a5 is the
-        // assistant reply kept by the ladder, a4 is not). This pins the
+        // assistant reply kept by the window, a4 is not). This pins the
         // ordering requirement: under the correct order (select, then
         // cancel) a4 is never selected, so cancellation never sees the
         // duplicate and a5 survives untouched. Under the wrong order
@@ -4480,29 +4325,6 @@ mod tests {
         }
         let user_message_id = *user_message_ids.last().unwrap();
 
-        // character_insights: all ten fields populated ⇒ filled_field_count=10
-        // ⇒ window_extra=0 ⇒ select_window keeps just the previous exchange
-        // (found by role/structure, not a flat budget) plus the current
-        // turn (found by identity).
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let state = crate::routes::companion::test_state(pool.clone());
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -4527,7 +4349,7 @@ mod tests {
                 audit: None,
                 tier: None,
                 // MemoryScope::None ⇒ no Voyage call: this test is about the
-                // history-window ladder, not memory recall.
+                // history window, not memory recall.
                 memory_scope: MemoryScope::None,
                 affinity_scope: Default::default(),
                 quote: Default::default(),
@@ -4535,8 +4357,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -4561,7 +4383,7 @@ mod tests {
         .expect("build_reply_request succeeds");
 
         // system + 3: the current turn plus the previous exchange (its user
-        // message and the assistant's reply to it). Without the ladder this
+        // message and the assistant's reply to it). Without the window this
         // would carry all 12 seeded rows plus system.
         //
         // NOTE: this length assertion alone does NOT discriminate the
@@ -4577,8 +4399,7 @@ mod tests {
         assert_eq!(
             req.messages.len(),
             4,
-            "a fully-populated character_insights row must narrow the window \
-             to system + current turn + previous exchange: {:?}",
+            "the default window is system + current turn + previous exchange: {:?}",
             req.messages
         );
         assert_eq!(req.messages[0].role, "system");
@@ -4660,9 +4481,9 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
+            affinity: window_test_affinity(session_id, owner, instance_id),
             // No persona timezone ⇒ the persona clock falls back to the user's.
-            persona: ladder_test_persona(instance_id, owner),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -4761,8 +4582,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -5010,8 +4831,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(member, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(member, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
@@ -5124,8 +4945,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(member, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(member, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 1,
                 hours_since_last_message: 0.1,
@@ -5180,19 +5001,18 @@ mod tests {
     /// just `model_facing_history`'s `strip` parameter in isolation
     /// (`strip_false_leaves_assistant_rows_whole` already pins that in
     /// unit): with the flag on, `build_reply_request` must skip BOTH the
-    /// leading-sentence strip and the character_insights-driven ladder, even
-    /// against a fully-populated character_insights row that would
-    /// otherwise narrow the window to 3. This is the rollback path that
+    /// leading-sentence strip and the `history_rows` window, which would
+    /// otherwise narrow the injection to 3. This is the rollback path that
     /// does not need a rebuild, so it has to be known-working, not just
     /// assumed from the unit-level test.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn chat_noise_cancellation_disabled_bypasses_strip_and_ladder(pool: sqlx::PgPool) {
+    async fn chat_noise_cancellation_disabled_bypasses_strip_and_history_rows(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = make_session(&pool, owner, Some(instance_id)).await;
 
-        // Same twelve-row shape as the ladder test, but with no duplicate
-        // content — this test is about the flag bypassing strip + ladder,
+        // Same twelve-row shape as the default-window test, but with no duplicate
+        // content — this test is about the flag bypassing strip + window,
         // not about echo cancellation.
         let mut user_message_ids = Vec::with_capacity(6);
         for i in 0..6i64 {
@@ -5221,28 +5041,6 @@ mod tests {
         }
         let user_message_id = *user_message_ids.last().unwrap();
 
-        // Same fully-populated character_insights row as the ladder test —
-        // if the flag failed to bypass the ladder, this would narrow the
-        // window to system + 3, exactly like that test.
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.config.chat_noise_cancellation_disabled = true;
         let plan = ActionPlan {
@@ -5253,9 +5051,8 @@ mod tests {
             context_hints: vec![],
             reply_mode: None,
             nudges: Default::default(),
-            // Plan-carried outfit (spec §3.5): never part of the pre-noise-
-            // cancellation shape the flag restores, so it must survive even
-            // with the flag on — unlike the character_insights-driven lines.
+            // Plan-carried outfit (spec §3.5): never part of what the flag
+            // turns off, so it must survive even with the flag on.
             clothing: Some("米色开衫".into()),
             image_caption: None,
             image_ref: eros_engine_core::types::ImageRef::Face,
@@ -5277,8 +5074,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -5302,13 +5099,12 @@ mod tests {
         .await
         .expect("build_reply_request succeeds");
 
-        // system + all 12 seeded rows — the ladder never ran, so the fully-
-        // populated character_insights row (which would otherwise narrow
-        // this to system + 3) has no effect.
+        // system + all 12 seeded rows — the window never ran, which would
+        // otherwise narrow this to system + 3.
         assert_eq!(
             req.messages.len(),
             13,
-            "CHAT_NOISE_CANCELLATION_DISABLED must skip the ladder entirely: {:?}",
+            "CHAT_NOISE_CANCELLATION_DISABLED must skip the window entirely: {:?}",
             req.messages
         );
         // The first injected row (a0, chronologically oldest) must still
@@ -5321,28 +5117,10 @@ mod tests {
             req.messages
         );
 
-        // The flag restores the pre-[character_state] prompt shape for the
-        // character_insights-driven lines specifically: with a fully-
-        // populated character_insights row present (seeded above via
-        // apply_extraction), none of its four surfaced fields may leak into
-        // the system prompt.
+        // The outfit line is plan-carried (ActionPlan.clothing), so the flag
+        // leaves it in (spec §3.5).
         assert_eq!(req.messages[0].role, "system");
         let system_prompt = &req.messages[0].content;
-        for insight_value in [
-            "连轴转了两周", // current_situation → 现在的状况
-            "策展人",       // occupation → 在做的工作
-            "公司",         // location → 人在哪
-            "妹妹在读高三", // relationships → 提过的人
-        ] {
-            assert!(
-                !system_prompt.contains(insight_value),
-                "CHAT_NOISE_CANCELLATION_DISABLED must suppress \
-                 [character_state]'s four character_insights lines: {system_prompt:?}",
-            );
-        }
-        // The outfit line is plan-carried (ActionPlan.clothing), never part
-        // of the pre-noise-cancellation shape the flag restores (spec §3.5),
-        // so it survives even though the four insight lines above do not.
         assert!(
             system_prompt.contains("- 此刻的穿着：米色开衫"),
             "a plan-carried outfit line must survive \
@@ -5747,8 +5525,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 12,
                 hours_since_last_message: 0.1,
@@ -5818,27 +5596,6 @@ mod tests {
             .unwrap();
         }
 
-        // Fully-populated character_insights ⇒ extra=0 ⇒ the thinnest rung:
-        // even here, everything injected must be at-or-before the driving row.
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let state = crate::routes::companion::test_state(pool.clone());
         let (plan, input) = anchored_window_input(
             session_id,
@@ -5875,17 +5632,16 @@ mod tests {
             "rows newer than the driving row must not enter its window: {:?}",
             req.messages
         );
-        // Anchored fetch + the thinnest rung: system + previous exchange +
+        // Anchored fetch + the default window: system + previous exchange +
         // driving row, exactly as if the burst never happened.
         assert_eq!(req.messages.len(), 4, "{:?}", req.messages);
         assert_eq!(req.messages[1].content, "第4轮用户消息");
     }
 
     /// Same inversion inside the newest-N fetch: the driving row is still in
-    /// the window, but newer burst rows follow it and a sparse
-    /// character_insights row (extra>0) would spend budget on them from the
-    /// newest end. Causal consistency must hold here too, not only in the
-    /// buried-past-N shape.
+    /// the window, but newer burst rows follow it and a wide
+    /// window would spend budget on them from the newest end. Causal
+    /// consistency must hold here too, not only in the buried-past-N shape.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn newer_in_window_rows_never_trail_the_driving_row(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
@@ -5936,10 +5692,9 @@ mod tests {
             .unwrap();
         }
 
-        // NO character_insights row: filled=0 ⇒ extra=14, the widest rung —
-        // the budget would otherwise pull the burst rows in from the newest
-        // end.
-        let state = crate::routes::companion::test_state(pool.clone());
+        // A window wide enough to pull the burst rows in from the newest end.
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(rows_config(17));
         let (plan, input) = anchored_window_input(
             session_id,
             owner,
@@ -5974,6 +5729,272 @@ mod tests {
             "rows newer than the driving row must not enter its window: {:?}",
             req.messages
         );
+    }
+
+    // ─── `[tasks.chat_companion] history_rows` ────────────────────────────
+
+    fn rows_config(n: u32) -> eros_engine_llm::model_config::ModelConfig {
+        eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[tasks.chat_companion]\nhistory_rows = {n}\n"
+        ))
+        .unwrap()
+    }
+
+    fn rows_state(pool: &PgPool, n: u32) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(rows_config(n));
+        state
+    }
+
+    /// One row per entry of `roles`, a second apart, each with its own text and
+    /// each assistant row two sentences long. Returns the last row's id and the
+    /// rows as a request carries them unstripped.
+    async fn seed_rows(
+        pool: &PgPool,
+        session_id: Uuid,
+        roles: &[&'static str],
+    ) -> (Uuid, Vec<(&'static str, String)>) {
+        let mut last = Uuid::nil();
+        let mut rows = Vec::new();
+        for (i, &role) in roles.iter().enumerate() {
+            let content = match role {
+                "assistant" => format!("唔。这是第{i}条回复，够长不会被吃空。"),
+                _ => format!("第{i}条用户消息"),
+            };
+            last = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, $2, $3, '2026-01-01T00:00:00Z'::timestamptz \
+                                     + make_interval(secs => $4::float8)) RETURNING id",
+            )
+            .bind(session_id)
+            .bind(role)
+            .bind(&content)
+            .bind(i as f64)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            rows.push((role, content));
+        }
+        (last, rows)
+    }
+
+    /// `n` alternating rows, the last a `user` row.
+    fn alternating(n: usize) -> Vec<&'static str> {
+        (0..n)
+            .map(|i| {
+                if (n - i) % 2 == 1 {
+                    "user"
+                } else {
+                    "assistant"
+                }
+            })
+            .collect()
+    }
+
+    /// The rows as the window sends them: assistant rows without their first
+    /// sentence.
+    fn stripped(rows: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
+        rows.iter()
+            .map(|(role, text)| (*role, text.trim_start_matches("唔。").to_string()))
+            .collect()
+    }
+
+    /// The rows of the reply request behind the system message.
+    async fn sent_rows(
+        state: &AppState,
+        (owner, instance_id, session_id, user_message_id): (Uuid, Uuid, Uuid, Uuid),
+    ) -> Vec<(String, String)> {
+        let (plan, input) =
+            anchored_window_input(session_id, owner, instance_id, user_message_id, "现在这条");
+        let (req, _tags) = build_reply_request(
+            state,
+            &input,
+            &plan,
+            session_id,
+            owner,
+            instance_id,
+            user_message_id,
+            &crate::prompt::NowContext::default(),
+            false,
+            &TurnFacts::default(),
+        )
+        .await
+        .expect("build_reply_request succeeds");
+        assert_eq!(req.messages[0].role, "system");
+        req.messages[1..]
+            .iter()
+            .map(|m| (m.role.clone(), m.content.clone()))
+            .collect()
+    }
+
+    fn owned(rows: Vec<(&'static str, String)>) -> Vec<(String, String)> {
+        rows.into_iter()
+            .map(|(role, text)| (role.to_string(), text))
+            .collect()
+    }
+
+    /// A 1:1 session holding `roles`: the turn driven by its last row, and the
+    /// rows as seeded.
+    async fn rows_turn(
+        pool: &PgPool,
+        roles: &[&'static str],
+    ) -> ((Uuid, Uuid, Uuid, Uuid), Vec<(&'static str, String)>) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, owner).await;
+        let session_id = make_session(pool, owner, Some(instance_id)).await;
+        let (user_message_id, rows) = seed_rows(pool, session_id, roles).await;
+        ((owner, instance_id, session_id, user_message_id), rows)
+    }
+
+    #[test]
+    fn the_reply_fetch_follows_history_rows_above_twenty() {
+        assert_eq!(reply_fetch_rows(3, true), 20);
+        assert_eq!(reply_fetch_rows(20, true), 20);
+        assert_eq!(reply_fetch_rows(25, true), 25);
+        assert_eq!(reply_fetch_rows(60, true), 60);
+        assert_eq!(reply_fetch_rows(3, false), 20);
+        assert_eq!(reply_fetch_rows(40, false), 20);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_configured_history_rows_is_the_number_sent(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(12)).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 7), turn).await,
+            owned(stripped(&rows[5..]))
+        );
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 60), turn).await,
+            owned(stripped(&rows))
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_previous_exchange_is_kept_whole_past_the_number(pool: sqlx::PgPool) {
+        let roles = [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "assistant",
+            "user",
+        ];
+        let (turn, rows) = rows_turn(&pool, &roles).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 1), turn).await,
+            owned(stripped(&rows[2..]))
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_value_above_twenty_widens_the_fetch(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(30)).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 25), turn).await,
+            owned(stripped(&rows[5..]))
+        );
+        let state = crate::routes::companion::test_state(pool.clone());
+        assert_eq!(sent_rows(&state, turn).await, owned(stripped(&rows[27..])));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn noise_cancellation_off_sends_the_fixed_twenty(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(30)).await;
+        let twenty = owned(rows[10..].to_vec());
+        let mut wide = rows_state(&pool, 40);
+        wide.config.chat_noise_cancellation_disabled = true;
+        assert_eq!(sent_rows(&wide, turn).await, twenty);
+        let mut default = crate::routes::companion::test_state(pool.clone());
+        default.config.chat_noise_cancellation_disabled = true;
+        assert_eq!(sent_rows(&default, turn).await, twenty);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_keeps_its_own_window(pool: sqlx::PgPool) {
+        use crate::pipeline::group::GroupSpeakerView;
+        use std::collections::HashMap;
+
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let member = make_session(&pool, owner, Some(instance_id)).await;
+        let other_instance = seed_persona_instance(&pool, owner).await;
+        let other = make_session(&pool, owner, Some(other_instance)).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut u2 = Uuid::nil();
+        for (i, (role, content, speaker)) in [
+            ("user", "早", None),
+            ("assistant", "唔。早呀", Some(member)),
+            ("user", "去哪爬", None),
+            ("assistant", "我想去香山", Some(other)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages \
+                   (session_id, role, content, sent_at, user_message_id, speaker_session_id) \
+                 VALUES ($1, $2, $3, '2026-01-01T00:00:00Z'::timestamptz \
+                                     + make_interval(secs => $4::float8), $5, $6) \
+                 RETURNING id",
+            )
+            .bind(group)
+            .bind(role)
+            .bind(content)
+            .bind(i as f64)
+            .bind((role == "assistant").then_some(u2))
+            .bind(speaker)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if role == "user" {
+                u2 = id;
+            }
+        }
+        let view = GroupSpeakerView {
+            group_session_id: group,
+            speaker_session_id: member,
+            names: HashMap::from([(member, "小美".to_string()), (other, "阿哲".to_string())]),
+            block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+            reactions: String::new(),
+        };
+        let (plan, input) = anchored_window_input(member, owner, instance_id, u2, "去哪爬");
+        let mut sent = Vec::new();
+        for state in [
+            rows_state(&pool, 1),
+            crate::routes::companion::test_state(pool.clone()),
+        ] {
+            let (req, _tags) = build_reply_request_with(
+                &state,
+                &input,
+                &plan,
+                member,
+                owner,
+                instance_id,
+                u2,
+                &crate::prompt::NowContext::default(),
+                false,
+                &TurnFacts::default(),
+                Some(&view),
+                eros_engine_core::tone::Tone::Default,
+                true,
+            )
+            .await
+            .expect("build_reply_request_with succeeds");
+            sent.push(
+                req.messages[1..]
+                    .iter()
+                    .map(|m| (m.role.clone(), m.content.clone()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(sent[0].len(), 4, "{:?}", sent[0]);
+        assert_eq!(sent[0], sent[1]);
     }
 
     #[test]
@@ -6094,8 +6115,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 3,
                 hours_since_last_message: 0.1,
@@ -6502,7 +6523,7 @@ mod tests {
             action_response: None,
             refusal_free: false,
         };
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
+        let mut affinity = window_test_affinity(session_id, owner, instance_id);
         if let Some(v) = turn.axes {
             affinity.warmth = v;
             affinity.trust = v;
@@ -6510,7 +6531,7 @@ mod tests {
             affinity.intimacy = v;
             affinity.tension = v;
         }
-        let mut persona = ladder_test_persona(instance_id, owner);
+        let mut persona = window_test_persona(instance_id, owner);
         if turn.met_a_month_ago {
             persona.genome.art_metadata = serde_json::json!({ "birthday": "10-30" });
         }
@@ -7131,89 +7152,6 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_old_profile_no_longer_renders(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let user_message_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', '你好') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let insights = serde_json::json!({ "occupation": "工程师", "kinks": ["束缚"] });
-        HumanInsightRepo { pool: &pool }
-            .replace_profile(owner, &project_profile(&insights))
-            .await
-            .unwrap();
-
-        let plan = ActionPlan {
-            action_type: eros_engine_core::types::ActionType::ReplyText,
-            reply_style: eros_engine_core::types::ReplyStyle::Neutral,
-            affinity_deltas: Default::default(),
-            energy_cost: 0.0,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: Default::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: eros_engine_core::types::ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
-        affinity.warmth = 0.7;
-        affinity.trust = 0.7;
-        affinity.intrigue = 0.7;
-        affinity.intimacy = 0.7;
-        affinity.tension = 0.7;
-        let input = DecisionInput {
-            event: Event::UserMessage {
-                content: "你好".into(),
-                message_id: user_message_id,
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: MemoryScope::InsightsOnly,
-                affinity_scope: Default::default(),
-                quote: Default::default(),
-                action: None,
-                outfit: None,
-                fkk: false,
-            },
-            affinity,
-            persona: ladder_test_persona(instance_id, owner),
-            signals: eros_engine_core::types::ConversationSignals {
-                message_count: 1,
-                hours_since_last_message: 0.1,
-                ghost_streak: 0,
-                hours_since_last_ghost: None,
-            },
-        };
-        let (req, _tags) = build_reply_request(
-            &views_state(pool.clone()),
-            &input,
-            &plan,
-            session_id,
-            owner,
-            instance_id,
-            user_message_id,
-            &crate::prompt::NowContext::default(),
-            false,
-            &TurnFacts::default(),
-        )
-        .await
-        .expect("build_reply_request succeeds");
-        let system = &req.messages[0].content;
-        for gone in ["基础画像", "工程师", "束缚"] {
-            assert!(!system.contains(gone), "{gone}: {system}");
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn limits_reach_a_stranger_whole(pool: PgPool) {
         let system = relationship_turn_system(
             &pool,
@@ -7829,8 +7767,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 3,
                 hours_since_last_message: 0.1,
@@ -8121,55 +8059,6 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn emotional_request_honours_the_noise_cancellation_switch(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({ "current_situation": "SITUATION-X" }),
-            )
-            .await
-            .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        let on = emotional_request(
-            &state,
-            session_id,
-            owner,
-            instance_id,
-            driving,
-            "在吗",
-            MemoryScope::default(),
-        )
-        .await;
-        assert!(
-            on.messages[0].content.contains("SITUATION-X"),
-            "{}",
-            on.messages[0].content
-        );
-
-        state.config.chat_noise_cancellation_disabled = true;
-        let off = emotional_request(
-            &state,
-            session_id,
-            owner,
-            instance_id,
-            driving,
-            "在吗",
-            MemoryScope::default(),
-        )
-        .await;
-        assert!(
-            !off.messages[0].content.contains("SITUATION-X"),
-            "{}",
-            off.messages[0].content
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn emotional_system_request_holds_the_system_message_alone(pool: PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
@@ -8218,8 +8107,8 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
-            persona: ladder_test_persona(instance_id, owner),
+            affinity: window_test_affinity(session_id, owner, instance_id),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
@@ -8274,7 +8163,7 @@ mod tests {
             action_response: Some(response),
             refusal_free: false,
         };
-        let mut persona = ladder_test_persona(instance_id, owner);
+        let mut persona = window_test_persona(instance_id, owner);
         persona.genome.tip_personality = tip_personality.map(str::to_string);
         let input = DecisionInput {
             event: Event::UserMessage {
@@ -8290,7 +8179,7 @@ mod tests {
                 outfit: None,
                 fkk: false,
             },
-            affinity: ladder_test_affinity(session_id, owner, instance_id),
+            affinity: window_test_affinity(session_id, owner, instance_id),
             persona,
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
@@ -8427,7 +8316,7 @@ mod tests {
         content: &str,
         action: Option<eros_engine_core::types::UserAction>,
     ) -> DecisionInput {
-        let mut affinity = ladder_test_affinity(session_id, owner, instance_id);
+        let mut affinity = window_test_affinity(session_id, owner, instance_id);
         (affinity.intimacy, affinity.tension) = (0.7, 0.7);
         assert_eq!(affinity.chem_tier(), 4);
         DecisionInput {
@@ -8445,7 +8334,7 @@ mod tests {
                 fkk: false,
             },
             affinity,
-            persona: ladder_test_persona(instance_id, owner),
+            persona: window_test_persona(instance_id, owner),
             signals: eros_engine_core::types::ConversationSignals {
                 message_count: 2,
                 hours_since_last_message: 0.1,
@@ -8792,144 +8681,5 @@ mod tests {
         .expect("build_emotional_system_request succeeds");
         assert_eq!(system_only.messages.len(), 1, "{:?}", system_only.messages);
         assert_eq!(system_only.messages[0].content, full.messages[0].content);
-    }
-
-    // ─── [character_state] with the scene director on (spec
-    // 2026-12-03-scene-director-and-secretary-design.md §9) ───
-
-    /// A test state with the scene director configured when `director`.
-    fn director_state(pool: &PgPool, director: bool) -> AppState {
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        if director {
-            state.model_config = std::sync::Arc::new(
-                eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                    "[tasks.pde_scene]\nmodel = \"director\"\nfilter_prompt = \"PLACE\"\n",
-                )
-                .unwrap(),
-            );
-        }
-        state
-    }
-
-    /// A `character_insights` row of seven filled fields, the history ladder's
-    /// full-enough mark, that carries the four `[character_state]` lines:
-    /// `现在的状况` 连轴转了两周, `在做的工作` 策展人, `人在哪` 公司,
-    /// `提过的人` 妹妹在读高三. Without its two place fields it would fall
-    /// below the mark.
-    async fn seed_character_state(pool: &PgPool, instance_id: Uuid) {
-        eros_engine_store::character_insight::CharacterInsightRepo { pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-    }
-
-    /// The two lines the director owns are in `system` only without it; the
-    /// other two are there either way.
-    fn assert_character_state_lines(system: &str, director: bool) {
-        for (line, kept) in [
-            ("- 现在的状况：连轴转了两周", !director),
-            ("- 人在哪：公司", !director),
-            ("- 在做的工作：策展人", true),
-            ("- 提过的人：妹妹在读高三", true),
-        ] {
-            assert_eq!(
-                system.contains(line),
-                kept,
-                "{line} with the director {}: {system}",
-                if director { "on" } else { "off" }
-            );
-        }
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_director_drops_two_character_state_lines(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let mut driving = Uuid::nil();
-        for i in 0..6i64 {
-            emotional_row(
-                &pool,
-                session_id,
-                "assistant",
-                &format!("唔。这是第{i}轮回复，够长不会被吃空。"),
-                (2 * i) as f64,
-                None,
-            )
-            .await;
-            driving = emotional_row(
-                &pool,
-                session_id,
-                "user",
-                &format!("第{i}轮用户消息"),
-                (2 * i + 1) as f64,
-                None,
-            )
-            .await;
-        }
-        seed_character_state(&pool, instance_id).await;
-
-        let (plan, input) =
-            anchored_window_input(session_id, owner, instance_id, driving, "第5轮用户消息");
-        let mut windows = Vec::new();
-        for director in [true, false] {
-            let state = director_state(&pool, director);
-            let (req, _tags) = build_reply_request(
-                &state,
-                &input,
-                &plan,
-                session_id,
-                owner,
-                instance_id,
-                driving,
-                &crate::prompt::NowContext::default(),
-                false,
-                &TurnFacts::default(),
-            )
-            .await
-            .expect("build_reply_request succeeds");
-            assert_character_state_lines(&req.messages[0].content, director);
-            windows.push(req.messages.len());
-        }
-        // The window still counts the row as loaded: seven fields filled
-        // leave the system message, the current turn and the previous
-        // exchange, with the director on as off.
-        assert_eq!(windows, [4, 4]);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_director_drops_them_on_the_erotic_path_too(pool: PgPool) {
-        let owner = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, owner).await;
-        let session_id = make_session(&pool, owner, Some(instance_id)).await;
-        let driving = emotional_row(&pool, session_id, "user", "想你了", 0.0, None).await;
-        seed_character_state(&pool, instance_id).await;
-
-        for director in [true, false] {
-            let state = director_state(&pool, director);
-            let req = erotic_reply_request(
-                &state,
-                session_id,
-                owner,
-                instance_id,
-                driving,
-                "想你了",
-                None,
-                true,
-            )
-            .await;
-            assert_character_state_lines(&req.messages[0].content, director);
-        }
     }
 }

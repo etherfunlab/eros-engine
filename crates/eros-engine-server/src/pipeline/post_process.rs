@@ -6,10 +6,7 @@
 //! memory,insight}.rs` with these OSS-specific changes:
 //!
 //! - All DB writes go through `eros-engine-store` repos (`AffinityRepo`,
-//!   `MemoryRepo`, `InsightEventRepo`, `ChatRepo`) instead of inline
-//!   `sqlx::query`.
-//! - Insight extraction (`extract_insights`) distils the turn's facts into the
-//!   user's fact ledger; the audit trail lands in `human_insights_events`.
+//!   `MemoryRepo`, `ChatRepo`) instead of inline `sqlx::query`.
 //! - Ghost-streak reset on Reply/Proactive happens in the orchestrator
 //!   (`pipeline::run`) before this function is spawned, since the store
 //!   crate's `AffinityRepo::persist_with_event` deliberately does not
@@ -19,24 +16,11 @@ use uuid::Uuid;
 
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{ActionPlan, ActionType, Event};
-use eros_engine_llm::model_config::ModelConfig;
-use eros_engine_llm::openrouter::{ChatMessage, ChatRequest, OpenRouterClient};
+use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::AffinityRepo;
-use eros_engine_store::character_insight::{
-    existing_as_extraction_json as character_existing_json, CharacterInsightEventInsert,
-    CharacterInsightEventRepo, CharacterInsightRepo,
-};
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::events::EventRepo;
-use eros_engine_store::human_fact::{FactInput, FactSource, HumanFactRepo};
-use eros_engine_store::insight::{InsightEventInsert, InsightEventRepo};
 use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
-use eros_engine_store::profile_state::{ProfileStateRepo, REBUILD_K};
-use eros_engine_store::user_insight::{
-    existing_as_extraction_json as user_existing_json, UserInsightEventInsert,
-    UserInsightEventRepo, UserInsightRepo,
-};
-use eros_engine_store::{existing_keys, parse_error_payload};
 
 use super::scene::{self, SecretaryTurn};
 use crate::state::AppState;
@@ -215,11 +199,11 @@ pub async fn run_with(
         _ => None,
     };
 
-    // The marker rides the user text into every consumer below — the insight
-    // extractors, the memory write, the affinity eval and the scene secretary's
-    // user line — so an action-only turn is never empty to them (spec
-    // 2026-10-05 §5.3). It names the plain action, with no `fkk` suffix: they
-    // keep what she did with the user, not how undressed the two were.
+    // The marker rides the user text into every consumer below — the memory
+    // write, the affinity eval and the scene secretary's user line — so an
+    // action-only turn is never empty to them (spec 2026-10-05 §5.3). It names
+    // the plain action, with no `fkk` suffix: they keep what she did with the
+    // user, not how undressed the two were.
     let (user_msg, user_message_id, action_turn, button_turn) = match &event {
         Event::UserMessage {
             content,
@@ -258,29 +242,6 @@ pub async fn run_with(
         _ => eros_engine_core::scope::AffinityScope::default(),
     };
     let client_id = client_id_from_event(&event);
-
-    let fut_insight = async {
-        // A button-only turn's user line is the engine's own marker: it says
-        // nothing of the user that a ledger should keep (spec 2026-12-21-
-        // rebuild-selection-two-calls-and-button-only-turns-design.md §3).
-        if button_turn {
-            return;
-        }
-        for m in &produced {
-            if !user_msg.is_empty() && !m.full_text.is_empty() {
-                extract_insights(
-                    &state,
-                    session_id,
-                    user_id,
-                    m.message_id,
-                    &user_msg,
-                    &m.full_text,
-                    client_id.as_deref(),
-                )
-                .await;
-            }
-        }
-    };
 
     let fut_memory = async {
         if !on_date && should_write_user_turn(&user_msg, &produced) {
@@ -328,42 +289,6 @@ pub async fn run_with(
             woken,
         )
         .await;
-    };
-
-    let fut_character_insight = async {
-        for m in &produced {
-            if !user_msg.is_empty() && !m.full_text.is_empty() {
-                extract_character_insights(
-                    &state,
-                    session_id,
-                    session_id,
-                    instance_id,
-                    m.message_id,
-                    &user_msg,
-                    &m.full_text,
-                    client_id.as_deref(),
-                )
-                .await;
-            }
-        }
-    };
-
-    let fut_user_insight = async {
-        for m in &produced {
-            if !user_msg.is_empty() && !m.full_text.is_empty() {
-                extract_user_insights(
-                    &state,
-                    session_id,
-                    session_id,
-                    instance_id,
-                    m.message_id,
-                    &user_msg,
-                    &m.full_text,
-                    client_id.as_deref(),
-                )
-                .await;
-            }
-        }
     };
 
     // A picture the reply model was handed is described here, once, now that
@@ -501,11 +426,8 @@ pub async fn run_with(
     };
 
     tokio::join!(
-        fut_insight,
         fut_memory,
         fut_affinity,
-        fut_character_insight,
-        fut_user_insight,
         fut_scene,
         fut_reaction,
         fut_signal,
@@ -846,10 +768,8 @@ async fn persist_affinity(
 
 /// One group speaker's output for post-process.
 pub struct GroupSpoken {
-    /// The speaker's member session: its archive ends this speaker's insight
-    /// writes.
+    /// The speaker's member session.
     pub speaker_session_id: Uuid,
-    pub instance_id: Uuid,
     pub name: String,
     pub produced: Vec<ProducedMessage>,
 }
@@ -908,14 +828,12 @@ fn group_relationship_memory_content(user_msg: &str) -> String {
 }
 
 /// Post-process for a group turn: no affinity, no feeling clause, no ghost
-/// streak. The user's line is embedded once and written to every seated
-/// member's relationship layer and to no shared row; human_insights runs once;
-/// character/user insights run per speaker, and each writes only while the
-/// speaker's member session is live. With a `reaction` turn, every seated
-/// member rolls for an emoji on the user's message (spec 2026-12-07-group-
-/// seven-members-and-group-chat-reaction-design.md §5). Last, the views reader
-/// runs when a batch of the user's lines waits (spec 2026-12-24-insight-3-0-
-/// views-design.md §6.3).
+/// streak. A group turn leaves the user's line in every seated member's
+/// relationship layer, embedded once and written to no shared row, and each
+/// member's roll for an emoji on the user's message when there is a `reaction`
+/// turn (spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+/// §5). Last, the views reader runs when a batch of the user's lines waits
+/// (spec 2026-12-24-insight-3-0-views-design.md §6.3).
 pub async fn run_group(
     state: AppState,
     group_session_id: Uuid,
@@ -961,67 +879,6 @@ pub async fn run_group(
         }
     };
 
-    let fut_human = async {
-        let replies: Vec<String> = spoken
-            .iter()
-            .flat_map(|s| {
-                s.produced
-                    .iter()
-                    .filter(|m| !m.full_text.is_empty())
-                    .map(move |m| format!("{}：{}", s.name, m.full_text))
-            })
-            .collect();
-        let last_id = spoken
-            .iter()
-            .flat_map(|s| s.produced.iter())
-            .last()
-            .map(|m| m.message_id);
-        if let (false, Some(message_id)) = (replies.is_empty(), last_id) {
-            extract_insights(
-                &state,
-                group_session_id,
-                user_id,
-                message_id,
-                &user_msg,
-                &replies.join("\n"),
-                None,
-            )
-            .await;
-        }
-    };
-
-    let fut_speakers = async {
-        for s in &spoken {
-            for m in &s.produced {
-                if m.full_text.is_empty() {
-                    continue;
-                }
-                extract_character_insights(
-                    &state,
-                    group_session_id,
-                    s.speaker_session_id,
-                    s.instance_id,
-                    m.message_id,
-                    &user_msg,
-                    &m.full_text,
-                    None,
-                )
-                .await;
-                extract_user_insights(
-                    &state,
-                    group_session_id,
-                    s.speaker_session_id,
-                    s.instance_id,
-                    m.message_id,
-                    &user_msg,
-                    &m.full_text,
-                    None,
-                )
-                .await;
-            }
-        }
-    };
-
     // The cheap skips come first, as in the 1:1 turn: no reaction turn, or no
     // `chat_reaction` task, rolls nothing. Each hit is its own call; the calls
     // run together and one that fails takes nothing from the others.
@@ -1060,7 +917,7 @@ pub async fn run_group(
         .await;
     };
 
-    tokio::join!(fut_memory, fut_human, fut_speakers, fut_reaction);
+    tokio::join!(fut_memory, fut_reaction);
 
     super::view_extraction::run_if_due(&state, user_id).await;
 }
@@ -1150,7 +1007,7 @@ async fn embed_and_upsert(
     Ok(())
 }
 
-// ─── Insight extraction ────────────────────────────────────────────
+// ─── Affinity evaluation ───────────────────────────────────────────
 
 /// One axis's graded verdict as the judge emits it: `{"grade": 0..4,
 /// "direction": "up"|"down"}`. The judge picks buckets, never numbers — the
@@ -1737,20 +1594,7 @@ async fn summarize_feeling(
     }
 }
 
-const INSIGHT_TASK: &str = "insight_extraction";
-
-/// Per-call audit captured from one insight_extraction OpenRouter call that
-/// returned a response. `None` (at the call site) means the call got no response
-/// (transport error / timeout) → no row is written.
-struct CallAudit {
-    status: &'static str,
-    payload: Option<serde_json::Value>,
-    /// `record_generation`'s return value, never `resp.generation_id` — a
-    /// caller passing the raw field would compile and silently reopen the
-    /// unlaundered path `engine.llm_generations` exists to close. The model
-    /// and usage for this call live in that table, not in the event row.
-    generation_id: Option<String>,
-}
+// ─── Button-only turns ─────────────────────────────────────────────
 
 /// A user turn that is a button press and nothing more: it carries an action,
 /// no text of the user's own, and the action holds no words the user typed.
@@ -1759,925 +1603,16 @@ fn button_only(action: Option<&eros_engine_core::types::UserAction>, content: &s
     action.is_some_and(|a| content.trim().is_empty() && !a.carries_user_words())
 }
 
-/// Top-level entry: extract the turn's facts, record them in the user's fact
-/// ledger, and rebuild the derived profile once enough have piled up.
-/// Writes one human_insights_events row per OpenRouter call that returned a
-/// response. Fail-open: an audit-row or ledger write failure only warns and
-/// never breaks the turn.
-async fn extract_insights(
-    state: &AppState,
-    session_id: Uuid,
-    user_id: Uuid,
-    message_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) {
-    let run_id = Uuid::new_v4();
-
-    let (facts, facts_audit) = extract_facts(
-        &state.openrouter,
-        &state.model_config,
-        &state.pool,
-        session_id,
-        user_msg,
-        assistant_msg,
-        audit_user,
-    )
-    .await;
-    if let Some(a) = facts_audit {
-        write_insight_event(
-            &state.pool,
-            run_id,
-            user_id,
-            session_id,
-            message_id,
-            "facts",
-            a,
-        )
-        .await;
-    }
-    if facts.is_empty() {
-        return;
-    }
-
-    let pending = record_facts(state, user_id, session_id, message_id, run_id, &facts).await;
-    // The claim is taken before the rebuild so that overlapping turns and the
-    // idle sweeper never rebuild the same user twice.
-    if pending.is_some_and(|p| p >= REBUILD_K) {
-        let claimed = (ProfileStateRepo { pool: &state.pool })
-            .claim(user_id, state.config.profile_rebuild.claim_stale)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(%user_id, "profile rebuild claim failed: {e}");
-                None
-            });
-        if let Some(token) = claimed {
-            crate::pipeline::profile_rebuild::rebuild_user(state, user_id, token).await;
-        }
-    }
-}
-
-/// Record one run's facts in the ledger and add them to the user's rebuild
-/// counter. Returns the counter after the bump, or `None` when either write
-/// fails: a ledger failure must not move the counter, and a counter failure
-/// leaves the idle sweeper without a count to act on until the next fact.
-/// `None` too for an erased user, for whom neither write happens.
-async fn record_facts(
-    state: &AppState,
-    user_id: Uuid,
-    session_id: Uuid,
-    message_id: Uuid,
-    run_id: Uuid,
-    facts: &[FactInput],
-) -> Option<i32> {
-    let src = FactSource {
-        session_id: Some(session_id),
-        message_id: Some(message_id),
-        run_id: Some(run_id),
-    };
-    let written = match (HumanFactRepo { pool: &state.pool })
-        .upsert_run(user_id, facts, &src)
-        .await
-    {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::warn!(%user_id, "fact ledger write failed: {e}");
-            return None;
-        }
-    };
-    match (ProfileStateRepo { pool: &state.pool })
-        .bump(user_id, written as i32)
-        .await
-    {
-        Ok(pending) => pending,
-        Err(e) => {
-            tracing::warn!(%user_id, "profile rebuild counter bump failed: {e}");
-            None
-        }
-    }
-}
-
-/// Fail-open insert of one human_insights_events row. Never returns an
-/// error to the caller — an audit-row failure must not break the chat turn.
-async fn write_insight_event(
-    pool: &sqlx::PgPool,
-    run_id: Uuid,
-    user_id: Uuid,
-    session_id: Uuid,
-    message_id: Uuid,
-    stage: &'static str,
-    audit: CallAudit,
-) {
-    let repo = InsightEventRepo { pool };
-    let ev = InsightEventInsert {
-        run_id,
-        user_id,
-        session_id: Some(session_id),
-        message_id: Some(message_id),
-        stage,
-        status: audit.status,
-        payload: audit.payload,
-        generation_id: audit.generation_id,
-    };
-    if let Err(e) = repo.record(ev).await {
-        tracing::warn!("insight event ({stage}) persist failed: {e}");
-    }
-}
-
-async fn extract_facts(
-    llm: &OpenRouterClient,
-    model_config: &ModelConfig,
-    pool: &sqlx::PgPool,
-    session_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) -> (Vec<FactInput>, Option<CallAudit>) {
-    if user_msg.trim().is_empty() {
-        return (vec![], None);
-    }
-    let Some(resolved) = model_config.resolve_insight_extract() else {
-        // An absent `[tasks.insight_extraction]` section is the supported off
-        // state: no instruction to extract with, so no call and no audit row.
-        return (vec![], None);
-    };
-
-    let req = ChatRequest {
-        model: resolved.model,
-        fallback_model: resolved.fallback_model,
-        messages: vec![
-            ChatMessage {
-                role: "system".into(),
-                content: resolved.extract_prompt,
-            },
-            ChatMessage {
-                role: "user".into(),
-                content: crate::prompt::facts_user_message(user_msg, assistant_msg),
-            },
-        ],
-        temperature: resolved.temperature as f32,
-        max_tokens: resolved.max_tokens,
-        sampling: resolved.sampling,
-        user: audit_user.map(String::from),
-        task: Some(INSIGHT_TASK.into()),
-        ..Default::default()
-    };
-
-    let (raw, generation_id) = match llm.execute(req).await {
-        Ok(resp) => {
-            let generation_id = super::record_generation(
-                pool,
-                super::GenerationRecord {
-                    task: INSIGHT_TASK,
-                    session_id: Some(session_id),
-                    generation_id: resp.generation_id.as_deref(),
-                    model: resp.model.as_deref(),
-                    served_model: resp.model.as_deref(),
-                    usage: resp.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(resp.duration_ms),
-                },
-            )
-            .await;
-            (resp.reply.trim().to_string(), generation_id)
-        }
-        Err(e) => {
-            tracing::warn!("fact extraction LLM call failed: {e}");
-            return (vec![], None);
-        }
-    };
-
-    // Parse once; distinguish parse_error (no JSON at all) from empty/ok.
-    let parsed = super::parse_llm_json::<serde_json::Value>(&raw);
-    match parsed {
-        Some(v) => {
-            let (facts, ignored) = parse_fact_objects(&v);
-            // Items outside the object contract are dropped, never repaired.
-            // A prompt still on the string-array contract makes every item
-            // land here, so the warning is the only sign that no fact reaches
-            // the ledger.
-            if ignored > 0 {
-                tracing::warn!(
-                    ignored,
-                    "fact extraction: ignored fact items that are not objects with content \
-                     (a prompt still on the string-array contract yields only these)"
-                );
-            }
-            let status = if facts.is_empty() { "empty" } else { "ok" };
-            // The audit row keeps the array exactly as the model emitted it.
-            let emitted = v
-                .get("facts")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!([]));
-            let audit = CallAudit {
-                status,
-                payload: Some(serde_json::json!({ "facts": emitted })),
-                generation_id,
-            };
-            (facts, Some(audit))
-        }
-        None => (
-            vec![],
-            Some(CallAudit {
-                status: "parse_error",
-                payload: None,
-                generation_id,
-            }),
-        ),
-    }
-}
-
-/// The usable facts in `v["facts"]`, and how many array items were not usable
-/// (not an object, or blank `content`). A missing or non-array `facts` is
-/// `(vec![], 0)`.
-fn parse_fact_objects(v: &serde_json::Value) -> (Vec<FactInput>, usize) {
-    let Some(items) = v.get("facts").and_then(|a| a.as_array()) else {
-        return (vec![], 0);
-    };
-    let facts: Vec<FactInput> = items.iter().filter_map(FactInput::from_json).collect();
-    let ignored = items.len() - facts.len();
-    (facts, ignored)
-}
-
-fn extract_facts_array(v: &serde_json::Value) -> Vec<String> {
-    v.get("facts")
-        .and_then(|a| a.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Extracts the `details` array; missing or non-array `details` ⇒ `[]`.
-fn extract_details_array(v: &serde_json::Value) -> Vec<serde_json::Value> {
-    v.get("details")
-        .and_then(|a| a.as_array())
-        .cloned()
-        .unwrap_or_default()
-}
-
-// ─── Character insights ────────────────────────────────────────────
-
-const CHARACTER_EXTRACTION_TASK: &str = "character_insight_extraction";
-const CHARACTER_STRUCTURING_TASK: &str = "character_insight_structuring";
-
-/// Top-level entry for the character chain: extraction → structuring →
-/// incremental `character_insights` apply. Writes one
-/// `character_insights_events` row per OpenRouter call that returned a
-/// response, tied by a shared `run_id`.
-///
-/// Fail-open throughout: an audit insert, a load, or an apply that fails only
-/// warns. Nothing here may break the turn.
-///
-/// Four of the ten fields this writes — `current_situation`, `occupation`,
-/// `location`, `relationships` — are read back into the chat prompt as
-/// `[character_state]` (spec 2026-09-02-echo-cancellation-plus §4.5). The
-/// rest (`habits`, `personal_values`, `desires`, `vulnerabilities`, `likes`,
-/// `dislikes`) stay DB-only, and voice, PDE, and the world system still read
-/// none of it.
-#[allow(clippy::too_many_arguments)] // each arg is a distinct audit/context key
-async fn extract_character_insights(
-    state: &AppState,
-    session_id: Uuid,
-    live_session_id: Uuid,
-    instance_id: Uuid,
-    message_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) {
-    let run_id = Uuid::new_v4();
-
-    let (facts, facts_audit) =
-        extract_character_facts(state, session_id, user_msg, assistant_msg, audit_user).await;
-    if let Some(a) = facts_audit {
-        write_character_event(
-            &state.pool,
-            run_id,
-            instance_id,
-            session_id,
-            message_id,
-            "extraction",
-            a,
-        )
-        .await;
-    }
-    if facts.is_empty() {
-        return;
-    }
-
-    let repo = CharacterInsightRepo { pool: &state.pool };
-    // A failed load must ABORT the run, not degrade to "no existing profile".
-    // The structuring prompt asks for complete replacement values, so running it
-    // without the stored row yields fields derived from this turn alone — and
-    // `apply_extraction` would then overwrite however many turns of accumulated
-    // profile with that narrower answer. A transient DB blip must not cost data.
-    // `Ok(None)` is different: it genuinely means no row yet, and proceeds.
-    let existing = match repo.load(instance_id).await {
-        Ok(row) => row.map(|r| character_existing_json(&r)),
-        Err(e) => {
-            tracing::warn!("character_insights load failed, skipping structuring: {e}");
-            return;
-        }
-    };
-
-    let (structured, struct_audit) =
-        structure_character_insights(state, session_id, &facts, existing.as_ref(), audit_user)
-            .await;
-    if let Some(a) = struct_audit {
-        write_character_event(
-            &state.pool,
-            run_id,
-            instance_id,
-            session_id,
-            message_id,
-            "structuring",
-            a,
-        )
-        .await;
-    }
-    if structured.as_object().is_none_or(|o| o.is_empty()) {
-        return;
-    }
-
-    // The two calls above (extraction, then structuring) may together have
-    // outlasted an archive; `_if_live` then writes nothing. `live_session_id`
-    // is the session whose archive deletes this row: the turn's own on 1:1,
-    // the speaker's member session on a group turn.
-    if let Err(e) = repo
-        .apply_extraction_if_live(live_session_id, instance_id, &structured)
-        .await
-    {
-        tracing::warn!("character_insights apply failed: {e}");
-    }
-}
-
-/// Fail-open insert of one `character_insights_events` row.
-async fn write_character_event(
-    pool: &sqlx::PgPool,
-    run_id: Uuid,
-    instance_id: Uuid,
-    session_id: Uuid,
-    message_id: Uuid,
-    stage: &'static str,
-    audit: CallAudit,
-) {
-    let repo = CharacterInsightEventRepo { pool };
-    let ev = CharacterInsightEventInsert {
-        run_id,
-        instance_id,
-        session_id: Some(session_id),
-        message_id: Some(message_id),
-        stage,
-        status: audit.status,
-        payload: audit.payload,
-        generation_id: audit.generation_id,
-    };
-    if let Err(e) = repo.record(ev).await {
-        tracing::warn!("character insight event ({stage}) persist failed: {e}");
-    }
-}
-
-/// Stage 1. `None` for the resolved task is the feature's off switch — no
-/// block, no calls, no rows.
-async fn extract_character_facts(
-    state: &AppState,
-    session_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) -> (Vec<String>, Option<CallAudit>) {
-    if assistant_msg.trim().is_empty() {
-        return (vec![], None);
-    }
-    let Some(resolved) = state.model_config.resolve_character_insight_extract() else {
-        return (vec![], None);
-    };
-
-    let req = ChatRequest {
-        model: resolved.model,
-        fallback_model: resolved.fallback_model,
-        messages: vec![
-            ChatMessage {
-                role: "system".into(),
-                content: resolved.extract_prompt,
-            },
-            ChatMessage {
-                role: "user".into(),
-                content: crate::prompt::facts_user_message(user_msg, assistant_msg),
-            },
-        ],
-        temperature: resolved.temperature as f32,
-        max_tokens: resolved.max_tokens,
-        sampling: resolved.sampling,
-        user: audit_user.map(String::from),
-        task: Some(CHARACTER_EXTRACTION_TASK.into()),
-        ..Default::default()
-    };
-
-    let (raw, generation_id) = match state.openrouter.execute(req).await {
-        Ok(resp) => {
-            let generation_id = super::record_generation(
-                &state.pool,
-                super::GenerationRecord {
-                    task: CHARACTER_EXTRACTION_TASK,
-                    session_id: Some(session_id),
-                    generation_id: resp.generation_id.as_deref(),
-                    model: resp.model.as_deref(),
-                    served_model: resp.model.as_deref(),
-                    usage: resp.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(resp.duration_ms),
-                },
-            )
-            .await;
-            (resp.reply.trim().to_string(), generation_id)
-        }
-        Err(e) => {
-            tracing::warn!("character fact extraction LLM call failed: {e}");
-            return (vec![], None);
-        }
-    };
-
-    match super::parse_llm_json::<serde_json::Value>(&raw) {
-        Some(v) => {
-            let facts = extract_facts_array(&v);
-            // `details` is opaque: the engine never validates its items nor
-            // zips them against `facts`. That contract is prompt-level.
-            let details = extract_details_array(&v);
-            let status = if facts.is_empty() { "empty" } else { "ok" };
-            // Build the payload BEFORE moving `facts` into the return tuple.
-            let payload = serde_json::json!({ "facts": facts, "details": details });
-            (
-                facts,
-                Some(CallAudit {
-                    status,
-                    payload: Some(payload),
-                    generation_id,
-                }),
-            )
-        }
-        // The unparseable reply is KEPT: a whole-turn refusal and malformed
-        // JSON are otherwise the same row. The character and user chains'
-        // structuring stages keep it too; `extract_facts`, the human chain's
-        // only stage, is the one place that still discards it.
-        None => (
-            vec![],
-            Some(CallAudit {
-                status: "parse_error",
-                payload: Some(parse_error_payload(&raw)),
-                generation_id,
-            }),
-        ),
-    }
-}
-
-/// Stage 2. Parameters come from the dedicated block when present, else stage
-/// 1's — never from global defaults (see `resolve_structuring`).
-async fn structure_character_insights(
-    state: &AppState,
-    session_id: Uuid,
-    facts: &[String],
-    existing: Option<&serde_json::Value>,
-    audit_user: Option<&str>,
-) -> (serde_json::Value, Option<CallAudit>) {
-    let empty = || serde_json::Value::Object(serde_json::Map::new());
-    if facts.is_empty() {
-        return (empty(), None);
-    }
-
-    let prompt = crate::prompt::extract_character_insights_prompt(facts, existing);
-    let resolved = state
-        .model_config
-        .resolve_structuring(CHARACTER_STRUCTURING_TASK, CHARACTER_EXTRACTION_TASK);
-
-    let req = ChatRequest {
-        model: resolved.model,
-        fallback_model: resolved.fallback_model,
-        messages: vec![ChatMessage {
-            role: "user".into(),
-            content: prompt,
-        }],
-        temperature: resolved.temperature as f32,
-        max_tokens: resolved.max_tokens,
-        sampling: resolved.sampling,
-        user: audit_user.map(String::from),
-        task: Some(CHARACTER_STRUCTURING_TASK.into()),
-        ..Default::default()
-    };
-
-    let (raw, generation_id) = match state.openrouter.execute(req).await {
-        Ok(r) => {
-            let generation_id = super::record_generation(
-                &state.pool,
-                super::GenerationRecord {
-                    task: CHARACTER_STRUCTURING_TASK,
-                    session_id: Some(session_id),
-                    generation_id: r.generation_id.as_deref(),
-                    model: r.model.as_deref(),
-                    served_model: r.model.as_deref(),
-                    usage: r.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(r.duration_ms),
-                },
-            )
-            .await;
-            (r.reply.trim().to_string(), generation_id)
-        }
-        Err(e) => {
-            tracing::warn!("character structuring LLM call failed: {e}");
-            return (empty(), None);
-        }
-    };
-
-    let parsed = serde_json::from_str::<serde_json::Value>(&raw)
-        .ok()
-        .filter(|v| v.is_object())
-        .or_else(|| {
-            super::find_json_block(&raw)
-                .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
-                .filter(|v| v.is_object())
-        });
-
-    match parsed {
-        Some(v) => {
-            let status = if v.as_object().is_some_and(|o| o.is_empty()) {
-                "empty"
-            } else {
-                "ok"
-            };
-            // Record which columns arrived pre-filled. Without it, a fact that
-            // does not appear in the output is ambiguous between "dropped" and
-            // "judged already covered".
-            let mut audited = v.clone();
-            if let Some(o) = audited.as_object_mut() {
-                o.insert(
-                    "_existing_keys".into(),
-                    serde_json::json!(existing_keys(existing)),
-                );
-            }
-            (
-                v,
-                Some(CallAudit {
-                    status,
-                    payload: Some(audited),
-                    generation_id,
-                }),
-            )
-        }
-        None => (
-            empty(),
-            Some(CallAudit {
-                status: "parse_error",
-                payload: Some(parse_error_payload(&raw)),
-                generation_id,
-            }),
-        ),
-    }
-}
-
-// ─── User insights ─────────────────────────────────────────────────
-
-const USER_EXTRACTION_TASK: &str = "user_insight_extraction";
-const USER_STRUCTURING_TASK: &str = "user_insight_structuring";
-
-/// Top-level entry for the user chain: extraction → structuring → incremental
-/// `user_insights` apply. Writes one `user_insights_events` row per OpenRouter
-/// call that returned a response, tied by a shared `run_id`. Every failure is
-/// fail-open and warn-only; nothing here may break the turn.
-///
-/// The result is DB-only by design — nothing reads `user_insights` back into a
-/// prompt (spec §6). This is NOT the `human_insights` chain: that one is keyed
-/// on `user_id`, is global, and is what feeds injection and matching.
-#[allow(clippy::too_many_arguments)] // each arg is a distinct audit/context key
-async fn extract_user_insights(
-    state: &AppState,
-    session_id: Uuid,
-    live_session_id: Uuid,
-    instance_id: Uuid,
-    message_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) {
-    let run_id = Uuid::new_v4();
-
-    let (facts, facts_audit) =
-        extract_user_facts(state, session_id, user_msg, assistant_msg, audit_user).await;
-    if let Some(a) = facts_audit {
-        write_user_event(
-            &state.pool,
-            run_id,
-            instance_id,
-            session_id,
-            message_id,
-            "extraction",
-            a,
-        )
-        .await;
-    }
-    if facts.is_empty() {
-        return;
-    }
-
-    let repo = UserInsightRepo { pool: &state.pool };
-    // A failed load must ABORT the run, not degrade to "no existing profile".
-    // The structuring prompt asks for complete replacement values, so running it
-    // without the stored row yields fields derived from this turn alone — and
-    // `apply_extraction` would then overwrite however many turns of accumulated
-    // profile with that narrower answer. `Ok(None)` is different: it genuinely
-    // means no row yet, and proceeds.
-    let existing = match repo.load(instance_id).await {
-        Ok(row) => row.map(|r| user_existing_json(&r)),
-        Err(e) => {
-            tracing::warn!("user_insights load failed, skipping structuring: {e}");
-            return;
-        }
-    };
-
-    let (structured, struct_audit) =
-        structure_user_insights(state, session_id, &facts, existing.as_ref(), audit_user).await;
-    if let Some(a) = struct_audit {
-        write_user_event(
-            &state.pool,
-            run_id,
-            instance_id,
-            session_id,
-            message_id,
-            "structuring",
-            a,
-        )
-        .await;
-    }
-    if structured.as_object().is_none_or(|o| o.is_empty()) {
-        return;
-    }
-
-    // The two calls above may together have outlasted an archive; `_if_live`
-    // then writes nothing. `live_session_id` is the session whose archive
-    // deletes this row, as on the character chain.
-    if let Err(e) = repo
-        .apply_extraction_if_live(live_session_id, instance_id, &structured)
-        .await
-    {
-        tracing::warn!("user_insights apply failed: {e}");
-    }
-}
-
-/// Fail-open insert of one `user_insights_events` row.
-async fn write_user_event(
-    pool: &sqlx::PgPool,
-    run_id: Uuid,
-    instance_id: Uuid,
-    session_id: Uuid,
-    message_id: Uuid,
-    stage: &'static str,
-    audit: CallAudit,
-) {
-    let repo = UserInsightEventRepo { pool };
-    let ev = UserInsightEventInsert {
-        run_id,
-        instance_id,
-        session_id: Some(session_id),
-        message_id: Some(message_id),
-        stage,
-        status: audit.status,
-        payload: audit.payload,
-        generation_id: audit.generation_id,
-    };
-    if let Err(e) = repo.record(ev).await {
-        tracing::warn!("user insight event ({stage}) persist failed: {e}");
-    }
-}
-
-/// Stage 1. `None` for the resolved task is the feature's off switch — no
-/// block, no calls, no rows.
-async fn extract_user_facts(
-    state: &AppState,
-    session_id: Uuid,
-    user_msg: &str,
-    assistant_msg: &str,
-    audit_user: Option<&str>,
-) -> (Vec<String>, Option<CallAudit>) {
-    // Unlike extract_character_facts (which mines only the AI's line and so
-    // only needs assistant_msg non-blank), this chain mines the USER's line
-    // from a two-party turn. run()'s outer guard checks `!user_msg.is_empty()`
-    // without trimming, so a whitespace-only user turn still reaches here; if
-    // this only checked assistant_msg, that turn would spend a call asking
-    // the model to mine *user* facts from "用户:    \nAI: <reply>" — exactly
-    // the input most likely to produce the cross-attribution the prompt's own
-    // rules exist to prevent. Require both sides non-blank.
-    if user_msg.trim().is_empty() || assistant_msg.trim().is_empty() {
-        return (vec![], None);
-    }
-    let Some(resolved) = state.model_config.resolve_user_insight_extract() else {
-        return (vec![], None);
-    };
-
-    let req = ChatRequest {
-        model: resolved.model,
-        fallback_model: resolved.fallback_model,
-        messages: vec![
-            ChatMessage {
-                role: "system".into(),
-                content: resolved.extract_prompt,
-            },
-            ChatMessage {
-                role: "user".into(),
-                content: crate::prompt::facts_user_message(user_msg, assistant_msg),
-            },
-        ],
-        temperature: resolved.temperature as f32,
-        max_tokens: resolved.max_tokens,
-        sampling: resolved.sampling,
-        user: audit_user.map(String::from),
-        task: Some(USER_EXTRACTION_TASK.into()),
-        ..Default::default()
-    };
-
-    let (raw, generation_id) = match state.openrouter.execute(req).await {
-        Ok(resp) => {
-            let generation_id = super::record_generation(
-                &state.pool,
-                super::GenerationRecord {
-                    task: USER_EXTRACTION_TASK,
-                    session_id: Some(session_id),
-                    generation_id: resp.generation_id.as_deref(),
-                    model: resp.model.as_deref(),
-                    served_model: resp.model.as_deref(),
-                    usage: resp.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(resp.duration_ms),
-                },
-            )
-            .await;
-            (resp.reply.trim().to_string(), generation_id)
-        }
-        Err(e) => {
-            tracing::warn!("user fact extraction LLM call failed: {e}");
-            return (vec![], None);
-        }
-    };
-
-    match super::parse_llm_json::<serde_json::Value>(&raw) {
-        Some(v) => {
-            let facts = extract_facts_array(&v);
-            // `details` is opaque: the engine never validates its items nor
-            // zips them against `facts`. That contract is prompt-level.
-            let details = extract_details_array(&v);
-            let status = if facts.is_empty() { "empty" } else { "ok" };
-            let payload = serde_json::json!({ "facts": facts, "details": details });
-            (
-                facts,
-                Some(CallAudit {
-                    status,
-                    payload: Some(payload),
-                    generation_id,
-                }),
-            )
-        }
-        None => (
-            vec![],
-            Some(CallAudit {
-                status: "parse_error",
-                payload: Some(parse_error_payload(&raw)),
-                generation_id,
-            }),
-        ),
-    }
-}
-
-/// Stage 2. Parameters come from the dedicated block when present, else stage
-/// 1's — never from global defaults (see `resolve_structuring`).
-async fn structure_user_insights(
-    state: &AppState,
-    session_id: Uuid,
-    facts: &[String],
-    existing: Option<&serde_json::Value>,
-    audit_user: Option<&str>,
-) -> (serde_json::Value, Option<CallAudit>) {
-    let empty = || serde_json::Value::Object(serde_json::Map::new());
-    if facts.is_empty() {
-        return (empty(), None);
-    }
-
-    let prompt = crate::prompt::extract_user_insights_prompt(facts, existing);
-    let resolved = state
-        .model_config
-        .resolve_structuring(USER_STRUCTURING_TASK, USER_EXTRACTION_TASK);
-
-    let req = ChatRequest {
-        model: resolved.model,
-        fallback_model: resolved.fallback_model,
-        messages: vec![ChatMessage {
-            role: "user".into(),
-            content: prompt,
-        }],
-        temperature: resolved.temperature as f32,
-        max_tokens: resolved.max_tokens,
-        sampling: resolved.sampling,
-        user: audit_user.map(String::from),
-        task: Some(USER_STRUCTURING_TASK.into()),
-        ..Default::default()
-    };
-
-    let (raw, generation_id) = match state.openrouter.execute(req).await {
-        Ok(r) => {
-            let generation_id = super::record_generation(
-                &state.pool,
-                super::GenerationRecord {
-                    task: USER_STRUCTURING_TASK,
-                    session_id: Some(session_id),
-                    generation_id: r.generation_id.as_deref(),
-                    model: r.model.as_deref(),
-                    served_model: r.model.as_deref(),
-                    usage: r.usage.as_ref(),
-                    first_token_ms: None,
-                    duration_ms: Some(r.duration_ms),
-                },
-            )
-            .await;
-            (r.reply.trim().to_string(), generation_id)
-        }
-        Err(e) => {
-            tracing::warn!("user structuring LLM call failed: {e}");
-            return (empty(), None);
-        }
-    };
-
-    match super::parse_llm_json::<serde_json::Value>(&raw) {
-        Some(v) if v.is_object() => {
-            let status = if v.as_object().is_some_and(|o| o.is_empty()) {
-                "empty"
-            } else {
-                "ok"
-            };
-            // Record which columns arrived pre-filled. Without it, a fact that
-            // does not appear in the output is ambiguous between "dropped" and
-            // "judged already covered".
-            let mut audited = v.clone();
-            if let Some(o) = audited.as_object_mut() {
-                o.insert(
-                    "_existing_keys".into(),
-                    serde_json::json!(existing_keys(existing)),
-                );
-            }
-            (
-                v,
-                Some(CallAudit {
-                    status,
-                    payload: Some(audited),
-                    generation_id,
-                }),
-            )
-        }
-        _ => (
-            empty(),
-            Some(CallAudit {
-                status: "parse_error",
-                payload: Some(parse_error_payload(&raw)),
-                generation_id,
-            }),
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::routes::companion::testutil::seed_persona_instance;
     use eros_engine_core::events::Setting;
+    use eros_engine_llm::model_config::ModelConfig;
+    use eros_engine_llm::openrouter::OpenRouterClient;
     use uuid::Uuid;
 
     // ─── Shared test seeding + mock-OpenRouter helpers ────────────────
-    //
-    // The human-chain insight tests and the user-insight tests share the same
-    // seeding and mock-server shape.
-
-    /// Seed a throwaway persona_instances row (genome + instance, random
-    /// owner) and return its id. The user-insight chain is keyed on this,
-    /// not on a user_id.
-    async fn seed_instance(pool: &sqlx::PgPool) -> Uuid {
-        seed_persona_instance(pool, Uuid::new_v4()).await
-    }
-
-    /// Seed a live (unarchived) chat_sessions row for `instance_id`, with a
-    /// random user_id — the liveness check's only requirement is that the
-    /// row exists and isn't archived.
-    async fn seed_session(pool: &sqlx::PgPool, instance_id: Uuid) -> Uuid {
-        sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO engine.chat_sessions (user_id, instance_id) \
-             VALUES ($1, $2) RETURNING id",
-        )
-        .bind(Uuid::new_v4())
-        .bind(instance_id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
 
     /// Seed one assistant chat_messages row in `session_id` and return its id.
     async fn seed_assistant_message(pool: &sqlx::PgPool, session_id: Uuid) -> Uuid {
@@ -2874,92 +1809,6 @@ mod tests {
     fn client_id_from_event_none_for_non_user_message() {
         let event = Event::ProactiveTrigger;
         assert_eq!(client_id_from_event(&event), None);
-    }
-
-    #[test]
-    fn parse_fact_objects_reads_object_items() {
-        let v = serde_json::json!({"facts": [
-            {"content": "在深圳工作", "category": "fact", "domain": "career"},
-            {"content": "喜欢爬山", "category": "preference"},
-        ]});
-        let (facts, ignored) = parse_fact_objects(&v);
-        assert_eq!(ignored, 0);
-        assert_eq!(facts.len(), 2);
-        assert_eq!(facts[0].content, "在深圳工作");
-        assert_eq!(facts[0].domain, "career");
-        assert_eq!(facts[1].category, "preference");
-        assert_eq!(
-            facts[1].domain, "other",
-            "a missing label folds, not rejects"
-        );
-    }
-
-    #[test]
-    fn parse_fact_objects_ignores_string_items() {
-        let v = serde_json::json!({
-            "facts": ["a", "b"],
-            "details": [{"content": "a"}, {"content": "b"}],
-        });
-        let (facts, ignored) = parse_fact_objects(&v);
-        assert!(facts.is_empty());
-        assert_eq!(ignored, 2);
-    }
-
-    #[test]
-    fn parse_fact_objects_skips_blank_content_items() {
-        let v = serde_json::json!({"facts": [
-            {"content": "   "},
-            {"content": "ok"},
-            {"domain": "career"},
-            {"content": 7},
-            42,
-        ]});
-        let (facts, ignored) = parse_fact_objects(&v);
-        assert_eq!(facts.len(), 1);
-        assert_eq!(facts[0].content, "ok");
-        assert_eq!(ignored, 4);
-    }
-
-    #[test]
-    fn parse_fact_objects_missing_or_non_array_facts_is_empty() {
-        for v in [
-            serde_json::json!({}),
-            serde_json::json!({"facts": null}),
-            serde_json::json!({"facts": "oops"}),
-            serde_json::json!({"facts": {"content": "x"}}),
-            serde_json::json!(["x"]),
-        ] {
-            let (facts, ignored) = parse_fact_objects(&v);
-            assert!(facts.is_empty(), "{v}");
-            assert_eq!(ignored, 0, "{v}");
-        }
-    }
-
-    #[test]
-    fn extract_details_array_valid_array_returned_as_is() {
-        let v = serde_json::json!({"facts": ["f1"], "details": [{"content": "f1"}]});
-        assert_eq!(
-            extract_details_array(&v),
-            vec![serde_json::json!({"content": "f1"})]
-        );
-    }
-
-    #[test]
-    fn extract_details_array_missing_key_is_empty() {
-        let v = serde_json::json!({"facts": ["f1"]});
-        assert!(extract_details_array(&v).is_empty());
-    }
-
-    #[test]
-    fn extract_details_array_string_value_is_empty() {
-        let v = serde_json::json!({"facts": ["f1"], "details": "oops"});
-        assert!(extract_details_array(&v).is_empty());
-    }
-
-    #[test]
-    fn extract_details_array_number_value_is_empty() {
-        let v = serde_json::json!({"facts": ["f1"], "details": 42});
-        assert!(extract_details_array(&v).is_empty());
     }
 
     #[test]
@@ -3745,443 +2594,6 @@ mod tests {
         );
     }
 
-    /// Stage-1 config for the ledger tests; `profile_rebuild` falls back to this
-    /// block, so a rebuild in these tests resolves a model too.
-    const LEDGER_TEST_CONFIG: &str =
-        "[tasks.insight_extraction]\nmodel=\"ins/m\"\nfilter_prompt=\"facts-sys-prompt-sentinel\"\n";
-
-    /// Three distinct object facts, as the stage-1 prompt contract emits them.
-    const THREE_FACTS_REPLY: &str = r#"{"facts":[
-        {"content":"用户在深圳工作","category":"fact","domain":"career","evidence_type":"explicit_statement","temporality":"current","persistence":"stable","confidence":"high"},
-        {"content":"用户养了一只猫","category":"fact","domain":"lifestyle"},
-        {"content":"用户喜欢爬山","category":"preference","domain":"hobby"}
-    ]}"#;
-
-    /// `(live user id, session id, message id)` with the FK targets seeded.
-    async fn seed_turn(pool: &sqlx::PgPool) -> (Uuid, Uuid, Uuid) {
-        let session_id = seed_session(pool, seed_instance(pool).await).await;
-        let message_id = seed_user_message(pool, session_id).await;
-        (Uuid::new_v4(), session_id, message_id)
-    }
-
-    async fn ledger_count(pool: &sqlx::PgPool, user_id: Uuid) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM engine.human_facts WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap()
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insight_extraction_writes_the_facts_event(pool: sqlx::PgPool) {
-        use wiremock::matchers::{body_string_contains, method, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Stage-1 facts call → non-empty facts. Matched by a substring unique to
-        // the system message (filter_prompt sentinel).
-        let facts_body = serde_json::json!({
-            "id": "gen-facts", "model": "ins/m",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content":
-                "{\"facts\":[{\"content\":\"用户在深圳工作\",\"category\":\"fact\",\"domain\":\"career\",\"evidence_type\":\"explicit_statement\",\"temporality\":\"current\",\"persistence\":\"stable\",\"confidence\":\"high\"}]}"
-            }}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("facts-sys-prompt-sentinel"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(facts_body))
-            .mount(&mock)
-            .await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(LEDGER_TEST_CONFIG).unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        // Both ids are FK-referenced by the insight event since migration 0058.
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-
-        extract_insights(
-            &state,
-            session_id,
-            user_id,
-            message_id,
-            "我在深圳工作",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        let rows: Vec<(Uuid, String, Option<String>, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT run_id, status, generation_id, payload \
-                 FROM engine.human_insights_events \
-                 WHERE user_id = $1 AND stage = 'facts'",
-        )
-        .bind(user_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 1, "one facts row; got {rows:?}");
-        assert_eq!(rows[0].1, "ok");
-        assert_eq!(rows[0].2.as_deref(), Some("gen-facts"));
-        // facts-stage payload is the array exactly as the model emitted it.
-        let payload = rows[0].3.as_ref().expect("facts payload present");
-        assert_eq!(payload["facts"][0]["content"], "用户在深圳工作");
-        assert_eq!(payload["facts"][0]["category"], "fact");
-        assert_eq!(payload["facts"][0]["confidence"], "high");
-        let all_events: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM engine.human_insights_events WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(all_events, 1, "stage 1 is the only audit row");
-
-        // The ledger row points back at the same run, session and message.
-        let (occurrences, last_run, last_session, last_message): (
-            i32,
-            Option<Uuid>,
-            Option<Uuid>,
-            Option<Uuid>,
-        ) = sqlx::query_as(
-            "SELECT occurrences, last_run_id, last_session_id, last_message_id \
-             FROM engine.human_facts WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(occurrences, 1);
-        assert_eq!(
-            last_run,
-            Some(rows[0].0),
-            "ledger row and event share a run"
-        );
-        assert_eq!(last_session, Some(session_id));
-        assert_eq!(last_message, Some(message_id));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insight_extraction_empty_facts_writes_one_event(pool: sqlx::PgPool) {
-        // The facts call returns an empty list ⇒ status='empty', no ledger write.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![("facts-sys-prompt-sentinel", r#"{"facts":[]}"#)],
-        )
-        .await;
-
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        extract_insights(
-            &state, session_id, user_id, message_id, "hi there", "嗯嗯", None,
-        )
-        .await;
-
-        assert_eq!(
-            recorder.lock().unwrap().len(),
-            1,
-            "stage 1 is the only call"
-        );
-        let rows: Vec<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT stage, status, payload FROM engine.human_insights_events WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 1, "only the facts row; got {rows:?}");
-        assert_eq!(rows[0].0, "facts");
-        assert_eq!(rows[0].1, "empty");
-        assert_eq!(
-            rows[0].2,
-            Some(serde_json::json!({"facts": []})),
-            "empty run still writes the uniform object payload"
-        );
-        assert_eq!(ledger_count(&pool, user_id).await, 0);
-        assert!(ProfileStateRepo { pool: &pool }
-            .load(user_id)
-            .await
-            .unwrap()
-            .is_none());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insight_extraction_facts_parse_error_writes_one_event(pool: sqlx::PgPool) {
-        // Non-JSON garbage ⇒ status='parse_error', payload NULL, nothing ledgered.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![("facts-sys-prompt-sentinel", "这不是 JSON")],
-        )
-        .await;
-
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        extract_insights(
-            &state, session_id, user_id, message_id, "hi there", "嗯嗯", None,
-        )
-        .await;
-
-        assert_eq!(
-            recorder.lock().unwrap().len(),
-            1,
-            "stage 1 is the only call"
-        );
-        let rows: Vec<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT stage, status, payload FROM engine.human_insights_events WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 1, "only the facts row; got {rows:?}");
-        assert_eq!(rows[0].0, "facts");
-        assert_eq!(rows[0].1, "parse_error");
-        assert_eq!(rows[0].2, None, "parse_error ⇒ NULL payload");
-        assert_eq!(ledger_count(&pool, user_id).await, 0);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insight_extraction_audit_payload_is_the_facts_array_only(pool: sqlx::PgPool) {
-        // A stray sibling key from an older prompt must not reach the audit row.
-        let (state, _) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![(
-                "facts-sys-prompt-sentinel",
-                r#"{"facts":[{"content":"用户在深圳工作","domain":"career"}],"details":[{"content":"x"}]}"#,
-            )],
-        )
-        .await;
-
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        extract_insights(
-            &state,
-            session_id,
-            user_id,
-            message_id,
-            "我在深圳工作",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        let rows: Vec<(String, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT status, payload FROM engine.human_insights_events \
-             WHERE user_id = $1 AND stage = 'facts'",
-        )
-        .bind(user_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "ok");
-        assert_eq!(
-            rows[0].1,
-            Some(serde_json::json!({"facts": [{"content": "用户在深圳工作", "domain": "career"}]})),
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn insight_extraction_legacy_string_facts_write_no_ledger(pool: sqlx::PgPool) {
-        // A prompt still on the string-array contract yields no usable fact:
-        // the audit row keeps what the model said, the ledger stays untouched.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![(
-                "facts-sys-prompt-sentinel",
-                r#"{"facts":["a","b"],"details":[]}"#,
-            )],
-        )
-        .await;
-
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        extract_insights(
-            &state, session_id, user_id, message_id, "hi there", "嗯嗯", None,
-        )
-        .await;
-
-        assert_eq!(recorder.lock().unwrap().len(), 1, "no rebuild");
-        let (status, payload): (String, Option<serde_json::Value>) = sqlx::query_as(
-            "SELECT status, payload FROM engine.human_insights_events \
-             WHERE user_id = $1 AND stage = 'facts'",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(status, "empty");
-        assert_eq!(payload, Some(serde_json::json!({"facts": ["a", "b"]})));
-        assert_eq!(ledger_count(&pool, user_id).await, 0);
-        assert!(ProfileStateRepo { pool: &pool }
-            .load(user_id)
-            .await
-            .unwrap()
-            .is_none());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn record_facts_writes_the_ledger_and_bumps_pending(pool: sqlx::PgPool) {
-        let state = crate::routes::companion::test_state(pool.clone());
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        let facts: Vec<FactInput> = serde_json::from_str::<serde_json::Value>(THREE_FACTS_REPLY)
-            .unwrap()["facts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(FactInput::from_json)
-            .collect();
-        assert_eq!(facts.len(), 3);
-
-        let pending = record_facts(
-            &state,
-            user_id,
-            session_id,
-            message_id,
-            Uuid::new_v4(),
-            &facts,
-        )
-        .await;
-        assert_eq!(pending, Some(3));
-        assert_eq!(ledger_count(&pool, user_id).await, 3);
-        let s = ProfileStateRepo { pool: &pool }
-            .load(user_id)
-            .await
-            .unwrap()
-            .expect("state row exists");
-        assert_eq!((s.pending_facts, s.rebuild_failures), (3, 0));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn below_k_ledgers_facts_without_a_rebuild(pool: sqlx::PgPool) {
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![("facts-sys-prompt-sentinel", THREE_FACTS_REPLY)],
-        )
-        .await;
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        ProfileStateRepo { pool: &pool }
-            .bump(user_id, 16)
-            .await
-            .unwrap();
-
-        extract_insights(
-            &state,
-            session_id,
-            user_id,
-            message_id,
-            "我在深圳工作",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        assert_eq!(recorder.lock().unwrap().len(), 1, "19 < K: stage 1 only");
-        let s = ProfileStateRepo { pool: &pool }
-            .load(user_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!((s.pending_facts, s.claimed_at), (19, None));
-        assert_eq!(ledger_count(&pool, user_id).await, 3);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn crossing_k_claims_and_rebuilds_once(pool: sqlx::PgPool) {
-        // Only stage 1 has a configured reply; the rebuild request gets a 500,
-        // so the rebuild ends Failed and keeps its pending count.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![("facts-sys-prompt-sentinel", THREE_FACTS_REPLY)],
-        )
-        .await;
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        ProfileStateRepo { pool: &pool }
-            .bump(user_id, 18)
-            .await
-            .unwrap();
-
-        extract_insights(
-            &state,
-            session_id,
-            user_id,
-            message_id,
-            "我在深圳工作",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        assert_eq!(
-            recorder.lock().unwrap().len(),
-            2,
-            "stage 1, then exactly one rebuild call"
-        );
-        let s = ProfileStateRepo { pool: &pool }
-            .load(user_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (s.pending_facts, s.rebuild_failures, s.claimed_at),
-            (21, 1, None),
-            "the failed rebuild released its claim and kept the count"
-        );
-        assert_eq!(ledger_count(&pool, user_id).await, 3);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn crossing_k_under_a_live_claim_does_not_rebuild(pool: sqlx::PgPool) {
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            LEDGER_TEST_CONFIG,
-            vec![("facts-sys-prompt-sentinel", THREE_FACTS_REPLY)],
-        )
-        .await;
-        let (user_id, session_id, message_id) = seed_turn(&pool).await;
-        let repo = ProfileStateRepo { pool: &pool };
-        repo.bump(user_id, 18).await.unwrap();
-        assert!(repo
-            .claim(user_id, state.config.profile_rebuild.claim_stale)
-            .await
-            .unwrap()
-            .is_some());
-
-        extract_insights(
-            &state,
-            session_id,
-            user_id,
-            message_id,
-            "我在深圳工作",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        assert_eq!(
-            recorder.lock().unwrap().len(),
-            1,
-            "another worker holds the claim: stage 1 only"
-        );
-        let s = repo.load(user_id).await.unwrap().unwrap();
-        assert_eq!((s.pending_facts, s.rebuild_failures), (21, 0));
-        assert!(
-            s.claimed_at.is_some(),
-            "the other worker's claim is untouched"
-        );
-    }
-
     /// Proves the `task`-capture contract documented on
     /// `state_with_mock_openrouter_recording` actually round-trips: with a
     /// `[[providers.openrouter.body]]` rule echoing the task name onto the
@@ -4216,255 +2628,6 @@ mod tests {
             recorder.lock().unwrap().as_slice(),
             [Some("probe_task".to_string())],
         );
-    }
-
-    // ─── User insight chain ────────────────────────────────────────────
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn user_insight_extraction_writes_two_events_and_the_row(pool: sqlx::PgPool) {
-        let instance_id = seed_instance(&pool).await;
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_assistant_message(&pool, session_id).await;
-
-        let state = state_with_mock_openrouter(
-            pool.clone(),
-            "[tasks.user_insight_extraction]\nmodel=\"u/m\"\nfilter_prompt=\"user-facts-sentinel\"\n",
-            vec![
-                (
-                    "user-facts-sentinel",
-                    r#"{"facts":["用户说他在深圳南山上班"],"details":[]}"#,
-                ),
-                ("user_insights schema", r#"{"location":"深圳南山"}"#),
-            ],
-        )
-        .await;
-
-        extract_user_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "我在南山上班",
-            "那你通勤久吗",
-            None,
-        )
-        .await;
-
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT stage, status FROM engine.user_insights_events \
-             WHERE instance_id = $1 ORDER BY stage",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 2, "extraction + structuring; got {rows:?}");
-        assert_eq!(rows[0], ("extraction".to_string(), "ok".to_string()));
-        assert_eq!(rows[1], ("structuring".to_string(), "ok".to_string()));
-
-        let run_ids: Vec<uuid::Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT run_id FROM engine.user_insights_events WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(run_ids.len(), 1, "both stages share one run_id");
-
-        let location: Option<String> =
-            sqlx::query_scalar("SELECT location FROM engine.user_insights WHERE instance_id = $1")
-                .bind(instance_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(location.as_deref(), Some("深圳南山"));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn user_insight_extraction_empty_facts_writes_one_event_and_no_row(pool: sqlx::PgPool) {
-        let instance_id = seed_instance(&pool).await;
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_assistant_message(&pool, session_id).await;
-
-        // Recording variant so we can prove the stage-2 call never went out,
-        // not just that the DB ended up with no second row (a stray call
-        // that hits the mock's catch-all and 500s is swallowed by
-        // `structure_user_insights`'s `Err(e) =>` arm the same way a call
-        // that never happened would be — the row count alone can't tell
-        // them apart).
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            "[tasks.user_insight_extraction]\nmodel=\"u/m\"\nfilter_prompt=\"user-facts-sentinel\"\n",
-            vec![("user-facts-sentinel", r#"{"facts":[],"details":[]}"#)],
-        )
-        .await;
-
-        extract_user_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "嗯",
-            "嗯嗯",
-            None,
-        )
-        .await;
-
-        assert_eq!(
-            recorder.lock().unwrap().len(),
-            1,
-            "exactly one outbound call (stage 1); no stage-2 call when stage 1 is empty"
-        );
-
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT stage, status FROM engine.user_insights_events WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 1, "no stage-2 call when stage 1 is empty");
-        assert_eq!(rows[0], ("extraction".to_string(), "empty".to_string()));
-
-        let n: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM engine.user_insights WHERE instance_id = $1")
-                .bind(instance_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(n, 0);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn user_insight_chain_is_off_when_the_stage_one_block_is_absent(pool: sqlx::PgPool) {
-        let instance_id = seed_instance(&pool).await;
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_assistant_message(&pool, session_id).await;
-
-        // Recording variant so "no calls" is proven directly (the recorder
-        // pushes one entry per outbound request that reaches the mock,
-        // matched or not) rather than inferred from an empty events table,
-        // which a stray call that 500s and gets swallowed would also produce.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            "[tasks.chat_companion]\nmodel=\"c/m\"\n",
-            vec![],
-        )
-        .await;
-
-        extract_user_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "我在南山上班",
-            "那你通勤久吗",
-            None,
-        )
-        .await;
-
-        assert!(
-            recorder.lock().unwrap().is_empty(),
-            "no task block ⇒ no outbound calls at all"
-        );
-
-        let n: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.user_insights_events WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(n, 0, "no block, no calls, no rows");
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn user_insight_extraction_skips_whitespace_only_user_msg(pool: sqlx::PgPool) {
-        let instance_id = seed_instance(&pool).await;
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_assistant_message(&pool, session_id).await;
-
-        // The task block IS configured (unlike the "off" test above), so if
-        // extract_user_facts guarded only assistant_msg — the bug this test
-        // catches — this whitespace-only user turn would still fire a real
-        // call. The recorder proves it never reaches the mock at all.
-        let (state, recorder) = state_with_mock_openrouter_recording(
-            pool.clone(),
-            "[tasks.user_insight_extraction]\nmodel=\"u/m\"\nfilter_prompt=\"user-facts-sentinel\"\n",
-            vec![],
-        )
-        .await;
-
-        extract_user_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "   ",
-            "那你通勤久吗",
-            None,
-        )
-        .await;
-
-        assert!(
-            recorder.lock().unwrap().is_empty(),
-            "whitespace-only user_msg ⇒ no LLM call, even with a real AI reply"
-        );
-
-        let n: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.user_insights_events WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(n, 0, "no call, no event row");
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn user_insight_structuring_parse_error_keeps_the_raw_reply(pool: sqlx::PgPool) {
-        let instance_id = seed_instance(&pool).await;
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_assistant_message(&pool, session_id).await;
-
-        let state = state_with_mock_openrouter(
-            pool.clone(),
-            "[tasks.user_insight_extraction]\nmodel=\"u/m\"\nfilter_prompt=\"user-facts-sentinel\"\n",
-            vec![
-                (
-                    "user-facts-sentinel",
-                    r#"{"facts":["用户说他在深圳南山上班"],"details":[]}"#,
-                ),
-                ("user_insights schema", "抱歉，我无法处理这个请求。"),
-            ],
-        )
-        .await;
-
-        extract_user_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "我在南山上班",
-            "那你通勤久吗",
-            None,
-        )
-        .await;
-
-        let payload: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT payload FROM engine.user_insights_events \
-             WHERE instance_id = $1 AND stage = 'structuring'",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(payload.unwrap()["raw"], "抱歉，我无法处理这个请求。");
     }
 
     #[test]
@@ -5183,295 +3346,6 @@ mod tests {
         assert!(msgs[1].content.contains("角色名：小雨"));
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_chain_is_off_when_the_stage_one_task_is_absent(pool: sqlx::PgPool) {
-        // The stage-1 block is the whole on/off switch: with no
-        // [tasks.character_insight_extraction] there must be no LLM call and
-        // no rows at all. test_state()'s config carries no such block.
-        use crate::routes::companion::testutil::seed_persona_instance;
-        // Already imported at the top of this tests module by the human-chain
-        // tests; the inner `use` is harmless if it is.
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        let state = crate::routes::companion::test_state(pool.clone());
-        let session_id = seed_session(&pool, instance_id).await;
-        let message_id = seed_user_message(&pool, session_id).await;
-
-        extract_character_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "你今天在忙什么",
-            "还在公司，加班到十点",
-            None,
-        )
-        .await;
-
-        let events: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.character_insights_events WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(events, 0, "no task block ⇒ no calls, no audit rows");
-
-        let profiles: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.character_insights WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(profiles, 0);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_chain_writes_both_events_and_the_profile(pool: sqlx::PgPool) {
-        use crate::routes::companion::testutil::seed_persona_instance;
-        use wiremock::matchers::{body_string_contains, method, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Stage 1 — matched by the sentinel planted in filter_prompt AND by its
-        // own resolved model, so a `resolve_structuring` regression that sends
-        // stage 1's model on the stage-2 call cannot accidentally match here
-        // too (this mock still requires the sentinel, which the structuring
-        // prompt never contains).
-        let facts_body = serde_json::json!({
-            "id": "gen-ch-facts", "model": "ch/stage-one",
-            "usage": {"total_tokens": 2},
-            "choices": [{"message": {"content":
-                "{\"facts\":[\"角色说她今天在公司加班到十点\"],\"details\":[]}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("char-facts-sentinel"))
-            .and(body_string_contains("\"model\":\"ch/stage-one\""))
-            .respond_with(ResponseTemplate::new(200).set_body_json(facts_body))
-            .mount(&mock)
-            .await;
-
-        // Stage 2 — matched by a substring unique to CHARACTER_INSIGHTS_SCHEMA
-        // AND by its own resolved model. Without the model matcher, a broken
-        // `resolve_structuring` that falls back to stage 1's block would still
-        // send the structuring prompt (so the schema substring still matches)
-        // and this mock would return "ok" regardless of which block resolved —
-        // the model matcher is what makes that regression fail the request
-        // instead of passing silently.
-        let struct_body = serde_json::json!({
-            "id": "gen-ch-struct", "model": "ch/stage-two",
-            "usage": {"total_tokens": 3},
-            "choices": [{"message": {"content": "{\"location\":\"公司\"}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("character_insights schema"))
-            .and(body_string_contains("\"model\":\"ch/stage-two\""))
-            .respond_with(ResponseTemplate::new(200).set_body_json(struct_body))
-            .mount(&mock)
-            .await;
-
-        let user_id = uuid::Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        // A real, unarchived session — extract_character_insights writes only
-        // while it is live, and the production caller always passes one from
-        // the live pipeline.
-        let session_id: uuid::Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
-        )
-        .bind(user_id)
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        // Two DISTINCT blocks with two DISTINCT, non-prefix model ids (neither
-        // is a substring of the other), so the audit rows AND the mock match
-        // itself prove each stage resolved to its own block rather than
-        // sharing one.
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.character_insight_extraction]\nmodel=\"ch/stage-one\"\n\
-                 filter_prompt=\"char-facts-sentinel\"\n\n\
-                 [tasks.character_insight_structuring]\nmodel=\"ch/stage-two\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        extract_character_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            seed_user_message(&pool, session_id).await,
-            "你今天在忙什么",
-            "还在公司，加班到十点",
-            None,
-        )
-        .await;
-
-        #[allow(clippy::type_complexity)]
-        let rows: Vec<(uuid::Uuid, String, String, Option<String>)> = sqlx::query_as(
-            "SELECT e.run_id, e.stage, e.status, g.model FROM engine.character_insights_events e \
-             LEFT JOIN engine.llm_generations g \
-               ON g.generation_id = e.generation_id \
-             WHERE e.instance_id = $1 ORDER BY e.stage",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows.len(), 2, "extraction + structuring; got {rows:?}");
-        assert_eq!(rows[0].1, "extraction");
-        assert_eq!(rows[1].1, "structuring");
-        assert_eq!(rows[0].2, "ok");
-        assert_eq!(rows[1].2, "ok");
-        assert_eq!(rows[0].0, rows[1].0, "both stages must share one run_id");
-        // The stage-2 request could only have matched its mock (via the
-        // "\"model\":\"ch/stage-two\"" body matcher above) if
-        // resolve_structuring actually resolved to the dedicated stage-2
-        // block — a fallback to stage 1's block would have sent
-        // "ch/stage-one" instead, matched neither mock, and made the whole
-        // call error out (so `rows.len() == 2` above would already have
-        // failed). These assertions confirm what landed in the audit row.
-        assert_eq!(rows[0].3.as_deref(), Some("ch/stage-one"));
-        assert_eq!(rows[1].3.as_deref(), Some("ch/stage-two"));
-
-        // The structuring payload carries the audit addition.
-        let payload: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT payload FROM engine.character_insights_events \
-             WHERE instance_id = $1 AND stage = 'structuring'",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(
-            payload
-                .expect("structuring payload")
-                .get("_existing_keys")
-                .is_some(),
-            "structuring payload must record which columns arrived pre-filled"
-        );
-
-        // And the profile actually landed.
-        let row = eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .load(instance_id)
-            .await
-            .unwrap()
-            .expect("profile written");
-        assert_eq!(row.location.as_deref(), Some("公司"));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_chain_aborts_when_the_existing_profile_cannot_be_loaded(pool: sqlx::PgPool) {
-        // A failed load must abort the run rather than degrade to "no existing
-        // profile". The structuring prompt asks for complete replacement values,
-        // so running stage 2 blind would produce fields derived from this turn
-        // alone, and apply_extraction would overwrite however many turns of
-        // accumulated profile with that narrower answer. A transient DB failure
-        // must not cost data.
-        //
-        // Fault injection: drop the profile table so `load` genuinely errors
-        // while everything else — the mocks, the audit table — still works.
-        use crate::routes::companion::testutil::seed_persona_instance;
-        use wiremock::matchers::{body_string_contains, method, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        let facts_body = serde_json::json!({
-            "id": "gen-ch-facts", "model": "ch/stage-one",
-            "usage": {"total_tokens": 2},
-            "choices": [{"message": {"content":
-                "{\"facts\":[\"角色说她今天在公司加班到十点\"],\"details\":[]}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("char-facts-sentinel"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(facts_body))
-            .mount(&mock)
-            .await;
-
-        // Mounted so that a regression which DOES reach stage 2 succeeds and
-        // writes a second audit row — making the assertion below fail loudly
-        // rather than passing because the call happened to error out.
-        let struct_body = serde_json::json!({
-            "id": "gen-ch-struct", "model": "ch/stage-two",
-            "usage": {"total_tokens": 3},
-            "choices": [{"message": {"content": "{\"location\":\"公司\"}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("character_insights schema"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(struct_body))
-            .mount(&mock)
-            .await;
-
-        let instance_id = seed_persona_instance(&pool, uuid::Uuid::new_v4()).await;
-        sqlx::query("DROP TABLE engine.character_insights")
-            .execute(&pool)
-            .await
-            .expect("drop the profile table to make load() fail");
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.character_insight_extraction]\nmodel=\"ch/stage-one\"\n\
-                 filter_prompt=\"char-facts-sentinel\"\n\n\
-                 [tasks.character_insight_structuring]\nmodel=\"ch/stage-two\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        // Both are FK-referenced by the event row since migration 0058.
-        let session_id = seed_session(&pool, seed_instance(&pool).await).await;
-        let message_id = seed_user_message(&pool, session_id).await;
-        extract_character_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            message_id,
-            "你今天在忙什么",
-            "还在公司，加班到十点",
-            None,
-        )
-        .await;
-
-        // Stage 1 still audited (it ran before the load); stage 2 never did.
-        let stages: Vec<(String,)> = sqlx::query_as(
-            "SELECT stage FROM engine.character_insights_events \
-             WHERE instance_id = $1 ORDER BY stage",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            stages.len(),
-            1,
-            "a failed load must abort before structuring; got {stages:?}"
-        );
-        assert_eq!(stages[0].0, "extraction");
-    }
-
     /// Pins the entry guard: the archive endpoint can land between a turn and
     /// this detached task, and `run` must notice before doing any work.
     ///
@@ -5510,9 +3384,8 @@ mod tests {
             .unwrap();
 
         // One server, one catch-all mock, zero allowed hits — backs BOTH
-        // clients so a call from any of `run`'s four futures (the affinity
-        // evaluator, the two insight chains, or the memory embed) is caught
-        // the same way.
+        // clients so a call from any of `run`'s futures (the affinity
+        // evaluator or the memory embed among them) is caught the same way.
         let mock = MockServer::start().await;
         Mock::given(any())
             .respond_with(ResponseTemplate::new(200))
@@ -5611,18 +3484,6 @@ mod tests {
             memories, 0,
             "the guard must stop write_turn from regrowing relationship memory"
         );
-
-        let insights: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.character_insights WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            insights, 0,
-            "the guard must stop character insight extraction from writing a row"
-        );
     }
 
     /// The same entry check, for an erased user: the session is live, only
@@ -5653,9 +3514,8 @@ mod tests {
             .unwrap();
 
         // One server, one catch-all mock, zero allowed hits — backs BOTH
-        // clients so a call from any of `run`'s four futures (the affinity
-        // evaluator, the two insight chains, or the memory embed) is caught
-        // the same way.
+        // clients so a call from any of `run`'s futures (the affinity
+        // evaluator or the memory embed among them) is caught the same way.
         let mock = MockServer::start().await;
         Mock::given(any())
             .respond_with(ResponseTemplate::new(200))
@@ -5739,44 +3599,25 @@ mod tests {
         .unwrap();
         assert_eq!(affinity, 0, "an erased user gets no affinity row");
 
-        for table in ["companion_memories", "human_facts", "human_profile_state"] {
+        for (table, column, id) in [
+            ("companion_memories", "user_id", user_id),
+            ("relationship_scan_state", "instance_id", instance_id),
+        ] {
             let rows: i64 = sqlx::query_scalar(&format!(
-                "SELECT COUNT(*) FROM engine.{table} WHERE user_id = $1"
+                "SELECT COUNT(*) FROM engine.{table} WHERE {column} = $1"
             ))
-            .bind(user_id)
+            .bind(id)
             .fetch_one(&pool)
             .await
             .unwrap();
             assert_eq!(rows, 0, "{table}: nothing is derived for an erased user");
         }
-        for table in ["relationship_scan_state", "user_insights"] {
-            let rows: i64 = sqlx::query_scalar(&format!(
-                "SELECT COUNT(*) FROM engine.{table} WHERE instance_id = $1"
-            ))
-            .bind(instance_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(rows, 0, "{table}: nothing is derived for an erased user");
-        }
-
-        let insights: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.character_insights WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            insights, 0,
-            "an erased user's relationship gets no character insights"
-        );
     }
 
     // ─── The write-time recheck ─────────────────────────────────────
     //
-    // The three tests below call `persist_affinity` / `write_turn` /
-    // `extract_character_insights` DIRECTLY rather than through `run`, so
+    // The two tests below call `persist_affinity` / `write_turn` DIRECTLY
+    // rather than through `run`, so
     // `run`'s entry guard never executes at all — it is the recheck each of
     // these functions makes at its write (the `_if_live` store call), and only
     // that recheck, that can make the assertions below pass. This is the
@@ -5840,11 +3681,37 @@ mod tests {
         );
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_group_writes_memory_for_every_member_and_no_affinity(pool: sqlx::PgPool) {
+    /// Point `state`'s embedder at a mock that expects exactly one call. The
+    /// count is checked when the returned server drops.
+    async fn embed_once(state: &mut AppState) -> wiremock::MockServer {
         use wiremock::matchers::path as wm_path;
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
+        let embed_server = MockServer::start().await;
+        Mock::given(wm_path("/v1/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [ { "embedding": vec![0.1_f32; 512] } ]
+            })))
+            .expect(1)
+            .mount(&embed_server)
+            .await;
+        let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            embed_server.uri()
+        ))
+        .unwrap();
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
+            })
+            .unwrap(),
+        );
+        embed_server
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_writes_memory_for_every_member_and_no_affinity(pool: sqlx::PgPool) {
         let user_id = Uuid::new_v4();
         let (ia, ib) = (
             seed_persona_instance(&pool, user_id).await,
@@ -5862,27 +3729,8 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        let embed_server = MockServer::start().await;
-        Mock::given(wm_path("/v1/embeddings"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "data": [ { "embedding": vec![0.1_f32; 512] } ]
-            })))
-            .expect(1) // embedded once, written twice
-            .mount(&embed_server)
-            .await;
-        let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
-            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
-             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
-            embed_server.uri()
-        ))
-        .unwrap();
         let mut state = crate::routes::companion::test_state(pool.clone());
-        state.embed = std::sync::Arc::new(
-            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
-                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
-            })
-            .unwrap(),
-        );
+        let _embed_server = embed_once(&mut state).await;
 
         run_group(
             state,
@@ -5890,7 +3738,7 @@ mod tests {
             user_id,
             "我下周去爬山".into(),
             vec![(sa, ia), (sb, ib)],
-            vec![], // nobody's insight chain runs without configured tasks anyway
+            vec![], // nobody spoke
             None,
         )
         .await;
@@ -5932,101 +3780,6 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(affinity_rows, 0, "a group never creates or writes affinity");
-    }
-
-    /// A speaker whose relationship is archived by the time its insight chains
-    /// finish gets no insight row back; the live speaker of the same turn
-    /// still gets its own. Both chains are served real responses, so the archived speaker's
-    /// rows are missing because of the recheck on its member session, not
-    /// because a call failed. The group session itself stays live throughout.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_group_writes_no_insights_for_an_archived_speaker(pool: sqlx::PgPool) {
-        use eros_engine_store::session_archive::SessionArchiveRepo;
-
-        let user_id = Uuid::new_v4();
-        let (ia, ib) = (
-            seed_persona_instance(&pool, user_id).await,
-            seed_persona_instance(&pool, user_id).await,
-        );
-        let chat = ChatRepo { pool: &pool };
-        let (sa, sb) = (
-            chat.create_session(user_id, ia).await.unwrap().id,
-            chat.create_session(user_id, ib).await.unwrap().id,
-        );
-        let group: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let (ma, mb) = (
-            seed_assistant_message(&pool, group).await,
-            seed_assistant_message(&pool, group).await,
-        );
-        SessionArchiveRepo { pool: &pool }
-            .archive_relationship(user_id, ia)
-            .await
-            .unwrap();
-
-        let state = state_with_mock_openrouter(
-            pool.clone(),
-            "[tasks.character_insight_extraction]\nmodel=\"ch/m\"\n\
-             filter_prompt=\"char-facts-sentinel\"\n\n\
-             [tasks.user_insight_extraction]\nmodel=\"u/m\"\n\
-             filter_prompt=\"user-facts-sentinel\"\n",
-            vec![
-                (
-                    "char-facts-sentinel",
-                    r#"{"facts":["角色说她下周也想去爬山"],"details":[]}"#,
-                ),
-                ("character_insights schema", r#"{"location":"山脚"}"#),
-                (
-                    "user-facts-sentinel",
-                    r#"{"facts":["用户下周去爬山"],"details":[]}"#,
-                ),
-                ("user_insights schema", r#"{"location":"山脚"}"#),
-            ],
-        )
-        .await;
-        let spoke = |speaker_session_id, instance_id, name: &str, message_id| GroupSpoken {
-            speaker_session_id,
-            instance_id,
-            name: name.into(),
-            produced: vec![ProducedMessage {
-                message_id,
-                full_text: "我也想去".into(),
-                action: ActionType::ReplyText,
-            }],
-        };
-
-        run_group(
-            state,
-            group,
-            user_id,
-            "我下周去爬山".into(),
-            vec![(sb, ib)],
-            vec![spoke(sa, ia, "小美", ma), spoke(sb, ib, "阿哲", mb)],
-            None,
-        )
-        .await;
-
-        for table in ["character_insights", "user_insights"] {
-            let count = |instance_id: Uuid| {
-                let pool = pool.clone();
-                async move {
-                    sqlx::query_scalar::<_, i64>(&format!(
-                        "SELECT count(*) FROM engine.{table} WHERE instance_id = $1"
-                    ))
-                    .bind(instance_id)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap()
-                }
-            };
-            assert_eq!(count(ia).await, 0, "{table}: the archived speaker");
-            assert_eq!(count(ib).await, 1, "{table}: the live speaker");
-        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -6160,98 +3913,6 @@ mod tests {
         assert_eq!(
             memories, 0,
             "write_turn's own recheck must stop the embed response from being upserted"
-        );
-    }
-
-    /// Pins `extract_character_insights`'s recheck. Both chain stages are
-    /// served real responses, same reasoning as the memory test above: the
-    /// write must be skipped because of the recheck, not because a call
-    /// failed first. No `run`, no entry guard in the call path.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn character_insights_recheck_stops_the_write_on_an_archived_session(pool: sqlx::PgPool) {
-        use eros_engine_store::session_archive::SessionArchiveRepo;
-        use wiremock::matchers::{body_string_contains, method, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-        let facts_body = serde_json::json!({
-            "id": "gen-ch-facts", "model": "ch/stage-one",
-            "usage": {"total_tokens": 2},
-            "choices": [{"message": {"content":
-                "{\"facts\":[\"角色说她今天在公司加班到十点\"],\"details\":[]}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("char-facts-sentinel"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(facts_body))
-            .mount(&mock)
-            .await;
-        let struct_body = serde_json::json!({
-            "id": "gen-ch-struct", "model": "ch/stage-two",
-            "usage": {"total_tokens": 3},
-            "choices": [{"message": {"content": "{\"location\":\"公司\"}"}}],
-        });
-        Mock::given(method("POST"))
-            .and(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("character_insights schema"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(struct_body))
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let instance_id = seed_persona_instance(&pool, user_id).await;
-        let session_id = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
-        )
-        .bind(user_id)
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-        SessionArchiveRepo { pool: &pool }
-            .archive_relationship(user_id, instance_id)
-            .await
-            .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.character_insight_extraction]\nmodel=\"ch/stage-one\"\n\
-                 filter_prompt=\"char-facts-sentinel\"\n\n\
-                 [tasks.character_insight_structuring]\nmodel=\"ch/stage-two\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        extract_character_insights(
-            &state,
-            session_id,
-            session_id,
-            instance_id,
-            Uuid::new_v4(),
-            "你今天在忙什么",
-            "还在公司，加班到十点",
-            None,
-        )
-        .await;
-
-        let profiles: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM engine.character_insights WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            profiles, 0,
-            "extract_character_insights' own recheck must stop apply_extraction from writing the profile"
         );
     }
 
@@ -7670,78 +5331,6 @@ mod tests {
         assert!(!button_only(Some(&named), ""));
     }
 
-    /// A state whose only task is fact extraction, on the model `extractor`.
-    fn extraction_state(pool: &sqlx::PgPool, mock: &wiremock::MockServer) -> AppState {
-        let mut state = secretary_state(pool, mock);
-        state.model_config = std::sync::Arc::new(
-            ModelConfig::from_toml_str(
-                "[tasks.insight_extraction]\nmodel = \"extractor\"\nfilter_prompt = \"p\"\n",
-            )
-            .unwrap(),
-        );
-        state
-    }
-
-    /// A hug turn with `content` through `run_with`; returns how many times
-    /// the extraction model was called and how many `facts` rows were written.
-    async fn extraction_on_a_hug(pool: &sqlx::PgPool, content: &str) -> (usize, i64) {
-        let s = secretary_scene(pool).await;
-        let mock = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains(
-                "\"model\":\"extractor\"",
-            ))
-            .respond_with(secretary_answers("{\"facts\":[]}"))
-            .mount(&mock)
-            .await;
-        let produced = her_replies(pool, &s, &["抱紧你"]).await;
-        let mut turn = user_turn(content, s.umid);
-        if let Event::UserMessage { action, .. } = &mut turn {
-            *action = Some(eros_engine_core::types::UserAction::Hug);
-        }
-        run_with(
-            extraction_state(pool, &mock),
-            s.session,
-            s.owner,
-            s.instance,
-            s.persona.clone(),
-            turn,
-            reply_plan(),
-            produced,
-            Default::default(),
-            None,
-            None,
-            false,
-        )
-        .await;
-        let calls = mock
-            .received_requests()
-            .await
-            .expect("recorded requests")
-            .iter()
-            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"extractor\""))
-            .count();
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM engine.human_insights_events \
-             WHERE user_id = $1 AND stage = 'facts'",
-        )
-        .bind(s.owner)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        (calls, rows)
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_button_only_turn_reaches_no_fact_extraction(pool: sqlx::PgPool) {
-        assert_eq!(extraction_on_a_hug(&pool, "").await, (0, 0));
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_action_with_typed_text_is_extracted(pool: sqlx::PgPool) {
-        assert_eq!(extraction_on_a_hug(&pool, "今天好累").await, (1, 1));
-    }
-
     /// `run` is the image-edit endpoint's entrance: it carries no reaction turn.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_turn_without_a_reaction_turn_never_reacts(pool: sqlx::PgPool) {
@@ -7790,7 +5379,6 @@ mod tests {
     ) -> GroupSpoken {
         GroupSpoken {
             speaker_session_id,
-            instance_id: Uuid::new_v4(),
             name: name.into(),
             produced: messages
                 .iter()
@@ -7949,10 +5537,9 @@ mod tests {
 
         /// Seat `i` says `text` in the group.
         async fn speaks(&self, pool: &sqlx::PgPool, i: usize, text: &str) -> GroupSpoken {
-            let (session, instance, persona) = &self.seats[i];
+            let (session, _, persona) = &self.seats[i];
             GroupSpoken {
                 speaker_session_id: *session,
-                instance_id: *instance,
                 name: persona.genome.name.clone(),
                 produced: vec![ProducedMessage {
                     message_id: seed_assistant_message(pool, self.group).await,
@@ -8093,6 +5680,162 @@ mod tests {
 
         assert_eq!(reactor_calls(&mock).await, 0);
         assert!(g.reactors(&pool).await.is_empty());
+    }
+
+    // ─── The tasks no turn calls ───────────────────────────────────────
+
+    /// The six sections of a v3.2 deployment that name no task a turn calls.
+    const V3_2_SECTIONS: &str = r#"
+[tasks.insight_extraction]
+model = "ins/m"
+filter_prompt = "facts prompt"
+
+[tasks.user_insight_extraction]
+model = "u/m"
+filter_prompt = "user facts prompt"
+
+[tasks.character_insight_extraction]
+model = "ch/m"
+filter_prompt = "character facts prompt"
+
+[tasks.profile_rebuild]
+model = "rebuild/m"
+
+[tasks.user_insight_structuring]
+model = "us/m"
+
+[tasks.character_insight_structuring]
+model = "chs/m"
+"#;
+
+    const RETIRED_TASKS: [&str; 6] = [
+        "insight_extraction",
+        "user_insight_extraction",
+        "character_insight_extraction",
+        "profile_rebuild",
+        "user_insight_structuring",
+        "character_insight_structuring",
+    ];
+
+    /// `V3_2_SECTIONS` and the affinity evaluation, every call recorded under
+    /// its task's name and every one answered with the same fixed reply.
+    async fn v3_2_state(
+        pool: sqlx::PgPool,
+    ) -> (
+        AppState,
+        std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ) {
+        let mut config = format!(
+            "{V3_2_SECTIONS}\n[tasks.affinity_evaluation]\nmodel = \"a/m\"\n\n\
+             [providers.openrouter]\n"
+        );
+        for task in RETIRED_TASKS.iter().chain(&["affinity_evaluation"]) {
+            config.push_str(&format!(
+                "[[providers.openrouter.body]]\ntasks = [\"{task}\"]\n\
+                 params = {{ task = \"{task}\" }}\n"
+            ));
+        }
+        let (state, recorder) = state_with_mock_openrouter_recording(
+            pool,
+            &config,
+            vec![("", r#"{"facts":["用户今天下班很晚"],"details":[]}"#)],
+        )
+        .await;
+        let cfg = &state.model_config;
+        cfg.validate_affinity_prompt_unset().unwrap();
+        cfg.validate_extraction_prompts().unwrap();
+        cfg.validate_removed_tasks().unwrap();
+        (state, recorder)
+    }
+
+    fn retired_calls(recorder: &std::sync::Mutex<Vec<Option<String>>>) -> Vec<String> {
+        recorder
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .filter(|task| RETIRED_TASKS.contains(&task.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_chat_turn_calls_no_retired_task(pool: sqlx::PgPool) {
+        let s = secretary_scene(&pool).await;
+        let (state, recorder) = v3_2_state(pool.clone()).await;
+        let produced = her_replies(&pool, &s, &["辛苦啦"]).await;
+        AffinityRepo { pool: &pool }
+            .load_or_create(s.session, s.owner, s.instance)
+            .await
+            .unwrap();
+
+        run(
+            state,
+            s.session,
+            s.owner,
+            s.instance,
+            s.persona.clone(),
+            user_turn("今天下班很晚", s.umid),
+            reply_plan(),
+            produced,
+            Default::default(),
+        )
+        .await;
+
+        assert!(recorder
+            .lock()
+            .unwrap()
+            .contains(&Some("affinity_evaluation".to_string())));
+        assert_eq!(retired_calls(&recorder), Vec::<String>::new());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_turn_calls_no_retired_task(pool: sqlx::PgPool) {
+        let user_id = Uuid::new_v4();
+        let chat = ChatRepo { pool: &pool };
+        let mut members = Vec::new();
+        for _ in 0..2 {
+            let instance = seed_persona_instance(&pool, user_id).await;
+            let session = chat.create_session(user_id, instance).await.unwrap().id;
+            members.push((session, instance));
+        }
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let spoken = vec![
+            spoken_by(members[0].0, "小美", &["我也想去"]),
+            spoken_by(members[1].0, "阿哲", &["带上我"]),
+        ];
+        let (mut state, recorder) = v3_2_state(pool.clone()).await;
+        let _embed_server = embed_once(&mut state).await;
+
+        run_group(
+            state,
+            group,
+            user_id,
+            "我下周去爬山".into(),
+            members,
+            spoken,
+            None,
+        )
+        .await;
+
+        // The turn ran past its entry guard: every member holds the line.
+        let lines: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NOT NULL \
+               AND content = '（群聊）用户：我下周去爬山'",
+        )
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(lines, 2);
+        assert_eq!(retired_calls(&recorder), Vec::<String>::new());
     }
 
     // ─── The views reader's inline trigger ─────────────────────────────

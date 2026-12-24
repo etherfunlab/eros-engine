@@ -1166,6 +1166,48 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
+    async fn a_memory_with_a_tombstone_already_can_be_deleted_by_its_owner(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user).await;
+        let session_id = make_session(&pool, user, Some(instance_id)).await;
+        let repo = MemoryRepo { pool: &pool };
+        let id = repo
+            .upsert(
+                MemoryLayer::Relationship,
+                session_id,
+                user,
+                Some(instance_id),
+                "喜欢爬山",
+                &unit_embedding(1),
+                Some("preference"),
+                None,
+            )
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO engine.row_deletions (kind, id) VALUES ('memory', $1)")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert!(repo.delete_extracted_owned(user, id).await.unwrap());
+
+        let left: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.companion_memories WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(left, 0);
+        let tombs: Vec<(String, Uuid)> =
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tombs, vec![("memory".to_string(), id)]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
     async fn nearest_extracted_reads_one_layer_and_the_given_labels(pool: PgPool) {
         use eros_engine_core::memory_domain::Domain;
 

@@ -2,22 +2,14 @@
 //! All LLM prompts used by the engine, kept in a single module so future
 //! syncs from the closed-source eros-gateway have an obvious destination.
 //!
-//! Two families today:
-//!
-//! 1. **Chat companion prompt** (`build_prompt`) — assembles the per-turn
-//!    system prompt for the chat LLM. Ported from eros-gateway with these
-//!    deliberate changes for the open-source engine:
-//!    - Output is plain-text reply (no JSON evaluation segment)
-//!    - Affinity deltas are NOT requested from the LLM (PDE predicts them)
-//!    - Insight extraction lives in post_process
-//!    - PDE's reply mode drives iron rule ① and the [reply_length] tier
-//!    - Persona fields (age/mbti/backstory/...) read from `genome.art_metadata`
-//!      JSONB instead of a flat `CompanionPersona` DTO
-//!
-//! 2. **Insight extraction prompts** (`facts_user_message`,
-//!    `reality_rebuild_prompt`, `kinks_rebuild_prompt`) — drive the post-process insight-extraction
-//!    pipeline. The schema constants `REALITY_PROFILE_SCHEMA` and `KINKS_PROFILE_SCHEMA`
-//!    belongs to the second of these.
+//! The **chat companion prompt** (`build_prompt`) assembles the per-turn
+//! system prompt for the chat LLM. Ported from eros-gateway with these
+//! deliberate changes for the open-source engine:
+//! - Output is plain-text reply (no JSON evaluation segment)
+//! - Affinity deltas are NOT requested from the LLM (PDE predicts them)
+//! - PDE's reply mode drives iron rule ① and the [reply_length] tier
+//! - Persona fields (age/mbti/backstory/...) read from `genome.art_metadata`
+//!   JSONB instead of a flat `CompanionPersona` DTO
 //!
 //! Memory-layer "prompts" are not LLM-driven (the embedding router only) and
 //! so don't live here. Future port targets (dream / proactive) should be
@@ -3417,10 +3409,6 @@ fn render_prompt(
     // The line this turn quotes (caller's `reply_to_message_id`, resolved).
     // `None` ⇒ the `[quote]` block is omitted. History is unaffected either way.
     quote: Option<&QuotedMessage>,
-    // The character's relationship-scoped state (spec §4.5). `None` or a row
-    // with none of the four injected fields ⇒ the [character_state] block is
-    // omitted and the prompt is byte-identical to the pre-change layout.
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     // Engine-rolled per-turn nudges (`roll_nudges` at the call site).
     // All-false ⇒ the [this_turn] block is omitted, except on a focused turn,
     // where the block holds the work line and the nudges are not read.
@@ -3664,41 +3652,14 @@ fn render_prompt(
         _ => String::new(),
     };
 
-    // Volatile (per-turn) character state, read from `character_insights`,
-    // plus the persona's item lists and the outfit (`clothing`) as further lines.
-    //
-    // ONLY these four `character_insights` fields. `habits` / `personal_values`
-    // are facets of who she is, whose source of truth is `persona_genomes` —
-    // migration 0047 excluded appearance / background / personality_traits for
-    // exactly that reason, and injecting a paraphrase of the genome back into
-    // the genome's own prompt is the drift it warned about. `desires` /
-    // `vulnerabilities` overlap [mood] / [feelings] / [inner_state] /
-    // [emotional_context].
+    // Volatile (per-turn) character state: the persona's items and wardrobe,
+    // her outfit, what accepted gives are still doing to her, her needs.
     //
     // The header frames this as where the relationship currently stands —
     // present-tense state — never as character definition: it must not
     // compete with the genome, and says so once.
     let character_section = {
         let mut lines: Vec<String> = Vec::new();
-        if let Some(cs) = character_state {
-            let mut put = |label: &str, v: Option<&str>| {
-                if let Some(s) = v.map(str::trim).filter(|s| !s.is_empty()) {
-                    lines.push(format!("- {label}：{s}"));
-                }
-            };
-            put("现在的状况", cs.current_situation.as_deref());
-            put("在做的工作", cs.occupation.as_deref());
-            put("人在哪", cs.location.as_deref());
-            let rel: Vec<&str> = cs
-                .relationships
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !rel.is_empty() {
-                lines.push(format!("- 提过的人：{}", rel.join("、")));
-            }
-        }
         // The persona's items and wardrobe (spec 2026-10-12 §5.2), ahead of
         // what she has on.
         for (kind, label) in [
@@ -3710,7 +3671,7 @@ fn render_prompt(
             }
         }
         // Her outfit (spec §3.5): a line of present-tense state,
-        // not a section of its own. Renders alone when insights are empty.
+        // not a section of its own. Renders alone too.
         if let Some(c) = clothing.map(str::trim).filter(|c| !c.is_empty()) {
             lines.push(format!("- 此刻的穿着：{c}"));
         }
@@ -3917,7 +3878,6 @@ pub fn build_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     nudges: TurnNudges,
     now: &NowContext,
     body_state: Option<&str>,
@@ -3941,7 +3901,6 @@ pub fn build_prompt(
         world,
         stories,
         quote,
-        character_state,
         nudges,
         now,
         body_state,
@@ -3973,7 +3932,6 @@ pub fn build_emotional_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -3989,7 +3947,6 @@ pub fn build_emotional_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4013,7 +3970,6 @@ pub fn build_erotic_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4031,7 +3987,6 @@ pub fn build_erotic_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4055,7 +4010,6 @@ pub fn build_drowsy_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4073,7 +4027,6 @@ pub fn build_drowsy_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4094,7 +4047,6 @@ fn emotional_template(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4117,7 +4069,6 @@ fn emotional_template(
         world,
         stories,
         quote,
-        character_state,
         TurnNudges::default(),
         now,
         body_state,
@@ -4155,7 +4106,6 @@ fn focused_template(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4179,7 +4129,6 @@ fn focused_template(
         world,
         stories,
         quote,
-        character_state,
         TurnNudges::default(),
         now,
         body_state,
@@ -4213,7 +4162,6 @@ pub fn build_focused_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4235,7 +4183,6 @@ pub fn build_focused_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4265,7 +4212,6 @@ pub fn build_mean_prompt(
     world: Option<&WorldContext>,
     stories: Option<&StoriesContext>,
     quote: Option<&QuotedMessage>,
-    character_state: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
     now: &NowContext,
     body_state: Option<&str>,
     needs: Option<&str>,
@@ -4287,7 +4233,6 @@ pub fn build_mean_prompt(
         world,
         stories,
         quote,
-        character_state,
         now,
         body_state,
         needs,
@@ -4302,155 +4247,6 @@ pub fn build_mean_prompt(
         own,
     )
 }
-
-// ─── Insight extraction prompts ────────────────────────────────────
-//
-// These were inline `format!()` blocks inside `pipeline/post_process.rs`
-// until 2026-05-08 — moved here so all LLM prompt strings live in one
-// module and future syncs from the closed-source `eros-gateway/src/ai/
-// prompts.rs` have a clear destination.
-
-/// Output contract of the rebuild's reality call: the keys of
-/// `human_insight::project_profile` other than `kinks`, and the rules for
-/// filling them (spec 2026-12-21-rebuild-selection-two-calls-and-button-only-
-/// turns-design.md §6).
-///
-/// Every value is a `<…>` slot, never an example: the projection drops any
-/// value still shaped like a slot, and a concrete example would be copied
-/// back into real rows. `love_values` and `emotional_needs` are single
-/// strings and the three array fields are string arrays, because that is what
-/// the projection accepts. The accepted `education_level` codes are the
-/// store's `EDUCATION_LEVELS` / `EDUCATION_STATUSES` (a test pins them).
-pub const REALITY_PROFILE_SCHEMA: &str = r#"
-profile schema（真人用户画像；所有字段可选；只输出下列字段，不要新增/编造字段名）：
-{
-  "occupation": "<职业与工作状态，含行业、职级与日常细节>",
-  "mbti_guess": "<MBTI：自报的类型原样填；否则带「像/偏」措辞的谨慎推断>",
-  "love_values": "<对爱情与亲密关系的态度与期待，至多三条命题>",
-  "emotional_needs": "<需要什么样的情感支持，至多三条命题>",
-  "life_rhythm": "<作息与生活节奏的具体模式>",
-  "interests": ["<兴趣爱好，每项一个带实际细节的具体短语>"],
-  "personality_traits": ["<性格特质，每项一个带依据或情境的具体短语>"],
-  "deal_breakers": ["<现实生活中无法接受的点，每项一个具体短语>"],
-  "education": "<学校、专业与就读情况等教育细节>",
-  "education_level": {"level": "<学历档位代码>", "status": "<学业状态代码>"},
-  "family": "<家庭结构：婚育状况、家庭成员、与家人的关系>",
-  "relationship_history": "<感情经历概况：过往恋情、上一段怎么结束、单身多久>",
-  "social_pattern": "<社交模式：独处与聚会倾向、线上线下社交习惯>",
-  "future_plans": "<近期目标、人生方向与正在筹划的事>",
-  "finance_status": "<收入水平、消费习惯与经济压力>",
-  "ideology": "<政治立场、宗教信仰与价值倾向>",
-  "mental_health": "<用户自述的心理与精神健康状况>"
-}
-填写规范：
-- schema 描述的是【真人用户】本人 —— 所有字段都指用户，绝不是 AI 伴侣。
-- 上方列出的事实是你填写的唯一依据。只填这些事实清楚支持的字段，没有依据就整个省略该字段，绝不猜测、外推或编造；对已支持的内容尽量写足细节与情境，用完整短语或句子，不要用单个词/标签凑数。
-- 标为 transient 的事实只反映当下状态，不进任何字段；除非其出现频次标注为 repeated_across_sessions（跨会话反复出现）。
-- interests、personality_traits 每项是 4~12 个汉字、带实际细节的具体短语，不要孤立的单字/双字标签。
-- interests、personality_traits、deal_breakers 每个数组至多 12 项：按出现频次与新近度挑最重要的；同一数组内不要重复，也不要换措辞重复同一条。
-- love_values、emotional_needs 各写成一个字符串，至多三条命题，用分号隔开。
-- deal_breakers 只收现实生活中的无法接受点；对 AI 说话风格的不满、剧情中的即时反应不算。
-- ideology 可以依据事实里呈现出的行为，措辞要留有余地；绝不依据用户是谁（年龄、性别、职业、国籍、兴趣、所用语言）推断。
-- mental_health 只记用户自述，不做诊断、不下结论。
-- mbti_guess：用户自报的类型原样填；没有自报时，只有当多条事实里反复出现同一类行为/表达模式，才可基于此谨慎推断，并在值里带「像/偏」措辞；不要凭一两条事实臆断。
-- education 写学校、专业等具体信息；education_level 是编码对象：level 取 secondary_or_below（高中及以下）、associate（大专）、bachelor（本科）、master（硕士）、doctorate（博士）之一，status 取 enrolled（在读）、graduated（已毕业）之一；事实只支持其中一项时只写那一项，不要写这些代码之外的值。
-- 只输出上表列出的字段名，不要新增、不要改名。
-- 仅输出一个紧凑的 JSON 对象（不要缩进或换行），不要 markdown、不要解释；没有任何可写的内容时输出 {}。
-"#;
-
-/// Output contract of the rebuild's kinks call: the one key `kinks`, and the
-/// rules for filling it (spec 2026-12-21-rebuild-selection-two-calls-and-
-/// button-only-turns-design.md §6). The value is a `<…>` slot, as in
-/// `REALITY_PROFILE_SCHEMA`.
-pub const KINKS_PROFILE_SCHEMA: &str = r#"
-profile schema（真人用户画像中的一个字段；只输出这一个字段，不要新增/编造字段名）：
-{
-  "kinks": ["<性方面的具体玩法或角色设定，每项一个短语>"]
-}
-填写规范：
-- schema 描述的是【真人用户】本人，绝不是 AI 伴侣。
-- 上方列出的事实是你填写的唯一依据。只写这些事实清楚支持的条目，没有依据就输出 {}，绝不猜测、外推或编造。
-- 标为 transient 的事实只反映当下状态，不写入；除非其出现频次标注为 repeated_across_sessions（跨会话反复出现）。
-- kinks 保留具体的玩法与角色设定，不要概括成笼统标签；证据类型为 roleplay_expression 的条目，在短语里写明「角色扮演中」。
-- kinks 至多 12 项：按出现频次与新近度挑最重要的；不要重复，也不要换措辞重复同一条。
-- 只输出上表列出的字段名，不要新增、不要改名。
-- 仅输出一个紧凑的 JSON 对象（不要缩进或换行），不要 markdown、不要解释；没有任何可写的内容时输出 {}。
-"#;
-
-/// Build the *user* message for the facts-extraction call: just the turn,
-/// labelled. The instruction (with the anti-attribution clause) is the system
-/// message, sourced from `insight_extraction.filter_prompt` in model_config.toml.
-pub fn facts_user_message(user_msg: &str, assistant_msg: &str) -> String {
-    format!("用户: {user_msg}\nAI:   {assistant_msg}")
-}
-
-/// Appended to a rebuild prompt whose input left part of the ledger out.
-const SELECTION_NOTE: &str = "（账本较长，以上是按重要性选出的一部分，不是全部。）";
-
-/// The rebuild's reality call: a single user message holding the selected
-/// reality facts (rendered by the caller, grouped by domain) and
-/// `REALITY_PROFILE_SCHEMA`. `complete` is false when the selection left
-/// groups out, and the prompt then says so. The previous profile is
-/// deliberately not an input; the model's JSON replaces the reality half of
-/// the row and is parsed by `human_insight::project_profile`.
-pub fn reality_rebuild_prompt(ledger: &str, complete: bool) -> String {
-    let note = if complete { "" } else { SELECTION_NOTE };
-    format!(
-        "以下是【真人用户】证据账本中的现实事实，按领域分组（## 领域）；每行是一条事实\
-         （意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期：\n\
-         {ledger}\n{note}\n\
-         请只根据上方事实，填充以下 schema 中这些事实能支持的字段。\
-         schema 描述的是【真人用户】本人，绝不是 AI 伴侣：\n\
-         {REALITY_PROFILE_SCHEMA}",
-    )
-}
-
-/// The rebuild's kinks call: a single user message holding what the user
-/// stated or did in reality about sex (`stated`), what they played out
-/// (`roleplay`) and what they keep asking for with action buttons (`habits`),
-/// each rendered by the caller, and `KINKS_PROFILE_SCHEMA`. An empty block is
-/// left out with its label, `habits` with its filling rule too. `complete` is
-/// as for `reality_rebuild_prompt`.
-pub fn kinks_rebuild_prompt(stated: &str, roleplay: &str, habits: &str, complete: bool) -> String {
-    let block = |label: &str, text: &str| {
-        if text.is_empty() {
-            String::new()
-        } else {
-            format!("\n【{label}】\n{text}\n")
-        }
-    };
-    let note = if complete { "" } else { SELECTION_NOTE };
-    let (habits, habits_rule) = if habits.is_empty() {
-        (String::new(), "")
-    } else {
-        (
-            format!("\n{KINKS_HABITS_BLOCK}\n{habits}\n"),
-            KINKS_HABITS_RULE,
-        )
-    };
-    format!(
-        "以下是【真人用户】在性与亲密偏好方面的证据，分两部分，各按领域分组（## 领域）；\
-         每行是一条事实（意思相同的说法已并成一行），附证据类型、持久性、出现频次与最近出现日期。\n\
-         {}{}{note}{habits}\n\
-         请只根据上方事实填写以下 schema。schema 描述的是【真人用户】本人，绝不是 AI 伴侣：\n\
-         {KINKS_PROFILE_SCHEMA}{habits_rule}",
-        block(STATED_BLOCK, stated),
-        block(ROLEPLAY_BLOCK, roleplay),
-    )
-}
-
-/// The labels of the kinks prompt's two blocks.
-pub(crate) const STATED_BLOCK: &str = "现实中的表述与行为";
-pub(crate) const ROLEPLAY_BLOCK: &str = "角色扮演中的表现";
-
-/// The label of the counted presses (spec 2026-12-23-action-press-counts-
-/// design.md §4.4).
-pub(crate) const KINKS_HABITS_BLOCK: &str =
-    "【按钮记录】（系统统计：近 60 天里用户点动作按钮向 AI 提出的次数，不是用户的原话）";
-/// The filling rule that comes with it.
-const KINKS_HABITS_RULE: &str = "- 【按钮记录】只说明用户常主动提出什么，提出不等于发生过。\
-看得出倾向的写成一个短语，不抄次数；与用户亲口说的不一致时，以亲口说的为准；\
-意思已经写过的不再另写。\n";
 
 /// System prompt of the relationship-arc rewrite (`arc_rewrite`). Engine-owned:
 /// the task block supplies only the model and its parameters. The engine
@@ -4561,129 +4357,6 @@ pub(crate) fn arc_retry_message(
         }
     };
     format!("{correction}\n{}", arc_window_line(window))
-}
-
-/// Schema description used in `extract_character_insights_prompt`. Mirrors the
-/// JSON shape that `CharacterInsightRepo::apply_extraction` accepts (projected
-/// by `character_insight::project_columns`).
-///
-/// Deliberately absent: appearance, background, personality_traits, speech
-/// style. Their source of truth is `persona_genomes.system_prompt`, and an
-/// extractor that only sees turn text can only paraphrase them back with
-/// embellishment — which persists as drift and then reads back as fact.
-pub const CHARACTER_INSIGHTS_SCHEMA: &str = r#"
-character_insights schema（AI 角色画像；所有字段可选；只输出下列字段，不要新增/编造字段名）：
-{
-  "location": "string — 角色此刻/近期人在哪，写出具体场景。例：还在公司，加班到十点",
-  "occupation": "string — 角色在这段关系里实际在做的工作，以对话为准；她的背景设定里的职业不算，用户给的机会或她自己提到的现职才算。例：在用户介绍的画廊做兼职策展",
-  "current_situation": "string — 她最近的处境与正在经历的事，写成一两句具体总结。例：刚接了个大项目，连着两周没休息",
-  "desires": "string — 她说出口的想要与期待。例：想周末两个人一起去海边，不要再改约",
-  "vulnerabilities": "string — 她露出的软肋、不安、害怕的事。例：怕被丢下，所以总是先说没关系",
-  "habits": "string — 她描述的作息与生活习惯，写出具体模式。例：习惯凌晨才睡，早上靠冰美式醒",
-  "personal_values": "string — 她表达的在意的事与价值取向。例：把守约看得很重，讨厌临时改计划",
-  "likes": ["array of strings — 她提到的喜好，每项 4~12 个汉字的具体短语，带一个实际细节。例：喜欢下雨天的味道"],
-  "dislikes": ["array of strings — 她提到的厌恶，每项一个具体短语。例：讨厌被当成小孩哄"],
-  "relationships": ["array of strings — 她提到的人，带关系与一个细节。例：妹妹在读高三，每周打电话催她吃饭"]
-}
-填写规范：
-- schema 描述的是【AI 角色】本人 —— location、occupation 等都指角色，绝不是真人用户。
-- 只填【角色事实】清楚支持的字段；对已支持的内容尽量写足细节与情境，用完整短语或句子，不要用单个词/标签凑数。
-- 绝不虚构、外推或编造事实中没有的信息。
-- 不要归纳角色的外貌、身世背景、性格特质或说话风格 —— 那些写在角色设定里，不属于本 schema，看到相关内容一律跳过。
-- 只输出上表列出的字段名，不要新增、不要改名。
-- 仅输出一个 JSON 对象，不要 markdown、不要解释。
-"#;
-
-/// Structuring-stage prompt for the character chain: take the facts mined in
-/// the extraction stage plus the character's existing profile (reverse-projected
-/// from `character_insights`), and fill in whatever fields the model is
-/// confident about. Output expected as a JSON object matching
-/// `CHARACTER_INSIGHTS_SCHEMA`.
-pub fn extract_character_insights_prompt(
-    facts: &[String],
-    existing_insights: Option<&serde_json::Value>,
-) -> String {
-    let facts_str = facts
-        .iter()
-        .map(|f| format!("- {f}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let existing_str = existing_insights
-        .map(|v| serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".into()))
-        .unwrap_or_else(|| "{}".into());
-
-    format!(
-        "以下是从对话中提取的【AI 角色】事实：\n\
-         {facts_str}\n\n\
-         现有的角色画像（character_insights，供参考；如新事实能让某个已有字段更完整或更准确，\
-         请输出更新后的完整版本覆盖旧值，不要因为字段已存在就跳过或原样重复）：\n\
-         {existing_str}\n\n\
-         请根据上方的【角色事实】，填充以下 schema 中你有信心的字段。\
-         schema 描述的是【AI 角色】本人——location、occupation 等都指角色，绝不是真人用户：\n\
-         {CHARACTER_INSIGHTS_SCHEMA}\n\n\
-         仅输出 JSON，不要任何解释。",
-    )
-}
-
-/// Schema description used in `extract_user_insights_prompt`. Mirrors the JSON
-/// shape that `UserInsightRepo::apply_extraction` accepts (projected by
-/// `user_insight::project_columns`).
-///
-/// The subject is the REAL USER, and the scope is this one relationship —
-/// what he has revealed here, not a global profile. The global profile is
-/// `human_insights`, filled by a different chain, and nothing in this schema
-/// is meant to keep it in sync.
-pub const USER_INSIGHTS_SCHEMA: &str = r#"
-user_insights schema（真人用户画像；所有字段可选；只输出下列字段，不要新增/编造字段名）：
-{
-  "location": "string — 用户此刻/近期人在哪，写出具体场景。例：还在公司，加班到十点",
-  "occupation": "string — 用户实际在做的工作，以对话为准。例：在一家做支付的公司写后端",
-  "current_situation": "string — 他最近的处境与正在经历的事，写成一两句具体总结。例：刚换组，连着两周在赶版本",
-  "desires": "string — 他说出口的想要与期待。例：想年底攒够假期回一趟老家",
-  "vulnerabilities": "string — 他露出的软肋、不安、害怕的事。例：怕被说不够努力，所以不敢先下班",
-  "habits": "string — 他描述的作息与生活习惯，写出具体模式。例：习惯半夜写代码，早上靠咖啡撑着",
-  "personal_values": "string — 他表达的在意的事与价值取向。例：把说到做到看得很重，讨厌临时放鸽子",
-  "likes": ["array of strings — 他提到的喜好，每项 4~12 个汉字的具体短语，带一个实际细节。例：周末喜欢去爬山"],
-  "dislikes": ["array of strings — 他提到的厌恶，每项一个具体短语。例：讨厌开没有结论的会"],
-  "relationships": ["array of strings — 他提到的人，带关系与一个细节。例：母亲住在老家，每周通一次电话"]
-}
-填写规范：
-- schema 描述的是【真人用户】本人 —— location、occupation 等都指用户，绝不是 AI 角色。
-- 只填【用户事实】清楚支持的字段；对已支持的内容尽量写足细节与情境，用完整短语或句子，不要用单个词/标签凑数。
-- 绝不虚构、外推或编造事实中没有的信息。
-- 只输出上表列出的字段名，不要新增、不要改名。
-- 仅输出一个 JSON 对象，不要 markdown、不要解释。
-"#;
-
-/// Structuring-stage prompt for the user chain: take the facts mined in the
-/// extraction stage plus the user's existing per-relationship profile
-/// (reverse-projected from `user_insights`), and fill in whatever fields the
-/// model is confident about. Output expected as a JSON object matching
-/// `USER_INSIGHTS_SCHEMA`.
-pub fn extract_user_insights_prompt(
-    facts: &[String],
-    existing_insights: Option<&serde_json::Value>,
-) -> String {
-    let facts_str = facts
-        .iter()
-        .map(|f| format!("- {f}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let existing_str = existing_insights
-        .map(|v| serde_json::to_string_pretty(v).unwrap_or_else(|_| "{}".into()))
-        .unwrap_or_else(|| "{}".into());
-
-    format!(
-        "以下是从对话中提取的【真人用户】事实：\n\
-         {facts_str}\n\n\
-         现有的用户画像（user_insights，供参考；如新事实能让某个已有字段更完整或更准确，\
-         请输出更新后的完整版本覆盖旧值，不要因为字段已存在就跳过或原样重复）：\n\
-         {existing_str}\n\n\
-         请根据上方的【用户事实】，填充以下 schema 中你有信心的字段。\
-         schema 描述的是【真人用户】本人——location、occupation 等都指用户，绝不是 AI 角色：\n\
-         {USER_INSIGHTS_SCHEMA}\n\n\
-         仅输出 JSON，不要任何解释。",
-    )
 }
 
 #[cfg(test)]
@@ -4885,7 +4558,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -4932,7 +4604,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -4968,7 +4639,6 @@ mod tests {
                 &[],
                 AffinityScope::default(),
                 &[],
-                None,
                 None,
                 None,
                 None,
@@ -5018,7 +4688,6 @@ mod tests {
             None,
             None,
             Some(&mine),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5054,7 +4723,6 @@ mod tests {
             None,
             None,
             Some(&theirs),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5091,7 +4759,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5122,7 +4789,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5155,7 +4821,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5168,125 +4833,166 @@ mod tests {
         assert!(!p.contains("[quote]"), "no quote ⇒ no section: {p}");
     }
 
-    fn character_row() -> eros_engine_store::character_insight::CharacterInsightsRow {
-        eros_engine_store::character_insight::CharacterInsightsRow {
-            instance_id: Uuid::new_v4(),
-            location: None,
-            occupation: None,
-            current_situation: None,
-            desires: None,
-            vulnerabilities: None,
-            habits: None,
-            personal_values: None,
-            likes: vec![],
-            dislikes: vec![],
-            relationships: vec![],
-            updated_at: Utc::now(),
+    #[test]
+    fn no_tone_renders_a_line_of_the_retired_table() {
+        let persona = persona_with_items();
+        let a = make_affinity(0.8, 0.8, 0.8, 0.8, 0.8, 0.8);
+        let now = NowContext::default();
+        let clothing = Some("红色旗袍");
+        let body = Some("1 支烟，烟劲很足，正在劲头上");
+        let needs = Some("想找人说说话");
+        let scope = AffinityScope::full();
+        let prompts = [
+            (
+                "default",
+                build_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    TurnNudges::default(),
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "focused",
+                build_focused_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "mean",
+                build_mean_prompt(
+                    &persona,
+                    &[],
+                    &[],
+                    Some(&a),
+                    &[],
+                    None,
+                    clothing,
+                    &[],
+                    scope,
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &[],
+                    OwnState::default(),
+                ),
+            ),
+            (
+                "emotional",
+                build_emotional_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    false,
+                ),
+            ),
+            (
+                "erotic",
+                build_erotic_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &a,
+                    scope,
+                    false,
+                ),
+            ),
+            (
+                "drowsy",
+                build_drowsy_prompt(
+                    &persona,
+                    None,
+                    clothing,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    &now,
+                    body,
+                    needs,
+                    None,
+                    None,
+                    &a,
+                    scope,
+                    false,
+                ),
+            ),
+        ];
+        for (tone, p) in prompts {
+            assert!(p.contains("[character_state]"), "{tone}: {p}");
+            for gone in [
+                "- 现在的状况：",
+                "- 在做的工作：",
+                "- 人在哪：",
+                "- 提过的人：",
+            ] {
+                assert!(!p.contains(gone), "{tone} {gone}: {p}");
+            }
         }
-    }
-
-    fn build_prompt_with_character_state(
-        cs: Option<&eros_engine_store::character_insight::CharacterInsightsRow>,
-    ) -> String {
-        build_prompt(
-            &fixture_persona(),
-            &[],
-            &[],
-            None,
-            &[],
-            None,
-            None,
-            &[],
-            AffinityScope::default(),
-            &[],
-            None,
-            None,
-            None,
-            cs,
-            TurnNudges::default(),
-            &NowContext::default(),
-            None,
-            None,
-            None,
-            None,
-            &[],
-            OwnState::default(),
-        )
-    }
-
-    #[test]
-    fn character_state_block_renders_only_the_four_injected_fields() {
-        let mut row = character_row();
-        row.current_situation = Some("刚换了工作，还在适应".into());
-        row.occupation = Some("咖啡店店长".into());
-        row.location = Some("台北".into());
-        row.relationships = vec!["妹妹 小雨".into()];
-        // Present in the row, deliberately never injected:
-        row.habits = Some("睡前看书".into());
-        row.personal_values = Some("诚实".into());
-        row.desires = Some("想去旅行".into());
-        row.vulnerabilities = Some("怕被抛下".into());
-        row.likes = vec!["草莓".into()];
-        row.dislikes = vec!["吵闹".into()];
-
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("刚换了工作，还在适应"));
-        assert!(p.contains("咖啡店店长"));
-        assert!(p.contains("台北"));
-        assert!(p.contains("妹妹 小雨"));
-        for leaked in ["睡前看书", "诚实", "想去旅行", "怕被抛下", "草莓", "吵闹"]
-        {
-            assert!(!p.contains(leaked), "field must not be injected: {leaked}");
-        }
-    }
-
-    #[test]
-    fn character_state_block_is_omitted_when_no_row() {
-        let p = build_prompt_with_character_state(None);
-        assert!(!p.contains("[character_state]"));
-    }
-
-    #[test]
-    fn character_state_block_is_omitted_when_all_four_are_empty() {
-        let mut row = character_row();
-        row.desires = Some("想去旅行".into()); // populated, but not injected
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(!p.contains("[character_state]"));
-    }
-
-    #[test]
-    fn character_state_empty_row_is_byte_identical_to_none() {
-        // Same idiom as build_prompt_omits_world_block_when_none_or_empty /
-        // build_prompt_omits_stories_block_when_none_or_empty: the doc
-        // comment on `build_prompt`'s `character_state` parameter promises
-        // "byte-identical to the pre-change layout" when omitted, which
-        // covers both `None` and a row with none of the four injected
-        // fields — pin both, not just the `.contains` check.
-        let without = build_prompt_with_character_state(None);
-        let empty = character_row();
-        let with_empty = build_prompt_with_character_state(Some(&empty));
-        assert_eq!(
-            without, with_empty,
-            "empty character_state ⇒ byte-identical prompt"
-        );
-    }
-
-    #[test]
-    fn character_state_renders_the_subset_that_is_present() {
-        let mut row = character_row();
-        row.current_situation = Some("在赶一个案子".into());
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("在赶一个案子"));
     }
 
     #[test]
     fn character_state_is_not_labelled_as_character_definition() {
         // Spec §4.5: the block must not compete with the genome for authority.
-        let mut row = character_row();
-        row.location = Some("台北".into());
-        let p = build_prompt_with_character_state(Some(&row));
+        let p = prompt_with_body(&fixture_persona(), Some("米色开衫"), None);
         let header = p
             .lines()
             .find(|l| l.starts_with("[character_state]"))
@@ -5303,44 +5009,6 @@ mod tests {
             header.matches("以上面为准").count(),
             1,
             "the conflict rule is stated once, not twice: {header}"
-        );
-    }
-
-    #[test]
-    fn character_state_blank_and_whitespace_values_render_no_empty_bullets() {
-        // Failure mode: an extraction writes e.g. location = "   " and the
-        // trim+filter is dropped ⇒ the block renders "- 人在哪：" with nothing
-        // after the colon, which the model then fills in by inventing a value.
-        let mut row = character_row();
-        row.current_situation = Some("在忙".into()); // keeps the block rendering
-        row.occupation = Some("   ".into());
-        row.location = Some("".into());
-        row.relationships = vec!["   ".into(), "".into()];
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(p.contains("[character_state]"));
-        assert!(p.contains("在忙"));
-        assert!(
-            !p.contains("在做的工作"),
-            "whitespace-only occupation must not render a bullet: {p}"
-        );
-        assert!(
-            !p.contains("人在哪"),
-            "empty-string location must not render a bullet: {p}"
-        );
-        assert!(
-            !p.contains("提过的人"),
-            "all-blank relationships must not render a bullet: {p}"
-        );
-    }
-
-    #[test]
-    fn character_state_renders_multiple_relationships_joined_by_dun_hao() {
-        let mut row = character_row();
-        row.relationships = vec!["妹妹 小雨".into(), "室友 阿凯".into()];
-        let p = build_prompt_with_character_state(Some(&row));
-        assert!(
-            p.contains("- 提过的人：妹妹 小雨、室友 阿凯"),
-            "multi-element relationships must join with 、: {p}"
         );
     }
 
@@ -5367,8 +5035,6 @@ mod tests {
 
     #[test]
     fn build_prompt_full_order_and_cache_break() {
-        let mut row = character_row();
-        row.location = Some("台北".into());
         let s = build_prompt(
             &fixture_persona(),
             &[],
@@ -5376,14 +5042,13 @@ mod tests {
             None,
             &[],
             None,
-            None,
+            Some("米色开衫"),
             &[],
             AffinityScope::full(),
             &["刚聊开了心情不错".to_string()],
             None,
             None,
             None,
-            Some(&row),
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5442,7 +5107,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5483,7 +5147,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5518,7 +5181,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5563,7 +5225,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5617,7 +5278,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5646,7 +5306,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5686,7 +5345,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5718,7 +5376,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5756,7 +5413,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5785,7 +5441,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5829,7 +5484,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5851,7 +5505,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &["最近聊得不错".to_string()],
-            None,
             None,
             None,
             None,
@@ -5901,7 +5554,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5922,7 +5574,6 @@ mod tests {
             &t2,
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -5962,7 +5613,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -5988,7 +5638,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -6023,7 +5672,6 @@ mod tests {
             AffinityScope::default(),
             &[],
             Some(&world),
-            None,
             None,
             None,
             TurnNudges::default(),
@@ -6064,7 +5712,6 @@ mod tests {
                 AffinityScope::default(),
                 &[],
                 Some(&world),
-                None,
                 None,
                 None,
                 TurnNudges::default(),
@@ -6108,7 +5755,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6133,7 +5779,6 @@ mod tests {
             AffinityScope::default(),
             &[],
             Some(&empty),
-            None,
             None,
             None,
             TurnNudges::default(),
@@ -6168,7 +5813,6 @@ mod tests {
             None,
             Some(&stories),
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6202,7 +5846,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6226,7 +5869,6 @@ mod tests {
             &[],
             None,
             Some(&StoriesContext::default()),
-            None,
             None,
             TurnNudges::default(),
             &NowContext::default(),
@@ -6444,228 +6086,6 @@ mod tests {
         assert!(!long.contains("0."), "no raw axis number: {long}");
     }
 
-    // ─── Insight prompt tests ──────────────────────────────────────
-
-    #[test]
-    fn facts_user_message_embeds_both_turns_verbatim() {
-        let p = facts_user_message("我住在上海", "嗯嗯，魔都人");
-        assert!(p.contains("用户: 我住在上海"));
-        assert!(p.contains("AI:   嗯嗯，魔都人"));
-    }
-
-    // ─── Profile rebuild prompt tests ──────────────────────────────
-
-    /// The 2.0 profile's top-level keys, in no particular order.
-    const PROFILE_KEYS: [&str; 18] = [
-        "occupation",
-        "mbti_guess",
-        "love_values",
-        "emotional_needs",
-        "life_rhythm",
-        "interests",
-        "personality_traits",
-        "deal_breakers",
-        "education",
-        "education_level",
-        "family",
-        "relationship_history",
-        "social_pattern",
-        "future_plans",
-        "finance_status",
-        "kinks",
-        "ideology",
-        "mental_health",
-    ];
-
-    /// `(key, value text)` for every top-level line of a schema block: a
-    /// two-space indent, then `"key": <value>`.
-    fn schema_entries(schema: &'static str) -> Vec<(&'static str, &'static str)> {
-        schema
-            .lines()
-            .filter_map(|l| l.strip_prefix("  \""))
-            .filter_map(|l| l.split_once("\":"))
-            .map(|(key, value)| (key, value.trim()))
-            .collect()
-    }
-
-    const REBUILD_SCHEMAS: [&str; 2] = [REALITY_PROFILE_SCHEMA, KINKS_PROFILE_SCHEMA];
-
-    #[test]
-    fn the_reality_prompt_holds_the_ledger_then_its_schema() {
-        let ledger = "## career\n- 用户做后端开发（explicit_statement，stable）";
-        let p = reality_rebuild_prompt(ledger, true);
-        assert!(p.contains(ledger), "ledger must be embedded verbatim: {p}");
-        assert!(p.contains(REALITY_PROFILE_SCHEMA), "{p}");
-        assert!(
-            p.find(ledger) < p.find(REALITY_PROFILE_SCHEMA),
-            "the model reads the ledger before the schema"
-        );
-        assert!(p.contains("真人用户"), "subject must be named: {p}");
-    }
-
-    #[test]
-    fn the_kinks_prompt_holds_its_blocks_then_its_schema() {
-        let (stated, roleplay) = ("## kink\n- 说过喜欢被绑", "## kink\n- 剧情里扮演医生");
-        let p = kinks_rebuild_prompt(stated, roleplay, "", true);
-        let at = |needle: &str| p.find(needle).unwrap_or_else(|| panic!("{needle}: {p}"));
-        assert!(at("【现实中的表述与行为】") < at(stated));
-        assert!(at(stated) < at("【角色扮演中的表现】"));
-        assert!(at("【角色扮演中的表现】") < at(roleplay));
-        assert!(at(roleplay) < at(KINKS_PROFILE_SCHEMA));
-        assert!(p.contains("真人用户"));
-    }
-
-    #[test]
-    fn an_absent_block_is_not_labelled() {
-        let only_roleplay = kinks_rebuild_prompt("", "## kink\n- 剧情里扮演医生", "", true);
-        assert!(!only_roleplay.contains("【现实中的表述与行为】"));
-        assert!(only_roleplay.contains("【角色扮演中的表现】"));
-        let only_stated = kinks_rebuild_prompt("## kink\n- 说过喜欢被绑", "", "", true);
-        assert!(only_stated.contains("【现实中的表述与行为】"));
-        assert!(!only_stated.contains("【角色扮演中的表现】"));
-    }
-
-    /// Spec 2026-12-23-action-press-counts-design.md §4.4: the counted presses
-    /// come with a label and a filling rule, and without them the prompt has
-    /// neither.
-    #[test]
-    fn the_kinks_prompt_takes_the_habits_with_their_rule() {
-        let facts = "## kink\n- 说过喜欢被绑";
-        let habits = "- 让 AI 按摩：提出 6 次，分 2 天；最近 2026-12-20";
-        let without = kinks_rebuild_prompt(facts, "", "", true);
-        assert!(!without.contains("按钮记录"), "{without}");
-        let with = kinks_rebuild_prompt(facts, "", habits, true);
-        let block = format!("\n{KINKS_HABITS_BLOCK}\n{habits}\n");
-        assert!(with.ends_with(KINKS_HABITS_RULE), "{with}");
-        assert_eq!(
-            with.replacen(&block, "", 1)
-                .strip_suffix(KINKS_HABITS_RULE)
-                .unwrap(),
-            without,
-            "the block and the rule are all that is added"
-        );
-        assert!(with.find(facts).unwrap() < with.find(&block).unwrap());
-        assert!(with.find(&block) < with.find(KINKS_PROFILE_SCHEMA));
-    }
-
-    /// Spec §6: neither prompt says its input is the whole ledger, and a
-    /// selection that left groups out is named as one.
-    #[test]
-    fn neither_prompt_calls_its_input_complete() {
-        for complete in [true, false] {
-            for p in [
-                reality_rebuild_prompt("## career\n- x", complete),
-                kinks_rebuild_prompt("## kink\n- x", "## kink\n- y", "", complete),
-            ] {
-                for whole in ["完整证据账本", "完整账本", "全部信息"] {
-                    assert!(!p.contains(whole), "{whole}: {p}");
-                }
-                assert_eq!(p.contains(SELECTION_NOTE), !complete, "{p}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_rebuild_schemas_cap_arrays_and_ask_compact_json() {
-        // The projection enforces the same cap at write time (#463); the two
-        // must quote one number.
-        let cap = format!(
-            "至多 {} 项",
-            eros_engine_store::human_insight::PROFILE_LIST_MAX_ITEMS
-        );
-        for schema in REBUILD_SCHEMAS {
-            assert!(schema.contains(&cap), "array cap must be stated: {schema}");
-            assert!(schema.contains("不要重复"), "{schema}");
-            assert!(schema.contains("紧凑"), "compact JSON must be asked for");
-        }
-    }
-
-    #[test]
-    fn the_rebuild_schemas_have_no_copyable_examples() {
-        for schema in REBUILD_SCHEMAS {
-            for marker in ["例：", "例:", "深圳"] {
-                assert!(
-                    !schema.contains(marker),
-                    "schema must not carry example values ({marker})"
-                );
-            }
-            let entries = schema_entries(schema);
-            assert!(!entries.is_empty());
-            for (key, value) in entries {
-                // Quoted segments sit at odd positions; only the object keys
-                // of `education_level` may be bare words, everything else is
-                // a slot.
-                for seg in value.split('"').skip(1).step_by(2) {
-                    assert!(
-                        seg == "level"
-                            || seg == "status"
-                            || (seg.starts_with('<')
-                                && seg.ends_with('>')
-                                && eros_engine_store::human_insight::is_placeholder(seg)),
-                        "{key}: {seg:?} must be a <…> placeholder the engine drops"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Between them the two schemas list exactly the profile's keys: `kinks`
-    /// in its own, every other key in the reality one.
-    #[test]
-    fn the_two_schemas_split_exactly_the_2_0_keys() {
-        let keys = |schema| -> Vec<&str> {
-            let mut k: Vec<&str> = schema_entries(schema).into_iter().map(|(k, _)| k).collect();
-            k.sort_unstable();
-            k
-        };
-        let mut want: Vec<&str> = PROFILE_KEYS
-            .iter()
-            .copied()
-            .filter(|k| *k != "kinks")
-            .collect();
-        want.sort_unstable();
-        assert_eq!(keys(REALITY_PROFILE_SCHEMA), want);
-        assert_eq!(keys(KINKS_PROFILE_SCHEMA), vec!["kinks"]);
-        for gone in [
-            "matching_preferences",
-            "preferred_gender",
-            "age_range",
-            "city",
-            "location",
-            "hometown",
-            "nationality",
-        ] {
-            for schema in REBUILD_SCHEMAS {
-                assert!(
-                    !schema.contains(&format!("\"{gone}\"")),
-                    "retired key {gone} must not be described"
-                );
-            }
-        }
-    }
-
-    /// The reality call cannot be told to write `kinks`, and has no roleplay
-    /// rule to break: no roleplay line is in its input.
-    #[test]
-    fn the_reality_schema_has_no_kinks_and_no_roleplay_rule() {
-        assert!(!REALITY_PROFILE_SCHEMA.contains("kinks"));
-        assert!(!REALITY_PROFILE_SCHEMA.contains("roleplay_expression"));
-        assert!(!REALITY_PROFILE_SCHEMA.contains("角色扮演"));
-        assert!(KINKS_PROFILE_SCHEMA.contains("roleplay_expression"));
-        assert!(KINKS_PROFILE_SCHEMA.contains("「角色扮演中」"));
-    }
-
-    #[test]
-    fn the_reality_schema_codes_match_store_enums() {
-        use eros_engine_store::human_insight::{EDUCATION_LEVELS, EDUCATION_STATUSES};
-        for code in EDUCATION_LEVELS.iter().chain(EDUCATION_STATUSES) {
-            assert!(
-                REALITY_PROFILE_SCHEMA.contains(code),
-                "schema must name the accepted code {code}"
-            );
-        }
-    }
-
     fn make_affinity(
         warmth: f64,
         trust: f64,
@@ -6791,7 +6211,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -6880,7 +6299,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -6930,7 +6348,6 @@ mod tests {
             None,
             None,
             Some(&message),
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -7300,7 +6717,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -7337,7 +6753,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -7400,7 +6815,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             body,
@@ -7454,7 +6868,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10311,7 +9724,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10342,7 +9754,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10379,7 +9790,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10411,7 +9821,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10456,7 +9865,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10515,7 +9923,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10591,7 +9998,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10627,7 +10033,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10656,7 +10061,6 @@ mod tests {
             &[],
             AffinityScope::bond(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10696,7 +10100,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10722,7 +10125,6 @@ mod tests {
             &[],
             AffinityScope::none(),
             &[],
-            None,
             None,
             None,
             None,
@@ -10878,7 +10280,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &now,
             None,
@@ -10913,7 +10314,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -10939,7 +10339,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -11013,7 +10412,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -11123,7 +10521,6 @@ mod tests {
             &[],
             scope,
             &[],
-            None,
             None,
             None,
             None,
@@ -11277,103 +10674,6 @@ mod tests {
             s.contains("先接住对方刚说的话：顺着它往下接，或对它给出你自己的反应"),
             "merged engage rule must render: {s}"
         );
-    }
-
-    #[test]
-    fn character_prompt_renders_facts_and_all_ten_fields() {
-        let facts = vec!["角色说她今天在公司加班到十点".to_string()];
-        let p = extract_character_insights_prompt(&facts, None);
-        assert!(p.contains("- 角色说她今天在公司加班到十点"));
-        assert!(p.contains("character_insights schema"));
-        for field in [
-            "location",
-            "occupation",
-            "current_situation",
-            "desires",
-            "vulnerabilities",
-            "habits",
-            "personal_values",
-            "likes",
-            "dislikes",
-            "relationships",
-        ] {
-            assert!(p.contains(field), "schema must document `{field}`");
-        }
-        // Empty existing profile renders as "{}".
-        assert!(p.contains("{}"));
-    }
-
-    #[test]
-    fn character_prompt_carries_the_mirrored_anti_attribution_clause() {
-        // The human prompt says the schema is the real user, never the AI.
-        // This one must say the opposite, or the two chains will cross-write.
-        let p = extract_character_insights_prompt(&[], None);
-        assert!(p.contains("AI 角色"));
-        assert!(p.contains("绝不是真人用户"));
-    }
-
-    #[test]
-    fn character_prompt_forbids_summarising_genome_owned_dimensions() {
-        // The extractor never sees the genome (spec §5.3), so the ban on
-        // paraphrasing appearance/background/personality lives in the prompt.
-        let p = extract_character_insights_prompt(&[], None);
-        assert!(p.contains("外貌"));
-        assert!(p.contains("角色设定"));
-    }
-
-    #[test]
-    fn character_prompt_includes_existing_profile_json() {
-        let existing = serde_json::json!({ "location": "公司" });
-        let p = extract_character_insights_prompt(&[], Some(&existing));
-        assert!(
-            p.contains("\"location\": \"公司\""),
-            "the existing profile must be serialized into the prompt, not just the schema"
-        );
-    }
-
-    #[test]
-    fn user_insights_prompt_renders_all_ten_field_names() {
-        let p = extract_user_insights_prompt(&["用户说他在深圳南山上班".into()], None);
-        for field in [
-            "location",
-            "occupation",
-            "current_situation",
-            "desires",
-            "vulnerabilities",
-            "habits",
-            "personal_values",
-            "likes",
-            "dislikes",
-            "relationships",
-        ] {
-            assert!(p.contains(field), "missing field name: {field}");
-        }
-    }
-
-    #[test]
-    fn user_insights_prompt_carries_the_anti_attribution_clause() {
-        let p = extract_user_insights_prompt(&["用户说他在深圳南山上班".into()], None);
-        // The mirror of the character prompt's clause, pointing the other way.
-        assert!(p.contains("【真人用户】本人"));
-        assert!(p.contains("绝不是 AI 角色"));
-    }
-
-    #[test]
-    fn user_insights_prompt_renders_facts_as_bullets_and_existing_as_json() {
-        let existing = serde_json::json!({"location": "深圳南山"});
-        let p = extract_user_insights_prompt(
-            &["用户说他在深圳南山上班".into(), "用户想年底请长假".into()],
-            Some(&existing),
-        );
-        assert!(p.contains("- 用户说他在深圳南山上班"));
-        assert!(p.contains("- 用户想年底请长假"));
-        assert!(p.contains("\"location\""));
-    }
-
-    #[test]
-    fn user_insights_prompt_renders_empty_existing_as_empty_object() {
-        let p = extract_user_insights_prompt(&["用户想年底请长假".into()], None);
-        assert!(p.contains("{}"));
     }
 
     fn give_test_helper(
@@ -12588,7 +11888,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             now,
             None,
@@ -13683,7 +12982,6 @@ mod tests {
                 world,
                 None,
                 None,
-                None,
                 TurnNudges::default(),
                 &NowContext::default(),
                 None,
@@ -13760,7 +13058,6 @@ mod tests {
                 &[],
                 AffinityScope::full(),
                 &[],
-                None,
                 None,
                 None,
                 None,
@@ -14176,7 +13473,6 @@ mod tests {
                 episodes: vec![],
             }),
             None,
-            None,
             &NowContext::default(),
             Some("微醺"),
             Some("想找人说说话"),
@@ -14268,7 +13564,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             TurnNudges::default(),
             &NowContext::default(),
             None,
@@ -14300,7 +13595,6 @@ mod tests {
             None,
             None,
             Some(&q),
-            None,
             &NowContext::default(),
             None,
             None,
@@ -14370,7 +13664,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             nudges,
             &NowContext::default(),
             None,
@@ -14393,7 +13686,6 @@ mod tests {
             None,
             &[],
             AffinityScope::full(),
-            None,
             None,
             None,
             None,
@@ -14588,7 +13880,6 @@ mod tests {
             &[],
             AffinityScope::full(),
             &[],
-            None,
             None,
             None,
             None,
@@ -14913,7 +14204,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -14949,7 +14239,6 @@ mod tests {
             None,
             &[],
             AffinityScope::full(),
-            None,
             None,
             None,
             None,
@@ -15001,7 +14290,6 @@ mod tests {
             None,
             None,
             None,
-            None,
             &NowContext::default(),
             None,
             None,
@@ -15028,7 +14316,6 @@ mod tests {
                 digest: "STORY-DIGEST".into(),
                 episodes: vec![],
             }),
-            None,
             None,
             &NowContext::default(),
             Some("微醺"),
@@ -15083,7 +14370,6 @@ mod tests {
                 None,
                 None,
                 None,
-                None,
                 &NowContext::default(),
                 None,
                 None,
@@ -15116,7 +14402,6 @@ mod tests {
                 digest: "STORY-DIGEST".into(),
                 episodes: vec![],
             }),
-            None,
             None,
             &NowContext::default(),
             Some("微醺"),
