@@ -44,10 +44,9 @@ pub struct MemoryRow {
     /// `None` for rows written by the raw-turn writer; populated once the
     /// classifier extraction step lands.
     pub category: Option<String>,
-    /// Opaque extraction metadata (domain / evidence_type / temporality /
-    /// persistence / confidence). Vocabulary is owned by the extraction
-    /// prompt; the engine stores it verbatim and does not read it yet.
-    /// `None` for raw-turn / relationship rows and old-prompt deployments.
+    /// Extraction metadata. The engine reads `domain`; the other keys are the
+    /// extraction prompt's and are stored as written. `None` for raw-turn
+    /// rows.
     pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     /// Cosine similarity to the query of the search that returned the row.
@@ -176,6 +175,32 @@ impl<'a> MemoryRepo<'a> {
         .await?;
         tx.commit().await?;
         Ok(Some(id))
+    }
+
+    /// The highest cosine similarity between `embedding` and the extracted rows
+    /// of one layer (`instance_id = None` → profile layer) whose stored domain
+    /// label, trimmed and lower-cased, is one of `labels`. `None` when there is
+    /// no such row.
+    pub async fn nearest_extracted(
+        &self,
+        user_id: Uuid,
+        instance_id: Option<Uuid>,
+        labels: &[&str],
+        embedding: &[f32],
+    ) -> Result<Option<f64>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT max(1 - (embedding <=> $4::vector)) \
+             FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NOT DISTINCT FROM $2 \
+               AND category IS NOT NULL \
+               AND lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3)",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind(labels)
+        .bind(format_vector(embedding))
+        .fetch_one(self.pool)
+        .await
     }
 
     /// Top-K profile-layer rows per category, for rows with `category` set
@@ -1085,5 +1110,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, 4);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn nearest_extracted_reads_one_layer_and_the_given_labels(pool: PgPool) {
+        use eros_engine_core::memory_domain::Domain;
+
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(a)).await;
+        for (instance, seed, label) in [
+            (Some(a), 0, Some("career")),
+            (Some(a), 1, None),
+            (Some(b), 1, Some("circumstance")),
+            (None, 2, Some("limit")),
+            (None, 3, Some("everyday")),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let metadata = label.map(|l| serde_json::json!({ "domain": l }));
+            repo.upsert(
+                layer,
+                session,
+                user,
+                instance,
+                "row",
+                &unit_embedding(seed),
+                label.map(|_| "fact"),
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+        let nearest = |user: Uuid, instance, labels: &'static [&'static str], seed| {
+            let repo = MemoryRepo { pool: &pool };
+            async move {
+                repo.nearest_extracted(user, instance, labels, &unit_embedding(seed))
+                    .await
+                    .unwrap()
+            }
+        };
+        let circumstance = Domain::Circumstance.labels();
+
+        let old_label = nearest(user, Some(a), circumstance, 0).await;
+        assert!(old_label.unwrap() > 0.99, "{old_label:?}");
+        let other_rows = nearest(user, Some(a), circumstance, 1).await;
+        assert!(other_rows.unwrap() < 0.01, "{other_rows:?}");
+        assert_eq!(
+            nearest(user, Some(a), Domain::Health.labels(), 0).await,
+            None
+        );
+        let shared = nearest(user, None, &["limit"], 2).await;
+        assert!(shared.unwrap() > 0.99, "{shared:?}");
+        let other_domain = nearest(user, None, &["limit"], 3).await;
+        assert!(other_domain.unwrap() < 0.01, "{other_domain:?}");
+        assert_eq!(nearest(Uuid::new_v4(), None, &["limit"], 2).await, None);
     }
 }

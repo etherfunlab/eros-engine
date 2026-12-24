@@ -875,8 +875,8 @@ fn group_relationship_memory_content(user_msg: &str) -> String {
 }
 
 /// Post-process for a group turn: no affinity, no feeling clause, no ghost
-/// streak. The user's line is embedded once and written to the profile layer
-/// and to every seated member's relationship layer; human_insights runs once;
+/// streak. The user's line is embedded once and written to every seated
+/// member's relationship layer and to no shared row; human_insights runs once;
 /// character/user insights run per speaker, and each writes only while the
 /// speaker's member session is live. With a `reaction` turn, every seated
 /// member rolls for an emoji on the user's message (spec 2026-12-07-group-
@@ -903,22 +903,6 @@ pub async fn run_group(
             }
         };
         let repo = MemoryRepo { pool: &state.pool };
-        if let Err(e) = repo
-            .upsert_if_live(
-                group_session_id,
-                MemoryLayer::Profile,
-                group_session_id,
-                user_id,
-                None,
-                &user_msg,
-                &embedding,
-                None,
-                None,
-            )
-            .await
-        {
-            tracing::warn!("group profile memory upsert failed: {e}");
-        }
         let rel = group_relationship_memory_content(&user_msg);
         for (member_session_id, instance_id) in &members {
             // Filed under the group, but it dies with the member's
@@ -1056,15 +1040,15 @@ fn relationship_memory_content(user_msg: &str) -> String {
 }
 
 /// Whether to record this turn's user utterance as a companion memory.
-/// One decision per turn (not per produced message): the relationship/profile
-/// rows store the user's utterance only (#113), so a multi-message assistant
-/// burst must not insert duplicate rows. Mirrors the one-eval-per-turn shape
-/// of the affinity path.
+/// One decision per turn (not per produced message): the memory rows store the
+/// user's utterance only (#113), so a multi-message assistant burst must not
+/// insert duplicate rows. Mirrors the one-eval-per-turn shape of the affinity
+/// path.
 fn should_write_user_turn(user_msg: &str, produced: &[ProducedMessage]) -> bool {
     !user_msg.is_empty() && produced.iter().any(|m| !m.full_text.is_empty())
 }
 
-/// Write a full conversation turn into both pgvector layers.
+/// Write the relationship's copy of the user's line.
 async fn write_turn(
     state: &AppState,
     session_id: Uuid,
@@ -1074,7 +1058,7 @@ async fn write_turn(
 ) {
     let repo = MemoryRepo { pool: &state.pool };
 
-    // Relationship layer (user × persona): user turn only (see #113).
+    // User turn only (see #113).
     let rel_content = relationship_memory_content(user_msg);
     if let Err(e) = embed_and_upsert(
         &repo,
@@ -1088,23 +1072,6 @@ async fn write_turn(
     .await
     {
         tracing::warn!("relationship memory upsert failed: {e}");
-    }
-
-    // Profile layer — store the user's half only.
-    if !user_msg.trim().is_empty() {
-        if let Err(e) = embed_and_upsert(
-            &repo,
-            state,
-            MemoryLayer::Profile,
-            session_id,
-            user_id,
-            None,
-            user_msg,
-        )
-        .await
-        {
-            tracing::warn!("profile memory upsert failed: {e}");
-        }
     }
 }
 
@@ -5863,7 +5830,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "data": [ { "embedding": vec![0.1_f32; 512] } ]
             })))
-            .expect(1) // embedded once, written three times
+            .expect(1) // embedded once, written twice
             .mount(&embed_server)
             .await;
         let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
@@ -5912,7 +5879,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(profile, 1);
+        assert_eq!(profile, 0, "no shared row");
         let mem_session: Uuid = sqlx::query_scalar(
             "SELECT DISTINCT session_id FROM engine.companion_memories WHERE user_id = $1",
         )
@@ -6023,6 +5990,69 @@ mod tests {
             assert_eq!(count(ia).await, 0, "{table}: the archived speaker");
             assert_eq!(count(ib).await, 1, "{table}: the live speaker");
         }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn write_turn_writes_the_relationships_copy_and_nothing_shared(pool: sqlx::PgPool) {
+        use wiremock::matchers::path as wm_path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let embed_server = MockServer::start().await;
+        Mock::given(wm_path("/v1/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [ { "embedding": vec![0.1_f32; 512] } ]
+            })))
+            .expect(1)
+            .mount(&embed_server)
+            .await;
+        let embed_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            embed_server.uri()
+        ))
+        .expect("embedding provider config parses");
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&embed_cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
+            })
+            .expect("mock embedding router builds"),
+        );
+
+        write_turn(
+            &state,
+            session_id,
+            user_id,
+            instance_id,
+            "还记得我们上次聊到的事吗",
+        )
+        .await;
+
+        let rows: Vec<(Option<Uuid>, String)> = sqlx::query_as(
+            "SELECT instance_id, content FROM engine.companion_memories WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![(
+                Some(instance_id),
+                "用户：还记得我们上次聊到的事吗".to_string()
+            )]
+        );
     }
 
     /// Pins `embed_and_upsert`'s recheck (called from `write_turn`). The
