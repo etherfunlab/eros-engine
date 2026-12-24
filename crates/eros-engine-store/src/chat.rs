@@ -739,6 +739,49 @@ impl<'a> ChatRepo<'a> {
         Ok(())
     }
 
+    /// Apply `label` to the state stored on the user row `user_message_id`,
+    /// as of that row's `sent_at`, keeping its marks. Writes only while no
+    /// later user row of the session exists. `false` when nothing was
+    /// written: such a row exists, or the row is unknown, not a user's or
+    /// holds no state.
+    pub async fn label_needs(
+        &self,
+        user_message_id: Uuid,
+        label: eros_engine_core::drives::Label,
+    ) -> Result<bool, sqlx::Error> {
+        use eros_engine_core::needs::{snapshot_json, stored, Stored};
+
+        let row: Option<(Option<serde_json::Value>, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT metadata -> 'needs', sent_at FROM engine.chat_messages \
+              WHERE id = $1 AND role = 'user'",
+        )
+        .bind(user_message_id)
+        .fetch_optional(self.pool)
+        .await?;
+        let Some((Some(needs), sent_at)) = row else {
+            return Ok(false);
+        };
+        let Some(Stored::State(state, marks)) = stored(&needs) else {
+            return Ok(false);
+        };
+        let labelled = eros_engine_core::drives::apply_label(&state, label, sent_at);
+        // No transaction around the read: a message stored in between has
+        // already read the state, and later turns read the newest row's.
+        let done = sqlx::query(
+            "UPDATE engine.chat_messages m \
+                SET metadata = jsonb_set(m.metadata, '{needs}', $2) \
+              WHERE m.id = $1 AND m.role = 'user' \
+                AND NOT EXISTS (SELECT 1 FROM engine.chat_messages u \
+                                 WHERE u.session_id = m.session_id AND u.role = 'user' \
+                                   AND (u.sent_at, u.id) > (m.sent_at, m.id))",
+        )
+        .bind(user_message_id)
+        .bind(snapshot_json(&labelled, &marks))
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     /// The newest snapshot of `instance_id`, across its sessions: strictly
     /// before `before`'s `(sent_at, id)` when given, else the newest at all.
     /// A row written by a later version (its `v` is not this version's) is
@@ -8270,6 +8313,133 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(v, 2);
+    }
+
+    async fn metadata_of(pool: &PgPool, id: Uuid) -> serde_json::Value {
+        sqlx::query_scalar("SELECT metadata FROM engine.chat_messages WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_applies_the_label_to_the_rows_state(pool: PgPool) {
+        use eros_engine_core::drives::{apply_label, Label, State};
+        use eros_engine_core::needs::{snapshot_json, Marks};
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let state = State::at_rest(0);
+        let mut marks = Marks {
+            woke_at: Some(at("2026-12-01T09:00:00Z")),
+            ..Default::default()
+        };
+        marks.voiced.social = 1;
+        let id = insert_user_row(
+            &pool,
+            s.id,
+            "2026-12-01T10:00:00Z",
+            json!({"client": "x", "needs": snapshot_json(&state, &marks)}),
+            None,
+        )
+        .await;
+
+        assert!(ChatRepo { pool: &pool }
+            .label_needs(id, Label::Cold)
+            .await
+            .unwrap());
+
+        let meta = metadata_of(&pool, id).await;
+        let labelled = apply_label(&state, Label::Cold, at("2026-12-01T10:00:00Z"));
+        assert_eq!(meta["needs"], snapshot_json(&labelled, &marks));
+        assert_eq!(
+            meta["needs"]["labels"][0]["at"].as_str().map(at),
+            Some(at("2026-12-01T10:00:00Z"))
+        );
+        assert_eq!(meta["client"], json!("x"));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_is_dropped_once_a_later_user_row_exists(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let meta = json!({"needs": snapshot_json(&State::at_rest(0), &Default::default())});
+        let repo = ChatRepo { pool: &pool };
+        let sent = "2026-12-01T10:00:00Z";
+        let later = "2026-12-01T10:00:05Z";
+
+        let s = throwaway_session(&pool).await;
+        let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+        insert_user_row(&pool, s.id, later, json!({}), None).await;
+        let before: String =
+            sqlx::query_scalar("SELECT metadata::text FROM engine.chat_messages WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+        let after: String =
+            sqlx::query_scalar("SELECT metadata::text FROM engine.chat_messages WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(after, before);
+
+        // A later reply of the same session and a later user row of another
+        // one are not later messages of the user here.
+        let s = throwaway_session(&pool).await;
+        let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'assistant', '', $2)",
+        )
+        .bind(s.id)
+        .bind(at(later))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let other = throwaway_session(&pool).await;
+        insert_user_row(&pool, other.id, later, json!({}), None).await;
+        assert!(repo.label_needs(id, Label::Cold).await.unwrap());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn label_needs_leaves_a_row_without_a_state(pool: PgPool) {
+        use eros_engine_core::drives::{Label, State};
+        use eros_engine_core::needs::snapshot_json;
+        use serde_json::json;
+        let s = throwaway_session(&pool).await;
+        let repo = ChatRepo { pool: &pool };
+        let snapshot = snapshot_json(&State::at_rest(0), &Default::default());
+        let mut later_version = snapshot.clone();
+        later_version["v"] = json!(3);
+        // Each row is the newest user row when it is labelled.
+        for (sent, meta) in [
+            ("2026-12-01T10:00:00Z", json!({"client": "x"})),
+            ("2026-12-01T10:00:01Z", rated("low")),
+            ("2026-12-01T10:00:02Z", json!({"needs": later_version})),
+        ] {
+            let id = insert_user_row(&pool, s.id, sent, meta.clone(), None).await;
+            assert!(!repo.label_needs(id, Label::Cold).await.unwrap());
+            assert_eq!(metadata_of(&pool, id).await, meta);
+        }
+
+        let meta = json!({ "needs": snapshot });
+        let reply: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+             VALUES ($1, 'assistant', '', $2) RETURNING id",
+        )
+        .bind(s.id)
+        .bind(&meta)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!repo.label_needs(reply, Label::Cold).await.unwrap());
+        assert_eq!(metadata_of(&pool, reply).await, meta);
+
+        assert!(!repo.label_needs(Uuid::new_v4(), Label::Cold).await.unwrap());
     }
 
     /// A stored state whose `social` is `base`.

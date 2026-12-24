@@ -158,6 +158,7 @@ mod tests {
             "error",
             "upstream_error",
             "gateway_error",
+            "not_asked",
         ] {
             repo.record(DecisionEventInsert {
                 run_id: Uuid::new_v4(),
@@ -176,5 +177,54 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("status {status} must be accepted: {e}"));
         }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_not_asked_row_keeps_its_inputs_and_points_at_no_generation(pool: PgPool) {
+        let run = Uuid::new_v4();
+        DecisionEventRepo { pool: &pool }
+            .record(DecisionEventInsert {
+                run_id: run,
+                user_id: Uuid::new_v4(),
+                session_id: None,
+                message_id: None,
+                status: "not_asked",
+                action: Some("reply_text"),
+                proposed_action: None,
+                payload: Some(serde_json::json!({ "nudges": null })),
+                inputs: Some(serde_json::json!({ "v": 1, "ghost_chance": 0.0 })),
+                generation_id: None,
+                llm_attempts: None,
+                gateway_errors: None,
+            })
+            .await
+            .unwrap();
+        #[allow(clippy::type_complexity)]
+        let row: (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Option<String>,
+        ) = sqlx::query_as(
+            "SELECT status, action, proposed_action, payload, inputs, generation_id \
+             FROM engine.companion_decision_events WHERE run_id = $1",
+        )
+        .bind(run)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                "not_asked".to_string(),
+                Some("reply_text".to_string()),
+                None,
+                Some(serde_json::json!({ "nudges": null })),
+                Some(serde_json::json!({ "v": 1, "ghost_chance": 0.0 })),
+                None,
+            )
+        );
     }
 }
