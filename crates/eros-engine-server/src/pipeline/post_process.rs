@@ -14,6 +14,7 @@
 
 use uuid::Uuid;
 
+use eros_engine_core::affinity_window::button_only;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{ActionPlan, ActionType, Event};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
@@ -1592,15 +1593,6 @@ async fn summarize_feeling(
     {
         tracing::warn!("feeling_clause write failed: {e}");
     }
-}
-
-// ─── Button-only turns ─────────────────────────────────────────────
-
-/// A user turn that is a button press and nothing more: it carries an action,
-/// no text of the user's own, and the action holds no words the user typed.
-/// The marker of such a turn is worded whole by the engine.
-fn button_only(action: Option<&eros_engine_core::types::UserAction>, content: &str) -> bool {
-    action.is_some_and(|a| content.trim().is_empty() && !a.carries_user_words())
 }
 
 #[cfg(test)]
@@ -5309,26 +5301,6 @@ mod tests {
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "outside chat");
         let (calls, needs) = signal_turn(&pool, SIGNAL_SECTION, words, chat()).await;
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "no judge prompt");
-    }
-
-    // ── Button-only turns (spec 2026-12-21-rebuild-selection-two-calls-and-
-    //    button-only-turns-design.md §3) ───────────────────────────────────
-
-    #[test]
-    fn button_only_reads_the_turn() {
-        use eros_engine_core::types::UserAction;
-        let custom = UserAction::Custom {
-            text: "摸摸头".into(),
-        };
-        let named: UserAction =
-            serde_json::from_value(serde_json::json!({"type": "sex_together", "name": "慢慢来"}))
-                .unwrap();
-        assert!(!button_only(None, ""));
-        assert!(button_only(Some(&UserAction::Hug), ""));
-        assert!(button_only(Some(&UserAction::Hug), " \n"));
-        assert!(!button_only(Some(&UserAction::Hug), "抱"));
-        assert!(!button_only(Some(&custom), ""));
-        assert!(!button_only(Some(&named), ""));
     }
 
     /// `run` is the image-edit endpoint's entrance: it carries no reaction turn.

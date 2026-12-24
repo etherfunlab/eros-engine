@@ -850,6 +850,14 @@ pub struct AffinityTuning {
     pub activity_turn_cap_short: u32,
     /// Turns that count toward a `mid` date (`AFFINITY_ACTIVITY_TURN_CAP_MID`).
     pub activity_turn_cap_mid: u32,
+    /// Counted turns in chemistry's window (`AFFINITY_CHEM_WINDOW_TURNS`).
+    pub chem_window_turns: u32,
+    /// Counted turns in bond's window (`AFFINITY_BOND_WINDOW_TURNS`).
+    pub bond_window_turns: u32,
+    /// Turns a chemistry close is worth (`AFFINITY_CHEM_WINDOW_WEIGHT`).
+    pub chem_window_weight: f64,
+    /// Turns a bond close is worth (`AFFINITY_BOND_WINDOW_WEIGHT`).
+    pub bond_window_weight: f64,
 }
 
 impl AffinityTuning {
@@ -885,6 +893,10 @@ impl Default for AffinityTuning {
             activity_turn_share: 0.25,
             activity_turn_cap_short: 12,
             activity_turn_cap_mid: 32,
+            chem_window_turns: 3,
+            bond_window_turns: 5,
+            chem_window_weight: 2.0,
+            bond_window_weight: 1.0,
         }
     }
 }
@@ -1014,6 +1026,100 @@ pub fn grade_weighted(
     )
 }
 
+/// What one line's two axes are graded against, read off the pre-turn
+/// affinity.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LineRead {
+    /// The line's tier decay, on every positive raw score.
+    pub(crate) decay: f64,
+    /// The other line's score, which the cross penalty ramps on.
+    counterpart: f64,
+    /// Raw score per grade step on this line's axes.
+    unit: f64,
+}
+
+/// The bond and chemistry reads of `a`, in that order. Every axis of a turn
+/// reads the same tiers and counterparts.
+pub(crate) fn line_reads(a: &Affinity, t: &AffinityTuning) -> (LineRead, LineRead) {
+    let bond = a.bond_score();
+    let chem = a.chemistry_score();
+    let decay = |score: f64| t.tier_decay[tier_index(score) as usize - 1];
+    (
+        LineRead {
+            decay: decay(bond),
+            counterpart: chem,
+            unit: t.grade_unit_bond,
+        },
+        LineRead {
+            decay: decay(chem),
+            counterpart: bond,
+            unit: t.grade_unit_chem,
+        },
+    )
+}
+
+impl LineRead {
+    /// Grade → raw at the line's unit: positive grades earn unit × boost,
+    /// negative grades cost unit × neg_factor.
+    pub(crate) fn judge_raw(&self, g: i8, boost: f64, t: &AffinityTuning) -> f64 {
+        let g = f64::from(g.clamp(-4, 4));
+        if g >= 0.0 {
+            g * self.unit * boost
+        } else {
+            g * self.unit * t.neg_factor
+        }
+    }
+
+    /// The real score ρ of raw score `r` under grade `g`, and the cross
+    /// penalty assessed inside it.
+    ///
+    /// ρ = D·max(r,0) + min(r,0) − P: positive part damped, negative part full
+    /// price, and the cross penalty assessed in PROPORTION to the grade
+    /// actually applied — P = κ·φ(y)·(|g|/4), κ = ratio·u.
+    ///
+    /// Ignoring rule nudges, ρ factorises:
+    ///     g > 0:  ρ = g·u · (D_k − ratio·φ(y)/4)
+    ///     g < 0:  ρ = g·u · (λ⁻ + ratio·φ(y)/4)      (no decay on the negative part)
+    /// Neither bracket contains g OR u, so the outcome cannot change sign
+    /// between grades at a fixed position, and the break-even position
+    /// φ(y*) = 4·D_k/ratio is the SAME for both lines regardless of their
+    /// units — see `break_even_position_is_unit_invariant`. The negative
+    /// bracket is always positive, so a negative verdict always lowers the
+    /// axis.
+    ///
+    /// It does NOT make every positive verdict a gain: past y* every grade
+    /// nets negative, uniformly — see
+    /// `tier_five_against_a_high_counterpart_still_loses_at_every_grade`.
+    ///
+    /// Rule nudges sit outside this: they join `r` before decay but are not
+    /// part of `g`, so a large enough opposing nudge could in principle invert
+    /// the sign. None can today — the only rule deltas reaching a graded axis
+    /// are intrigue +0.02 and tension +0.03, both positive.
+    ///
+    /// Magnitude, not sign: a negative grade already moves the axis away from
+    /// the double-high position the penalty exists to discourage, so it pays
+    /// in proportion too rather than at a flat rate.
+    pub(crate) fn real(&self, r: f64, g: i8, t: &AffinityTuning) -> (f64, f64) {
+        // κ_line = ratio · u_line, so the break-even above is unit-independent.
+        let kappa = t.cross_penalty_ratio * self.unit;
+        let start = t.cross_penalty_start;
+        let ramp = ((self.counterpart - start).max(0.0) / (1.0 - start)).powi(2);
+        let p = kappa * ramp * f64::from(g.saturating_abs().min(4)) / 4.0;
+        (self.decay * r.max(0.0) + r.min(0.0) - p, p)
+    }
+}
+
+/// Threshold gate: signed accumulation, everything commits once |acc| ≥ θ.
+/// Returns what commits and what stays pending.
+pub(crate) fn gate(rho: f64, pend: f64, t: &AffinityTuning) -> (f64, f64) {
+    let acc = pend + rho;
+    if acc.abs() >= t.delta_threshold {
+        (acc, 0.0)
+    } else {
+        (0.0, acc)
+    }
+}
+
 /// The pipeline behind `grade_turn` (`weight` 1.0) and `grade_weighted`.
 /// `weight` scales each axis's raw score, real score ρ and assessed penalty
 /// ahead of the threshold gate; the grades themselves stay in −4..=4.
@@ -1026,144 +1132,65 @@ fn grade_scaled(
     t: &AffinityTuning,
     weight: f64,
 ) -> GradeTurnOutcome {
-    // Pre-turn snapshot: every axis reads the same tiers and counterparts.
-    let bond = a.bond_score();
-    let chem = a.chemistry_score();
-    let bond_tier = tier_index(bond) as usize;
-    let chem_tier = tier_index(chem) as usize;
+    let (bond, chem) = line_reads(a, t);
 
-    let decay = |tier: usize| t.tier_decay[tier - 1];
-    // κ_line = ratio · u_line, so the break-even below is unit-independent.
-    let penalty = |counterpart: f64, kappa: f64| {
-        let start = t.cross_penalty_start;
-        let ramp = ((counterpart - start).max(0.0) / (1.0 - start)).powi(2);
-        kappa * ramp
-    };
-
-    // grade → raw at the line's unit: positive grades earn unit × boost,
-    // negative grades cost unit × neg_factor. Rule nudges join pre-decay.
-    let raw = |g: i8, rule_d: f64, unit: f64| {
-        let g = f64::from(g.clamp(-4, 4));
-        let judge = if g >= 0.0 {
-            g * unit * boost
-        } else {
-            g * unit * t.neg_factor
-        };
-        judge + rule_d
-    };
-
-    // ρ = D·max(r,0) + min(r,0) − P: positive part damped, negative part full
-    // price, and the cross penalty assessed in PROPORTION to the grade actually
-    // applied — P = κ·φ(y)·(|g|/4), κ = ratio·u.
-    //
-    // Ignoring rule nudges, ρ factorises:
-    //     g > 0:  ρ = g·u · (D_k − ratio·φ(y)/4)
-    //     g < 0:  ρ = g·u · (λ⁻ + ratio·φ(y)/4)      (no decay on the negative part)
-    // Neither bracket contains g OR u, so the outcome cannot change sign
-    // between grades at a fixed position, and the break-even position
-    // φ(y*) = 4·D_k/ratio is the SAME for both lines regardless of their
-    // units — see `break_even_position_is_unit_invariant`. The negative
-    // bracket is always positive, so a negative verdict always lowers the
-    // axis.
-    //
-    // It does NOT make every positive verdict a gain: past y* every grade nets
-    // negative, uniformly — see
-    // `tier_five_against_a_high_counterpart_still_loses_at_every_grade`.
-    //
-    // Rule nudges sit outside this: they join `r` before decay but are not
-    // part of `g`, so a large enough opposing nudge could in principle invert
-    // the sign. None can today — the only rule deltas reaching a graded axis
-    // are intrigue +0.02 and tension +0.03, both positive.
-    //
-    // Magnitude, not sign: a negative grade already moves the axis away from
-    // the double-high position the penalty exists to discourage, so it pays in
-    // proportion too rather than at a flat rate.
-    let real = |r: f64, own_tier: usize, counterpart: f64, kappa: f64, g: i8| {
-        let p = penalty(counterpart, kappa) * f64::from(g.saturating_abs().min(4)) / 4.0;
-        (decay(own_tier) * r.max(0.0) + r.min(0.0) - p, p)
-    };
-
-    // Threshold gate: signed accumulation, everything commits once |acc| ≥ θ.
-    let gate = |rho: f64, pend: f64| {
-        let acc = pend + rho;
-        if acc.abs() >= t.delta_threshold {
-            (acc, 0.0)
-        } else {
-            (0.0, acc)
-        }
-    };
-
-    let axis = |g: i8, rule_d: f64, own_tier: usize, counterpart: f64, pend: f64, unit: f64| {
-        let r = raw(g, rule_d, unit);
-        let kappa = t.cross_penalty_ratio * unit;
-        let (rho, charged) = real(r, own_tier, counterpart, kappa, g);
+    // Rule nudges join the raw score pre-decay.
+    let axis = |line: &LineRead, g: i8, rule_d: f64, pend: f64| {
+        let r = line.judge_raw(g, boost, t) + rule_d;
+        let (rho, charged) = line.real(r, g, t);
         let (rho, charged) = (rho * weight, charged * weight);
-        let (committed, pend) = gate(rho, pend);
+        let (committed, pend) = gate(rho, pend, t);
         (r * weight, committed, pend, charged)
     };
 
-    let (t_raw, t_com, t_pend, t_pen) = axis(
-        grades.trust,
-        rule.trust,
-        bond_tier,
-        chem,
-        pending.trust,
-        t.grade_unit_bond,
-    );
-    let (ig_raw, ig_com, ig_pend, ig_pen) = axis(
-        grades.intrigue,
-        rule.intrigue,
-        bond_tier,
-        chem,
-        pending.intrigue,
-        t.grade_unit_bond,
-    );
-    let (im_raw, im_com, im_pend, im_pen) = axis(
-        grades.intimacy,
-        rule.intimacy,
-        chem_tier,
-        bond,
-        pending.intimacy,
-        t.grade_unit_chem,
-    );
-    let (tn_raw, tn_com, tn_pend, tn_pen) = axis(
-        grades.tension,
-        rule.tension,
-        chem_tier,
-        bond,
-        pending.tension,
-        t.grade_unit_chem,
-    );
+    GradeTurnOutcome::from_axes(
+        axis(&bond, grades.trust, rule.trust, pending.trust),
+        axis(&bond, grades.intrigue, rule.intrigue, pending.intrigue),
+        axis(&chem, grades.intimacy, rule.intimacy, pending.intimacy),
+        axis(&chem, grades.tension, rule.tension, pending.tension),
+    )
+}
 
-    GradeTurnOutcome {
-        raw: AffinityDeltas {
-            warmth: 0.0, // endpoints are derived, never graded — see refresh_endpoints
-            trust: t_raw,
-            intrigue: ig_raw,
-            intimacy: im_raw,
-            tension: tn_raw,
-            patience: 0.0,
-        },
-        committed: AffinityDeltas {
-            warmth: 0.0,
-            trust: t_com,
-            intrigue: ig_com,
-            intimacy: im_com,
-            tension: tn_com,
-            patience: 0.0,
-        },
-        pending: PendingDeltas {
-            trust: t_pend,
-            intrigue: ig_pend,
-            intimacy: im_pend,
-            tension: tn_pend,
-        },
-        cross_penalty_assessed: CrossPenaltyAssessed {
-            trust: t_pen,
-            intrigue: ig_pen,
-            intimacy: im_pen,
-            tension: tn_pen,
-        },
+/// One axis through a turn: raw, committed, pending, assessed penalty.
+pub(crate) type AxisTurn = (f64, f64, f64, f64);
+
+impl GradeTurnOutcome {
+    pub(crate) fn from_axes(
+        trust: AxisTurn,
+        intrigue: AxisTurn,
+        intimacy: AxisTurn,
+        tension: AxisTurn,
+    ) -> Self {
+        GradeTurnOutcome {
+            raw: AffinityDeltas {
+                warmth: 0.0, // endpoints are derived, never graded — see refresh_endpoints
+                trust: trust.0,
+                intrigue: intrigue.0,
+                intimacy: intimacy.0,
+                tension: tension.0,
+                patience: 0.0,
+            },
+            committed: AffinityDeltas {
+                warmth: 0.0,
+                trust: trust.1,
+                intrigue: intrigue.1,
+                intimacy: intimacy.1,
+                tension: tension.1,
+                patience: 0.0,
+            },
+            pending: PendingDeltas {
+                trust: trust.2,
+                intrigue: intrigue.2,
+                intimacy: intimacy.2,
+                tension: tension.2,
+            },
+            cross_penalty_assessed: CrossPenaltyAssessed {
+                trust: trust.3,
+                intrigue: intrigue.3,
+                intimacy: intimacy.3,
+                tension: tension.3,
+            },
+        }
     }
 }
 

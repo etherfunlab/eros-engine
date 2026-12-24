@@ -2,6 +2,7 @@
 //! Pure-domain logic with no I/O.
 
 pub mod affinity;
+pub mod affinity_window;
 pub mod cycle;
 pub mod drives;
 pub mod effects;
