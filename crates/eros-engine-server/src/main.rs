@@ -84,14 +84,7 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
         },
-        Some("backfill-views") => match backfill::ViewsBackfillArgs::parse(args) {
-            Ok(args) => backfill::run_views_backfill(args).await,
-            Err(msg) => {
-                eprintln!("{msg}");
-                eprintln!("{}", backfill::VIEWS_USAGE);
-                std::process::exit(2);
-            }
-        },
+        Some("backfill-views") => backfill::run_views_command(args).await,
         Some("serve") | None => run_server().await,
         Some(other) => {
             eprintln!("unknown subcommand: {other}");

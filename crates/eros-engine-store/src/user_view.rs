@@ -171,7 +171,8 @@ impl UserViewRepo<'_> {
     }
 
     /// Move the cursor of every user [`Self::users_with_sessions`] names to
-    /// now, never backwards, and return the users written.
+    /// now, never backwards, clear the failure streak of the passed-over
+    /// batches, and return the users written.
     pub async fn skip_history(&self, only: Option<&[Uuid]>) -> Result<u64, sqlx::Error> {
         let mut written = 0;
         for user_id in self.users_with_sessions(only).await? {
@@ -184,7 +185,8 @@ impl UserViewRepo<'_> {
                  ON CONFLICT (user_id) DO UPDATE \
                     SET views_read_through = \
                             GREATEST(COALESCE(user_metadata.views_read_through, '-infinity'), \
-                                     EXCLUDED.views_read_through)",
+                                     EXCLUDED.views_read_through), \
+                        views_failures = 0",
             )
             .bind(user_id)
             .execute(&mut *tx)
@@ -1879,6 +1881,11 @@ mod tests {
             typed(&pool, session, 1).await;
         }
         set_cursor(&pool, b, 0).await;
+        sqlx::query("UPDATE engine.user_metadata SET views_failures = 2 WHERE user_id = $1")
+            .bind(b)
+            .execute(&pool)
+            .await
+            .unwrap();
         let ahead: DateTime<Utc> = sqlx::query_scalar(
             "INSERT INTO engine.user_metadata (user_id, views_read_through) \
              VALUES ($1, now() + interval '1 day') RETURNING views_read_through",
@@ -1903,6 +1910,7 @@ mod tests {
             assert!(recent);
         }
         assert_eq!(state(&pool, c).await.0, Some(ahead));
+        assert_eq!(state(&pool, b).await.2, 0);
         let rows: i64 =
             sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
                 .bind(erased)

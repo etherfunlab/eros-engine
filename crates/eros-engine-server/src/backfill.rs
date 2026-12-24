@@ -411,25 +411,28 @@ pub(crate) fn render_views_plan(plans: &[UserPlan]) -> String {
     out
 }
 
-/// Run the reader on each planned user that has a call to make.
+/// Run the reader on each planned user, at most the calls planned for them.
 pub(crate) async fn run_views(
     state: &AppState,
     settings: &ViewSettings,
     plans: &[UserPlan],
 ) -> Tally {
     let mut tally = Tally::default();
-    for p in plans.iter().filter(|p| p.calls > 0) {
-        backfill_user(state, p.user_id, settings.batch_lines as usize, &mut tally).await;
+    for p in plans {
+        let batch_lines = settings.batch_lines as usize;
+        backfill_user(state, p, batch_lines, &mut tally).await;
     }
     tally
 }
 
-/// Read one user batch by batch, each under a claim of its own, until less than
-/// a batch is left. A claim the backfill cannot take leaves the user to the next
+/// Read one user batch by batch, each under a claim of its own, until the
+/// planned calls are made or less than a batch is left; lines typed since the
+/// plan are the live triggers'. A claim the backfill cannot take leaves the user to the next
 /// run; a failed batch stops the user there, and the next run starts with it.
-async fn backfill_user(state: &AppState, user_id: Uuid, batch_lines: usize, tally: &mut Tally) {
+async fn backfill_user(state: &AppState, plan: &UserPlan, batch_lines: usize, tally: &mut Tally) {
     let repo = UserViewRepo { pool: &state.pool };
-    loop {
+    let user_id = plan.user_id;
+    for _ in 0..plan.calls {
         let token = match repo.claim(user_id, CLAIM_STALE).await {
             Ok(Some(token)) => token,
             Ok(None) => {
@@ -455,6 +458,35 @@ async fn backfill_user(state: &AppState, user_id: Uuid, batch_lines: usize, tall
     }
 }
 
+/// What `--dry-run` prints: the calls a run would make, or with
+/// `--skip-history` the users whose cursor it would move. Reads only.
+pub(crate) async fn dry_run_views(
+    pool: &PgPool,
+    settings: &ViewSettings,
+    only: Option<&[Uuid]>,
+    skip_history: bool,
+) -> Result<String, sqlx::Error> {
+    if skip_history {
+        let users = UserViewRepo { pool }.users_with_sessions(only).await?.len();
+        return Ok(format!("would set the cursor of {users} users to now\n"));
+    }
+    Ok(render_views_plan(&plan_views(pool, settings, only).await?))
+}
+
+/// `backfill-views` with the flags after it. Exits 2 on a flag it refuses.
+pub(crate) async fn run_views_command(
+    args: impl IntoIterator<Item = String>,
+) -> anyhow::Result<()> {
+    match ViewsBackfillArgs::parse(args) {
+        Ok(args) => run_views_backfill(args).await,
+        Err(msg) => {
+            eprintln!("{msg}");
+            eprintln!("{VIEWS_USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
 /// The subcommand. Exits 2 when `[tasks.view_extraction]` is absent or refused,
 /// before any client is built. `--dry-run` and `--skip-history` call no model
 /// and need no API key.
@@ -466,17 +498,14 @@ pub(crate) async fn run_views_backfill(args: ViewsBackfillArgs) -> anyhow::Resul
             std::process::exit(2);
         }
     };
+    for user in args.users.iter().filter(|&&user| !settings.reads(user)) {
+        eprintln!("--user {user}: left out, not in [tasks.view_extraction].only_users");
+    }
     let only = chosen(&args, &settings);
     if args.dry_run {
         let pool = crate::connect_pool().await?;
-        let plans = plan_views(&pool, &settings, only.as_deref()).await?;
-        print!("{}", render_views_plan(&plans));
-        if args.skip_history {
-            println!(
-                "would set the cursor of {} users to now; no call",
-                plans.len()
-            );
-        }
+        let report = dry_run_views(&pool, &settings, only.as_deref(), args.skip_history).await?;
+        print!("{report}");
         return Ok(());
     }
     if args.skip_history {
@@ -1264,6 +1293,8 @@ mod views_tests {
         assert_eq!(chosen(&args(vec![]), &only_a), Some(vec![a]));
         assert_eq!(chosen(&args(vec![a, b]), &only_a), Some(vec![a]));
         assert_eq!(chosen(&args(vec![a]), &unset), Some(vec![a]));
+        // Nobody, not everybody.
+        assert_eq!(chosen(&args(vec![b]), &only_a), Some(vec![]));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1340,6 +1371,88 @@ mod views_tests {
         assert!(at_sixth);
         let repo = UserViewRepo { pool: &pool };
         assert_eq!(repo.unread_count(user, 100).await.unwrap(), 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn lines_typed_after_the_plan_take_no_extra_call(pool: PgPool) {
+        let (state, llm, user, _, plans) = seeded(&pool, 7, r#"{"ops":[]}"#).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             SELECT s.id, 'user', 'x', '2026-12-02T00:00:00Z'::timestamptz + i * interval '1 minute' \
+               FROM engine.chat_sessions s, generate_series(1, 6) i WHERE s.user_id = $1",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let tally = run_views(&state, &settings(""), &plans).await;
+
+        assert_eq!(
+            tally,
+            Tally {
+                empty: 2,
+                ..Default::default()
+            }
+        );
+        assert_eq!(request_bodies(&llm).await.len(), 2);
+        let repo = UserViewRepo { pool: &pool };
+        assert_eq!(repo.unread_count(user, 100).await.unwrap(), 7);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_dry_run_writes_nothing_and_counts_what_a_run_would_touch(pool: PgPool) {
+        let (a, ..) = seed_lines(&pool, 7).await;
+        // Read to the end: no call to make, and a cursor the skip still moves.
+        let (read, ..) = seed_lines(&pool, 0).await;
+        let settings = settings("");
+
+        let calls = dry_run_views(&pool, &settings, None, false).await.unwrap();
+        assert!(calls.contains(&a.to_string()), "{calls}");
+        assert!(!calls.contains(&read.to_string()), "{calls}");
+        assert_eq!(
+            dry_run_views(&pool, &settings, None, true).await.unwrap(),
+            "would set the cursor of 2 users to now\n"
+        );
+
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM engine.user_metadata) \
+                  + (SELECT count(*) FROM engine.view_extraction_events)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    const VIEWS_CHILD_FLAG: &str = "EROS_TEST_BACKFILL_VIEWS_CHILD";
+
+    /// The child half of `an_unknown_flag_exits_2`. Does nothing in a normal
+    /// test run.
+    #[tokio::test]
+    async fn unknown_flag_child() {
+        if std::env::var_os(VIEWS_CHILD_FLAG).is_some() {
+            let _ = run_views_command(["--force".to_string()]).await;
+            panic!("run_views_command returned instead of exiting 2");
+        }
+    }
+
+    #[test]
+    fn an_unknown_flag_exits_2() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "backfill::views_tests::unknown_flag_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(VIEWS_CHILD_FLAG, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("unknown flag: --force"), "{stderr}");
+        assert!(stderr.contains(VIEWS_USAGE), "{stderr}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
