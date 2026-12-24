@@ -285,9 +285,12 @@ pub enum Write {
         category: Category,
         statement: String,
     },
+    /// Applies only while one of `cites`, the messages behind it, can still be
+    /// evidence; a [`Write::Merge`] into `view` just before it goes with it.
     Revise {
         view: Uuid,
         statement: String,
+        cites: Vec<Uuid>,
     },
     Merge {
         from: Uuid,
@@ -449,7 +452,12 @@ impl Draft<'_> {
             if let Some(held) = self.views[index].as_mut() {
                 held.statement.clone_from(&statement);
             }
-            self.checked.writes.push(Write::Revise { view, statement });
+            let cites = pieces.iter().map(|piece| piece.line.message).collect();
+            self.checked.writes.push(Write::Revise {
+                view,
+                statement,
+                cites,
+            });
         }
         self.cite(index, pieces);
         Ok(kind)
@@ -1091,7 +1099,8 @@ mod tests {
             [
                 Write::Revise {
                     view: view_id(1),
-                    statement: "新".to_string()
+                    statement: "新".to_string(),
+                    cites: vec![message(2)],
                 },
                 cite(stored(1), 2, Support, Strong),
             ]
@@ -1140,7 +1149,8 @@ mod tests {
                 },
                 Write::Revise {
                     view: view_id(1),
-                    statement: "甲乙".to_string()
+                    statement: "甲乙".to_string(),
+                    cites: vec![message(3)],
                 },
                 cite(stored(1), 3, Support, Weak),
             ]

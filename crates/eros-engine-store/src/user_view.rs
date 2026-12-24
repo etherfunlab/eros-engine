@@ -28,9 +28,13 @@ pub type ClaimToken = DateTime<Utc>;
 pub const MAX_VIEW_FAILURES: i16 = 3;
 
 /// What a line is (§6.2), over `engine.chat_messages m` joined to its session
-/// `s`.
+/// `s`. A product-QA question is marked on its own row after it is stored, and
+/// that write can fail, so its answer is read too.
 const IS_LINE: &str = "m.role = 'user' AND m.content ~ '\\S' \
      AND m.channel IS DISTINCT FROM 'product_qa' \
+     AND NOT EXISTS (SELECT 1 FROM engine.chat_messages q \
+                      WHERE q.user_message_id = m.id AND q.role = 'assistant' \
+                        AND q.channel = 'product_qa') \
      AND COALESCE(m.metadata ->> 'image_edit', '') <> 'true' \
      AND NOT s.archived";
 
@@ -373,7 +377,8 @@ impl UserViewRepo<'_> {
     /// claim, and then nothing was written.
     ///
     /// No evidence is written on a message of an archived session, by a citation
-    /// or by a merge. An added view left with nothing to cite is not written,
+    /// or by a merge. A revision none of whose cited messages can be evidence is
+    /// not applied, and neither is the merge it came with. An added view left with nothing to cite is not written,
     /// nor is any later citation of it, and a write naming a view the user no
     /// longer has is skipped.
     ///
@@ -497,7 +502,8 @@ async fn hold_against_erase(
     Ok(())
 }
 
-/// The messages the writes may put evidence on: those they cite and those the
+/// The messages the writes may put evidence on: those they cite or revise by,
+/// and those the
 /// views they merge away rest on, outside any archived session, locked so that
 /// neither an archive nor a delete lands before `tx` ends.
 async fn lock_citable(
@@ -511,6 +517,7 @@ async fn lock_citable(
         match write {
             Write::Cite { message, .. } => cited.push(*message),
             Write::Merge { from, .. } => merged.push(*from),
+            Write::Revise { cites, .. } => cited.extend(cites),
             _ => {}
         }
     }
@@ -550,9 +557,11 @@ async fn write_views(
             _ => None,
         })
         .collect();
+    let uncitable = |cites: &[Uuid]| !cites.iter().any(|m| citable.contains(m));
     let mut added = HashMap::new();
     let mut changed = HashSet::new();
-    for write in writes {
+    let mut writes = writes.iter().peekable();
+    while let Some(write) = writes.next() {
         match write {
             Write::Add {
                 new,
@@ -573,7 +582,14 @@ async fn write_views(
                 .await?;
                 added.insert(*new, id);
             }
-            Write::Revise { view, statement } => {
+            Write::Revise {
+                view,
+                statement,
+                cites,
+            } => {
+                if uncitable(cites) {
+                    continue;
+                }
                 sqlx::query(
                     "UPDATE engine.user_views SET statement = $3 WHERE id = $2 AND user_id = $1",
                 )
@@ -585,6 +601,12 @@ async fn write_views(
                 changed.insert(*view);
             }
             Write::Merge { from, into } => {
+                if matches!(
+                    writes.peek(),
+                    Some(Write::Revise { view, cites, .. }) if view == into && uncitable(cites)
+                ) {
+                    continue;
+                }
                 sqlx::query(
                     "INSERT INTO engine.user_view_evidence AS held \
                          (view_id, message_id, stance, strength) \
@@ -1306,6 +1328,7 @@ mod tests {
                 Write::Revise {
                     view: v1.id,
                     statement: "新".to_string(),
+                    cites: vec![m1],
                 },
                 Write::Evict { view: v3.id },
             ],
@@ -1337,6 +1360,7 @@ mod tests {
                 Write::Revise {
                     view: theirs.id,
                     statement: "改".to_string(),
+                    cites: vec![m1],
                 },
                 cite(
                     ViewRef::Stored(theirs.id),
@@ -1473,6 +1497,86 @@ mod tests {
             ]
         );
         assert_eq!(tombstones(&pool).await, [(KIND_VIEW.to_string(), gone.id)]);
+    }
+
+    #[sqlx::test]
+    async fn a_revision_with_nothing_citable_changes_nothing(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let other_instance = seed_persona_instance(&pool, user).await;
+        let other = seed_session(&pool, user, other_instance, false).await;
+        let live = typed(&pool, session, 1).await;
+        let dead = typed(&pool, other, 2).await;
+        applied(
+            &pool,
+            user,
+            &[
+                add(0, "留"),
+                cite(ViewRef::New(0), live, Stance::Support, Strength::Weak),
+                add(1, "并"),
+                cite(ViewRef::New(1), live, Stance::Oppose, Strength::Weak),
+            ],
+            2,
+        )
+        .await;
+        let kept = view_named(&pool, user, "留").await;
+        let gone = view_named(&pool, user, "并").await;
+        let before = repo(&pool).evidence(user).await.unwrap();
+
+        archive(&pool, other).await;
+        let writes = [
+            Write::Merge {
+                from: gone.id,
+                into: kept.id,
+            },
+            Write::Revise {
+                view: kept.id,
+                statement: "新".to_string(),
+                cites: vec![dead],
+            },
+            cite(
+                ViewRef::Stored(kept.id),
+                dead,
+                Stance::Support,
+                Strength::Weak,
+            ),
+        ];
+        applied(&pool, user, &writes, 2).await;
+
+        assert_eq!(view_named(&pool, user, "留").await, kept);
+        assert_eq!(view_named(&pool, user, "并").await, gone);
+        assert_eq!(repo(&pool).evidence(user).await.unwrap(), before);
+        assert!(tombstones(&pool).await.is_empty());
+
+        // One citable message is enough, held by the view already or not.
+        let revise = Write::Revise {
+            view: kept.id,
+            statement: "新".to_string(),
+            cites: vec![dead, live],
+        };
+        applied(&pool, user, &[revise], 2).await;
+        assert_eq!(view_named(&pool, user, "新").await.id, kept.id);
+    }
+
+    #[sqlx::test]
+    async fn a_question_answered_as_product_qa_is_no_line(pool: PgPool) {
+        let (user, _, session) = seed_user(&pool).await;
+        let question = typed(&pool, session, 1).await;
+        let line = typed(&pool, session, 3).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages \
+                 (session_id, role, content, sent_at, channel, user_message_id) \
+             VALUES ($1, 'assistant', '充值在设置里', $2, 'product_qa', $3)",
+        )
+        .bind(session)
+        .bind(at(2))
+        .bind(question)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let lines = repo(&pool).unread_lines(user, 10).await.unwrap();
+        assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [line]);
+        assert_eq!(repo(&pool).unread_count(user, 10).await.unwrap(), 1);
     }
 
     #[sqlx::test]

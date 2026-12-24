@@ -150,10 +150,11 @@ pub(crate) fn validate_claim_bound_deadlines(
             activity::SETTLE_CLAIM_STALE_SECS as u64,
             "activity settlement",
         ),
+        // A minute of the claim is kept for the writes after the call.
         (
             VIEW_EXTRACTION_TASK,
             1,
-            view_extraction::CLAIM_STALE.as_secs(),
+            view_extraction::CLAIM_STALE.as_secs() - 60,
             "views reader",
         ),
     ];
@@ -860,11 +861,11 @@ mod claim_deadline_tests {
 
     #[test]
     fn a_view_extraction_deadline_past_its_claim_refuses_boot() {
-        let err = refusal("view_extraction", 600);
-        for part in ["[tasks.view_extraction]", "600 s", "599"] {
+        let err = refusal("view_extraction", 540);
+        for part in ["[tasks.view_extraction]", "540 s", "539"] {
             assert!(err.contains(part), "{part}: {err}");
         }
-        accepts("view_extraction", 599);
+        accepts("view_extraction", 539);
     }
 
     #[test]
