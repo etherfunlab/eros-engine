@@ -7471,7 +7471,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             meta,
-            serde_json::json!({"tier": "gold", "action": {"type": "kiss", "response": "refuse"}})
+            serde_json::json!({"tier": "gold", "action": {"type": "kiss", "response": "refuse", "decided_by": "judge"}})
         );
     }
 
