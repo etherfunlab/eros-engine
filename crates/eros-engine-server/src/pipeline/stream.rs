@@ -2846,6 +2846,35 @@ fn parse_pde_verdict(text: &str) -> Option<PdeVerdict> {
     super::parse_llm_json(text)
 }
 
+/// The judge's answer under `mode = "decisions"` (spec 2026-12-24-pde-2-0-and-
+/// reasoning-readiness-design.md §4.3): one of the two keys, the one its
+/// question asked for. A key it does not know is ignored.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub(crate) struct PdeRuling {
+    /// Whether she accepts the turn's action.
+    #[serde(default)]
+    action_response: Option<eros_engine_core::types::ActionResponse>,
+    /// The picture she sends; `None` is no picture.
+    #[serde(default)]
+    picture: Option<RulingPicture>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub(crate) struct RulingPicture {
+    /// The picture is the whole reply; otherwise it comes with her words.
+    #[serde(default)]
+    alone: bool,
+    #[serde(default)]
+    image_ref: eros_engine_core::types::ImageRef,
+    #[serde(default)]
+    aspect_ratio: Option<String>,
+}
+
+/// Parse the judge's answer as [`parse_pde_verdict`] does a verdict.
+fn parse_ruling(text: &str) -> Option<PdeRuling> {
+    super::parse_llm_json(text)
+}
+
 const INNER_STATE_MAX_CHARS: usize = 200;
 
 /// Sanitize judge-authored prose (`inner_state` / `clothing`) before folding it
@@ -2983,6 +3012,165 @@ fn run_pde_decision(
         attempt_budget: p.timeout,
     };
     crate::pipeline::reasoning_call::reasoning_call(state, call, parse_pde_verdict)
+}
+
+/// A judge run under `mode = "decisions"`; its fields read as a
+/// [`PdeDecisionRun`]'s.
+pub(crate) type RulingRun = crate::pipeline::reasoning_call::JudgeRun<PdeRuling>;
+
+/// `response_format` for the judge's answer under `mode = "decisions"`.
+fn ruling_response_format() -> serde_json::Value {
+    serde_json::json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "pde_ruling",
+            "strict": true,
+            "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["action_response", "picture"],
+                "properties": {
+                    "action_response": { "type": ["string", "null"],
+                        "enum": ["accept", "refuse", null] },
+                    "picture": { "type": ["object", "null"],
+                        "additionalProperties": false,
+                        "required": ["alone", "image_ref", "aspect_ratio"],
+                        "properties": {
+                            "alone": { "type": "boolean" },
+                            "image_ref": { "type": "string", "enum": ["face", "previous"] },
+                            "aspect_ratio": { "type": ["string", "null"],
+                                "enum": ["1:1", "3:4", "4:3", "9:16", "16:9", null] }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Ask the judge the one question `ctx` ends with, over the chain, prompt,
+/// sampling and timeouts of [`run_pde_decision`]. A run without a verdict is
+/// the caller's to read as no answer.
+fn run_ruling(
+    state: Arc<AppState>,
+    session_id: Uuid,
+    p: eros_engine_llm::model_config::ResolvedPde,
+    ctx: String,
+) -> impl futures_util::Stream<Item = crate::pipeline::reasoning_call::JudgeStep<PdeRuling>>
+       + Send
+       + 'static {
+    let chain: Vec<String> = std::iter::once(p.model).chain(p.fallback_model).collect();
+    let call = crate::pipeline::reasoning_call::JudgeCall {
+        task: "pde_decision",
+        session_id: Some(session_id),
+        chain,
+        system: p.decision_prompt,
+        user: ctx,
+        temperature: p.temperature as f32,
+        max_tokens: p.max_tokens,
+        sampling: p.sampling,
+        response_format: p.structured_output.then(ruling_response_format),
+        open_cap: p.timeout,
+        attempt_budget: p.timeout,
+    };
+    crate::pipeline::reasoning_call::reasoning_call(state, call, parse_ruling)
+}
+
+/// What the judge is asked on a turn of `mode = "decisions"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JudgeAsk {
+    /// Accept or refuse the turn's action.
+    Action,
+    /// Attach a picture to the reply, or none.
+    Picture,
+}
+
+/// The question a turn has for the judge, if any (spec 2026-12-24-pde-2-0-
+/// and-reasoning-readiness-design.md §4.3): an action no rule or roll
+/// `settled`, or, on a turn with no action, a picture that is possible and
+/// not forced by the caller. A turn she leaves unanswered has none.
+fn judge_ask(
+    unanswered: bool,
+    action_turn: bool,
+    settled: bool,
+    picture_possible: bool,
+    force_image: bool,
+) -> Option<JudgeAsk> {
+    if unanswered {
+        None
+    } else if action_turn {
+        (!settled).then_some(JudgeAsk::Action)
+    } else {
+        (picture_possible && !force_image).then_some(JudgeAsk::Picture)
+    }
+}
+
+/// The line the judge's payload ends with.
+fn ruling_question(ask: JudgeAsk) -> &'static str {
+    match ask {
+        JudgeAsk::Action => {
+            "[本轮问题] 她对上面的 [用户动作] 答应还是拒绝？只回答 action_response，picture 填 null。"
+        }
+        JudgeAsk::Picture => {
+            "[本轮问题] 这一轮她要不要发一张图？只回答 picture，不发就填 null；action_response 填 null。"
+        }
+    }
+}
+
+/// The judge's user payload under `mode = "decisions"`: `base`
+/// ([`build_pde_ctx_decided`] with no product-QA lines and no outcome on the
+/// action line), the relationship's `history` where there is some, and the
+/// question.
+fn build_ruling_ctx(base: &str, history: Option<&str>, ask: JudgeAsk) -> String {
+    let history = history
+        .filter(|h| !h.trim().is_empty())
+        .map(|h| format!("\n\n[关系经过]\n{h}"))
+        .unwrap_or_default();
+    format!("{base}{history}\n\n{}", ruling_question(ask))
+}
+
+/// What a turn of `mode = "decisions"` acts on: the action and its picture
+/// parameters, and the judge's own answer to the turn's action.
+#[derive(Debug, PartialEq)]
+struct Ruled {
+    action: ActionType,
+    image_ref: eros_engine_core::types::ImageRef,
+    aspect_ratio: Option<String>,
+    answer: Option<eros_engine_core::types::ActionResponse>,
+}
+
+/// Read `ruling` for the question that was asked, and only for it. No ruling
+/// is a text reply that answers nothing, so an open action is accepted and no
+/// picture is attached.
+fn ruled(unanswered: bool, ask: Option<JudgeAsk>, ruling: Option<&PdeRuling>) -> Ruled {
+    let plain = |action, answer| Ruled {
+        action,
+        image_ref: eros_engine_core::types::ImageRef::Face,
+        aspect_ratio: None,
+        answer,
+    };
+    if unanswered {
+        return plain(ActionType::Ghost, None);
+    }
+    match (ask, ruling) {
+        (Some(JudgeAsk::Action), Some(r)) => plain(ActionType::ReplyText, r.action_response),
+        (
+            Some(JudgeAsk::Picture),
+            Some(PdeRuling {
+                picture: Some(p), ..
+            }),
+        ) => Ruled {
+            action: if p.alone {
+                ActionType::ReplyImage
+            } else {
+                ActionType::ReplyTextImage
+            },
+            image_ref: p.image_ref,
+            aspect_ratio: p.aspect_ratio.clone(),
+            answer: None,
+        },
+        _ => plain(ActionType::ReplyText, None),
+    }
 }
 
 /// Whether an image action is possible this turn.
@@ -3924,6 +4112,33 @@ fn pde_audit_payload(
                 .unwrap_or(serde_json::Value::Null);
             Some(p)
         }
+        (None, Some(raw), None) => Some(serde_json::Value::String(raw.clone())),
+        (None, Some(raw), Some(r)) => Some(serde_json::json!({ "raw": raw, "reasoning": r })),
+        (None, None, Some(r)) => Some(serde_json::json!({ "reasoning": r })),
+        (None, None, None) => None,
+    }
+}
+
+/// `companion_decision_events.payload` of a turn the judge was asked under
+/// `mode = "decisions"`: its short answer with the per-turn roll and the
+/// reasoning, or, without one, what [`pde_audit_payload`] keeps of a run that
+/// did not parse.
+fn ruling_audit_payload(
+    run: &RulingRun,
+    nudges: Option<eros_engine_core::types::TurnNudges>,
+) -> Option<serde_json::Value> {
+    let reasoning = (!run.reasoning.is_empty()).then_some(run.reasoning.as_str());
+    match (&run.verdict, &run.raw, reasoning) {
+        (Some(r), _, reasoning) => Some(serde_json::json!({
+            "action_response": r.action_response,
+            "picture": r.picture.as_ref().map(|p| serde_json::json!({
+                "alone": p.alone,
+                "image_ref": p.image_ref,
+                "aspect_ratio": p.aspect_ratio,
+            })),
+            "nudges": nudges,
+            "reasoning": reasoning,
+        })),
         (None, Some(raw), None) => Some(serde_json::Value::String(raw.clone())),
         (None, Some(raw), Some(r)) => Some(serde_json::json!({ "raw": raw, "reasoning": r })),
         (None, None, Some(r)) => Some(serde_json::json!({ "reasoning": r })),
@@ -6969,8 +7184,9 @@ pub(crate) fn run_stream_with(
         let req_image = user_msg.image.as_ref();
         let image_executor_available =
             image_capability_available(req_image.is_some(), &state.model_config);
-        // The `legacy` judge, asked on every turn of that mode. Not resolved
-        // under `decisions`: resolving advances the round-robin model cursor.
+        // The `legacy` judge, asked on every turn of that mode. Resolving
+        // advances the round-robin model cursor, so under `decisions` the
+        // judge step resolves it, on a turn that asks something.
         let resolved_pde = match mode {
             PdeMode::Legacy => state.model_config.resolve_pde(),
             PdeMode::Decisions => None,
@@ -7274,6 +7490,10 @@ pub(crate) fn run_stream_with(
                 }
                 None => AbortOnDrop(None),
             };
+        // Under `decisions`: the judge's run, on a turn that asked it, and its
+        // own answer to the turn's action.
+        let mut ruling_run: Option<RulingRun> = None;
+        let mut ruling_answer: Option<eros_engine_core::types::ActionResponse> = None;
         let (mut plan, pde_run): (eros_engine_core::types::ActionPlan, Option<PdeDecisionRun>) = match mode {
             PdeMode::Legacy => match resolved_pde.as_ref() {
                 Some(p) => {
@@ -7366,21 +7586,85 @@ pub(crate) fn run_stream_with(
                 }
                 None => (pde::decide(&input), None), // feature off
             },
+            // The judge is asked one question, and only when there is one (spec
+            // 2026-12-24-pde-2-0-and-reasoning-readiness-design.md §4.3).
             PdeMode::Decisions => {
-                let action = if score_ghosted {
-                    ActionType::Ghost
-                } else {
-                    ActionType::ReplyText
-                };
+                let ask = judge_ask(
+                    score_ghosted,
+                    action_turn,
+                    decided_before_judge.is_some(),
+                    image_executor_available,
+                    force_image,
+                );
+                let asked = ask.and_then(|a| state.model_config.resolve_pde().map(|p| (a, p)));
+                let asked_for = asked.as_ref().map(|(a, _)| *a);
+                if let Some((ask, p)) = asked {
+                    // A proposal or a break-up is answered on what the two have
+                    // been through: the arc and the latest episodes.
+                    let on_status = user_msg
+                        .action
+                        .as_ref()
+                        .is_some_and(|a| a.status_ask().is_some());
+                    let history = if on_status {
+                        crate::relationship_context::load_relationship_context(
+                            &state,
+                            user_msg.instance_id,
+                            None,
+                            user_msg.memory_scope.resolve().2,
+                        )
+                        .await
+                        .and_then(|ctx| {
+                            crate::relationship_context::render_relationship_memories(
+                                &[],
+                                Some(&ctx),
+                                &[],
+                                user_msg.user_locale.timezone.unwrap_or(chrono_tz::UTC),
+                                crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    // No outcome on the action line: an action that gets here
+                    // is open.
+                    let base = build_pde_ctx_decided(
+                        &pde_transcript,
+                        &input,
+                        image_executor_available,
+                        None,
+                        body_state.as_deref(),
+                        prior_needs.as_ref(),
+                        event_judge.as_deref(),
+                        None,
+                    );
+                    let ctx = build_ruling_ctx(&base, history.as_deref(), ask);
+                    use futures_util::StreamExt as _;
+                    let steps = run_ruling(state.clone(), user_msg.session_id, p, ctx);
+                    futures_util::pin_mut!(steps);
+                    while let Some(step) = steps.next().await {
+                        match step {
+                            crate::pipeline::reasoning_call::JudgeStep::Reasoning(content) => {
+                                yield ProtocolFrame::Reasoning { message_id: None, content };
+                            }
+                            crate::pipeline::reasoning_call::JudgeStep::Finished(r) => ruling_run = Some(r),
+                        }
+                    }
+                }
+                let r = ruled(
+                    score_ghosted,
+                    asked_for,
+                    ruling_run.as_ref().and_then(|run| run.verdict.as_ref()),
+                );
+                ruling_answer = r.answer;
                 let plan = pde::plan_for(
                     &input,
-                    action,
+                    r.action,
                     vec![],
                     None,
                     None,
-                    eros_engine_core::types::ImageRef::Face,
-                    None,
-                    decided_before_judge,
+                    r.image_ref,
+                    r.aspect_ratio,
+                    decided_before_judge.or(r.answer),
                 );
                 (plan, None)
             }
@@ -7408,7 +7692,8 @@ pub(crate) fn run_stream_with(
         let judge_answered = pde_run
             .as_ref()
             .and_then(|r| r.verdict.as_ref())
-            .is_some_and(|v| v.action_response.is_some());
+            .is_some_and(|v| v.action_response.is_some())
+            || ruling_answer.is_some();
         let turn_decided_by = decided_by(
             strip_refused
                 || together_refused
@@ -7820,9 +8105,19 @@ pub(crate) fn run_stream_with(
                 }
             }
             // Every turn that gets here writes one row (spec 2026-12-24-pde-2-0-
-            // and-reasoning-readiness-design.md §4.6): what she did, and the
-            // state and the rolls it came from.
+            // and-reasoning-readiness-design.md §4.6): what she did, the state
+            // and the rolls it came from, and the judge's short answer when it
+            // was asked.
             PdeMode::Decisions => {
+                let (status, payload, generation_id) = match ruling_run {
+                    Some(run) => {
+                        let payload = ruling_audit_payload(&run, audited_nudges);
+                        pde_failures = run.failures;
+                        (run.status.as_str(), payload, run.generation_id)
+                    }
+                    None => (NOT_ASKED, Some(not_asked_payload(audited_nudges)), None),
+                };
+                let (pde_llm_attempts, pde_gateway_errors) = split_failures(&pde_failures);
                 let pool = state.pool.clone();
                 let run_id = uuid::Uuid::new_v4();
                 let ev_user = user_msg.user_id;
@@ -7845,18 +8140,18 @@ pub(crate) fn run_stream_with(
                     let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
                     if let Err(e) = repo
                         .record(eros_engine_store::decision::DecisionEventInsert {
-                            llm_attempts: None,
-                            gateway_errors: None,
+                            llm_attempts: pde_llm_attempts,
+                            gateway_errors: pde_gateway_errors,
                             run_id,
                             user_id: ev_user,
                             session_id: Some(ev_session),
                             message_id: Some(ev_msg),
-                            status: NOT_ASKED,
+                            status,
                             action: Some(action_type_audit_str(acted)),
                             proposed_action: None,
-                            payload: Some(not_asked_payload(audited_nudges)),
+                            payload,
                             inputs: Some(inputs),
-                            generation_id: None,
+                            generation_id: generation_id.as_deref(),
                         })
                         .await
                     {
@@ -32605,6 +32900,8 @@ data: [DONE]\n\n"
         ruling: Option<serde_json::Value>,
         /// 200 answers `ruling` as SSE; anything else is the mock's status.
         judge_status: u16,
+        /// The reasoning the judge streams before its answer.
+        judge_reasoning: Option<&'static str>,
         action: Option<eros_engine_core::types::UserAction>,
         image: Option<crate::routes::companion_stream::ImageReplyParams>,
         /// Appended inside `[tasks.pde_decision]`.
@@ -32617,6 +32914,12 @@ data: [DONE]\n\n"
         /// `patience_grade` 1, `intrigue` 0 and `tension` 1 on the affinity
         /// row: a score that ghosts.
         low_affinity: bool,
+        /// `relationship_status` on the affinity row.
+        status: Option<&'static str>,
+        /// Seed [`seed_history`], and configure `[tasks.view_extraction]`.
+        history: bool,
+        memory_scope: eros_engine_core::scope::MemoryScope,
+        timezone: Option<chrono_tz::Tz>,
         content: &'static str,
     }
 
@@ -32625,6 +32928,7 @@ data: [DONE]\n\n"
             Self {
                 ruling: None,
                 judge_status: 200,
+                judge_reasoning: None,
                 action: None,
                 image: None,
                 judge_keys: "",
@@ -32633,6 +32937,10 @@ data: [DONE]\n\n"
                 events: vec![],
                 earlier_user_rows: 0,
                 low_affinity: false,
+                status: None,
+                history: false,
+                memory_scope: Default::default(),
+                timezone: None,
                 content: "在吗",
             }
         }
@@ -32661,7 +32969,9 @@ data: [DONE]\n\n"
             let judge_body = serde_json::json!({
                 "id": "gj", "model": "pde/judge",
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                "choices": [{"message": {"content": ruling.to_string()}}],
+                "choices": [{"message": {
+                    "content": ruling.to_string(), "reasoning": case.judge_reasoning
+                }}],
             });
             Mock::given(wm_path("/api/v1/chat/completions"))
                 .and(body_string_contains("pde/judge"))
@@ -32700,10 +33010,15 @@ data: [DONE]\n\n"
         } else {
             ""
         };
+        let views = if case.history {
+            crate::pipeline::view_extraction::tests::views_toml("")
+        } else {
+            String::new()
+        };
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\n{judge}{}{}",
+                 [tasks.pde_decision]\n{judge}{}{}{views}",
                 case.judge_keys, case.more_toml
             ))
             .unwrap(),
@@ -32736,6 +33051,24 @@ data: [DONE]\n\n"
             )
             .await;
         }
+        if let Some(status) = case.status {
+            AffinityRepo { pool }
+                .load_or_create(session_id, user_id, instance_id)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE engine.companion_affinity SET relationship_status = $2 \
+                  WHERE session_id = $1",
+            )
+            .bind(session_id)
+            .bind(status)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        if case.history {
+            seed_history(pool, user_id, instance_id).await;
+        }
         let meta = case
             .action
             .as_ref()
@@ -32765,12 +33098,15 @@ data: [DONE]\n\n"
                 prompt_traits: vec![],
                 audit: None,
                 tier: None,
-                memory_scope: Default::default(),
+                memory_scope: case.memory_scope,
                 affinity_scope: Default::default(),
                 image_url: None,
                 image: case.image,
                 quote: Default::default(),
-                user_locale: Default::default(),
+                user_locale: crate::holiday::UserLocale {
+                    timezone: case.timezone,
+                    ..Default::default()
+                },
                 user_gender: None,
                 action: case.action,
                 outfit: None,
@@ -32788,6 +33124,44 @@ data: [DONE]\n\n"
             instance_id,
             user_id,
         }
+    }
+
+    /// An arc and four episodes of `instance_id`, a day apart, and a view of
+    /// `user_id` old enough and shown often enough to be trusted.
+    async fn seed_history(pool: &PgPool, user_id: Uuid, instance_id: Uuid) {
+        sqlx::query(
+            "INSERT INTO engine.relationship_arcs (instance_id, opening, arc, folded_through) \
+             VALUES ($1, '在咖啡店认识', '后来常常聊到深夜', '2026-10-05T00:00:00Z')",
+        )
+        .bind(instance_id)
+        .execute(pool)
+        .await
+        .unwrap();
+        for (day, summary) in (1..).zip(["一起挑了猫粮", "吵了一架", "和好了", "说好一起过冬"])
+        {
+            let at: chrono::DateTime<chrono::Utc> =
+                format!("2026-10-0{day}T10:00:00Z").parse().unwrap();
+            sqlx::query(
+                "INSERT INTO engine.relationship_episodes \
+                   (instance_id, summary, started_at, ended_at) VALUES ($1, $2, $3, $4)",
+            )
+            .bind(instance_id)
+            .bind(summary)
+            .bind(at)
+            .bind(at + chrono::Duration::hours(1))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        crate::view_context::tests::seed_view(
+            pool,
+            user_id,
+            "values",
+            "他需要主导",
+            eros_engine_core::views::Level::High,
+            "2026-10-01T00:00:00Z".parse().unwrap(),
+        )
+        .await;
     }
 
     /// Put the session's affinity where its score ghosts, and check that it
@@ -32853,6 +33227,12 @@ data: [DONE]\n\n"
         reqs.iter()
             .filter(|r| String::from_utf8_lossy(&r.body).contains("deepseek/x"))
             .count()
+    }
+
+    /// The user payload of the turn's judge call.
+    fn judge_payload(reqs: &[wiremock::Request]) -> String {
+        let req: serde_json::Value = serde_json::from_str(&judge_request(reqs)).unwrap();
+        req["messages"][1]["content"].as_str().unwrap().to_string()
     }
 
     /// The (status, action, payload, inputs, generation_id) of the turn's
@@ -33003,6 +33383,261 @@ data: [DONE]\n\n"
             })
         );
         assert_eq!(not_asked_payload(None), serde_json::json!({"nudges": null}));
+    }
+
+    #[test]
+    fn a_ruling_parses_both_shapes_and_tolerates_what_it_does_not_know() {
+        use eros_engine_core::types::{ActionResponse, ImageRef};
+        let picture = |alone, image_ref, aspect_ratio: Option<&str>| {
+            Some(RulingPicture {
+                alone,
+                image_ref,
+                aspect_ratio: aspect_ratio.map(String::from),
+            })
+        };
+        for (text, action_response, picture) in [
+            (
+                r#"{"action_response":"refuse","picture":null}"#,
+                Some(ActionResponse::Refuse),
+                None,
+            ),
+            (
+                r#"{"action_response":null,"picture":{"alone":true,"image_ref":"previous","aspect_ratio":"9:16"}}"#,
+                None,
+                picture(true, ImageRef::Previous, Some("9:16")),
+            ),
+            (
+                r#"{"picture":{}}"#,
+                None,
+                picture(false, ImageRef::Face, None),
+            ),
+            ("{}", None, None),
+            // An answer to the `legacy` contract.
+            (
+                r#"{"action":"ghost","inner_state":"想躲","reply_mode":"judge","clothing":"睡衣","signal":"cold"}"#,
+                None,
+                None,
+            ),
+        ] {
+            assert_eq!(
+                parse_ruling(text),
+                Some(PdeRuling {
+                    action_response,
+                    picture
+                }),
+                "{text}"
+            );
+        }
+        for text in [r#"{"action_response":"maybe"}"#, "nope"] {
+            assert_eq!(parse_ruling(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_ruling_format_is_the_two_keys() {
+        assert_eq!(
+            ruling_response_format(),
+            serde_json::json!({"type": "json_schema", "json_schema": {
+                "name": "pde_ruling", "strict": true, "schema": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["action_response", "picture"],
+                    "properties": {
+                        "action_response": {"type": ["string", "null"],
+                            "enum": ["accept", "refuse", null]},
+                        "picture": {"type": ["object", "null"], "additionalProperties": false,
+                            "required": ["alone", "image_ref", "aspect_ratio"],
+                            "properties": {
+                                "alone": {"type": "boolean"},
+                                "image_ref": {"type": "string", "enum": ["face", "previous"]},
+                                "aspect_ratio": {"type": ["string", "null"],
+                                    "enum": ["1:1", "3:4", "4:3", "9:16", "16:9", null]}}}}}}})
+        );
+    }
+
+    #[test]
+    fn the_judge_is_asked_only_when_there_is_something_to_rule_on() {
+        for (unanswered, action_turn, settled, picture_possible, force_image, want) in [
+            (true, false, false, true, false, None),
+            (false, true, true, true, false, None),
+            (false, true, false, true, false, Some(JudgeAsk::Action)),
+            (false, true, false, false, false, Some(JudgeAsk::Action)),
+            (false, false, false, true, false, Some(JudgeAsk::Picture)),
+            (false, false, false, true, true, None),
+            (false, false, false, false, false, None),
+        ] {
+            assert_eq!(
+                judge_ask(
+                    unanswered,
+                    action_turn,
+                    settled,
+                    picture_possible,
+                    force_image
+                ),
+                want,
+                "unanswered={unanswered} action_turn={action_turn} settled={settled} \
+                 picture_possible={picture_possible} force_image={force_image}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_payload_is_todays_and_ends_with_the_question() {
+        let action = "[本轮问题] 她对上面的 [用户动作] 答应还是拒绝？只回答 action_response，picture 填 null。";
+        let picture = "[本轮问题] 这一轮她要不要发一张图？只回答 picture，不发就填 null；action_response 填 null。";
+        assert_eq!(
+            build_ruling_ctx("BASE", None, JudgeAsk::Action),
+            format!("BASE\n\n{action}")
+        );
+        assert_eq!(
+            build_ruling_ctx("BASE", None, JudgeAsk::Picture),
+            format!("BASE\n\n{picture}")
+        );
+        assert_eq!(
+            build_ruling_ctx(
+                "BASE",
+                Some("开场\n弧线\n- 2026-12-01：吵了一架"),
+                JudgeAsk::Action
+            ),
+            format!("BASE\n\n[关系经过]\n开场\n弧线\n- 2026-12-01：吵了一架\n\n{action}")
+        );
+        assert_eq!(
+            build_ruling_ctx("BASE", Some("  "), JudgeAsk::Action),
+            format!("BASE\n\n{action}")
+        );
+
+        let base = build_pde_ctx_decided(
+            &JudgeTranscript::default(),
+            &fixture_decision_input(),
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let text = build_ruling_ctx(&base, None, JudgeAsk::Picture);
+        for held in ["[亲密度]", "[需求]", "[最近对话]"] {
+            assert!(text.contains(held), "{held}: {text}");
+        }
+        assert!(!text.contains("[产品咨询]"), "{text}");
+        assert!(text.ends_with(picture), "{text}");
+    }
+
+    #[test]
+    fn a_ruling_becomes_a_plan_only_for_the_question_asked() {
+        use eros_engine_core::types::{ActionResponse, ImageRef};
+        let ruling = |action_response, alone| PdeRuling {
+            action_response: Some(action_response),
+            picture: Some(RulingPicture {
+                alone,
+                image_ref: ImageRef::Previous,
+                aspect_ratio: Some("3:4".into()),
+            }),
+        };
+        let plain = |action, answer| Ruled {
+            action,
+            image_ref: ImageRef::Face,
+            aspect_ratio: None,
+            answer,
+        };
+        let pictured = |action| Ruled {
+            action,
+            image_ref: ImageRef::Previous,
+            aspect_ratio: Some("3:4".into()),
+            answer: None,
+        };
+        let refuse = ruling(ActionResponse::Refuse, true);
+        let beside = ruling(ActionResponse::Accept, false);
+        let alone = ruling(ActionResponse::Accept, true);
+        let no_picture = PdeRuling {
+            action_response: Some(ActionResponse::Accept),
+            picture: None,
+        };
+        use ActionType::{Ghost, ReplyImage, ReplyText, ReplyTextImage};
+        use JudgeAsk::{Action, Picture};
+        for (unanswered, ask, ruling, want) in [
+            (true, Some(Picture), Some(&beside), plain(Ghost, None)),
+            (
+                false,
+                Some(Action),
+                Some(&refuse),
+                plain(ReplyText, Some(ActionResponse::Refuse)),
+            ),
+            (false, Some(Action), None, plain(ReplyText, None)),
+            (
+                false,
+                Some(Picture),
+                Some(&beside),
+                pictured(ReplyTextImage),
+            ),
+            (false, Some(Picture), Some(&alone), pictured(ReplyImage)),
+            (
+                false,
+                Some(Picture),
+                Some(&no_picture),
+                plain(ReplyText, None),
+            ),
+            (false, Some(Picture), None, plain(ReplyText, None)),
+            (false, None, Some(&beside), plain(ReplyText, None)),
+        ] {
+            assert_eq!(
+                ruled(unanswered, ask, ruling),
+                want,
+                "{unanswered} {ask:?} {ruling:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_judged_row_keeps_the_short_answer() {
+        use eros_engine_core::types::{ActionResponse, ImageRef};
+        let run = |verdict, raw: Option<&str>, reasoning: &str| RulingRun {
+            status: PdeStatus::Ok,
+            verdict,
+            raw: raw.map(String::from),
+            reasoning: reasoning.into(),
+            generation_id: None,
+            failures: vec![],
+        };
+        let refused = PdeRuling {
+            action_response: Some(ActionResponse::Refuse),
+            picture: None,
+        };
+        assert_eq!(
+            ruling_audit_payload(&run(Some(refused), None, "r"), None),
+            Some(serde_json::json!({
+                "action_response": "refuse", "picture": null, "nudges": null, "reasoning": "r"
+            }))
+        );
+        let pictured = PdeRuling {
+            action_response: None,
+            picture: Some(RulingPicture {
+                alone: true,
+                image_ref: ImageRef::Previous,
+                aspect_ratio: None,
+            }),
+        };
+        assert_eq!(
+            ruling_audit_payload(&run(Some(pictured), None, ""), Some(Default::default())),
+            Some(serde_json::json!({
+                "action_response": null,
+                "picture": {"alone": true, "image_ref": "previous", "aspect_ratio": null},
+                "nudges": {"affirm": false, "share_slice": false, "open_question": false},
+                "reasoning": null
+            }))
+        );
+        for (raw, reasoning, want) in [
+            (Some("x"), "", Some(serde_json::json!("x"))),
+            (
+                Some("x"),
+                "r",
+                Some(serde_json::json!({"raw": "x", "reasoning": "r"})),
+            ),
+            (None, "r", Some(serde_json::json!({"reasoning": "r"}))),
+            (None, "", None),
+        ] {
+            assert_eq!(ruling_audit_payload(&run(None, raw, reasoning), None), want);
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -33229,6 +33864,537 @@ data: [DONE]\n\n"
             };
             assert_eq!(by, want, "{response}");
         }
+    }
+
+    const COMPOSER: &str = "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n";
+    const ACTION_QUESTION: &str =
+        "\n\n[本轮问题] 她对上面的 [用户动作] 答应还是拒绝？只回答 action_response，picture 填 null。";
+    const PICTURE_QUESTION: &str =
+        "\n\n[本轮问题] 这一轮她要不要发一张图？只回答 picture，不发就填 null；action_response 填 null。";
+
+    /// A turn that can carry a picture, the judge answering `ruling`.
+    fn picture_case(ruling: serde_json::Value) -> DecisionsCase {
+        DecisionsCase {
+            ruling: Some(ruling),
+            image: Some(Default::default()),
+            more_toml: COMPOSER,
+            ..Default::default()
+        }
+    }
+
+    /// The (image_ref, aspect_ratio) of every `image_request` frame.
+    fn requested_images(
+        frames: &[ProtocolFrame],
+    ) -> Vec<(eros_engine_core::types::ImageRef, Option<String>)> {
+        frames
+            .iter()
+            .filter_map(|f| match f {
+                ProtocolFrame::ImageRequest {
+                    image_ref,
+                    aspect_ratio,
+                    ..
+                } => Some((*image_ref, aspect_ratio.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A turn whose judge is configured and was not called: one `not_asked`
+    /// row with no generation, of the turn's `action`.
+    async fn assert_not_asked(pool: &PgPool, t: &DecisionsTurn, action: &str) {
+        assert_eq!(judge_calls(&t.mock.received_requests().await.unwrap()), 0);
+        let (status, acted, payload, _, generation) =
+            decision_row(pool, t.umid).await.expect("a decision row");
+        assert_eq!(status, "not_asked");
+        assert_eq!(acted.as_deref(), Some(action));
+        assert!(payload.unwrap().get("action_response").is_none());
+        assert_eq!(generation, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_settled_action_makes_no_call_and_stores_its_answer(pool: PgPool) {
+        use eros_engine_core::types::{GivenItem, UserAction};
+        let accept = serde_json::json!({"action_response": "accept", "picture": null});
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                ruling: Some(accept.clone()),
+                action: Some(UserAction::Strip),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_not_asked(&pool, &t, "reply_text").await;
+        assert_eq!(action_response_of(&t.frames), "refuse");
+        let (response, by) = stored_answer(&pool, t.umid).await;
+        assert_eq!((response.as_str(), by.as_str()), ("refuse", "rule"));
+
+        for _ in 0..8 {
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    ruling: Some(accept.clone()),
+                    action: Some(give_of(GivenItem::Cigarette)),
+                    art: Some(serde_json::json!({"smoking": false})),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let calls = judge_calls(&t.mock.received_requests().await.unwrap());
+            let (response, by) = stored_answer(&pool, t.umid).await;
+            assert_eq!(action_response_of(&t.frames), response);
+            let want = match calls {
+                0 => ("refuse", "habit_roll"),
+                1 => ("accept", "judge"),
+                n => panic!("{n} calls"),
+            };
+            assert_eq!((response.as_str(), by.as_str()), want);
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_open_action_is_asked_accept_or_refuse(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                action: Some(eros_engine_core::types::UserAction::Kiss),
+                judge_reasoning: Some("想了想"),
+                ..picture_case(serde_json::json!({
+                    "action_response": "refuse",
+                    "picture": {"alone": true, "image_ref": "face", "aspect_ratio": null}
+                }))
+            },
+        )
+        .await;
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert_eq!(judge_calls(&reqs), 1);
+        let judge: serde_json::Value = serde_json::from_str(&judge_request(&reqs)).unwrap();
+        assert_eq!(
+            judge["response_format"]["json_schema"]["name"],
+            "pde_ruling"
+        );
+        let payload = judge_payload(&reqs);
+        assert!(payload.ends_with(ACTION_QUESTION), "{payload}");
+        assert!(payload.contains("[用户动作] "), "{payload}");
+        assert!(!payload.contains("这次你"), "{payload}");
+        assert!(
+            t.frames.iter().any(|f| matches!(
+                f,
+                ProtocolFrame::Reasoning { message_id: None, content } if content == "想了想"
+            )),
+            "{:?}",
+            t.frames
+        );
+
+        assert_eq!(action_response_of(&t.frames), "refuse");
+        let (response, by) = stored_answer(&pool, t.umid).await;
+        assert_eq!((response.as_str(), by.as_str()), ("refuse", "judge"));
+        assert_replied(&t.frames);
+        assert_eq!(requested_images(&t.frames), []);
+        let (status, action, payload, inputs, generation) =
+            decision_row(&pool, t.umid).await.expect("a decision row");
+        assert_eq!(status, "ok");
+        assert_eq!(action.as_deref(), Some("reply_text"));
+        let payload = payload.unwrap();
+        assert_eq!(payload["action_response"], "refuse");
+        assert_eq!(payload["reasoning"], "想了想");
+        assert!(inputs.unwrap().get("axes").is_some());
+        assert_eq!(generation.as_deref(), Some("gj"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_ordinary_turn_is_asked_about_a_picture_only_when_one_is_possible(pool: PgPool) {
+        let none = || picture_case(serde_json::json!({"action_response": null, "picture": null}));
+        for case in [
+            DecisionsCase {
+                more_toml: "",
+                ..none()
+            },
+            DecisionsCase {
+                image: None,
+                ..none()
+            },
+        ] {
+            let t = run_decisions_turn(&pool, case).await;
+            assert_not_asked(&pool, &t, "reply_text").await;
+            assert_replied(&t.frames);
+        }
+
+        let t = run_decisions_turn(&pool, none()).await;
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert_eq!(judge_calls(&reqs), 1);
+        let payload = judge_payload(&reqs);
+        assert!(payload.ends_with(PICTURE_QUESTION), "{payload}");
+
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                image: Some(crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    ..Default::default()
+                }),
+                ..none()
+            },
+        )
+        .await;
+        assert_not_asked(&pool, &t, "reply_image").await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::ReplyImage);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_picture_answer_has_both_shapes(pool: PgPool) {
+        use eros_engine_core::types::ImageRef;
+        let answer = |alone: bool| {
+            picture_case(serde_json::json!({
+                "action_response": "accept",
+                "picture": {"alone": alone, "image_ref": "previous", "aspect_ratio": "3:4"}
+            }))
+        };
+        let want = [(ImageRef::Previous, Some("3:4".to_string()))];
+
+        let t = run_decisions_turn(&pool, answer(false)).await;
+        let shape = frame_shape(&t.frames);
+        assert_eq!(meta_action(&t.frames), FrameActionType::ReplyTextImage);
+        assert!(shape.contains(&"delta"), "{shape:?}");
+        assert!(!shape.contains(&"action_response"), "{shape:?}");
+        assert_eq!(requested_images(&t.frames), want);
+        let (status, action, payload, _, _) = decision_row(&pool, t.umid).await.unwrap();
+        assert_eq!(status, "ok");
+        assert_eq!(action.as_deref(), Some("reply_text_image"));
+        assert_eq!(
+            payload.unwrap()["picture"],
+            serde_json::json!({"alone": false, "image_ref": "previous", "aspect_ratio": "3:4"})
+        );
+
+        let t = run_decisions_turn(&pool, answer(true)).await;
+        let shape = frame_shape(&t.frames);
+        assert_eq!(meta_action(&t.frames), FrameActionType::ReplyImage);
+        assert!(!shape.contains(&"delta"), "{shape:?}");
+        assert_eq!(requested_images(&t.frames), want);
+
+        let t = run_decisions_turn(
+            &pool,
+            picture_case(serde_json::json!({"action_response": null, "picture": null})),
+        )
+        .await;
+        assert_replied(&t.frames);
+        assert_eq!(requested_images(&t.frames), []);
+        assert_eq!(decision_row(&pool, t.umid).await.unwrap().0, "ok");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_call_accepts_an_open_action_and_attaches_no_picture(pool: PgPool) {
+        let picture = serde_json::json!({
+            "action_response": "refuse",
+            "picture": {"alone": true, "image_ref": "face", "aspect_ratio": null}
+        });
+        for (ruling, judge_status, want) in [
+            (picture, 500, "upstream_error"),
+            (serde_json::json!("nope"), 200, "parse_error"),
+        ] {
+            for action in [Some(eros_engine_core::types::UserAction::Kiss), None] {
+                let t = run_decisions_turn(
+                    &pool,
+                    DecisionsCase {
+                        judge_status,
+                        action: action.clone(),
+                        ..picture_case(ruling.clone())
+                    },
+                )
+                .await;
+                assert_eq!(judge_calls(&t.mock.received_requests().await.unwrap()), 1);
+                assert_replied(&t.frames);
+                assert_eq!(requested_images(&t.frames), []);
+                if action.is_some() {
+                    assert_eq!(action_response_of(&t.frames), "accept");
+                    let (response, by) = stored_answer(&pool, t.umid).await;
+                    assert_eq!((response.as_str(), by.as_str()), ("accept", "default"));
+                }
+                let (status, acted, payload, _, _) =
+                    decision_row(&pool, t.umid).await.expect("a decision row");
+                assert_eq!(status, want);
+                assert_eq!(acted.as_deref(), Some("reply_text"));
+                let failed: Vec<(String, u16)> = t
+                    .frames
+                    .iter()
+                    .find_map(|f| match f {
+                        ProtocolFrame::Final { llm_attempts, .. } => Some(llm_attempts),
+                        _ => None,
+                    })
+                    .expect("a final frame")
+                    .iter()
+                    .map(|a| (a.task.clone(), a.http_status))
+                    .collect();
+                let attempts: Option<serde_json::Value> = sqlx::query_scalar(
+                    "SELECT llm_attempts FROM engine.companion_decision_events \
+                      WHERE message_id = $1",
+                )
+                .bind(t.umid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if judge_status == 500 {
+                    assert_eq!(failed, [("pde_decision".to_string(), 500)]);
+                    assert_eq!(attempts.unwrap()[0]["http_status"], 500);
+                    assert_eq!(payload, None);
+                } else {
+                    assert_eq!(failed, []);
+                    assert_eq!(attempts, None);
+                    assert_eq!(payload, Some(serde_json::json!("nope")));
+                }
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unanswered_turn_makes_no_call(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                ruling: Some(serde_json::json!({
+                    "action_response": null,
+                    "picture": {"alone": true, "image_ref": "face", "aspect_ratio": null}
+                })),
+                image: Some(Default::default()),
+                more_toml: COMPOSER,
+                ..score_ghost_case()
+            },
+        )
+        .await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        assert_not_asked(&pool, &t, "ghost").await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_proposal_and_a_break_up_carry_the_arc_and_the_latest_episodes(pool: PgPool) {
+        use eros_engine_core::scope::MemoryScope;
+        use eros_engine_core::types::UserAction;
+        let block = |days: [&str; 3]| {
+            format!(
+                "\n\n[关系经过]\n在咖啡店认识\n后来常常聊到深夜\n\
+                 - {}：吵了一架\n- {}：和好了\n- {}：说好一起过冬",
+                days[0], days[1], days[2]
+            )
+        };
+        let utc = block(["2026-10-02", "2026-10-03", "2026-10-04"]);
+        // The episodes start at 10:00 UTC, already the next day there.
+        let kiritimati = block(["2026-10-03", "2026-10-04", "2026-10-05"]);
+        let far = Some(chrono_tz::Pacific::Kiritimati);
+        for (action, memory_scope, timezone, told) in [
+            (
+                UserAction::Propose,
+                MemoryScope::default(),
+                None,
+                Some(&utc),
+            ),
+            (
+                UserAction::BreakUp,
+                MemoryScope::default(),
+                far,
+                Some(&kiritimati),
+            ),
+            (UserAction::Kiss, MemoryScope::default(), None, None),
+            (UserAction::Propose, MemoryScope::NeutralOnly, None, None),
+        ] {
+            let case = format!("{action:?} {memory_scope:?}");
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    ruling: Some(serde_json::json!({"action_response": "accept", "picture": null})),
+                    action: Some(action),
+                    status: Some("dating"),
+                    history: true,
+                    memory_scope,
+                    timezone,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let reqs = t.mock.received_requests().await.unwrap();
+            assert_eq!(judge_calls(&reqs), 1, "{case}");
+            let payload = judge_payload(&reqs);
+            if let Some(block) = told {
+                assert!(
+                    payload.ends_with(&format!("{block}{ACTION_QUESTION}")),
+                    "{case}: {payload}"
+                );
+            } else {
+                assert!(payload.ends_with(ACTION_QUESTION), "{case}: {payload}");
+                assert!(!payload.contains("[关系经过]"), "{case}: {payload}");
+            }
+            assert!(!payload.contains("一起挑了猫粮"), "{case}: {payload}");
+            // The reply model knows the view; the judge is not told it.
+            let chat: serde_json::Value = serde_json::from_str(&chat_request_body(&reqs)).unwrap();
+            assert!(system_prompt_of(&chat).contains("他需要主导"), "{case}");
+            assert!(!payload.contains("他需要主导"), "{case}: {payload}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_reply_gets_no_mood_and_no_mode_and_every_eligible_turn_rolls(pool: PgPool) {
+        // The judge answers the `legacy` contract.
+        let t = run_decisions_turn(
+            &pool,
+            picture_case(serde_json::json!({
+                "action": "ghost", "inner_state": "想躲", "reply_mode": "judge",
+                "clothing": "睡衣", "signal": "cold"
+            })),
+        )
+        .await;
+        assert_replied(&t.frames);
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert_eq!(judge_calls(&reqs), 1);
+        let chat: serde_json::Value = serde_json::from_str(&chat_request_body(&reqs)).unwrap();
+        let system = system_prompt_of(&chat);
+        for absent in ["[inner_state]", "想躲", "睡衣"] {
+            assert!(!system.contains(absent), "{absent}: {system}");
+        }
+        assert!(
+            system.contains(
+                "先接住对方刚说的话：顺着它往下接，或对它给出你自己的反应；不解释自己为什么这样说"
+            ),
+            "{system}"
+        );
+        let (status, _, payload, _, _) = decision_row(&pool, t.umid).await.unwrap();
+        assert_eq!(status, "ok");
+        assert!(payload.unwrap()["nudges"].is_object());
+        assert!(stored_state(&pool, t.umid).await.labels.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn product_questions_are_not_routed_under_decisions(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                more_toml: "[tasks.chat_product_qa]\nmodel=\"qa/x\"\nfilter_prompt=\"Answer.\"\n\
+                            [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
+                content: "这个产品支持退货吗",
+                ..picture_case(serde_json::json!({"action": "product_qa"}))
+            },
+        )
+        .await;
+        assert_replied(&t.frames);
+        let reqs = t.mock.received_requests().await.unwrap();
+        assert_eq!(judge_calls(&reqs), 1);
+        assert!(!judge_payload(&reqs).contains("[产品咨询]"));
+        assert!(!reqs
+            .iter()
+            .any(|r| String::from_utf8_lossy(&r.body).contains("qa/x")));
+        let channel: Option<String> =
+            sqlx::query_scalar("SELECT channel FROM engine.chat_messages WHERE id = $1")
+                .bind(t.umid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(channel, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_judge_is_resolved_only_on_a_turn_it_is_asked(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        use wiremock::matchers::{body_string_contains, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        for model in ["pde/a", "pde/b"] {
+            Mock::given(wm_path("/api/v1/chat/completions"))
+                .and(body_string_contains(model))
+                .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(
+                    serde_json::json!({
+                        "id": format!("g-{model}"), "model": model,
+                        "choices": [{"message": {"content": "{\"action_response\":\"accept\",\"picture\":null}"}}],
+                    }),
+                ))
+                .mount(&mock)
+                .await;
+        }
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("deepseek/x"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n",
+                        "text/event-stream",
+                    ),
+            )
+            .mount(&mock)
+            .await;
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
+                 [tasks.pde_decision]\nmodel=[\"pde/a\", \"pde/b\"]\nfilter_prompt=\"Rule.\"\n",
+            )
+            .unwrap(),
+        );
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        let state = std::sync::Arc::new(state);
+        let user_id = Uuid::new_v4();
+        let (_, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
+        for (key, action) in [
+            ("01JRESOLVED000000000000001", None),
+            ("01JRESOLVED000000000000002", Some(UserAction::Kiss)),
+            ("01JRESOLVED000000000000003", Some(UserAction::Kiss)),
+        ] {
+            let meta = action
+                .as_ref()
+                .map(|a| serde_json::json!({"action": serde_json::to_value(a).unwrap()}));
+            let user_message_id = match (ChatRepo { pool: &pool })
+                .upsert_user_message_idempotent(session_id, "在吗", key, "user", meta.as_ref())
+                .await
+                .unwrap()
+            {
+                UpsertUserOutcome::Inserted { message_id } => message_id,
+                _ => unreachable!(),
+            };
+            let frames: Vec<ProtocolFrame> = run_stream(
+                state.clone(),
+                PersistedUserMessage {
+                    user_message_id,
+                    session_id,
+                    user_id,
+                    instance_id,
+                    content: "在吗".into(),
+                    prompt_traits: vec![],
+                    audit: None,
+                    tier: None,
+                    memory_scope: Default::default(),
+                    affinity_scope: Default::default(),
+                    image_url: None,
+                    image: None,
+                    quote: Default::default(),
+                    user_locale: Default::default(),
+                    user_gender: None,
+                    action,
+                    outfit: None,
+                    fkk: false,
+                },
+                None,
+            )
+            .collect()
+            .await;
+            assert_replied(&frames);
+        }
+        let asked: Vec<String> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|r| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).ok()?;
+                let model = body["model"].as_str()?.to_string();
+                model.starts_with("pde/").then_some(model)
+            })
+            .collect();
+        assert_eq!(asked, ["pde/a", "pde/b"]);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
