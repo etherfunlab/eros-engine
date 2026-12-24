@@ -6,7 +6,8 @@
   verdict commits, four tuning knobs. No migration. Wire shape unchanged;
   most turns report no line movement.
 - **Owner:** enriquephl (sole dev)
-- **When:** after v3.3 is released, against the code v3.3 ships.
+- **When:** ships in v3.3: built on `dev` after the release train's last pull
+  request and before the release.
 - **Builds on:** `2026-08-16-affinity-40-design.md` (the grade pipeline, the
   endpoint levels), `2026-10-05-chat-user-actions-design.md` (a refused action
   drops a line), `2026-11-12-activity-sub-session-design.md` (one verdict for a
