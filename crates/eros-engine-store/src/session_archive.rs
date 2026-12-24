@@ -110,6 +110,11 @@ impl<'a> SessionArchiveRepo<'a> {
     /// place or outfit write in flight is deleted with the rest, and a later
     /// one finds the session archived and writes nothing.
     ///
+    /// The evidence its sessions gave the user's views is deleted
+    /// (`user_view_evidence`), and each view that lost a piece has its
+    /// `updated_at` moved. The views stay: one left with none reads as `past`.
+    /// A group session has no instance, so the evidence on its lines stays.
+    ///
     /// A date under way ends now: its `on_a_date` event is cut at the
     /// archive's clock, or at its own start when that is stamped later.
     ///
@@ -149,6 +154,26 @@ impl<'a> SessionArchiveRepo<'a> {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+
+        // After the sessions are archived: a views run holds the sessions it
+        // cites `FOR SHARE`, so the updates above wait for it, and this later
+        // statement's new snapshot takes the evidence it wrote. A run that
+        // locks them afterwards reads them archived and cites nothing there.
+        sqlx::query(
+            "WITH gone AS ( \
+                 DELETE FROM engine.user_view_evidence e \
+                  USING engine.chat_messages m, engine.chat_sessions s \
+                  WHERE m.id = e.message_id AND s.id = m.session_id \
+                    AND s.user_id = $1 AND s.instance_id = $2 \
+              RETURNING e.view_id \
+             ) \
+             UPDATE engine.user_views v SET updated_at = now() \
+              WHERE v.id IN (SELECT view_id FROM gone)",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
 
         // A date under way ends with the relationship it was a part of, so a
         // new session of the instance finds her out on none (spec 2026-11-12-
@@ -258,8 +283,11 @@ mod tests {
     use super::{is_live, lock_live_session, SessionArchiveRepo};
     use crate::chat::ChatRepo;
     use crate::scene_state::SceneStateRepo;
-    use crate::testutil::{seed_erasure, seed_persona_instance, seed_session};
+    use crate::testutil::{seed_chat_message, seed_erasure, seed_persona_instance, seed_session};
     use crate::user_insight::{UserInsightEventInsert, UserInsightEventRepo, UserInsightRepo};
+    use crate::user_view::UserViewRepo;
+    use chrono::{DateTime, TimeZone, Utc};
+    use eros_engine_core::views::{Level, Rule};
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -1283,5 +1311,162 @@ mod tests {
             chat.list_sessions(user_id).await.unwrap().is_empty(),
             "archived sessions must not appear in the list"
         );
+    }
+
+    /// A line of `session` and a new view of `user` resting on it.
+    async fn view_on(pool: &PgPool, user: Uuid, statement: &str, sessions: &[Uuid]) -> Uuid {
+        let view: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.user_views (user_id, category, statement) \
+             VALUES ($1, 'love', $2) RETURNING id",
+        )
+        .bind(user)
+        .bind(statement)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for session in sessions {
+            sqlx::query(
+                "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+                 VALUES ($1, $2, 'support', 'weak')",
+            )
+            .bind(view)
+            .bind(seed_chat_message(pool, *session).await)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        view
+    }
+
+    /// The sessions the lines under one view belong to, sorted.
+    async fn evidence_sessions(pool: &PgPool, view: Uuid) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT m.session_id FROM engine.user_view_evidence e \
+               JOIN engine.chat_messages m ON m.id = e.message_id \
+              WHERE e.view_id = $1 ORDER BY m.session_id",
+        )
+        .bind(view)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    fn fixed_time() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap()
+    }
+
+    async fn reset_updated_at(pool: &PgPool) {
+        sqlx::query("UPDATE engine.user_views SET updated_at = $1")
+            .bind(fixed_time())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn updated_at(pool: &PgPool, view: Uuid) -> DateTime<Utc> {
+        sqlx::query_scalar("SELECT updated_at FROM engine.user_views WHERE id = $1")
+            .bind(view)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_a_relationship_deletes_the_evidence_from_its_sessions(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let a_text = seed_session(&pool, user, a, false).await;
+        let a_voice: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, channel) \
+             VALUES ($1, $2, 'voice') RETURNING id",
+        )
+        .bind(user)
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let b_text = seed_session(&pool, user, b, false).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let others_instance = seed_persona_instance(&pool, other).await;
+        let others_session = seed_session(&pool, other, others_instance, false).await;
+
+        let v1 = view_on(&pool, user, "v1", &[a_text, a_voice, b_text, group]).await;
+        let v2 = view_on(&pool, user, "v2", &[a_text]).await;
+        let v3 = view_on(&pool, user, "v3", &[b_text]).await;
+        let theirs = view_on(&pool, other, "theirs", &[others_session]).await;
+        reset_updated_at(&pool).await;
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user, a)
+            .await
+            .unwrap();
+
+        let mut left = vec![b_text, group];
+        left.sort();
+        assert_eq!(evidence_sessions(&pool, v1).await, left);
+        assert_eq!(evidence_sessions(&pool, v2).await, Vec::<Uuid>::new());
+        assert_eq!(evidence_sessions(&pool, v3).await, vec![b_text]);
+        assert_eq!(evidence_sessions(&pool, theirs).await, vec![others_session]);
+
+        assert!(updated_at(&pool, v1).await > fixed_time());
+        assert!(updated_at(&pool, v2).await > fixed_time());
+        assert_eq!(updated_at(&pool, v3).await, fixed_time());
+        assert_eq!(updated_at(&pool, theirs).await, fixed_time());
+
+        let tombstones: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.row_deletions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tombstones, 0, "no view is deleted");
+        for session in [a_text, a_voice] {
+            let lines = count(
+                &pool,
+                "SELECT count(*) FROM engine.chat_messages WHERE session_id = $1",
+                session,
+            )
+            .await;
+            assert!(lines > 0, "the cited lines stay");
+        }
+
+        let rule = Rule {
+            scenes_per_persona: 2,
+            mid_from: 2,
+            high_from: 4,
+            high_strong_share: 0.5,
+            stated_floor: Level::Mid,
+        };
+        let read = UserViewRepo { pool: &pool }
+            .read(user, Some(&rule))
+            .await
+            .unwrap();
+        let confidence = read
+            .iter()
+            .find(|v| v.id == v2)
+            .expect("v2 is still there")
+            .confidence
+            .expect("read under a rule");
+        assert_eq!((confidence.level, confidence.net), (Level::Past, 0));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_twice_touches_no_view_the_second_time(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = seed_session(&pool, user, instance, false).await;
+        let view = view_on(&pool, user, "v", &[session]).await;
+        let repo = SessionArchiveRepo { pool: &pool };
+        repo.archive_relationship(user, instance).await.unwrap();
+        reset_updated_at(&pool).await;
+
+        repo.archive_relationship(user, instance).await.unwrap();
+
+        assert_eq!(updated_at(&pool, view).await, fixed_time());
     }
 }

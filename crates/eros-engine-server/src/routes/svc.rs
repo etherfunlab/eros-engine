@@ -718,7 +718,7 @@ pub struct EraseResponse {
 /// deletion streams.
 ///
 /// For a deployment to call when the user deletes their account. Derived rows
-/// (facts, profile, memories, world and story content, and both sides'
+/// (facts, profile, views, memories, world and story content, and both sides'
 /// per-relationship insights) are deleted. Audit and event rows keep their ids
 /// and timestamps but lose their payloads and free text; relationship state
 /// keeps its numbers and loses its generated summary. Chat sessions and
