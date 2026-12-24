@@ -116,9 +116,13 @@ impl<'a> SessionArchiveRepo<'a> {
     /// level changes at once for every reader that computes it (the prompt,
     /// the owner's list), while `updated_at` does not move, so the export
     /// stream reports the new level only when the view is next touched.
-    /// Holding only evidence rows, the archive waits on no other writer of
-    /// views. A group session has no instance, so the evidence on its lines
-    /// stays.
+    /// The archive takes no lock on a view row or on the user's
+    /// `user_metadata` row, so it does not join the lock order of the writers
+    /// of views. It can still wait for a writer that is deleting a view, whose
+    /// cascade holds that view's evidence; a writer deleting several views can
+    /// cross with it, in which case the database aborts one side and the
+    /// caller sees an error it can retry. A group session has no instance, so
+    /// the evidence on its lines stays.
     ///
     /// A date under way ends now: its `on_a_date` event is cut at the
     /// archive's clock, or at its own start when that is stamped later.
