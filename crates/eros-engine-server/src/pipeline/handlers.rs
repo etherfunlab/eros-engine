@@ -1676,30 +1676,26 @@ pub(crate) async fn build_reply_request_with(
     // raw rows in [relationship_memories]. 1:1 prompts only. A group seat, a turn
     // with the layer off, or a relationship with none of the three yet gets
     // `None` and renders the block as before.
-    let relationship_ctx = match group {
-        Some(_) => None,
-        None => {
-            crate::relationship_context::load_relationship_context(
-                state,
-                instance_id,
-                query_embedding.as_deref(),
-                y_on,
-            )
-            .await
-        }
-    };
-    // What the user told this persona about their situation, read whole. A
-    // group seat reads none: it is not voiced in front of the others.
-    let situation = if y_on && group.is_none() {
-        crate::relationship_context::situation_lines(&state.pool, user_id, instance_id)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, instance_id = %instance_id, "situation load failed; situation omitted");
-                Vec::new()
-            })
-    } else {
-        Vec::new()
-    };
+    let (relationship_ctx, situation, limits) = tokio::join!(
+        async {
+            match group {
+                Some(_) => None,
+                None => {
+                    crate::relationship_context::load_relationship_context(
+                        state,
+                        instance_id,
+                        query_embedding.as_deref(),
+                        y_on,
+                    )
+                    .await
+                }
+            }
+        },
+        // What the user told this persona about their situation, read whole. A
+        // group seat reads none: it is not voiced in front of the others.
+        read_situation(&state.pool, user_id, instance_id, y_on && group.is_none()),
+        read_limits(&state.pool, user_id, shared_on),
+    );
     let relationship_memories = crate::relationship_context::render_relationship_memories(
         &situation,
         relationship_ctx.as_ref(),
@@ -1807,7 +1803,7 @@ pub(crate) async fn build_reply_request_with(
         )
     };
 
-    push_limits(&mut system_prompt, &state.pool, user_id, shared_on).await;
+    push_limits(&mut system_prompt, &limits);
 
     if render_reactions {
         // Reactions set since the user's previous message, theirs and hers
@@ -1883,19 +1879,36 @@ pub(crate) async fn build_reply_request_with(
     ))
 }
 
-/// Append `[limits]` to a finished system prompt, read with the shared layer
-/// on. A failed read omits the block.
-async fn push_limits(system_prompt: &mut String, pool: &PgPool, user_id: Uuid, shared_on: bool) {
-    if !shared_on {
-        return;
+/// The situation lines of a turn, read with `on`. A failed read is no line.
+async fn read_situation(pool: &PgPool, user_id: Uuid, instance_id: Uuid, on: bool) -> Vec<String> {
+    if !on {
+        return Vec::new();
     }
-    let lines = crate::relationship_context::limit_lines(pool, user_id)
+    crate::relationship_context::situation_lines(pool, user_id, instance_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, instance_id = %instance_id, "situation load failed; situation omitted");
+            Vec::new()
+        })
+}
+
+/// The limit lines of a turn, read with the shared layer on. A failed read is
+/// no line.
+async fn read_limits(pool: &PgPool, user_id: Uuid, shared_on: bool) -> Vec<String> {
+    if !shared_on {
+        return Vec::new();
+    }
+    crate::relationship_context::limit_lines(pool, user_id)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, user_id = %user_id, "limits load failed; [limits] omitted");
             Vec::new()
-        });
-    if let Some(block) = crate::prompt::limits_block(&lines) {
+        })
+}
+
+/// Append `[limits]` to a finished system prompt, when there is a line.
+fn push_limits(system_prompt: &mut String, lines: &[String]) {
+    if let Some(block) = crate::prompt::limits_block(lines) {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&block);
     }
@@ -1969,8 +1982,10 @@ pub(crate) async fn build_emotional_system_request(
     }
 
     let (_, shared_on, y_on) = memory_scope.resolve();
-    let episodes =
-        crate::relationship_context::load_recent_episodes(state, instance_id, y_on).await;
+    let (episodes, limits) = tokio::join!(
+        crate::relationship_context::load_recent_episodes(state, instance_id, y_on),
+        read_limits(&state.pool, user_id, shared_on),
+    );
     let relationship_memories = crate::relationship_context::render_relationship_memories(
         &[],
         episodes.as_ref(),
@@ -2063,7 +2078,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.own.woken,
         )
     };
-    push_limits(&mut system_prompt, &state.pool, user_id, shared_on).await;
+    push_limits(&mut system_prompt, &limits);
 
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
     Ok((
@@ -3186,6 +3201,13 @@ mod tests {
                         out.profile_groups.iter().all(|(l, _)| l != "近况"),
                         "user {user}: {out:?}"
                     );
+                    if user == 2 && g == gate(5, 5) {
+                        assert_eq!(
+                            out.profile_groups,
+                            [("偏好".to_string(), vec!["一条共用记忆".to_string()])],
+                            "{out:?}"
+                        );
+                    }
                     if user == 1 {
                         assert!(out.profile_groups.is_empty(), "{out:?}");
                         assert!(!out.profile_found, "{out:?}");

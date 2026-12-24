@@ -367,6 +367,13 @@ mod tests {
             ("h", on_live, None, Some("fact"), Some("romance")),
             ("i", on_live, None, Some("fact"), Some("kink")),
             ("j", on_live, None, Some("fact"), None),
+            ("k", on_live, None, Some("fact"), Some("basic_profile")),
+            ("l", on_live, None, Some("fact"), Some("location_culture")),
+            ("m", on_live, None, Some("fact"), Some("education")),
+            ("n", on_live, None, Some("fact"), Some("health")),
+            ("o", on_live, None, Some("fact"), Some("mental_health")),
+            ("p", on_live, None, Some("fact"), Some("\tCareer \n")),
+            ("q", on_live, None, Some("fact"), Some("\u{00a0}career")),
         ];
         let mut ids = std::collections::HashMap::new();
         for (name, session, instance, category, domain) in seeds {
@@ -406,6 +413,13 @@ mod tests {
             ("h", None, Some("romance")),
             ("i", None, Some("kink")),
             ("j", None, None),
+            ("k", Some(live), Some("basic_profile")),
+            ("l", Some(live), Some("location_culture")),
+            ("m", Some(live), Some("education")),
+            ("n", Some(live), Some("health")),
+            ("o", Some(live), Some("mental_health")),
+            ("p", Some(live), Some("\tCareer \n")),
+            ("q", None, Some("\u{00a0}career")),
         ]
         .into_iter()
         .map(|(c, i, d)| (c.to_string(), i, d.map(str::to_string)))
@@ -417,7 +431,8 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        let mut moved_or_deleted = ["c", "d", "f"].map(|n| ("memory".to_string(), ids[n]));
+        let mut moved_or_deleted =
+            ["c", "d", "f", "k", "l", "m", "n", "o", "p"].map(|n| ("memory".to_string(), ids[n]));
         moved_or_deleted.sort_by_key(|t| t.1);
         assert_eq!(tombstones, moved_or_deleted);
 

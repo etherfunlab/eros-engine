@@ -127,9 +127,9 @@ pub(crate) async fn load_recent_episodes(
     })
 }
 
-/// `rows`, newest first, as `- {row}` lines, one line each, for as long as the
-/// lines joined by `\n` stay within `budget` characters. A blank row is
-/// skipped.
+/// `rows`, newest first, as `- {row}` lines, one line each, the lines joined
+/// by `\n` staying within `budget` characters. A blank row is skipped, and so
+/// is a line that does not fit in what is left of the budget.
 pub(crate) fn pinned_lines(rows: Vec<String>, budget: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut used = 0;
@@ -139,10 +139,11 @@ pub(crate) fn pinned_lines(rows: Vec<String>, budget: usize) -> Vec<String> {
             continue;
         }
         let line = format!("- {row}");
-        used += line.chars().count() + usize::from(!lines.is_empty());
-        if used > budget {
-            break;
+        let cost = line.chars().count() + usize::from(!lines.is_empty());
+        if used + cost > budget {
+            continue;
         }
+        used += cost;
         lines.push(line);
     }
     lines
@@ -492,13 +493,28 @@ mod tests {
         assert_eq!(lines.len(), 46);
         assert_eq!(lines.join("\n").chars().count(), 597);
 
-        // The first line that does not fit ends the list.
-        assert!(pinned_lines(vec!["x".repeat(700), "y".into()], 600).is_empty());
+        // A line that does not fit is left out.
+        assert_eq!(
+            pinned_lines(vec!["x".repeat(700), "y".into()], 600),
+            ["- y"]
+        );
         // A line break becomes a space; a blank row is skipped.
         assert_eq!(
             pinned_lines(vec!["  多\n行  ".into(), " \n ".into(), "后".into()], 600),
             ["- 多 行", "- 后"]
         );
+    }
+
+    #[test]
+    fn a_line_over_the_budget_is_skipped_and_older_lines_still_render() {
+        for (budget, newest) in [(LIMITS_BUDGET_CHARS, 500), (SITUATION_BUDGET_CHARS, 700)] {
+            let rows = vec!["长".repeat(newest), "较早".into(), "更早".into()];
+            assert_eq!(
+                pinned_lines(rows, budget),
+                ["- 较早", "- 更早"],
+                "budget {budget}"
+            );
+        }
     }
 
     fn situation() -> Vec<String> {

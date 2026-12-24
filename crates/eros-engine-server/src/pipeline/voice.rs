@@ -711,9 +711,9 @@ pub fn run_voice_turn(
         let assemble_bootstrap_now = matches!(plan, BootstrapPlan::Assemble);
         // The FIRST turn's scope decides the snapshot's insight tier, whether it
         // carries the relationship's story (`y_on`) and whether it carries
-        // `[limits]` (`x_on`); later turns can't change any of them (the
+        // `[limits]` (`x_on`); later turns can't change what it holds (the
         // snapshot is frozen). `x_on`/`y_on` are also per-turn and drive the
-        // recall gate below.
+        // recall gate below, and `x_on` whether this turn sends `[limits]`.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -886,6 +886,12 @@ pub fn run_voice_turn(
                 None => None,
             },
         };
+        // `[limits]` follows this turn's shared-layer flag; the frozen lines
+        // stay in the snapshot.
+        let mut bootstrap = bootstrap;
+        if let Some(b) = bootstrap.as_mut().filter(|_| !x_on) {
+            b.limits.clear();
+        }
         let habits = crate::prompt::persona_habits(&persona);
         let bootstrap_block = bootstrap
             .as_ref()
@@ -1515,6 +1521,52 @@ mod tests {
             .await;
             assert!(complete);
             assert_eq!(snapshot.limits, expected);
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_voice_turn_with_the_shared_layer_off_sends_no_limits(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        let metadata = serde_json::json!({ "domain": "limit" });
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Profile,
+                session_id,
+                user_id,
+                None,
+                "不要叫他宝宝",
+                &[0.5_f32; 512],
+                Some("preference"),
+                Some(&metadata),
+            )
+            .await
+            .unwrap();
+
+        for (client_msg_id, scope, sent) in [
+            ("01J9BOOT0000000000000001", MemoryScope::Full, true),
+            (
+                "01J9BOOT0000000000000002",
+                MemoryScope::RelationshipOnly,
+                false,
+            ),
+            ("01J9BOOT0000000000000003", MemoryScope::Full, true),
+        ] {
+            let frames = run_bootstrap_turn(
+                &pool,
+                &mock,
+                session_id,
+                instance_id,
+                user_id,
+                client_msg_id,
+                scope,
+            )
+            .await;
+            assert_no_error_frame(&frames);
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert_eq!(sys.contains("[limits]"), sent, "{scope:?}: {sys}");
         }
     }
 

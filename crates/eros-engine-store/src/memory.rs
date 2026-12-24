@@ -204,7 +204,7 @@ impl<'a> MemoryRepo<'a> {
              FROM engine.companion_memories \
              WHERE user_id = $1 AND instance_id IS NOT DISTINCT FROM $2 \
                AND category IS NOT NULL \
-               AND lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3)",
+               AND lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($3)",
         )
         .bind(user_id)
         .bind(instance_id)
@@ -316,7 +316,7 @@ impl<'a> MemoryRepo<'a> {
             "WITH owned AS MATERIALIZED ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
                         created_at, embedding <=> $2::vector AS distance, \
-                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\r\\n')) = ANY($3), \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($3), \
                                  false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
@@ -1180,6 +1180,7 @@ mod tests {
             (Some(b), 1, Some("circumstance")),
             (None, 2, Some("limit")),
             (None, 3, Some("everyday")),
+            (Some(a), 4, Some("\u{0C}health")),
         ] {
             let layer = match instance {
                 Some(_) => MemoryLayer::Relationship,
@@ -1213,10 +1214,8 @@ mod tests {
         assert!(old_label.unwrap() > 0.99, "{old_label:?}");
         let other_rows = nearest(user, Some(a), circumstance, 1).await;
         assert!(other_rows.unwrap() < 0.01, "{other_rows:?}");
-        assert_eq!(
-            nearest(user, Some(a), Domain::Health.labels(), 0).await,
-            None
-        );
+        let padded = nearest(user, Some(a), Domain::Health.labels(), 4).await;
+        assert!(padded.unwrap() > 0.99, "{padded:?}");
         let shared = nearest(user, None, &["limit"], 2).await;
         assert!(shared.unwrap() > 0.99, "{shared:?}");
         let other_domain = nearest(user, None, &["limit"], 3).await;
@@ -1241,6 +1240,7 @@ mod tests {
             (user, Some(b), "of b", Some("fact"), 14),
             (user, None, "shared", Some("fact"), 15),
             (other, Some(theirs), "theirs", Some("fact"), 16),
+            (other, Some(a), "their row under a", Some("fact"), 17),
         ] {
             let layer = match instance {
                 Some(_) => MemoryLayer::Relationship,
@@ -1321,8 +1321,9 @@ mod tests {
             (user, None, "newer limit", Some("limit"), 11),
             (user, None, "everyday", Some("everyday"), 12),
             (user, None, "raw", None, 13),
-            (user, Some(instance), "private", Some("circumstance"), 14),
+            (user, Some(instance), "private", Some("limit"), 14),
             (other, None, "theirs", Some("limit"), 15),
+            (user, None, "raw limit", Some("limit"), 16),
         ] {
             let layer = match instance {
                 Some(_) => MemoryLayer::Relationship,
@@ -1337,7 +1338,9 @@ mod tests {
                     instance,
                     content,
                     &unit_embedding(1),
-                    domain.map(|_| "preference"),
+                    domain
+                        .filter(|_| !content.starts_with("raw"))
+                        .map(|_| "preference"),
                     metadata.as_ref(),
                 )
                 .await

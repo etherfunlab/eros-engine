@@ -23,7 +23,7 @@ WITH situation AS (
      WHERE m.instance_id IS NULL
        AND m.category IS NOT NULL
        AND s.instance_id IS NOT NULL
-       AND lower(btrim(m.metadata ->> 'domain', E' \t\r\n')) IN (
+       AND lower(btrim(m.metadata ->> 'domain', E' \t\n\x0B\f\r')) IN (
                'basic_profile', 'location_culture', 'career', 'education',
                'finance', 'family', 'health', 'mental_health')
 ), moved AS (

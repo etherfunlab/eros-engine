@@ -75,10 +75,18 @@ impl Domain {
     }
 }
 
+/// A label without its ASCII whitespace padding, lowercased. The SQL that
+/// compares stored labels trims the same six characters.
+fn canonical(label: &str) -> String {
+    label
+        .trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{0B}')
+        .to_ascii_lowercase()
+}
+
 /// The domain of a label, or `None` for one of [`DROPPED_LABELS`]. A label no
 /// domain claims is [`Domain::Other`].
 pub fn normalise(label: &str) -> Option<Domain> {
-    let label = label.trim().to_ascii_lowercase();
+    let label = canonical(label);
     if DROPPED_LABELS.contains(&label.as_str()) {
         return None;
     }
@@ -95,7 +103,7 @@ pub fn listed(stored: Option<&str>) -> String {
     };
     match normalise(label) {
         Some(domain) => domain.as_str().to_string(),
-        None => label.trim().to_ascii_lowercase(),
+        None => canonical(label),
     }
 }
 
@@ -172,6 +180,15 @@ mod tests {
 
         assert_eq!(normalise(" Career "), Some(Circumstance));
         assert_eq!(normalise("KINK"), None);
+    }
+
+    #[test]
+    fn a_label_padded_with_non_ascii_space_is_an_unknown_label() {
+        assert_eq!(normalise("\u{00a0}health\u{00a0}"), Some(Domain::Other));
+        assert_eq!(
+            normalise(" \t\n\u{0B}\u{0C}\rHealth "),
+            Some(Domain::Health)
+        );
     }
 
     #[test]

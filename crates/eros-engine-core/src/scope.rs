@@ -481,6 +481,8 @@ mod tests {
             "health",
             "mental_health",
             "career",
+            "communication",
+            "sexual",
             "limit",
             "circumstance",
             "",
