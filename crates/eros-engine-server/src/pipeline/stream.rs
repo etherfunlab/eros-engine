@@ -7178,7 +7178,8 @@ pub(crate) fn run_stream_with(
         // judge (rule engine) and, fail-open, any non-Ok status falls back to
         // pde::decide. Under `decisions` the judge is asked one question, when
         // there is one, and a run with no verdict accepts an open action and
-        // attaches no picture.
+        // attaches no picture of the judge's choosing; a picture an accepted
+        // action carries is decided after the plan, as for every turn.
         // Delegate-only: the chat stream never draws, so image-action
         // availability keys on the PRESENCE of the request `image` block (the
         // consumer signalling "I handle images this turn"). The engine holds
