@@ -172,6 +172,11 @@ pub struct VoiceBootstrap {
     /// it is stored rendered like the parts above.
     #[serde(default)]
     pub story: Option<String>,
+    /// What the user told this persona about their situation at the call's
+    /// first turn, as the rendered lines. Empty with the relationship layer
+    /// off.
+    #[serde(default)]
+    pub situation: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -198,8 +203,8 @@ fn plan_bootstrap(session_metadata: &serde_json::Value) -> BootstrapPlan {
     }
 }
 
-/// Render the bootstrap block: `[关于他]` bullets, the `[你们的故事]` arc, the
-/// `[上次通话]` transcript, then the `[身体状态]` lines (effects, then needs). Each
+/// Render the bootstrap block: `[关于他]` bullets, the `[他告诉过你的事]`
+/// lines, the `[你们的故事]` arc, the `[上次通话]` transcript, then the `[身体状态]` lines (effects, then needs). Each
 /// sub-block is omitted when its part is empty; `None` when all are — the
 /// caller then emits no block at all (no stray blank lines). `habits` word a
 /// craving, picked by the snapshot's `created_at` so the block stays
@@ -231,7 +236,12 @@ fn render_bootstrap(
                 .map(|l| format!("此刻的需要：{l}")),
         )
         .collect();
-    if bullets.is_empty() && story.is_none() && prev.is_none() && body.is_empty() {
+    if bullets.is_empty()
+        && b.situation.is_empty()
+        && story.is_none()
+        && prev.is_none()
+        && body.is_empty()
+    {
         return None;
     }
     let mut s = String::new();
@@ -241,6 +251,13 @@ fn render_bootstrap(
             s.push_str("\n- ");
             s.push_str(b);
         }
+    }
+    if !b.situation.is_empty() {
+        if !s.is_empty() {
+            s.push_str("\n\n");
+        }
+        s.push_str("[他告诉过你的事]\n");
+        s.push_str(&b.situation.join("\n"));
     }
     if let Some(t) = story {
         if !s.is_empty() {
@@ -397,7 +414,21 @@ async fn load_bootstrap_story(
         .and_then(|row| story_from_arc(&row.opening, &row.arc)))
 }
 
-/// Assemble a first-turn snapshot. The five parts degrade independently; the
+/// The situation lines for the snapshot. With the relationship layer off
+/// nothing is read.
+async fn load_bootstrap_situation(
+    pool: &PgPool,
+    user_id: Uuid,
+    instance_id: Uuid,
+    relationship_on: bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    if !relationship_on {
+        return Ok(Vec::new());
+    }
+    crate::relationship_context::situation_lines(pool, user_id, instance_id).await
+}
+
+/// Assemble a first-turn snapshot. The six parts degrade independently; the
 /// returned flag is `true` only when every part succeeded — a partial snapshot is
 /// injected in memory for this turn but must not be frozen, so the next turn
 /// retries.
@@ -410,12 +441,13 @@ async fn assemble_bootstrap(
     needs_enabled: bool,
     relationship_on: bool,
 ) -> (VoiceBootstrap, bool) {
-    let (insights_res, prev_res, effects_res, needs_res, story_res) = tokio::join!(
+    let (insights_res, prev_res, effects_res, needs_res, story_res, situation_res) = tokio::join!(
         load_bootstrap_insights(pool, user_id, insight_mode),
         load_bootstrap_prev_call(pool, user_id, instance_id, session_id),
         load_bootstrap_effects(pool, user_id, instance_id),
         load_bootstrap_needs(pool, instance_id, needs_enabled),
         load_bootstrap_story(pool, instance_id, relationship_on),
+        load_bootstrap_situation(pool, user_id, instance_id, relationship_on),
     );
     let mut complete = true;
     let insights = match insights_res {
@@ -458,6 +490,14 @@ async fn assemble_bootstrap(
             None
         }
     };
+    let situation = match situation_res {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "voice: bootstrap situation read failed");
+            complete = false;
+            Vec::new()
+        }
+    };
     (
         VoiceBootstrap {
             insights,
@@ -466,6 +506,7 @@ async fn assemble_bootstrap(
             effects,
             needs,
             story,
+            situation,
             created_at: Utc::now(),
         },
         complete,
@@ -1230,6 +1271,7 @@ mod tests {
             prev_session_id: None,
             effects: Vec::new(),
             needs: None,
+            situation: Vec::new(),
             story: None,
             created_at: Utc::now(),
         }
@@ -1360,6 +1402,29 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_renders_the_situation_before_the_story() {
+        let mut s = snapshot(&["城市：上海"], Some("用户：你好"));
+        s.situation = vec!["- 在医院上夜班".into()];
+        s.story = Some("开场。\n弧线。".into());
+        assert_eq!(
+            render_bootstrap(&s, OPEN_GATE, Habits::default()).as_deref(),
+            Some(
+                "[关于他]\n- 城市：上海\n\n\
+                 [他告诉过你的事]\n- 在医院上夜班\n\n\
+                 [你们的故事]\n开场。\n弧线。\n\n\
+                 [上次通话]\n用户：你好"
+            )
+        );
+
+        let mut alone = snapshot(&[], None);
+        alone.situation = vec!["- 在医院上夜班".into()];
+        assert_eq!(
+            render_bootstrap(&alone, RecallGate::STRANGER, Habits::default()).as_deref(),
+            Some("[他告诉过你的事]\n- 在医院上夜班")
+        );
+    }
+
+    #[test]
     fn bootstrap_without_arc_is_byte_identical() {
         let pinned = "[关于他]\n- 城市：上海\n- 职业：设计师\n\n[上次通话]\n用户：你好\n她：嗨呀";
         let base = snapshot(
@@ -1398,6 +1463,7 @@ mod tests {
         match plan_bootstrap(&meta) {
             BootstrapPlan::Frozen(b) => {
                 assert_eq!(b.story, None);
+                assert!(b.situation.is_empty());
                 assert_eq!(b.insights, vec!["职业：设计师".to_string()]);
             }
             other => panic!("a pre-story snapshot stays Frozen, got {other:?}"),
@@ -3893,6 +3959,43 @@ data: [DONE]\n\n";
         .await;
         assert!(complete, "a skipped layer is still a success");
         assert_eq!(off.story, None, "relationship layer off ⇒ no story");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn assemble_bootstrap_reads_the_situation_with_the_relationship_layer_on(
+        pool: sqlx::PgPool,
+    ) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let voice = seed_session(&pool, user_id, instance_id, "voice").await;
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Relationship,
+                voice,
+                user_id,
+                Some(instance_id),
+                "在医院上夜班",
+                &[0.5_f32; 512],
+                Some("fact"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        for (relationship_on, expected) in [(true, vec!["- 在医院上夜班"]), (false, vec![])] {
+            let (snapshot, complete) = assemble_bootstrap(
+                &pool,
+                user_id,
+                instance_id,
+                voice,
+                InsightMode::Off,
+                true,
+                relationship_on,
+            )
+            .await;
+            assert!(complete);
+            assert_eq!(snapshot.situation, expected);
+        }
     }
 
     /// The story freezes into the session marker on the first turn and reaches

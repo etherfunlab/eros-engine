@@ -725,8 +725,8 @@ pub(crate) async fn recall_memory(
 /// Pure-DB inner half of memory recall. Takes a pre-computed embedding and
 /// layer-enable flags and returns the rows found, ungated: the profile
 /// layer's categorised and raw searches (empty when `x_on` is false) and the
-/// relationship layer's (empty when `y_on` is false). Relationship rows are
-/// the user's raw lines and never categorised.
+/// relationship layer's (empty when `y_on` is false). The relationship search
+/// returns the user's raw lines only; her categorised rows are read whole.
 ///
 /// The enabled searches run in parallel, one per layer and kind of row. A
 /// search that fails is logged and reads as empty.
@@ -1734,7 +1734,20 @@ pub(crate) async fn build_reply_request_with(
             .await
         }
     };
+    // What the user told this persona about their situation, read whole. A
+    // group seat reads none: it is not voiced in front of the others.
+    let situation = if y_on && group.is_none() {
+        crate::relationship_context::situation_lines(&state.pool, user_id, instance_id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, instance_id = %instance_id, "situation load failed; situation omitted");
+                Vec::new()
+            })
+    } else {
+        Vec::new()
+    };
     let relationship_memories = crate::relationship_context::render_relationship_memories(
+        &situation,
         relationship_ctx.as_ref(),
         &relationship_facts,
         now.user_timezone.unwrap_or(chrono_tz::UTC),
@@ -1984,6 +1997,7 @@ pub(crate) async fn build_emotional_system_request(
     let episodes =
         crate::relationship_context::load_recent_episodes(state, instance_id, y_on).await;
     let relationship_memories = crate::relationship_context::render_relationship_memories(
+        &[],
         episodes.as_ref(),
         &[],
         now.user_timezone.unwrap_or(chrono_tz::UTC),
@@ -6336,6 +6350,45 @@ mod tests {
         met_a_month_ago: bool,
         /// Run the turn as a group seat.
         group: bool,
+        /// Seed these extracted private rows of the turn's instance, the
+        /// first the newest.
+        situation: &'a [&'a str],
+        /// Seed them under a second instance of the same owner instead.
+        situation_elsewhere: bool,
+    }
+
+    /// Extracted private rows of `instance_id`, the first the newest, a
+    /// minute apart from 2026-10-01 backwards.
+    async fn seed_situation(
+        pool: &PgPool,
+        session_id: Uuid,
+        owner: Uuid,
+        instance_id: Uuid,
+        rows: &[&str],
+    ) {
+        let newest: chrono::DateTime<chrono::Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        let metadata = serde_json::json!({ "domain": "circumstance" });
+        for (i, content) in (0..).zip(rows) {
+            let id = MemoryRepo { pool }
+                .upsert(
+                    MemoryLayer::Relationship,
+                    session_id,
+                    owner,
+                    Some(instance_id),
+                    content,
+                    &unit_embedding(400),
+                    Some("fact"),
+                    Some(&metadata),
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(newest - chrono::Duration::minutes(i))
+                .execute(pool)
+                .await
+                .unwrap();
+        }
     }
 
     /// The request's instant: 2026-10-29 04:00 in Taipei, still the 28th in
@@ -6472,6 +6525,13 @@ mod tests {
                 Some(server)
             }
         };
+
+        let situation_instance = if turn.situation_elsewhere {
+            seed_persona_instance(pool, owner).await
+        } else {
+            instance_id
+        };
+        seed_situation(pool, session_id, owner, situation_instance, turn.situation).await;
 
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -6731,6 +6791,193 @@ mod tests {
             assert!(!system.contains("[relationship_memories]"), "{system}");
             assert!(!system.contains(NO_MEMORY_YET), "{system}");
         }
+    }
+
+    const SITUATION_HEADER: &str = "他告诉过你的事：";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_reaches_a_stranger(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.0),
+                situation: &["在医院上夜班", "妈妈住院了"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            system.contains(
+                "[relationship_memories]\n他告诉过你的事：\n- 在医院上夜班\n- 妈妈住院了\n"
+            ),
+            "{system}"
+        );
+        assert!(!system.contains(NO_MEMORY_YET), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_sits_above_the_arc(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                arc: true,
+                situation: &["在医院上夜班"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            system.contains(
+                "[relationship_memories]\n他告诉过你的事：\n- 在医院上夜班\n\
+                 在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
+            ),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_stops_at_600_characters(pool: PgPool) {
+        let rows: Vec<String> = "一二三四五六七八九十甲乙"
+            .chars()
+            .map(|c| c.to_string().repeat(58))
+            .collect();
+        let situation: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                situation: &situation,
+                ..Default::default()
+            },
+        )
+        .await;
+        let lines: Vec<String> = rows[..9].iter().map(|r| format!("- {r}")).collect();
+        let lines = lines.join("\n");
+        assert_eq!(lines.chars().count(), 548);
+        assert!(
+            system.contains(&format!("{SITUATION_HEADER}\n{lines}\n")),
+            "{system}"
+        );
+        for left_out in &rows[9..] {
+            assert!(!system.contains(left_out.as_str()), "{system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn another_personas_situation_is_not_in_the_block(pool: PgPool) {
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                situation: &["在医院上夜班"],
+                situation_elsewhere: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!system.contains("在医院上夜班"), "{system}");
+        assert!(
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
+            "{system}"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_situation_group_follows_the_relationship_layer(pool: PgPool) {
+        for (memory_scope, present) in [
+            (MemoryScope::NeutralOnly, false),
+            (MemoryScope::RelationshipOnly, true),
+        ] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    memory_scope,
+                    situation: &["在医院上夜班"],
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(system.contains(SITUATION_HEADER), present, "{system}");
+        }
+    }
+
+    /// What the user told one persona is not voiced in front of the others.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_no_situation_group(pool: PgPool) {
+        let raw = vec!["用户：昨天聊到的那本书".to_string()];
+        let system = relationship_turn_system(
+            &pool,
+            RelationshipTurn {
+                axes: Some(0.9),
+                raw: &raw,
+                group: true,
+                situation: &["在医院上夜班"],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(system.contains(&todays_block(&raw)), "{system}");
+        assert!(!system.contains(SITUATION_HEADER), "{system}");
+        assert!(!system.contains("在医院上夜班"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_request_carries_no_situation_group(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        let driving = emotional_row(&pool, session_id, "user", "在吗", 0.0, None).await;
+        emotional_episodes(&pool, instance_id).await;
+        seed_situation(&pool, session_id, owner, instance_id, &["在医院上夜班"]).await;
+
+        let state = crate::routes::companion::test_state(pool.clone());
+        let req = emotional_request(
+            &state,
+            session_id,
+            owner,
+            instance_id,
+            driving,
+            "在吗",
+            MemoryScope::default(),
+        )
+        .await;
+        let system = &req.messages[0].content;
+        assert!(!system.contains(SITUATION_HEADER), "{system}");
+        assert!(!system.contains("在医院上夜班"), "{system}");
+        assert!(system.contains("EP-2"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_private_raw_search_returns_no_categorised_row(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = make_session(&pool, owner, Some(instance_id)).await;
+        for (content, category) in [("用户：我在医院上班", None), ("在医院上夜班", Some("fact"))]
+        {
+            MemoryRepo { pool: &pool }
+                .upsert(
+                    MemoryLayer::Relationship,
+                    session_id,
+                    owner,
+                    Some(instance_id),
+                    content,
+                    &unit_embedding(3),
+                    category,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let (_, relationship) = recall_memory_with_embedding(
+            &pool,
+            owner,
+            instance_id,
+            &unit_embedding(3),
+            true,
+            true,
+            &quota_plan(TEXT_RECALL_TIER),
+        )
+        .await
+        .rendered(gate(5, 5));
+        assert_eq!(relationship, ["用户：我在医院上班"]);
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the

@@ -203,6 +203,28 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
+    /// The contents of the extracted rows of one relationship, newest first.
+    /// Every extracted private row is a situation or health row, which the
+    /// prompt reads whole, so the read takes no label list.
+    pub async fn situation(
+        &self,
+        user_id: Uuid,
+        instance_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT content FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id = $2 AND category IS NOT NULL \
+             ORDER BY created_at DESC, id DESC \
+             LIMIT $3",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Top-K profile-layer rows per category, for rows with `category` set
     /// (i.e. written by the dreaming scan — not raw write_turn
     /// rows). Single SQL using `ROW_NUMBER() OVER (PARTITION BY category
@@ -370,7 +392,8 @@ impl<'a> MemoryRepo<'a> {
     /// Cosine-distance nearest-neighbour search.
     ///
     /// `instance_id = None` → profile layer (cross-persona).
-    /// `instance_id = Some(_)` → relationship layer for that user×persona.
+    /// `instance_id = Some(_)` → relationship layer for that user×persona,
+    /// raw lines only: the extracted rows there are read by `situation`.
     ///
     /// The ranking is exact over the owner's rows: the materialized CTE
     /// filters by owner before anything is sorted. A distance order directly
@@ -394,6 +417,7 @@ impl<'a> MemoryRepo<'a> {
                          FROM engine.companion_memories \
                          WHERE user_id = $1 AND instance_id = $2 \
                            AND content NOT LIKE $3 \
+                           AND category IS NULL \
                      ) \
                      SELECT id, session_id, user_id, instance_id, content, category, metadata, \
                             created_at, 1 - distance AS similarity \
@@ -750,10 +774,10 @@ mod tests {
         let session_id = make_session(&pool, user_id, Some(instance_id)).await;
 
         repo.upsert(
-            MemoryLayer::Relationship,
+            MemoryLayer::Profile,
             session_id,
             user_id,
-            Some(instance_id),
+            None,
             "tagged",
             &unit_embedding(33),
             Some("preference"),
@@ -762,10 +786,10 @@ mod tests {
         .await
         .unwrap();
         repo.upsert(
-            MemoryLayer::Relationship,
+            MemoryLayer::Profile,
             session_id,
             user_id,
-            Some(instance_id),
+            None,
             "untagged",
             &unit_embedding(34),
             None,
@@ -774,16 +798,13 @@ mod tests {
         .await
         .unwrap();
 
-        let mut hits = repo
-            .search(user_id, Some(instance_id), &unit_embedding(33), 10)
+        let hits = repo
+            .search_profile_ranked(user_id, &unit_embedding(33), &[], 10)
             .await
             .unwrap();
-        hits.sort_by_key(|r| r.content.clone());
-        assert_eq!(hits.len(), 2);
+        assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].content, "tagged");
         assert_eq!(hits[0].category.as_deref(), Some("preference"));
-        assert_eq!(hits[1].content, "untagged");
-        assert_eq!(hits[1].category, None);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1169,5 +1190,90 @@ mod tests {
         let other_domain = nearest(user, None, &["limit"], 3).await;
         assert!(other_domain.unwrap() < 0.01, "{other_domain:?}");
         assert_eq!(nearest(Uuid::new_v4(), None, &["limit"], 2).await, None);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn situation_reads_the_instances_extracted_rows_newest_first(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let theirs = seed_persona_instance(&pool, other).await;
+        let session = make_session(&pool, user, Some(a)).await;
+        for (owner, instance, content, category, hour) in [
+            (user, Some(a), "career", Some("fact"), 10),
+            (user, Some(a), "health", Some("fact"), 11),
+            (user, Some(a), "circumstance", Some("fact"), 12),
+            (user, Some(a), "raw", None, 13),
+            (user, Some(b), "of b", Some("fact"), 14),
+            (user, None, "shared", Some("fact"), 15),
+            (other, Some(theirs), "theirs", Some("fact"), 16),
+        ] {
+            let layer = match instance {
+                Some(_) => MemoryLayer::Relationship,
+                None => MemoryLayer::Profile,
+            };
+            let id = repo
+                .upsert(
+                    layer,
+                    session,
+                    owner,
+                    instance,
+                    content,
+                    &unit_embedding(1),
+                    category,
+                    None,
+                )
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.companion_memories SET created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(
+                    format!("2026-10-01T{hour}:00:00Z")
+                        .parse::<DateTime<Utc>>()
+                        .unwrap(),
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            repo.situation(user, a, 10).await.unwrap(),
+            ["circumstance", "health", "career"]
+        );
+        assert_eq!(
+            repo.situation(user, a, 2).await.unwrap(),
+            ["circumstance", "health"]
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_relationship_search_returns_raw_lines_only(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        let session = make_session(&pool, user, Some(instance)).await;
+        for (content, category) in [("raw line", None), ("extracted", Some("fact"))] {
+            repo.upsert(
+                MemoryLayer::Relationship,
+                session,
+                user,
+                Some(instance),
+                content,
+                &unit_embedding(5),
+                category,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let hits = repo
+            .search(user, Some(instance), &unit_embedding(5), 10)
+            .await
+            .unwrap();
+        let contents: Vec<&str> = hits.iter().map(|r| r.content.as_str()).collect();
+        assert_eq!(contents, ["raw line"]);
     }
 }
