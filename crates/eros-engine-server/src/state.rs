@@ -867,9 +867,9 @@ pub struct ServerConfig {
     pub chat_echo_cancellation_disabled: bool,
     /// Operator opt-out for the noise-cancellation half of the text turn
     /// (`CHAT_NOISE_CANCELLATION_DISABLED`). Default `false`: injected
-    /// assistant rows lose their leading sentence, the window length follows
-    /// `character_insights` fill, and `[character_state]` is injected from
-    /// that same row. Setting it restores the fixed 20-row, unstripped
+    /// assistant rows lose their leading sentence, the window is
+    /// `[tasks.chat_companion] history_rows`, and `[character_state]` is
+    /// injected from `character_insights`. Setting it restores the fixed 20-row, unstripped
     /// injection with `[character_state]` omitted — the full pre-change
     /// prompt shape. Independent of `CHAT_ECHO_CANCELLATION_DISABLED`, which
     /// governs duplicate dropping.

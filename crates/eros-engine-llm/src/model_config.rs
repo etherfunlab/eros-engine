@@ -1026,6 +1026,11 @@ pub struct TaskConfig {
     /// response to open. See [`ModelConfig::open_timeout`].
     #[serde(default)]
     pub open_timeout_secs: Option<u64>,
+    /// `[tasks.chat_companion]` only, at the task level (no tier reads it): the
+    /// history rows sent to the reply model, the current one included. See
+    /// [`ModelConfig::history_rows`].
+    #[serde(default)]
+    pub history_rows: Option<u32>,
     /// `[tasks.pde_wardrobe]` only: seconds a text reply waits for the
     /// steward. See [`ModelConfig::steward_wait`].
     #[serde(default)]
@@ -1695,6 +1700,12 @@ pub const DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS: u64 = 100;
 /// The wait for a streamed response to open when
 /// `[tasks.chat_companion].open_timeout_secs` is absent.
 const DEFAULT_OPEN_TIMEOUT_SECS: u64 = 20;
+
+/// The reply's history when `[tasks.chat_companion].history_rows` is absent.
+pub const DEFAULT_HISTORY_ROWS: u32 = 3;
+
+/// The largest `[tasks.chat_companion].history_rows` boot accepts.
+pub const MAX_HISTORY_ROWS: u32 = 60;
 
 /// The steward wait when `[tasks.pde_wardrobe].wait_secs` is absent.
 const DEFAULT_STEWARD_WAIT_SECS: u64 = 2;
@@ -2751,6 +2762,28 @@ impl ModelConfig {
                 .and_then(|t| t.open_timeout_secs)
                 .unwrap_or(DEFAULT_OPEN_TIMEOUT_SECS),
         )
+    }
+
+    /// The history rows sent to the reply model, the current one included:
+    /// `[tasks.chat_companion].history_rows`.
+    pub fn history_rows(&self) -> usize {
+        self.tasks
+            .get("chat_companion")
+            .and_then(|t| t.history_rows)
+            .unwrap_or(DEFAULT_HISTORY_ROWS) as usize
+    }
+
+    /// Boot check of `[tasks.chat_companion].history_rows`.
+    pub fn validate_history_rows(&self) -> Result<(), String> {
+        let n = self.history_rows();
+        if !(1..=MAX_HISTORY_ROWS as usize).contains(&n) {
+            return Err(format!(
+                "[tasks.chat_companion].history_rows = {n} is out of range 1..=60; eros-engine \
+                 refuses to boot. Remove the key (the default is 3) or set a number of rows in \
+                 range."
+            ));
+        }
+        Ok(())
     }
 
     /// How long a text reply waits for the wardrobe steward's answer before
@@ -7611,6 +7644,45 @@ filter_prompt = "   "
                     "{err}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn history_rows_defaults_to_three() {
+        let rows = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().history_rows();
+        assert_eq!(rows(""), 3);
+        assert_eq!(rows("[tasks.chat_companion]\nmodel = \"m\"\n"), 3);
+        for n in [1, 7, 60] {
+            assert_eq!(
+                rows(&format!("[tasks.chat_companion]\nhistory_rows = {n}\n")),
+                n
+            );
+        }
+        assert_eq!(rows("[tasks.chat_voice]\nhistory_rows = 7\n"), 3);
+    }
+
+    #[test]
+    fn history_rows_outside_one_to_sixty_refuses_boot() {
+        let check = |task: &str, n: u32| {
+            ModelConfig::from_toml_str(&format!("[tasks.{task}]\nhistory_rows = {n}\n"))
+                .unwrap()
+                .validate_history_rows()
+        };
+        for n in [1, 3, 60] {
+            assert!(check("chat_companion", n).is_ok(), "{n}");
+        }
+        for n in [0, 61] {
+            let err = check("chat_companion", n).unwrap_err();
+            assert!(
+                err.contains(&format!("[tasks.chat_companion].history_rows = {n}"))
+                    && err.contains("1..=60"),
+                "{err}"
+            );
+        }
+        assert!(check("chat_voice", 0).is_ok());
+        for bad in ["-1", "\"3\""] {
+            let toml = format!("[tasks.chat_companion]\nhistory_rows = {bad}\n");
+            assert!(ModelConfig::from_toml_str(&toml).is_err(), "{bad}");
         }
     }
 

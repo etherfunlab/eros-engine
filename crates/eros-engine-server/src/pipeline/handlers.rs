@@ -69,10 +69,20 @@ const STORY_RECALL_K: i32 = 3;
 /// Task key used by all chat handlers. Matches the gateway's task router.
 pub(crate) const CHAT_TASK: &str = "chat_companion";
 
-/// Maximum number of recent messages fetched per turn. This is the fetch size
-/// only: `history_window`'s ladder selects the injected subset from what this
-/// returned and never widens the query.
+/// A group turn's history fetch, the fetch of a 1:1 turn with noise
+/// cancellation off, and the least a 1:1 turn fetches.
 pub(crate) const HISTORY_WINDOW: i64 = 20;
+
+/// Rows a 1:1 reply fetches, for `history_window` to select from when `strip`.
+/// Never below [`HISTORY_WINDOW`]: a shorter fetch could not hold a long
+/// previous exchange, nor replace a row the leading-sentence strip emptied.
+fn reply_fetch_rows(history_rows: usize, strip: bool) -> i64 {
+    if strip {
+        HISTORY_WINDOW.max(history_rows as i64)
+    } else {
+        HISTORY_WINDOW
+    }
+}
 
 /// Partition caller traits by a tier's resolved allow-list.
 /// - `allow == None` → no gating: all kept, none dropped.
@@ -1285,20 +1295,24 @@ pub(crate) async fn build_reply_request_with(
             // prompt, and the model answers whatever comes last (#330). Rows
             // the burst's own turns will see are simply not this turn's
             // context yet.
+            let fetch = reply_fetch_rows(
+                state.model_config.history_rows(),
+                !state.config.chat_noise_cancellation_disabled,
+            );
             let mut rows = chat_repo
-                .history_up_to(session_id, user_message_id, HISTORY_WINDOW)
+                .history_up_to(session_id, user_message_id, fetch)
                 .await?;
             if rows.is_empty() {
                 // Driving row not in this session at all — degrade to
                 // newest-N, matching the pre-anchor behavior for an absent
                 // driving row.
-                rows = chat_repo.history(session_id, HISTORY_WINDOW, 0).await?;
+                rows = chat_repo.history(session_id, fetch, 0).await?;
             }
             // A date opens knowing what was just said: the slots its own rows
             // leave are filled with the parent's, up to and including her
             // accepting reply (spec §5.2).
             if let Some(a) = &turn.activity {
-                let room = HISTORY_WINDOW - rows.len() as i64;
+                let room = fetch - rows.len() as i64;
                 if room > 0 {
                     let mut earlier = chat_repo
                         .history_through(a.session_id, a.started_at.unwrap_or(a.created_at), room)
@@ -1362,8 +1376,7 @@ pub(crate) async fn build_reply_request_with(
         );
     }
 
-    // Spec §4.5 / §4.6: one PK read. Non-fatal — a DB hiccup omits the block
-    // and falls back to the widest window, which is the safe direction.
+    // Spec §4.5: one PK read. Non-fatal — a DB hiccup omits the block.
     let character_state =
         eros_engine_store::character_insight::CharacterInsightRepo { pool: &state.pool }
             .load(instance_id)
@@ -1385,11 +1398,11 @@ pub(crate) async fn build_reply_request_with(
         eros_engine_core::scope::pair_read(affinity_scope, input.affinity.chemistry_score())
             .compatible;
     let user_rows = crate::history_window::user_rows(&history);
-    // Spec §4.6. Order is load-bearing: model_facing_history strips and drops,
-    // the ladder selects from what survived, and echo cancellation runs last so
+    // Order is load-bearing: model_facing_history strips and drops, the
+    // window selects from what survived, and echo cancellation runs last so
     // it keys on exactly the strings the provider receives.
     let injected_history = if let Some(g) = group {
-        // Group turns skip the 1:1 window ladder: the fetch above is already
+        // Group turns skip the 1:1 window: the fetch above is already
         // the window, and select_window would drop this turn's earlier
         // speakers. The noise strip applies to the speaker's own lines only.
         let speakers: std::collections::HashMap<Uuid, Option<Uuid>> = history
@@ -1416,8 +1429,6 @@ pub(crate) async fn build_reply_request_with(
             session_id,
         )
     } else {
-        let filled = crate::history_window::filled_field_count(character_state.as_ref());
-        let extra = crate::history_window::window_extra(filled);
         // Counted before `history` moves into the call. Spec §8 wants both
         // causes of a shortened injection readable per turn, and the strip's
         // drop rate is only recoverable here — `faced` no longer knows which
@@ -1430,17 +1441,20 @@ pub(crate) async fn build_reply_request_with(
         let assistant_after = faced.iter().filter(|m| m.role == "assistant").count();
         let stripped_empty = assistant_before - assistant_after;
         let before = faced.len();
-        let selected = crate::history_window::select_window(faced, user_message_id, extra);
+        let selected = crate::history_window::select_window(
+            faced,
+            user_message_id,
+            state.model_config.history_rows(),
+        );
         if stripped_empty > 0 || selected.len() < before {
             tracing::info!(
-                insight_fields = filled,
-                extra,
+                history_rows = state.model_config.history_rows(),
                 stripped_empty,
                 before,
                 after = selected.len(),
                 session_id = %session_id,
                 "injected history shortened by the leading-sentence strip \
-                 and/or the character_insights window ladder"
+                 and/or the history_rows window"
             );
         }
         apply_echo_cancellation(
@@ -1592,8 +1606,7 @@ pub(crate) async fn build_reply_request_with(
         .unwrap_or_default();
 
     // With the scene director on, the prompt's [character_state] leaves her
-    // place to it (spec 2026-12-03-scene-director-and-secretary-design.md §9);
-    // the history window below still counts the row as loaded.
+    // place to it (spec 2026-12-03-scene-director-and-secretary-design.md §9).
     let placeless_state = character_state
         .as_ref()
         .filter(|_| state.model_config.scene_director_enabled())
@@ -1602,7 +1615,7 @@ pub(crate) async fn build_reply_request_with(
     // CHAT_NOISE_CANCELLATION_DISABLED restores the pre-change prompt shape in
     // full: the insight lines were the [character_state] addition in that
     // change, so the flag suppresses them too, not just the strip and the
-    // ladder below. The block's other lines (items, wardrobe, outfit) still
+    // window above. The block's other lines (items, wardrobe, outfit) still
     // render.
     let character_state_for_prompt = if state.config.chat_noise_cancellation_disabled {
         None
@@ -4363,7 +4376,7 @@ mod tests {
             .is_none());
     }
 
-    // ─── build_reply_request: history window ladder (spec §4.6) ─────────
+    // ─── build_reply_request: history window ────────────────────────────
 
     fn ladder_test_persona(
         instance_id: Uuid,
@@ -4420,15 +4433,12 @@ mod tests {
         }
     }
 
-    /// A fully-populated `character_insights` row narrows the injected window
-    /// to the current turn plus the previous exchange (spec §4.6: filled=10 ⇒
-    /// extra=0; the seeded shape below alternates strictly, so that previous
-    /// exchange is exactly its usual 2 rows). Twelve rows are seeded — six
-    /// alternating assistant/user exchanges — so the pre-ladder window
-    /// (17-ish under the old fixed-20 behaviour, here capped by the 12
-    /// actually seeded) is provably wider than what survives selection.
+    /// The default `history_rows` sends the current turn plus the previous
+    /// exchange (the seeded shape below alternates strictly, so that exchange is
+    /// 2 rows). Twelve rows are seeded, six alternating assistant/user
+    /// exchanges, so the fetch is provably wider than what survives selection.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_full_insight_row_thins_the_injected_window(pool: sqlx::PgPool) {
+    async fn the_default_window_is_the_previous_exchange_and_the_current_row(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = make_session(&pool, owner, Some(instance_id)).await;
@@ -4440,7 +4450,7 @@ mod tests {
         //
         // a4's content is deliberately made byte-identical to a5's (the
         // OUTSIDE-window copy vs. the INSIDE-window copy — a5 is the
-        // assistant reply kept by the ladder, a4 is not). This pins the
+        // assistant reply kept by the window, a4 is not). This pins the
         // ordering requirement: under the correct order (select, then
         // cancel) a4 is never selected, so cancellation never sees the
         // duplicate and a5 survives untouched. Under the wrong order
@@ -4480,29 +4490,6 @@ mod tests {
         }
         let user_message_id = *user_message_ids.last().unwrap();
 
-        // character_insights: all ten fields populated ⇒ filled_field_count=10
-        // ⇒ window_extra=0 ⇒ select_window keeps just the previous exchange
-        // (found by role/structure, not a flat budget) plus the current
-        // turn (found by identity).
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let state = crate::routes::companion::test_state(pool.clone());
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
@@ -4527,7 +4514,7 @@ mod tests {
                 audit: None,
                 tier: None,
                 // MemoryScope::None ⇒ no Voyage call: this test is about the
-                // history-window ladder, not memory recall.
+                // history window, not memory recall.
                 memory_scope: MemoryScope::None,
                 affinity_scope: Default::default(),
                 quote: Default::default(),
@@ -4561,7 +4548,7 @@ mod tests {
         .expect("build_reply_request succeeds");
 
         // system + 3: the current turn plus the previous exchange (its user
-        // message and the assistant's reply to it). Without the ladder this
+        // message and the assistant's reply to it). Without the window this
         // would carry all 12 seeded rows plus system.
         //
         // NOTE: this length assertion alone does NOT discriminate the
@@ -4577,8 +4564,7 @@ mod tests {
         assert_eq!(
             req.messages.len(),
             4,
-            "a fully-populated character_insights row must narrow the window \
-             to system + current turn + previous exchange: {:?}",
+            "the default window is system + current turn + previous exchange: {:?}",
             req.messages
         );
         assert_eq!(req.messages[0].role, "system");
@@ -5180,19 +5166,18 @@ mod tests {
     /// just `model_facing_history`'s `strip` parameter in isolation
     /// (`strip_false_leaves_assistant_rows_whole` already pins that in
     /// unit): with the flag on, `build_reply_request` must skip BOTH the
-    /// leading-sentence strip and the character_insights-driven ladder, even
-    /// against a fully-populated character_insights row that would
-    /// otherwise narrow the window to 3. This is the rollback path that
+    /// leading-sentence strip and the `history_rows` window, which would
+    /// otherwise narrow the injection to 3. This is the rollback path that
     /// does not need a rebuild, so it has to be known-working, not just
     /// assumed from the unit-level test.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn chat_noise_cancellation_disabled_bypasses_strip_and_ladder(pool: sqlx::PgPool) {
+    async fn chat_noise_cancellation_disabled_bypasses_strip_and_history_rows(pool: sqlx::PgPool) {
         let owner = Uuid::new_v4();
         let instance_id = seed_persona_instance(&pool, owner).await;
         let session_id = make_session(&pool, owner, Some(instance_id)).await;
 
-        // Same twelve-row shape as the ladder test, but with no duplicate
-        // content — this test is about the flag bypassing strip + ladder,
+        // Same twelve-row shape as the default-window test, but with no duplicate
+        // content — this test is about the flag bypassing strip + window,
         // not about echo cancellation.
         let mut user_message_ids = Vec::with_capacity(6);
         for i in 0..6i64 {
@@ -5221,9 +5206,8 @@ mod tests {
         }
         let user_message_id = *user_message_ids.last().unwrap();
 
-        // Same fully-populated character_insights row as the ladder test —
-        // if the flag failed to bypass the ladder, this would narrow the
-        // window to system + 3, exactly like that test.
+        // A fully-populated character_insights row, so that the
+        // [character_state] lines below have something to leak.
         eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
             .apply_extraction(
                 instance_id,
@@ -5302,13 +5286,12 @@ mod tests {
         .await
         .expect("build_reply_request succeeds");
 
-        // system + all 12 seeded rows — the ladder never ran, so the fully-
-        // populated character_insights row (which would otherwise narrow
-        // this to system + 3) has no effect.
+        // system + all 12 seeded rows — the window never ran, which would
+        // otherwise narrow this to system + 3.
         assert_eq!(
             req.messages.len(),
             13,
-            "CHAT_NOISE_CANCELLATION_DISABLED must skip the ladder entirely: {:?}",
+            "CHAT_NOISE_CANCELLATION_DISABLED must skip the window entirely: {:?}",
             req.messages
         );
         // The first injected row (a0, chronologically oldest) must still
@@ -5818,27 +5801,6 @@ mod tests {
             .unwrap();
         }
 
-        // Fully-populated character_insights ⇒ extra=0 ⇒ the thinnest rung:
-        // even here, everything injected must be at-or-before the driving row.
-        eros_engine_store::character_insight::CharacterInsightRepo { pool: &pool }
-            .apply_extraction(
-                instance_id,
-                &serde_json::json!({
-                    "location": "公司",
-                    "occupation": "策展人",
-                    "current_situation": "连轴转了两周",
-                    "desires": "想去海边",
-                    "vulnerabilities": "怕被丢下",
-                    "habits": "凌晨才睡",
-                    "personal_values": "看重守约",
-                    "likes": ["下雨天"],
-                    "dislikes": ["被当小孩哄"],
-                    "relationships": ["妹妹在读高三"]
-                }),
-            )
-            .await
-            .unwrap();
-
         let state = crate::routes::companion::test_state(pool.clone());
         let (plan, input) = anchored_window_input(
             session_id,
@@ -5875,16 +5837,15 @@ mod tests {
             "rows newer than the driving row must not enter its window: {:?}",
             req.messages
         );
-        // Anchored fetch + the thinnest rung: system + previous exchange +
+        // Anchored fetch + the default window: system + previous exchange +
         // driving row, exactly as if the burst never happened.
         assert_eq!(req.messages.len(), 4, "{:?}", req.messages);
         assert_eq!(req.messages[1].content, "第4轮用户消息");
     }
 
     /// Same inversion inside the newest-N fetch: the driving row is still in
-    /// the window, but newer burst rows follow it and a sparse
-    /// character_insights row (extra>0) would spend budget on them from the
-    /// newest end. Causal consistency must hold here too, not only in the
+    /// the window, but newer burst rows follow it and a wide
+    /// window would spend budget on them from the newest end. Causal consistency must hold here too, not only in the
     /// buried-past-N shape.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn newer_in_window_rows_never_trail_the_driving_row(pool: sqlx::PgPool) {
@@ -5936,10 +5897,9 @@ mod tests {
             .unwrap();
         }
 
-        // NO character_insights row: filled=0 ⇒ extra=14, the widest rung —
-        // the budget would otherwise pull the burst rows in from the newest
-        // end.
-        let state = crate::routes::companion::test_state(pool.clone());
+        // A window wide enough to pull the burst rows in from the newest end.
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(rows_config(17));
         let (plan, input) = anchored_window_input(
             session_id,
             owner,
@@ -5974,6 +5934,272 @@ mod tests {
             "rows newer than the driving row must not enter its window: {:?}",
             req.messages
         );
+    }
+
+    // ─── `[tasks.chat_companion] history_rows` ────────────────────────────
+
+    fn rows_config(n: u32) -> eros_engine_llm::model_config::ModelConfig {
+        eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[tasks.chat_companion]\nhistory_rows = {n}\n"
+        ))
+        .unwrap()
+    }
+
+    fn rows_state(pool: &PgPool, n: u32) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        state.model_config = std::sync::Arc::new(rows_config(n));
+        state
+    }
+
+    /// One row per entry of `roles`, a second apart, each with its own text and
+    /// each assistant row two sentences long. Returns the last row's id and the
+    /// rows as a request carries them unstripped.
+    async fn seed_rows(
+        pool: &PgPool,
+        session_id: Uuid,
+        roles: &[&'static str],
+    ) -> (Uuid, Vec<(&'static str, String)>) {
+        let mut last = Uuid::nil();
+        let mut rows = Vec::new();
+        for (i, &role) in roles.iter().enumerate() {
+            let content = match role {
+                "assistant" => format!("唔。这是第{i}条回复，够长不会被吃空。"),
+                _ => format!("第{i}条用户消息"),
+            };
+            last = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, $2, $3, '2026-01-01T00:00:00Z'::timestamptz \
+                                     + make_interval(secs => $4::float8)) RETURNING id",
+            )
+            .bind(session_id)
+            .bind(role)
+            .bind(&content)
+            .bind(i as f64)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            rows.push((role, content));
+        }
+        (last, rows)
+    }
+
+    /// `n` alternating rows, the last a `user` row.
+    fn alternating(n: usize) -> Vec<&'static str> {
+        (0..n)
+            .map(|i| {
+                if (n - i) % 2 == 1 {
+                    "user"
+                } else {
+                    "assistant"
+                }
+            })
+            .collect()
+    }
+
+    /// The rows as the window sends them: assistant rows without their first
+    /// sentence.
+    fn stripped(rows: &[(&'static str, String)]) -> Vec<(&'static str, String)> {
+        rows.iter()
+            .map(|(role, text)| (*role, text.trim_start_matches("唔。").to_string()))
+            .collect()
+    }
+
+    /// The rows of the reply request behind the system message.
+    async fn sent_rows(
+        state: &AppState,
+        (owner, instance_id, session_id, user_message_id): (Uuid, Uuid, Uuid, Uuid),
+    ) -> Vec<(String, String)> {
+        let (plan, input) =
+            anchored_window_input(session_id, owner, instance_id, user_message_id, "现在这条");
+        let (req, _tags) = build_reply_request(
+            state,
+            &input,
+            &plan,
+            session_id,
+            owner,
+            instance_id,
+            user_message_id,
+            &crate::prompt::NowContext::default(),
+            false,
+            &TurnFacts::default(),
+        )
+        .await
+        .expect("build_reply_request succeeds");
+        assert_eq!(req.messages[0].role, "system");
+        req.messages[1..]
+            .iter()
+            .map(|m| (m.role.clone(), m.content.clone()))
+            .collect()
+    }
+
+    fn owned(rows: Vec<(&'static str, String)>) -> Vec<(String, String)> {
+        rows.into_iter()
+            .map(|(role, text)| (role.to_string(), text))
+            .collect()
+    }
+
+    /// A 1:1 session holding `roles`: the turn driven by its last row, and the
+    /// rows as seeded.
+    async fn rows_turn(
+        pool: &PgPool,
+        roles: &[&'static str],
+    ) -> ((Uuid, Uuid, Uuid, Uuid), Vec<(&'static str, String)>) {
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, owner).await;
+        let session_id = make_session(pool, owner, Some(instance_id)).await;
+        let (user_message_id, rows) = seed_rows(pool, session_id, roles).await;
+        ((owner, instance_id, session_id, user_message_id), rows)
+    }
+
+    #[test]
+    fn the_reply_fetch_follows_history_rows_above_twenty() {
+        assert_eq!(reply_fetch_rows(3, true), 20);
+        assert_eq!(reply_fetch_rows(20, true), 20);
+        assert_eq!(reply_fetch_rows(25, true), 25);
+        assert_eq!(reply_fetch_rows(60, true), 60);
+        assert_eq!(reply_fetch_rows(3, false), 20);
+        assert_eq!(reply_fetch_rows(40, false), 20);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_configured_history_rows_is_the_number_sent(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(12)).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 7), turn).await,
+            owned(stripped(&rows[5..]))
+        );
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 60), turn).await,
+            owned(stripped(&rows))
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_previous_exchange_is_kept_whole_past_the_number(pool: sqlx::PgPool) {
+        let roles = [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "assistant",
+            "user",
+        ];
+        let (turn, rows) = rows_turn(&pool, &roles).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 1), turn).await,
+            owned(stripped(&rows[2..]))
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_value_above_twenty_widens_the_fetch(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(30)).await;
+        assert_eq!(
+            sent_rows(&rows_state(&pool, 25), turn).await,
+            owned(stripped(&rows[5..]))
+        );
+        let state = crate::routes::companion::test_state(pool.clone());
+        assert_eq!(sent_rows(&state, turn).await, owned(stripped(&rows[27..])));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn noise_cancellation_off_sends_the_fixed_twenty(pool: sqlx::PgPool) {
+        let (turn, rows) = rows_turn(&pool, &alternating(30)).await;
+        let twenty = owned(rows[10..].to_vec());
+        let mut wide = rows_state(&pool, 40);
+        wide.config.chat_noise_cancellation_disabled = true;
+        assert_eq!(sent_rows(&wide, turn).await, twenty);
+        let mut default = crate::routes::companion::test_state(pool.clone());
+        default.config.chat_noise_cancellation_disabled = true;
+        assert_eq!(sent_rows(&default, turn).await, twenty);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_keeps_its_own_window(pool: sqlx::PgPool) {
+        use crate::pipeline::group::GroupSpeakerView;
+        use std::collections::HashMap;
+
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let member = make_session(&pool, owner, Some(instance_id)).await;
+        let other_instance = seed_persona_instance(&pool, owner).await;
+        let other = make_session(&pool, owner, Some(other_instance)).await;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut u2 = Uuid::nil();
+        for (i, (role, content, speaker)) in [
+            ("user", "早", None),
+            ("assistant", "唔。早呀", Some(member)),
+            ("user", "去哪爬", None),
+            ("assistant", "我想去香山", Some(other)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages \
+                   (session_id, role, content, sent_at, user_message_id, speaker_session_id) \
+                 VALUES ($1, $2, $3, '2026-01-01T00:00:00Z'::timestamptz \
+                                     + make_interval(secs => $4::float8), $5, $6) \
+                 RETURNING id",
+            )
+            .bind(group)
+            .bind(role)
+            .bind(content)
+            .bind(i as f64)
+            .bind((role == "assistant").then_some(u2))
+            .bind(speaker)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if role == "user" {
+                u2 = id;
+            }
+        }
+        let view = GroupSpeakerView {
+            group_session_id: group,
+            speaker_session_id: member,
+            names: HashMap::from([(member, "小美".to_string()), (other, "阿哲".to_string())]),
+            block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+            reactions: String::new(),
+        };
+        let (plan, input) = anchored_window_input(member, owner, instance_id, u2, "去哪爬");
+        let mut sent = Vec::new();
+        for state in [
+            rows_state(&pool, 1),
+            crate::routes::companion::test_state(pool.clone()),
+        ] {
+            let (req, _tags) = build_reply_request_with(
+                &state,
+                &input,
+                &plan,
+                member,
+                owner,
+                instance_id,
+                u2,
+                &crate::prompt::NowContext::default(),
+                false,
+                &TurnFacts::default(),
+                Some(&view),
+                eros_engine_core::tone::Tone::Default,
+                true,
+            )
+            .await
+            .expect("build_reply_request_with succeeds");
+            sent.push(
+                req.messages[1..]
+                    .iter()
+                    .map(|m| (m.role.clone(), m.content.clone()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(sent[0].len(), 4, "{:?}", sent[0]);
+        assert_eq!(sent[0], sent[1]);
     }
 
     #[test]
