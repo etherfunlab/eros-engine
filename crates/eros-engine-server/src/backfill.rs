@@ -397,18 +397,15 @@ pub(crate) async fn plan_views(
         .collect())
 }
 
+/// The totals of a plan. No user is named: the output ends up in logs.
 pub(crate) fn render_views_plan(plans: &[UserPlan]) -> String {
-    let mut out = format!("{:<36}  {:>8}  {:>8}\n", "user_id", "unread", "calls");
-    for p in plans {
-        out += &format!("{:<36}  {:>8}  {:>8}\n", p.user_id, p.unread, p.calls);
-    }
     let unread: i64 = plans.iter().map(|p| p.unread).sum();
     let calls: i64 = plans.iter().map(|p| p.calls).sum();
-    out += &format!(
-        "{} users, {unread} unread lines: {calls} calls\n",
+    let most = plans.iter().map(|p| p.calls).max().unwrap_or(0);
+    format!(
+        "users: {}; unread lines: {unread}; calls: {calls} (at most {most} for one user)\n",
         plans.len()
-    );
-    out
+    )
 }
 
 /// Run the reader on each planned user, at most the calls planned for them.
@@ -436,7 +433,7 @@ async fn backfill_user(state: &AppState, plan: &UserPlan, batch_lines: usize, ta
         let token = match repo.claim(user_id, CLAIM_STALE).await {
             Ok(Some(token)) => token,
             Ok(None) => {
-                tracing::info!(%user_id, "backfill: claimed by a run or erased; left to the next run");
+                tracing::info!("backfill: a user claimed by a run or erased; left to the next run");
                 tally.skipped += 1;
                 return;
             }
@@ -1317,11 +1314,9 @@ mod views_tests {
                 },
             ]
         );
-        let table = render_views_plan(&plans);
-        assert!(table.contains(&a.to_string()), "{table}");
-        assert!(
-            table.ends_with("2 users, 9 unread lines: 2 calls\n"),
-            "{table}"
+        assert_eq!(
+            render_views_plan(&plans),
+            "users: 2; unread lines: 9; calls: 2 (at most 2 for one user)\n"
         );
     }
 
@@ -1402,14 +1397,15 @@ mod views_tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_dry_run_writes_nothing_and_counts_what_a_run_would_touch(pool: PgPool) {
-        let (a, ..) = seed_lines(&pool, 7).await;
+        seed_lines(&pool, 7).await;
         // Read to the end: no call to make, and a cursor the skip still moves.
-        let (read, ..) = seed_lines(&pool, 0).await;
+        seed_lines(&pool, 0).await;
         let settings = settings("");
 
-        let calls = dry_run_views(&pool, &settings, None, false).await.unwrap();
-        assert!(calls.contains(&a.to_string()), "{calls}");
-        assert!(!calls.contains(&read.to_string()), "{calls}");
+        assert_eq!(
+            dry_run_views(&pool, &settings, None, false).await.unwrap(),
+            "users: 1; unread lines: 7; calls: 2 (at most 2 for one user)\n"
+        );
         assert_eq!(
             dry_run_views(&pool, &settings, None, true).await.unwrap(),
             "would set the cursor of 2 users to now\n"
