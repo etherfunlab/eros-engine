@@ -8370,6 +8370,31 @@ prompt_chars = 600
     }
 
     #[test]
+    fn the_example_styles_block_resolves() {
+        use eros_engine_core::tone::Tone;
+        let text = include_str!("../../../examples/model_config.d/chat.toml");
+        let start = text.find("#styles = [").expect("the example block");
+        let mut block = String::from("[tasks.chat_companion]\nmodel = \"m\"\n");
+        for line in text[start..].lines() {
+            block.push_str(&line[1..]);
+            block.push('\n');
+            if line == "#]" {
+                break;
+            }
+        }
+        let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented block parses");
+        assert!(cfg.validate_styles().is_ok());
+        for tone in [Tone::Default, Tone::Emotional] {
+            let styles = cfg.chat_styles(tone);
+            assert_eq!(styles.len(), 1, "{tone:?}");
+            assert!(styles[0].starts_with("这是手机上的文字聊天"), "{tone:?}");
+        }
+        for tone in [Tone::Focused, Tone::Erotic, Tone::Mean, Tone::Drowsy] {
+            assert!(cfg.chat_styles(tone).is_empty(), "{tone:?}");
+        }
+    }
+
+    #[test]
     fn scene_tasks_are_on_with_a_prompt_alone() {
         let cfg = ModelConfig::from_toml_str(
             "[tasks.pde_scene]\nmodel = \"d\"\nfallback = [\"d2\", \"d3\"]\nretry_depth = 1\nfilter_prompt = \"place her\"\n\

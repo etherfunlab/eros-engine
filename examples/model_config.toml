@@ -245,6 +245,19 @@ model_name_display_override = true
 # emotional over focused.
 # Task-level.
 #tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.0 }
+# Chat styles (optional). Lines of your own, appended to a 1:1 text reply's
+# system prompt directly after its [output] line, by tone. Each entry holds
+# `text` and, optionally, `tones` (default, emotional, focused, erotic, mean,
+# drowsy; omitted means every tone). The entries that match the reply's tone
+# are appended in order, one per line, as written. The engine ships no text
+# of its own.
+# While an entry matches, [reply_length] keeps its character ceiling and drops
+# its sentence ceiling ("最多 2 句，不超过 80 字" becomes "不超过 80 字"), so a
+# style may ask for several short messages. Voice and group replies are not
+# styled.
+#styles = [
+#  { tones = ["default", "emotional"], text = "这是手机上的文字聊天：想到什么发什么，拆成一到三条短消息，每条之间空一行，句尾不必加句号。" },
+#]
 
 # Per-tier overrides are OPTIONAL and downstream-defined: `tier` is whatever
 # your product sends per request. The OSS template enables none — with no tier
