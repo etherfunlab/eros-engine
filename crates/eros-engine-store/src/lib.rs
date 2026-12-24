@@ -207,18 +207,6 @@ mod migration_tests {
     use sqlx::PgPool;
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn human_insights_has_rls_enabled(pool: PgPool) {
-        let enabled: bool = sqlx::query_scalar(
-            "SELECT relrowsecurity FROM pg_class \
-             WHERE oid = 'engine.human_insights'::regclass",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("query relrowsecurity for human_insights");
-        assert!(enabled, "RLS must be enabled on engine.human_insights");
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
     async fn sqlx_migrations_has_rls_enabled(pool: PgPool) {
         let enabled: bool = sqlx::query_scalar(
             "SELECT relrowsecurity FROM pg_class \
@@ -281,8 +269,6 @@ mod migration_tests {
             ("chat_images_events", "session_id", "chat_sessions", b'n'),
             ("chat_vision_events", "session_id", "chat_sessions", b'n'),
             ("chat_vision_events", "message_id", "chat_messages", b'n'),
-            ("human_insights_events", "session_id", "chat_sessions", b'n'),
-            ("human_insights_events", "message_id", "chat_messages", b'n'),
             (
                 "companion_decision_events",
                 "session_id",
@@ -295,20 +281,6 @@ mod migration_tests {
                 "chat_messages",
                 b'n',
             ),
-            (
-                "character_insights_events",
-                "session_id",
-                "chat_sessions",
-                b'n',
-            ),
-            (
-                "character_insights_events",
-                "message_id",
-                "chat_messages",
-                b'n',
-            ),
-            ("user_insights_events", "session_id", "chat_sessions", b'n'),
-            ("user_insights_events", "message_id", "chat_messages", b'n'),
             ("chat_messages", "user_message_id", "chat_messages", b'n'),
             (
                 "chat_messages",
@@ -352,17 +324,14 @@ mod migration_tests {
     /// Attribution columns are the deliberate exclusion — the one column a row
     /// has that leads back to a person. An FK there either deletes the evidence
     /// or blanks the only handle anyone could find it by. That is every
-    /// `user_id` / `owner_uid`, plus `instance_id` on the four insights tables
-    /// and on `chat_scene_events`, which carry neither.
+    /// `user_id` / `owner_uid`, plus `instance_id` on `chat_scene_events`,
+    /// which carries neither.
     ///
-    /// `run_id` is excluded per table, not by name: on the four insight/decision
-    /// event tables and `view_extraction_events` it is a correlation token tying
-    /// the stages of one run together, with no `runs` table behind it. Excluding
-    /// the NAME schema-wide would silently exempt a future `run_id` that really does reference
-    /// something. `human_facts.first_run_id` / `last_run_id` are the same
-    /// token, naming the extraction run that first and last emitted the fact.
-    /// `human_facts.group_id` is a grouping token shared by the rows of one
-    /// fact group, again with no table behind it.
+    /// `run_id` is excluded per table, not by name: on
+    /// `companion_decision_events` and `view_extraction_events` it is a
+    /// correlation token tying the stages of one run together, with no `runs`
+    /// table behind it. Excluding the NAME schema-wide would silently exempt a
+    /// future `run_id` that really does reference something.
     ///
     /// Covers `relkind` `'r'` and `'p'` — a partitioned table can carry an FK
     /// and must not slip through. Materialized views cannot, so they are out.
@@ -378,16 +347,9 @@ mod migration_tests {
                AND a.atttypid = 'uuid'::regtype \
                AND a.attname <> 'id' \
                AND a.attname NOT IN ('user_id', 'owner_uid') \
-               AND NOT (a.attname = 'instance_id' AND c.relname IN ( \
-                     'character_insights_events', 'character_insights_snapshot', \
-                     'user_insights_events', 'user_insights_snapshot', \
-                     'chat_scene_events')) \
+               AND NOT (a.attname = 'instance_id' AND c.relname = 'chat_scene_events') \
                AND NOT (a.attname = 'run_id' AND c.relname IN ( \
-                     'human_insights_events', 'companion_decision_events', \
-                     'character_insights_events', 'user_insights_events', \
-                     'view_extraction_events')) \
-               AND NOT (a.attname IN ('first_run_id', 'last_run_id', 'group_id') \
-                        AND c.relname = 'human_facts') \
+                     'companion_decision_events', 'view_extraction_events')) \
                AND NOT EXISTS ( \
                      SELECT 1 FROM pg_constraint fk \
                      JOIN unnest(fk.conkey) k(attnum) ON k.attnum = a.attnum \
@@ -443,12 +405,9 @@ mod migration_tests {
         for table in [
             "chat_messages",
             "companion_affinity_events",
-            "human_insights_events",
             "companion_decision_events",
             "chat_images_events",
             "chat_vision_events",
-            "character_insights_events",
-            "user_insights_events",
         ] {
             let deltype: Option<i8> = sqlx::query_scalar(
                 "SELECT c.confdeltype::text::\"char\" FROM pg_constraint c \
@@ -501,16 +460,13 @@ mod migration_tests {
         assert_eq!(f, 0, "f_generation_id must stay unconstrained (spec §7.2)");
 
         // Every FK column needs its own index or the parent's ON DELETE
-        // seq-scans the child. 0060 adds all eight; none existed before.
+        // seq-scans the child. 0060 adds them; none existed before.
         for table in [
             "chat_messages",
             "companion_affinity_events",
-            "human_insights_events",
             "companion_decision_events",
             "chat_images_events",
             "chat_vision_events",
-            "character_insights_events",
-            "user_insights_events",
         ] {
             let indexed: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pg_index i \
@@ -531,7 +487,7 @@ mod migration_tests {
         }
     }
 
-    /// 0061 (B2) drops `model` and `usage` from the eight child tables — the
+    /// 0061 (B2) drops `model` and `usage` from the child tables — the
     /// same generation's model and usage now live in exactly one place,
     /// `engine.llm_generations`, reached by the join on `generation_id`.
     ///
@@ -544,12 +500,9 @@ mod migration_tests {
         for table in [
             "chat_messages",
             "companion_affinity_events",
-            "human_insights_events",
             "companion_decision_events",
             "chat_images_events",
             "chat_vision_events",
-            "character_insights_events",
-            "user_insights_events",
         ] {
             for column in ["model", "usage"] {
                 let exists: bool = sqlx::query_scalar(
@@ -729,53 +682,6 @@ mod migration_tests {
             rls_enabled,
             "RLS must be enabled on companion_insights_snapshot"
         );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn human_insights_snapshot_schema(pool: PgPool) {
-        let cols: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT column_name, data_type, is_nullable \
-             FROM information_schema.columns \
-             WHERE table_schema = 'engine' \
-               AND table_name   = 'human_insights_snapshot' \
-             ORDER BY ordinal_position",
-        )
-        .fetch_all(&pool)
-        .await
-        .expect("query columns for human_insights_snapshot");
-        let names: Vec<&str> = cols.iter().map(|(n, _, _)| n.as_str()).collect();
-        assert_eq!(
-            names,
-            vec!["id", "user_id", "snapshot", "captured_at"],
-            "column order/identity must match migration 0042"
-        );
-        let captured_at_null = cols
-            .iter()
-            .find(|(n, _, _)| n == "captured_at")
-            .map(|(_, _, nullable)| nullable.as_str())
-            .unwrap();
-        assert_eq!(captured_at_null, "NO", "captured_at must be NOT NULL");
-
-        let idx_exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS ( \
-                SELECT 1 FROM pg_indexes \
-                 WHERE schemaname = 'engine' \
-                   AND tablename  = 'human_insights_snapshot' \
-                   AND indexname  = 'idx_human_insights_snapshot_user_time')",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("query pg_indexes");
-        assert!(idx_exists);
-
-        let rls_enabled: bool = sqlx::query_scalar(
-            "SELECT relrowsecurity FROM pg_class \
-              WHERE oid = 'engine.human_insights_snapshot'::regclass",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("query relrowsecurity");
-        assert!(rls_enabled);
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -1119,55 +1025,18 @@ mod migration_tests {
         );
     }
 
-    async fn norm(pool: &PgPool, text: &str) -> String {
-        sqlx::query_scalar("SELECT engine.fact_norm($1)")
-            .bind(text)
-            .fetch_one(pool)
-            .await
-            .expect("engine.fact_norm")
-    }
-
-    /// 0079. The ledger dedups on this function's output, so what it merges and
-    /// what it keeps apart IS the dedup contract: surface noise (width, case,
-    /// whitespace, punctuation) must collapse, while a negation or a hedge must
-    /// stay its own fact.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn fact_norm_merges_width_case_space_and_punctuation(pool: PgPool) {
-        for (a, b) in [
-            ("用户喜欢爬山。", "用户喜欢爬山"),
-            ("ＡＢＣ", "abc"),
-            ("用户 喜欢 爬山", "用户喜欢爬山"),
-            ("用户喜欢爬山，周末常去", "用户喜欢爬山周末常去"),
-            ("“用户喜欢爬山”", "用户喜欢爬山"),
-            ("用户2019–2021在读", "用户2019‑2021在读"),
-        ] {
-            assert_eq!(norm(&pool, a).await, norm(&pool, b).await, "{a} vs {b}");
-        }
-        assert_ne!(
-            norm(&pool, "用户喜欢爬山").await,
-            norm(&pool, "用户不喜欢爬山").await
-        );
-        assert_ne!(
-            norm(&pool, "用户很喜欢爬山").await,
-            norm(&pool, "用户喜欢爬山").await
-        );
-    }
-
-    /// 0087. Neither function runs with the caller's `search_path`.
+    /// 0087. The trigger function does not run with the caller's `search_path`.
     #[sqlx::test(migrations = "./migrations")]
     async fn migration_0087_pins_function_search_path(pool: PgPool) {
-        for name in ["touch_world_worldviews", "fact_norm"] {
-            let cfg: Option<Vec<String>> = sqlx::query_scalar(
-                "SELECT p.proconfig FROM pg_proc p \
-                 JOIN pg_namespace n ON n.oid = p.pronamespace \
-                 WHERE n.nspname = 'engine' AND p.proname = $1",
-            )
-            .bind(name)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(cfg, Some(vec!["search_path=\"\"".to_string()]), "{name}");
-        }
+        let cfg: Option<Vec<String>> = sqlx::query_scalar(
+            "SELECT p.proconfig FROM pg_proc p \
+             JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = 'engine' AND p.proname = 'touch_world_worldviews'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cfg, Some(vec!["search_path=\"\"".to_string()]));
     }
 
     /// 0085. The `activity` channel and affinity-event type, and the
@@ -1350,8 +1219,7 @@ mod migration_tests {
         assert!(!has_identity, "the parent session determines both");
     }
 
-    /// 0084. The row tombstones (one per deleted row, ids only) and the
-    /// profile queue's due mark.
+    /// 0084. The row tombstones: one per deleted row, ids only.
     #[sqlx::test(migrations = "./migrations")]
     async fn migration_0084_shapes(pool: PgPool) {
         let id = uuid::Uuid::new_v4();
@@ -1365,22 +1233,24 @@ mod migration_tests {
                     .await
             }
         };
-        insert("fact").await.expect("a fact tombstone");
+        insert("view").await.expect("a view tombstone");
         insert("memory")
             .await
             .expect("the same id of another kind is its own row");
-        let dup = insert("fact").await;
+        let dup = insert("view").await;
         assert!(
             matches!(&dup, Err(sqlx::Error::Database(e)) if e.is_unique_violation()),
             "one tombstone per (kind, id): {dup:?}"
         );
-        let bad = insert("episode").await;
-        assert!(
-            matches!(&bad, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
-            "kind is memory or fact: {bad:?}"
-        );
+        for kind in ["episode", "fact"] {
+            let bad = insert(kind).await;
+            assert!(
+                matches!(&bad, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
+                "kind is memory or view: {bad:?}"
+            );
+        }
         let stamped: bool = sqlx::query_scalar(
-            "SELECT deleted_at IS NOT NULL FROM engine.row_deletions WHERE kind = 'fact' AND id = $1",
+            "SELECT deleted_at IS NOT NULL FROM engine.row_deletions WHERE kind = 'view' AND id = $1",
         )
         .bind(id)
         .fetch_one(&pool)
@@ -1403,290 +1273,18 @@ mod migration_tests {
         .await
         .unwrap();
         assert!(!has_user_id, "tombstones carry no external identity");
-
-        let user_id = uuid::Uuid::new_v4();
-        let due: bool = sqlx::query_scalar(
-            "INSERT INTO engine.human_profile_state (user_id) VALUES ($1) RETURNING rebuild_due",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(!due, "rebuild_due defaults to false");
     }
 
-    /// 0079. Pins the three new tables, the dedup key's shape (roleplay is part
-    /// of it), the five widened `human_insights` columns and the third audit
-    /// `stage`.
     #[sqlx::test(migrations = "./migrations")]
-    async fn migration_0079_shapes(pool: PgPool) {
-        let user_id = uuid::Uuid::new_v4();
-        let insert = |content: &'static str, evidence: &'static str| {
-            let pool = pool.clone();
-            async move {
-                sqlx::query(
-                    "INSERT INTO engine.human_facts \
-                       (user_id, content, category, domain, evidence_type, temporality, \
-                        persistence, confidence, first_seen_at, last_seen_at) \
-                     VALUES ($1, $2, 'other', 'other', $3, 'unknown', 'unknown', 'unknown', \
-                             now(), now())",
-                )
-                .bind(user_id)
-                .bind(content)
-                .bind(evidence)
-                .execute(&pool)
-                .await
-            }
-        };
-
-        insert("用户喜欢爬山。", "explicit_self_report")
-            .await
-            .expect("first insert");
-        let dup = insert("用户喜欢爬山", "explicit_self_report").await;
-        assert!(
-            matches!(&dup, Err(sqlx::Error::Database(e)) if e.is_unique_violation()),
-            "same normalized content, same user, same roleplay flag must collide: {dup:?}"
-        );
-        insert("用户喜欢爬山", "roleplay_expression")
-            .await
-            .expect("roleplay is its own dedup bucket");
-        insert("用户不喜欢爬山", "explicit_self_report")
-            .await
-            .expect("a negation is its own fact");
-
-        let (roleplay, hash_len): (bool, i32) = sqlx::query_as(
-            "SELECT roleplay, length(content_hash) FROM engine.human_facts \
-             WHERE content = '用户喜欢爬山' AND evidence_type = 'roleplay_expression'",
+    async fn user_erasures_has_rls_enabled(pool: PgPool) {
+        let enabled: bool = sqlx::query_scalar(
+            "SELECT relrowsecurity FROM pg_class \
+             WHERE oid = 'engine.user_erasures'::regclass",
         )
         .fetch_one(&pool)
         .await
-        .expect("generated columns");
-        assert!(roleplay);
-        assert_eq!(hash_len, 32, "content_hash is an md5 hex digest");
-
-        // Pointers are SET NULL: deleting the session blanks them, the fact stays.
-        let session_id = crate::testutil::seed_chat_session(&pool, user_id).await;
-        let message_id = crate::testutil::seed_chat_message(&pool, session_id).await;
-        sqlx::query(
-            "INSERT INTO engine.human_facts \
-               (user_id, content, category, domain, evidence_type, temporality, persistence, \
-                confidence, first_seen_at, last_seen_at, first_session_id, first_message_id, \
-                last_session_id, last_message_id) \
-             VALUES ($1, 'x', 'other', 'other', 'explicit_self_report', 'unknown', 'unknown', \
-                     'unknown', now(), now(), $2, $3, $2, $3)",
-        )
-        .bind(user_id)
-        .bind(session_id)
-        .bind(message_id)
-        .execute(&pool)
-        .await
-        .expect("insert with pointers");
-        sqlx::query("DELETE FROM engine.chat_sessions WHERE id = $1")
-            .bind(session_id)
-            .execute(&pool)
-            .await
-            .expect("delete session");
-        let (first_session, last_message): (Option<uuid::Uuid>, Option<uuid::Uuid>) =
-            sqlx::query_as(
-                "SELECT first_session_id, last_message_id FROM engine.human_facts \
-                 WHERE content = 'x'",
-            )
-            .fetch_one(&pool)
-            .await
-            .expect("fact survives its session");
-        assert_eq!((first_session, last_message), (None, None));
-
-        // Every FK column of the ledger leads an index.
-        for column in [
-            "first_session_id",
-            "first_message_id",
-            "last_session_id",
-            "last_message_id",
-        ] {
-            let indexed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_index i \
-                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0] \
-                  WHERE i.indrelid = 'engine.human_facts'::regclass AND a.attname = $1)",
-            )
-            .bind(column)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert!(indexed, "engine.human_facts.{column} must lead an index");
-        }
-
-        // The two state tables exist, are locked down, and take their defaults.
-        sqlx::query("INSERT INTO engine.human_profile_state (user_id) VALUES ($1)")
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .expect("human_profile_state");
-        let (pending, failures): (i32, i32) = sqlx::query_as(
-            "SELECT pending_facts, rebuild_failures FROM engine.human_profile_state \
-             WHERE user_id = $1",
-        )
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!((pending, failures), (0, 0));
-        sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, now())")
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .expect("user_erasures");
-        for table in ["human_facts", "human_profile_state", "user_erasures"] {
-            let rls: bool = sqlx::query_scalar(
-                "SELECT relrowsecurity FROM pg_class WHERE oid = ('engine.' || $1)::regclass",
-            )
-            .bind(table)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert!(rls, "RLS must be enabled on engine.{table}");
-        }
-
-        // human_insights grew the five profile columns.
-        let cols: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name::text FROM information_schema.columns \
-             WHERE table_schema = 'engine' AND table_name = 'human_insights' \
-               AND column_name IN ('kinks', 'ideology', 'mental_health', \
-                                   'education_level', 'education_status') \
-             ORDER BY column_name",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            cols,
-            [
-                "education_level",
-                "education_status",
-                "ideology",
-                "kinks",
-                "mental_health"
-            ]
-        );
-
-        // The audit table accepts the third stage.
-        let run_id = uuid::Uuid::new_v4();
-        let session_id = crate::testutil::seed_chat_session(&pool, user_id).await;
-        let message_id = crate::testutil::seed_chat_message(&pool, session_id).await;
-        crate::testutil::seed_generation(&pool, "g").await;
-        sqlx::query(
-            "INSERT INTO engine.human_insights_events \
-               (run_id, user_id, session_id, message_id, stage, status, payload, generation_id) \
-             VALUES ($1,$2,$3,$4,'profile','ok','{}'::jsonb,'g')",
-        )
-        .bind(run_id)
-        .bind(user_id)
-        .bind(session_id)
-        .bind(message_id)
-        .execute(&pool)
-        .await
-        .expect("stage 'profile' must be accepted");
-        let bad = sqlx::query(
-            "INSERT INTO engine.human_insights_events \
-               (run_id, user_id, stage, status) VALUES ($1,$2,'bogus','ok')",
-        )
-        .bind(run_id)
-        .bind(user_id)
-        .execute(&pool)
-        .await;
-        assert!(bad.is_err(), "an unknown stage must still be rejected");
-    }
-
-    /// 0081. The seven columns the fact ledger replaced are gone from
-    /// `human_insights`, the audit table carries the profile's name with every
-    /// index and constraint renamed along, and the one-shot backfill is gone.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn migration_0081_drops_retired_columns_and_renames_events(pool: PgPool) {
-        let columns: Vec<String> = sqlx::query_scalar(
-            "SELECT column_name::text FROM information_schema.columns \
-             WHERE table_schema = 'engine' AND table_name = 'human_insights' \
-               AND column_name IN ('city', 'location', 'hometown', 'nationality', \
-                                   'preferred_gender', 'age_min', 'age_max')",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(
-            columns.is_empty(),
-            "retired columns still present: {columns:?}"
-        );
-
-        let (new, old): (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT to_regclass('engine.human_insights_events')::text, \
-                    to_regclass('engine.companion_insights_events')::text",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(new.is_some(), "engine.human_insights_events must exist");
-        assert!(
-            old.is_none(),
-            "engine.companion_insights_events must be gone"
-        );
-
-        let leftovers: Vec<String> = sqlx::query_scalar(
-            "SELECT c.relname::text FROM pg_class c \
-               JOIN pg_namespace n ON n.oid = c.relnamespace \
-              WHERE n.nspname = 'engine' AND c.relname LIKE '%companion\\_insights\\_events%' \
-             UNION ALL \
-             SELECT con.conname::text FROM pg_constraint con \
-               JOIN pg_namespace n ON n.oid = con.connamespace \
-              WHERE n.nspname = 'engine' AND con.conname LIKE '%companion\\_insights\\_events%'",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(
-            leftovers.is_empty(),
-            "indexes and constraints keep the old name: {leftovers:?}"
-        );
-
-        // Renamed, not dropped: every object 0081 renames exists under its new name.
-        let renamed: Vec<String> = sqlx::query_scalar(
-            "SELECT c.relname::text FROM pg_class c \
-               JOIN pg_namespace n ON n.oid = c.relnamespace \
-              WHERE n.nspname = 'engine' AND c.relkind = 'i' \
-                AND c.relname LIKE 'idx\\_human\\_insights\\_events\\_%' \
-             UNION ALL \
-             SELECT con.conname::text FROM pg_constraint con \
-               JOIN pg_namespace n ON n.oid = con.connamespace \
-              WHERE n.nspname = 'engine' AND con.conname LIKE 'human\\_insights\\_events\\_%' \
-             ORDER BY 1",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            renamed,
-            [
-                "human_insights_events_generation_id_fkey",
-                "human_insights_events_message_id_fkey",
-                "human_insights_events_pkey",
-                "human_insights_events_session_id_fkey",
-                "human_insights_events_stage_check",
-                "human_insights_events_status_check",
-                "idx_human_insights_events_generation",
-                "idx_human_insights_events_message",
-                "idx_human_insights_events_run",
-                "idx_human_insights_events_session",
-                "idx_human_insights_events_user_time",
-            ],
-            "every index and constraint 0081 renames must exist under its new name"
-        );
-
-        let backfill_gone: bool =
-            sqlx::query_scalar("SELECT to_regprocedure('engine.insights_2_backfill()') IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(
-            backfill_gone,
-            "engine.insights_2_backfill() must be dropped"
-        );
+        .expect("query relrowsecurity for user_erasures");
+        assert!(enabled, "RLS must be enabled on engine.user_erasures");
     }
 
     /// 0083. `tier_gap` belongs to `ask_for_space` alone: a romantic choice

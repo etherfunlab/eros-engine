@@ -228,7 +228,7 @@ mod tests {
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
         assert_eq!(
             versions,
-            [0, 101, 102, 103, 104, 105, 106],
+            [0, 101, 102, 103, 104, 105, 106, 107],
             "collapsed + the increments"
         );
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 101, 102, 103, 104, 105, 106]);
+        assert_eq!(versions, [0, 101, 102, 103, 104, 105, 106, 107]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -582,14 +582,140 @@ mod tests {
             .bind(kind)
             .execute(&pool)
         };
-        for kind in ["view", "fact", "memory"] {
+        for kind in ["view", "memory"] {
             tombstone(kind).await.unwrap();
         }
-        let refused = tombstone("episode").await;
+        for kind in ["episode", "fact"] {
+            let refused = tombstone(kind).await;
+            assert!(
+                matches!(&refused, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// `0107`: the retired tables and `fact_norm` go, rows and all, and so do
+    /// the fact tombstones; a tombstone may no longer name a fact.
+    #[sqlx::test(migrations = false)]
+    async fn the_retirement_migration_drops_the_tables_and_the_fact_tombstones(pool: PgPool) {
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 107)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+
+        let user = uuid::Uuid::new_v4();
+        let instance = crate::testutil::seed_persona_instance(&pool, user).await;
+        sqlx::query(
+            "INSERT INTO engine.human_facts \
+                 (user_id, content, category, domain, evidence_type, temporality, \
+                  persistence, confidence, first_seen_at, last_seen_at) \
+             VALUES ($1, 'x', 'other', 'other', 'explicit_self_report', 'unknown', \
+                     'unknown', 'unknown', now(), now())",
+        )
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO engine.character_insights (instance_id) VALUES ($1)")
+            .bind(instance)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let tombstone = |kind: &'static str, id: uuid::Uuid| {
+            sqlx::query("INSERT INTO engine.row_deletions (kind, id) VALUES ($1, $2)")
+                .bind(kind)
+                .bind(id)
+                .execute(&pool)
+        };
+        let [a, b, c] = [1, 2, 3].map(uuid::Uuid::from_u128);
+        for (kind, id) in [("memory", a), ("fact", b), ("view", c)] {
+            tombstone(kind, id).await.unwrap();
+        }
+
+        migrate(&pool).await.unwrap();
+
+        for table in [
+            "human_insights_events",
+            "human_insights_snapshot",
+            "human_insights",
+            "human_profile_state",
+            "human_facts",
+            "user_insights_events",
+            "user_insights_snapshot",
+            "user_insights",
+            "character_insights_events",
+            "character_insights_snapshot",
+            "character_insights",
+        ] {
+            let gone: bool = sqlx::query_scalar("SELECT to_regclass('engine.' || $1) IS NULL")
+                .bind(table)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert!(gone, "engine.{table} must be dropped");
+        }
+        let gone: bool =
+            sqlx::query_scalar("SELECT to_regprocedure('engine.fact_norm(text)') IS NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(gone, "engine.fact_norm must be dropped");
+
+        let leftovers: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM ( \
+                 SELECT c.relname::text AS name FROM pg_class c \
+                   JOIN pg_namespace n ON n.oid = c.relnamespace \
+                  WHERE n.nspname = 'engine' \
+                 UNION ALL \
+                 SELECT con.conname::text FROM pg_constraint con \
+                   JOIN pg_namespace n ON n.oid = con.connamespace \
+                  WHERE n.nspname = 'engine') o \
+              WHERE name ~ 'human_facts|human_insights|human_profile_state|user_insights|character_insights'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+
+        let tombstones: Vec<(String, uuid::Uuid)> =
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            tombstones,
+            [("memory".to_string(), a), ("view".to_string(), c)]
+        );
+
+        let refused = tombstone("fact", b).await;
         assert!(
             matches!(&refused, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
             "{refused:?}"
         );
+        for kind in ["memory", "view"] {
+            tombstone(kind, b).await.unwrap();
+        }
+
+        for table in [
+            "companion_insights_snapshot",
+            "user_erasures",
+            "user_views",
+            "companion_memories",
+        ] {
+            let kept: bool = sqlx::query_scalar("SELECT to_regclass('engine.' || $1) IS NOT NULL")
+                .bind(table)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert!(kept, "engine.{table} stays");
+        }
     }
 
     /// A history that never reached the floor cannot be folded: its pending
